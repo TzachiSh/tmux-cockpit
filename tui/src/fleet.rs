@@ -673,29 +673,13 @@ fn accounts_switch(
             let file = accounts_token::path_for(&next)?;
             let file = file.to_str().ok_or_else(|| format!("{}: not UTF-8", file.display()))?;
             let to = next.as_str();
-            let args = [
-                "set-option",
-                "-p",
-                "-t",
-                pane,
-                bill[0],
-                to,
-                ";",
-                "set-option",
-                "-p",
-                "-t",
-                pane,
-                bill[1],
-                file,
-                ";",
-                "set-option",
-                "-pqu",
-                "-t",
-                pane,
-                bill[2],
-            ];
-            crate::data::tmux_write_said(&args)
+            // #2774: the bill goes first and comes back last, so a server that ends partway leaves
+            // the old pair, no bill (the login account), or the new pair: never a bill with
+            // another account's token file
+            let sets = [(bill[0], None), (bill[1], Some(file)), (bill[2], None), (bill[0], Some(to))];
+            crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
+            bill_held(pane, [to, file, ""], &format!("billed to {next}"))?;
             Ok(Moved {
                 said: format!("{pane} is billed to {next} through the account mod{also}"),
                 to: next,
@@ -705,13 +689,10 @@ fn accounts_switch(
             })
         }
         Go::Clear => {
-            let args: Vec<&str> = bill
-                .iter()
-                .flat_map(|&o| [";", "set-option", "-pqu", "-t", pane, o])
-                .skip(1)
-                .collect();
-            crate::data::tmux_write_said(&args)
+            let sets = bill.map(|o| (o, None));
+            crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
+            bill_held(pane, ["", "", ""], &format!("billed to its login account {next}"))?;
             Ok(Moved {
                 said: format!("{pane} is billed to its login account {next} again{also}"),
                 to: next,
@@ -732,6 +713,30 @@ fn accounts_switch(
                 passed,
             })
         }
+    }
+}
+
+/// #2774: pane `pane`'s bill, its file and what the mod said, read back after the switch wrote
+/// them ([`crate::data::pane_options`]): `Ok` when they are `want`, else why, naming what tmux
+/// holds. A pane that is gone, and a read cut three times or failed, are errors too: the write's
+/// `-q` ([`crate::data::twice_q`]) hides whether it landed. `is` names what the pane should be.
+fn bill_held(pane: &str, want: [&str; 3], is: &str) -> Result<(), Unswitched> {
+    let fields = [
+        crate::data::clean_option!("@cockpit_bill"),
+        crate::data::clean_option!("@cockpit_bill_file"),
+        crate::data::clean_option!("@cockpit_bill_said"),
+    ];
+    match crate::data::pane_options(pane, &fields) {
+        Ok(Some(held)) if held == want => Ok(()),
+        Ok(Some(held)) => Err(format!(
+            "{pane} is not {is}: tmux holds bill {:?}, file {:?}, said {:?}; switch again",
+            held.first().map_or("", String::as_str),
+            held.get(1).map_or("", String::as_str),
+            held.get(2).map_or("", String::as_str),
+        )
+        .into()),
+        Ok(None) => Err(format!("{pane} is gone, so whether it is {is} could not be read").into()),
+        Err(why) => Err(format!("{pane} may be {is} or not: its bill could not be read back: {why}").into()),
     }
 }
 

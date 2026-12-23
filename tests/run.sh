@@ -29413,6 +29413,135 @@ rm -rf "$amsd"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
 fi
 
+echo "== accounts switch, cut at each clock call of its bill write and read back, holds what it says (#2774) =="
+# The switch writes a pane's bill in one tmux call, each set twice with -q (twice_q), then reads
+# the bill back. tmux expands each set's option name as a format, and its format time limit can cut
+# that name to "" (cmd-set-option.c): a plain set then fails and drops the rest of the call
+# (cmd-queue.c), and -q alone loses that set quietly. A stand-in for the board's tmux
+# (COCKPIT_TMUX) arms the clock (#736) at call J of the first call that matches CUT_ON, the write
+# or the read back, and disarms it after: at every J of either, the switch bills the pane and says
+# so, and tmux holds that bill. The stand-in can also swallow the write (exit 0, nothing set), put
+# an old file back after it, or answer every read back cut: the switch then says what tmux holds,
+# or that it could not read it, and exits 1. The pane's claude, its token and its login are those of
+# the account mod block above.
+if need_tmux "accounts switch cut"; then :; else
+ACX="cockpit-acx-$$"; SOCKS="$SOCKS $ACX"
+acxd=$(cd -P "$(mktmpd)" && pwd); acxh="$acxd/h"
+mkdir -p "$acxh/.claude" "$acxh/.claude-2" "$acxh/.claude-3" "$acxd/bin"
+(umask 077; mkdir -p "$acxd/state/tmux-cockpit/accounts")
+acxtok="$acxd/cfg/tmux-cockpit/tokens/2"
+(umask 077; mkdir -p "${acxtok%/*}" && printf 'sk-ant-oat01-fake\n' > "$acxtok")
+ln -s "$(command -v python3)" "$acxd/bin/claude"
+printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'exit 1' > "$acxd/zzclaude"
+chmod +x "$acxd/zzclaude"
+cut_server "$acxd" "$ACX" -d -s t -x 120 -y 30 -c "$acxd" \
+    "exec -a claude $(tq "$acxd/bin/claude") -c 'import time; time.sleep(14400)'"; acxr=$?
+if [ "$acxr" = 2 ]; then skip_ "accounts switch cut ($CUT_WHY)"
+elif [ "$acxr" != 0 ]; then
+    bad "the accounts switch cut block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+acxp=$("$TMUX_REAL" -L "$ACX" display -p -t t: '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$ACX" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$ACX" display-message -p -t "$acxp" '#{pane_current_command}' \
+    >/dev/null
+acxpid=$("$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{pane_pid}' 2>/dev/null)
+"$TMUX_REAL" -L "$ACX" set -p -t "$acxp" @panestate done \; \
+    set -p -t "$acxp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+    set -p -t "$acxp" @cockpit_bill_mod "loaded $acxpid:$(cut -d' ' -f22 "/proc/$acxpid/stat" 2>/dev/null)" \; \
+    set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+# The stand-in: ACX_MODE cut arms the clock at CUT_J for the first call matching CUT_ON alone.
+cat > "$acxd/tm" <<ACXEOF
+#!/bin/sh
+case "\$ACX_MODE:\$*" in
+    cut:*"\$CUT_ON"*)
+        if [ ! -e $(tq "$acxd/once") ]; then
+            : > $(tq "$acxd/once"); $(tq "$acxd/cutarm") "\$CUT_J"
+            $(tq "$TMUX_REAL") "\$@"; rc=\$?; $(tq "$acxd/cutarm") 0; exit "\$rc"
+        fi ;;
+    swallow:*'set-option -pq'*) exit 0 ;;
+    keepfile:*'set-option -pq'*)
+        $(tq "$TMUX_REAL") "\$@"; rc=\$?
+        $(tq "$TMUX_REAL") set -p -t $(tq "$acxp") @cockpit_bill_file /zz/old; exit "\$rc" ;;
+    cutread:*'#{@cockpit_bill_file}'*) echo $(tq "$acxp"); exit 0 ;;
+esac
+exec $(tq "$TMUX_REAL") "\$@"
+ACXEOF
+chmod +x "$acxd/tm"
+# <name> <value>: the pane's option set, or unset for an empty value
+acx_opt() {
+    if [ -n "$2" ]; then "$TMUX_REAL" -L "$ACX" set -p -t "$acxp" "$1" "$2"
+    else "$TMUX_REAL" -L "$ACX" set -pu -t "$acxp" "$1"; fi >/dev/null 2>&1
+}
+# <bill> <file> <said> <pool>: the state before a switch
+acx_set() {
+    acx_opt @cockpit_bill "$1"; acx_opt @cockpit_bill_file "$2"; acx_opt @cockpit_bill_said "$3"
+    "$TMUX_REAL" -L "$ACX" set -g @cockpit_pool "$4" >/dev/null 2>&1
+}
+acx_bill() {
+    "$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_said}' 2>/dev/null
+}
+# <mode> [<CUT_ON> <J>]: the switch through the stand-in; its last line, then |rc=<exit>
+acx_run() {
+    local out rc
+    rm -f "$acxd/once"
+    out=$(ACX_MODE=$1 CUT_ON=${2:-} CUT_J=${3:-0} HOME="$acxh" XDG_STATE_HOME="$acxd/state" \
+        XDG_CONFIG_HOME="$acxd/cfg" COCKPIT_CLAUDE="$acxd/zzclaude" COCKPIT_TMUX="$acxd/tm" \
+        TMUX="$SOCKDIR/$ACX,0,0" "$COCKPIT_TUI_BIN" accounts switch "$acxp" 2>&1)
+    rc=$?
+    printf '%s|rc=%s' "${out##*$'\n'}" "$rc"
+}
+# <bill> <file> <said> <pool> <want bill|file|said> <want line> <CUT_ON>: the walk over every
+# clock call of the call CUT_ON matches. ACXN its length, ACXBAD the J that did not bill as said,
+# ACX1 the first of them.
+acx_walk() {
+    local j got out
+    acx_set "$1" "$2" "$3" "$4"; : > "$acxd/log"
+    acx_run cut "$7" 1000000 >/dev/null
+    ACXN=$(wc -l < "$acxd/log" | tr -d ' ') ACXBAD=0 ACX1=""
+    for j in $(seq 1 $((ACXN + 1))); do
+        acx_set "$1" "$2" "$3" "$4"
+        out=$(acx_run cut "$7" "$j"); got=$(acx_bill)
+        [ "$got|$out" = "$5|$6|rc=0" ] || { ACXBAD=$((ACXBAD + 1))
+            [ -n "$ACX1" ] || ACX1="J=$j gave [$got|$out]"; }
+    done
+}
+acxsaid="cockpit-tui: accounts: $acxp is billed to 2 through the account mod"
+acxback="cockpit-tui: accounts: $acxp is billed to its login account main again"
+acx_walk "" "" "on 3" "main 2 3" "2|$acxtok|" "$acxsaid" 'set-option -pq'; acxw="$ACXBAD $ACXN $ACX1"
+acx_walk "" "" "on 3" "main 2 3" "2|$acxtok|" "$acxsaid" '#{@cockpit_bill_file}'; acxb="$ACXBAD $ACXN $ACX1"
+acx_got() { g="${acxw%% *} ${acxb%% *}"; [ "$g" = "0 0" ] || g="$g: write [$acxw], read back [$acxb]"; printf '%s' "$g"; }
+is "#2774: a switch through the mod cut at any clock call of its bill write or read back bills the pane and says so" \
+    "0 0" "$(acx_got)"
+acx_calls() { [ "$(echo "$1" | cut -d' ' -f2)" -gt 0 ] && [ "$(echo "$2" | cut -d' ' -f2)" -gt 0 ]; }
+acx_calls "$acxw" "$acxb" ||
+    bad "the mod switch's write and read back make clock calls to cut" "above 0, above 0" "[$acxw] [$acxb]"
+acx_walk 2 "$acxtok" "on 2" "main 2" "||" "$acxback" 'set-option -pq'; acxw="$ACXBAD $ACXN $ACX1"
+acx_walk 2 "$acxtok" "on 2" "main 2" "||" "$acxback" '#{@cockpit_bill_file}'; acxb="$ACXBAD $ACXN $ACX1"
+is "#2774: a switch back to the login account cut at any clock call of its write or read back drops the bill and says so" \
+    "0 0" "$(acx_got)"
+acx_calls "$acxw" "$acxb" ||
+    bad "the return switch's write and read back make clock calls to cut" "above 0, above 0" "[$acxw] [$acxb]"
+acx_set "" "" "on 3" "main 2 3"
+acxo="$(acx_run swallow) $(acx_bill)"
+acx_set 2 "$acxtok" "on 2" "main 2"
+acxo="$acxo;$(acx_run swallow) $(acx_bill)"
+is "#2774: a bill write tmux swallows says what tmux holds and exits 1" \
+    "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"\", file \"\", said \"on 3\"; switch again|rc=1 ||on 3;cockpit-tui: accounts: $acxp is not billed to its login account main: tmux holds bill \"2\", file \"$acxtok\", said \"on 2\"; switch again|rc=1 2|$acxtok|on 2" \
+    "$acxo"
+acx_set "" "" "on 3" "main 2 3"
+acxo="$(acx_run keepfile) $(acx_bill)"
+acx_set "" "" "on 3" "main 2 3"
+acxo="$acxo;$(acx_run cutread) $(acx_bill)"
+is "#2774: a read back that finds the old file, or that tmux cuts each time, is said and exits 1" \
+    "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"2\", file \"/zz/old\", said \"\"; switch again|rc=1 2|/zz/old|;cockpit-tui: accounts: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of $acxp's options three times|rc=1 2|$acxtok|" \
+    "$acxo"
+fi
+"$TMUX_REAL" -L "$ACX" kill-server >/dev/null 2>&1
+rm -rf "$acxd"
+unset -f acx_opt acx_set acx_bill acx_run acx_walk acx_calls acx_got
+fi
+
 echo "== agent-state account-mod writes what the account mod said, on its own pane (#1817) =="
 # The account mod (mods/cockpit-events/hooks/account.js) runs agent-state account-mod for its own
 # pane: loaded and held go to @cockpit_bill_mod, on <account> and refused <account> <why> to

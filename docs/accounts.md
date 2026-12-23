@@ -209,6 +209,11 @@ account's setup-token (see An account's setup-token below), in the same claude a
 says `%N is billed to <b> through the account mod` on stderr. A pick that is the pane's own login
 account drops the bill instead. The tile then names `<b>`. While a pane has a bill, its status line
 files no reading for any account, as no run has shown whose allowance it reports then.
+Each set of the bill goes twice with `-q` in one tmux call, since tmux's format time limit can cut
+an option's name and lose that set (#2774), and the switch then reads the bill back. When tmux does
+not hold what was written, it says `%N is not billed to <b>: tmux holds bill "…", file "…", said
+"…"; switch again` and exits 1. A pane gone by then, or a read back cut three times, is said too,
+and exits 1.
 
 Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not through the account mod:
 <why>`. The reason is that its claude has not loaded the account mod, that the mod's mark names
