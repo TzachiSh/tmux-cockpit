@@ -755,8 +755,7 @@ mod tests {
     }
 
     /// [`head_at`] of a linked worktree's git dir whose file `name` is mode 000, or None where
-    /// that file still reads: root reads it, so the row has nothing to see, as push.rs's fifo row
-    /// passes as root. A lib row says no skip, since this crate prints only through out::err_line.
+    /// that file still reads (root), with a message.
     fn unreadable(tag: &str, name: &str) -> Option<Option<HeadAt>> {
         use std::os::unix::fs::PermissionsExt;
         let (d, g) = gitdir(tag, "m/.git/worktrees/w1", "ref: refs/heads/main\n", Some("../.."));
@@ -766,6 +765,9 @@ mod tests {
         let got = head_at(&g, soon()).unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
+        if readable {
+            crate::out::err_line(format_args!("SKIP: a mode 000 {name} still reads here"));
+        }
         (!readable).then_some(got)
     }
 
@@ -912,13 +914,13 @@ mod tests {
     }
 
     /// #2467: a reftable repo's HEAD file names refs/heads/.invalid whatever HEAD holds, so its
-    /// branch, and a detached HEAD's sha, come from git. A git that cannot make one (before 2.45)
-    /// passes with nothing to see, saying nothing, as [`unreadable`] does as root.
+    /// branch, and a detached HEAD's sha, come from git. A git that cannot make one skips.
     #[test]
     fn a_reftable_repo_reads_its_branch_and_detached_sha_from_git() {
         let d = fresh("reftable");
         if git_out(&d, &["init", "-q", "-b", "main", "--ref-format=reftable"]).is_none() {
             std::fs::remove_dir_all(&d).unwrap();
+            crate::out::err_line("SKIP: this git cannot make a reftable repo (git init --ref-format=reftable)");
             return;
         }
         let top = d.display().to_string();
