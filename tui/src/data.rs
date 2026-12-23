@@ -934,7 +934,7 @@ thread_local! {
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
 /// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`],
-/// [`one_row`], [`label_of`], the panel's capture and the panel's open hold one. A guard begun while a pass
+/// [`one_row`], [`label_of`], [`set_workdir`], the panel's capture and the panel's open hold one. A guard begun while a pass
 /// is open joins that pass, and only the guard that opened it ends it: one pass per outermost
 /// guard (#2518).
 pub(crate) struct ReadPass {
@@ -3236,8 +3236,10 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
 /// ([`pane_answer`], as [`one_row`] tests its read; a pane that is not there answers an empty one),
 /// gave no whole row, or refused the write ([`tmux_write_said`], `COCKPIT_READONLY` among its
 /// reasons), each [`WriteError::Refused`]. A write tmux did not answer may still land
-/// ([`WriteError::Late`], #2695).
+/// ([`WriteError::Late`], #2695). One [`ReadPass`], so the row's agent test and its label take one
+/// answer, or one no answer, from at most one read of the agent list (#2683).
 pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), WriteError> {
+    let _pass = ReadPass::begin();
     let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS]).map_err(|e| WriteError::Refused(e.to_string()))?;
     pane_answer(pane, &out).ok_or_else(|| WriteError::Refused(format!("tmux has no pane {pane}")))?;
     let mut f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();

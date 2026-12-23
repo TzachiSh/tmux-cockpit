@@ -2,8 +2,8 @@
 //! pass. The rows after it in that pass take the same no answer without a call, so they are
 //! judged as the first was, and the next pass asks again. `one_row`'s read of one pane is a pass
 //! of its own, however many processes its tree holds; the panel's open of a pane is one pass,
-//! and so is a capture on its own, as a refresh's (#2518), and so is `label_of` (#2683). Its own
-//! test binary: the list is a thread-local, the env process-wide.
+//! and so is a capture on its own, as a refresh's (#2518), and so are `label_of` and `workdir --set`
+//! (#2683). Its own test binary: the list is a thread-local, the env process-wide.
 mod fake;
 
 use cockpit_tui::data::{Field, NoLabel, account_at, label_of, list_panes, pane_dirs};
@@ -108,6 +108,18 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     // no answer (#2683)
     assert_eq!(label_of("%1"), Err(NoLabel::ListUnread), "with the list unread, %1 has no label");
     assert_eq!(calls(), 7, "label_of asks for the list once");
+    // workdir --set's read of %1, the hook's dispatch's too: its agent test and its label take one
+    // no answer. The env above is the child's, COCKPIT_READONLY refusing its write (#2683)
+    let set = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["workdir", "--set", &format!("{d}/bin"), "%1"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&set.stderr).into_owned();
+    assert_eq!(
+        (set.status.code(), said.as_str()),
+        (Some(1), "cockpit-tui: workdir --set: COCKPIT_READONLY is set\n")
+    );
+    assert_eq!(calls(), 8, "workdir --set asks for the list once");
     // #2683: with the list read, who's labels name a pane by its window, and an agent, %4 by its
     // @panestate, by its own name, which is not its window's
     std::fs::write(dir.join("answer"), "").unwrap();
