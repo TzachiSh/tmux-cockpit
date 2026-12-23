@@ -71,11 +71,12 @@ fn rig(t: &Tmp, cwd: &str, opt: &str, said: &str) -> Vec<(&'static str, String)>
     ]);
     std::fs::write(d.join("rows"), board + "\n").unwrap();
     let sh = format!(
-        "case \"$1\" in\nlist-panes) cat '{0}/rows' ;;\n\
+        "{2}case \"$1\" in\nlist-panes) listed \"$@\" < '{0}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{0}/display' ;; *) cat '{0}/rows' ;; esac ;;\n\
          show-option) case \"$*\" in *@cockpit_transcript*) echo '{1}' ;; *) echo '|claude|' ;; esac ;;\nesac\n",
         d.display(),
-        tr.display()
+        tr.display(),
+        fake::LISTED
     );
     fake::stub_tmux(&d.join("tmux"), &sh);
     vec![
@@ -413,11 +414,12 @@ fn a_bound_viewer_reads_its_jobs_transcript_by_the_job_session() {
     set_fields(&t, "rows", &[(Field::Sess.i(), "-"), (Field::JobSess.i(), "sjob")]);
     let d = t.0.display();
     let sh = format!(
-        "case \"$1\" in\nlist-panes) cat '{d}/rows' ;;\n\
+        "{listed}case \"$1\" in\nlist-panes) listed \"$@\" < '{d}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{d}/display' ;; \
          *) cat '{d}/rows' ;; esac ;;\n\
          show-option) case \"$*\" in *@cockpit_job_session*) echo sjob ;; \
-         *@cockpit_agents_glob*) echo '|claude|' ;; esac ;;\nesac\n"
+         *@cockpit_agents_glob*) echo '|claude|' ;; esac ;;\nesac\n",
+        listed = fake::LISTED
     );
     fake::stub_tmux(&t.0.join("tmux"), &sh);
     set(&g, &t, &env);
@@ -430,12 +432,13 @@ fn a_bound_viewer_reads_its_jobs_transcript_by_the_job_session() {
 fn session_shim(t: &Tmp, own: &str, job: &str) {
     let d = t.0.display();
     let sh = format!(
-        "case \"$1\" in\nlist-panes) cat '{d}/rows' ;;\n\
+        "{listed}case \"$1\" in\nlist-panes) listed \"$@\" < '{d}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{d}/display' ;; \
          *) cat '{d}/rows' ;; esac ;;\n\
          show-option) case \"$*\" in *@cockpit_job_session*) echo '{job}' ;; \
          *@cockpit_session*) echo '{own}' ;; \
-         *@cockpit_agents_glob*) echo '|claude|' ;; esac ;;\nesac\n"
+         *@cockpit_agents_glob*) echo '|claude|' ;; esac ;;\nesac\n",
+        listed = fake::LISTED
     );
     fake::stub_tmux(&t.0.join("tmux"), &sh);
 }

@@ -393,7 +393,11 @@ Code's `skills/` (`$CLAUDE_CONFIG_DIR/skills` when that is set, else
 `~/.claude/skills`), so `/cockpit-review` (or "get this reviewed") runs
 `tmux-review --request` from the agent's own pane: one popup, the same
 loop, and the batch comes back as the tool's result (exit 10) instead of a
-paste. `a` there approves as anywhere else. `tmux-review -h` lists each exit
+paste. The popup opens, by name, on the most recently active client attached
+to the agent's session that is not in control mode (#2630). tmux 3.8's
+`list-clients -O activity` sorts the clients by activity time to the microsecond,
+and an exact tie goes to the first by name. With no such client, `--request` says
+so and exits 1. `a` there approves as anywhere else. `tmux-review -h` lists each exit
 code of `--request`, and the skill says what the agent does on each.
 
 You can also leave a requested review for later: `l` at the prompt keeps the
