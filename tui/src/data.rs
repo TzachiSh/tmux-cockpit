@@ -1313,6 +1313,9 @@ impl Pane {
     }
 }
 
+/// The most characters of a spelled [`Label`] a one-line list prints: `msg who`'s (#2683).
+pub const LABEL_MAX: usize = 60;
+
 /// A pane as a person reads it (#1407): its `session:window`, its name, `""` when it has
 /// none (#1409), and its title.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -3127,13 +3130,16 @@ pub struct PaneDir {
     pub dir: String,
     /// @cockpit_session as the pane holds it, empty when unset (#1575)
     pub session: String,
+    /// How a message names the pane ([`row_label`], #2683), `None` while the agent list is unread
+    pub label: Option<Label>,
 }
 
 /// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
 /// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
 /// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Only an agent
 /// with no declared @cockpit_dir has its transcript read (#462), as [`workdir()`] reads it.
-/// Cockpit's own popups are no panes (#1248). Each carries the session its pane publishes (#1575).
+/// Cockpit's own popups are no panes (#1248). Each carries the session its pane publishes (#1575)
+/// and its label ([`row_label`], #2683).
 /// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
 /// leave its pane out.
 pub fn pane_dirs() -> Result<Vec<PaneDir>, String> {
@@ -3161,6 +3167,7 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     }
     let pane = row_pane(f, procs_t, false).map(|(p, _)| p);
     let agent = pane.is_some();
+    let label = row_label(f, pane.as_ref(), agents_read()).ok();
     let base = Candidates {
         pane_cwd: f[Field::Path.i()].to_string(),
         ..row_options(f)
@@ -3186,6 +3193,7 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
         agent,
         dir,
         session: unsentinel(f[Field::Sess.i()]),
+        label,
     })
 }
 
@@ -3505,6 +3513,7 @@ fn name_of(raw: &str) -> String {
 }
 
 /// Why [`label_of`] gives no label. `cockpit-tui label` exits 1 for the first and 3 for the second.
+#[derive(Debug, PartialEq, Eq)]
 pub enum NoLabel {
     /// tmux has no such pane, or is not reachable
     Gone,
@@ -3524,17 +3533,27 @@ pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
     if f.len() < FIELDS_N || pane_answer(pane, &out).is_none() {
         return Err(NoLabel::Gone);
     }
-    agents_read().map_err(|_| NoLabel::ListUnread)?;
-    let p = match row_pane(&f, &mut None, false) {
-        Some((p, _)) => p,
+    let pane = row_pane(&f, &mut None, false).map(|(p, _)| p);
+    row_label(&f, pane.as_ref(), agents_read())
+}
+
+/// [`Pane::full_label`] of one FIELDS row, `pane` the row's [`row_pane`] verdict: an agent's
+/// carries its name, any other pane is named by its window (#2116). `read` is [`agents_read`]'s
+/// answer, and [`NoLabel::ListUnread`] stands for a label while the list is unread, as the window
+/// would stand in for an agent's name. The one rule of [`label_of`] and of [`pane_dirs`]' labels,
+/// which `msg who` prints (#2683).
+fn row_label(f: &[&str], pane: Option<&Pane>, read: Result<(), &str>) -> Result<Label, NoLabel> {
+    read.map_err(|_| NoLabel::ListUnread)?;
+    Ok(match pane {
+        Some(p) => p.full_label(),
         None => Pane {
             wher: f[Field::Wher.i()].into(),
             name: f[Field::Name.i()].into(),
-            role: role_of(&f),
+            role: role_of(f),
             ..Default::default()
-        },
-    };
-    Ok(p.full_label())
+        }
+        .full_label(),
+    })
 }
 
 /// A pane can hold one multi-megabyte line, and the ANSI parser re-runs over the
@@ -4724,11 +4743,36 @@ mod tests {
             agent: true,
             dir: dir.clone(),
             session: uuid.into(),
+            label: None,
         };
-        assert_eq!(pane_dir(&f, &[], &mut None), Some(want));
+        // the label is row_label's, whose rows are below
+        assert_eq!(pane_dir(&f, &[], &mut None).map(|p| PaneDir { label: None, ..p }), Some(want));
         f[Field::Sess.i()] = "-";
         assert_eq!(pane_dir(&f, &[], &mut None).map(|p| p.session), Some(String::new()));
         assert_eq!(pane_dir(&f[..FIELDS_N - 1], &[], &mut None), None);
+    }
+
+    /// #2683: a row's label names a pane that is no agent's by its session:window, its role and its
+    /// window's name, an agent's by its own name, and is none while the agent list is unread.
+    #[test]
+    fn row_label_names_the_pane_by_its_row_and_none_while_the_agent_list_is_unread() {
+        let mut f = ["-"; FIELDS_N];
+        (f[Field::Wher.i()], f[Field::Name.i()], f[Field::Role.i()]) = ("t:1", "w\tx", "lead");
+        let window = Label {
+            wher: "t:1".into(),
+            role: "lead".into(),
+            title: "w x".into(),
+        };
+        assert_eq!(row_label(&f, None, Ok(())), Ok(window));
+        let agent = Pane {
+            wher: "t:1".into(),
+            agent_name: "fixer".into(),
+            name: "w".into(),
+            ..Default::default()
+        };
+        assert_eq!(row_label(&f, Some(&agent), Ok(())).map(|l| l.title), Ok("fixer".into()));
+        assert_eq!(row_label(&f, Some(&agent), Err("unread")), Err(NoLabel::ListUnread));
+        assert_eq!(row_label(&f, None, Err("unread")), Err(NoLabel::ListUnread));
     }
 
     /// #1691: a layout save's row. The session and window off Field::Wher, the window's name and
