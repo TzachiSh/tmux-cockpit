@@ -266,10 +266,16 @@ waited. The ◆ now goes twice with `-q`, and one copy lands, and its reason
 `@cockpit_review_err` once with `-q`, which the next Stop writes again. The drain's take arm
 unsets `@cockpit_review_queued` twice with `-q`: a plain unset on a cut name dropped the
 rename and the show, and the hook said the review was lost with its option and buffer still
-there. A SessionEnd with no folder record (`end_part` in `tui/src/panestate.rs`), which any
-SessionEnd finds with `@cockpit_dir_before` unset, a second one too, unsets `@cockpit_dir` and
-`@cockpit_folder` in its `if-shell` body twice with `-q` each: a plain one on a cut name kept
-the ended claude's folder name and failed the call. These stay as they are:
+there. The drain's else arm, run when its first test reads false, acts only on a test that reads
+1 only when whole and says the option names another buffer: a cut in that first test ran the
+else arm, which unset the option and said the review was lost with its buffer still there. A cut
+now leaves both, and the next Stop drains. A SessionEnd (`end_part` in
+`tui/src/panestate.rs`) unsets `@cockpit_dir` and `@cockpit_folder` twice with `-q` each,
+with a folder record, with a record of no folder, and in the `if-shell` body of no record, which
+any SessionEnd finds with `@cockpit_dir_before` unset, a second one too. A plain unset on a cut
+name kept the ended claude's folder name and failed the call. One `-q` unset kept the folder
+while `@cockpit_cwd` went, so the pane read it as set by hand and the next claude restored it.
+These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the

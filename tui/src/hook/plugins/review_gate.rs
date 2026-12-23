@@ -264,6 +264,11 @@ enum Drain {
 /// twice with -q (#2774): tmux expands its name as a format, and a plain unset on a cut name failed
 /// and dropped the rename and the show, so the drain said the review was lost with its option and
 /// buffer both still there. One -q alone would let the rename go on with the option still set.
+/// The else arm acts only on a test that reads 1 only when whole and says the option holds another
+/// value (#2774): a cut test read empty, tmux ran the else arm, and its bare test of the option
+/// printed the mark and unset it, so the drain said the review was lost with its buffer still
+/// there. A cut now does nothing, and the next Stop drains. tmux reads every expansion after a cut
+/// as empty (format.c, format_check_time), and the 1 is read last, so any cut drops it.
 fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxError>) -> (Drain, u32) {
     if value.is_empty() {
         return (Drain::Nothing, 0);
@@ -277,8 +282,9 @@ fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[
     let unset = crate::data::twice_q(pane, &[("@cockpit_review_queued", None)]).join(" ");
     let take = format!("{unset} ; set-buffer -b {own} -n {mine} ; show-buffer -b {mine} ; delete-buffer -b {mine}");
     let other = format!(
-        "if-shell -F -t {pane} '#{{@cockpit_review_queued}}' {{ display-message -p -t {pane} \
-         '{mark}#{{@cockpit_review_queued}}' ; set-option -pu -t {pane} @cockpit_review_queued }}"
+        "if-shell -F -t {pane} '#{{?#{{&&:#{{@cockpit_review_queued}},#{{!=:#{{@cockpit_review_queued}},{own}}}}},1,0}}' \
+         {{ display-message -p -t {pane} '{mark}#{{@cockpit_review_queued}}' ; set-option -pu -t {pane} \
+         @cockpit_review_queued }}"
     );
     let d = match ask(&["if-shell", "-F", "-t", pane, &test, &take, &other]) {
         Err(TmuxError::Failed(_)) => Drain::Lost(own),
@@ -608,7 +614,7 @@ mod tests {
         "%5",
         "#{==:#{@cockpit_review_queued},cockpit-review-5}",
         "set-option -pqu -t %5 @cockpit_review_queued ; set-option -pqu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-42 ; show-buffer -b cockpit-review-5-drain-42 ; delete-buffer -b cockpit-review-5-drain-42",
-        "if-shell -F -t %5 '#{@cockpit_review_queued}' { display-message -p -t %5 'cockpit-drain-42:#{@cockpit_review_queued}' ; set-option -pu -t %5 @cockpit_review_queued }",
+        "if-shell -F -t %5 '#{?#{&&:#{@cockpit_review_queued},#{!=:#{@cockpit_review_queued},cockpit-review-5}},1,0}' { display-message -p -t %5 'cockpit-drain-42:#{@cockpit_review_queued}' ; set-option -pu -t %5 @cockpit_review_queued }",
     ];
 
     /// #2112: the drain is one call, and its answer names what it did: text handed over, its

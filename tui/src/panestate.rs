@@ -594,8 +594,11 @@ pub fn ended_unset(pane: &str) -> String {
 /// A SessionEnd's folder clauses for `end`, each ending with tmux's `;`, ahead of off's guard, as
 /// agent-state off wrote them (#323, #2116, #1817). [`End::Keep`] has none. A record drops
 /// `@cockpit_dir` and `@cockpit_folder`, and no record drops them only when `@cockpit_dir` is
-/// `@cockpit_cwd`, a test that reads 1 only when whole, its body each unset twice with -q, as a cut
-/// name failed a plain one, kept the ended claude's folder name and exited the call 1 (#2774). Then `@cockpit_cwd`, the record and
+/// `@cockpit_cwd`, a test that reads 1 only when whole. Each of the two goes twice with -q in
+/// either case ([`crate::data::twice_q`]), as tmux expands an option's name as a format: a cut name
+/// failed a plain unset and exited the call 1, and with one -q unset it kept the ended claude's
+/// folder while `@cockpit_cwd` still went, so the pane read that folder as set by hand and the next
+/// claude recorded and restored it (#2774). Then `@cockpit_cwd`, the record and
 /// `@cockpit_claude_pid` go (#2711: a mark left behind would outlive the claude it names), and
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod.
@@ -603,7 +606,10 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
     let mut c = match end {
         End::Keep => return Vec::new(),
-        End::Back(_) | End::Bare => [unset("@cockpit_dir"), unset("@cockpit_folder")].concat(),
+        End::Back(_) | End::Bare => {
+            let folder = crate::data::twice_q(pane, &[("@cockpit_dir", None), ("@cockpit_folder", None)]);
+            folder.into_iter().chain([";"]).map(String::from).collect()
+        }
         End::Unrecorded => {
             let undo = crate::data::twice_q(pane, &[("@cockpit_dir", None), ("@cockpit_folder", None)]).join(" ");
             [
@@ -1915,7 +1921,7 @@ mod tests {
         ]
         .map(|o| format!(" set-option -pqu -t %3 {o} ;"))
         .concat();
-        let dropped = "set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ;";
+        let dropped = "set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ; set-option -pqu -t %3 @cockpit_folder ;";
         assert_eq!(call(End::Keep), format!("{part} {off}"));
         assert_eq!(call(End::Back("/w".into())), format!("{part} {dropped}{tail} {off}"));
         assert_eq!(call(End::Bare), format!("{part} {dropped}{tail} {off}"));

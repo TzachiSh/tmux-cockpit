@@ -42772,6 +42772,50 @@ is "#2774: an uncut Stop in a repo with a change sets the ◆ and writes done" "
 cqrvwalk "$CQD/rv" "" pending
 is "#2774: a Stop's ◆ set cut at any clock call of its call still writes done and sets the ◆" \
     "Js bad=0" "$(cqsumrv)"
+# #2774: review-gate's drain (drain in tui/src/hook/plugins/review_gate.rs), the Stop's one call
+# that hands a queued review over. A cut in its first test, the compare with the pane's own buffer
+# name, read empty, tmux ran the else arm, and its bare test of the option printed the option and
+# unset it: the hook said the review was lost with its buffer still there. The else arm now acts
+# only on a compare read whole that says the option holds another value, so a cut leaves both for
+# the next Stop. cqreset queues the review, its buffer holding x, and the pane's folder is one with
+# no repo. Each J of the drain's call is cut in turn, and each wants x handed over as the Stop's
+# additionalContext, or the option and the buffer both kept, and no lost review said.
+CQDRB="cockpit-review-${CQP#%}"
+cqK() {
+    env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR="$CQD/cfg" \
+        TMUX="$SOCKDIR/$CQ,0,0" TMUX_PANE="$CQP" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" \
+        sub-reconcile < "$CQD/stop.json" > "$CQD/dout" 2>/dev/null
+}
+# [J]: one Stop from cqdrreset, cut at J or uncut. Prints handed, kept, or what the pane holds or
+# the check read's words, then lost=1 when the hook said the review was lost, and its words.
+cqdrreset() {
+    cqreset running =/b "" ""
+    cqt set -p -t "$CQP" @cockpit_dir "$CQD/w" \; set -p -t "$CQP" @cockpit_cwd "$CQD/w"
+}
+cqdr() {
+    local g b said
+    cqdrreset; : > "$CQD/inv"
+    if [ -n "${1:-}" ]; then cqat "$1" cqK; else cqK; fi
+    said=$(grep -F 'the review queued for ' "$CQD/inv" | sed 's/^[0-9]* //' | head -c 300 | tr '\n' '|')
+    if grep -qF '"additionalContext":"x"' "$CQD/dout"; then g=handed
+    elif g=$(cqread '#{@cockpit_review_queued}'); then
+        b=$(cqt show-buffer -b "$CQDRB")
+        if [ "$g|$b" = "$CQDRB|x" ]; then g=kept; else g="left [$g|$b]"; fi
+    fi
+    printf '%s lost=%s said=[%s]' "$g" "$(case $said in *'is lost'*) echo 1 ;; *) echo 0 ;; esac)" "$said"
+}
+is "#2774: an uncut Stop hands the queued review over and says nothing lost" "handed lost=0 said=[]" "$(cqdr)"
+cqdrreset; : > "$CQD/inv"; CQN=$(cqcount cqK)
+cqdrm=0 cqdr1="" cqdrn=0
+for j in $(cqcalljs 'if-shell -F -t [^ ]* #[{]==:#[{]@cockpit_review_queued[}]' "$CQN"); do
+    cqdrn=$((cqdrn + 1))
+    CQDRS="J=$j $(cqdr "$j")"
+    case $CQDRS in "J=$j handed lost=0 "* | "J=$j kept lost=0 "*) ;;
+        *) cqdrm=$((cqdrm + 1)); [ -n "$cqdr1" ] || cqdr1=$CQDRS ;; esac
+done
+is "#2774: a Stop's drain cut at any clock call of its call hands the review over or keeps it, never says it lost" \
+    "Js bad=0" "$([ "$cqdrn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdrm${cqdr1:+, first $cqdr1 of the $cqdrn Js of $CQN}"
+unset CQDRB CQDRS; unset -f cqK cqdrreset cqdr
 unset -f cqcalljs cqrvreset cqrvwalk cqsumrv
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
