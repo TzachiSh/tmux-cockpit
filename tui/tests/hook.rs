@@ -3896,7 +3896,7 @@ fn routed_logged(name: &str, trace: &str, switch: &str, read: &str, cut: &str, m
          esac\n\
          [ -z \"$STUB_MARK\" ] || for a; do case $a in *cockpit-mark:*)\n\
          n=$(($(cat '{d}/marks' 2>/dev/null || echo 0) + 1)); echo $n > '{d}/marks'\n\
-         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:42; fi\n\
+         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:%5:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:%5:42; fi\n\
          break ;; esac; done\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
@@ -4609,7 +4609,7 @@ fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", pre.as_str()], "{calls}");
     assert!(
-        pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pqu -t %5 @cockpit_agentview ; "),
         "{pre}"
     );
 }
@@ -5413,7 +5413,7 @@ fn a_post_tool_use_edit_through_post_tool_lists_its_file_and_writes_running_with
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", post.as_str()], "{calls}");
     assert!(
-        post.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        post.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pqu -t %5 @cockpit_agentview ; "),
         "{post}"
     );
     let (us, path) = writes.trim_end_matches('\n').split_once('\t').unwrap_or_default();
