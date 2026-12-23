@@ -408,6 +408,19 @@ fn one_unanswered_read_of_the_agent_list_holds_for_gathers_folder() {
     assert_eq!(gather("%1").map(|x| x.work), Err(why));
 }
 
+/// #2467: a row tmux cut short of FIELDS, which still names the pane, is a read tmux did not answer
+/// whole, as `workdir` takes it (exit 3): gather says so, and names no folder off the cut row.
+#[test]
+fn a_pane_row_cut_short_leaves_gathers_folder_unknown() {
+    let g = fake::env_lock();
+    let t = Tmp::new("short-row");
+    let env = rig(&t, &t.sub("cwd"), "", "");
+    std::fs::write(t.0.join("rows"), "%1\u{1f}w:0\u{1f}win\n").unwrap();
+    set(&g, &t, &env);
+    let why = format!("{}, so the folder of %1 is not known", cockpit_tui::data::ROW_UNREAD);
+    assert_eq!(gather("%1").map(|x| x.work), Err(why));
+}
+
 /// #460: gather reads `@cockpit_job_name` and `@cockpit_job`, the name cleaned
 /// (a pane title); with neither, no job.
 #[test]
