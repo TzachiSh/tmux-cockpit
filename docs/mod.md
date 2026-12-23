@@ -25,7 +25,7 @@ hooks keep every other state change.
 | `turn.complete` on the main loop, reason `aborted` (Esc or Ctrl-C) | `turn.end`, outcome `aborted` |
 | `turn.complete` on the main loop, reason `error` (an API error) | `turn.end`, outcome `error` |
 | `turn.complete` on the main loop, reason `answer` | `input.ended` |
-| `turn.start` on the main loop | `turn.start`, which lifts `done` to `running`: a prompt queued during a turn runs its `UserPromptSubmit` at Enter, so the next turn it starts after `Stop` gets no settings hook, and without the mod reads `done` until its first tool call (#2799) |
+| `turn.start` on the main loop | `turn.start`, which lifts `done` or `error` to `running`: a prompt queued during a turn runs its `UserPromptSubmit` at Enter, so the next turn it starts after `Stop` gets no settings hook, and without the mod reads `done` until its first tool call (#2799) |
 | anything else: a refusal, a subagent's turn, any other event | nothing |
 
 Settings `Stop` does not fire on an interrupted turn, so before the mod the
