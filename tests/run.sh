@@ -41321,8 +41321,11 @@ oc_got=$(oc_popups --browse "$OCP")
     "$TMUX_REAL" -L "$OCO" capture-pane -p -t rc:0 2>/dev/null | tr '\n' ';')"
 is "#2630: o on C0 opens the files popup on C0, and its re-entry carries C0" "1" "$oc_got"
 # #2765: o on a dead pane, which tmux gives no folder: tmux-open-path says so on C0 and exits 0,
-# so no pane goes to view mode, "returned 1" (#493). Waited for and counted as prefix s's row
-# in #494's block does.
+# so its job leaves no "returned 1" in view mode (#493). The stand-in board answers 1 to every
+# verb but --version, so the hooks the new window runs (agent-state's sweep, the layout save)
+# put their own "returned 1" lines on the dead pane before o is pressed: the row counts only the
+# lines that name tmux-open-path, read joined (-J), as tmux wraps a long one. The line is waited
+# for and counted as prefix s's row in #494's block does.
 "$TMUX_REAL" -L "$OCS" set-option -g remain-on-exit on >/dev/null 2>&1
 "$TMUX_REAL" -L "$OCS" new-window -t s: -c "$OCD/w" 'exit 0' >/dev/null 2>&1
 until_out 1 "$TMUX_REAL" -L "$OCS" display-message -p -c "$OC0" '#{pane_dead}'
@@ -41330,22 +41333,20 @@ oc_said() {
     "$TMUX_REAL" -L "$OCS" show-messages 2>/dev/null | grep -v ' command: ' |
         grep -cF 'cockpit: the pane has no folder'
 }
-oc_modes() {                  # the modes of every pane, and how many show "returned"
+oc_ret() {                    # the "returned" lines that name tmux-open-path, on every pane
     local p
-    printf '%s|%s' \
-        "$("$TMUX_REAL" -L "$OCS" list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)" \
-        "$(for p in $("$TMUX_REAL" -L "$OCS" list-panes -a -F '#{pane_id}'); do
-               "$TMUX_REAL" -L "$OCS" capture-pane -p -M -t "$p"
-           done | grep -c returned)"
+    for p in $("$TMUX_REAL" -L "$OCS" list-panes -a -F '#{pane_id}'); do
+        "$TMUX_REAL" -L "$OCS" capture-pane -p -J -M -t "$p"
+    done | grep -c 'tmux-open-path.*returned'
 }
 "$TMUX_REAL" -L "$OCS" switch-client -c "$OC0" -T cockpit >/dev/null 2>&1
 rc_keys "$OCO" 0 o
 until_out '[1-9]*' oc_said >/dev/null
-for _ in $(seq 1 30); do [ "$(oc_modes)" = "0|0" ] || break; sleep 0.1; done
-ocm=$(oc_modes)
-is "#2765: o on a dead pane says it has no folder once and puts no pane in view mode" "1|0|0" \
+for _ in $(seq 1 30); do [ "$(oc_ret)" = 0 ] || break; sleep 0.1; done
+ocm=$(oc_ret)
+is "#2765: o on a dead pane says it has no folder once, and its job leaves no returned line" "1|0" \
    "$(oc_said)|$ocm"
-unset -f oc_said oc_modes; unset ocm
+unset -f oc_said oc_ret; unset ocm
 "$TMUX_REAL" -L "$OCO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OCS" kill-server >/dev/null 2>&1
 unset -f oc_popups; unset oc_got oc_hp
