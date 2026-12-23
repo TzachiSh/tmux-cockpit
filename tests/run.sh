@@ -41466,6 +41466,25 @@ if [ "$cr0$cr1" = 10 ]; then cr_got="C0:1 C1:0"; else
 fi
 is "#2630: the review's loop says its line on the client that pressed, not the most recent one" \
     "C0:1 C1:0" "$cr_got"
+# --request opens its popup on the client pane_client picks, the session's most recent, and hands
+# that client to the loop it runs there (REVIEW_CLIENT), so the loop's line lands on it too. C1
+# takes a key last, so it is the one picked; with no client handed over, the loop's line would go
+# to the popup's stderr and be logged for no client.
+cr_n0=$(cr_log | grep -c '')
+rc_keys "$CRO" 1 z
+until_out "$CR1" "$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}'
+env TMUX="$SOCKDIR/$CRS,0,0" COCKPIT_TUI_BIN="$CRD/tui" XDG_STATE_HOME="$CRD/state" \
+    PATH="$CRD/bin:$PATH" timeout 30 "$DIR/scripts/tmux-review" --request "$CRP" \
+    </dev/null >/dev/null 2>&1
+until_out 1 cr_said
+cr_l=$(cr_new)
+cr0=$(grep -cF -- "$CR0 message: $cr_want" <<< "$cr_l")
+cr1=$(grep -cF -- "$CR1 message: $cr_want" <<< "$cr_l")
+if [ "$cr0$cr1" = 01 ]; then cr_got="C0:0 C1:1"; else
+    cr_got="C0:$cr0 C1:$cr1|recent: $("$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}' \
+        2>/dev/null)|log: $(tr '\n' ';' <<< "$cr_l")"
+fi
+is "#2630: --request's loop says its line on the client its popup opened on" "C0:0 C1:1" "$cr_got"
 "$TMUX_REAL" -L "$CRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$CRS" kill-server >/dev/null 2>&1
 rm -rf "$CRD"; unset -f cr_log cr_new cr_said; unset CRS CRO CRD CRP CR0 CR1 cr_want cr0 cr1 cr_got cr_l cr_n0

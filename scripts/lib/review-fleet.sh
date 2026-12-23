@@ -77,10 +77,11 @@ request() {                   # <pane>
     rm -f -- "$sess/rc"
     # -T is a tmux format, so a # in the path would expand: fesc. The command is
     # not a format (measured on 3.8). popup_sh builds it, so a fish default-shell runs
-    # the loop and gets its status too (#1441).
+    # the loop and gets its status too (#1441). The loop gets the popup's client, so its lines
+    # are said there (say_to, #2630).
     t=${root/#"$HOME/"/\~/}
-    cmd=$(popup_sh 'REVIEW_PANE_ID=$1 "$2" --loop "$3" "$4"; echo $? > "$5"' \
-        "$pane" "$SELF" "$root" "$store" "$sess/rc")
+    cmd=$(popup_sh 'REVIEW_PANE_ID=$1 REVIEW_CLIENT=$6 "$2" --loop "$3" "$4"; echo $? > "$5"' \
+        "$pane" "$SELF" "$root" "$store" "$sess/rc" "$client")
     tmux display-popup -E -c "$client" -t "$pane" -w "$pw" -h "$ph" \
         -T "$(fesc " review · requested · $t ")" "$cmd" 2>/dev/null
     rc=$(cat -- "$sess/rc" 2>/dev/null); rm -f -- "$sess/rc"
