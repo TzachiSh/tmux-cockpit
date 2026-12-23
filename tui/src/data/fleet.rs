@@ -5,7 +5,7 @@
 //! `COCKPIT_FLEET_PARALLEL=8`). The board runs [`locate_then_count`] instead,
 //! one diff scan per folder, so a slow repo holds up no other (#2363), and its
 //! repo and branch land before its counts.
-use super::gitsafe::{NoStat, NotRun, PROBE_WAIT, Stat, is_sha, run_by, tree_stat};
+use super::gitsafe::{Head, NoStat, NotRun, PROBE_WAIT, Stat, head, is_sha, run_by, tree_stat};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
@@ -15,17 +15,18 @@ use std::time::{Duration, Instant};
 pub const PARALLEL: usize = 8;
 
 /// `loc_of`'s `repo⑂branch[ · wt name]`, the `±` string and the repo root;
-/// all empty outside a repo. A folder whose git dirs do not resolve (#2094), or
-/// whose rev-parse answer [`parse`] refuses (#2328), has an empty loc and root,
-/// and [`UNRESOLVED`] for its `±` string.
+/// all empty outside a repo. A folder whose git dirs do not resolve (#2094), whose
+/// rev-parse answer [`parse`] refuses (#2328), or whose HEAD [`head_at`] cannot read
+/// (#2467), has an empty loc and root, and [`UNRESOLVED`] for its `±` string.
 pub type Facts = (String, String, String);
 
 /// The `±` string, and the stat the row shows, of a folder in a repo whose git
 /// dir or common dir, as rev-parse printed them, does not resolve (#2094): one
 /// removed after rev-parse answered, say. Or whose rev-parse answer has a shape
-/// [`parse`] refuses, as a newline in a printed path gives (#2328). Which repo
-/// the folder is in, and whether it is a linked worktree, then are not known, so
-/// the row names no repo and no branch, and no diff scan runs for it.
+/// [`parse`] refuses, as a newline in a printed path gives (#2328). Or whose HEAD
+/// [`head_at`] cannot read (#2467). Which repo the folder is in, and whether it is a
+/// linked worktree, then are not known, so the row names no repo and no branch, and
+/// no diff scan runs for it.
 pub const UNRESOLVED: &str = "unresolved";
 
 /// The `±` string, and the stat the row shows, of a folder with no counts yet
@@ -55,8 +56,8 @@ pub const GIT_UNWAITED: &str = "git wait failed";
 pub enum Located {
     /// a relative path, or one outside a repo
     NoRepo,
-    /// in a repo whose git dir or common dir does not resolve, or whose
-    /// rev-parse answer [`parse`] refuses ([`UNRESOLVED`])
+    /// in a repo whose git dir or common dir does not resolve, whose rev-parse
+    /// answer [`parse`] refuses, or whose HEAD [`head_at`] cannot read ([`UNRESOLVED`])
     Unresolved,
     /// its rev-parse ran past [`PROBE_WAIT`] ([`GIT_TIMED_OUT`])
     TimedOut,
@@ -218,11 +219,12 @@ where
 }
 
 /// Where one absolute path is, from one rev-parse fork: its root, the git dir
-/// as rev-parse printed it, and the row's `loc` ([`loc_of`]).
+/// as rev-parse printed it, and the row's `loc` ([`loc_of`]), its branch and worktree
+/// from [`head_at`] on the git dir rev-parse found (#2467).
 /// [`Located::Unresolved`] when the git dir or the common dir does not resolve
-/// ([`real`]), as the repo and the worktree are not known then (#2094), and when
+/// ([`real`]), as the repo and the worktree are not known then (#2094), when
 /// rev-parse answered but [`parse`] refused the answer's shape: the fields are
-/// not known then either (#2328). [`Located::NoRepo`] for a relative path, or
+/// not known then either (#2328), and when [`head_at`] cannot read HEAD. [`Located::NoRepo`] for a relative path, or
 /// outside a repo, where rev-parse prints nothing. [`Located::TimedOut`] past
 /// [`PROBE_WAIT`] (#2367), [`Located::WaitFailed`] when the wait for it failed (#2459).
 pub(crate) fn probe(p: &str) -> Located {
@@ -230,27 +232,20 @@ pub(crate) fn probe(p: &str) -> Located {
     if !Path::new(p).is_absolute() {
         return Located::NoRepo;
     }
-    let args = [
-        "rev-parse",
-        "--show-toplevel",
-        "--absolute-git-dir",
-        "--git-common-dir",
-        "HEAD",
-        "--abbrev-ref",
-        "HEAD",
-    ];
+    let args = ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
     let out = match run_by(p, &[], None, &args, Instant::now() + PROBE_WAIT) {
         Ok((_, out)) => out,
         Err(NotRun::Late) => return Located::TimedOut,
         Err(NotRun::WaitFailed(_)) => return Located::WaitFailed,
     };
     let out = String::from_utf8_lossy(&out);
-    let Some([root, gd, common, head, sha]) = parse(&out) else {
+    let Some([root, gd, common]) = parse(&out) else {
         return if out.is_empty() { Located::NoRepo } else { Located::Unresolved };
     };
-    match real(p, &gd).zip(real(p, &common)) {
-        Some((git_dir, common)) => Located::Repo {
-            loc: loc_of(&root, &git_dir, &common, &head, &sha),
+    let placed = real(p, &gd).zip(real(p, &common));
+    match placed.and_then(|(git_dir, common)| Some((head_at(&git_dir)?, common))) {
+        Some((at, common)) => Located::Repo {
+            loc: loc_of(&root, &common, &at),
             root,
             gitdir: gd,
         },
@@ -294,21 +289,14 @@ pub fn stat_text(loc: &str, pm: &str) -> String {
 /// What a linked worktree's `loc` carries after the branch.
 const WT: &str = " · wt ";
 
-/// The rev-parse lines as `[root, git dir, common dir, branch, sha]`, from one
-/// of two shapes only (#2328): a newline inside a printed path adds a line and
-/// shifts every field after it, and no rev-parse flag quotes the paths. A born
-/// HEAD gives exactly five lines, the fourth a full sha ([`is_sha`]). An unborn
-/// HEAD stops rev-parse after it echoes the word: exactly four lines, the last
-/// `HEAD`, and no sha. Any other answer is None, four lines with another last
-/// line too (git < 2.25 can skip the toplevel).
-fn parse(out: &str) -> Option<[String; 5]> {
+/// The rev-parse lines as `[root, git dir, common dir]`: exactly three (#2328), as a
+/// newline inside a printed path adds a line and shifts every field after it, and no
+/// rev-parse flag quotes the paths. Any other answer is None, two lines too (git <
+/// 2.25 can skip the toplevel).
+fn parse(out: &str) -> Option<[String; 3]> {
     let l: Vec<&str> = out.lines().collect();
-    let (head, sha) = match l.len() {
-        5 if is_sha(l[3]) => (l[4], l[3]),
-        4 if l[3] == "HEAD" => (l[3], ""),
-        _ => return None,
-    };
-    Some([l[0], l[1], l[2], head, sha].map(String::from))
+    let [root, gd, common] = l[..] else { return None };
+    Some([root, gd, common].map(String::from))
 }
 
 /// `d` as an absolute path with no symlinks, read relative to `dir`: rev-parse
@@ -322,19 +310,74 @@ fn base(p: &str) -> &str {
     p.trim_end_matches('/').rsplit('/').next().unwrap_or(p)
 }
 
+/// What a git dir's HEAD names (#2467): a branch, born or not, or a detached HEAD's sha cut
+/// to 7 characters.
+#[derive(Debug, PartialEq, Eq)]
+pub enum At {
+    Branch(String),
+    Detached(String),
+}
+
+/// What [`head_at`] reads in a git dir: what its HEAD names, and whether the git dir is a
+/// linked worktree's.
+#[derive(Debug, PartialEq, Eq)]
+pub struct HeadAt {
+    pub at: At,
+    pub linked: bool,
+}
+
+/// The one reading of a git dir's HEAD and commondir (#2467). A symbolic HEAD names its branch,
+/// born or not, with `refs/heads/` cut off, and a ref outside it as written. A sha is a detached
+/// HEAD, cut to 7. A reftable repo's HEAD file names `refs/heads/.invalid` whatever HEAD holds,
+/// so then, and only then, git is asked: symbolic-ref, else [`head`]'s rev-parse for a detached
+/// head. A git too old to read the repo, an unreadable HEAD or one of any other shape gives None:
+/// no label is better than a false one. Linked when `commondir` names a folder, read as git does:
+/// its line with a trailing LF and CR cut, relative to the git dir unless absolute.
+pub fn head_at(gitdir: &str) -> Option<HeadAt> {
+    let g = Path::new(gitdir);
+    let file = std::fs::read_to_string(g.join("HEAD")).ok()?;
+    let line = file.trim_end_matches(['\n', '\r']);
+    let at = match line.strip_prefix("ref: ") {
+        Some("refs/heads/.invalid") => reftable(gitdir)?,
+        Some(r) => At::Branch(r.strip_prefix("refs/heads/").unwrap_or(r).to_string()),
+        None if is_sha(line) => At::Detached(line[..7].to_string()),
+        None => return None,
+    };
+    let linked = std::fs::read_to_string(g.join("commondir")).is_ok_and(|c| {
+        let c = c.trim_end_matches(['\n', '\r']);
+        !c.is_empty() && g.join(c).is_dir()
+    });
+    Some(HeadAt { at, linked })
+}
+
+/// A reftable repo's HEAD, from git run in its git dir (#2467): the branch symbolic-ref names,
+/// else the commit [`head`] reads, cut to 7. None when git cannot read it.
+fn reftable(gitdir: &str) -> Option<At> {
+    let run = |args: &[&str]| run_by(gitdir, &[], None, args, Instant::now() + PROBE_WAIT);
+    if let Ok((Some(0), out)) = run(&["symbolic-ref", "--short", "-q", "HEAD"]) {
+        let b = String::from_utf8_lossy(&out).trim_end().to_string();
+        return (!b.is_empty()).then_some(At::Branch(b));
+    }
+    match head(run) {
+        Ok(Head::Commit(sha)) => Some(At::Detached(sha[..7].to_string())),
+        _ => None,
+    }
+}
+
 /// The row's `loc` (#312): `repo⑂branch`, plus ` · wt name` in a linked
-/// worktree, where repo is the main checkout's (or a bare repo's) name; a
-/// detached HEAD is `@` and its short sha. `gitdir` and `common` are absolute.
+/// worktree, where repo is the main checkout's (or a bare repo's) name, from the
+/// absolute `common`; a detached HEAD is `@` and its short sha. What HEAD names and
+/// whether the worktree is linked are [`head_at`]'s (#2467).
 /// A worktree of a `--separate-git-dir` repo is named after that storage dir.
-pub fn loc_of(top: &str, gitdir: &str, common: &str, head: &str, sha: &str) -> String {
+pub fn loc_of(top: &str, common: &str, head: &HeadAt) -> String {
     if top.is_empty() {
         return String::new();
     }
-    let at = match (head, sha.get(..7).unwrap_or(sha)) {
-        ("HEAD", s) if !s.is_empty() => format!("@{s}"),
-        (h, _) => h.to_string(),
+    let at = match &head.at {
+        At::Branch(b) => b.clone(),
+        At::Detached(s) => format!("@{s}"),
     };
-    if gitdir == common {
+    if !head.linked {
         return format!("{}⑂{at}", base(top));
     }
     let repo = match common.trim_end_matches('/').strip_suffix("/.git") {
@@ -455,71 +498,175 @@ mod tests {
 
     const SHA: &str = "1b94824e58760c4d8308732ec959978728b96452";
 
+    fn on(b: &str, linked: bool) -> HeadAt {
+        HeadAt {
+            at: At::Branch(b.into()),
+            linked,
+        }
+    }
+
     #[test]
     fn a_main_checkout_reads_repo_and_branch() {
-        assert_eq!(loc_of("/x/api", "/x/api/.git", "/x/api/.git", "main", SHA), "api⑂main");
+        assert_eq!(loc_of("/x/api", "/x/api/.git", &on("main", false)), "api⑂main");
     }
 
     #[test]
     fn a_linked_worktree_names_the_main_repo_and_the_worktree() {
-        let l = loc_of("/x/w1", "/x/m/.git/worktrees/w1", "/x/m/.git", "feat", SHA);
-        assert_eq!(l, "m⑂feat · wt w1");
+        assert_eq!(loc_of("/x/w1", "/x/m/.git", &on("feat", true)), "m⑂feat · wt w1");
     }
 
     #[test]
     fn a_worktree_of_a_bare_repo_drops_the_dot_git() {
-        let l = loc_of("/x/bw", "/x/b.git/worktrees/bw", "/x/b.git", "main", SHA);
-        assert_eq!(l, "b⑂main · wt bw");
+        assert_eq!(loc_of("/x/bw", "/x/b.git", &on("main", true)), "b⑂main · wt bw");
     }
 
     #[test]
     fn a_detached_head_reads_as_its_short_sha() {
-        assert_eq!(loc_of("/x/api", "/x/api/.git", "/x/api/.git", "HEAD", SHA), "api⑂@1b94824");
-        let l = loc_of("/x/w1", "/x/m/.git/worktrees/w1", "/x/m/.git", "HEAD", SHA);
-        assert_eq!(l, "m⑂@1b94824 · wt w1");
-    }
-
-    #[test]
-    fn an_unborn_branch_has_no_sha_and_keeps_head() {
-        assert_eq!(loc_of("/x/e", "/x/e/.git", "/x/e/.git", "HEAD", ""), "e⑂HEAD");
+        let off = |linked| HeadAt {
+            at: At::Detached("1b94824".into()),
+            linked,
+        };
+        assert_eq!(loc_of("/x/api", "/x/api/.git", &off(false)), "api⑂@1b94824");
+        assert_eq!(loc_of("/x/w1", "/x/m/.git", &off(true)), "m⑂@1b94824 · wt w1");
     }
 
     #[test]
     fn odd_shapes_never_panic() {
-        assert_eq!(loc_of("", "", "", "", ""), "");
-        assert_eq!(loc_of("/x/api", "/x/api/.git", "/x/api/.git", "HEAD", "1b9"), "api⑂@1b9");
+        assert_eq!(loc_of("", "", &on("", false)), "");
     }
 
     #[test]
-    fn rev_parse_output_reads_born_unborn_and_broken() {
-        let born = format!("/x/m\n/x/m/.git\n.git\n{SHA}\nmain\n");
-        assert_eq!(parse(&born), Some(["/x/m", "/x/m/.git", ".git", "main", SHA].map(String::from)));
-        // rev-parse dies at an unborn HEAD after echoing the word: four lines
-        let unborn = "/x/e\n/x/e/.git\n.git\nHEAD\n";
-        let want = ["/x/e", "/x/e/.git", ".git", "HEAD", ""];
-        assert_eq!(parse(unborn), Some(want.map(String::from)));
-        assert_eq!(parse("/x/m\n/x/m/.git\n"), None);
+    fn rev_parse_output_reads_three_lines_only() {
+        assert_eq!(
+            parse("/x/m\n/x/m/.git\n.git\n"),
+            Some(["/x/m", "/x/m/.git", ".git"].map(String::from))
+        );
+        // git < 2.25 in a bare repo prints no toplevel line
+        assert_eq!(parse("/x/m/.git\n.git\n"), None);
         assert_eq!(parse(""), None);
     }
 
     #[test]
-    fn four_lines_are_unborn_only_when_the_last_is_head() {
-        // git < 2.25 in a bare repo prints no toplevel line and carries on
-        assert_eq!(parse(&format!("/x/b.git\n.\n{SHA}\nmain\n")), None);
+    fn an_answer_with_a_newline_in_a_path_is_no_facts() {
+        // #2328: the toplevel "/x/a\nb" takes two lines, so the answer has four
+        assert_eq!(parse("/x/a\nb\n/g/s.git\n/g/s.git\n"), None);
     }
 
-    #[test]
-    fn a_born_answer_with_a_newline_in_a_path_is_no_facts() {
-        // #2328: the common dir "/c\n<40 hex digits>" takes two lines, so the fourth
-        // line looks like a sha and only the count of six refuses the answer
-        assert_eq!(parse(&format!("/x/w\n/x/w/.git\n/c\n{SHA}\n{SHA}\nmain\n")), None);
+    /// A git dir for one row of [`head_at`], under [`fresh`]: `HEAD` holds `head`, and
+    /// `commondir` holds `common` when given, made with the folder it names.
+    fn gitdir(name: &str, sub: &str, head: &str, common: Option<&str>) -> (std::path::PathBuf, String) {
+        let d = fresh(name);
+        let g = d.join(sub);
+        std::fs::create_dir_all(&g).unwrap();
+        std::fs::write(g.join("HEAD"), head).unwrap();
+        if let Some(c) = common {
+            std::fs::create_dir_all(g.join(c)).unwrap();
+            std::fs::write(g.join("commondir"), format!("{c}\n")).unwrap();
+        }
+        (d, g.display().to_string())
     }
 
+    /// [`head_at`] of one fixture, its folder removed after.
+    fn read_at(name: &str, sub: &str, head: &str, common: Option<&str>) -> Option<HeadAt> {
+        let (d, g) = gitdir(name, sub, head, common);
+        let got = head_at(&g);
+        std::fs::remove_dir_all(&d).unwrap();
+        got
+    }
+
+    /// #2467: a main checkout's git dir names its branch and has no commondir.
     #[test]
-    fn an_unborn_answer_with_a_newline_in_a_path_is_no_facts() {
-        // #2328: the toplevel "/x/a\nb" takes two lines, which gives an unborn
-        // HEAD's answer the five lines of a born one; its fourth is no sha
-        assert_eq!(parse("/x/a\nb\n/g/s.git\n/g/s.git\nHEAD\n"), None);
+    fn head_at_reads_a_branch() {
+        assert_eq!(
+            read_at("branch", ".git", "ref: refs/heads/feat/x\n", None),
+            Some(on("feat/x", false))
+        );
+    }
+
+    /// #2467: a linked worktree's git dir has a commondir, relative to it, naming the main one.
+    #[test]
+    fn head_at_reads_a_linked_worktree_through_commondir() {
+        let got = read_at("linked", "m/.git/worktrees/w1", "ref: refs/heads/fix/wt\n", Some("../.."));
+        assert_eq!(got, Some(on("fix/wt", true)));
+    }
+
+    /// #2467: a submodule's git dir under the parent's .git/modules has no commondir: its common
+    /// dir is itself, and it is no linked worktree.
+    #[test]
+    fn head_at_reads_a_submodule_as_no_worktree() {
+        assert_eq!(
+            read_at("submodule", "p/.git/modules/s", "ref: refs/heads/main\n", None),
+            Some(on("main", false))
+        );
+    }
+
+    /// #2467: a bare repo's worktree has a commondir naming the bare repo.
+    #[test]
+    fn head_at_reads_a_bare_repos_worktree() {
+        let got = read_at("bare", "b.git/worktrees/bw", "ref: refs/heads/main\n", Some("../.."));
+        assert_eq!(got, Some(on("main", true)));
+    }
+
+    /// #2467: a detached HEAD is its sha cut to 7, a SHA-256 one too.
+    #[test]
+    fn head_at_cuts_a_detached_sha_to_7() {
+        let off = |s: &str| {
+            Some(HeadAt {
+                at: At::Detached(s.into()),
+                linked: false,
+            })
+        };
+        assert_eq!(read_at("detached", ".git", &format!("{SHA}\n"), None), off("1b94824"));
+        let long = format!("{SHA}{}", &SHA[..24]);
+        assert_eq!(read_at("detached256", ".git", &format!("{long}\n"), None), off("1b94824"));
+    }
+
+    /// #2467: a HEAD of no known shape, as an empty one, gives no label.
+    #[test]
+    fn head_at_gives_no_label_for_a_head_of_no_shape() {
+        assert_eq!(read_at("noshape", ".git", "1b9\n", None), None);
+        assert_eq!(read_at("empty", ".git", "", None), None);
+    }
+
+    /// #2467: a HEAD written on Windows ends in CRLF, and the CR is no part of the branch.
+    #[test]
+    fn head_at_drops_a_crlf_heads_cr() {
+        assert_eq!(read_at("crlf", ".git", "ref: refs/heads/main\r\n", None), Some(on("main", false)));
+    }
+
+    /// #2467: a ref outside refs/heads is named as HEAD writes it, as the bar's label did.
+    #[test]
+    fn head_at_names_a_ref_outside_refs_heads_as_written() {
+        let got = read_at("remote", ".git", "ref: refs/remotes/o/x\n", None);
+        assert_eq!(got, Some(on("refs/remotes/o/x", false)));
+    }
+
+    /// #2467: a HEAD that cannot be read gives no label. Skipped where it still reads (root).
+    #[test]
+    fn head_at_gives_no_label_for_an_unreadable_head() {
+        use std::os::unix::fs::PermissionsExt;
+        let (d, g) = gitdir("unreadable", ".git", "ref: refs/heads/main\n", None);
+        let head = Path::new(&g).join("HEAD");
+        std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read(&head).is_ok();
+        let got = head_at(&g);
+        std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        if readable {
+            eprintln!("SKIP: a mode 000 HEAD still reads here");
+            return;
+        }
+        assert_eq!(got, None);
+    }
+
+    /// #2467: a commondir naming no folder is no linked worktree.
+    #[test]
+    fn head_at_reads_a_commondir_naming_no_folder_as_no_worktree() {
+        let (d, g) = gitdir("nocommon", ".git", "ref: refs/heads/main\n", None);
+        std::fs::write(Path::new(&g).join("commondir"), "../gone\n").unwrap();
+        let got = head_at(&g);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got, Some(on("main", false)));
     }
 
     /// #2328: in a repo whose folder is named "a\nb", rev-parse's fields shift,
