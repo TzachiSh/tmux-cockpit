@@ -34636,6 +34636,15 @@ is "#2746: a listing that fails after the split cannot tell, and the pane keeps 
     "2|1|✕ cockpit: cannot tell whether the resume of ${SID:0:8} started: $rs_ref" \
     "$(rs_panes "$R")|$(rs_marks "$R")|$rs_note"
 "$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# #2746: a resume lists the panes through tui_panes twice, before the split and after it. In a
+# TMPDIR of its own, nothing is left once the board has ended: neither tui_panes' file nor the
+# board's dir. Before, tui_panes armed cleanup_traps of its own, which replaced board_rm's trap.
+mkdir "$RSD/rstmp"
+R=$(rs_agent "$SID")
+RS_ENV="TMPDIR=$(tq "$RSD/rstmp")" rs_run "resume $R" "$SID" >/dev/null
+is "#2746: a resume leaves nothing in TMPDIR once the board ends: tui_panes' file, board's dir" \
+    "2|0" "$(rs_panes "$R")|$(ls -A "$RSD/rstmp" | wc -l | tr -d ' ')"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
 unset -f rs_marks; unset rs_note rs_ref
 # #2567: with no -c the board knows no client, so resume splits nothing, runs no
 # claude, and comes back with need_client's note.
