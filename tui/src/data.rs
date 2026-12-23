@@ -1651,8 +1651,7 @@ pub(crate) fn version_shaped(s: &str) -> bool {
 /// field whose newline, tab and `\x1f` print as spaces, in one class, so a value cannot split a
 /// row or a field. A macro, so [`FIELDS`], a `concat!` const, holds it too. FIELDS, the sessions
 /// popup's message, the poller's scan (`poll::tick`) and `cockpit-tui panes` read their options
-/// through it (#2718). It gives the text the nested three-step form gave, one substitution after
-/// another, in one pass.
+/// through it (#2718).
 macro_rules! clean_option {
     ($name:literal) => {
         concat!("#{s/[\n\t\u{1f}]/ /:#{", $name, "}}")
@@ -2124,8 +2123,8 @@ const FIELDS: &str = concat!(
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
-/// format (#1374). Each field opens `#{`, and a `\037` inside one is the `s/\037/ /` that
-/// strips it from the value, so the separators are the `\037`s before a `#`.
+/// format (#1374). Each field opens `#{`, and a `\037` inside one is the one in
+/// `clean_option!`'s class, `[\n\t\x1f]`, so the separators are the `\037`s before a `#`.
 pub const FIELDS_N: usize = {
     let b = FIELDS.as_bytes();
     let (mut i, mut n) = (0, 1);
