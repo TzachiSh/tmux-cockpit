@@ -28444,7 +28444,7 @@ is "a clear tmux does not answer is said as one that may still land, not as one 
 alstc=$(als_text)
 case $alstc in
     *"could not be checked for the token"*) alstr=refused ;;
-    *"tmux did not answer delete-buffer in 2 s; it may still do it"*) alstr=said ;;
+    *"a tmux buffer that holds the token: tmux did not answer delete-buffer in 2 s; it may still do it"*) alstr=said ;;
     *) alstr=unsaid ;;
 esac
 case $alstc in *"removed 1 tmux buffers that held the token"*) alstr="$alstr|removed" ;; esac

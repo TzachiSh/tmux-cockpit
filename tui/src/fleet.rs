@@ -1548,10 +1548,10 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
                     said.push(format!("removed {} tmux buffers that held the token", dropped.gone));
                 }
                 if let Some(e) = dropped.late {
-                    said.push(e.to_string());
+                    said.push(format!("a tmux buffer that holds the token: {e}"));
                 }
-                if let Some(e) = dropped.stopped {
-                    said.push(e.refused_as(|why| format!("the tmux buffers could not be checked for the token: {why}")));
+                if let Some(why) = dropped.stopped {
+                    said.push(format!("the tmux buffers could not be checked for the token: {why}"));
                 }
                 return (said, true);
             }
@@ -1587,19 +1587,20 @@ fn clear_window() -> Result<(), String> {
 }
 
 /// What [`drop_token_buffers`] did: how many buffers it deleted, the first delete tmux did not
-/// answer, which may still land (#2695), and why it stopped before it checked every buffer.
+/// answer, which may still land (#2695), and why it stopped before it checked every buffer, in
+/// tmux's words.
 struct Dropped {
     gone: usize,
     late: Option<crate::data::WriteError>,
-    stopped: Option<crate::data::WriteError>,
+    stopped: Option<String>,
 }
 
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
 /// mode leaves it. Each buffer is read into this process and compared here: no text of one is
 /// printed, logged or kept. A buffer that holds the token among other text stays. A delete tmux did
 /// not answer may still land, and the other buffers are still checked (#2695). A read that fails, or
-/// a delete tmux refuses, stops it, as [`WriteError::Refused`](crate::data::WriteError::Refused):
-/// the buffers not checked may still hold the token.
+/// a delete tmux refuses, stops it, with tmux's words: the buffers not checked may still hold the
+/// token.
 fn drop_token_buffers(token: &str) -> Dropped {
     use crate::data::WriteError;
     let mut d = Dropped {
@@ -1610,7 +1611,7 @@ fn drop_token_buffers(token: &str) -> Dropped {
     let names = match crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]) {
         Ok(names) => names,
         Err(e) => {
-            d.stopped = Some(WriteError::Refused(e.to_string()));
+            d.stopped = Some(e.to_string());
             return d;
         }
     };
@@ -1618,7 +1619,7 @@ fn drop_token_buffers(token: &str) -> Dropped {
         let text = match crate::data::tmux_said(&["show-buffer", "-b", b]) {
             Ok(text) => text,
             Err(e) => {
-                d.stopped = Some(WriteError::Refused(e.to_string()));
+                d.stopped = Some(e.to_string());
                 return d;
             }
         };
@@ -1631,7 +1632,7 @@ fn drop_token_buffers(token: &str) -> Dropped {
                 d.late.get_or_insert(e);
             }
             Err(e) => {
-                d.stopped = Some(e);
+                d.stopped = Some(e.to_string());
                 return d;
             }
         }
