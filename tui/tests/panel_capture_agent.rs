@@ -94,7 +94,7 @@ fn the_capture_carries_the_boards_agent_facts() {
     };
     let rows = [("an agent pane", &agent, Some(facts)), ("a shell pane", &shell, None)];
     for (name, id, want) in rows {
-        let c = capture(id).unwrap_or_else(|| panic!("{name}: no capture"));
+        let c = capture(id).unwrap_or_else(|why| panic!("{name}: no capture: {why}"));
         assert_eq!(c.agent, want, "{name}");
         let mut old = Capture {
             agent: Some(AgentFacts {
@@ -103,7 +103,7 @@ fn the_capture_carries_the_boards_agent_facts() {
             }),
             ..Default::default()
         };
-        assert!(old.refresh(id), "{name}: the live pane read as gone");
+        assert_eq!(old.refresh(id), Ok(()), "{name}: the live pane read as gone");
         assert_eq!(old.agent, want, "{name}, refreshed");
     }
 }

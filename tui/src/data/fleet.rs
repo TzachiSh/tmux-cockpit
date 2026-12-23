@@ -388,6 +388,32 @@ fn reftable<E>(run: impl Fn(&[&str]) -> Result<(Option<i32>, Vec<u8>), E>) -> Re
     })
 }
 
+/// The status bar's branch label for a pane whose folder is `dir` (#2467), the shape the bar
+/// has always shown: the branch, or `@` and a detached HEAD's 7, cut to 24
+/// characters, or in a linked worktree that cut to 20, a space, `⑂` and the worktree's name, the
+/// git dir's last part, cut to 14. The repo is the one `dir` walks up to with no fork
+/// ([`super::activein::repo_at`]), and its HEAD is [`head_at`]'s within `end`. None outside a
+/// repo, and for a HEAD that cannot be read or names an empty branch, or git past `end`.
+pub fn bar_label(dir: &str, end: Instant) -> Option<String> {
+    let (_, gd) = super::activein::repo_at(dir)?;
+    // built from `dir` and a `.git` file read as UTF-8, so always UTF-8: the ? is the type's
+    let gd = gd.to_str()?;
+    let h = head_at(gd, end).ok()??;
+    let at = match h.at {
+        At::Branch(b) => b,
+        At::Detached(s) => "@".to_string() + &s,
+    };
+    if at.is_empty() {
+        return None;
+    }
+    let cut = |s: &str, n: usize| s.chars().take(n).collect::<String>();
+    Some(if h.linked {
+        format!("{} ⑂{}", cut(&at, 20), cut(base(gd), 14))
+    } else {
+        cut(&at, 24)
+    })
+}
+
 /// The row's `loc` (#312): `repo⑂branch`, plus ` · wt name` in a linked
 /// worktree, where repo is the main checkout's (or a bare repo's) name, from the
 /// absolute `common`; a detached HEAD is `@` and its short sha. What HEAD names and
@@ -935,5 +961,66 @@ mod tests {
         assert_eq!((file.trim_end(), made, detached), ("ref: refs/heads/.invalid", true, true));
         let want = format!("@{}", sha.get(..7).unwrap_or("none"));
         assert_eq!((unborn.as_str(), on.as_str(), off), ("main", "main", want));
+    }
+    /// One folder for a [`bar_label`] row: `top` holds a `.git` directory whose HEAD is `head`,
+    /// or with `wt` a `.git` file naming a linked worktree `wt` of a main repo beside it, its git
+    /// dir under `m/.git/worktrees` with a commondir. The label of `top/sub`, the folder removed.
+    fn label_at(name: &str, head: &str, wt: Option<&str>) -> Option<String> {
+        let d = fresh(name);
+        let top = d.join("top");
+        std::fs::create_dir_all(top.join("sub")).unwrap();
+        match wt {
+            None => {
+                std::fs::create_dir_all(top.join(".git")).unwrap();
+                std::fs::write(top.join(".git/HEAD"), head).unwrap();
+            }
+            Some(w) => {
+                let g = d.join("m/.git/worktrees").join(w);
+                std::fs::create_dir_all(&g).unwrap();
+                std::fs::write(g.join("HEAD"), head).unwrap();
+                std::fs::write(g.join("commondir"), "../..\n").unwrap();
+                std::fs::write(top.join(".git"), format!("gitdir: ../m/.git/worktrees/{w}\n")).unwrap();
+            }
+        }
+        let got = bar_label(&top.join("sub").display().to_string(), soon());
+        std::fs::remove_dir_all(&d).unwrap();
+        got
+    }
+
+    /// #2467: the bar's label, the shape it has always shown. A branch is cut to 24 characters, not
+    /// bytes; in a linked worktree the branch is cut to 20 and the worktree's name, its git dir's
+    /// last part, to 14, after a space and ⑂; a detached HEAD is @ and 7. An empty branch, and a
+    /// folder in no repo, give no label.
+    #[test]
+    fn bar_label_is_the_bars_shape() {
+        let long = "ref: refs/heads/feature/日本語のブランチ名ですとても長いです\n";
+        assert_eq!(
+            label_at("bar24", long, None).as_deref(),
+            Some("feature/日本語のブランチ名ですとても長い")
+        );
+        let wt = label_at("barwt", "ref: refs/heads/abcdefghijklmnopqrstuvwxyz\n", Some("worktree-name-long"));
+        assert_eq!(wt.as_deref(), Some("abcdefghijklmnopqrst ⑂worktree-name-"));
+        let off = label_at("bardetached", &format!("{SHA}\n"), None);
+        assert_eq!(off.as_deref(), Some("@1b94824"));
+        assert_eq!(label_at("barempty", "ref: refs/heads/\n", None), None);
+        let d = fresh("barnone");
+        let none = bar_label(&d.display().to_string(), soon());
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(none, None, "a folder in no repo");
+    }
+
+    /// #2467: a reftable repo's branch reaches the bar, where its HEAD file names only
+    /// refs/heads/.invalid. A git that cannot make one skips.
+    #[test]
+    fn bar_label_reads_a_reftable_repos_branch() {
+        let d = fresh("barreftable");
+        if git_out(&d, &["init", "-q", "-b", "rt-main", "--ref-format=reftable"]).is_none() {
+            std::fs::remove_dir_all(&d).unwrap();
+            crate::out::err_line("SKIP: this git cannot make a reftable repo (git init --ref-format=reftable)");
+            return;
+        }
+        let got = bar_label(&d.display().to_string(), soon());
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got.as_deref(), Some("rt-main"));
     }
 }
