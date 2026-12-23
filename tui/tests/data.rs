@@ -2417,6 +2417,32 @@ fn the_last_tool_uses_error_flag_is_read() {
     assert_eq!(got, [false, true, false, false], "ok, is_error, unanswered, an older failure");
 }
 
+/// #2671: the fetch reads whether a claude's last turn was cut with Esc off its transcript, so `m`
+/// is not offered on a claude with no state from its hooks whose newest turn row is the interrupt
+/// marker. Rows: such a claude, pid 4242 as `@cockpit_claude_pid` names it, after a turn that
+/// ended, which is offered, and after one cut with Esc, which is not.
+#[test]
+fn a_claude_whose_last_turn_was_cut_is_not_offered_switch() {
+    let r = Rig::new("cutswitch");
+    let pid = r.dir.join("proc/4242");
+    std::fs::create_dir_all(r.dir.join("proc/self/task")).unwrap();
+    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
+    std::fs::write(pid.join("task/4242/children"), "").unwrap();
+    std::fs::write(pid.join("comm"), "claude\n").unwrap();
+    let stat = "4242 (claude) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0\n";
+    std::fs::write(pid.join("stat"), stat).unwrap();
+    let prompt = typed_row("run the build in the background");
+    let end = "{\"type\":\"assistant\",\"timestamp\":\"2026-08-27T00:00:06.000Z\",\"message\":{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Started it.\"}]}}\n";
+    r.transcript("s1", &(prompt.clone() + end));
+    r.transcript("s2", &(prompt + &typed_row("[Request interrupted by user]")));
+    let mark = [(Field::Pid.i(), "4242"), (Field::ClaudePid.i(), "4242:987654")];
+    let fresh = |id: &str, sess: &str| set_fields(&hooked(id, "-", sess), &mark);
+    r.rows(&[fresh("%1", "s1"), fresh("%2", "s2")]);
+    let ps = list_panes().unwrap();
+    let offered: Vec<bool> = ["%1", "%2"].iter().map(|id| cockpit_tui::board::switchable(get(&ps, id))).collect();
+    assert_eq!(offered, [true, false], "a turn that ended, then one cut with Esc");
+}
+
 /// #657 review (review657g): the tracked-only stat over each shape a tree can take.
 /// `g` is committed with six lines; each row is (name, setup, diffstat's line).
 #[test]
