@@ -452,7 +452,11 @@ tv=$(tui_check); tui_rc=$?
 case $tui_rc in
     0) hook_abi_ok
        case $? in
-           0) ;;
+           # The hooks run bar-branch with its output dropped (#2467), so a board that meets
+           # TUI_MIN but was built before bar-branch is said here, once a load: a bare call
+           # gives its usage, and an older board's is tui_stale's "unknown screen".
+           0) bb=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" bar-branch 2>&1 >/dev/null)
+              ! tui_stale "$?" /dev/stdin <<< "$bb" || lhint "tmux-cockpit: $TUI_BUILD_MSG" ;;
            3) tui_silent "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
            4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
            *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
