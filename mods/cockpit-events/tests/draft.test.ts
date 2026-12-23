@@ -1,0 +1,221 @@
+// The draft mark's contract (draft.js, #2673): what the mod has agent-state's account-mod draft
+// write into its pane's @cockpit_draft as the person's prompt box fills and empties, for auto mode's switch,
+// which restarts a pane only while the mark reads 0 for the claude the pane runs. Each test drives
+// the module through a stand-in for the mods API: the pane's TMUX_PANE, the claude's CLAUDE_PID,
+// the box at the start, and the verb's runs, which it keeps. No tmux and no verb run.
+import { expect, test } from 'claude-code/testing'
+
+import { draft, draftStart, mark } from '../hooks/draft.js'
+
+const OK = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+const VERB = ['/mod/../../scripts/agent-state', 'account-mod', '%3', 'draft']
+// Lets every promise that can settle settle: a hook module has no timers, as account.test.ts says.
+const settle = async () => {
+  for (let i = 0; i < 1000; i++) await Promise.resolve()
+}
+
+type Hook = (...args: unknown[]) => unknown
+type Init = { env?: Record<string, string>; timeoutMs?: number }
+
+// A pane %3 whose verb keeps each run's argv and init and answers with `answer` (OK when it gives
+// none), a box that holds `box` at the start, in `state` so a test can change it, and the hooks
+// draft() registers, by event, with the matcher each was given.
+function world(answer: (n: number) => unknown = () => OK, pane: string | undefined = '%3', box = '') {
+  const runs: { argv: readonly string[]; init: Init }[] = []
+  const env = { CLAUDE_PID: '42' }
+  const state = { box }
+  const $ = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => (name === 'TMUX_PANE' ? pane : undefined) },
+    prompt: { read: async () => ({ text: state.box, cursor: state.box.length }) },
+    process: {
+      hookEnv: async () => env,
+      run: async (argv: readonly string[], init: Init) => {
+        runs.push({ argv, init })
+        return answer(runs.length)
+      },
+    },
+  }
+  const hooks: Record<string, Hook> = {}
+  const matchers: Record<string, unknown> = {}
+  draft((name: string, ...rest: unknown[]) => {
+    hooks[name] = rest[rest.length - 1] as Hook
+    if (rest.length > 1) matchers[name] = rest[0]
+  })
+  // each run's value, each checked to be the verb for %3 with this claude's CLAUDE_PID, bounded
+  const marks = () =>
+    runs.map(({ argv, init }) => {
+      expect(argv.slice(0, 4)).toEqual(VERB)
+      expect(argv).toHaveLength(5)
+      expect(init).toEqual({ env: { CLAUDE_PID: '42' }, timeoutMs: 1500 })
+      return argv[4]
+    })
+  return { $, runs, hooks, matchers, marks, env, state }
+}
+
+test('a session start writes the box as it stands: 0 when empty, 1 when it holds text', async () => {
+  const empty = world()
+  await draftStart(empty.$)
+  expect(empty.marks()).toEqual(['0'])
+  // a start also comes at an enable or a reload, with the person's text in the box
+  const typed = world(undefined, '%3', 'half a prompt')
+  await draftStart(typed.$)
+  expect(typed.marks()).toEqual(['1'])
+})
+
+test('the mark is written only when the box goes from empty to text or back', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await mark(w.$, true)
+  await mark(w.$, false)
+  await mark(w.$, false)
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '0', '1'])
+})
+
+test('each edit marks the box it leaves, and a change but a clear marks the box as it stands', async () => {
+  const w = world()
+  await draftStart(w.$)
+  const edit = (text: string) => w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text, cursor: text.length }))
+  const change = (text: string, kind: string) =>
+    w.hooks['prompt.change'](w.$, { text, cursor: 0, origin: { kind } }, async (e: unknown) => e)
+  expect(await edit('h')).toEqual({ text: 'h', cursor: 1 })
+  await mark(w.$, true)
+  await change('', 'clear')
+  await mark(w.$, true)
+  await edit('')
+  await mark(w.$, false)
+  await change('up', 'history')
+  await mark(w.$, true)
+  await change('', 'undo')
+  await mark(w.$, false)
+  expect(w.marks()).toEqual(['0', '1', '0', '1', '0'])
+})
+
+test('a clear keeps the 1, and the prompt the person sends writes the box once the hooks beneath ran', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await w.hooks['prompt.change'](w.$, { text: '', cursor: 0, origin: { kind: 'clear' } }, async (e: unknown) => e)
+  expect(w.matchers['prompt.submit']).toEqual({ origin: { kind: 'composer' } })
+  let entered = () => {}
+  const beneath = new Promise<void>(r => (entered = r))
+  const sent = w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => {
+    await beneath
+    return { text: e.text }
+  })
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  entered()
+  expect(await sent).toEqual({ text: 'go' })
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test("text typed while the submit's hooks run keeps the 1 the submit would have cleared", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  let entered = () => {}
+  const beneath = new Promise<void>(r => (entered = r))
+  const sent = w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => {
+    await beneath
+    return { text: e.text }
+  })
+  await settle()
+  w.state.box = 'x'
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'x', cursor: 1 }))
+  entered()
+  await sent
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test('a nested claude, whose write agent-state answers 3, writes no more marks', async () => {
+  const w = world(n => (n === 2 ? { ...OK, exitCode: 3 } : OK))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await mark(w.$, false)
+  await mark(w.$, true)
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test('a prompt a hook beneath dropped writes nothing', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(await w.hooks['prompt.submit'](w.$, { text: 'go' }, async () => ({ drop: 'no' }))).toEqual({ drop: 'no' })
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test('a write the verb refuses is tried once more at once, and not again', async () => {
+  const w = world(n => (n === 2 ? { ...OK, exitCode: 1 } : OK))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1'])
+})
+
+test('a write that fails twice, refused or rejected, is written again at the next edit', async () => {
+  const w = world(n => {
+    if (n === 2) return { ...OK, exitCode: 4 }
+    if (n === 3) throw new Error('no verb here')
+    return OK
+  })
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await mark(w.$, true)
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1', '1'])
+})
+
+test('a hookEnv that rejects runs no verb, and the next edit tries again', async () => {
+  const w = world()
+  await draftStart(w.$)
+  w.$.process.hookEnv = async () => {
+    throw new Error('hookEnv refused')
+  }
+  await mark(w.$, true)
+  w.$.process.hookEnv = async () => w.env
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test('a 1 still running holds the 0 after it until it ends', async () => {
+  let release = () => {}
+  const gate = new Promise<void>(r => (release = r))
+  const w = world(n => (n === 2 ? gate.then(() => OK) : OK))
+  await draftStart(w.$)
+  const one = mark(w.$, true)
+  const zero = mark(w.$, false)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  release()
+  await one
+  await zero
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test('an unload of the plugin unsets the mark before the end goes on', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.matchers['session.end']).toEqual({ reason: 'unload' })
+  let seen: string[] = []
+  const r = await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => {
+    seen = w.marks()
+    return { sessionId: 's' }
+  })
+  expect(r).toEqual({ sessionId: 's' })
+  expect(seen).toEqual(['0', '1', '-'])
+})
+
+test('outside tmux no verb runs', async () => {
+  const w = world(undefined, undefined)
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.runs).toEqual([])
+})

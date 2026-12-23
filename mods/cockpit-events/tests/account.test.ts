@@ -109,6 +109,8 @@ function world($: Engine, on: On, w: World = {}) {
       if (keeps > 1 && w.after !== undefined) return { ...RUN, stdout: `${w.after}\n` }
       return { ...RUN, ...w.keep }
     }
+    // the draft mark's verb, which the session start runs (draft.js, #2673): not the account mod's
+    if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'account-mod' && args[2] === 'draft') return RUN
     if (cmd?.endsWith('/../../scripts/agent-state')) {
       if (w.state === 'throw') throw new Error('spawn EACCES')
       told.push(args)

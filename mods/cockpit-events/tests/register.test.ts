@@ -260,3 +260,45 @@ test('a session start whose TMUX_PANE read rejects makes the start hook reject, 
   expect(start).toBeDefined()
   await expect(start!(mod, e, async (x: unknown) => x)).rejects.toThrow('env.get refused TMUX_PANE')
 })
+
+// #2673: register.js's two draft lines, through register() with an on of the test's own: its one
+// session.start hook writes the draft mark for the box as it stands, and draft(on) registers the
+// edit hook, whose edit then marks the box it leaves. The start's $ holds what its four parts
+// read (wakes.js countAtStart, send.js sendTool, account.js accountStart, draft.js draftStart).
+test('register() starts the draft mark at the session start and hooks the edits', async () => {
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register((event: string, ...rest: unknown[]) => {
+    if (event === 'session.start' || event === 'prompt.edit') hooks[event] = rest[rest.length - 1] as Hook
+    return { catch: () => undefined }
+  })
+  const store: Record<string, unknown> = {}
+  const runs: (readonly string[])[] = []
+  const mod = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => (name === 'TMUX_PANE' ? '%9' : undefined) },
+    session: { id: async () => SID },
+    store: {
+      get: async (key: string) => store[key],
+      set: async (key: string, value: unknown) => void (store[key] = value),
+    },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    prompt: { read: async () => ({ text: 'half', cursor: 4 }) },
+    process: {
+      hookEnv: async () => ({ CLAUDE_PID: '42' }),
+      run: async (argv: readonly string[]) => {
+        runs.push(argv)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      },
+    },
+  }
+  const drafts = () => runs.filter(a => a[1] === 'account-mod' && a[3] === 'draft').map(a => a.slice(2).join(' '))
+  expect(hooks['session.start']).toBeDefined()
+  await hooks['session.start']!(mod, { cwd: '/' }, async (x: unknown) => x)
+  expect(drafts()).toEqual(['%9 draft 1'])
+  expect(hooks['prompt.edit']).toBeDefined()
+  await hooks['prompt.edit']!(mod, { text: 'half' }, async () => ({ text: '', cursor: 0 }))
+  // a hook module has no timers: the write settles through promises alone
+  for (let i = 0; i < 1000 && drafts().length < 2; i++) await Promise.resolve()
+  expect(drafts()).toEqual(['%9 draft 1', '%9 draft 0'])
+})

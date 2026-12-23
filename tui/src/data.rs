@@ -3333,12 +3333,29 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// transcript and start folder, its subagent count, its foreground and agent-view marks, the review
 /// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
-/// mark and what it said (#1817), which are [`BILL`], and the claude process its SessionStart
-/// named (#2290). The folder the pane works in, `@cockpit_dir`,
-/// `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it outlives the
-/// claude, and the new one starts in it. Nor are the poller's job binding, which is not about the
-/// pane's own claude, and the names and baskets a person or the plugin set.
-pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + BILL.len()] = joined(HOOKS_RECORD, &BILL);
+/// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
+/// named (#2290), and the mod's draft mark ([`DRAFT`], #2673). The folder the pane works in,
+/// `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it
+/// outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
+/// not about the pane's own claude, and the names and baskets a person or the plugin set.
+pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + MOD_RECORD.len()] = joined(HOOKS_RECORD, &MOD_RECORD);
+
+/// #2673: what the account mod writes about the claude it runs in: [`BILL`] and [`DRAFT`]. A
+/// restart forgets them ([`CLAUDE_RECORD`]) and so does a SessionEnd but a clear's or a resume's
+/// (`panestate`, End::Keep). A SessionStart
+/// of another claude drops [`BILL`] alone: the new claude's mod writes its draft mark at its own
+/// start, and a drop at the hook's SessionStart could come after it.
+pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
+
+/// #2673: the account mod's draft mark (mods/cockpit-events/hooks/draft.js): `0 <pid>:<start>`
+/// while the person's prompt box is empty, `1 <pid>:<start>` while it holds text, each naming the
+/// claude the mod runs in as [`@cockpit_claude_pid`](CLAUDE_RECORD) does. The mod writes it
+/// through agent-state's `account-mod <pane> draft`, whose launch gate lets no nested claude
+/// write it (#2797).
+/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether someone types
+/// there. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
+/// ([`when_no_draft`]).
+pub(crate) const DRAFT: &str = "@cockpit_draft";
 
 /// #2290: the account mod's bill, its token file, its mark and what it said (#1817), which go with
 /// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
@@ -3357,7 +3374,7 @@ pub(crate) fn loaded_claude(mark: &str) -> Option<&str> {
     mark.strip_prefix("loaded ")
 }
 
-/// [`CLAUDE_RECORD`] but [`BILL`].
+/// [`CLAUDE_RECORD`] but [`MOD_RECORD`].
 const HOOKS_RECORD: &[&str] = &[
     "@panestate",
     "@panestate_msg",
@@ -3407,6 +3424,38 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
         .map(String::from)
         .collect()
 }
+
+/// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for the claude
+/// the pane runs, its `@cockpit_claude_pid`, and that claude's turn is over, `@panestate` `done`
+/// or `error`, all read in the same call. A `0` of a claude that ended with no SessionEnd, or of
+/// a mod since turned off, names a claude the pane no longer runs, and a prompt sent since the
+/// switch read the pane has made it `running`. The test is an `if-shell -F` that picks its `1`
+/// after every compare, so a test tmux's format time limit cuts reads "" and runs nothing, as an
+/// unset or `1` mark does, and one with no `@cockpit_claude_pid` does too. This test is the one
+/// place that decides whether a pane with no mark restarts (#2673: the owner's call). Its other
+/// branch prints [`LEFT`], which the caller reads in tmux's answer. `args` stand as tmux would
+/// read them as its own arguments: a lone `;` ends a command, and one that ends in `\;`
+/// ([`crate::branch::semi_esc`]) holds a `;` there. In the branch, which tmux parses as one
+/// command string and expands no format in, a `;` stays bare and every other argument goes in
+/// single quotes, each `'` in it as `'\''`. A key pressed after this call's test and before its
+/// respawn is not seen: the mark's write is one call of the mod's after the key.
+pub(crate) fn when_no_draft(pane: &str, args: &[String]) -> Vec<String> {
+    let word = |a: &str| {
+        let a = a.strip_suffix("\\;").map_or_else(|| a.to_string(), |s| format!("{s};"));
+        format!("'{}'", a.replace('\'', "'\\''"))
+    };
+    let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
+    let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
+    let over = "#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}";
+    let test = format!("#{{?#{{&&:{mine},{over}}},1,0}}");
+    let left = format!("display-message -p {LEFT}");
+    ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
+        .map(String::from)
+        .to_vec()
+}
+
+/// #2673: what [`when_no_draft`]'s other branch prints: the pane's draft mark did not read `0`.
+pub(crate) const LEFT: &str = "cockpit-draft-left";
 
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
 /// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, and the account
@@ -4908,6 +4957,42 @@ mod tests {
         for not in ["s1", "x", "3F2A9C0D-1E4B-4A67-8C9D-0E1F2A3B4C5D"] {
             assert_eq!(session_cfg(not, "", "/c"), None, "{not:?}");
         }
+    }
+
+    /// #2673: the restart auto mode sends runs only on a whole `0` of the draft mark that names the
+    /// pane's claude, while that claude's turn is over, its arguments quoted for tmux's parse of the
+    /// branch: a `;` bare, a `\;` as the `;` tmux read it as, a `'` kept, and a `#` left for the
+    /// command's own read, as the branch expands no format. Its other branch prints LEFT.
+    #[test]
+    fn the_draft_gate_runs_the_restart_on_a_whole_0_alone() {
+        let args = [
+            "respawn-pane",
+            "-k",
+            "-t",
+            "%5",
+            "-c",
+            "/w/a##b'c\\;",
+            "run it",
+            ";",
+            "set-option",
+            "-pqu",
+            "-t",
+            "%5",
+            DRAFT,
+        ]
+        .map(String::from);
+        let want = [
+            "if-shell",
+            "-F",
+            "-t",
+            "%5",
+            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}},1,0}",
+            "'respawn-pane' '-k' '-t' '%5' '-c' '/w/a##b'\\''c;' 'run it' ; 'set-option' '-pqu' '-t' '%5' '@cockpit_draft'",
+            "display-message -p cockpit-draft-left",
+        ]
+        .map(String::from);
+        assert_eq!(when_no_draft("%5", &args), want);
+        assert!(CLAUDE_RECORD.contains(&DRAFT) && MOD_RECORD.contains(&DRAFT) && !BILL.contains(&DRAFT));
     }
 
     /// #1604: `f` as tmux reads it once [`forget_claude`] has unset [`CLAUDE_RECORD`]: each FIELDS

@@ -7,9 +7,10 @@ adapter of the agent-event schema
 ([cli.md](reference/cli.md#the-agent-event-line-v2)). `install.sh --hooks`
 installs it beside the settings hooks (see Installing it). It also holds the
 receiving half of the wake limit (see Wake limit), a tool that sends a
-message to another session and wakes it (see Send tool), and the account
+message to another session and wakes it (see Send tool), the account
 mod, which sends a pane's model requests on the account the cockpit bills it
-to (see Account switch).
+to (see Account switch), and the draft mark, which tells auto mode whether the
+person has text in the prompt box (see Draft mark).
 
 Its plugin name and its folder are both `cockpit-events`. Claude Code reserves
 plugin names that start with `claude-` for Anthropic's own plugins.
@@ -673,6 +674,56 @@ account's name goes to agent-state as the bill names it, unredacted:
 agent-state takes only letters, digits, `_` and `-`, a name holds no secret,
 and a redacted name would no longer match its account.
 
+## Draft mark
+
+`hooks/draft.js` writes `@cockpit_draft` on the mod's own pane, for auto
+mode's switch, which restarts a pane only while the mark reads `0`
+([accounts.md](accounts.md), #2673). Claude Code's settings hooks and status
+line give no text the person has not sent: `UserPromptSubmit` runs only once
+a prompt is submitted (code.claude.com/docs/en/hooks). A mod's `prompt.edit`
+fires on each edit of the person's draft, and `prompt.change` on what no edit
+did: a submit or a clear that empties the box, a recalled history entry, a
+plugin's fill (API types, `prompt.edit`, `prompt.change`). The built-in
+guard passes over neither: its list of a user's hooks that do not run holds
+no `prompt.*` event but `compose`, `section`, `context` and `attachment`
+(code.claude.com/docs/en/plugins/mods/admin.md, "Know which hooks of a
+user's mod don't run").
+
+The mark is `0 <pid>:<start>` while the box is empty and `1 <pid>:<start>`
+while it holds text, naming the claude the mod runs in by the `CLAUDE_PID`
+that `$.process.hookEnv()` gives, as the account mod's `loaded` mark does. It
+holds no text. At the session's start the mod writes the box as it stands
+(`$.prompt.read()`), since a start also comes at an enable or a reload with
+text in the box. Then each edit writes the box it leaves, and each
+`prompt.change` but one of kind `clear` the box as it stands. A clear keeps
+the mark: the kind covers "a submit took the draft, a clear, a stash" (API
+types, `PromptChangeOrigin`), and the prompt the person sends writes the box
+as it stands at `prompt.submit` (origin `composer`) once the hooks beneath it
+ran, the `UserPromptSubmit` settings hooks among them, so text typed while
+they ran still reads `1`. A prompt a hook dropped writes nothing. An unload of
+the plugin (`session.end`, reason `unload`) unsets the mark, and its end waits
+for that write.
+
+Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
+board check and the launch gate every `account-mod` word asks (#2797). Its `0`
+and `1` name the claude as `loaded` does, with `loaded`'s exits. A claude -p
+that a turn's Bash runs inherits the pane's `TMUX_PANE` and loads the mod too:
+its word writes nothing and exits 3, and the mod then writes no more draft
+marks in that claude. Else it sets the mark twice with `-q` in one tmux call:
+tmux reads an option's name as a format, and its format time limit can cut it,
+which fails that one set, while one call takes one cut. A cut of both copies
+leaves the mark before. The mod writes only when the mark changes, one write
+at a time in the order the edits came, so a late `1` never lands after a `0`,
+and no keystroke waits for it. A write the verb refuses, or a run that
+rejects, is tried once more at once, as one paste is one edit and no edit may
+follow, and after a second failure the next edit or change writes again.
+
+Auto mode trusts a `0` only for the claude `@cockpit_claude_pid` names, so
+a `0` that outlives its claude, one killed with no `SessionEnd`, leaves the
+pane. A restart and a `SessionEnd` unset the mark, but for a `/clear` or a
+resume, after which the same claude goes on. An unset mark is a pane auto
+mode leaves: nobody can tell whether someone types there.
+
 ## How it runs
 
 - `register.js` hooks `turn.complete`, and keeps no state between those events.
@@ -684,7 +735,10 @@ and a redacted name would no longer match its account.
   `prompt.submit`, `session.load` and `session.end`, and keeps its queue
   in a module variable. The start hook also awaits `account.js`'s start, which
   forgets the pane's engine requests and marks nothing, and `account.js` adds
-  the account mod's `http.fetch` hook. `send.js` adds the send tool's hook on
+  the account mod's `http.fetch` hook. Last it awaits `draft.js`'s start,
+  which writes the draft mark for the box as it stands, and `draft.js` adds
+  the draft mark's hooks on `prompt.edit`, `prompt.change`, `prompt.submit`
+  and `session.end` (see Draft mark). `send.js` adds the send tool's hook on
   `tool.run`,
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
