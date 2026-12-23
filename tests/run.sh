@@ -17068,6 +17068,16 @@ if RQEDASH=$(command -v dash); then
 else
     bad "dash is installed, to read a command as a shell with no \$'...' does (#1189)" "dash" "none"
 fi
+# #2467: a folder whose name holds a newline comes back whole from pane_workdir, as the board's one
+# read takes the cwd last, with only tmux's own newline cut. A plain pane, so the cwd is the folder.
+RQNL="$RQED/n
+l"
+mkdir -p "$RQNL"
+RQEP3=$("$TMUX_REAL" -L "$RQE" new-window -d -P -F '#{pane_id}' -t t: -c "$RQNL" 'exec sleep 300' 2>/dev/null)
+RQEK=$("$TMUX_REAL" -L "$RQE" display -p '#{socket_path}')
+is "pane_workdir gives a folder whose name holds a newline back whole (#2467)" "$RQNL|0" \
+   "$(TMUX="$RQEK,0,0" bash -c 'd=$(. "$1/scripts/lib/workdir.sh" && pane_workdir "$2"); rc=$?
+      printf "%s|%s" "$d" "$rc"' _ "$DIR" "$RQEP3" 2>&1)"
 unset -f rqe_cmd
 "$TMUX_REAL" -L "$RQE" kill-server >/dev/null 2>&1
 fi
@@ -18519,7 +18529,6 @@ case \$WD_CT in
     ok)      printf '%s\n' "$WD/other" ;;
     rel)     printf 'repo\n' ;;
     gone)    printf '%s\n' "$WD/no-such" ;;
-    two)     printf '%s\n%s\n' "$WD/other" "$WD/other" ;;
     empty)   ;;
     fail)    printf '%s\n' "$WD/other"; exit 1 ;;
     noagent) exit 1 ;;
@@ -18552,7 +18561,7 @@ wd_lib() {                    # <board> <code> <args...>: the code, after lib/wo
 is "a stub's absolute directory is taken" "1 $WD/other" "$(wd_ct ok "$WDP")"
 is "and it was asked as workdir <pane>" "workdir $WDP" "$(cat "$WD/ct.log")"
 # #2467: the binary's answer is the folder, its rule the one rule: no second pick here. An answer
-# that is no absolute path (a relative one, or two lines) is no answer, status 5; an empty one is
+# that is no absolute path (a relative one) is no answer, status 5; an empty one is
 # a pane with no folder; exit 4 is a gone pane, and exit 1, an older board's answer, is status 5.
 WDOLD="cockpit-tui workdir did not answer as the plugin needs for the pane $WDP:"
 WDOLD="$WDOLD cockpit-tui is older than the plugin: run make tui"
@@ -18563,10 +18572,8 @@ for row in fail noagent; do
     is "a binary exiting 1 ($row), as an older board does, is asked once and gives no folder" "1 " \
        "$(wd_ct "$row" "$WDP")"
 done
-for row in rel two; do
-    is "a binary answering $row is asked once and gives no folder, status 5" "1 |5" \
-       "$(wd_ct "$row" "$WDP")|$(WD_CT=$row wd_lib "$WD/ct" 'pane_workdir "$1" >/dev/null; echo $?' "$WDP")"
-done
+is "a binary answering rel is asked once and gives no folder, status 5" "1 |5" \
+   "$(wd_ct rel "$WDP")|$(WD_CT=rel wd_lib "$WD/ct" 'pane_workdir "$1" >/dev/null; echo $?' "$WDP")"
 # #2640: an exit other than 0, 3 and 4 gives no folder, and --dir says why and exits 4.
 is "#2640: a binary that exits 2 is asked once, gives no folder, and --dir exits 4 saying so" \
    "1 |4|cockpit: $WDOLD" \

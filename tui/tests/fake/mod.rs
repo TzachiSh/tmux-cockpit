@@ -69,10 +69,23 @@ pub const LISTED: &str = r##"listed() {
 
 /// A stub `tmux` at `path` running `body` in sh. cockpit-tui runs tmux with `-u` after the
 /// COCKPIT_TMUX words (`data::split_tmux_argv`); the stub drops it first, so `$1` is the tmux
-/// command each stub reads.
+/// command each stub reads. `workdir`'s read ends in `data::workdir_tail`: the stub answers it
+/// with the row `body` gives and, as tmux would, that row's cwd once more at its end (#2467).
 #[allow(dead_code)]
 pub fn stub_tmux(path: &Path, body: &str) {
-    write_exec(path, &format!("#!/bin/sh\n[ \"$1\" = -u ] && shift\n{body}"));
+    let tail = cockpit_tui::data::workdir_tail();
+    let k = Field::Path.i() + 1;
+    write_exec(
+        path,
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = -u ] && shift\n\
+             if [ \"$1\" = display-message ] && [ -z \"${{STUB_TAILED-}}\" ]; then\n\
+             case ${{5-}} in *'{tail}')\n\
+             r=$(STUB_TAILED=1 \"$0\" \"$@\") || exit $?\n\
+             [ -z \"$r\" ] || printf '%s\\n' \"$r\" | awk -F '\\037' -v OFS='\\037' '{{ print $0, ${k} }}'\n\
+             exit 0 ;;\nesac\nfi\n{body}"
+        ),
+    );
 }
 
 /// This thread's count of bytes written, wchar in /proc/thread-self/io: a row reads

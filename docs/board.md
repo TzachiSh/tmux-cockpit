@@ -845,15 +845,16 @@ line, exit 1 and nothing on stdout when the pane is not there, and exit 2 for a
 missing or malformed pane id.
 
 **`cockpit-tui workdir %N`** (#500) prints the folder a pane works in, the
-path alone on one line, for tmux-review and every shell reader (goto reads
+path alone and a newline, for tmux-review and every shell reader (goto reads
 `pane_dirs`, its own list): the board's
 `dir` for an agent's pane, and for any other pane its `@cockpit_dir` when that is
 a folder, else its cwd (#2467). `workdir --source %N` (#1343) prints `dir`, a tab
 and the source that named it: `declared`, `active-in`, `session` or
 `pane-cwd`. A transcript's cwd may hold a tab, so split at the last one. It reads
 the pane with one `display-message` of the board's own format, which holds its id,
-`@cockpit_dir` and cwd, so a failed or short read is exit 3, never a pane taken for
-no agent's, and runs the fetch's per-row code (`row_pane`, `work_candidates`,
+`@cockpit_dir` and cwd, and the cwd once more at its end with only a `\x1f` made a
+space, so a tab or a newline in a folder's name stays (#1189). A failed or short
+read is exit 3, never a pane taken for no agent's. It runs the fetch's per-row code (`row_pane`, `work_candidates`,
 `workdir::choose`), so its agent test and its order are the board's. Unlike the fetch it never runs `claude
 agents`: a pane with no `@cockpit_session` and no bound job's
 `@cockpit_job_session` (#448) has no transcript to read, so its dir is
@@ -874,7 +875,7 @@ folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane and tak
 of its own (#2168, #2467): exit 4 is status 1, a gone pane, and exit 3 status 2.
 A call past its 3 s bound gives status 4 and no folder, and `pane_no_dir` says
 `cockpit-tui workdir took over 3 s for the pane %N` (#2640). Any other exit, exit 1
-included, and an answer that is neither one absolute path nor empty, give status 5
+included, and an answer that is neither empty nor starts with `/`, give status 5
 and no folder: a board that does not answer as the plugin needs, as an older one
 answers exit 1 for a pane it does not count. `pane_no_dir` says `cockpit-tui
 workdir did not answer as the plugin needs for the pane %N: cockpit-tui is older

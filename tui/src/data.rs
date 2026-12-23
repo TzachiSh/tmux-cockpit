@@ -2710,24 +2710,41 @@ pub enum NoWorkdir {
 }
 
 /// [`pane_work`]'s folder off one FIELDS read (#2467), which holds the pane's id, `@cockpit_dir`
-/// and cwd, so no second read can fail between the agent test and the folder: an agent's by the
+/// and cwd, with [`workdir_tail`]'s cwd after it, so no second read can fail between the agent
+/// test and the folder: an agent's by the
 /// board's per-row code, any other pane's, or an agent's whose folder is not on disk, by
 /// [`plain_work`]. The agent list is read in the same pass, once, and an unread one is
 /// [`NoWorkdir::Unread`], as [`label_of`] refuses it.
 pub fn workdir_read(pane: &str) -> Result<workdir::WorkDir, NoWorkdir> {
     // a pass of its own: the agent test asks for the agent list once for the row (#2371)
     let _pass = ReadPass::begin();
-    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(NoWorkdir::Unread)?;
+    let fmt = format!("{FIELDS}{}", workdir_tail());
+    let out = tmux(&["display-message", "-p", "-t", pane, &fmt]).ok_or(NoWorkdir::Unread)?;
     // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the agent
     // test can fork `ps` for a pid that is not there.
     pane_answer(pane, &out).ok_or(NoWorkdir::Gone)?;
-    let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
-    if f.len() < FIELDS_N {
-        return Err(NoWorkdir::Unread);
-    }
+    // The one newline is tmux's. FIELDS' fields hold no US, so the cwd, last, is the rest whole.
+    let row: Vec<&str> = out.strip_suffix('\n').unwrap_or(&out).splitn(FIELDS_N + 1, SEP).collect();
+    let (f, cwd) = match row.split_last() {
+        Some((cwd, f)) if f.len() >= FIELDS_N => (f, *cwd),
+        _ => return Err(NoWorkdir::Unread),
+    };
     agents_read().map_err(|_| NoWorkdir::Unread)?;
-    let agent = row_pane(&f, &mut None, false).and_then(|(p, _)| agent_work(p, &f));
-    Ok(agent.map_or_else(|| plain_work(f[Field::Dir.i()], f[Field::Path.i()]), |(w, _)| w))
+    let agent = row_pane(f, &mut None, false).and_then(|(p, _)| agent_work(p, f));
+    Ok(agent.map_or_else(|| plain_work(f[Field::Dir.i()], cwd), |(w, _)| w))
+}
+
+/// What [`workdir_read`] reads after FIELDS: the pane's cwd as the info screen's format reads it,
+/// [`blank_us`], so a tab or a newline in a folder's name comes back whole, where FIELDS' cwd
+/// turns it into a space (#1189). Last in the row, it takes the rest and shifts no field.
+pub fn workdir_tail() -> String {
+    format!("{SEP}{}", blank_us("#{pane_current_path}"))
+}
+
+/// The format `f` with each US byte a space, and every other byte as tmux gives it: a US would
+/// split a row's field in two. The info screen's format reads its fields so.
+pub(crate) fn blank_us(f: &str) -> String {
+    format!("#{{s/{SEP}/ /:{f}}}")
 }
 
 /// An agent's pane's folder off one `display-message` of the board's own FIELDS and the same

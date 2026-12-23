@@ -326,7 +326,7 @@ pub const FORMAT_N: usize = 16;
 pub fn gather(pane: &str) -> Result<Facts, String> {
     // A US byte inside a title, a message or a window name would shift every
     // later field: free-form values are blanked in the format, as data.rs FIELDS does.
-    let q = |f: &str| format!("#{{s/{SEP}/ /:{f}}}");
+    let q = super::blank_us;
     let parts: [String; FORMAT_N] = [
         "#{pane_id}".to_string(),
         format!("{}:#{{window_index}} {}", q("#{session_name}"), q("#{window_name}")),

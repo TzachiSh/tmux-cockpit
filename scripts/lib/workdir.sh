@@ -31,8 +31,9 @@ WORKDIR_BOUND=3
 # refuses, which is not asked (#2146), and 4 when it runs past WORKDIR_BOUND (bound's 124). Any
 # other exit is 5, a board that does not answer workdir as the plugin needs (#2467): exit 1 is an
 # older board's answer for a pane it does not count, never a gone pane, and a crash or a usage
-# error (2) is no answer either (#2640). So is an answer that is neither one absolute path nor
-# empty: a relative one is read against the caller's cwd, and a walk up from it never ends (#474).
+# error (2) is no answer either (#2640). An answer that starts with / is the folder whole, a tab or
+# a newline in its name included (#1189). One that is neither that nor empty is no answer either:
+# a relative one is read against the caller's cwd, and a walk up from it never ends (#474).
 # 5, not 3: callers read 3 as a board tui_state refused, whose words pane_no_dir takes from
 # tui_refusal, and every caller already says 5 and opens no folder.
 workdir_ask() {               # <pane> -> its dir
@@ -52,7 +53,6 @@ workdir_ask() {               # <pane> -> its dir
         *) return 5 ;;
     esac
     case $out in
-        *$'\n'*) return 5 ;;
         ''|/*) printf '%s' "$out" ;;
         *) return 5 ;;
     esac
