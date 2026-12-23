@@ -9,7 +9,7 @@ mod tick;
 
 use crate::branch::{fesc, semi_esc};
 use crate::data::agents::all_digits;
-use crate::data::{LISTING_CUT, Reread, global_option, pane_listing, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{global_option, listing_why, pane_listing, tmux_said, tmux_set, tmux_write_said};
 use crate::msg::sh_quote;
 use crate::out;
 use crate::panestate::{CFG_BAD, CFG_BAD_MARK, Config, Own, SCRUB_MARK, SCRUB_MSG};
@@ -579,14 +579,9 @@ pub fn ensure() {
 /// the pass too, so it starts nothing and takes nothing back, and a poller that runs goes on. The
 /// dir is raw: its one writer records no dir with a control character (`panestate::Own::from_env`).
 fn ensure_dirs() {
-    let listed = match pane_listing("poll dirs", "#{@cockpit_cfg}", '\u{1f}') {
+    let listed = match pane_listing("poll dirs", "#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
         Ok(l) => l,
-        Err(e) => {
-            let why = match e {
-                Reread::Tmux(e) => e.to_string(),
-                Reread::Cut(_) => LISTING_CUT.to_string(),
-                Reread::Bad(why) => why,
-            };
+        Err(why) => {
             said(format_args!("cannot list the panes' config dirs: {why}"));
             return;
         }

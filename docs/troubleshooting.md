@@ -90,8 +90,9 @@ microseconds since 1970, which `date -d @$((<stamp> / 1000000))` reads. The line
   hook failed.
 - The same two lines for cockpit-tui's other reads, each named by its own words:
   `option read`, `poll scan`, `poll dirs`, `layout listing` (a save's, a
-  plan's or a restore's pane listing), `resume check`, and `restore read %5`
-  (a restore's read of one pane).
+  plan's or a restore's pane listing), `resume check`, `pane dirs` (goto's and
+  msg's list), `account panes` (the panes of one account), and
+  `restore read %5` (a restore's read of one pane).
 - `hook session %5: failed, <kind>`: the verb failed. The kind is `cut`,
   `no answer` (tmux did not answer within 2 s), `refused` (tmux's answer held a
   record no cut prints) or `failed` (any other fault). `-` stands for no pane.
@@ -221,6 +222,13 @@ every row. A session whose running a listing cut at each read leaves untold is r
 `cockpit-tui resume` says `tmux cut the pane listing three times: run it again`, and a restore is
 refused with the pane and its claude named first. A sweep whose list of dirs is cut at each read
 starts no poller and takes back no slot, and a poller that runs goes on.
+Goto's, msg's and the accounts' lists of the panes read the same listing. Cut at each read, goto
+writes nothing and shows `cockpit: cannot list the panes: tmux cut the pane listing three times,
+press the key again`. `msg who` and `send` refuse with `cockpit-tui: msg: cannot list the panes
+of this tmux server: tmux cut the pane listing three times`. `accounts login`, `start`, `add`
+and `switch` copy no trust and say `the board cannot tell whether a claude runs on account
+<name>, so no trust was copied: tmux cut the pane listing three times`, and `accounts auto-all`
+exits 1 and logs `accounts auto-all <name>: tmux cut the pane listing three times`.
 A save cut at each read writes no save. It records `cut: tmux cut the pane listing three times; no
 save written`, the timer, when timed saves run, tries it again a minute later, and the doctor's
 `layout-save` row warns.

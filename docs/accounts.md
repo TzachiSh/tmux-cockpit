@@ -178,7 +178,8 @@ it over the file and puts the file's mode back.
 
 Each start from the picker on an account other than `main` copies the same way, before claude
 starts, so a folder you trust under `main` later does not ask again under the others. While the
-board sees a claude on that account, or cannot tell, the start copies nothing. Nor does it when
+board sees a claude on that account, or cannot tell (as when tmux cut the pane listing at each of
+three reads), the start copies nothing. Nor does it when
 `~/.claude.json` or the account's `.claude.json` cannot be read or parsed, the account's is not a
 file, or the write fails. The popup shows why until you press a key. claude starts either way.
 `main`'s own files are never written. The new window enters its folder itself before claude starts.
@@ -227,8 +228,11 @@ A claude that has sent no model request yet has no
 mark, as the mod writes `loaded` at its first one, so it restarts too. It restarts
 claude under that account, in the same pane and folder, as a new session. Onto an account other than
 `main`, it first copies main's trust the same way a start from the picker does, and restarts the
-pane either way. The old conversation stays in the old account's folder, and the new claude does not
-resume it. The pane then runs claude directly, as a window from the picker does, so a shell you had
+pane either way. It copies before its last look at the pane, so a switch that look refuses can
+leave that account trusting folders `main` already trusts. That is harmless: it grants nothing
+`main` has not, and the account's next start makes the same copy. The old conversation stays in
+the old account's folder, and the new claude does not resume it. The pane then runs claude
+directly, as a window from the picker does, so a shell you had
 in that pane ends with the restart, and the pane closes when that claude exits. An account left out
 of the pool, such as a work login, never takes a pane.
 
