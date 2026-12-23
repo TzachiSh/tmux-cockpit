@@ -4889,9 +4889,11 @@ is "and flags the pane pending" "pending" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)"
 # A diff that cannot be read (#944): mktemp -d fails, so tree_diff returns 1 and prints
 # nothing. --delta says it cannot tell (2), and the Stop hook leaves the mark as it is: a
-# refusal is neither a change to review nor a clean tree.
+# refusal is neither a change to review nor a clean tree. The failing mktemp says why on stderr,
+# as a real one does, and tree_diff keeps those words out of --delta's: #960's row below reads
+# the reason review-gate gives.
 RGMK=$(mktmpd)
-printf '#!/bin/sh\ncase "$1" in -d) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v mktemp)" \
+printf '#!/bin/sh\ncase "$1" in -d) echo "mktemp: no folder made" >&2; exit 1 ;; esac\nexec %q "$@"\n' "$(command -v mktemp)" \
     > "$RGMK/mktemp"; chmod +x "$RGMK/mktemp"
 rgd="PATH=$(printf '%q' "$RGMK"):\$PATH XDG_STATE_HOME=$(printf '%q' "$RGSTATE")"
 is "--delta, when the diff cannot be read, says so (exit 2)" "D=2" \
@@ -5489,8 +5491,8 @@ OWL="$OWST/tmux-cockpit/writes"; OWP=$(mktmpf)
 "$TMUX_REAL" -L "$OW" set-option -p -t "$OWA" @cockpit_session "$OWU1"
 "$TMUX_REAL" -L "$OW" set-option -p -t "$OWB" @cockpit_session "$OWU2"
 # The board sits behind a stand-in (#2718) that a row turns to a cut listing, a board with no
-# listing or a TERM, and a row may put a shim on PATH that blanks one pane's session field in tmux's list, as a cut row
-# leaves it: the pane in cutrow.
+# listing or a TERM, and a row may put a shim on PATH that blanks one pane's session field in
+# tmux's list, as a cut row leaves it: the pane in cutrow.
 OWBIN=$OWST/board; panes_stand "$OWBIN" "$OWST/pmode" "$COCKPIT_TUI_BIN"
 mkdir -p "$OWST/shim"
 cat > "$OWST/shim/tmux" <<OWSHIM
@@ -5507,11 +5509,11 @@ ow() {                        # <pane> <script> [arg]: run as that pane's hook, 
         PATH="${OW_SHIM:+$OW_SHIM:}$PATH" "$2" ${3:+"$3"} < "$OWP" >/dev/null 2>&1
 }
 # <pane>: a Stop of A's with <pane>'s row cut in tmux's list and the listing verb failing, then
-# A's mark and its reason
+# A's mark and its reason. Each is read through $( ), which drops show-option's newline.
 ow_cut() {
     printf '%s\n' "$1" > "$OWST/cutrow"; echo cut > "$OWST/pmode"; OW_SHIM=$OWST/shim
-    ow_stop "$OWA" "$OWU1"
-    printf '|%s' "$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
+    printf '%s|%s' "$(ow_stop "$OWA" "$OWU1")" \
+        "$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
     OW_SHIM=; rm -f "$OWST/cutrow" "$OWST/pmode"
 }
 ow_tool() {                   # <event> <session> <tool> <key> <path> -> $OWP
