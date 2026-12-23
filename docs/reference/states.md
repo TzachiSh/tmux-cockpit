@@ -174,8 +174,10 @@ and drops `@cockpit_fg`. A request reads no payload, so after a `session.end` bo
 stay until the pane's next session writes them. The core sends no made-up
 payload.
 
-The Claude mod emits `turn.end` with `aborted` and with `error`, and `input.ended`
-at a main turn's answer (docs/mod.md). The settings hooks keep the rest.
+The Claude mod emits `turn.start` at a main turn's start, `turn.end` with
+`aborted` and with `error`, and `input.ended` at a main turn's answer
+(docs/mod.md). The settings hooks keep the rest. Without the mod, a turn that a
+queued prompt starts after `Stop` reads `done` until its first tool call (#2799).
 
 ## Context fill and usage: the statusLine
 

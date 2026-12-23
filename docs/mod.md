@@ -25,7 +25,7 @@ hooks keep every other state change.
 | `turn.complete` on the main loop, reason `aborted` (Esc or Ctrl-C) | `turn.end`, outcome `aborted` |
 | `turn.complete` on the main loop, reason `error` (an API error) | `turn.end`, outcome `error` |
 | `turn.complete` on the main loop, reason `answer` | `input.ended` |
-| `turn.start` on the main loop | `turn.start`, which lifts `done` to `running`: a prompt queued during a turn runs its `UserPromptSubmit` at Enter, so the next turn it starts after `Stop` gets no settings hook (#2799) |
+| `turn.start` on the main loop | `turn.start`, which lifts `done` to `running`: a prompt queued during a turn runs its `UserPromptSubmit` at Enter, so the next turn it starts after `Stop` gets no settings hook, and without the mod reads `done` until its first tool call (#2799) |
 | anything else: a refusal, a subagent's turn, any other event | nothing |
 
 Settings `Stop` does not fire on an interrupted turn, so before the mod the
@@ -56,8 +56,11 @@ no key and every state but `needs-input` stay.
 
 Known limits (#1332):
 
-- The push has a 1500 ms bound, so a late `input.ended` could end the next
-  turn's new ask, as a late `aborted` can today.
+- A main `turn.start` waits for every run queued before its own, so a late
+  `input.ended` or `aborted` lands before the next turn starts. That holds
+  unless a run outlasts its 1500 ms bound: the mod's run is killed then, and
+  the API types do not say whether the kill reaches agent-state and the board
+  under it (#2799).
 - While the lead waits on its own prompt, a teammate's prompt forwarded to the
   same pane shares its ▲, and Esc on the lead's prompt clears both (the
   two-asks limit of #1403).
@@ -67,7 +70,8 @@ Known limits (#1332):
 
 What the tests do not cover: the `.catch(() => {})` around the push. The test
 kit skips a hook that rejects, so no test can pin that catch. The test "the
-hook does not wait for the push" does pin that the run is never awaited.
+hook does not wait for the push" does pin that `turn.complete`'s run is never
+awaited.
 
 ## Wake limit
 
@@ -759,11 +763,13 @@ mode leaves: nobody can tell whether someone types there.
   Claude Code loads a plugin from such a marketplace "in place from its path
   inside the marketplace folder" (Claude Code's plugins/loading.md, "In-place
   and copied plugins"). So the mod and the core always come from one commit.
-- The run is fire and forget: `void $.process.run(...).catch(() => {})` with a
-  1500 ms bound. The hook never waits for it and returns `next(e)`'s result, so
-  a missing core or a dead tmux server cannot slow or fail a turn. The hook
-  waits only for two local lookups before passing on: the pane and the session
-  id.
+- The runs go through one queue in `register.js`, each with a 1500 ms bound,
+  so a turn's lines land in the order the turn sent them (#2799). The
+  `turn.complete` hook never waits for its run and returns `next(e)`'s result.
+  The `turn.start` hook waits for its own run, so the pane reads `running`
+  before the turn's first model call. A missing core or a dead tmux server
+  cannot fail a turn, and holds a turn's start for at most that bound. Each
+  hook also waits for two local lookups: the pane and the session id.
 
 ## Installing it
 
