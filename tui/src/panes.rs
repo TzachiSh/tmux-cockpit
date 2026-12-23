@@ -77,7 +77,7 @@ fn listed(asked: &[usize]) -> Result<String, String> {
         data::agents_read()?;
         data::agents_named()?;
     }
-    let rows = data::pane_listing(&listing(), SEP).map_err(data::listing_why)?;
+    let rows = data::pane_listing("panes listing", &listing(), SEP).map_err(data::listing_why)?;
     let mut text = String::new();
     for row in &rows {
         text.push_str(&shaped(row, asked)?);

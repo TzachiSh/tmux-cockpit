@@ -51,6 +51,12 @@ const TITLE_CUT: &str = "1\t%1\tsleep\t0\t\t\t\t\t\t\t\t\t\t\t\n";
 /// a fake proc root. Its list-panes calls, and whether it wrote E_LATE and E_PANES to
 /// @cockpit_poll_err.
 fn tick(name: &str, answers: &[&str], procs: &[(&str, &str)]) -> (usize, bool, bool, String) {
+    let (n, late, panes, calls, _) = tick_log(name, answers, procs);
+    (n, late, panes, calls)
+}
+
+/// [`tick`], with the lines the tick wrote to its log, `COCKPIT_LOG` (#2699).
+fn tick_log(name: &str, answers: &[&str], procs: &[(&str, &str)]) -> (usize, bool, bool, String, String) {
     let held = fake::env_lock();
     let s = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("poll-cut-{name}-{}", std::process::id())));
     let d = s.display().to_string();
@@ -83,6 +89,7 @@ fn tick(name: &str, answers: &[&str], procs: &[(&str, &str)]) -> (usize, bool, b
     // SAFETY: under the lock, held for the whole tick, so no other row of this binary runs then.
     unsafe {
         fake::set_var(&held, "COCKPIT_TMUX", format!("{d}/stub-tmux"));
+        fake::set_var(&held, "COCKPIT_LOG", format!("{d}/log"));
         fake::set_var(&held, "COCKPIT_PROC_DIR", format!("{d}/proc"));
         fake::set_var(&held, "PATH", path);
         fake::remove_var(&held, "COCKPIT_POLL_KEY");
@@ -99,6 +106,7 @@ fn tick(name: &str, answers: &[&str], procs: &[(&str, &str)]) -> (usize, bool, b
         wrote("tmux was slow to answer the poller"),
         wrote("tmux gave the poller no panes"),
         calls,
+        std::fs::read_to_string(s.join("log")).unwrap_or_default(),
     )
 }
 
@@ -107,6 +115,16 @@ fn a_listing_cut_once_is_read_again_and_the_poller_goes_on() {
     let w = whole("sleep", "0", "", "", "", "");
     let (n, late, panes, calls) = tick("once", &[CUT, &w], &[]);
     assert_eq!((n, late, panes), (2, false, false), "read again: {calls}");
+}
+
+/// #2699: each cut listing writes the log's cut line, the scan's label with no pane.
+#[test]
+fn a_listing_cut_once_writes_its_cut_line() {
+    let w = whole("sleep", "0", "", "", "", "");
+    let (_, _, _, calls, log) = tick_log("once-log", &[CUT, &w], &[]);
+    let cut: Vec<&str> = log.lines().filter(|l| l.contains("tmux cut ")).collect();
+    assert_eq!(cut.len(), 1, "{log}{calls}");
+    assert!(cut[0].ends_with("tmux cut poll scan -, try 1 of 3"), "{log}");
 }
 
 #[test]

@@ -49,7 +49,7 @@ pub fn read() -> Result<Env, String> {
 /// `<value> is no pane id, so it wrote nothing`.
 /// [`super::ends`] says it after `cockpit-tui: hook: `: the shape of lib/pane.sh's
 /// `pane_refusal`, which docs/reference/states.md (Hooks) writes once.
-fn pane(v: Option<&OsStr>) -> Result<Option<String>, String> {
+pub(super) fn pane(v: Option<&OsStr>) -> Result<Option<String>, String> {
     match v.map(OsStr::to_string_lossy) {
         None => Ok(None),
         Some(p) if p.is_empty() => Ok(None),
