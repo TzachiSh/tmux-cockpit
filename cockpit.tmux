@@ -106,11 +106,16 @@ tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 # value reaches sh as it is, where a tmux "..." string would eat shq()'s backslashes.
 tmux set-option -g @cockpit_where_cmd "$(shq "$DIR/scripts/tmux-where")"
 tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
-# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's).
+# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's). tmux expands
+# each set's option name as a format, and a stall can cut it to "": a plain set then fails and
+# drops the rest of the call, so the later slots kept their colour until the next load (#2774).
+# Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
 if [ -n "${NO_COLOR:-}" ] && [ "$(tmux show-option -gqv @cockpit_statusbar)" != off ]; then
     set --
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
-        set -- "$@" set-option -s "dark-theme-$slot" default ';' set-option -s "light-theme-$slot" default ';'
+        for th in dark light; do
+            set -- "$@" set-option -sq "$th-theme-$slot" default ';' set-option -sq "$th-theme-$slot" default ';'
+        done
     done
     tmux "$@"
 fi
@@ -536,7 +541,9 @@ fi
 # status change after it marks the whole switch done. Going in says how to get out, since the
 # bar that would show it is gone. The text waits in an option, as the load hint does, so no
 # shell variable sits on the display-message line. #{@...} does not expand the value again,
-# so the key goes in as written, and a key of # draws as #.
+# so the key goes in as written, and a key of # draws as #. Each window's set goes twice with
+# -q: tmux expands its option name as a format, and a cut name failed a plain set and dropped
+# the later windows' sets, whose borders then stayed until two more presses (#2774).
 if [ -n "$fsk" ]; then
     tmux set-option -g @cockpit_fs_hint \
         "tmux-cockpit: full screen · prefix $fsk brings the status line back"
@@ -544,11 +551,11 @@ if [ -n "$fsk" ]; then
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
         cat <<'EOF'
     if -F "#{@cockpit_fs}" {
-        run-shell -C "#{W:set -uw -t #{window_id} pane-border-status ;}"
+        run-shell -C "#{W:set -quw -t #{window_id} pane-border-status ; set -quw -t #{window_id} pane-border-status ;}"
         set -u @cockpit_fs
         set -u status
     } {
-        run-shell -C "#{W:set -w -t #{window_id} pane-border-status off ;}"
+        run-shell -C "#{W:set -qw -t #{window_id} pane-border-status off ; set -qw -t #{window_id} pane-border-status off ;}"
         set @cockpit_fs 1
         set status off
         display-message "#{@cockpit_fs_hint}"
