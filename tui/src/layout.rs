@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, cut_words, pane_answer};
+use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -92,8 +92,9 @@ trait World {
     /// Whether the tmux server that answers has a session: `exit-empty off` keeps one up with
     /// none. `Err` says no server runs, or what tmux said.
     fn server_up(&self) -> Result<bool, String>;
-    /// A tmux write ([`crate::data::tmux_write_said`]): its output, or tmux's words.
-    fn write(&self, args: &[&str]) -> Result<String, String>;
+    /// A tmux write ([`crate::data::tmux_write_said`]): its output, or why it failed, which for
+    /// a write tmux did not answer is that it may still land (#2695).
+    fn write(&self, args: &[&str]) -> Result<String, WriteError>;
     /// `COCKPIT_READONLY` ([`crate::data::readonly`]).
     fn readonly(&self) -> bool;
     /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
@@ -142,8 +143,8 @@ impl World for Os {
         up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]))
     }
 
-    fn write(&self, args: &[&str]) -> Result<String, String> {
-        crate::data::tmux_write_said(args).map_err(String::from)
+    fn write(&self, args: &[&str]) -> Result<String, WriteError> {
+        crate::data::tmux_write_said(args)
     }
 
     fn readonly(&self) -> bool {
@@ -250,7 +251,7 @@ impl World for Serverless<'_> {
     fn server_up(&self) -> Result<bool, String> {
         Ok(false)
     }
-    fn write(&self, args: &[&str]) -> Result<String, String> {
+    fn write(&self, args: &[&str]) -> Result<String, WriteError> {
         self.0.write(args)
     }
     fn readonly(&self) -> bool {
@@ -1070,13 +1071,11 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     }
     let kept = record(w, trigger, &outcome);
     drop(held);
-    if let Err(why) = kept
+    if let Err(e) = kept
         && trigger == Trigger::Manual
     {
-        w.progress(&format!(
-            "cockpit-tui: layout: the record of this save was not kept in {LAST}: {}",
-            restore::escaped(&why)
-        ));
+        let line = e.refused_as(|why| format!("the record of this save was not kept in {LAST}: {why}"));
+        w.progress(&format!("cockpit-tui: layout: {}", restore::escaped(&line)));
     }
     said.map(|(_, line)| line).map_err(|r| match r {
         Refused::Cut => no_save(),
@@ -1085,9 +1084,11 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
 }
 
 /// A save's record in [`LAST`]: the time [`World::now`] gives in seconds, `trigger` and
-/// `outcome`, split by tabs. Err holds tmux's words when it did not take it.
-fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, String> {
-    now_ms(w).and_then(|ms| w.write(&["set-option", "-g", LAST, &format!("{}\t{}\t{outcome}", ms / 1000, trigger.word())]))
+/// `outcome`, split by tabs. Err holds tmux's words when it did not take it, and says it may still
+/// land when tmux did not answer (#2695).
+fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, WriteError> {
+    let ms = now_ms(w).map_err(WriteError::Refused)?;
+    w.write(&["set-option", "-g", LAST, &format!("{}\t{}\t{outcome}", ms / 1000, trigger.word())])
 }
 
 /// The record of a timed save the poller could not run (#2422): `failed: cannot run the timed
@@ -1103,7 +1104,7 @@ pub fn timer_failed(why: &str) -> Result<(), String> {
         Ok(_) => format!("failed: cannot run the timed layout save: {why}"),
         Err(fault) => format!("failed: cannot run the timed layout save: {why}; {fault}"),
     };
-    record(&Os, Trigger::Timer, &outcome).map(drop)
+    record(&Os, Trigger::Timer, &outcome).map(drop).map_err(String::from)
 }
 
 /// The saves folder, made a private folder if it is not there, as a save and a record write it.
@@ -1421,6 +1422,8 @@ mod tests {
         /// that index, as another client made at the same time; each is taken by the first write
         /// it matches
         pub(super) foreign_on: RefCell<Vec<(String, String, String)>>,
+        /// a write whose words start so gets no answer in time, and is not made (#2695)
+        pub(super) late_on: RefCell<Vec<String>>,
         /// the program [`World::claude`] names
         pub(super) claude: RefCell<String>,
         pub(super) readonly: std::cell::Cell<bool>,
@@ -1485,6 +1488,7 @@ mod tests {
                 lists: std::cell::Cell::new(0),
                 vanish_on: RefCell::new(Vec::new()),
                 foreign_on: RefCell::new(Vec::new()),
+                late_on: RefCell::new(Vec::new()),
                 claude: RefCell::new("claude".into()),
                 readonly: std::cell::Cell::new(false),
                 base_index: std::cell::Cell::new(0),
@@ -1657,7 +1661,7 @@ mod tests {
             self.up.borrow().clone()
         }
         /// New windows and panes get ids `@n` and `%n`, n counting the writes.
-        fn write(&self, args: &[&str]) -> Result<String, String> {
+        fn write(&self, args: &[&str]) -> Result<String, WriteError> {
             if let Some((at, go_on)) = self.stall.borrow_mut().take() {
                 let _ = at.send(());
                 let _ = go_on.recv();
@@ -1674,7 +1678,10 @@ mod tests {
             }
             drop(after);
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
-                return Err(said.clone());
+                return Err(WriteError::Refused(said.clone()));
+            }
+            if self.late_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                return Err(WriteError::Late(args[0].to_string()));
             }
             if let ["set-option", "-g", "@cockpit_layout_last", value] = args {
                 *self.last.borrow_mut() = value.to_string();
@@ -2061,6 +2068,19 @@ mod tests {
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused("tmux has no pane to save".into())));
         assert_eq!(*w.progress.borrow(), [note.clone(), note]);
         assert_eq!(*w.last.borrow(), "");
+    }
+
+    /// #2695: a record tmux does not answer may still be kept: the line says that, not that it was
+    /// not kept.
+    #[test]
+    fn a_record_tmux_does_not_answer_says_it_may_still_be_kept() {
+        let t = Tmp::new("latekept");
+        let w = Fake::new(&t.0);
+        w.late_on.borrow_mut().push("set-option -g @cockpit_layout_last".into());
+        let mut out = Vec::new();
+        assert_eq!(run(&["save".to_string()], &w, &mut out), Ok(0));
+        let note = "cockpit-tui: layout: tmux did not answer set-option in 2 s; it may still do it";
+        assert_eq!(*w.progress.borrow(), [note.to_string()]);
     }
 
     /// #1691 task 6: `layout last` is the record as one line, `<age> ago (<trigger>): <outcome>`,
