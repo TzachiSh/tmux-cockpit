@@ -44591,8 +44591,9 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
-# resume (#1691): the running check and the command are the real binary's
-[ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
+# resume (#1691) and panes (#2746): the running check, the command and the listing that finds
+# the pane a resume made are the real binary's
+case "\$1" in resume|panes) exec $(tq "$COCKPIT_TUI_BIN") "\$@" ;; esac
 # the rest is the board's, for one row: AC_ROW is that row's folder
 [ "\${5:-}" = "" ] || cat "\$5" >> "\$AC_ROW/note"
 [ ! -e "\$AC_ROW/once" ] || exit 0
@@ -44604,11 +44605,12 @@ chmod +x "$ACD/bin"
 # One o on snooze from a board window of its own, each row's files in its own folder. A claude
 # of the row's own comes first on the window's PATH (#978): were the refusal to fail,
 # cockpit-board's resume would run `claude --resume`, and it must reach this, which logs its
-# argv, never one a developer's PATH holds. The window says which claude it would run, so a row
-# sees the stub is the one reached. Its HOME's .claude is the default account a resume runs under.
+# argv and stays up, so the board finds the pane it made, never one a developer's PATH holds.
+# The window says which claude it would run, so a row sees the stub is the one reached. Its
+# HOME's .claude is the default account a resume runs under.
 ac_o() {                      # ac_o <folder>: one o on snooze; note, which, done and stub/ran there
     mkdir -p "$1/stub" "$1/home/.claude"
-    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${0%%/*}/ran"\nexit 0\n' > "$1/stub/claude"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${0%%/*}/ran"\nexec sleep 300\n' > "$1/stub/claude"
     chmod +x "$1/stub/claude"
     ac new-window -d -t t: -c "$1" "PATH=$(tq "$1/stub"):\$PATH; export PATH; \
 command -v claude > $(tq "$1/which"); env AC_ROW=$(tq "$1") COCKPIT_TUI_BIN=$(tq "$ACD/bin") \
