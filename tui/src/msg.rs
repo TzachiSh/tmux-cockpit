@@ -263,8 +263,15 @@ fn branch_of(dir: &str, said: Said) -> Result<String, String> {
 /// line. The label keeps its first [`crate::data::LABEL_MAX`] characters.
 fn who_line(sid: &str, branch: &str, dir: &str, label: &str) -> String {
     let clean = crate::pick::clean;
-    let label: String = clean(label).chars().take(crate::data::LABEL_MAX).collect();
+    let label = one_line(label);
     format!("{}\t{}\t{}\t{label}\n", clean(sid), clean(branch), clean(dir))
+}
+
+/// `s` as a one-line list keeps a field of a pane's label: [`crate::pick::clean`]'s, cut to its first
+/// [`crate::data::LABEL_MAX`] characters. who prints a label so (#2683), and a start note a sender's
+/// name (#2672).
+fn one_line(s: &str) -> String {
+    crate::pick::clean(s).chars().take(crate::data::LABEL_MAX).collect()
 }
 
 /// The calling session (epic #1573, D9): the session the pane `$TMUX_PANE` publishes, which
@@ -695,18 +702,28 @@ fn stored_ref(refs: &Path, id: &str, what: &str, ext: &str, cap: u64) -> Result<
     })
 }
 
-/// The messages to `me` that no read has marked, one line each (#2670):
-/// `<msg_id>\t<from>\t<summary>\t<fetch line>`, oldest first by the envelope's timestamp, then by
-/// msg_id. `me` must be a session a pane of the list publishes, as send's `<to>` must: a pane the
-/// list leaves out, a cockpit popup, passes [`caller`] and is refused here. A name in the inbox
-/// that is no `<msg_id>.json` is no envelope, as put's temp files and read/ are not, and is left
-/// out. Each envelope listed is held as read holds it ([`envelope_in`]), and its summary to
-/// [`summary_line`]: one that fails is a refusal that names it, never a skip. The older folders
-/// [`chain`] links to `me`'s are listed with it, each held to its own session (#2676). A list
-/// marks nothing and makes no folder: with no inbox it is empty. It is written once every line is
-/// known, so a refusal prints none of it.
-fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<(), String> {
-    let live: Vec<String> = receivers(&listed_panes(w)?).map(|(s, _)| s).collect();
+/// One unread message of [`unread_mail`]: its timestamp and msg_id, which the rows sort by, its
+/// sender as its envelope names it, and its [`list_line`].
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Row {
+    ts: String,
+    id: String,
+    from: String,
+    line: String,
+}
+
+/// The messages to `me` that no read has marked, oldest first by the envelope's timestamp, then by
+/// msg_id, with the pane list it took and `launcher`'s word ([`launcher_word`]), which each fetch line
+/// names: what list prints (#2670) and the start note counts ([`start_note`], #2672). `me` must be a
+/// session a pane of the list publishes, as send's `<to>` must: a pane the list leaves out, a cockpit
+/// popup, passes [`caller`] and is refused here. A name in the inbox that is no `<msg_id>.json` is no
+/// envelope, as put's temp files and read/ are not, and is left out. Each envelope is held as read
+/// holds it ([`envelope_in`]), and its summary to [`summary_line`]: one that fails is a refusal that
+/// names it, never a skip. The older folders [`chain`] links to `me`'s are read with it, each held to
+/// its own session (#2676). It marks nothing and makes no folder: with no inbox there are none.
+fn unread_mail(w: &dyn World, me: &str, launcher: &str) -> Result<(Vec<PaneDir>, String, Vec<Row>), String> {
+    let panes = listed_panes(w)?;
+    let live: Vec<String> = receivers(&panes).map(|(s, _)| s).collect();
     if !live.iter().any(|s| s == me) {
         return Err("no pane of this tmux server publishes the session given as --session".into());
     }
@@ -714,24 +731,119 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let (msg, refs) = (root.join("msg"), root.join("refs"));
     let uid = euid();
-    if !present_dir(&msg, uid)? {
-        return Ok(());
-    }
-    // held to the folder rule here; a refs/ that is not there leaves each summary missing
-    present_dir(&refs, uid)?;
     let mut rows = Vec::new();
-    for held in chain(w, &msg, me, &live)? {
-        unread(&msg.join(&held), &refs, &held, me, &word, &mut rows)?;
+    if present_dir(&msg, uid)? {
+        // held to the folder rule here; a refs/ that is not there leaves each summary missing
+        present_dir(&refs, uid)?;
+        for held in chain(w, &msg, me, &live)? {
+            unread(&msg.join(&held), &refs, &held, me, &word, &mut rows)?;
+        }
+        rows.sort();
     }
-    rows.sort();
-    let lines: String = rows.into_iter().map(|(_, _, line)| line).collect();
+    Ok((panes, word, rows))
+}
+
+/// The messages to `me` that no read has marked ([`unread_mail`]), one line each (#2670):
+/// `<msg_id>\t<from>\t<summary>\t<fetch line>`. It is written once every line is known, so a refusal
+/// prints none of it.
+fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<(), String> {
+    let (_, _, rows) = unread_mail(w, me, launcher)?;
+    let lines: String = rows.into_iter().map(|r| r.line).collect();
     let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
     said.map_err(|e| format!("cannot print the list: {e}"))
 }
 
+/// What a session is told at its start (#2672): its id, as list takes it, and whether a new claude
+/// process runs it: a SessionStart of `resume` whose hook names a claude process other than the one
+/// the pane's @cockpit_claude_pid names. An interactive /resume, a /clear, and a resume whose hook
+/// names no process are not, so their note says nothing of the process. The session plugin plans
+/// it (hook/plugins/session.rs), and the dispatcher makes it once the writes are in.
+#[derive(Debug, PartialEq)]
+pub struct Note {
+    pub me: String,
+    pub new_process: bool,
+}
+
+/// What the start note of a new claude process says of it (#2672).
+const RESUMED: &str = concat!(
+    "this session was resumed in a new claude process. ",
+    "Background shells and sub-agents of the earlier process are not running in this one."
+);
+
+/// The most senders a start note names; it counts the rest (#2672).
+const SENDERS_MAX: usize = 3;
+
+/// The start note of `note` at unix second `now` (#2672), as the hook prints it for Claude Code: a
+/// SessionStart's `additionalContext`. A new claude process's gives the time, that a new process runs
+/// the session and that the earlier one's background shells and sub-agents are not running in it,
+/// then the unread mail ([`waiting`]). Any other note is the time and the mail, and there is none with
+/// nothing unread. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
+/// list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports. With none, or on any
+/// refusal of the mail's, the second part is the refusal, and the note says the process sentences
+/// alone, when it has them, as they need no mail.
+pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Option<Value>, Result<(), String>) {
+    let mail = launcher
+        .ok_or_else(|| "COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg".to_string())
+        .and_then(|l| unread_mail(&Os, &note.me, l).map_err(|why| format!("the session's start note cannot list the mail: {why}")));
+    let mut text = format!("Cockpit, {}:", crate::panel::changes::utc(now));
+    let mut said = false;
+    if note.new_process {
+        text.push(' ');
+        text.push_str(RESUMED);
+        said = true;
+    }
+    let listed = mail.map(|(panes, word, rows)| {
+        if !rows.is_empty() {
+            text.push(' ');
+            text.push_str(&waiting(&rows, &panes, &word, &note.me));
+            said = true;
+        }
+    });
+    let line = said.then(|| json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
+    (line, listed)
+}
+
+/// The start note's sentence on `rows`, the unread mail of `me` (#2672): how many wait and from whom,
+/// the sender of the most first, then of the oldest, the first [`SENDERS_MAX`] named and the rest
+/// counted, and the list that shows them, by its launcher `word`. A sender is named by the label of the
+/// first pane of `panes` that publishes it (#2683), and by its session id when none does or its label
+/// is unread, as [`one_line`] keeps a field. A label is a field another session can write, as a
+/// window's title, so each name goes in double quotes with any backtick or double quote dropped.
+fn waiting(rows: &[Row], panes: &[PaneDir], word: &str, me: &str) -> String {
+    let mut from: Vec<(&str, usize)> = Vec::new();
+    for r in rows {
+        match from.iter_mut().find(|e| e.0 == r.from) {
+            Some(e) => e.1 += 1,
+            None => from.push((r.from.as_str(), 1)),
+        }
+    }
+    // a stable sort: the oldest first among senders of as many
+    from.sort_by_key(|e| std::cmp::Reverse(e.1));
+    let name = |f: &str| {
+        let label = receivers(panes).find(|(s, _)| s == f).and_then(|(_, p)| p.label.clone());
+        let n = one_line(&label.map_or_else(|| f.to_string(), |l| l.spelled("·")));
+        format!("\"{}\"", n.replace(['`', '"'], ""))
+    };
+    let named: Vec<String> = from
+        .iter()
+        .take(SENDERS_MAX)
+        .map(|&(f, n)| format!("{n} from {}", name(f)))
+        .collect();
+    let rest = match from.len().saturating_sub(SENDERS_MAX) {
+        0 => String::new(),
+        1 => " and 1 more sender".into(),
+        n => format!(" and {n} more senders"),
+    };
+    let (count, them) = match rows.len() {
+        1 => ("1 unread message waits".to_string(), "it"),
+        n => (format!("{n} unread messages wait"), "them"),
+    };
+    format!("{count}: {}{rest}; `{word} list --session {me}` lists {them}.", named.join(", "))
+}
+
 /// The [`list_line`] of each message in `inbox`, the folder of the session `held`, that no read
 /// has marked, added to `rows`. A folder that is not there holds none.
-fn unread(inbox: &Path, refs: &Path, held: &str, me: &str, launcher: &str, rows: &mut Vec<(String, String, String)>) -> Result<(), String> {
+fn unread(inbox: &Path, refs: &Path, held: &str, me: &str, launcher: &str, rows: &mut Vec<Row>) -> Result<(), String> {
     let uid = euid();
     if !present_dir(inbox, uid)? {
         return Ok(());
@@ -752,18 +864,23 @@ fn unread(inbox: &Path, refs: &Path, held: &str, me: &str, launcher: &str, rows:
     Ok(())
 }
 
-/// Message `id`'s line of [`list`], after its timestamp and msg_id, which it sorts by. Its
+/// Message `id`'s [`Row`]: its line of [`list`], after its timestamp, its msg_id and its sender. Its
 /// envelope is held to `held`, the session whose folder keeps it, and its fetch line is `me`'s.
 /// The sender is cleaned as who cleans a field ([`who_line`]); the msg_id, the summary and the
 /// fetch line passed their checks.
-fn list_line(inbox: &Path, refs: &Path, id: &str, held: &str, me: &str, launcher: &str) -> Result<(String, String, String), String> {
+fn list_line(inbox: &Path, refs: &Path, id: &str, held: &str, me: &str, launcher: &str) -> Result<Row, String> {
     let v: Value = serde_json::from_slice(&envelope_in(inbox, id, held)?).unwrap_or_default();
     let (Some(ts), Some(from)) = (v["timestamp"].as_str(), v["from"].as_str()) else {
         return Err(format!("message {id} names no sender or no time"));
     };
     let summary = summary_line(&stored_ref(refs, id, "summary", "txt", SUMMARY_READ)?).map_err(|why| format!("message {id}: {why}"))?;
     let line = format!("{id}\t{}\t{summary}\t{}\n", crate::pick::clean(from), fetch(launcher, me, id));
-    Ok((ts.to_string(), id.to_string(), line))
+    Ok(Row {
+        ts: ts.to_string(),
+        id: id.to_string(),
+        from: from.to_string(),
+        line,
+    })
 }
 
 /// `Ok` when `text`, stored as message `id` for `me`, is that message: an agent-message v2
