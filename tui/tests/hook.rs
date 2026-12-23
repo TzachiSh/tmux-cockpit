@@ -1007,8 +1007,9 @@ fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
 /// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
 /// tmux. It answers `%5`'s window, `@3` or `STUB_WIN` when set (#2537), and folder, the one `cwd`
 /// names (`w/a b'c`, which is there, #1796), and `%7` with nothing, as tmux does for a pane that
-/// is gone; and the board's FIELDS read with `row` when that file is there. It gives the agent list
-/// as `|claude|` (#2056). Each new-window it gets goes to a file named for it, one argument a line,
+/// is gone; and the board's FIELDS read with `row` when that file is there, else with `shell-row`,
+/// %5's row as a shell's, whole, as tmux prints it (#2467). It gives the agent list as `|claude|`
+/// (#2056). Each new-window it gets goes to a file named for it, one argument a line,
 /// fails under `STUB_FAIL`, and is answered past the 2 s tmux gets under `STUB_SLOW` (#2695).
 fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
@@ -1016,13 +1017,15 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     let d = f.0.display();
     std::fs::create_dir_all(f.0.join("w/a b'c")).unwrap();
     std::fs::write(f.0.join("cwd"), format!("{d}/w/a b'c")).unwrap();
+    let shell = fake::board_row_at(&[(Field::Id, "%5"), (Field::Cmd, "bash")]);
+    std::fs::write(f.0.join("shell-row"), shell + "\n").unwrap();
     let body = format!(
         "case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
            *' #{{window_id}}'*'#{{@cockpit_dir}}'*) printf '%s\\037%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" \"$(cat '{d}/dir' 2>/dev/null)\" ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
-           *) cat '{d}/row' 2>/dev/null ;;\n\
+           *) cat '{d}/row' 2>/dev/null || cat '{d}/shell-row' ;;\n\
          esac ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
@@ -1222,8 +1225,9 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
 }
 
 /// #1815: [`start_rig`]'s home and env, its stub tmux answering `%5`'s window, `%7` with nothing,
-/// the board's list-panes with `rows` when that file is there, as each listing asks for them and
-/// cut in the first `STUB_CUTS` listings ([`fake::LISTED`], #2718), each list-panes adding a line to
+/// the board's FIELDS read of a pane with `row` when that file is there (#2467), the board's
+/// list-panes with `rows` when that file is there, as each listing asks for them and cut in the
+/// first `STUB_CUTS` listings ([`fake::LISTED`], #2718), each list-panes adding a line to
 /// `list-panes` (#1816), the agent list with `claude`, or nothing under `STUB_NOGLOB` (#2056), and
 /// `@cockpit_tui_cmd` with `'/b/c t'` unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
 /// list-panes, under `STUB_OPTFAIL` its show-options, which reads `@cockpit_tui_cmd`, and under
@@ -1246,6 +1250,7 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
         "{listed}case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
+           *' #{{pane_id}}'*) cat '{d}/row' 2>/dev/null || printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
            *) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
          esac ;;\n\
          list-panes) echo >> '{d}/list-panes'\n\
@@ -1943,8 +1948,9 @@ fn accounts_start_names_no_pane_whose_id_is_not_a_tmux_id_and_logs_one_count() {
 /// #2056: `accounts start 2` while an idle claude runs on the account: %5 runs `claude`, its
 /// hooks set no @panestate, and it holds a session id and the account's dir. Its process is
 /// named `claude`, with nothing under it. Under `knob` the agent list cannot tell that command
-/// from a shell's, so the board cannot tell whether a claude runs there. The start copies no
-/// trust, says `why`, and opens the window all the same, exit 0.
+/// from a shell's, so the board cannot tell whether a claude runs there. The start, from %6, a
+/// pane marked with @panestate whose folder is known without the list (#2467), copies no trust,
+/// says `why`, and opens the window all the same, exit 0.
 fn start_blind(name: &str, knob: &str, why: &str) {
     let f = fixture(name);
     let mut env = add_rig(&f);
@@ -1969,8 +1975,11 @@ fn start_blind(name: &str, knob: &str, why: &str) {
     ) = ("%5", "claude", "11111111-2222-4333-8444-555555555555", "4242", dir.as_str());
     r[Field::Win.i()] = "@1";
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
+    let cwd = format!("{}/w/a b'c", f.0.display());
+    let six = fake::board_row_at(&[(Field::Id, "%6"), (Field::Cmd, "bash"), (Field::State, "idle"), (Field::Path, &cwd)]);
+    std::fs::write(f.0.join("row"), six + "\n").unwrap();
     let line = format!("cockpit-tui: accounts: the board cannot tell whether a claude runs on account 2, so no trust was copied: {why}\n");
-    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), line));
+    assert_eq!(accounts_on(&["start", "2", "%6"], &env), (Some(0), line));
     assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
     assert!(
         text_of(&f.0.join("new-window")).is_some_and(|w| w.contains("CLAUDE_CONFIG_DIR=")),
