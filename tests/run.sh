@@ -43711,7 +43711,7 @@ echo "== tmux-open-path: a key's and a click's popups open on the client that pr
 if need_tmux "open-path popups on the pressing client"; then :; else
 OCS="cockpit-oc2630-$$"; OCO="cockpit-oc2630o-$$"; SOCKS="$SOCKS $OCS"; OCD=$(mktmpd)
 mkdir "$OCD/bin" "$OCD/w"; : > "$OCD/w/a.txt"; : > "$OCD/w/b.txt"; : > "$OCD/calls"
-# Each call's line is built whole, then written by one printf: the load's sweep and tmux-where
+# Each call's line is built whole, then written by one printf: the load's sweep and bar-branch
 # go through the shim too, and a line written an argument at a time could take another call's
 # line inside it (reviewer-2742). With OC_HOLD set, a display-popup call waits after its line
 # is built until that file is gone, for the held-call row below.
