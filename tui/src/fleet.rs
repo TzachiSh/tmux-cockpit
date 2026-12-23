@@ -244,7 +244,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// can't be entered (#1796), when the account's settings set an `apiKeyHelper` or cannot be read for
 /// one (#2606), or when tmux refuses the window, and 2 for any other arguments.
 /// `accounts switch` and `accounts token` also exit 1 for each refusal they name, `accounts switch`
-/// 4 when tmux does not answer its write, which may still move the pane ([`switch_main`]), and
+/// 4 when tmux does not answer its write or the bill it wrote cannot be read back, either of which
+/// may still move the pane ([`switch_main`]), and
 /// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
 /// `accounts login` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
@@ -284,9 +285,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
 }
 
 /// #2695: `accounts switch %N` ([`accounts_switch`]): 0 when it moved the pane, with the line that
-/// says how, 4 when tmux did not answer its write, which may still move the pane, and 1 for the
-/// rest, each line on stderr as [`accounts_main`] says its error. `extra` is what the caller saw:
-/// `--seen`'s account, the one the board showed when `m` was pressed (#2695).
+/// says how, 4 when tmux did not answer its write or the bill it wrote could not be read back,
+/// either of which may still move the pane, and 1 for the rest, each line on stderr as
+/// [`accounts_main`] says its error. `extra` is what the caller saw: `--seen`'s account, the one
+/// the board showed when `m` was pressed (#2695).
 fn switch_main(pane: &str, extra: &[crate::data::Seen], managed: &Path) -> i32 {
     match accounts_switch(pane, &stderr_note, managed, &mut Logins::new(), extra, &checking_line) {
         Ok(m) => {
@@ -673,29 +675,17 @@ fn accounts_switch(
             let file = accounts_token::path_for(&next)?;
             let file = file.to_str().ok_or_else(|| format!("{}: not UTF-8", file.display()))?;
             let to = next.as_str();
-            let args = [
-                "set-option",
-                "-p",
-                "-t",
-                pane,
-                bill[0],
-                to,
-                ";",
-                "set-option",
-                "-p",
-                "-t",
-                pane,
-                bill[1],
-                file,
-                ";",
-                "set-option",
-                "-pqu",
-                "-t",
-                pane,
-                bill[2],
-            ];
-            crate::data::tmux_write_said(&args)
+            // #2774: the bill is unset first and set last. One stall of the server cuts one copy
+            // of one set, which twice_q's other copy makes good; two stalls can cut both copies of
+            // a set. When both copies of the last set are lost, the unset first leaves the pane on
+            // its login account, never the old account's name with the new account's file. The
+            // order does not help when both copies of the file set are lost, the new name with the
+            // old file: the read back below finds that, and any other loss.
+            let sets = [(bill[0], None), (bill[1], Some(file)), (bill[2], None), (bill[0], Some(to))];
+            crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
+            let on = format!("on {to}");
+            bill_held(pane, to, Some((file, &["", on.as_str()][..])), &next, &format!("billed to {next}"))?;
             Ok(Moved {
                 said: format!("{pane} is billed to {next} through the account mod{also}"),
                 to: next,
@@ -705,13 +695,10 @@ fn accounts_switch(
             })
         }
         Go::Clear => {
-            let args: Vec<&str> = bill
-                .iter()
-                .flat_map(|&o| [";", "set-option", "-pqu", "-t", pane, o])
-                .skip(1)
-                .collect();
-            crate::data::tmux_write_said(&args)
+            let sets = bill.map(|o| (o, None));
+            crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
+            bill_held(pane, "", None, &next, &format!("billed to its login account {next}"))?;
             Ok(Moved {
                 said: format!("{pane} is billed to its login account {next} again{also}"),
                 to: next,
@@ -732,6 +719,47 @@ fn accounts_switch(
                 passed,
             })
         }
+    }
+}
+
+/// #2774: pane `pane`'s bill, its file and what the mod said, read back after the switch wrote
+/// them in one read labelled `bill read` ([`crate::layout::pane_read`]): `Ok` when the bill is
+/// `want` and, with `rest`, its file is `rest`'s and what the mod said is one of its words, as
+/// the mod may write `on <account>` between the write and the read. With no `rest`, an empty bill
+/// is the login account whatever its file and said hold, as the mod bills nothing on an empty
+/// bill (account.js, engine). Else why, naming what tmux holds, and when its bill already
+/// names `next`, the account the switch went to, how to write it whole again, as a new switch
+/// would move on from that account. A pane that is gone is an error too: the write's `-q`
+/// ([`crate::data::twice_q`]) hides whether it landed. A read cut three times or failed is
+/// [`Unswitched::Unsure`]: the write may have landed. `is` names what the pane should be.
+fn bill_held(pane: &str, want: &str, rest: Option<(&str, &[&str])>, next: &str, is: &str) -> Result<(), Unswitched> {
+    let fields = [
+        crate::data::clean_option!("@cockpit_bill"),
+        crate::data::clean_option!("@cockpit_bill_file"),
+        crate::data::clean_option!("@cockpit_bill_said"),
+    ]
+    .join("\u{1f}");
+    match crate::layout::pane_read("bill read", pane, &fields) {
+        Ok(Some(held)) => {
+            let mut fields = held.split('\u{1f}');
+            let mut field = || fields.next().unwrap_or("");
+            let (bill, file, was) = (field(), field(), field());
+            if bill == want && rest.is_none_or(|(f, said)| file == f && said.contains(&was)) {
+                return Ok(());
+            }
+            let help = if bill == want {
+                format!(
+                    "its bill already names {next}, so a switch now would move on from it: switch on to another account and back to {next}, which writes the whole bill again"
+                )
+            } else {
+                "switch again".to_string()
+            };
+            Err(format!("{pane} is not {is}: tmux holds bill {bill:?}, file {file:?}, said {was:?}; {help}").into())
+        }
+        Ok(None) => Err(format!("{pane} is gone, so whether it is {is} could not be read").into()),
+        Err(why) => Err(Unswitched::Unsure(format!(
+            "{pane} may be {is} or not: its bill could not be read back: {why}"
+        ))),
     }
 }
 
@@ -815,6 +843,9 @@ struct Moved {
 enum Unswitched {
     Write(crate::data::WriteError),
     Not(String),
+    /// #2774: the switch wrote the bill but could not read it back, so the pane may have moved, as
+    /// for a write tmux did not answer: exit 4, and no caller words it as nothing moved.
+    Unsure(String),
 }
 
 impl From<String> for Unswitched {
@@ -827,25 +858,28 @@ impl std::fmt::Display for Unswitched {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unswitched::Write(e) => std::fmt::Display::fmt(e, f),
-            Unswitched::Not(why) => f.write_str(why),
+            Unswitched::Not(why) | Unswitched::Unsure(why) => f.write_str(why),
         }
     }
 }
 
 impl Unswitched {
-    /// `accounts switch`'s exit for it: 4 for a write tmux did not answer, 1 for the rest.
+    /// `accounts switch`'s exit for it: 4 for a write tmux did not answer and for a bill it could
+    /// not read back, each of which may still have moved the pane, 1 for the rest.
     fn exit(&self) -> i32 {
         match self {
-            Unswitched::Write(crate::data::WriteError::Late(_)) => 4,
+            Unswitched::Write(crate::data::WriteError::Late(_)) | Unswitched::Unsure(_) => 4,
             Unswitched::Write(crate::data::WriteError::Refused(_)) | Unswitched::Not(_) => 1,
         }
     }
 
     /// The line a caller says for it: [`WriteError::refused_as`](crate::data::WriteError::refused_as)
-    /// for a write, and `refused`'s words, given the reason, for the rest.
+    /// for a write, its words as they are for [`Unswitched::Unsure`], which may have moved the
+    /// pane, and `refused`'s words, given the reason, for the rest.
     fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
         match self {
             Unswitched::Write(e) => e.refused_as(refused),
+            Unswitched::Unsure(why) => why,
             Unswitched::Not(why) => refused(why),
         }
     }
@@ -1543,10 +1577,15 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
         match accounts_token::keep(name, path, &go) {
             Ok(token) => {
                 let mut said = vec![format!("account {name}'s setup-token is kept in {}", crate::store::shown(path))];
-                match drop_token_buffers(&token) {
-                    Ok(0) => {}
-                    Ok(n) => said.push(format!("removed {n} tmux buffers that held the token")),
-                    Err(why) => said.push(format!("the tmux buffers could not be checked for the token: {why}")),
+                let dropped = drop_token_buffers(&token);
+                if dropped.gone > 0 {
+                    said.push(format!("removed {} tmux buffers that held the token", dropped.gone));
+                }
+                if let Some(e) = dropped.late {
+                    said.push(format!("a tmux buffer that holds the token: {e}"));
+                }
+                if let Some(why) = dropped.stopped {
+                    said.push(format!("the tmux buffers could not be checked for the token: {why}"));
                 }
                 return (said, true);
             }
@@ -1581,20 +1620,83 @@ fn clear_window() -> Result<(), String> {
         .map_err(|e| e.refused_as(|why| format!("the setup-token's screen could not be cleared: {why}")))
 }
 
+/// What [`drop_token_buffers`] did: how many buffers it deleted, the first delete tmux did not
+/// answer, which may still land (#2695), and why it could not check every buffer, in tmux's words
+/// or, for a listing tmux cut three times, in fixed ones (#2785).
+struct Dropped {
+    gone: usize,
+    late: Option<crate::data::WriteError>,
+    stopped: Option<String>,
+}
+
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
-/// mode leaves it; how many. Each buffer is read into this process and compared here: no text of
-/// one is printed, logged or kept. A buffer that holds the token among other text stays.
-fn drop_token_buffers(token: &str) -> Result<usize, String> {
-    let names = crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]).map_err(String::from)?;
-    let mut gone = 0;
-    for b in names.lines().filter(|b| !b.is_empty()) {
-        let text = crate::data::tmux_said(&["show-buffer", "-b", b]).map_err(String::from)?;
-        if text == token {
-            crate::data::tmux_write_said(&["delete-buffer", "-b", b])?;
-            gone += 1;
+/// mode leaves it. Each buffer is read into this process and compared here: no text of one is
+/// printed, logged or kept. A buffer that holds the token among other text stays. A delete tmux did
+/// not answer may still land, and the other buffers are still checked (#2695). A read that fails, or
+/// a delete tmux refuses, stops it, with tmux's words: the buffers not checked may still hold the
+/// token.
+///
+/// #2785: tmux expands each buffer's row once, and its 100 ms format time limit can cut one to an
+/// empty line (cmd-list-buffers.c, format.c's `format_expand1`). So each row ends in
+/// [`READ_END`](crate::data::READ_END), and a listing with a row cut is read again
+/// ([`reread`](crate::data::reread)). After a third cut the buffers named whole in the last
+/// listing are still checked, as a token found is a token removed, and `stopped` gives the cut's
+/// words ([`cut_words`](crate::data::cut_words)).
+fn drop_token_buffers(token: &str) -> Dropped {
+    use crate::data::{Parsed, Reread, WriteError};
+    let mut d = Dropped {
+        gone: 0,
+        late: None,
+        stopped: None,
+    };
+    let fmt = format!("#{{buffer_name}}{}", crate::data::READ_END);
+    // each answer's whole rows, so the last one's are there after a third cut
+    let whole = std::cell::RefCell::new(Vec::new());
+    let parse = |out: &str| {
+        let rows: Vec<Option<&str>> = out.lines().map(crate::data::unended).collect();
+        *whole.borrow_mut() = rows.iter().flatten().map(|b| b.to_string()).collect();
+        if rows.iter().all(Option::is_some) {
+            Ok(())
+        } else {
+            Err(Parsed::Cut(crate::data::cut_words("buffer listing")))
+        }
+    };
+    match crate::data::reread(&["list-buffers", "-F", &fmt], "buffer listing", None, parse) {
+        Ok(_) => {}
+        Err(Reread::Cut(why)) => d.stopped = Some(why),
+        Err(Reread::Tmux(e)) => {
+            d.stopped = Some(e.to_string());
+            return d;
+        }
+        Err(Reread::Bad(why)) => {
+            d.stopped = Some(why);
+            return d;
         }
     }
-    Ok(gone)
+    let names = whole.into_inner();
+    for b in names.iter().map(String::as_str) {
+        let text = match crate::data::tmux_said(&["show-buffer", "-b", b]) {
+            Ok(text) => text,
+            Err(e) => {
+                d.stopped = Some(e.to_string());
+                return d;
+            }
+        };
+        if text != token {
+            continue;
+        }
+        match crate::data::tmux_write_said(&["delete-buffer", "-b", b]) {
+            Ok(_) => d.gone += 1,
+            Err(e @ WriteError::Late(_)) => {
+                d.late.get_or_insert(e);
+            }
+            Err(e) => {
+                d.stopped = Some(e.to_string());
+                return d;
+            }
+        }
+    }
+    d
 }
 
 /// #1817: another account as [`same_login`] found it: its name, and whether its login is the same,

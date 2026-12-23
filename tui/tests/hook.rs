@@ -3896,7 +3896,7 @@ fn routed_logged(name: &str, trace: &str, switch: &str, read: &str, cut: &str, m
          esac\n\
          [ -z \"$STUB_MARK\" ] || for a; do case $a in *cockpit-mark:*)\n\
          n=$(($(cat '{d}/marks' 2>/dev/null || echo 0) + 1)); echo $n > '{d}/marks'\n\
-         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:42; fi\n\
+         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:%5:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:%5:42; fi\n\
          break ;; esac; done\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
@@ -3992,7 +3992,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let (code, calls, line, _) = routed("session-route", "on", "", WHOLE);
     assert_eq!(code, Some(0));
     assert!(
-        calls.contains(&format!("set-option -p -t %5 @cockpit_session {ROUTED} ;")),
+        calls.contains(&format!("set-option -pq -t %5 @cockpit_session {ROUTED} ;")),
         "{calls}"
     );
     let line = line.expect("a trace line");
@@ -4000,19 +4000,20 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let want = serde_json::json!({"name": "session", "effects": ["pane"], "dropped": []});
     assert_eq!(session_entry(&line), want);
     // the line's tmux calls: the one read, of the switches and the pane, and the one write, the 8
-    // writes a new id plans on a pane with no record, in "/" with no transcript (@cockpit_dir_before,
-    // the two unsets, the id, @cockpit_resume_dir, the bump, @cockpit_dir, and @cockpit_cwd with
-    // @cockpit_folder), then pane-state's running (#2398)
+    // writes a new id plans on a pane with no record, in "/" with no transcript (the two unsets and
+    // the id, each twice, then @cockpit_resume_dir, the bump, @cockpit_dir_before, @cockpit_dir, and
+    // @cockpit_cwd with @cockpit_folder, #2774), then pane-state's running (#2398)
     let each: Vec<&str> = calls.split('\u{1e}').skip(1).collect();
     let starts = |w: &str| each.iter().filter(|c| c.starts_with(w)).count();
     let shape = (
         each.len(),
         starts("show-options "),
-        starts("set-option -p -t %5 @cockpit_dir_before "),
+        starts("set-option -pqu -t %5 @cockpit_transcript "),
     );
     assert_eq!((shape, &line["tmux_calls"]), ((3, 1, 1), &serde_json::json!(2)), "{calls}");
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     assert!(calls.contains(&format!(" ; {running}")), "running after the writes: {calls}");
+    assert!(calls.contains(" ; set-option -p -t %5 @cockpit_dir_before "), "{calls}");
 }
 
 /// #2112: with `@cockpit_plugin_session` `observe` the plugin runs and its pane writes are
@@ -4024,7 +4025,7 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
     assert_eq!((code, out.as_str()), (Some(0), ""));
     // the session plugin sets neither, and the one write is pane-state's running alone (#2112)
     assert!(
-        !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
+        !calls.contains("-t %5 @cockpit_session ") && !calls.contains("-t %5 @cockpit_dir_before "),
         "{calls}"
     );
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
@@ -4175,7 +4176,7 @@ fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
     let f = fixture("refused-none");
     let root = f.0.join("tmux-cockpit");
     assert_eq!(hook::refused_dir(&root), None, "no folder");
-    for n in ["subs", "writes", "accounts", "trace", "review"] {
+    for n in ["subs", "writes", "accounts", "trace", "review", "msg"] {
         let d = root.join(n);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -4184,17 +4185,18 @@ fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
 }
 
 /// #1921: the first hook folder the store refuses, in the order subs/, writes/, accounts/, trace/
-/// (#2119) and review/ (#2112), as `store::present_dir` words its refusal.
+/// (#2119), review/ (#2112) and msg/ (#2676), as `store::present_dir` words its refusal.
 #[test]
 fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     use cockpit_tui::store::{euid, present_dir};
     use std::os::unix::fs::PermissionsExt;
     let f = fixture("refused-first");
     let root = f.0.join("tmux-cockpit");
-    let [subs, writes, accounts, trace, review] = ["subs", "writes", "accounts", "trace", "review"].map(|n| root.join(n));
+    let [subs, writes, accounts, trace, review, msg] = ["subs", "writes", "accounts", "trace", "review", "msg"].map(|n| root.join(n));
     let mode = |d: &Path, m: u32| std::fs::set_permissions(d, std::fs::Permissions::from_mode(m)).unwrap();
-    // subs/, trace/ and review/ open to others, writes/ a file, accounts/ a link to a private folder
-    for d in [&subs, &trace, &review] {
+    // subs/, trace/, review/ and msg/ open to others, writes/ a file, accounts/ a link to a private
+    // folder
+    for d in [&subs, &trace, &review, &msg] {
         std::fs::create_dir_all(d).unwrap();
         mode(d, 0o755);
     }
@@ -4223,6 +4225,9 @@ fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     let (got, want) = said(&review);
     assert_eq!(got, want, "then review/");
     mode(&review, 0o700);
+    let (got, want) = said(&msg);
+    assert_eq!(got, want, "then msg/");
+    mode(&msg, 0o700);
     assert_eq!(hook::refused_dir(&root), None, "none refused");
 }
 
@@ -4448,7 +4453,10 @@ fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
     // the pane's own part first (#2112), then the held count's unset ahead of the guard
     assert!(prompt.starts_with("if-shell -F -t %5 #{@cockpit_agentview} "), "{prompt}");
     assert!(
-        prompt.contains(" ; if-shell -F -t %5 #{@cockpit_bg} set-option -pu -t %5 @cockpit_bg ; if-shell -F -t %5 "),
+        prompt.contains(concat!(
+            " ; if-shell -F -t %5 #{?#{==:#{@cockpit_bg},},1,0}  set-option -pqu -t %5 @cockpit_bg ;",
+            " if -F -t %5 '#{?#{==:#{@cockpit_bg},},1,0}' {} { set-option -pqu -t %5 @cockpit_bg } ; if-shell -F -t %5 "
+        )),
         "{prompt}"
     );
     let line = line.expect("a trace line");
@@ -4580,6 +4588,39 @@ fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets()
     }
 }
 
+/// #2676: a /clear's SessionStart through `session` in pane %5, on a pane whose @cockpit_session
+/// holds an old id, plans the link of the new session's inbox to the old one's, and with
+/// `@cockpit_trace` `on` its line names msg and pane for the session plugin. A `msg/` the store
+/// refuses gets no link, and that is the verb's error, said after the pane writes that save the
+/// new id, as no later event makes the link.
+#[test]
+fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    let old = "bbbbbbbb-1111-4222-8333-444444444444";
+    let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0");
+    let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"clear"}}"#);
+    let (code, _, err, _, line, _, _) = stated_out("clear-link", "session", &p, Some("%5"), "on", "", &read, false, &[], |_| ());
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let line = line.expect("a trace line");
+    let plugins = line["plugins"].as_array().expect("a plugin list");
+    let session = plugins.iter().find(|e| e["name"] == "session").expect("the session plugin's entry");
+    assert_eq!(session["effects"], serde_json::json!(["msg", "pane"]), "{line}");
+    let mut why = String::new();
+    let refused = |d: &Path| {
+        let msg = d.join("state/tmux-cockpit/msg");
+        std::fs::create_dir_all(&msg).unwrap();
+        std::fs::set_permissions(&msg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        why = cockpit_tui::store::present_dir(&msg, cockpit_tui::store::euid()).unwrap_err();
+    };
+    let (code, _, err, calls, _, _, _) = stated_out("clear-unlinked", "session", &p, Some("%5"), "", "", &read, false, &[], refused);
+    let hex = ROUTED.replace('-', "");
+    assert_eq!(
+        (code, err),
+        (Some(1), format!("cockpit-tui: hook: cannot make msg/{hex}.prev: {why}\n"))
+    );
+    assert!(calls.contains(&format!("@cockpit_session {ROUTED} ")), "{calls}");
+}
+
 /// #2398: the session plugin's pane writes ride the state's call, and a call tmux refuses fails the
 /// verb with tmux's words, where each write was once dropped without a word.
 #[test]
@@ -4589,7 +4630,8 @@ fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
     let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
     assert_eq!((code, err.as_str()), (Some(1), want));
     let write = calls.lines().nth(1).unwrap_or_default();
-    assert!(write.starts_with("set-option -p -t %5 @cockpit_dir_before "), "{calls}");
+    assert!(write.starts_with("set-option -pqu -t %5 @cockpit_transcript "), "{calls}");
+    assert!(write.contains(" ; set-option -p -t %5 @cockpit_dir_before "), "{calls}");
     assert!(write.contains(&format!("@cockpit_session {ROUTED} ;")), "{calls}");
 }
 
@@ -4607,7 +4649,7 @@ fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", pre.as_str()], "{calls}");
     assert!(
-        pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pqu -t %5 @cockpit_agentview ; "),
         "{pre}"
     );
 }
@@ -4696,7 +4738,8 @@ fn a_notice_through_notify_writes_its_text_and_needs_input_in_one_call() {
 /// The agent view's relay through `notify` from %5 (#174, #2112), by a stub tmux that answers the
 /// one read with `read`, logs every other call on a line, and answers the poller slot's read, a
 /// `show-options` with no pane read after it (#2608), with `status`'s record alone, as real tmux
-/// always has global options to print, or fails it with `fail`. The board's path is `bin`. Its
+/// always has global options to print, or fails it with `fail`. The board's path is `bin`, and a
+/// poller start that runs a board under `/zz/late` is answered past the 2 s tmux gets (#2695). Its
 /// exit, stderr and calls.
 fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Option<i32>, String, String) {
     let f = fixture(name);
@@ -4711,6 +4754,7 @@ fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Opt
          echo slot-read >> '{d}/calls'\n\
          [ -z \"$STUB_FAIL\" ] || {{ echo 'no slot here' >&2; exit 1; }}\n\
          printf 'status\\037on\\0371\\n' ;;\n\
+         run-shell*/zz/late*) printf '%s\\n' \"$*\" >> '{d}/calls'; sleep 3 ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls' ;;\n\
          esac\n"
@@ -4771,17 +4815,28 @@ fn a_relay_through_notify_marks_the_pane_writes_its_state_and_starts_the_poller(
     let (code, err, calls) = relayed("relay-off-done", &done, "%5\u{1f}0\u{1f}off", false, "/zz/board");
     assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"));
     let (code, err, calls) = relayed("relay-fail", &ask, "%5\u{1f}0\u{1f}", true, "/zz/board");
-    let why = "cockpit-tui: hook: the agent view's poller did not start: cannot read @cockpit_poll_pid";
+    let why = "cockpit-tui: hook: the agent view's poller: cannot read @cockpit_poll_pid";
     assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
     assert_eq!(lines, ["show-options", want.as_str(), "slot-read"], "{calls}");
     let (code, err, calls) = relayed("relay-nobin", &ask, "%5\u{1f}0\u{1f}", false, "");
-    let why = "cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: COCKPIT_TUI_BIN names no board";
+    let why = "cockpit-tui: hook: the agent view's poller: cannot start a poller: COCKPIT_TUI_BIN names no board";
     assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
     assert_eq!(lines, ["show-options", want.as_str(), "slot-read"], "{calls}");
+}
+
+/// #2695: a poller start whose run-shell tmux does not answer in 2 s may still start the poller:
+/// the relay's verb says that after the poller's name, not that it did not start, and exits 1.
+#[test]
+fn a_relay_whose_poller_start_tmux_did_not_answer_says_it_may_still_start() {
+    let ask = format!(r#"{{"session_id":"{ROUTED}","notification_type":"agent_needs_input","message":"m1"}}"#);
+    let (code, err, calls) = relayed("relay-late", &ask, "%5\u{1f}0\u{1f}", false, "/zz/late/board");
+    let why = "cockpit-tui: hook: the agent view's poller: tmux did not answer run-shell in 2 s; it may still do it";
+    assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
+    assert!(calls.lines().any(|l| l.starts_with("run-shell -b ")), "{calls}");
 }
 
 /// #2112, #157, #1561: an idle_prompt through `notify` in a tmux pane, and a payload with no type
@@ -5398,7 +5453,7 @@ fn a_post_tool_use_edit_through_post_tool_lists_its_file_and_writes_running_with
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", post.as_str()], "{calls}");
     assert!(
-        post.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        post.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pqu -t %5 @cockpit_agentview ; "),
         "{post}"
     );
     let (us, path) = writes.trim_end_matches('\n').split_once('\t').unwrap_or_default();
