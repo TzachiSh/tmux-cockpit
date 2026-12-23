@@ -216,7 +216,8 @@ panic's place only when it is under the crate's `src/`. `tmux_calls` counts each
 and states, each state sent alone in a call of its own after it (a changed ◆'s recount), a
 SessionEnd put-back's read and write, a poller start's slot read, and review-gate's drain, the one
 write a plugin makes itself (#2112). A plugin's own reads, as review-gate's label read for a line
-it says, are not counted. A call with no
+it says, are not counted, and neither is a state write sent again after a cut (#2719), as the
+line is written before the states are sent. A call with no
 state folder, or whose session id is no UUID, writes no line in any
 mode, and its fault is lost. So is the fault of a call whose `trace/` the store refuses, which
 the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option and the plugin

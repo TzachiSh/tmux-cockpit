@@ -341,8 +341,9 @@ PH=$(tmux show-option -gqv @cockpit_popup_height); PH=${PH:-70%}
 # Browse folder is the menu's o row. That row and the path tap both send o to
 # the cockpit table, and this binding opens the pane's folder in the cockpit-tui
 # file browser (#363). run-shell expands #{pane_id}; the script's path goes
-# through fesc as pick_on's does.
-tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder #{pane_id}"
+# through fesc as pick_on's does. The client goes first, so the popup and its notes open on the
+# one that pressed, not the most recently active (#2630).
+tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_name}' #{pane_id}"
 # What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
 # on the pressing client at a fixed 78% by 40% (#2627).
 tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
@@ -639,7 +640,8 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
-        124) lhint "tmux-cockpit: no answer from the saves folder in $TUI_LOCK_BOUND s: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
+        124) folder_silent "the saves folder" "$TUI_LOCK_BOUND"
+             lhint "tmux-cockpit: $REPLY: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
         125) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
@@ -701,7 +703,8 @@ lh_accounts() {
         claude_cfg=${ca_dirs[$k]}
         claude_hooks_read "$DIR"
         if [ "$ch_rc" = 124 ]; then
-            lhint "tmux-cockpit: no answer from account ${ca_names[$k]}'s folder in $TUI_BOUND s: once its drive answers, install.sh --check reads it"
+            folder_silent "account ${ca_names[$k]}'s folder" "$TUI_BOUND"
+            lhint "tmux-cockpit: $REPLY: once its drive answers, install.sh --check reads it"
             return
         fi
         lh_hooks_said || continue
@@ -825,7 +828,7 @@ tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
 # Bound from argv, not a sourced file: in a tmux "..." string shq()'s '\'' loses its \.
 pick_on() {
     tmux bind-key -n "$1" select-pane -t= '\;' set -pF -t= @cockpit_click_line '#{mouse_line}' \
-        '\;' run-shell -b "$(fesc "$Q_OPEN") #{pane_id}"
+        '\;' run-shell -b "$(fesc "$Q_OPEN") '#{client_name}' #{pane_id}"
 }
 pick_on C-DoubleClick1Pane
 # Ctrl+right-click: no terminal link handler claims it, unlike Ctrl+left on an OSC 8 link.

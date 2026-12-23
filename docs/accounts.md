@@ -116,7 +116,9 @@ with one account or none too.
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it, with your own Anthropic
 configuration folder, since a sign-in to a Console account without an API key is kept there as a
-profile (#2612). Once the login ends, by itself, by
+profile (#2612). If tmux refuses that window, the folder goes again. If tmux does not answer in
+2 s, the window may still open, so the folder stays, and Add account names it and says it is
+empty and safe to remove if no Add account window opens (#2695). Once the login ends, by itself, by
 Ctrl-C or as you close the window, the window asks `claude auth status` whether the new folder is
 logged in, with `CLAUDE_CONFIG_DIR` set to it, no API key, token, cloud provider or Console
 profile from your environment, and Anthropic profiles read from the same empty
@@ -226,8 +228,11 @@ A claude that has sent no model request yet has no
 mark, as the mod writes `loaded` at its first one, so it restarts too. It restarts
 claude under that account, in the same pane and folder, as a new session. Onto an account other than
 `main`, it first copies main's trust the same way a start from the picker does, and restarts the
-pane either way. The old conversation stays in the old account's folder, and the new claude does not
-resume it. The pane then runs claude directly, as a window from the picker does, so a shell you had
+pane either way. It copies before its last look at the pane, so a switch that look refuses can
+leave that account trusting folders `main` already trusts. That is harmless: it grants nothing
+`main` has not, and the account's next start makes the same copy. The old conversation stays in
+the old account's folder, and the new claude does not resume it. The pane then runs claude
+directly, as a window from the picker does, so a shell you had
 in that pane ends with the restart, and the pane closes when that claude exits. An account left out
 of the pool, such as a work login, never takes a pane.
 

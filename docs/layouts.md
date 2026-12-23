@@ -369,7 +369,9 @@ on top.
 
   It runs from `run-shell -b`, which shows a client whatever it prints and any exit but 0, so
   it prints nothing on stdout or stderr and exits 0 whatever came of it, a record tmux did not
-  take included. Only the record tells. A usage error still exits 2.
+  take included. The record and the doctor's `layout-save` row tell what came of it. This save
+  logs nothing: tmux's `run-shell -b` gives it no `COCKPIT_LOG`, so it has no log to write to.
+  The timed saves below do log a refused save. A usage error still exits 2.
 
 - **The timed saves.** `cockpit-tui layout save --auto timer` is the save the default
   poller runs every `@cockpit_layout_interval` minutes (a dir poller, which comes and goes,
@@ -384,7 +386,10 @@ on top.
   its leading zeros is never due: `layout last` reads it as in the future up to 2^64 - 1, and
   refuses it past that (#1875). The save records what came of it, a skip or a failure too, so
   the next one comes a whole interval later. A `cut:` record is the exception: the next timed
-  save comes a minute after it, as the cut came from a stall, not from the layout (#2718). With
+  save comes a minute after it, as the cut came from a stall, not from the layout (#2718). A
+  server read cut three times is not that exception. It is recorded as `failed:`, so the next
+  timed save waits the whole interval. The failure's words name the server read, and `cut:`
+  names the pane listing alone. That is kept small on purpose (#2747). With
   the interval `off`, the next event save is the next try.
   The poller runs it by `COCKPIT_TUI_BIN`, which
   its start exports to it, never by its own file: a `make tui` moves a new board over that
@@ -648,8 +653,8 @@ on top.
   `\037` and the server's pid, was cut by tmux's 100 ms format time limit, and the listing is
   read again, up to three times (`data::pane_listing`, #2718). A save whose
   listing was cut at each read writes no save. It says `tmux cut the pane listing three times;
-  no save written` and records it as `cut:`. An automatic save writes that line to the log
-  instead, as it prints nothing.
+  no save written` and records it as `cut:`. An automatic save prints nothing. A timed save
+  writes that line to the log too. An event save has no log ("The event saves" above).
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
   <name>`. A newest save that cannot be read is named in the line, and the new one written.
 - **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
@@ -661,9 +666,10 @@ on top.
   and the server's pid: a cut there would read the count as unset. So a read tmux's format time
   limit cut is read again, up to three times (#2747). Cut at each read, the save fails: it writes
   and removes nothing, says `tmux cut the server read three times`, and records it as
-  `failed:`. An automatic save prints nothing, so the record and the log are where that shows:
-  `layout last`, the doctor's `layout-save` row, which warns on a `failed:` record, and the
-  line `layout save --auto <trigger>: failed: <why>` in tui.log. Of the older ones,
+  `failed:`. An automatic save prints nothing, so the record is where that shows: `layout
+  last`, and the doctor's `layout-save` row, which warns on a `failed:` record. A timed save
+  also writes the line `layout save --auto timer: failed: <why>` in tui.log. An event save has
+  no log. Of the older ones,
   a save keeps the newest in each clock hour for 24 h and the newest in each day for 7 days,
   and removes the rest. Ages count from the newest save in the folder. Hours and days
   are UTC's, so a day ends at midnight UTC, not at local midnight. The rules add up, as borg's
