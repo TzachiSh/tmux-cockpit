@@ -261,12 +261,12 @@ account-auto|account-auto-all)
 # cannot run: a lib that did not load, or a listing the board refuses or fails, an older board's
 # among them. on and refused are @cockpit_bill_said: a request went out on the account's token, or
 # the mod refused that token and why.
-# Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
-# then cockpit-tui's launch gate (#2797). A claude -p that a turn's Bash runs inherits TMUX_PANE
-# and loads the mod too: its words write nothing, which the gate logs, say so on stderr and exit 3. A board tui_state
-# refuses, an answer tui_stale reads as an older board's, a board on another hook ABI (its exit
-# 3, said with the fix as hook_run says it), and any other exit of the gate, a walk that could not
-# read a process among them, write nothing, say so and exit 2.
+# Before any word writes, cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's
+# Bash runs inherits TMUX_PANE and loads the mod too: its words write nothing, which the gate logs,
+# say so on stderr and exit 3. A missing board or one tui_state refuses, an answer tui_stale reads
+# as an older board's, a board on another hook ABI (its exit 3, said with the fix as hook_run says
+# it), and any other exit of the gate, a walk that could not read a process among them, write
+# nothing, say so and exit 2.
 # A word it does not know, a pane that is no pane id, an account name with a character accounts
 # never hold, or a why with a control character writes nothing, and it exits 1 with why.
 account-mod)
@@ -290,16 +290,12 @@ account-mod)
     # too, so its marks would land on the pane. Every word first asks cockpit-tui's launch gate
     # (hook launch, data::acts, #1992), as agent-context does before it writes, with the log
     # lib/hook.sh's hook_log names: a nested claude's (4) writes nothing, which the gate logs, says
-    # so and exits 3, so the mod does not take the word as written. The board is checked first,
-    # as #1899 asks.
+    # so and exits 3, so the mod does not take the word as written. A gate that fails is said
+    # through tui_failed, which checks the board as #1899 asks: a missing or refused board gets
+    # its fix there.
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" ||
         { printf 'agent-state account-mod: lib/tui.sh did not load, so %s was not written\n' "$3" >&2; exit 2; }
-    if ! tui_state; then
-        stale_fix
-        printf 'agent-state account-mod: %s, so %s was not written\n' "$REPLY" "$3" >&2
-        exit 2
-    fi
     # shellcheck source=lib/hook.sh
     . "${d%/*}/lib/hook.sh" ||
         { printf 'agent-state account-mod: lib/hook.sh did not load, so %s was not written\n' "$3" >&2; exit 2; }
