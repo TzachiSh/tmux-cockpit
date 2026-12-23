@@ -1577,10 +1577,15 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
         match accounts_token::keep(name, path, &go) {
             Ok(token) => {
                 let mut said = vec![format!("account {name}'s setup-token is kept in {}", crate::store::shown(path))];
-                match drop_token_buffers(&token) {
-                    Ok(0) => {}
-                    Ok(n) => said.push(format!("removed {n} tmux buffers that held the token")),
-                    Err(why) => said.push(format!("the tmux buffers could not be checked for the token: {why}")),
+                let dropped = drop_token_buffers(&token);
+                if dropped.gone > 0 {
+                    said.push(format!("removed {} tmux buffers that held the token", dropped.gone));
+                }
+                if let Some(e) = dropped.late {
+                    said.push(format!("a tmux buffer that holds the token: {e}"));
+                }
+                if let Some(why) = dropped.stopped {
+                    said.push(format!("the tmux buffers could not be checked for the token: {why}"));
                 }
                 return (said, true);
             }
@@ -1615,20 +1620,83 @@ fn clear_window() -> Result<(), String> {
         .map_err(|e| e.refused_as(|why| format!("the setup-token's screen could not be cleared: {why}")))
 }
 
+/// What [`drop_token_buffers`] did: how many buffers it deleted, the first delete tmux did not
+/// answer, which may still land (#2695), and why it could not check every buffer, in tmux's words
+/// or, for a listing tmux cut three times, in fixed ones (#2785).
+struct Dropped {
+    gone: usize,
+    late: Option<crate::data::WriteError>,
+    stopped: Option<String>,
+}
+
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
-/// mode leaves it; how many. Each buffer is read into this process and compared here: no text of
-/// one is printed, logged or kept. A buffer that holds the token among other text stays.
-fn drop_token_buffers(token: &str) -> Result<usize, String> {
-    let names = crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]).map_err(String::from)?;
-    let mut gone = 0;
-    for b in names.lines().filter(|b| !b.is_empty()) {
-        let text = crate::data::tmux_said(&["show-buffer", "-b", b]).map_err(String::from)?;
-        if text == token {
-            crate::data::tmux_write_said(&["delete-buffer", "-b", b])?;
-            gone += 1;
+/// mode leaves it. Each buffer is read into this process and compared here: no text of one is
+/// printed, logged or kept. A buffer that holds the token among other text stays. A delete tmux did
+/// not answer may still land, and the other buffers are still checked (#2695). A read that fails, or
+/// a delete tmux refuses, stops it, with tmux's words: the buffers not checked may still hold the
+/// token.
+///
+/// #2785: tmux expands each buffer's row once, and its 100 ms format time limit can cut one to an
+/// empty line (cmd-list-buffers.c, format.c's `format_expand1`). So each row ends in
+/// [`READ_END`](crate::data::READ_END), and a listing with a row cut is read again
+/// ([`reread`](crate::data::reread)). After a third cut the buffers named whole in the last
+/// listing are still checked, as a token found is a token removed, and `stopped` gives the cut's
+/// words ([`cut_words`](crate::data::cut_words)).
+fn drop_token_buffers(token: &str) -> Dropped {
+    use crate::data::{Parsed, Reread, WriteError};
+    let mut d = Dropped {
+        gone: 0,
+        late: None,
+        stopped: None,
+    };
+    let fmt = format!("#{{buffer_name}}{}", crate::data::READ_END);
+    // each answer's whole rows, so the last one's are there after a third cut
+    let whole = std::cell::RefCell::new(Vec::new());
+    let parse = |out: &str| {
+        let rows: Vec<Option<&str>> = out.lines().map(crate::data::unended).collect();
+        *whole.borrow_mut() = rows.iter().flatten().map(|b| b.to_string()).collect();
+        if rows.iter().all(Option::is_some) {
+            Ok(())
+        } else {
+            Err(Parsed::Cut(crate::data::cut_words("buffer listing")))
+        }
+    };
+    match crate::data::reread(&["list-buffers", "-F", &fmt], "buffer listing", None, parse) {
+        Ok(_) => {}
+        Err(Reread::Cut(why)) => d.stopped = Some(why),
+        Err(Reread::Tmux(e)) => {
+            d.stopped = Some(e.to_string());
+            return d;
+        }
+        Err(Reread::Bad(why)) => {
+            d.stopped = Some(why);
+            return d;
         }
     }
-    Ok(gone)
+    let names = whole.into_inner();
+    for b in names.iter().map(String::as_str) {
+        let text = match crate::data::tmux_said(&["show-buffer", "-b", b]) {
+            Ok(text) => text,
+            Err(e) => {
+                d.stopped = Some(e.to_string());
+                return d;
+            }
+        };
+        if text != token {
+            continue;
+        }
+        match crate::data::tmux_write_said(&["delete-buffer", "-b", b]) {
+            Ok(_) => d.gone += 1,
+            Err(e @ WriteError::Late(_)) => {
+                d.late.get_or_insert(e);
+            }
+            Err(e) => {
+                d.stopped = Some(e.to_string());
+                return d;
+            }
+        }
+    }
+    d
 }
 
 /// #1817: another account as [`same_login`] found it: its name, and whether its login is the same,
