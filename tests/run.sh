@@ -29030,18 +29030,20 @@ for alsrq in list show; do
         >/dev/null 2>&1
 done
 unset alsrq alsrp alsrt
-# #2785: tmux expands #{buffer_name} once per buffer, and its 100 ms format time limit can cut
-# one to an empty line. On a private tmux 3.8 server with tests/cutclock.c preloaded, a
+# #2785: tmux expands each buffer's row once, and its 100 ms format time limit can cut one to an
+# empty line. On a private tmux 3.8 server with tests/cutclock.c preloaded, a
 # list-buffers -F '#{buffer_name}' cut at its second clock call printed an empty first line, then
 # the next name, with rc 0. A shim as the board's COCKPIT_TMUX prints that: the real list-buffers
-# with its first line blanked, on the first call (a cut once) or the first two (a cut twice). The
-# token's buffer is set last, so it is listed first. Cut once, the second listing finds it and it
-# goes. Cut twice, the window says a buffer could not be checked and how to look, and it stays.
-for alscn in 1 2; do
+# with its first row blanked, end and all, on the first call (a cut once) or the first three (a
+# cut each time the board reads it). Two buffers hold the token: zztok, set last so it is listed
+# first, and zzsame before it. Cut once, the board reads the listing again and both go. Cut three
+# times, the window says the buffers could not be checked, zztok stays, and zzsame, named whole in
+# the last listing, still goes.
+for alscn in 1 3; do
     case $alscn in
         1) alsct="a buffer name a cut lists empty once is listed again, and the token's buffer goes (#2785)"
            alscw="said|" ;;
-        2) alsct="a buffer name a cut lists empty twice: the window says a buffer could not be checked and how to look (#2785)"
+        3) alsct="a buffer listing a cut empties three times: the window says the buffers could not be checked, and the named ones are still checked (#2785)"
            alscw="said|zztok" ;;
     esac
     printf '%s\n' '#!/bin/sh' 'case "$*" in' "    *'list-buffers '*)" \
@@ -29054,7 +29056,7 @@ for alscn in 1 2; do
     chmod +x "$alsd/zzcut"
     echo "$alscn" > "$alsd/zzcutn"
     rm -rf "$alsh/.claude-2" "$alsd/xdg"
-    "$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzcut" \; set-buffer -b zzother "zz-other-value" \; \
+    "$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzcut" \; set-buffer -b zzsame "$alstv" \; \
         set-buffer -b zztok "$alstv" >/dev/null 2>&1
     als_add
     als_offer
@@ -29065,14 +29067,14 @@ for alscn in 1 2; do
     until_cap "$ALS" t:1 '*Enter closes this window*'
     case $alscn:$(als_text) in
         1:*"could not be checked for the token"*) alstc=unsure ;;
-        1:*"removed 1 tmux buffers that held the token"*) alstc=said ;;
-        2:*"the tmux buffers could not be checked for the token: tmux gave a buffer no name twice, so tmux list-buffers shows what is left"*) alstc=said ;;
+        1:*"removed 2 tmux buffers that held the token"*) alstc=said ;;
+        3:*"removed 1 tmux buffers that held the token"*"the tmux buffers could not be checked for the token: tmux cut the buffer listing three times"*) alstc=said ;;
         *) alstc=unsaid ;;
     esac
     is "$alsct" "$alscw" \
-        "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x zztok)"
+        "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x -e zztok -e zzsame | paste -sd' ')"
     "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX \; delete-buffer -b zztok \; \
-        delete-buffer -b zzother >/dev/null 2>&1
+        delete-buffer -b zzsame >/dev/null 2>&1
     rm -f "$alsd/zzcutn" "$alsd/zzcut"
 done
 unset alscn alsct alscw
