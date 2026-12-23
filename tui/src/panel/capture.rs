@@ -22,8 +22,9 @@ pub struct Capture {
     /// [`repo_state_within`] of `work.dir` (#1352), raw like the screen; "" outside a
     /// repo, and for a pane [`is_local`] refuses.
     pub repo: Repo,
-    /// The pane's work folder by the shared rule, `crate::data::workdir` (#1343); `path`
-    /// as a pane-cwd answer where that rule has none (not an agent's, no dir on disk).
+    /// The pane's work folder by the one rule, `crate::data::pane_work` (#1343, #2467): for a pane
+    /// that is no agent's, or whose dir is not on disk, its `@cockpit_dir` when that is a folder,
+    /// else `path`, as a pane-cwd answer.
     pub work: WorkDir,
     /// The board's facts on the pane's agent, off the read `work` takes (#1353); `None`
     /// where `work` has no rule. Memory only, never a tmux option.
@@ -46,21 +47,24 @@ pub fn capture_within(pane: &str, budget: Duration) -> Option<Capture> {
         "-p",
         "-t",
         pane,
-        "#{window_name}\t#{pane_current_command}\t#{pane_current_path}",
+        "#{window_name}\t#{pane_current_command}\t#{pane_current_path}\u{1f}#{@cockpit_dir}",
     ])?;
     // Only the newline goes: a trim would eat the tab of an empty window name.
     let mut f = info.trim_end_matches(['\n', '\r']).splitn(3, '\t').map(String::from);
-    let (name, cmd, path) = (
+    let (name, cmd, last) = (
         f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
     );
+    // #2467: `@cockpit_dir` after the cwd, for the folder rule of a pane that is no agent's
+    let (path, at) = last.split_once('\u{1f}').unwrap_or((last.as_str(), ""));
+    let path = path.to_string();
     // #2518: one read pass for the rest: the board's facts, is_local and the label each test
     // the agent list, so a list tmux does not answer costs one call, not one at each. The
     // panel's open holds a pass around this one, which joins it; a refresh's is its own.
     let _pass = crate::data::ReadPass::begin();
     // The board's facts come first: the depth asks the shared rule, which needs them (#1359).
-    let (work, agent) = crate::data::pane_work(pane, &path);
+    let (work, agent) = crate::data::pane_work(pane, &path, at);
     // A session's last answer and plan sit further back than a shell's last command.
     let depth = if is_claude(&cmd, agent.is_some()) { "-200" } else { "-80" };
     let out = tmux(&["capture-pane", "-p", "-J", "-t", pane, "-S", depth])?;

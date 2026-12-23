@@ -51,14 +51,18 @@ impl Rig {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("bin")).unwrap();
         let s = d.display();
-        // display-message answers for the -t pane only, as tmux does; nothing for a missing one
+        // display-message answers for the -t pane only, as tmux does; nothing for a missing one.
+        // STUB_READ_FAIL fails every display-message, as a tmux that cannot answer does, and
+        // STUB_LIST_FAIL the read of the agent list (#2467).
         fake::stub_tmux(
             &d.join("bin/tmux"),
             &format!(
-                "{listed}case \"$1\" in\n\
+                "{listed}us=$(printf '\\037')\n\
+                 case \"$1\" in\n\
                  list-panes) listed \"$@\" < '{s}/rows' ;;\n\
-                 display-message) grep -a \"^$4$(printf '\\037')\" '{s}/rows' || printf '\\037%.0s' $(seq 15) ;;\n\
-                 show-option) printf '|claude|codex|' ;;\n\
+                 display-message) [ -z \"$STUB_READ_FAIL\" ] || exit 1\n\
+                   grep -a \"^$4$us\" '{s}/rows' || printf '\\037%.0s' $(seq 15) ;;\n\
+                 show-option) [ -z \"$STUB_LIST_FAIL\" ] || exit 1; printf '|claude|codex|' ;;\n\
                  esac\n",
                 listed = fake::LISTED
             ),
@@ -168,16 +172,27 @@ fn workdir_never_asks_claude_agents() {
     assert_eq!(r.claude_calls(), "");
 }
 
-/// Exit 1 and nothing on stdout for a pane that is not there or is not an
-/// agent's (the board's test: a shell with no @panestate); exit 2 for a bad id.
+/// #2467: every pane gets its folder by the one rule: a shell, which the board does not count
+/// (no @panestate), gets its @cockpit_dir when that is a folder, else its cwd, and `--source`
+/// names which. Exit 4 and nothing on stdout only for a pane that is not there, an exit no older
+/// board gives; exit 2 for a bad id.
 #[test]
-fn workdir_exits_1_for_no_pane_or_no_agent_and_2_for_a_bad_id() {
+fn workdir_answers_every_pane_and_exits_4_only_for_no_pane() {
     let r = Rig::new("exits");
-    let launch = r.dir("main");
-    std::fs::write(r.t.0.join("rows"), row("%6", "bash", "-", "-", &launch, "106", "") + "\n").unwrap();
-    assert_eq!(r.run(&["workdir", "%6"]), (Some(1), String::new()), "a shell");
+    let (launch, hand) = (r.dir("main"), r.dir("hand"));
+    let shell = row("%6", "bash", "-", "-", &launch, "106", "");
+    let declared = row("%8", "bash", "-", "-", &launch, "108", &hand);
+    std::fs::write(r.t.0.join("rows"), format!("{shell}\n{declared}\n")).unwrap();
+    assert_eq!(r.run(&["workdir", "%6"]), (Some(0), format!("{launch}\n")), "a shell");
+    assert_eq!(
+        r.run(&["workdir", "%8"]),
+        (Some(0), format!("{hand}\n")),
+        "a shell with @cockpit_dir"
+    );
+    assert_eq!(r.run(&["workdir", "--source", "%6"]), (Some(0), format!("{launch}\tpane-cwd\n")));
+    assert_eq!(r.run(&["workdir", "--source", "%8"]), (Some(0), format!("{hand}\tdeclared\n")));
     let _ = std::fs::remove_file(r.t.0.join("ps-calls"));
-    assert_eq!(r.run(&["workdir", "%9"]), (Some(1), String::new()), "no such pane");
+    assert_eq!(r.run(&["workdir", "%9"]), (Some(4), String::new()), "no such pane");
     assert!(!r.t.0.join("ps-calls").exists(), "a missing pane forks no ps");
     for bad in [&["workdir"][..], &["workdir", "6"], &["workdir", "%"], &["workdir", "%6", "%7"]] {
         assert_eq!(r.run(bad), (Some(2), String::new()), "{bad:?}: the usage goes to stderr");
@@ -199,18 +214,19 @@ fn workdir_forks_no_ps_for_a_marked_wrapper_pane() {
     let wrapper = row("%7", "node", "running", "-", &launch, "107", "");
     std::fs::write(r.t.0.join("rows"), format!("{unmarked}\n{wrapper}\n")).unwrap();
     std::fs::write(r.t.0.join("ps"), "106 1 node\n107 1 node\n").unwrap();
-    assert_eq!(r.run(&["workdir", "%6"]), (Some(1), String::new()), "an unmarked node pane");
+    assert_eq!(r.run(&["workdir", "%6"]), (Some(0), format!("{launch}\n")), "an unmarked node pane");
     assert!(forks() >= 1, "the unmarked pane's tree never reached the ps stub");
     let _ = std::fs::remove_file(r.t.0.join("ps-calls"));
     assert_eq!(r.run(&["workdir", "%7"]), (Some(0), format!("{launch}\n")));
     assert_eq!(forks(), 0, "workdir forked ps for a pane it already knows is an agent's");
 }
 
-/// #507: a dir that is not on disk is no dir: exit 1 and nothing on stdout, not a
-/// path a script would cd into. Rows: a launch dir since removed, and one whose
-/// name is not UTF-8, which tmux's lossy decode turns into a path that is not there.
+/// #507: an agent's dir that is not on disk is no agent's answer. The pane then takes the rule of
+/// any other pane (#2467): with no @cockpit_dir, its cwd, unchecked, which here is that same path.
+/// Before, workdir exited 1. Rows: a launch dir since removed, and one whose name is not UTF-8,
+/// which tmux's lossy decode turns into a path that is not there.
 #[test]
-fn workdir_exits_1_for_a_dir_that_is_not_on_disk() {
+fn workdir_gives_an_agent_whose_dir_is_not_on_disk_its_cwd_unchecked() {
     use std::os::unix::ffi::OsStrExt;
     let r = Rig::new("gone");
     let gone = r.dir("gone");
@@ -225,8 +241,38 @@ fn workdir_exits_1_for_a_dir_that_is_not_on_disk() {
     rows.extend_from_slice(&raw);
     rows.extend_from_slice(&bad.as_bytes()[at + 5..]);
     std::fs::write(r.t.0.join("rows"), rows).unwrap();
-    assert_eq!(r.run(&["workdir", "%1"]), (Some(1), String::new()), "a removed dir");
-    assert_eq!(r.run(&["workdir", "%2"]), (Some(1), String::new()), "a non-UTF-8 dir");
+    let lossy = String::from_utf8_lossy(&raw).into_owned();
+    assert!(!std::path::Path::new(&lossy).exists(), "the lossy name is a path that is not there");
+    assert_eq!(r.run(&["workdir", "%1"]), (Some(0), format!("{gone}\n")), "a removed dir");
+    assert_eq!(r.run(&["workdir", "%2"]), (Some(0), format!("{lossy}\n")), "a non-UTF-8 dir");
+}
+
+/// #2467: a read tmux does not answer is no gone pane: exit 3 and nothing on stdout, which
+/// lib/workdir.sh's pane_workdir gives as "tmux could not read the pane".
+#[test]
+fn workdir_exits_3_when_tmux_cannot_read_the_pane() {
+    let mut r = Rig::new("unread");
+    let launch = r.dir("main");
+    std::fs::write(r.t.0.join("rows"), row("%6", "bash", "-", "-", &launch, "106", "") + "\n").unwrap();
+    r.env.push(("STUB_READ_FAIL", "1".into()));
+    assert_eq!(r.run(&["workdir", "%6"]), (Some(3), String::new()));
+}
+
+/// #2467: an agent list tmux does not answer leaves the agent test blind, and an agent's pane
+/// would read as no agent's and get the plain rule's folder: exit 3 and nothing on stdout, as
+/// for a read that fails. Rows: an agent's pane and a shell's.
+#[test]
+fn workdir_exits_3_when_tmux_cannot_read_the_agent_list() {
+    let mut r = Rig::new("nolist");
+    let launch = r.dir("main");
+    let rows = [
+        row("%5", "claude", "running", "-", &launch, "105", ""),
+        row("%6", "bash", "-", "-", &launch, "106", ""),
+    ];
+    std::fs::write(r.t.0.join("rows"), rows.join("\n") + "\n").unwrap();
+    r.env.push(("STUB_LIST_FAIL", "1".into()));
+    assert_eq!(r.run(&["workdir", "%5"]), (Some(3), String::new()), "an agent's pane");
+    assert_eq!(r.run(&["workdir", "%6"]), (Some(3), String::new()), "a shell's pane");
 }
 
 /// #1066: started by hand with a caller's COCKPIT_LOG kept, this binary's
@@ -249,13 +295,14 @@ fn the_tests_leave_the_callers_cache_alone() {
     assert_eq!(fake::tests_leave_alone(&["XDG_CACHE_HOME"]), Vec::<String>::new());
 }
 
-/// #1374: a row one field short of FIELDS is not the board's format: workdir finds no pane.
+/// #1374: a row one field short of FIELDS is not the board's format: no whole read, so exit 3 and
+/// nothing on stdout, never the folder of a pane taken for no agent's (#2467).
 #[test]
-fn workdir_finds_no_pane_in_a_row_one_field_short() {
+fn workdir_exits_3_for_a_row_one_field_short() {
     let r = Rig::new("short");
     let launch = r.dir("main");
     let whole = row("%5", "claude", "running", "-", &launch, "105", "");
     let short = whole.rsplit_once('\u{1f}').unwrap().0;
     std::fs::write(r.t.0.join("rows"), format!("{short}\n")).unwrap();
-    assert_eq!(r.run(&["workdir", "%5"]), (Some(1), String::new()));
+    assert_eq!(r.run(&["workdir", "%5"]), (Some(3), String::new()));
 }

@@ -1003,6 +1003,7 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
         "case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
+           *' #{{window_id}}'*'#{{@cockpit_dir}}'*) printf '%s\\037%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" \"$(cat '{d}/dir' 2>/dev/null)\" ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *) cat '{d}/row' 2>/dev/null ;;\n\
          esac ;;\n\
@@ -1042,6 +1043,32 @@ fn accounts_out(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String, Str
 fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
     let (code, out, err) = accounts_out(a, env);
     (code, out + &err)
+}
+
+/// #2467: from a shell pane whose @cockpit_dir names a folder, the window opens in that folder,
+/// the one the bar and every shell reader name for the pane, not in its cwd.
+#[test]
+fn accounts_start_from_a_shell_pane_opens_in_its_cockpit_dir() {
+    let f = fixture("acct-start-dir");
+    let env = start_rig(&f);
+    let dir = format!("{}/w/hand", f.0.display());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(f.0.join("dir"), &dir).unwrap();
+    let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
+    let set = format!(
+        "env {} 'CLAUDE_CONFIG_DIR={}' {} '/o p/zz-claude'",
+        stripped(),
+        p2.display(),
+        none_word(&f)
+    );
+    let run = entered(
+        &dir,
+        &format!("cockpit: claude for 2 did not start: {dir} is gone or can't be entered"),
+        &set,
+    );
+    let opened = std::fs::read_to_string(f.0.join("new-window")).ok();
+    assert_eq!(opened, Some(format!("new-window\n-a\n-t\n@3\n-c\n{dir}\n{run}\n")));
 }
 
 #[test]

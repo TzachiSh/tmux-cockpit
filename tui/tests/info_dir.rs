@@ -200,20 +200,24 @@ fn call_into(t: &Tmp, cwd: &str, tree: &str) {
     writeln!(f, "{v}").unwrap();
 }
 
-/// #1355: `@cockpit_cwd` is `hook` on the pane: the board's row's Field::Cwd, and info's own
-/// row 16 for a pane the board does not count.
+/// #1355: `@cockpit_cwd` is `hook` on the pane: the board's row's Field::Cwd, and field 16 of
+/// info's own row, where info's format read it for a pane the board does not count before #2467.
+/// The row keeps it there, so a format that read it again would show in the shell row below.
 fn hook_cwd(t: &Tmp, hook: &str) {
     set_fields(t, "rows", &[(Field::Cwd.i(), hook)]);
     set_fields(t, "display", &[(16, hook)]);
 }
 
 /// The rig's `file` row, the board's `rows` or info's `display`, with each `(field, value)`
-/// set: the row is a full one (#1374, #1396).
+/// set: the row is a full one (#1374, #1396), and grows to hold a field past its end.
 fn set_fields(t: &Tmp, file: &str, sets: &[(usize, &str)]) {
     let p = t.0.join(file);
     let row = std::fs::read_to_string(&p).unwrap();
     let mut f: Vec<&str> = row.trim_end_matches('\n').split('\u{1f}').collect();
     for &(i, v) in sets {
+        if f.len() <= i {
+            f.resize(i + 1, "");
+        }
         f[i] = v;
     }
     std::fs::write(&p, f.join("\u{1f}") + "\n").unwrap();
@@ -301,18 +305,19 @@ fn shell_pane(g: &EnvHeld, name: &str, opt: &str, hook: &str) -> (Facts, String)
     }
     shell(&t);
     set(g, &t, &env);
-    let want = [opt, hook, cwd].into_iter().find(|d| !d.is_empty()).unwrap();
+    let want = [opt, cwd].into_iter().find(|d| !d.is_empty()).unwrap();
     (gather("%1").unwrap(), want)
 }
 
-/// #1355: a shell pane has no transcript: its folder is `@cockpit_dir`, else `@cockpit_cwd`,
-/// else its cwd, as goto reads it. Rows: the dir alone, the cwd option alone, no option.
+/// #1355: a shell pane has no transcript: its folder is `@cockpit_dir`, else its cwd, the one
+/// rule every reader takes (#2467). `@cockpit_cwd` is a claude's hook cwd, stale once that claude
+/// is gone, so it is never the folder here. Rows: the dir alone, the cwd option alone, no option.
 #[test]
 fn a_shell_panes_work_dir_is_its_options_else_its_cwd() {
     let g = fake::env_lock();
     let rows = [
         ("dir", "opt", "", Source::Declared),
-        ("hook", "", "hook", Source::Session),
+        ("hook", "", "hook", Source::PaneCwd),
         ("none", "", "", Source::PaneCwd),
     ];
     for (name, opt, hook, src) in rows {
