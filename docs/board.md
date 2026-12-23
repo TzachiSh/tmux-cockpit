@@ -904,8 +904,9 @@ past its bound. A board `tui_state` refuses is not asked, and a caller that says
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
-**`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the
-sessions that can receive one. A send runs only as `scripts/cockpit-msg send`, which names
+**`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
+session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
+receive one. A send runs only as `scripts/cockpit-msg send`, which names
 cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.

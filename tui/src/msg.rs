@@ -1,5 +1,6 @@
-//! `cockpit-tui msg send|read|who` (#1575, epic #1573): one agent session's message to another,
-//! kept in a private store under XDG state, and the sessions that can receive one.
+//! `cockpit-tui msg send|read|list|who` (#1575, epic #1573): one agent session's message to
+//! another, kept in a private store under XDG state, a session's unread messages (#2670), and the
+//! sessions that can receive one.
 //! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
 use crate::data::gitsafe::{BRANCH, OnBranch, Said, branch_said};
@@ -13,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>
        cockpit-tui msg read --session <id> <msg_id>
+       cockpit-tui msg list --launcher <path> --session <id>
        cockpit-tui msg who";
 /// Why a send with no `--launcher` is refused: it was run as the board itself, so its fetch line
 /// would name the board, and the receiver's read would skip scripts/cockpit-msg, which takes the
@@ -20,8 +22,9 @@ const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id
 const DIRECT: &str = "send runs only through scripts/cockpit-msg, which names itself in the fetch line: run cockpit-msg send";
 /// The summary line's bytes, its newline not counted.
 const SUMMARY_MAX: usize = 200;
-/// What a send reads of the summary file: a line at the most, its newline, and one byte more
-/// to tell a longer file. SUMMARY_MAX + 2, written out so it stays a constant.
+/// What a send reads of the summary file, and list of a stored summary: a line at the most, its
+/// newline, and one byte more to tell a longer file. SUMMARY_MAX + 2, written out so it stays a
+/// constant.
 const SUMMARY_READ: u64 = 202;
 /// The calling pane's id and session in one display-message: a pane that is not there
 /// answers with no id, or with another one.
@@ -43,8 +46,8 @@ trait World {
     fn git(&self, dir: &str, args: &[&str]) -> Said;
     fn now(&self) -> SystemTime;
     fn random(&self) -> io::Result<[u8; 16]>;
-    /// Whether `path` is a file, or why it cannot be looked at: the launcher a send's fetch line
-    /// names (#1751).
+    /// Whether `path` is a file, or why it cannot be looked at: the launcher the fetch lines of a
+    /// send and of a list name (#1751, #2670).
     fn is_file(&self, path: &Path) -> io::Result<bool>;
 }
 
@@ -107,6 +110,10 @@ enum Cmd {
         session: String,
         id: String,
     },
+    List {
+        launcher: String,
+        session: String,
+    },
     Who,
 }
 
@@ -146,6 +153,10 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
             session: session.into(),
             id: id.into(),
         }),
+        ["list", "--launcher", launcher, "--session", session] => Ok(Cmd::List {
+            launcher: launcher.into(),
+            session: session.into(),
+        }),
         ["who"] => Ok(Cmd::Who),
         _ => Err(Fail::Usage),
     }
@@ -168,6 +179,10 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
         Cmd::Read { session, id } => {
             let me = caller(w, &session)?;
             read(w, &me, &id, out)?;
+        }
+        Cmd::List { launcher, session } => {
+            let me = caller(w, &session)?;
+            list(w, &me, &launcher, out)?;
         }
         Cmd::Who => who(w, out)?,
     }
@@ -270,15 +285,16 @@ fn is_id(s: &str) -> bool {
     (16..=64).contains(&s.len()) && crate::panel::changes::is_hex(s)
 }
 
-/// The panes of [`World::panes`], the list who prints and send checks, or the refusal with why
-/// there is none: tmux's words for a failed call, or that it cut the listing at each read (#2718).
+/// The panes of [`World::panes`], the list who prints and send and list check, or the refusal
+/// with why there is none: tmux's words for a failed call, or that it cut the listing at each
+/// read (#2718).
 fn listed_panes(w: &dyn World) -> Result<Vec<PaneDir>, String> {
     w.panes().map_err(|why| format!("cannot list the panes of this tmux server: {why}"))
 }
 
 /// The sessions that can receive (#1668): each pane of `panes` that publishes a session, with
-/// that session's id, in the list's order. who prints each, and send takes a `<to>` only when it
-/// is one of them.
+/// that session's id, in the list's order. who prints each, send takes a `<to>` only when it is
+/// one of them, and list a `--session` likewise.
 fn receivers(panes: &[PaneDir]) -> impl Iterator<Item = (String, &PaneDir)> {
     panes.iter().filter_map(|p| sid_hex(&p.session).map(|s| (s, p)))
 }
@@ -406,10 +422,16 @@ fn launcher_word(w: &dyn World, launcher: &str) -> Result<String, String> {
 }
 
 /// What a send prints once the message is stored (#1583): the msg_id, the summary as stored, and
-/// the command that prints the body for the receiver, the launcher's read, `launcher` being its
-/// path as one shell word ([`launcher_word`], #1751).
+/// the [`fetch`] line.
 fn sent_lines(id: &str, summary: &str, launcher: &str, to: &str) -> String {
-    format!("{id}\n{summary}\n{launcher} read --session {to} {id}\n")
+    format!("{id}\n{summary}\n{}\n", fetch(launcher, to, id))
+}
+
+/// The command that prints the body of message `id` for its receiver `to`, the launcher's read,
+/// `launcher` being its path as one shell word ([`launcher_word`], #1751). A send prints it, and
+/// list names it for each message (#2670).
+fn fetch(launcher: &str, to: &str, id: &str) -> String {
+    format!("{launcher} read --session {to} {id}")
 }
 
 /// 16 random bytes as 32 lowercase hex.
@@ -535,6 +557,16 @@ fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), St
             return Err(format!("no message {id} for session {me}"));
         }
     }
+    envelope_in(&inbox, id, me)?;
+    let body = stored_ref(&refs, id, "body", "md", u64::MAX)?;
+    let said = out.write_all(&body).and_then(|()| out.flush());
+    said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
+    mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+}
+
+/// The envelope of message `id` in `me`'s `inbox`, a regular file of at most [`FILE_MAX`] bytes
+/// that passes [`check_envelope`]: what read and list take of it.
+fn envelope_in(inbox: &Path, id: &str, me: &str) -> Result<Vec<u8>, String> {
     let text = read_stored(&inbox.join(format!("{id}.json")), FILE_MAX + 1).map_err(|bad| match bad {
         Bad::Missing => format!("no message {id} for session {me}"),
         Bad::Link => format!("message {id} is a symbolic link; envelopes are read only as files"),
@@ -545,15 +577,76 @@ fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), St
         return Err(format!("message {id} is over {FILE_MAX} bytes"));
     }
     check_envelope(&text, id, me)?;
-    let body = read_stored(&refs.join(format!("{id}.md")), u64::MAX).map_err(|bad| match bad {
-        Bad::Missing => format!("message {id} has no body in refs/"),
-        Bad::Link => format!("the body of message {id} is a symbolic link; refs are read only as files"),
-        Bad::NotFile => format!("the body of message {id} is not a regular file"),
-        Bad::Io(e) => format!("cannot read the body of message {id}: {e}"),
-    })?;
-    let said = out.write_all(&body).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
-    mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+    Ok(text)
+}
+
+/// The `what` of message `id` in `refs`, the file `<id>.<ext>`, at most `cap` bytes of it: the
+/// body read prints, or the summary list prints.
+fn stored_ref(refs: &Path, id: &str, what: &str, ext: &str, cap: u64) -> Result<Vec<u8>, String> {
+    read_stored(&refs.join(format!("{id}.{ext}")), cap).map_err(|bad| match bad {
+        Bad::Missing => format!("message {id} has no {what} in refs/"),
+        Bad::Link => format!("the {what} of message {id} is a symbolic link; refs are read only as files"),
+        Bad::NotFile => format!("the {what} of message {id} is not a regular file"),
+        Bad::Io(e) => format!("cannot read the {what} of message {id}: {e}"),
+    })
+}
+
+/// The messages to `me` that no read has marked, one line each (#2670):
+/// `<msg_id>\t<from>\t<summary>\t<fetch line>`, oldest first by the envelope's timestamp, then by
+/// msg_id. `me` must be a session a pane of the list publishes, as send's `<to>` must: a pane the
+/// list leaves out, a cockpit popup, passes [`caller`] and is refused here. A name in the inbox
+/// that is no `<msg_id>.json` is no envelope, as put's temp files and read/ are not, and is left
+/// out. Each envelope listed is held as read holds it ([`envelope_in`]), and its summary to
+/// [`summary_line`]: one that fails is a refusal that names it, never a skip. A list marks
+/// nothing and makes no folder: with no inbox it is empty. It is written once every line is known,
+/// so a refusal prints none of it.
+fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<(), String> {
+    if !receivers(&listed_panes(w)?).any(|(s, _)| s == me) {
+        return Err("no pane of this tmux server publishes the session given as --session".into());
+    }
+    let word = launcher_word(w, launcher)?;
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    let (msg, refs) = (root.join("msg"), root.join("refs"));
+    let inbox = msg.join(me);
+    let uid = euid();
+    for dir in [&msg, &inbox] {
+        if !present_dir(dir, uid)? {
+            return Ok(());
+        }
+    }
+    // held to the folder rule here; a refs/ that is not there leaves each summary missing
+    present_dir(&refs, uid)?;
+    let marks = inbox.join("read");
+    let marked = present_dir(&marks, uid)?;
+    let cannot = |e: io::Error| format!("cannot read {}: {e}", shown(&inbox));
+    let mut rows = Vec::new();
+    for entry in std::fs::read_dir(&inbox).map_err(cannot)? {
+        let name = entry.map_err(cannot)?.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")).filter(|n| is_id(n)) else {
+            continue;
+        };
+        let seen = marked && marks.join(id).try_exists().map_err(cannot)?;
+        if !seen {
+            rows.push(list_line(&inbox, &refs, id, me, &word)?);
+        }
+    }
+    rows.sort();
+    let lines: String = rows.into_iter().map(|(_, _, line)| line).collect();
+    let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
+    said.map_err(|e| format!("cannot print the list: {e}"))
+}
+
+/// Message `id`'s line of [`list`], after its timestamp and msg_id, which it sorts by. The sender
+/// is cleaned as who cleans a field ([`who_line`]); the msg_id, the summary and the fetch line
+/// passed their checks.
+fn list_line(inbox: &Path, refs: &Path, id: &str, me: &str, launcher: &str) -> Result<(String, String, String), String> {
+    let v: Value = serde_json::from_slice(&envelope_in(inbox, id, me)?).unwrap_or_default();
+    let (Some(ts), Some(from)) = (v["timestamp"].as_str(), v["from"].as_str()) else {
+        return Err(format!("message {id} names no sender or no time"));
+    };
+    let summary = summary_line(&stored_ref(refs, id, "summary", "txt", SUMMARY_READ)?).map_err(|why| format!("message {id}: {why}"))?;
+    let line = format!("{id}\t{}\t{summary}\t{}\n", crate::pick::clean(from), fetch(launcher, me, id));
+    Ok((ts.to_string(), id.to_string(), line))
 }
 
 /// `Ok` when `text`, stored as message `id` for `me`, is that message: an agent-message v2
@@ -862,7 +955,7 @@ mod tests {
     #[test]
     fn exit_code_is_0_1_or_2_with_the_line_that_says_why() {
         assert_eq!(exit_code(Ok(())), (0, None));
-        let usage = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg who";
+        let usage = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg list --launcher <path> --session <id>\n       cockpit-tui msg who";
         assert_eq!(exit_code(Err(Fail::Usage)), (2, Some(usage.to_string())));
         let refused = exit_code(Err(Fail::Refused("why".into())));
         assert_eq!(refused, (1, Some("cockpit-tui: msg: why".to_string())));
@@ -1713,6 +1806,199 @@ mod tests {
         );
         assert_eq!(read_b(&t), (no(&why), "b\n".into()));
         assert!(!read.join(ID).exists());
+    }
+
+    /// B lists its unread messages.
+    fn list_b(t: &Path) -> (Result<(), Fail>, String) {
+        go(&as_b(world(t)), &["list", "--launcher", LAUNCHER, "--session", HB])
+    }
+
+    /// A message from A to B with the summary given, the random bytes `r` and the clock `secs`
+    /// past NOW.
+    fn sent_at(t: &Path, secs: u64, r: [u8; 16], summary: &str) {
+        let mut w = world(t);
+        (w.random, w.now) = (Some(r), UNIX_EPOCH + Duration::from_secs(NOW + secs));
+        assert_eq!(send_ab(&w, t, summary, "b\n").0, Ok(()));
+    }
+
+    /// The line list prints for message `id` from A to B.
+    fn line_b(id: &str, summary: &str) -> String {
+        format!("{id}\t{HA}\t{summary}\t'{LAUNCHER}' read --session {HB} {id}\n")
+    }
+
+    #[test]
+    fn list_is_taken_in_its_one_shape() {
+        let t = Tmp::new("listshape");
+        assert_eq!(list_b(&t), (Ok(()), String::new()));
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let bads: [&[&str]; 7] = [
+            &["list"],
+            &["list", "--session", HB],
+            &["list", "--launcher", LAUNCHER],
+            &["list", "--launcher", LAUNCHER, "--session"],
+            &["list", "--launcher", LAUNCHER, "--session", HB, "x"],
+            &["list", "--session", HB, "--launcher", LAUNCHER],
+            &["list", "--launcher", LAUNCHER, "--sess", HB],
+        ];
+        for bad in bads {
+            assert_eq!(parse(&args(bad)), Err(Fail::Usage), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn list_prints_each_unread_message_oldest_first_with_its_fetch_line() {
+        let t = Tmp::new("listorder");
+        let (old, new) = ("ab".repeat(16), "cd".repeat(16));
+        sent_at(&t, 0, [0xab; 16], "first\n");
+        sent_at(&t, 1, [0xcd; 16], "third\n");
+        sent_at(&t, 1, RAND, "second\n");
+        let all = [line_b(&old, "first"), line_b(ID, "second"), line_b(&new, "third")].concat();
+        assert_eq!(list_b(&t), (Ok(()), all), "by time, then by msg_id");
+        assert_eq!(read_b(&t), (Ok(()), "b\n".into()));
+        let left = [line_b(&old, "first"), line_b(&new, "third")].concat();
+        assert_eq!(list_b(&t), (Ok(()), left), "a message read is left out");
+    }
+
+    #[test]
+    fn list_of_an_empty_or_absent_inbox_prints_nothing_and_makes_no_folder() {
+        let t = Tmp::new("listnone");
+        assert_eq!(list_b(&t), (Ok(()), String::new()));
+        assert!(!t.join("state").exists(), "no store, and none is made");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let before = tree(&t.root());
+        let a = go(&world(&t), &["list", "--launcher", LAUNCHER, "--session", HA]);
+        assert_eq!(a, (Ok(()), String::new()));
+        assert_eq!(tree(&t.root()), before, "A has no inbox, and none is made");
+        std::fs::remove_file(t.root().join(format!("msg/{HB}/{ID}.json"))).unwrap();
+        assert_eq!(list_b(&t), (Ok(()), String::new()), "an empty inbox");
+    }
+
+    #[test]
+    fn list_leaves_out_names_that_are_no_envelope() {
+        let t = Tmp::new("listnames");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let inbox = t.root().join(format!("msg/{HB}"));
+        std::fs::write(inbox.join(format!(".{ID}.json.1.new")), "half").unwrap();
+        std::fs::write(inbox.join(format!("{ID}.json.bak")), "{}").unwrap();
+        std::fs::write(inbox.join("0123.json"), "{}").unwrap();
+        std::fs::create_dir(inbox.join("read")).unwrap();
+        std::fs::set_permissions(inbox.join("read"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")));
+    }
+
+    #[test]
+    fn list_refuses_a_message_that_fails_its_checks_and_prints_none() {
+        let t = Tmp::new("listbad");
+        sent_at(&t, 0, [0xab; 16], "fine\n");
+        let summary = t.root().join(format!("refs/{ID}.txt"));
+        let to_a = ENVELOPE.replacen(&format!(r#""to":"{HB}""#), &format!(r#""to":"{HA}""#), 1);
+        stored(&t, &to_a, "b\n");
+        std::fs::write(&summary, "hi\n").unwrap();
+        let not_b = no(&format!("message {ID} is not addressed to session {HB}"));
+        assert_eq!(list_b(&t), (not_b, String::new()));
+        let no_time = || no(&format!("message {ID} names no sender or no time"));
+        let ts = r#""timestamp":"2026-11-28T08:07:05Z""#;
+        stored(&t, &ENVELOPE.replacen(ts, r#""timestamp":7"#, 1), "b\n");
+        assert_eq!(list_b(&t), (no_time(), String::new()));
+        stored(&t, &ENVELOPE.replacen(&format!(r#""from":"{HA}""#), r#""from":null"#, 1), "b\n");
+        assert_eq!(list_b(&t), (no_time(), String::new()));
+        stored(&t, ENVELOPE, "b\n");
+        std::fs::write(&summary, "run `ls`\n").unwrap();
+        let tick = no(&format!("message {ID}: the summary holds a backtick"));
+        assert_eq!(list_b(&t), (tick, String::new()));
+        std::fs::remove_file(&summary).unwrap();
+        let gone = no(&format!("message {ID} has no summary in refs/"));
+        assert_eq!(list_b(&t), (gone, String::new()));
+    }
+
+    #[test]
+    fn list_holds_session_to_the_pane() {
+        let t = Tmp::new("listcaller");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let w = world(&t);
+        let other = no("--session is not the session of pane %1");
+        assert_eq!(go(&w, &["list", "--launcher", LAUNCHER, "--session", HB]), (other, String::new()));
+        assert_eq!(*w.calls.borrow(), ["display-message -p -t %1 #{pane_id}\u{1f}#{@cockpit_session}"]);
+    }
+
+    /// caller() reads the pane alone, so a pane the list leaves out passes it: a cockpit popup
+    /// (#1248), or a pane whose session changed between the two reads.
+    #[test]
+    fn list_refuses_a_session_no_pane_of_the_list_publishes() {
+        let t = Tmp::new("listgone");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let mut w = as_b(world(&t));
+        w.panes = Ok(vec![listed("%1", UA, "")]);
+        let gone = no("no pane of this tmux server publishes the session given as --session");
+        assert_eq!(go(&w, &["list", "--launcher", LAUNCHER, "--session", HB]), (gone, String::new()));
+        let calls = ["display-message -p -t %2 #{pane_id}\u{1f}#{@cockpit_session}", "panes"];
+        assert_eq!(*w.calls.borrow(), calls);
+    }
+
+    #[test]
+    fn list_marks_nothing() {
+        let t = Tmp::new("listmarks");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let before = tree(&t.root());
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")));
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")), "a second list shows it again");
+        assert_eq!(tree(&t.root()), before);
+    }
+
+    #[test]
+    fn list_holds_the_store_folders_and_read_marks_to_the_folder_rule() {
+        let t = Tmp::new("listdirs");
+        let r = t.root();
+        for d in ["msg".to_string(), format!("msg/{HB}"), "refs".into(), format!("msg/{HB}/read")] {
+            assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+            std::fs::create_dir(r.join(format!("msg/{HB}/read"))).unwrap();
+            std::fs::set_permissions(r.join(format!("msg/{HB}/read")), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let dir = r.join(&d);
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+            let why = format!("{} is not a private folder: it has mode 750: chmod 700 it", dir.display());
+            assert_eq!(list_b(&t), (no(&why), String::new()), "{d}");
+            std::fs::remove_dir_all(&r).unwrap();
+        }
+    }
+
+    #[test]
+    fn list_says_when_it_cannot_print_the_list() {
+        let t = Tmp::new("listout");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let args = ["list", "--launcher", LAUNCHER, "--session", HB];
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        assert_eq!(run(&args, &as_b(world(&t)), &mut Shut), no("cannot print the list: closed"));
+    }
+
+    /// list cleans the sender as who cleans a field: a tab shows as a space, and a newline is
+    /// dropped, so the line keeps its four fields.
+    #[test]
+    fn list_shows_a_sender_with_a_tab_or_a_newline_cleaned() {
+        let t = Tmp::new("listfrom");
+        let from = ENVELOPE.replacen(&format!(r#""from":"{HA}""#), r#""from":"x\ty\nz""#, 1);
+        stored(&t, &from, "b\n");
+        std::fs::write(t.root().join(format!("refs/{ID}.txt")), "hi\n").unwrap();
+        let line = format!("{ID}\tx yz\thi\t'{LAUNCHER}' read --session {HB} {ID}\n");
+        assert_eq!(list_b(&t), (Ok(()), line));
+    }
+
+    /// A list whose fetch lines could not name their launcher refuses, as a send does, and prints
+    /// nothing.
+    #[test]
+    fn a_list_whose_launcher_cannot_be_named_refuses_and_prints_nothing() {
+        let t = Tmp::new("listlauncher");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let relative = "the launcher cockpit-msg is not an absolute path".to_string();
+        let cases: [(&str, Result<bool, &'static str>, String); 2] = [
+            ("cockpit-msg", Ok(true), relative),
+            (LAUNCHER, Err("gone"), format!("cannot stat the launcher {LAUNCHER}: gone")),
+        ];
+        for (launcher, file, why) in cases {
+            let mut w = as_b(world(&t));
+            w.launcher_file = file;
+            let listed = go(&w, &["list", "--launcher", launcher, "--session", HB]);
+            assert_eq!(listed, (no(&why), String::new()), "{launcher}");
+        }
     }
 
     /// A pane of pane_dirs' list that publishes `session` and works in `dir`.
