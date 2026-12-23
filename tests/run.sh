@@ -30456,6 +30456,127 @@ end_block "$ammd" -L "$AMM"
 unset -f amm_run amm_opts
 fi
 
+echo "== agent-state account-mod held, cut at each clock call of its write and its check, unsets the bill (#2774) =="
+# held sets @cockpit_bill_mod and unsets the pane's bill, its file and what the mod said in one tmux
+# call, each set twice with -q, then checks the four through tui_panes. tmux expands each set's
+# option name as a format, and its format time limit can cut that name to "" (cmd-set-option.c):
+# a plain set then fails and drops the rest of the call (cmd-queue.c), and -q alone loses that set
+# quietly, so the pane read held while it stayed billed. A tmux on PATH arms the clock (#736) at
+# call J of the first call that matches CUT_ON, the write or the listing that checks it, and
+# disarms it after: at every J of either, held exits 0 and tmux holds held and no bill. The pane's
+# window is linked into a second session too, so the listing names the pane twice: held reads its
+# row by id. The same tmux can swallow the write (exit 0, nothing set) or put what the mod said
+# back after it: held then exits 1 and names the options that did not take it, no value. A pane
+# that is gone exits 1, and a check that cannot run exits 4 after the write: a board whose panes
+# verb refuses the bill names, as an older board does, and a plugin copy with lib/tmpdir.sh or
+# lib/tui.sh gone.
+if need_tmux "agent-state account-mod held cut"; then :; else
+AMX="cockpit-amx-$$"; SOCKS="$SOCKS $AMX"
+amxd=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$amxd/bin"
+cut_server "$amxd" "$AMX" -d -s t -x 80 -y 24 -c "$amxd" 'exec sleep 3600'; amxr=$?
+if [ "$amxr" = 2 ]; then skip_ "agent-state account-mod held cut ($CUT_WHY)"
+elif [ "$amxr" != 0 ]; then
+    bad "the account-mod held cut block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+amxp=$("$TMUX_REAL" -L "$AMX" display -p -t t: '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$AMX" new-session -d -s u -c "$amxd" 'exec sleep 3600' \; link-window -s t:0 -t u: \
+    >/dev/null 2>&1
+cat > "$amxd/bin/tmux" <<AMXEOF
+#!/bin/sh
+case "\$AMX_MODE:\$*" in
+    cut:*"\$CUT_ON"*)
+        if [ ! -e $(tq "$amxd/once") ]; then
+            : > $(tq "$amxd/once"); $(tq "$amxd/cutarm") "\$CUT_J"
+            $(tq "$TMUX_REAL") "\$@"; rc=\$?; $(tq "$amxd/cutarm") 0; exit "\$rc"
+        fi ;;
+    swallow:*'@cockpit_bill_mod held'*) exit 0 ;;
+    keepsaid:*'@cockpit_bill_mod held'*)
+        $(tq "$TMUX_REAL") "\$@"; rc=\$?
+        $(tq "$TMUX_REAL") set -p -t $(tq "$amxp") @cockpit_bill_said 'on 2'; exit "\$rc" ;;
+esac
+exec $(tq "$TMUX_REAL") "\$@"
+AMXEOF
+chmod +x "$amxd/bin/tmux"
+# the pane billed to 2, as a switch through the mod leaves it
+amx_set() {
+    "$TMUX_REAL" -L "$AMX" set -p -t "$amxp" @cockpit_bill_mod 'loaded 42:7' \; \
+        set -p -t "$amxp" @cockpit_bill 2 \; set -p -t "$amxp" @cockpit_bill_file /t/2 \; \
+        set -p -t "$amxp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
+}
+amx_bill() {
+    "$TMUX_REAL" -L "$AMX" display -p -t "$amxp" \
+        '#{@cockpit_bill_mod}|#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_said}' 2>/dev/null
+}
+# [AMX_BIN=<board>] [AMX_DIR=<scripts>] [AMX_PANE=<pane>] <mode> [<CUT_ON> <J>]: account-mod held
+# through that tmux: its output, then |rc=<exit>
+amx_run() {
+    local out rc
+    rm -f "$amxd/once"
+    out=$([ -z "${AMX_BIN:-}" ] || export COCKPIT_TUI_BIN="$AMX_BIN"
+          AMX_MODE=$1 CUT_ON=${2:-} CUT_J=${3:-0} PATH="$amxd/bin:$PATH" TMUX="$SOCKDIR/$AMX,0,0" \
+          TMUX_PANE="$amxp" "${AMX_DIR:-$DIR/scripts}/agent-state" account-mod "${AMX_PANE:-$amxp}" held 2>&1)
+    rc=$?
+    printf '%s|rc=%s' "$out" "$rc"
+}
+# <CUT_ON>: the walk over every clock call of the call CUT_ON matches. AMXN its length, AMXBAD the
+# J that did not leave held and no bill with exit 0, AMX1 the first of them.
+amx_walk() {
+    local j got out
+    amx_set; : > "$amxd/log"
+    amx_run cut "$1" 1000000 >/dev/null
+    AMXN=$(wc -l < "$amxd/log" | tr -d ' ') AMXBAD=0 AMX1=""
+    for j in $(seq 1 $((AMXN + 1))); do
+        amx_set
+        out=$(amx_run cut "$1" "$j"); got=$(amx_bill)
+        [ "$got|$out" = "held|||||rc=0" ] || { AMXBAD=$((AMXBAD + 1))
+            [ -n "$AMX1" ] || AMX1="J=$j gave [$got|$out]"; }
+    done
+}
+amx_walk '@cockpit_bill_mod held'
+is "#2774: account-mod held cut at any clock call of its write leaves held and no bill, and exits 0" \
+    "0" "$AMXBAD${AMX1:+ of $AMXN calls, first $AMX1}"
+amxw=$AMXN
+amx_walk 'list-panes'
+is "#2774: account-mod held cut at any clock call of its check leaves held and no bill, and exits 0" \
+    "0" "$AMXBAD${AMX1:+ of $AMXN calls, first $AMX1}"
+[ "$amxw" -gt 0 ] && [ "$AMXN" -gt 0 ] ||
+    bad "account-mod held's write and check make clock calls to cut" "above 0, above 0" "$amxw, $AMXN"
+amx_set
+amxo="$(amx_run swallow) $(amx_bill)"
+amx_set
+amxo="$amxo;$(amx_run keepsaid) $(amx_bill)"
+is "#2774: account-mod held whose write tmux swallows, or that keeps what the mod said, names those options and exits 1" \
+    "agent-state account-mod: $amxp's @cockpit_bill_mod @cockpit_bill @cockpit_bill_file @cockpit_bill_said did not take held's write, so held did not land|rc=1 loaded 42:7|2|/t/2|on 2;agent-state account-mod: $amxp's @cockpit_bill_said did not take held's write, so held did not land|rc=1 held|||on 2" \
+    "$amxo"
+amxg=$("$TMUX_REAL" -L "$AMX" split-window -d -P -F '#{pane_id}' -t t: -c "$amxd" 'exec sleep 3600' 2>/dev/null)
+"$TMUX_REAL" -L "$AMX" kill-pane -t "$amxg" >/dev/null 2>&1
+is "#2774: account-mod held on a pane that is gone says tmux lists no such pane and exits 1" \
+    "agent-state account-mod: tmux lists no pane $amxg, so held was not written|rc=1" "$(AMX_PANE="$amxg" amx_run none)"
+# A board that passes the version check and refuses the bill names, as one built before them does,
+# and a plugin copy whose lib/tmpdir.sh or lib/tui.sh is gone: held is written, and the check
+# that cannot run exits 4. bash's own line for a missing file comes first, so the row reads the last
+# line.
+printf '%s\n' '#!/bin/sh' "[ \"\$1\" != --version ] || exec $(tq "$COCKPIT_TUI_BIN") --version" \
+    'echo "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made" >&2' \
+    'exit 2' > "$amxd/old"
+chmod +x "$amxd/old"
+amx_set
+amxo="$(AMX_BIN="$amxd/old" amx_run none) $(amx_bill)"
+for amxl in tmpdir.sh tui.sh; do
+    rm -rf "$amxd/s"; cp -R "$DIR/scripts" "$amxd/s" && rm -f "$amxd/s/lib/$amxl"
+    amx_set
+    amxt=$(AMX_DIR="$amxd/s" amx_run none)
+    amxo="$amxo;${amxt##*$'\n'} $(amx_bill)"
+done
+is "#2774: account-mod held whose check cannot run, an older board's panes or a lib gone, writes held and exits 4" \
+    "agent-state account-mod: cockpit-tui panes id,bill_mod,bill,bill_file,bill_said exited 2: usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made, so held could not be checked|rc=4 held|||;agent-state account-mod: lib/tmpdir.sh did not load, so held could not be checked|rc=4 held|||;agent-state account-mod: lib/tui.sh did not load, so held could not be checked|rc=4 held|||" \
+    "$amxo"
+fi
+"$TMUX_REAL" -L "$AMX" kill-server >/dev/null 2>&1
+rm -rf "$amxd"
+unset -f amx_set amx_bill amx_run amx_walk
+fi
+
 echo "== agent-state token-kept hands on accounts kept for the account mod (#2334) =="
 # The account mod (mods/cockpit-events/hooks/account.js) runs agent-state token-kept on its pane's
 # token file before and after it reads it. agent-state hands on cockpit-tui accounts kept's line
