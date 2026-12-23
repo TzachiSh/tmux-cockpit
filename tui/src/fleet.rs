@@ -815,9 +815,9 @@ fn busy_line(pane: &str, busy: Busy) -> String {
         Busy::BgBad(v) => format!(
             "{pane} was not switched, as @cockpit_bg reads {v:?}, not a count of tasks: send it a prompt, which clears it, then switch it once its turn is done"
         ),
-        Busy::ClaudeUnseen => {
-            format!("{pane}'s hooks have not seen its claude start, so a turn may be running: switch it once it has had a turn")
-        }
+        Busy::Prompted => format!(
+            "{pane} has had a prompt since it started and no finished turn since, so a background task may still run: send it a prompt, then switch it once that turn is done"
+        ),
         Busy::ClaudeOther => format!(
             "{pane}'s claude is not the one its hooks saw start, so it may still be starting: switch it once it has started, or once it has had a turn"
         ),
@@ -1835,10 +1835,10 @@ mod tests {
                 "@cockpit_bg reads \"x\"",
             ),
             (
-                Busy::ClaudeUnseen,
+                Busy::Prompted,
                 State::Unknown,
-                format!("%5's hooks have not seen its claude start, so a turn may be running: {turn}"),
-                "its hooks have not seen its claude start",
+                "%5 has had a prompt since it started and no finished turn since, so a background task may still run: send it a prompt, then switch it once that turn is done".into(),
+                "a prompt since it started and no finished turn since",
             ),
             (
                 Busy::ClaudeOther,

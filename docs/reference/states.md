@@ -515,9 +515,9 @@ count, so the idle notification sends the pane idle while the shell runs on,
 and the shell's end wakes the session and turns it `running` again. That is
 how such a pane behaved before #1561. It shows less than is true, never a pane
 stuck on `running`. For the switch the missing count would read as no task at
-all, so the switch does not trust it after Esc: a claude whose transcript's
-newest turn row is the interrupt marker is refused, whatever the count says,
-and so is one whose transcript is found but cannot be read (#2671).
+all, so the switch does not trust it once a turn has started: a claude with no
+state is moved only while `@cockpit_fresh` names it, which every write of
+`running` drops (#2671).
 
 The bar's fleet summary, `#{E:@cockpit_fleet}`, ends with `✦N`, the sum over
 every agent pane, in the running colour. It is empty at 0 and hidden in touch
@@ -1243,6 +1243,7 @@ expand formats:
 | `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
 | `@cockpit_dir` | `CwdChanged`'s `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
 | `@cockpit_claude_pid` | the hook's own `CLAUDE_PID`, not the payload, and that process's start time, field 22 of its `/proc` stat, as `<pid>:<start>` | it is a `SessionStart` of a process other than the one it names. One with no `CLAUDE_PID`, or with one that names no process whose start time can be read, unsets it. Either first unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and `@cockpit_bill_said`, which were written for the claude before, but keeps a `loaded <pid>:<start>` mark that names the claude starting, which its mod may write before this hook runs (#2646). The account mod's `loaded` mark names its own claude by its `CLAUDE_PID` and does not read this (#2646). A `SessionEnd` that is not a `clear` or `resume` unsets it, and so does a sweep, a poller tick or a hook at a turn's edge that ends a gone claude's state (#2711) |
+| `@cockpit_fresh` | the same claude as `@cockpit_claude_pid` | it is a `SessionStart` with `source` `startup` or `resume` of a process other than the one `@cockpit_claude_pid` named: a new claude process has started no turn. A `SessionStart` of the same process unsets it but for a `compact`, as `/clear`, `/resume` and `/branch` (`fork`) keep the process's background tasks (Claude Code 2.1.72: "Fixed `/clear` killing background agent/bash tasks"). Every write of `running` unsets it in the same guarded call, so an Esc after a prompt, or a turn a wake started, leaves none. The account switch by hand and the board's `m` move a claude with no state only while it names the claude in the pane (#2671) |
 | `@cockpit_resume_dir` | `CwdChanged`'s `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`, or it is a `SessionStart` that launched claude (`source` `startup` or `resume`) with the id the pane holds (#2077): the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a

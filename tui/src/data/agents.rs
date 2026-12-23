@@ -248,7 +248,7 @@ pub(crate) fn stat_field(stat: &str, n: usize) -> Option<&str> {
 }
 
 /// `pid:start` to its two halves, both non-empty digits: the one test of that shape, the cache's
-/// and `@cockpit_claude_pid`'s (`data::claude_mark`, #2671).
+/// and `@cockpit_fresh`'s (`data::fresh_mark`, #2671).
 pub(crate) fn split_key(k: &str) -> Option<(&str, &str)> {
     let (p, s) = k.split_once(':')?;
     (all_digits(p) && all_digits(s)).then_some((p, s))

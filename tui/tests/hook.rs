@@ -2932,10 +2932,10 @@ fn accounts_switch_leaves_a_turn_that_may_run() {
     for (state, why) in [
         ("running", "%5 is running a turn: switch it once it is done"),
         ("needs-input", "%5 waits for an answer in its turn: switch it once it is done"),
-        // #2671: no state, and no claude its hooks saw start
+        // #2671: no state, and no @cockpit_fresh, as for a claude that started before the mark
         (
             "-",
-            "%5's hooks have not seen its claude start, so a turn may be running: switch it once it has had a turn",
+            "%5 has had a prompt since it started and no finished turn since, so a background task may still run: send it a prompt, then switch it once that turn is done",
         ),
     ] {
         row[Field::State.i()] = state.into();
@@ -2949,7 +2949,7 @@ const CLAUDE_START: &str = "987654";
 
 /// #2671: under the rig's folder, a proc where pid 4242 runs claude, with nothing under it, which
 /// started at [`CLAUDE_START`]; `env` reads it. `row` is that claude's pane with no state from its
-/// hooks, a session id, and `@cockpit_claude_pid` naming that claude, as its SessionStart wrote it.
+/// hooks, a session id, and `@cockpit_fresh` naming that claude, as its SessionStart wrote it.
 fn fresh_claude(f: &Fix, env: &mut Vec<(&'static str, String)>, row: &mut [String]) {
     let pid = f.0.join("proc/4242");
     std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
@@ -2962,12 +2962,12 @@ fn fresh_claude(f: &Fix, env: &mut Vec<(&'static str, String)>, row: &mut [Strin
     row[Field::State.i()] = "-".into();
     row[Field::Sess.i()] = "11111111-2222-4333-8444-555555555555".into();
     row[Field::Pid.i()] = "4242".into();
-    row[Field::ClaudePid.i()] = format!("4242:{CLAUDE_START}");
+    row[Field::Fresh.i()] = format!("4242:{CLAUDE_START}");
     put_row(f, row);
 }
 
 /// #2671: by hand, a claude whose hooks set no state, as from its SessionStart to its first
-/// prompt, moves once its hooks saw it start and no task holds its turn.
+/// prompt, moves while `@cockpit_fresh` names it and no task holds its turn.
 #[test]
 fn accounts_switch_by_hand_moves_a_claude_that_has_not_had_a_turn() {
     let f = fixture("acct-switch-fresh");
@@ -2978,9 +2978,10 @@ fn accounts_switch_by_hand_moves_a_claude_that_has_not_had_a_turn() {
 }
 
 /// #2671: by hand, a claude with no state from its hooks stays while tasks hold its turn,
-/// `@cockpit_bg` holds no count, or its hooks did not see the claude in the pane start: none
-/// named, another one named, a value that is no `<pid>:<start>`, or a claude that cannot be read.
-/// Each refusal says why and what to do.
+/// `@cockpit_bg` holds no count, or `@cockpit_fresh` does not name the claude in the pane: none,
+/// as after a prompt, an Esc after one or a /clear, or for a claude that started before the mark,
+/// another one named, a value that is no `<pid>:<start>`, or a claude that cannot be read. Each
+/// refusal says why and what to do.
 #[test]
 fn accounts_switch_by_hand_leaves_a_fresh_claude_it_cannot_tell_is_idle() {
     let f = fixture("acct-switch-fresh-busy");
@@ -3004,7 +3005,7 @@ fn accounts_switch_by_hand_leaves_a_fresh_claude_it_cannot_tell_is_idle() {
             "",
             "",
             "4242",
-            "%5's hooks have not seen its claude start, so a turn may be running: switch it once it has had a turn",
+            "%5 has had a prompt since it started and no finished turn since, so a background task may still run: send it a prompt, then switch it once that turn is done",
         ),
         (
             "",
@@ -3016,7 +3017,7 @@ fn accounts_switch_by_hand_leaves_a_fresh_claude_it_cannot_tell_is_idle() {
             "",
             "7:x",
             "4242",
-            "%5 was not switched, as cockpit cannot tell which claude its hooks saw start: @cockpit_claude_pid reads \"7:x\", not <pid>:<start>: switch it once it has had a turn",
+            "%5 was not switched, as cockpit cannot tell which claude its hooks saw start: @cockpit_fresh reads \"7:x\", not <pid>:<start>: switch it once it has had a turn",
         ),
         (
             "",
@@ -3025,7 +3026,7 @@ fn accounts_switch_by_hand_leaves_a_fresh_claude_it_cannot_tell_is_idle() {
             "%5 was not switched, as cockpit cannot tell which claude its hooks saw start: the claude in the pane, or its start time, cannot be read: switch it once it has had a turn",
         ),
     ] {
-        (row[Field::Bg.i()], row[Field::ClaudePid.i()], row[Field::Pid.i()]) = (bg.into(), mark.into(), pid.into());
+        (row[Field::Bg.i()], row[Field::Fresh.i()], row[Field::Pid.i()]) = (bg.into(), mark.into(), pid.into());
         put_row(&f, &row);
         switch_refused(&f, &env, why);
     }
@@ -4543,6 +4544,11 @@ fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
     assert_eq!(lines, ["show-options", pre.as_str()], "{calls}");
     assert!(
         pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        "{pre}"
+    );
+    // #2671: the fresh mark's unset rides running's guarded body in this one call, no call of its own
+    assert!(
+        pre.contains("@panestate running") && pre.contains(" ; set-option -pqu -t %5 @cockpit_fresh"),
         "{pre}"
     );
 }

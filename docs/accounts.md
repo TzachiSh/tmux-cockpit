@@ -280,15 +280,15 @@ a restart would lose a turn still running and end those subagents, and through t
 one turn's requests go out on one account. Its hooks' `done`, or `error`, which is how a turn
 that hits its limit ends, is between turns. So, for the switch by hand and the board's `m`, is a
 claude whose hooks set no state yet, as from its start until its first prompt, while no task
-holds its turn (`@cockpit_bg`) and its hooks saw that claude start (`@cockpit_claude_pid` names
-the claude in the pane, #2671). A claude whose last turn was cut with Esc stays, though the mod
-or the idle notification has cleared its state: Esc fires no `Stop`, so `@cockpit_bg` cannot say
-that a background task the turn started is over. The switch tells such a claude by its
-transcript, whose newest turn row is then the interrupt marker. A session cut with Esc and then
-resumed in a new claude process is refused the same way until its first turn there ends, though
-the tasks of the process that was cut ended with it: the transcript does not say which process
-wrote the marker. A claude whose transcript is found but cannot be read stays too, as the switch
-cannot tell whether its last turn was cut. Auto mode moves only on `done` or
+holds its turn (`@cockpit_bg`) and `@cockpit_fresh` names the claude in the pane (#2671). The
+hooks set that mark when a `SessionStart` starts a new claude process, and drop it at every write
+of `running` and at a `/clear`, `/resume` or `/branch` in the same process. So a claude whose
+last turn was cut with Esc stays, though the mod or the idle notification has cleared its state:
+Esc fires no `Stop`, so `@cockpit_bg` cannot say that a background task the turn started is
+over. A claude cleared with `/clear` stays too, as `/clear` keeps the background tasks of its
+process. Each stays until a turn ends with `done` or `error`. A session cut with Esc and then
+resumed in a new claude process moves, as the tasks of the process that was cut ended with it.
+A claude that started before the mark existed moves once it has had a turn. Auto mode moves only on `done` or
 `error`. Otherwise it moves nothing and says why, and what to do next. The
 reasons include no pool, the pane's account left out of it, no other account open or logged in,
 a login check with no answer, a reading it cannot read, a pane that is busy, still runs

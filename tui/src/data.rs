@@ -906,8 +906,9 @@ pub struct Pane {
     pub account: Option<String>,
     /// #2671: `@cockpit_bg` (Field::Bg), the tasks that hold the pane's turn at its last Stop
     pub bg: Count,
-    /// #2671: whether `@cockpit_claude_pid` (Field::ClaudePid) names the claude in the pane. Read
-    /// only for a pane whose hooks set no state ([`Pane::busy`]), else `Unset`
+    /// #2671: whether `@cockpit_fresh` (Field::Fresh) names the claude in the pane, the mark of a
+    /// claude that has had no prompt since it started ([`crate::panestate::FRESH`]). Read only for a
+    /// pane whose hooks set no state ([`Pane::busy`]), else `Unset`
     pub claude: Mark,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
@@ -935,7 +936,7 @@ fn bg_of(raw: &str) -> Count {
     }
 }
 
-/// #2671: what `@cockpit_claude_pid` says of the claude in the pane, as [`Pane::claude`] holds it:
+/// #2671: what `@cockpit_fresh` says of the claude in the pane, as [`Pane::claude`] holds it:
 /// unset, the claude that runs there ([`claude_proc`]), another process, or why it cannot be told.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Mark {
@@ -946,14 +947,14 @@ pub enum Mark {
     Bad(String),
 }
 
-/// #2671: `@cockpit_claude_pid`'s value `raw` against the claude in the pane whose process is
+/// #2671: `@cockpit_fresh`'s value `raw` against the claude in the pane whose process is
 /// `pane_pid`, as [`claude_proc`] names it, its tree read through `procs_t`.
-fn claude_mark(raw: &str, pane_pid: &str, procs_t: &mut Option<Procs>) -> Mark {
+fn fresh_mark(raw: &str, pane_pid: &str, procs_t: &mut Option<Procs>) -> Mark {
     if raw.is_empty() {
         return Mark::Unset;
     }
     if agents::split_key(raw).is_none() {
-        return Mark::Bad(format!("@cockpit_claude_pid reads {raw:?}, not <pid>:<start>"));
+        return Mark::Bad(format!("@cockpit_fresh reads {raw:?}, not <pid>:<start>"));
     }
     match claude_proc_in(pane_pid, procs_t) {
         Some(live) if live == raw => Mark::Own,
@@ -987,11 +988,12 @@ pub enum Busy {
     BgHeld,
     /// `@cockpit_bg` is no count, as read
     BgBad(String),
-    /// the hooks named no claude at its SessionStart
-    ClaudeUnseen,
-    /// the hooks named another claude: one still starting, or before a restart
+    /// no `@cockpit_fresh` names a claude: it has had a prompt since it started, or it started
+    /// before the hooks wrote the mark
+    Prompted,
+    /// `@cockpit_fresh` names another claude: one still starting, or the one before a restart
     ClaudeOther,
-    /// why the claude the hooks named cannot be told
+    /// why the claude `@cockpit_fresh` names cannot be told
     ClaudeBad(String),
 }
 
@@ -1006,7 +1008,7 @@ impl Busy {
             Busy::Job => "a background job's session".to_string(),
             Busy::BgHeld => "background tasks that hold its turn".to_string(),
             Busy::BgBad(v) => format!("@cockpit_bg reads {v:?}"),
-            Busy::ClaudeUnseen => "its hooks have not seen its claude start".to_string(),
+            Busy::Prompted => "a prompt since it started and no finished turn since".to_string(),
             Busy::ClaudeOther => "another claude than its hooks saw start".to_string(),
             Busy::ClaudeBad(why) => why.clone(),
         }
@@ -1236,10 +1238,11 @@ impl Pane {
     /// its first prompt, and after an interrupt, `Auto` holds it ([`Busy::NoState`]), and so does a
     /// state the transcript filled in ([`Pane::state_from_transcript`]), as `accounts switch` does
     /// not read the pane's own transcript for its state. For a `Person` such a claude is between
-    /// turns when the pane shows no job, `@cockpit_bg` is unset, its last turn was not cut with Esc
-    /// ([`Pane::interrupted`]: Esc fires no Stop, so the count cannot speak for that turn's tasks),
-    /// a transcript found for it can be read, and `@cockpit_claude_pid` names the claude that runs
-    /// there, so its hooks saw it start.
+    /// turns when the pane shows no job, `@cockpit_bg` is unset, and `@cockpit_fresh` names the
+    /// claude that runs there: its SessionStart started that claude process, and no turn has started
+    /// since (the hooks drop the mark at every write of running, [`crate::panestate::FRESH`]). So a
+    /// claude whose turn was cut with Esc, or that was cleared with /clear, stays: Esc fires no Stop,
+    /// and /clear keeps the process's background tasks, so `@cockpit_bg` cannot say they are over.
     pub fn busy(&self, by: Asker) -> Option<Busy> {
         let hooks_said = !self.state_from_transcript;
         match self.state {
@@ -1258,7 +1261,7 @@ impl Pane {
                 }
                 match &self.claude {
                     Mark::Own => {}
-                    Mark::Unset => return Some(Busy::ClaudeUnseen),
+                    Mark::Unset => return Some(Busy::Prompted),
                     Mark::Other => return Some(Busy::ClaudeOther),
                     Mark::Bad(why) => return Some(Busy::ClaudeBad(why.clone())),
                 }
@@ -2208,10 +2211,10 @@ const FIELDS: &str = concat!(
     // the hooks write; a format reads the global for a pane with none (format_find), so every row
     // holds the same. Last, so no reader of Subs to Bill moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_poll_err}}}}",
-    // #2671: Bg the tasks that hold the turn at the last Stop, and ClaudePid the claude the session
-    // hook named at its SessionStart, for Pane::busy. Last, so no reader of Subs to PollErr moves.
+    // #2671: Bg the tasks that hold the turn at the last Stop, and Fresh the claude that has had no
+    // prompt since it started, for Pane::busy. Last, so no reader of Subs to PollErr moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_bg}}}}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_claude_pid}}}}",
+    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_fresh}}}}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2265,7 +2268,7 @@ pub enum Field {
     Bill,
     PollErr,
     Bg,
-    ClaudePid,
+    Fresh,
 }
 
 impl Field {
@@ -2275,7 +2278,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::ClaudePid.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Fresh.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
@@ -2482,7 +2485,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         bg: bg_of(f[Field::Bg.i()]),
         // only Pane::busy reads it, and only with no state from the hooks: one /proc read then
         claude: if raw.is_empty() {
-            claude_mark(f[Field::ClaudePid.i()], f[Field::Pid.i()], procs_t)
+            fresh_mark(f[Field::Fresh.i()], f[Field::Pid.i()], procs_t)
         } else {
             Mark::Unset
         },
@@ -2909,7 +2912,7 @@ pub(crate) fn claude_proc(pane_pid: &str) -> Option<String> {
     claude_proc_in(pane_pid, &mut None)
 }
 
-/// [`claude_proc`] with the fetch's process table `procs_t`, which [`claude_mark`] passes. The one
+/// [`claude_proc`] with the fetch's process table `procs_t`, which [`fresh_mark`] passes. The one
 /// body of both.
 fn claude_proc_in(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
     agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, procs_t)?)
@@ -5291,7 +5294,7 @@ mod tests {
     }
 
     /// #2671: a claude the hooks set no state for, as from its SessionStart to its first prompt,
-    /// whose `@cockpit_claude_pid` names the claude in the pane: no job, no task holds its turn.
+    /// whose `@cockpit_fresh` names the claude in the pane: no job, no task holds its turn.
     fn fresh() -> Pane {
         Pane {
             cmd: "claude".into(),
@@ -5359,12 +5362,13 @@ mod tests {
         }
     }
 
-    /// #2671: a fresh claude whose hooks named no claude, named another one, or one that cannot be
-    /// told, is busy, each with its reason.
+    /// #2671: a claude with no state from its hooks whose `@cockpit_fresh` names no claude, as after
+    /// a prompt or for a claude that started before the mark, names another one, or one that cannot
+    /// be told, is busy, each with its reason.
     #[test]
-    fn a_claude_its_hooks_did_not_see_start_is_busy() {
+    fn a_claude_with_no_fresh_mark_of_its_own_is_busy() {
         for (mark, want) in [
-            (Mark::Unset, Busy::ClaudeUnseen),
+            (Mark::Unset, Busy::Prompted),
             (Mark::Other, Busy::ClaudeOther),
             (Mark::Bad("why".into()), Busy::ClaudeBad("why".into())),
         ] {
@@ -5376,13 +5380,13 @@ mod tests {
         }
     }
 
-    /// #2671: an unset `@cockpit_claude_pid` and one that is no `<pid>:<start>` are told before any
-    /// read of the pane's processes.
+    /// #2671: an unset `@cockpit_fresh` and one that is no `<pid>:<start>` are told before any read
+    /// of the pane's processes.
     #[test]
-    fn a_claude_mark_that_is_no_pid_and_start_is_told_first() {
-        assert_eq!(claude_mark("", "1", &mut None), Mark::Unset, "unset");
-        let why = r#"@cockpit_claude_pid reads "4242", not <pid>:<start>"#;
-        assert_eq!(claude_mark("4242", "1", &mut None), Mark::Bad(why.into()), "no start time");
+    fn a_fresh_mark_that_is_no_pid_and_start_is_told_first() {
+        assert_eq!(fresh_mark("", "1", &mut None), Mark::Unset, "unset");
+        let why = r#"@cockpit_fresh reads "4242", not <pid>:<start>"#;
+        assert_eq!(fresh_mark("4242", "1", &mut None), Mark::Bad(why.into()), "no start time");
     }
 
     /// #2671: a pane the poller bound to a background job shows that job's session, not a claude of
