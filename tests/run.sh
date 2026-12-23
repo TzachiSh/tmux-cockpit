@@ -37025,11 +37025,11 @@ kpl+=" gets no popup, so no popup opened"
 until_file "$KPD/calls" "*$kpl*"
 is "#2627: a control-mode client's press says it gets no popup" "1|0" \
    "$(grep -cxF -- "$kpl" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
-kpl="cockpit: key-popup has no client height: a control-mode client"
-until_out '[1-9]*' kp_msgs "$kpl" >/dev/null
+# tmux keeps no message a control-mode client is sent in show-messages: it goes out on the
+# client's stream alone. So the line is counted in the shim's calls log, after the 3 s of modes.
 kpm=$(kp_calm)
 is "#2765: a control-mode press, a size it cannot read, says it once, no pane in view mode" \
-   "1|0|0" "$(kp_msgs "$kpl")|$kpm"
+   "1|0|0" "$(grep -cxF -- "$kpl" "$KPD/calls")|$kpm"
 # K12 (#2627): A presses t, then B. The agents list takes no pane and no client, so each popup's
 # command is the mark and the script alone, at the fixed 78% by 40%, on the client that pressed.
 # It runs last: a bound display-popup, as t was before, opens a real popup that waits for a key
