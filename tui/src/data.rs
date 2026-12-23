@@ -767,7 +767,8 @@ pub fn tmux_write(args: &[&str]) -> Option<String> {
 /// the failure drops the rest of the call (cmd-queue.c, `cmdq_remove_sequence`). One call takes
 /// at most one cut, so one copy of each lands. The rule: every set in the call goes through this,
 /// as a plain set after a doubled one could still be cut and drop the rest. `-q` also hides a
-/// pane that is gone, so the caller reads the options back (`layout::pane_read`).
+/// pane that is gone, so a caller that must know the write landed reads the options back
+/// (`layout::pane_read`), as accounts switch does; `hook::session::calls` says why it does not.
 pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) -> Vec<&'a str> {
     let mut args = Vec::new();
     for &(opt, value) in sets {

@@ -1048,8 +1048,10 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent as
 /// [`send`] sends a request, then each state sent alone as a tmux call of its own, in order. With
 /// `own`, the hook's pane is its own, with the dispatch's second, and a state that [`owns`] the
-/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there, so a pane gone since
-/// the event is said once and gets no state. Nothing to send makes no call. When the first call
+/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. The session
+/// plugin's writes go with `-q` (#2774), so a pane gone since the event fails at the first state
+/// after them, said once with no state written, and a call with no state, as a CwdChanged's, says
+/// nothing. Nothing to send makes no call. When the first call
 /// fails, its words are the error, and no state sent alone is sent. Each state that sets
 /// `@panestate` ([`sets`]) carries a mark, its place in the call, which [`settle`] reads (#2719).
 /// A write the marks say may not have landed ends nothing: the states sent alone still go, and the
