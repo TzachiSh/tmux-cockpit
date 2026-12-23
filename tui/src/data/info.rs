@@ -359,7 +359,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     // One pass, so the row's agent test and the check of the agent list take one answer.
     let (row, listed) = {
         let _pass = super::ReadPass::begin();
-        let row = super::one_row(f[0]);
+        let row = super::pane_row(f[0]);
         (row, super::agents_read())
     };
     let mut x = Facts {
@@ -377,7 +377,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
             s => s,
         },
         title: clean(f[10]),
-        agent: row.is_some(),
+        agent: matches!(row, Ok(Some(_))),
         tui: tui_row(f[12]),
         job: match (clean(f[13]), clean(f[14]).trim().to_string()) {
             // the poller sets both in one call: a name with no id is no bind

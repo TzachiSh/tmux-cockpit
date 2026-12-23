@@ -872,10 +872,13 @@ tmux may give a pane a folder since removed. The panel's capture, the info scree
 and the window `accounts start` opens take the same rule (`pane_work`), and so do
 the branch popup's goto and `msg who` for each pane. While tmux does not answer the
 read of the agent list, a pane with no `@panestate` that the test takes for no
-agent's may run one the list would name, so those three say why instead of a
-folder: the info screen and `info` show the error, the panel neither opens nor
-sends, and `accounts start` opens no window (#2467). A pane with `@panestate` is
-an agent's without the list, and keeps its folder. Lossy
+agent's may run one the list would name, so the panel's capture, the info screen and
+`accounts` say why instead of a folder: the info screen and `info` show the error,
+the panel neither opens nor sends, `accounts start` opens no window and `accounts
+switch` restarts nothing (#2467). So do they when tmux does not answer the read of
+the pane itself. A pane with `@panestate` is an agent's without the list, and keeps
+its folder. Goto and `msg who` read every pane in one list and still give such a
+pane the plain folder (#2683). Lossy
 UTF-8, as above. Exit 0 with the line. Exit 4 and nothing on stdout when the pane
 is not there, an exit no board before #2467 gives, and exit 3, a line on stderr and
 nothing on stdout when tmux does not answer the read, or the read of the agent list,
