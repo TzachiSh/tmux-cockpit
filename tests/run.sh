@@ -4474,8 +4474,8 @@ WQ="cockpit-hookcut-$$"; SOCKS="$SOCKS $WQ"; WQD=$(mktmpd); mkdir -p "$WQD/w"
 cut_server "$WQD" "$WQ" -d -s c -x 80 -y 24 -c "$WQD/w" 'exec sleep 300'; wqr=$?
 if [ "$wqr" = 2 ]; then skip_ "sweep, layout and load hint one-shot hooks cut ($CUT_WHY)"
 elif [ "$wqr" != 0 ]; then
-    bad "the sweep and layout hooks block's cut server runs the clock" "cutclock.so in a live server" \
-        "$CUT_WHY"
+    bad "the sweep, layout and load hint one-shot hooks block's cut server runs the clock" \
+        "cutclock.so in a live server" "$CUT_WHY"
 else
 WQA=$(wqt display -p -t c: '#{pane_id}')
 wqt run-shell "$DIR/cockpit.tmux"
@@ -4489,7 +4489,7 @@ hq_only() {                   # <hook[i]>: every global hook but that one unset
     done
 }
 hq_only 'after-kill-pane[9]'
-wq_quiet "sweep and layout hooks"
+wq_quiet "sweep, layout and load hint one-shot hooks"
 : > "$WQD/runs"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$WQD/runs")" > "$WQD/stub"
 chmod +x "$WQD/stub"
@@ -4514,7 +4514,8 @@ hq_event() {
 hq_moved() { [ "$HQ1" = "$HQ0" ] || echo moved; }
 # hq_walk <want> <event fn>: the event cut at every clock call J, and at one past them. Sets HQN, the
 # calls of one event, HQU, the J that left the seq as it was, and HQM, those of them whose last
-# run's words were not <want>, which seq means "sweep <the seq>". HQF says the first of them.
+# run's words were not <want>, which seq means "sweep <the seq>", or sweep alone when the seq is
+# empty. HQF says the first of them.
 hq_walk() {
     local j w
     "$2" 1000000; HQN=$(wc -l < "$WQD/log" | tr -d ' ')
@@ -4524,7 +4525,7 @@ hq_walk() {
         "$2" "$j"
         [ "$HQ1" = "$HQ0" ] || continue
         HQU=$((HQU + 1)); w=$1
-        [ "$w" != seq ] || w="sweep $HQ1"
+        [ "$w" != seq ] || w="sweep${HQ1:+ $HQ1}"
         [ "$HQL" = "$w" ] || { HQM=$((HQM + 1)); [ -n "$HQF" ] || HQF="J=$j kept [$HQ1] and ran [$HQL], the \
 last message [$(wqt show-messages | grep 'option: ' | tail -n 1)]"; }
     done
@@ -4586,7 +4587,7 @@ case $HQH in *@cockpit_restore_decided*) ;;
            "a hook that decides the restore" "[$HQH]" ;;
 esac
 hq_only 'client-session-changed[10]'
-wq_quiet "sweep and layout hooks"
+wq_quiet "sweep, layout and load hint one-shot hooks"
 hq_dec() { wqt show-options -gqv @cockpit_restore_decided; }
 hq_armed() { wqt show-hooks -g client-session-changed | grep -c '^client-session-changed\[10\]'; }
 wqt set-option -gu @cockpit_restore_decided
