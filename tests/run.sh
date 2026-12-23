@@ -667,7 +667,11 @@ srv_pid() {
     printf '%s' "$p"
     return 2
 }
-END_WAIT=10                   # seconds end_block and cleanup wait for what holds a folder
+# END_WAIT: the seconds end_block and cleanup wait for what holds a folder. 20, above the 15 s of
+# the longest holder a block makes on purpose: the #2152 block's board that never answers
+# (exec sleep 15), which the load's sweep runs with no bound (scripts/agent-state, its state
+# call) and which ends by itself and writes nothing.
+END_WAIT=20
 # end_block <folder> [-L|-S <socket>]...: a folder tmps_has refuses is a bad row, and nothing
 # is ended, waited on or removed. Else the snapshot of each server, each server ended, then
 # END_WAIT for what holds the folder to leave, and only then the folder removed, once. One still
@@ -31160,7 +31164,7 @@ zebq='"'
     printf 'sleep 1; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-f"%s _ "$ZEB_OUT" & )\n' "'"
     printf '( sh -c %s' "'"
     printf 'sleep 3; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-s"%s _ "$ZEB_OUT" & )\n' "'"
-    printf 'sleep 12 >/dev/null 2>&1 & printf %%s "$!" > "$ZEB_OUT/sleep"\n'
+    printf 'sleep 25 >/dev/null 2>&1 & printf %%s "$!" > "$ZEB_OUT/sleep"\n'
     printf 'pid_start "$!" > "$ZEB_OUT/sleep-start"\n'
     printf 'is "fake" 1 1\n'
 } >> "$ZEBR/tests/run.sh"
