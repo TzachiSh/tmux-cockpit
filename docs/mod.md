@@ -568,8 +568,11 @@ not land`, naming the options and none of their values, or
 words before `, so held could not be checked` when the check cannot run. A bill
 it drops is said on the transcript, in the line docs/accounts.md gives. A `held`
 that agent-state did not confirm may still have dropped the bill, so the mod
-reads the bill again then, and a bill gone by then is said the same way. A read of the pane or the bill that
-fails there writes no mark and says
+reads the bill again then and says a bill gone by then the same way. When that
+second read fails, it says `cockpit: the account mod could not read %N's bill
+again after its held mark, so a bill that held dropped is not said`, on the
+transcript once per pane, then in the debug log. A read of the pane or the bill
+that fails before the mark writes no mark and says
 `cockpit: the account mod wrote no mark at this turn's end: its read of the pane
 or the bill failed`, on the transcript once, then in the debug log. A turn that
 was interrupted, refused or ended on an error may have sent no request, and
@@ -603,13 +606,16 @@ names the mark's first word and its option, never the account or the why:
   They give the rejection no shape to tell these apart, and its message could
   hold the argv, whose account `$.session.redact` does not mask, as it masks
   credentials only. The fixed text still tells a rejected run apart from an
-  exit.
+  exit. For `held` it says `may not have been written` in place of `was not
+  written`, as a run still going at its timeout may have written the mark
+  (#2774).
 - An exit but 0: `... was not written on %N: agent-state account-mod exited
   <code>: <the first line of stderr>`, or "nothing on stderr". agent-state's
   account-mod writes only its fixed usage line, its `loaded` lines for a
   `CLAUDE_PID` it cannot name a claude by and for a board it cannot run
   (#2646), or bash's own error when its source of `lib/pane.sh` or
-  `lib/tui.sh` fails.
+  `lib/tui.sh` fails. `held`'s exits 1 and 4, its `lib/tmpdir.sh` line among
+  them, are in the paragraph on `held` above.
 - A `loaded` write whose `$.process.hookEnv()` rejects, which it does when it
   cannot make the plugin's data folder (API types): `... was not written on %N:
   Claude Code's hookEnv was refused or failed, so no CLAUDE_PID names this

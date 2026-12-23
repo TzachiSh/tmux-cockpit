@@ -33,7 +33,8 @@ const STALE = 'agent-state token-kept: cockpit-tui is older than the plugin: run
 type Answer = { status: number }
 type World = {
   bill?: string // the pane's @cockpit_bill
-  bills?: string[] // #2774: the pane's @cockpit_bill at each read in turn, then bill's
+  // #2774: the pane's @cockpit_bill at each read in turn, null for a read tmux fails, then bill's
+  bills?: (string | null)[]
   quiet?: boolean // CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set
   // agent-state token-kept's answer before the read, or a run that rejects. A world without one
   // that reaches token-kept fails its test with NO_KEEP.
@@ -91,7 +92,9 @@ function world($: Engine, on: On, w: World = {}) {
     if (cmd === 'tmux') {
       if (w.tmux === 'throw') throw new Error('no tmux here')
       if (w.tmux === 'fail') return { ...RUN, exitCode: 1, stderr: `can't find pane: ${pane}\n` }
-      return { ...RUN, stdout: `${w.bills?.shift() ?? w.bill ?? '2'}${US}${FILE}\n` }
+      const b = w.bills?.shift()
+      if (b === null) return { ...RUN, exitCode: 1, stderr: `can't find pane: ${pane}\n` }
+      return { ...RUN, stdout: `${b ?? w.bill ?? '2'}${US}${FILE}\n` }
     }
     if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'token-kept') {
       kept.push(args)
@@ -311,6 +314,28 @@ test('a held mark agent-state could not check that dropped the bill says the dro
     `cockpit: ${w.pane}'s bill to 2 was dropped: Claude Code's built-in guard keeps the account ` +
     "mod off this pane's model requests, so they go on its login."
   expect(w.logs).toEqual([{ text: unsure, to: 'transcript' }, { text: drop, to: 'transcript' }])
+})
+
+// #2774: held may have landed when agent-state did not confirm it, so a read of the bill after it
+// that fails says that the drop cannot be said, not that no mark was written.
+test('a held mark agent-state could not check, whose bill cannot be read again, says so', async ($, on) => {
+  const w = world($, on, { state: 'unsure', bills: ['2', null] })
+  await w.turn()
+  expect(w.told).toEqual([w.mark('held')])
+  const unsure = `cockpit: the account mod's held mark, @cockpit_bill_mod, could not be checked on ${w.pane}: agent-state account-mod exited 4: ${UNSURE}`
+  const reread =
+    `cockpit: the account mod could not read ${w.pane}'s bill again after its held mark, so a bill that ` +
+    'held dropped is not said'
+  expect(w.logs).toEqual([{ text: unsure, to: 'transcript' }, { text: reread, to: 'transcript' }])
+})
+
+// #2774: a held run that rejects, as one still going at RUN_MS does, may have written the mark.
+test('a held run that rejects says the mark may not have been written', async ($, on) => {
+  const w = world($, on, { state: 'throw', bills: ['2', '2'] })
+  await w.turn()
+  const why = 'agent-state account-mod was refused, did not start or timed out'
+  const text = `cockpit: the account mod's held mark, @cockpit_bill_mod, may not have been written on ${w.pane}: ${why}`
+  expect(w.logs).toEqual([{ text, to: 'transcript' }])
 })
 
 test('a held mark on a pane with no bill says nothing', async ($, on) => {

@@ -32,6 +32,10 @@ const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
 const NO_PANE = 'cockpit: the account mod writes no mark: TMUX_PANE is not set'
 // What a main turn's end says when its read of the pane or of the bill fails (accountTurn).
 const NO_TURN = "cockpit: the account mod wrote no mark at this turn's end: its read of the pane or the bill failed"
+// What accountTurn says when its read of the bill after a held agent-state did not confirm fails
+// (#2774): held may have dropped the bill, and the drop cannot be said.
+const NO_REREAD = pane =>
+  `cockpit: the account mod could not read ${pane}'s bill again after its held mark, so a bill that held dropped is not said`
 // What a mark's line says in place of its why for a run of agent-state that rejects (refused by a
 // hook, not started, or still running at RUN_MS: API types, $.process.run).
 const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
@@ -86,8 +90,9 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // line that redact rejects says NO_MASK in place of its why (masked). The line names the mark's
 // first word and its option, never the account or the why, and ends with how.then when there is
 // one. Exit 4 is held's write that agent-state could not check (#2774), so its line says the mark
-// could not be checked, where every other failure says it was not written. True when this call
-// wrote the word.
+// could not be checked, and a held run that rejects says it may not have been written, as a run
+// still going at RUN_MS may have written it. Every other failure says it was not written. True
+// when this call wrote the word.
 async function tell($, pane, option, words, how = {}) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
@@ -95,7 +100,7 @@ async function tell($, pane, option, words, how = {}) {
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
   const key = `${pane} ${words[0]}`
   let why
-  let unchecked = false
+  let done = 'was not written'
   const init = { timeoutMs: RUN_MS }
   // #2646: loaded names the claude this module runs in by its CLAUDE_PID, which hookEnv gives "as
   // its command hook gets them", while run sets none of them (API types of Claude Code 2.1.330,
@@ -117,13 +122,13 @@ async function tell($, pane, option, words, how = {}) {
         told.set(at, word)
         return true
       }
-      unchecked = r.exitCode === 4
+      if (r.exitCode === 4) done = 'could not be checked'
       why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
     } catch {
       why = REJECTED
+      if (words[0] === 'held') done = 'may not have been written'
     }
   }
-  const done = unchecked ? 'could not be checked' : 'was not written'
   const lead = `cockpit: the account mod's ${words[0]} mark, ${OPTION[option]}, ${done} on ${pane}:`
   const then = how.then === undefined ? '' : `. ${how.then}`
   let to = 'debug'
@@ -176,8 +181,9 @@ export async function accountStart($) {
 // log of 2.1.339 shows one before each answered turn's end, and no doc says so.
 // agent-state's held drops the pane's bill, and a bill it drops is said on the transcript, as a
 // refusal is said in its deny. A held that agent-state did not confirm may still have dropped the
-// bill (#2774), so the bill is read again then, and a bill gone is said as one dropped. A read of
-// the pane or the bill that fails writes no mark and says
+// bill (#2774), so the bill is read again then, and a bill gone is said as one dropped. When that
+// read fails, NO_REREAD is said, once per pane on the transcript and then in the debug log, as held
+// may have landed. A read of the pane or the bill before the mark that fails writes no mark and says
 // NO_TURN, on the transcript once, then in the debug log alone, as tell says a mark's failure.
 // It first awaits the session's loaded write, and its one retry (loaded).
 export async function accountTurn($, e) {
@@ -188,7 +194,19 @@ export async function accountTurn($, e) {
     if (fetched.has(pane) || e.reason !== 'answer') return
     const { name } = await billOf($, pane)
     const wrote = await tell($, pane, 'mod', ['held'])
-    if (name === '' || (!wrote && (await billOf($, pane)).name !== '')) return
+    if (name === '') return
+    if (!wrote) {
+      let now
+      try {
+        now = (await billOf($, pane)).name
+      } catch {
+        const key = `${pane} reread`
+        $.ui.log(NO_REREAD(pane), { to: failing.has(key) ? 'debug' : 'transcript' })
+        failing.add(key)
+        return
+      }
+      if (now !== '') return
+    }
     const said = w =>
       `cockpit: ${w} was dropped: Claude Code's built-in guard keeps the account mod off this ` +
       "pane's model requests, so they go on its login."
