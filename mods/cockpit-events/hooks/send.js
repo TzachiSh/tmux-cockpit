@@ -23,12 +23,13 @@ const SCHEMA = {
 const describe = program =>
   'Sends a message to another Claude Code session of this tmux server and wakes it with one ' +
   'line: who sent it, the summary, and the shell command that prints the body. To list the ' +
-  'sessions that can receive, with the label, branch and folder of each, run the program ' +
-  `\`${program}\` with the one argument \`who\`. Give \`to\` as the session id that opens a ` +
-  'line of that list, not the label after it. Write the summary, one line, and the body to two ' +
-  "files first. The board refuses a summary it cannot take, and the tool's error names why. A " +
-  `session woken ${LIMIT} times since its person last typed, or one that keeps no wake count, is ` +
-  'not sent to.'
+  'sessions that can receive, run the program ' +
+  `\`${program}\` with the one argument \`who\`. Each line it prints is a session id, ` +
+  'its branch, its folder and its label, split by tabs, and an older board leaves the label ' +
+  "out. Give `to` as the session id that opens a line. Write the summary, one line, and the " +
+  "body to two files first. The board refuses a summary it cannot take, and the tool's error " +
+  `names why. A session woken ${LIMIT} times since its person last typed, or one that keeps no ` +
+  'wake count, is not sent to.'
 
 // A session id of 32 hex digits with its dashes back, the form $.session.id() answers.
 const dashed = h =>

@@ -1435,17 +1435,19 @@ A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` wi
 exit 2, until a release that carries list moves `TUI_MIN` (#2670).
 
 `cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
-session, `<id>`, its label, its branch and its work folder split by tabs, in the order tmux lists
-the panes.
-A session two panes publish has a line for each. The panes are the ones the board lists, from one
-`list-panes`, so a cockpit popup is none of them (#1248), and `send` checks its `<to>` against the
-same list (#1668). The label is the name cockpit's messages give the pane, as `cockpit-tui label
-%N` prints it, off the same read, and keeps its first 60 characters. It only helps a reader find
-the id: two panes can share a label, and `send` takes the id alone. While tmux does not answer the
-read of the agent list, which the label needs, the field is empty, and after the list one line on
-stderr says `cockpit-tui: msg: who leaves a label empty: tmux did not answer the read of the agent
-list, @cockpit_agents_glob` (#2683). `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the
-board's rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with
+session, `<id>`, its branch, its work folder and its label split by tabs, in the order tmux lists
+the panes. A session two panes publish has a line for each. The panes are the ones the board lists,
+from one `list-panes`, so a cockpit popup is none of them (#1248), and `send` checks its `<to>`
+against the same list (#1668). The label is the name cockpit's messages give the pane, as
+`cockpit-tui label %N` prints it, off the same read, and keeps its first 60 characters. It only
+helps a reader find the id: two panes can share a label, and `send` takes the id alone. While tmux
+does not answer the read of the agent list, which the label needs, the field is empty, and after the
+list one line on stderr says `cockpit-tui: msg: who leaves a label empty: tmux did not answer the
+read of the agent list, @cockpit_agents_glob` (#2683). The label is the last field, so a board older
+than it prints the same first three. A board that meets `TUI_MIN` may print those three fields
+alone, with no label, until a release with #2683 moves `TUI_MIN`. `$TMUX_PANE` must be in that list.
+The folder is the pane's work folder by the board's rule (`data::workdir::choose`, #1343) on the
+fields of that one read. For an agent pane with
 no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
 reads the server's `@cockpit_agents_glob`. Each field that can hold a newline turns it into a space,
 so no newline cuts a row short. A row with no end, as tmux's format time limit leaves it, makes the

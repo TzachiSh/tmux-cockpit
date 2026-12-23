@@ -220,7 +220,7 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
         // `cockpit-tui label`'s spelling, its dot always `·`
         let label = p.label.as_ref().map(|l| l.spelled("·"));
         unlabeled |= label.is_none();
-        list.push_str(&who_line(&sid, label.as_deref().unwrap_or(""), &branch, &p.dir));
+        list.push_str(&who_line(&sid, &branch, &p.dir, label.as_deref().unwrap_or("")));
     }
     let said = out.write_all(list.as_bytes()).and_then(|()| out.flush());
     said.map_err(|e| format!("cannot print the list: {e}"))?;
@@ -245,15 +245,16 @@ fn branch_of(dir: &str, said: Said) -> Result<String, String> {
     }
 }
 
-/// One line of who, `<session>\t<label>\t<branch>\t<folder>`. The session is the address, and the
-/// label, how a message names the pane, only helps a reader find it: two panes can share one.
+/// One line of who, `<session>\t<branch>\t<folder>\t<label>`. The session is the address, and the
+/// label, how a message names the pane, only helps a reader find it: two panes can share one. The
+/// label comes last, so a board older than it prints the same first three fields.
 /// [`crate::pick::clean`] makes a tab in a field a space and drops a newline and any other
 /// character [`crate::pick::breaks_line`] names, so no field can start another field or another
 /// line. The label keeps its first [`crate::data::LABEL_MAX`] characters.
-fn who_line(sid: &str, label: &str, branch: &str, dir: &str) -> String {
+fn who_line(sid: &str, branch: &str, dir: &str, label: &str) -> String {
     let clean = crate::pick::clean;
     let label: String = clean(label).chars().take(crate::data::LABEL_MAX).collect();
-    format!("{}\t{label}\t{}\t{}\n", clean(sid), clean(branch), clean(dir))
+    format!("{}\t{}\t{}\t{label}\n", clean(sid), clean(branch), clean(dir))
 }
 
 /// The calling session (epic #1573, D9): the session the pane `$TMUX_PANE` publishes, which
@@ -2078,7 +2079,7 @@ mod tests {
         let t = Tmp::new("who");
         let w = who_world(&t);
         let (a, b, c) = (folder(&t, "a"), folder(&t, "b"), folder(&t, "c"));
-        let list = format!("{HA}\tt:1 · claude\tmain\t{a}\n{HB}\tt:2 · claude\t(no branch)\t{b}\n{HA}\tt:5 · claude\t(no repo)\t{c}\n");
+        let list = format!("{HA}\tmain\t{a}\tt:1 · claude\n{HB}\t(no branch)\t{b}\tt:2 · claude\n{HA}\t(no repo)\t{c}\tt:5 · claude\n");
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
         let git = |d: &str| format!("git {d} symbolic-ref --quiet --short HEAD");
         assert_eq!(*w.calls.borrow(), ["panes".to_string(), git(&a), git(&b), git(&c)]);
@@ -2095,7 +2096,7 @@ mod tests {
         b.label = listed("%1", UA, &a).label;
         w.panes = Ok(vec![listed("%1", UA, &a), b]);
         w.git = vec![(a.clone(), Ok("main\n".into()))];
-        let list = format!("{HA}\tt:1 · claude\tmain\t{a}\n{HB}\tt:1 · claude\tmain\t{a}\n");
+        let list = format!("{HA}\tmain\t{a}\tt:1 · claude\n{HB}\tmain\t{a}\tt:1 · claude\n");
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
     }
 
@@ -2112,7 +2113,7 @@ mod tests {
         };
         w.panes = Ok(vec![unread("%1", UA), listed("%3", UA, &a), unread("%2", UB)]);
         w.git = vec![(a.clone(), Ok("main\n".into()))];
-        let list = format!("{HA}\t\tmain\t{a}\n{HA}\tt:3 · claude\tmain\t{a}\n{HB}\t\tmain\t{a}\n");
+        let list = format!("{HA}\tmain\t{a}\t\n{HA}\tmain\t{a}\tt:3 · claude\n{HB}\tmain\t{a}\t\n");
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
         assert_eq!(*w.notes.borrow(), [UNLABELED]);
         assert_eq!(
@@ -2134,7 +2135,7 @@ mod tests {
         let list: String = ids
             .iter()
             .zip(&dirs)
-            .map(|(id, d)| format!("{HA}\tt:{} · claude\t(no folder)\t{d}\n", &id[1..]))
+            .map(|(id, d)| format!("{HA}\t(no folder)\t{d}\tt:{} · claude\n", &id[1..]))
             .collect();
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
         assert_eq!(*w.calls.borrow(), ["panes"]);
@@ -2223,16 +2224,16 @@ mod tests {
         assert_eq!(branch_of("/a\nb", bad), Err("cannot read the branch of /ab: fatal: [31mbad".into()));
     }
 
-    /// #2683: the session, the label, the branch and the folder, each cleaned so none can start
-    /// another field or line.
+    /// #2683: the session, the branch, the folder and the label, last, each cleaned so none can
+    /// start another field or line.
     #[test]
     fn who_line_is_four_fields_on_tabs_each_cleaned() {
         assert_eq!(
-            who_line(HA, "t:1 · claude", "main", "/w"),
-            format!("{HA}\tt:1 · claude\tmain\t/w\n")
+            who_line(HA, "main", "/w", "t:1 · claude"),
+            format!("{HA}\tmain\t/w\tt:1 · claude\n")
         );
-        let odd = who_line("s\tx", "l\ta\nb\u{1b}[1m\u{202e}l", "b\u{1b}[1m\u{202e}r", "/a\tb\nc");
-        assert_eq!(odd, "s x\tl ab[1ml\tb[1mr\t/a bc\n");
+        let odd = who_line("s\tx", "b\u{1b}[1m\u{202e}r", "/a\tb\nc", "l\ta\nb\u{1b}[1m\u{202e}l");
+        assert_eq!(odd, "s x\tb[1mr\t/a bc\tl ab[1ml\n");
     }
 
     /// #2683: a label longer than LABEL_MAX characters keeps its first LABEL_MAX, counted in
@@ -2241,7 +2242,7 @@ mod tests {
     fn who_line_keeps_the_first_label_max_characters_of_a_label() {
         let long = "é".repeat(crate::data::LABEL_MAX + 5);
         let cut = "é".repeat(crate::data::LABEL_MAX);
-        assert_eq!(who_line(HA, &long, "main", "/w"), format!("{HA}\t{cut}\tmain\t/w\n"));
+        assert_eq!(who_line(HA, "main", "/w", &long), format!("{HA}\tmain\t/w\t{cut}\n"));
         assert_eq!(crate::data::LABEL_MAX, 60);
     }
 }

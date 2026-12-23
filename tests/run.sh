@@ -2276,7 +2276,7 @@ msls=$(GIT_DIR="$MS/repo/.git" GIT_CEILING_DIRECTORIES=${MS%/*} ms "$MSA" who)
 mslabel() { env TMUX="$MSSOCK,0,0" timeout 20 "$COCKPIT_TUI_BIN" label "$1" </dev/null 2>&1; }
 msla=$(mslabel "$MSA"); mslb=$(mslabel "$MSB")
 is "msg who lists each session a pane publishes with its label, branch and work folder (#2683)" \
-    "$(printf '0||%s\t%s\t(no repo)\t%s\n%s\t%s\twho-branch\t%s\n.' "$MSHA" "$msla" "$MS" "$MSHB" "$mslb" "$MS/repo")" \
+    "$(printf '0||%s\t(no repo)\t%s\t%s\n%s\twho-branch\t%s\t%s\n.' "$MSHA" "$MS" "$msla" "$MSHB" "$MS/repo" "$mslb")" \
     "$msls|$(cat "$MS/o"; printf .)"
 is "the labels msg who prints name A's and B's window, t:0 and t:1 (#2683)" "2" \
     "$(printf '%s\n%s\n' "$msla" "$mslb" | grep -cE '^t:[01] · ')"
