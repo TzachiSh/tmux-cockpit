@@ -340,10 +340,11 @@ pub struct HeadAt {
 /// symbolic HEAD names its branch, born or not, with `refs/heads/` cut off, and a ref outside it
 /// as written. A sha is a detached HEAD, cut to 7. A reftable repo's HEAD file names
 /// `refs/heads/.invalid` whatever HEAD holds, so then, and only then, git is asked, by
-/// [`reftable`] within `end`, and a ref outside `refs/heads` there is git's short form. A git too old to read the repo, an unreadable HEAD or one of any
-/// other shape gives None: no label is better than a false one. Linked when the git dir holds a
-/// `commondir` file, as git's get_common_dir_noenv (setup.c) reads it, and None when that file
-/// is there but cannot be read. A git past `end`, or whose wait failed, is that [`NotRun`].
+/// [`reftable`] within `end`, and a ref outside `refs/heads` there is git's short form. A git
+/// too old to read the repo, an unreadable HEAD or one of any other shape gives None: no label is
+/// better than a false one. Linked when the git dir holds a `commondir` file, as git's
+/// get_common_dir_noenv (setup.c) reads it, and None when that file is there but cannot be read.
+/// A git past `end`, or whose wait failed, is that [`NotRun`].
 pub fn head_at(gitdir: &str, end: Instant) -> Result<Option<HeadAt>, NotRun> {
     let g = Path::new(gitdir);
     let Some(line) = head_line(&g.join("HEAD")) else { return Ok(None) };
@@ -754,7 +755,8 @@ mod tests {
     }
 
     /// [`head_at`] of a linked worktree's git dir whose file `name` is mode 000, or None where
-    /// that file still reads (root), with a message.
+    /// that file still reads: root reads it, so the row has nothing to see, as push.rs's fifo row
+    /// passes as root. A lib row says no skip, since this crate prints only through out::err_line.
     fn unreadable(tag: &str, name: &str) -> Option<Option<HeadAt>> {
         use std::os::unix::fs::PermissionsExt;
         let (d, g) = gitdir(tag, "m/.git/worktrees/w1", "ref: refs/heads/main\n", Some("../.."));
@@ -764,9 +766,6 @@ mod tests {
         let got = head_at(&g, soon()).unwrap();
         std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
         std::fs::remove_dir_all(&d).unwrap();
-        if readable {
-            eprintln!("SKIP: a mode 000 {name} still reads here");
-        }
         (!readable).then_some(got)
     }
 
@@ -913,13 +912,13 @@ mod tests {
     }
 
     /// #2467: a reftable repo's HEAD file names refs/heads/.invalid whatever HEAD holds, so its
-    /// branch, and a detached HEAD's sha, come from git. A git that cannot make one skips.
+    /// branch, and a detached HEAD's sha, come from git. A git that cannot make one (before 2.45)
+    /// passes with nothing to see, saying nothing, as [`unreadable`] does as root.
     #[test]
     fn a_reftable_repo_reads_its_branch_and_detached_sha_from_git() {
         let d = fresh("reftable");
         if git_out(&d, &["init", "-q", "-b", "main", "--ref-format=reftable"]).is_none() {
             std::fs::remove_dir_all(&d).unwrap();
-            eprintln!("SKIP: this git cannot make a reftable repo (git init --ref-format=reftable)");
             return;
         }
         let top = d.display().to_string();
