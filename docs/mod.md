@@ -558,8 +558,17 @@ request since the session's start. At a main turn's end (`turn.complete` with no
 `agentId`) on a pane that has got none, a turn the model answered
 (`TurnCompleteReason` `answer`, API types) writes `held`, from `accountTurn`
 alone, and agent-state then also unsets the pane's `@cockpit_bill`,
-`@cockpit_bill_file` and `@cockpit_bill_said`. A bill it drops is said on the
-transcript, in the line docs/accounts.md gives. A read of the pane or the bill that
+`@cockpit_bill_file` and `@cockpit_bill_said`. agent-state writes each of the four
+sets twice with `-q`, as tmux's format time limit can cut an option's name and
+lose that set while one call takes one cut, and then checks them through
+`cockpit-tui panes` (#2774). It exits 1 with
+`agent-state account-mod: %N's <options> did not take held's write, so held did
+not land`, naming the options and none of their values, or
+`tmux lists no pane %N, so held was not written`, and 4 with the check's own
+words before `, so held could not be checked` when the check cannot run. A bill
+it drops is said on the transcript, in the line docs/accounts.md gives. A `held`
+that agent-state did not confirm may still have dropped the bill, so the mod
+reads the bill again then, and a bill gone by then is said the same way. A read of the pane or the bill that
 fails there writes no mark and says
 `cockpit: the account mod wrote no mark at this turn's end: its read of the pane
 or the bill failed`, on the transcript once, then in the debug log. A turn that
@@ -605,6 +614,9 @@ names the mark's first word and its option, never the account or the why:
   cannot make the plugin's data folder (API types): `... was not written on %N:
   Claude Code's hookEnv was refused or failed, so no CLAUDE_PID names this
   claude`. That text is fixed, and no run of agent-state is made (#2646).
+- A `held` agent-state wrote and could not check, its exit 4:
+  `cockpit: the account mod's held mark, @cockpit_bill_mod, could not be checked
+  on %N: agent-state account-mod exited 4: <the first line of stderr>` (#2774).
 - A line that `$.session.redact` rejects: `... was not written on %N: its why
   could not be masked`, with no stderr in it.
 

@@ -2,22 +2,36 @@
 //! for the scripts. Cockpit's own popups are left out, and a listing tmux's format time limit cut
 //! is read again, so a script never takes a cut listing for fewer panes. Each name is a field the verb
 //! knows, never a tmux format. tmux-jump asks `id,state,review`, lib/writes.sh's writes_elsewhere
-//! `id,session,agent`, the board's kill `id` and the board's resume `id,made`, and the verb knows no
-//! other name until a caller needs one.
+//! `id,session,agent`, the board's kill `id`, the board's resume `id,made` and agent-state's
+//! account-mod held `id,bill_mod,bill,bill_file,bill_said`, to read its write back (#2774), and the
+//! verb knows no other name until a caller needs one.
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made";
+const USAGE: &str =
+    "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made bill_mod bill bill_file bill_said";
 
 /// The names a caller may ask.
-const NAMES: [&str; 6] = ["id", "state", "review", "session", "agent", "made"];
+const NAMES: [&str; 10] = [
+    "id",
+    "state",
+    "review",
+    "session",
+    "agent",
+    "made",
+    "bill_mod",
+    "bill",
+    "bill_file",
+    "bill_said",
+];
 
 /// How many fields each row of [`listing`] has.
-const FIELDS_N: usize = 7;
+const FIELDS_N: usize = 11;
 
 /// One row per pane: its id, [`data::GLOB_FIELD`], `@panestate`, `@cockpit_review`,
 /// `@cockpit_session`, `@cockpit_made` (the token the board's resume sets on the pane it makes,
-/// #2746), then its command last, the glob flag and the command for the board's agent rule. Each
+/// #2746), the account mod's mark `@cockpit_bill_mod`, `@cockpit_bill`, `@cockpit_bill_file` and
+/// `@cockpit_bill_said` (#2774), then its command last, the glob flag and the command for the board's agent rule. Each
 /// option goes through `data::clean_option!`, so no value splits a row or a field. tmux 3.8 keeps
 /// none in a command (`clean_name` in tmux.c).
 fn listing() -> String {
@@ -28,6 +42,10 @@ fn listing() -> String {
         data::clean_option!("@cockpit_review"),
         data::clean_option!("@cockpit_session"),
         data::clean_option!("@cockpit_made"),
+        data::clean_option!("@cockpit_bill_mod"),
+        data::clean_option!("@cockpit_bill"),
+        data::clean_option!("@cockpit_bill_file"),
+        data::clean_option!("@cockpit_bill_said"),
         "#{pane_current_command}",
     ]
     .join("\u{1f}")
@@ -94,10 +112,24 @@ fn listed(asked: &[usize]) -> Result<String, String> {
 /// One row of [`listing`] as the fields `asked`. agent is 1 when the pane runs an agent by
 /// [`data::runs_agent`], the board's rule, and 0 otherwise. state and review are the pane's only
 /// when it runs one, and empty otherwise, so a mark left on a pane whose agent ended is not read.
-/// session and made are the pane's either way.
+/// session, made and the bill's four are the pane's either way: what is written there is what a
+/// caller checks.
 fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
     let f: Vec<&str> = row.splitn(FIELDS_N, SEP).collect();
-    let [id, glob, state, review, session, made, command] = f[..] else {
+    let [
+        id,
+        glob,
+        state,
+        review,
+        session,
+        made,
+        bill_mod,
+        bill,
+        bill_file,
+        bill_said,
+        command,
+    ] = f[..]
+    else {
         return Err(format!("tmux gave a pane row of {} fields, not {FIELDS_N}", f.len()));
     };
     let agent = data::runs_agent(glob, command);
@@ -109,6 +141,10 @@ fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
         "agent" if agent => "1",
         "agent" => "0",
         "made" => made,
+        "bill_mod" => bill_mod,
+        "bill" => bill,
+        "bill_file" => bill_file,
+        "bill_said" => bill_said,
         _ => "",
     };
     Ok(asked.iter().map(|&at| field(at)).collect::<Vec<_>>().join("\u{1f}"))
@@ -130,6 +166,10 @@ mod tests {
             data::clean_option!("@cockpit_review"),
             data::clean_option!("@cockpit_session"),
             data::clean_option!("@cockpit_made"),
+            data::clean_option!("@cockpit_bill_mod"),
+            data::clean_option!("@cockpit_bill"),
+            data::clean_option!("@cockpit_bill_file"),
+            data::clean_option!("@cockpit_bill_said"),
         ] {
             assert!(l.contains(&format!("\u{1f}{clean}\u{1f}")), "{clean} is not in {l:?}");
         }
@@ -142,6 +182,8 @@ mod tests {
         assert_eq!(asked("id,state,review"), Some(vec![0, 1, 2]));
         assert_eq!(asked("id,session,agent"), Some(vec![0, 3, 4]));
         assert_eq!(asked("id,made"), Some(vec![0, 5]));
+        assert_eq!(asked("id,bill_mod,bill,bill_file,bill_said"), Some(vec![0, 6, 7, 8, 9]));
+        assert_eq!(asked("bill,bill"), None);
         assert_eq!(asked(""), None);
         assert_eq!(asked("command"), None);
         assert_eq!(asked("id,glob"), None);
@@ -157,18 +199,18 @@ mod tests {
         let all = asked("id,state,review").unwrap();
         let row = |r: &[&str]| r.join("\u{1f}");
         // the glob names it
-        let claude = row(&["%1", "1", "needs-input", "sent", "s1", "", "claude"]);
+        let claude = row(&["%1", "1", "needs-input", "sent", "s1", "", "", "", "", "", "claude"]);
         assert_eq!(shaped(&claude, &all), Ok(row(&["%1", "needs-input", "sent"])));
         // version-shaped, as a live claude renames itself
-        let renamed = row(&["%2", "0", "running", "pending", "s2", "", "2.1.3"]);
+        let renamed = row(&["%2", "0", "running", "pending", "s2", "", "", "", "", "", "2.1.3"]);
         assert_eq!(shaped(&renamed, &all), Ok(row(&["%2", "running", "pending"])));
         // a mark left on a shell
-        let shell = row(&["%3", "0", "needs-input", "sent", "s3", "b1t2n3", "bash"]);
+        let shell = row(&["%3", "0", "needs-input", "sent", "s3", "b1t2n3", "", "", "", "", "bash"]);
         assert_eq!(shaped(&shell, &all), Ok(row(&["%3", "", ""])));
         // made is read on any pane
         assert_eq!(shaped(&shell, &asked("id,made").unwrap()), Ok(row(&["%3", "b1t2n3"])));
         assert_eq!(shaped(&claude, &asked("review,id").unwrap()), Ok(row(&["sent", "%1"])));
-        assert_eq!(shaped("%4", &all), Err("tmux gave a pane row of 1 fields, not 7".to_string()));
+        assert_eq!(shaped("%4", &all), Err("tmux gave a pane row of 1 fields, not 11".to_string()));
     }
 
     /// #2718: agent says the board's rule as 1 or 0, and session is the pane's whether it runs an
@@ -177,11 +219,22 @@ mod tests {
     fn agent_is_the_boards_rule_and_session_is_every_panes() {
         let sa = asked("id,session,agent").unwrap();
         let row = |r: &[&str]| r.join("\u{1f}");
-        let claude = row(&["%1", "1", "", "", "s1", "", "claude"]);
+        let claude = row(&["%1", "1", "", "", "s1", "", "", "", "", "", "claude"]);
         assert_eq!(shaped(&claude, &sa), Ok(row(&["%1", "s1", "1"])));
-        let renamed = row(&["%2", "0", "", "", "s2", "", "2.1.3"]);
+        let renamed = row(&["%2", "0", "", "", "s2", "", "", "", "", "", "2.1.3"]);
         assert_eq!(shaped(&renamed, &sa), Ok(row(&["%2", "s2", "1"])));
-        let shell = row(&["%3", "0", "", "", "s3", "", "bash"]);
+        let shell = row(&["%3", "0", "", "", "s3", "", "", "", "", "", "bash"]);
         assert_eq!(shaped(&shell, &sa), Ok(row(&["%3", "s3", "0"])));
+    }
+
+    /// #2774: the bill's four fields are the pane's whatever it runs, each in its own place, as
+    /// agent-state's account-mod held reads its write back with them.
+    #[test]
+    fn the_bill_fields_are_the_panes_own_in_the_order_asked() {
+        let bill = asked("id,bill_mod,bill,bill_file,bill_said").unwrap();
+        let row = |r: &[&str]| r.join("\u{1f}");
+        let shell = row(&["%5", "0", "", "", "", "", "held", "2", "/t/2", "on 2", "bash"]);
+        assert_eq!(shaped(&shell, &bill), Ok(row(&["%5", "held", "2", "/t/2", "on 2"])));
+        assert_eq!(shaped(&shell, &asked("bill_said,bill_file").unwrap()), Ok(row(&["on 2", "/t/2"])));
     }
 }
