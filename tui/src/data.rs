@@ -768,9 +768,12 @@ pub fn tmux_write(args: &[&str]) -> Option<String> {
 /// unsets it for `None`, each written twice with `-q`. tmux expands an option's name as a
 /// format, and its format time limit can cut that name to "", which fails the set; without `-q`
 /// the failure drops the rest of the call (cmd-queue.c, `cmdq_remove_sequence`). One call takes
-/// at most one cut, so one copy of each lands. The rule: every set in the call goes through this,
-/// as a plain set after a doubled one could still be cut and drop the rest. `-q` also hides a
-/// pane that is gone, so the caller reads the options back (`layout::pane_read`).
+/// at most one cut, so one copy of each lands. The rule: a set that must land goes through this,
+/// before any plain set in the call, as a cut on a plain set drops what follows it.
+/// `hook::session::calls` puts its sets that hold a path after its doubled ones, once and plain,
+/// and says why. `-q` also hides a pane that is gone, so a caller that must know the write landed
+/// reads the options back (`layout::pane_read`), as accounts switch does. `hook::session::calls`
+/// says why it does not.
 pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) -> Vec<&'a str> {
     let mut args = Vec::new();
     for &(opt, value) in sets {
