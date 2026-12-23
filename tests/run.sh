@@ -9218,6 +9218,12 @@ dc_abi 8
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on hook ABI 8, as each board built before sub-reconcile's stdout is, is a fail row with the fix (#2112)" "1|1" \
    "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+# A board at TUI_MIN on hook ABI 9, as each board built before session's stdout reached Claude
+# Code is, refuses every hook verb of the scripts' ABI: a fail row with the fix (#2672).
+dc_abi 9
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a cockpit-tui at TUI_MIN on hook ABI 9, as each board built before session's stdout is, is a fail row with the fix (#2672)" "1|1" \
+   "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
 unset dc_am
 unset dc_va
 unset -f dc_abi
