@@ -44928,6 +44928,43 @@ is "#2695: a sweep whose run-shell tmux does not answer says it may still run, n
    "$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
        'cockpit-tui poll: tmux did not answer run-shell in 2 s; it may still do it' "$PF/late.err")|$(
        grep -c 'did not run' "$PF/late.err")"
+# #2695: a dir poller's start whose run-shell tmux answers late keeps the dir option it published,
+# so the poller the run-shell still starts claims its slot, with no key clash said. On a server of
+# its own, with a 1 s interval, so its pollers run and leave. This tmux holds each run-shell's
+# answer past the 2 s the board waits and runs it 3 s later in a session of its own (setsid), as
+# the board kills the client's process group at the wait's end.
+if ! command -v setsid > /dev/null; then
+    skip_ "#2695: a dir poller's start tmux answers late keeps its dir option, and its poller claims the slot with no key clash: no setsid"
+else
+PLS="cockpit-pl-$$"; SOCKS="$SOCKS $PLS"
+mkdir -p "$PF/pl/state" "$PF/pl/h" "$PF/pl/bin" "$PF/pl/d"
+fresh_server -L "$PLS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$PF/pl" 'sleep 300'
+cat > "$PF/pl/bin/tmux" <<PFPLEOF
+#!/bin/sh
+if [ "\$1 \$2" = "-u run-shell" ]; then
+    setsid sh -c 'sleep 3; exec "\$0" "\$@"' "$TMUX_REAL" "\$@" </dev/null >/dev/null 2>&1 &
+    sleep 5; exit 0
+fi
+exec "$TMUX_REAL" "\$@"
+PFPLEOF
+chmod +x "$PF/pl/bin/tmux"
+PLK=$(printf '%s' "$PF/pl/d" | cksum | cut -d' ' -f1)
+"$TMUX_REAL" -L "$PLS" set-environment -g HOME "$PF/pl/h" \; \
+    set-environment -g XDG_STATE_HOME "$PF/pl/state" \; set-environment -g TMUX_COCKPIT_DIR "$DIR" \; \
+    set -g @cockpit_bg_poll 1 \; set -g @cockpit_cfg_any 1 \; set-option -p -t t @cockpit_cfg "$PF/pl/d"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$PLS,0,0" HOME="$PF/pl/h" \
+    XDG_STATE_HOME="$PF/pl/state" PATH="$PF/pl/bin:$PATH" \
+    "$COCKPIT_TUI_BIN" state sweep </dev/null >/dev/null 2>&1
+until_out 2 polls_on "$PLS" /proc/[0-9]*
+is "#2695: a dir poller's start tmux answers late keeps its dir option, and its poller claims the slot with no key clash" \
+   "2|$PF/pl/d|" \
+   "$(polls_on "$PLS" /proc/[0-9]*)|$("$TMUX_REAL" -L "$PLS" show-option -gqv "@cockpit_poll_dir_$PLK")|$(
+       "$TMUX_REAL" -L "$PLS" show-option -gqv @cockpit_poll_err)"
+"$TMUX_REAL" -L "$PLS" set -g @cockpit_bg_poll off
+until_out 0 polls_on "$PLS" /proc/[0-9]*
+"$TMUX_REAL" -L "$PLS" kill-server >/dev/null 2>&1
+unset PLS PLK
+fi
 # A dir with a control character is not recorded, so the pane is the default dir's and the relay
 # starts the default dir's poller, as mark_agentview did (#685).
 "$TMUX_REAL" -L "$PFS" set -gu @cockpit_poll_pid
@@ -45456,7 +45493,9 @@ gs_clauses() {                # <file> -> each agent-glob clause's value on the 
     [ -f "$DIR/$1" ] || { printf 'no file %s' "$1"; return; }
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
-for gs_f in scripts/lib/review-deliver.sh scripts/tmux-jump scripts/cockpit-agents \
+# tmux-jump holds no clause since it reads the panes through cockpit-tui panes, which tests the
+# glob in tui/src/data.rs's GLOB_FIELD (#2718).
+for gs_f in scripts/lib/review-deliver.sh scripts/cockpit-agents \
             examples/full.tmux.conf tui/src/data/sessions.rs tui/src/data.rs; do
     gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" 2>/dev/null | wc -l)
     # A file with no clause left fails here, as the site moved and the list did not.
@@ -45502,14 +45541,15 @@ gs_empty() {
     local f c
     for f in tui/src/data.rs scripts/lib/statusbar.conf \
              scripts/lib/review-deliver.sh \
-             scripts/tmux-jump scripts/cockpit-agents examples/full.tmux.conf \
+             scripts/cockpit-agents examples/full.tmux.conf \
              tui/src/data/sessions.rs; do
         while IFS= read -r c; do
             gs display -p -t "$GS_RC" "#{?${c//pane_current_command/@gs_empty},1,0}"
         done < <(grep -oE "$GS_RE" "$DIR/$f" 2>/dev/null)
     done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'
 }
-is "an empty name is no agent at any site: every clause, 9 of them, says 0" "0:9 " "$(gs_empty)"
+# 7 clauses: tmux-jump's two went with #2718, as it reads the panes through cockpit-tui panes.
+is "an empty name is no agent at any site: every clause, 7 of them, says 0" "0:7 " "$(gs_empty)"
 gs kill-server >/dev/null 2>&1
 unset -f gs gs_typed gs_each gs_clauses gs_agree gs_empty
 unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
