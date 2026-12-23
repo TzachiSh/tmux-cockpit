@@ -208,11 +208,12 @@ so the switch reads the bill back and says what tmux holds (#2774). The board's 
 (`scripts/cockpit-board`) sets the new pane's `remain-on-exit` and `@cockpit_made` twice each
 with `-q` the same way: a cut name drops one copy, and the other lands (#2746). Two stalls in one
 call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
-then says the resume closed its pane at once. These stay as they are:
-- `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`, the
-  cells clause (`ct` and `cs`) in `scripts/agent-context`: a cut name drops that put's retest,
-  so a session's or the fleet's sum waits for the next event. A window's set sits in an `if`
-  body of its own, so its retest still runs.
+then says the resume closed its pane at once. `scripts/agent-context` carries `-q` on each set of
+`@cockpit_ctx_all`, `@panestate_ctx` and `@panestate_rl`, and tests each value again after its
+set, so a cut name ends only that set and the retest writes (#747). These stay as they are:
+- `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`: a cut
+  name drops that put's retest, so a session's or the fleet's sum waits for the next event. A
+  window's set sits in an `if` body of its own, so its retest still runs.
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
