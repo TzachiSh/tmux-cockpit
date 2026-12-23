@@ -761,6 +761,32 @@ pub fn tmux_write(args: &[&str]) -> Option<String> {
     tmux_write_said(args).ok()
 }
 
+/// #2774: one tmux call that sets each of `sets` on pane `pane`, an option and its value, or
+/// unsets it for `None`, each written twice with `-q`. tmux expands an option's name as a
+/// format, and its format time limit can cut that name to "", which fails the set; without `-q`
+/// the failure drops the rest of the call (cmd-queue.c, `cmdq_remove_sequence`). One call takes
+/// at most one cut, so one copy of each lands. The rule: a set that must land goes through this,
+/// before any plain set in the call, as a cut on a plain set drops what follows it.
+/// `hook::session::calls` puts its sets that hold a path after its doubled ones, once and plain,
+/// and says why. `-q` also hides a pane that is gone, so a caller that must know the write landed
+/// reads the options back (`layout::pane_read`), as accounts switch does. `hook::session::calls`
+/// says why it does not.
+pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) -> Vec<&'a str> {
+    let mut args = Vec::new();
+    for &(opt, value) in sets {
+        for _ in 0..2 {
+            if !args.is_empty() {
+                args.push(";");
+            }
+            match value {
+                Some(v) => args.extend(["set-option", "-pq", "-t", pane, opt, v]),
+                None => args.extend(["set-option", "-pqu", "-t", pane, opt]),
+            }
+        }
+    }
+    args
+}
+
 /// [`tmux_write`] with why it failed: [`WriteError::Late`] when tmux did not answer in
 /// [`TMUX_WAIT`], else [`WriteError::Refused`] with tmux's own words ([`tmux_said`]), or
 /// `COCKPIT_READONLY is set` under that guard.
