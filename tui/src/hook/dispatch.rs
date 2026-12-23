@@ -342,19 +342,21 @@ pub fn sub(
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
 /// default dir's for none and for one the own part cannot record, as that pane is polled on the
 /// default dir (#685). A read of its slot or its dir option that fails, or no board to run, is the
-/// verb's error, and the state written before it stays.
+/// verb's error, and the state written before it stays. Its words are the start's, after the
+/// poller's name: a run-shell tmux did not answer may still start it (#2695).
 fn start_poller(config: &crate::panestate::Config) -> Result<(), String> {
     let dir = match config {
         crate::panestate::Config::Dir(d) => Some(d.as_str()),
         _ => None,
     };
-    crate::poll::ensure_one(dir).map_err(|e| format!("the agent view's poller did not start: {e}"))
+    crate::poll::ensure_one(dir).map_err(|e| format!("the agent view's poller: {e}"))
 }
 
 /// A SessionEnd's folder put back (#323, #2118), after the call that dropped the session's: `dir`,
 /// the record's, taken by the writers' folder rule ([`crate::data::workdir::settable`]), through
 /// [`crate::data::set_workdir`], its read and its write. A folder the rule refuses, or a read or a
-/// write that fails, is the verb's error, and the folder stays unset.
+/// write tmux refuses, is the verb's error, and the folder stays unset. A write tmux did not answer
+/// is the verb's error too, said as the pane's folder's, as it may still land (#2695).
 fn put_back(pane: &str, dir: &str) -> Result<(), String> {
     let not = "so the folder set before the session is not back";
     if !crate::data::workdir::settable(dir) {
@@ -362,7 +364,10 @@ fn put_back(pane: &str, dir: &str) -> Result<(), String> {
             "{dir:?} is not an absolute path to a folder, or holds a control character, {not}"
         ));
     }
-    crate::data::set_workdir(pane, dir).map_err(|e| format!("{e}, {not}"))
+    crate::data::set_workdir(pane, dir).map_err(|e| match e {
+        crate::data::WriteError::Late(_) => format!("the pane's folder: {e}"),
+        e => format!("{e}, {not}"),
+    })
 }
 
 /// What the one read gives ([`settings`]): the trace's mode, each plugin's switch, in plugin

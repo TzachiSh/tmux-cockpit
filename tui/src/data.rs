@@ -361,7 +361,8 @@ pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
 /// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), of each row
 /// of a listing read through [`rows_by`] (the restore's sessions, #2746), and of each row of the
 /// pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
-/// each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
+/// each window or pane it makes, #2746), and of each row of the login window's buffer listing
+/// (`fleet::drop_token_buffers`, #2785): `\x1f` and the server's pid, a global format
 /// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too, as
 /// display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
@@ -431,7 +432,9 @@ pub(crate) fn rows_by(
 }
 
 /// Each row of `out`, a listing whose rows end in [`READ_END`], without its end ([`unended`]):
-/// the one place that tells a listing's row whole. A row without its end is `cut()`.
+/// the one place that tells a listing's row whole but the login window's buffer listing, which
+/// keeps the whole rows of a cut answer and so calls [`unended`] itself (#2785). A row without its
+/// end is `cut()`.
 fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> {
     out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
 }
@@ -759,6 +762,32 @@ pub fn readonly() -> bool {
 /// it, as for a failed call: a caller that needs the write to land says so itself.
 pub fn tmux_write(args: &[&str]) -> Option<String> {
     tmux_write_said(args).ok()
+}
+
+/// #2774: one tmux call that sets each of `sets` on pane `pane`, an option and its value, or
+/// unsets it for `None`, each written twice with `-q`. tmux expands an option's name as a
+/// format, and its format time limit can cut that name to "", which fails the set; without `-q`
+/// the failure drops the rest of the call (cmd-queue.c, `cmdq_remove_sequence`). One call takes
+/// at most one cut, so one copy of each lands. The rule: a set that must land goes through this,
+/// before any plain set in the call, as a cut on a plain set drops what follows it.
+/// `hook::session::calls` puts its sets that hold a path after its doubled ones, once and plain,
+/// and says why. `-q` also hides a pane that is gone, so a caller that must know the write landed
+/// reads the options back (`layout::pane_read`), as accounts switch does. `hook::session::calls`
+/// says why it does not.
+pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) -> Vec<&'a str> {
+    let mut args = Vec::new();
+    for &(opt, value) in sets {
+        for _ in 0..2 {
+            if !args.is_empty() {
+                args.push(";");
+            }
+            match value {
+                Some(v) => args.extend(["set-option", "-pq", "-t", pane, opt, v]),
+                None => args.extend(["set-option", "-pqu", "-t", pane, opt]),
+            }
+        }
+    }
+    args
 }
 
 /// [`tmux_write`] with why it failed: [`WriteError::Late`] when tmux did not answer in
@@ -3206,15 +3235,17 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
 /// says why nothing was set: tmux failed the read, answered with a row that is not the pane's own
 /// ([`pane_answer`], as [`one_row`] tests its read; a pane that is not there answers an empty one),
 /// gave no whole row, or refused the write ([`tmux_write_said`], `COCKPIT_READONLY` among its
-/// reasons).
-pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
-    let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS])?;
-    pane_answer(pane, &out).ok_or_else(|| format!("tmux has no pane {pane}"))?;
+/// reasons), each [`WriteError::Refused`]. A write tmux did not answer may still land
+/// ([`WriteError::Late`], #2695).
+pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), WriteError> {
+    let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS]).map_err(|e| WriteError::Refused(e.to_string()))?;
+    pane_answer(pane, &out).ok_or_else(|| WriteError::Refused(format!("tmux has no pane {pane}")))?;
     let mut f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     if let Some(d) = f.get_mut(Field::Dir.i()) {
         *d = dir;
     }
-    let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None).ok_or_else(|| format!("tmux gave no whole row for {pane}"))?;
+    let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None)
+        .ok_or_else(|| WriteError::Refused(format!("tmux gave no whole row for {pane}")))?;
     let (dir, name) = (crate::branch::semi_esc(dir.to_string()), crate::branch::semi_esc(folder_of(&w.dir)));
     tmux_write_said(&[
         "set-option",
@@ -3232,7 +3263,6 @@ pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
         &name,
     ])
     .map(drop)
-    .map_err(String::from)
 }
 
 /// #519: the board's agent test for one pane (`row_pane`: @panestate, an agentish

@@ -38,7 +38,11 @@ SAY_TO=''
 client_say() {  # client_say TEXT
   [ -z "$SAY_TO" ] || dmsg -c "$SAY_TO" "$1" 2>/dev/null
 }
-die() { printf '%s\n' "$*" >&2; client_say "$*"; popup_pause; exit 1; }
+# DIE_RC, die's exit status: 1, or 0 once popup() has a client to say the line on. A key runs
+# tm --popup by run-shell -b, which shows a job that exits non-zero in the pressed pane's view
+# mode, "returned 1", and that mode takes the user's keys until q (#493, #2765).
+DIE_RC=1
+die() { printf '%s\n' "$*" >&2; client_say "$*"; popup_pause; exit "$DIE_RC"; }
 command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
 
 # tmux for a call that can start the server, with none of one Claude session's variables
@@ -493,6 +497,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
   local n nneed touch pw ph t=0 rows w h hmax said refused='' why='' pre=''
   SAY_TO=$client
+  [ -z "$client" ] || DIE_RC=0
   popup_client_size "$cw" "$ch" || die "cockpit: tm --popup $REPLY"
   case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
   [ -z "$pane" ] || is_pane "$pane" || die "cockpit: tm --popup takes a pane id, not '$pane'"
