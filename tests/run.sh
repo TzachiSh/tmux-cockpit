@@ -30594,17 +30594,21 @@ is "#2797: account-mod on a board below TUI_MIN writes nothing, its gate unasked
     "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$(AMM_PID="$ammpid" AMM_BIN="$ammd/low" amm_run "$amma" loaded) $(amm_opts)"
 # #2797: a board whose hook knows no launch, as an older board's, and one on another hook ABI,
-# which refuses every hook verb with 3, write no word and exit 2 with the fix.
+# which refuses every hook verb with 3, write no word and exit 2 with the fix. The ABI and its fix
+# come from scripts/lib/tui.sh, so a bump of HOOK_ABI needs no edit here (#2672).
+amm_ha=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
+amm_am=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
     'echo "cockpit-tui: unknown screen hook" >&2' 'exit 2' > "$ammd/oldhook"
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
-    'echo "cockpit-tui: hook: hook ABI 9 asked, this binary'"'"'s is 8" >&2' 'exit 3' > "$ammd/abi"
+    "echo \"cockpit-tui: hook: hook ABI $amm_ha asked, this binary's is $((amm_ha - 1))\" >&2" 'exit 3' > "$ammd/abi"
 chmod +x "$ammd/oldhook" "$ammd/abi"
 ammo="$(AMM_BIN="$ammd/oldhook" amm_run "$amma" on 2)"
 ammo="$ammo;$(AMM_BIN="$ammd/abi" amm_run "$amma" on 2)"
 is "#2797: account-mod on a board whose hook has no launch, or on another hook ABI, writes nothing and says the fix" \
-    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so on was not written|rc=2;agent-state account-mod: cockpit-tui hook launch exited 3; cockpit-tui is not on the plugin's hook ABI 9: run make tui, so on was not written|rc=2 $amma=/ $ammb=/" \
+    "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, so on was not written|rc=2;agent-state account-mod: cockpit-tui hook launch exited 3; $amm_am, so on was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $(amm_opts)"
+unset amm_ha amm_am
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 unset -f ammg
