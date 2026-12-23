@@ -1080,8 +1080,9 @@ enum Unmade {
     Unlisted(String),
     /// tmux refused the write, in its words after `tmux: `: nothing is listed after it.
     Refused(String),
-    /// tmux did not answer the write in 2 s, and the listing after it found nothing it made, in
-    /// [`late_line`]'s words: it may still land, so nothing makes it again (#2695).
+    /// tmux did not answer the write in 2 s, and the listing after it found nothing it made, or,
+    /// for a new-session, with no listing, in [`late_line`]'s words: it may still land, so nothing
+    /// makes it again (#2695).
     Late(String),
     /// tmux made it, but the listing after it names no one pane: why.
     Lost(String),
@@ -2958,6 +2959,54 @@ mod tests {
         let (report, _) = restore(&w, "latest").unwrap();
         let late = "s:1.0  failed: tmux did not answer new-window in 2 s; it may still do it, so the window may be there: look before you restore again (shell)\n";
         assert!(report.contains(late), "{report}");
+    }
+
+    /// #2695: a late `new-session` fails only its own session. A pane of it the plan failed keeps
+    /// its own reason, its Claude comes off the progress total, and another session is made.
+    #[test]
+    fn a_late_new_session_leaves_the_other_sessions_and_the_failed_panes_alone() {
+        let (_t, w, r) = rig("latesessionother", &[ID, ID2, ID3]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        w.late_on.borrow_mut().push("new-session -d -s s".into());
+        let fault = with_fault(claude_run(Some(ID3), Some(&acct), Some(&b)), "its flags could not be read");
+        put(
+            &w,
+            json!([
+                { "name": "s", "windows": [
+                    { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
+                        pane_json(0, Some(&a), "", Value::Null) ] },
+                    { "index": 1, "name": "w1", "auto_name": true, "layout": LAY2, "panes": [
+                        pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))),
+                        pane_json(1, Some(&b), "", fault) ] } ] },
+                { "name": "t", "windows": [
+                    { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
+                        pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] } ] }
+            ]),
+        );
+        let (report, _) = restore(&w, "latest").unwrap();
+        let late = "s:1.0  failed: tmux did not answer new-session in 2 s; it may still do it, so the session may be there: look before you restore again (claude";
+        assert!(report.contains(late), "{report}");
+        let own = format!("s:1.1  failed: its flags could not be read (claude 2d3e4f50 ({acct}))\n");
+        assert!(report.contains(&own), "{report}");
+        assert!(report.contains("t:0.0  restored: "), "{report}");
+        assert_eq!(*w.progress.borrow(), ["starting Claude 1 of 1: t:0.0"]);
+    }
+
+    /// #2695: a late `new-window` fails its own window alone: the session's next window is made.
+    #[test]
+    fn a_late_new_window_leaves_the_next_window_of_its_session_made() {
+        let (_t, w, r) = rig("latewindownext", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("new-window -d -t =s:1".into());
+        let window = |i: u32| {
+            json!({ "index": i, "name": format!("w{i}"), "auto_name": true, "layout": LAY2, "panes": [
+            pane_json(0, Some(&a), "", Value::Null) ] })
+        };
+        put(&w, json!([{ "name": "s", "windows": [window(0), window(1), window(2)] }]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let late = "s:1.0  failed: tmux did not answer new-window in 2 s; it may still do it, so the window may be there: look before you restore again (shell)\n";
+        assert!(report.contains(late), "{report}");
+        assert!(report.contains(&format!("s:2.0  restored: shell in {a}\n")), "{report}");
     }
 
     /// #2695: a split tmux makes but does not answer in 2 s is found by the listing after it, in
