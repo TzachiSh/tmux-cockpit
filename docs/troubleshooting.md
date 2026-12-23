@@ -91,10 +91,11 @@ microseconds since 1970, which `date -d @$((<stamp> / 1000000))` reads. The line
 - The same two lines for cockpit-tui's other reads, each named by its own words:
   `option read`, `poll scan`, `poll dirs`, `layout listing` (a save's, a
   plan's or a restore's pane listing), `resume check`, `pane dirs` (goto's and
-  msg's list), `account panes` (the panes of one account),
-  `restore read %5` (a restore's read of one pane), `server read` (a save's read
-  of the server's start and kept count) and `last read` (`layout last`'s read of
-  the last save's record).
+  msg's list), `account panes` (the panes of one account), `fleet listing`
+  (the board's, `--rows`' and `--json`'s), `sessions listing` (the sessions
+  picker's), `restore read %5` (a restore's read of one pane), `server read` (a
+  save's read of the server's start and kept count) and `last read` (`layout
+  last`'s read of the last save's record).
 - `hook session %5: failed, <kind>`: the verb failed. The kind is `cut`,
   `no answer` (tmux did not answer within 2 s) or `refused` (tmux's answer held
   a record no cut prints). Any other fault gives `hook session %5: failed`

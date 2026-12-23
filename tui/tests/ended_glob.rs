@@ -32,7 +32,10 @@ fn an_empty_agent_list_ends_nothing() {
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
     // show-option prints nothing: the glob is empty
-    fake::stub_tmux(&dir.join("bin/tmux"), &format!("case \"$1\" in list-panes) cat {d}/rows ;; esac\n"));
+    fake::stub_tmux(
+        &dir.join("bin/tmux"),
+        &format!("{}case \"$1\" in list-panes) listed \"$@\" < {d}/rows ;; esac\n", fake::LISTED),
+    );
     write_exec(&dir.join("bin/ps"), "#!/bin/sh\necho '100 1 claude'\n");
     write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
     let path = fake::rig_path(&dir.join("bin"));
