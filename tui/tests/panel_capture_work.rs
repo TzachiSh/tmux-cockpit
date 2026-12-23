@@ -39,7 +39,8 @@ impl Rig {
 
 /// Rows: an agent pane with a dir set by hand, where the resolver's folder is not
 /// pane_current_path; a shell pane the resolver does not count, where pane_current_path
-/// is the fallback.
+/// is the fallback; and a shell pane whose @cockpit_dir names a folder, which wins, as every
+/// shell reader takes it (#2467).
 #[test]
 fn the_capture_carries_the_resolvers_folder() {
     let sock = format!("cockpit-capwork-{}", std::process::id());
@@ -73,9 +74,12 @@ fn the_capture_carries_the_resolvers_folder() {
         r.tmux(&["set-option", "-p", "-t", &agent, k, &v]);
     }
     let shell = r.pane();
+    let shell_dir = r.pane();
+    r.tmux(&["set-option", "-p", "-t", &shell_dir, "@cockpit_dir", &r.at("hand")]);
     let rows = [
         ("an agent's declared dir", &agent, r.at("hand"), Source::Declared),
         ("a shell pane", &shell, r.at("pane"), Source::PaneCwd),
+        ("a shell pane's @cockpit_dir", &shell_dir, r.at("hand"), Source::Declared),
     ];
     for (name, id, want, source) in rows {
         let c = capture(id).unwrap_or_else(|| panic!("{name}: no capture"));

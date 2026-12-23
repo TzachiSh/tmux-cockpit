@@ -112,11 +112,15 @@ fn usage() -> i32 {
     2
 }
 
-/// `cockpit-tui workdir [--source] %N` (#500): the board's `dir` for that pane, alone on
-/// one line, for scripts; with `--source`, `dir<TAB>source` (#1343). Exit 1 and nothing on
-/// stdout when the pane is not there, is not an agent's or its dir is not on disk; exit 2
-/// for a missing or malformed id. `workdir --set <dir> %N` makes `<dir>` the pane's folder set
-/// by hand ([`workdir_set`], #2118).
+/// `cockpit-tui workdir [--source] %N` (#500): the pane's folder by [`crate::data::pane_work`]'s
+/// rule (#2467), alone on one line, for scripts, which the board's `dir` is for an agent's pane;
+/// with `--source`, `dir<TAB>source` (#1343). It answers every pane, from one `display-message`
+/// of the board's FIELDS ([`crate::data::workdir_read`]). Exit 4 and nothing on stdout when the
+/// pane is not there, an exit no board before #2467 gives, so lib/workdir.sh's pane_workdir tells
+/// a gone pane from an older board's exit 1; exit 3, one line on stderr and nothing on stdout when
+/// tmux does not answer that read, gives a row short of FIELDS or does not answer the read of the
+/// agent list, which pane_workdir gives as its status 2; exit 2 for a missing or malformed id.
+/// `workdir --set <dir> %N` makes `<dir>` the pane's folder set by hand ([`workdir_set`], #2118).
 pub fn workdir_main(args: &[String]) -> i32 {
     let (source, args) = match args {
         [flag, dir, pane] if flag == "--set" && crate::board::is_pane_id(pane) => return workdir_set(dir, pane),
@@ -127,10 +131,18 @@ pub fn workdir_main(args: &[String]) -> i32 {
     if !crate::board::is_pane_id(pane) {
         return usage();
     }
-    match crate::data::workdir(pane) {
-        Some(w) if source => crate::out::line(format_args!("{}\t{}", w.dir, w.source.as_str())),
-        Some(w) => crate::out::line(&w.dir),
-        None => return 1,
+    let w = match crate::data::workdir_read(pane) {
+        Ok(w) => w,
+        Err(crate::data::NoWorkdir::Gone) => return 4,
+        Err(crate::data::NoWorkdir::Unread) => {
+            crate::out::err_line(format_args!("cockpit-tui: workdir: tmux could not read the pane {pane}"));
+            return 3;
+        }
+    };
+    if source {
+        crate::out::line(format_args!("{}\t{}", w.dir, w.source.as_str()));
+    } else {
+        crate::out::line(&w.dir);
     }
     0
 }
@@ -490,8 +502,8 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
     let (dir, set) = account_run(&found, name)?;
     crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let none = profiles_none().map_err(|why| format!("no window opened for {name}: {why}"))?;
-    let (win, cwd) = pane_at(pane)?;
-    let work = crate::data::pane_work(pane, &cwd).0;
+    let (win, cwd, at) = pane_at(pane)?;
+    let work = crate::data::pane_work(pane, &cwd, &at).0;
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("no window opened for {name}: {why}"));
     }
@@ -557,7 +569,7 @@ fn accounts_switch(
     checking: &dyn Fn(&str),
 ) -> Result<Moved, Unswitched> {
     use crate::data::accounts;
-    let (_, cwd) = pane_at(pane)?;
+    let (_, cwd, at) = pane_at(pane)?;
     let found = accounts::read()?;
     let listed = &found.accounts;
     let root = kept_root(listed)?;
@@ -650,7 +662,7 @@ fn accounts_switch(
         let (dir, set) = account_run(&found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
         let none = profiles_none().map_err(|why| refused(&why))?;
-        let path = crate::data::pane_work(pane, &cwd).0.dir;
+        let path = crate::data::pane_work(pane, &cwd, &at).0.dir;
         if let Some(why) = folder_refused(&path) {
             return Err(refused(&why).into());
         }
@@ -1126,11 +1138,14 @@ fn stderr_note(e: &str) {
     crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
 }
 
-/// #1724: the window `pane` is in and tmux's folder for it, or that it is not there. A window
-/// field that is no window id ([`crate::board::is_window_id`]) is refused with what it held (#2537).
-fn pane_at(pane: &str) -> Result<(String, String), String> {
-    let at = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{window_id}\u{1f}#{pane_current_path}"]).unwrap_or_default();
-    let (w, c) = at
+/// #1724: the window `pane` is in, tmux's folder for it and its `@cockpit_dir`, which
+/// [`crate::data::pane_work`] takes for a pane that is no agent's (#2467), or that it is not there.
+/// A window field that is no window id ([`crate::board::is_window_id`]) is refused with what it held
+/// (#2537). `@cockpit_dir` comes last: a value set by hand may hold anything.
+fn pane_at(pane: &str) -> Result<(String, String, String), String> {
+    let fmt = "#{window_id}\u{1f}#{pane_current_path}\u{1f}#{@cockpit_dir}";
+    let at = crate::data::tmux(&["display-message", "-p", "-t", pane, fmt]).unwrap_or_default();
+    let (w, rest) = at
         .trim_end_matches('\n')
         .split_once('\u{1f}')
         .filter(|(w, _)| !w.is_empty())
@@ -1138,7 +1153,8 @@ fn pane_at(pane: &str) -> Result<(String, String), String> {
     if !crate::board::is_window_id(w) {
         return Err(format!("tmux named no window for {pane}: {w:?}"));
     }
-    Ok((w.to_string(), c.to_string()))
+    let (c, d) = rest.split_once('\u{1f}').unwrap_or((rest, ""));
+    Ok((w.to_string(), c.to_string(), d.to_string()))
 }
 
 /// #1815: a new account. The next `~/.claude-<N>` is made
@@ -1150,7 +1166,7 @@ fn pane_at(pane: &str) -> Result<(String, String), String> {
 /// log in under the folder, so it stays and the error names it (#2695).
 fn accounts_add(pane: &str) -> Result<(), String> {
     let home = crate::data::accounts::home()?;
-    let (win, _) = pane_at(pane)?;
+    let (win, _, _) = pane_at(pane)?;
     let cmd = crate::data::global_option("@cockpit_tui_cmd")?;
     if cmd.is_empty() {
         return Err("@cockpit_tui_cmd is not set, which the plugin sets as it loads".into());
