@@ -726,17 +726,21 @@ prompt the hooks beneath dropped is taken off. A main turn's start whose text
 is a counted prompt's takes that one off, and a notification's or a peer's
 turn takes none: in Claude Code's logs 21 of 23 queued prompts' turns held
 their text unchanged. A main turn's end with one counted notes the turns
-started so far and, once the hooks beneath it ran, waits 5 s (`$.clock.after`)
-for the turn the prompt starts: in the logs the queue went out after the Stop
-hooks, a queued prompt's turn 0.04 to 2.82 s after them. With no main turn
-started by then the count goes. A prompt that went into the turn starts no
-turn, and no row of the mods API tells it from a notification that went in, as
-the API types name both the engine's (`PromptAttachmentOrigin`). A compaction
-of the main conversation (`session.compact`) holds the let-go, and its end
-starts the wait again, as a queued `/compact` starts no model turn. The
-session's start and an unload empty the count. Each change of the count reads
-the box again, through the same read, so a read already running writes
-nothing.
+started so far and, once the hooks beneath it ran, waits 10 s
+(`$.clock.after`) for the turn the prompt starts: in the logs the queue went
+out after the Stop hooks, a queued prompt's turn 0.04 to 2.82 s after them.
+The mod sees no event once the Stop hooks end, as the built-in guard passes
+over a user's mod's `classic.Stop` hook (see Wake limit), so the wait may
+start before them. 10 s is twice the slowest of 119,047 Stop hook runs in
+Claude Code's logs on 2026-12-23, 5.02 s. 11 of those runs took over 4 s, 6
+over 5 s, and the 99.9th percentile was 1.63 s. With no main turn started by
+then the count goes. A prompt that went into the turn starts no turn, and no
+row of the mods API tells it from a notification that went in, as the API
+types name both the engine's (`PromptAttachmentOrigin`). A compaction of the
+main conversation (`session.compact`) holds the let-go, and its end starts the
+wait again, as a queued `/compact` starts no model turn. The session's start
+and an unload empty the count. Each change of the count reads the box again,
+through the same read, so a read already running writes nothing.
 
 A count that a turn end's wait lets go is most often a prompt that went into
 the turn. The Stop's auto run found the mark at `1` and left the pane, and

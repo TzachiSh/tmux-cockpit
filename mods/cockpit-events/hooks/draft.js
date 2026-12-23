@@ -43,8 +43,11 @@ const RUN_MS = 1500
 const NESTED = 3
 // How long a main turn's end waits, once its hooks beneath ran, for the turn a counted prompt
 // starts: in Claude Code's logs the queue went out after the Stop hooks, a queued prompt's turn
-// 0.04 to 2.82 s after them (#2806).
-const SETTLE_MS = 5000
+// 0.04 to 2.82 s after them (#2806). The mod sees no event once the Stop hooks end, as the
+// built-in guard passes over a user's mod's classic.Stop hook (docs/mod.md, Wake limit), so the
+// wait may start before them: twice the slowest of 119,047 Stop hook runs in Claude Code's logs
+// on 2026-12-23, 5.02 s (11 over 4 s, 6 over 5 s, the 99.9th percentile 1.63 s).
+const SETTLE_MS = 10000
 // What letGo says when it could not end its count or ask for the auto run, once on the transcript
 // and then in the debug log alone, as account.js says a mark it could not write.
 const NO_LET_GO = pane =>

@@ -416,7 +416,7 @@ test('a prompt sent at idle with none counted counts nothing', async () => {
 // #2806: a prompt that went into the running turn starts no turn. The Stop's auto run found the 1
 // and left the pane, so once the count goes and its 0 is written, the auto request goes out, once,
 // and only after that write ended.
-test('an absorbed prompt: the turn ends, 5 s pass, the mark goes to 0, then one auto request', async () => {
+test('an absorbed prompt: the turn ends, 10 s pass, the mark goes to 0, then one auto request', async () => {
   let release = () => {}
   const held = new Promise<void>(r => (release = r))
   const w = world(n => (n === 3 ? held.then(() => OK) : OK))
@@ -425,7 +425,7 @@ test('an absorbed prompt: the turn ends, 5 s pass, the mark goes to 0, then one 
   w.end()
   await settle()
   expect(w.order()).toEqual(['0', '1'])
-  expect(w.waits.map(t => t.ms)).toEqual([5000])
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
   w.waits[0]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1', '0'])
@@ -490,7 +490,7 @@ test('a compaction of the main conversation holds the let-go, and its end starts
   expect(w.order()).toEqual(['0', '1'])
   done()
   await c
-  expect(w.waits.map(t => t.ms)).toEqual([5000, 5000])
+  expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
   w.waits[1]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1', '0', 'auto'])

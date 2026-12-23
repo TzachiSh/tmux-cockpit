@@ -403,7 +403,7 @@ test('a main turn start ends the 1 of a prompt sent over the turn, and a subagen
     await settled(2)
     await hooks['turn.start']!(mod, { text: '', turnId: 't-sub', agentId: 'a-sub' }, async () => ({}))
     await hooks['turn.complete']!(mod, end('aborted', { turnId: 't-run' }), async () => ({ text: '' }))
-    expect(waits).toEqual([5000])
+    expect(waits).toEqual([10000])
     for (let i = 0; i < 1000; i++) await Promise.resolve()
     expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1'])
     await hooks['turn.start']!(mod, { text: 'go', turnId: 't-next' }, async () => ({}))

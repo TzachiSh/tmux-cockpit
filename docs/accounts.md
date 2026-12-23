@@ -462,13 +462,13 @@ the prompt the person sends writes the box as it stands at `prompt.submit`, once
 such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the external editor
 opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
 and a restart then ends the editor with that text. A prompt sent while a turn runs reads `1` until a
-turn starts with its text, or until 5 s after a main turn's end with no turn started since (#2806).
-A prompt that went into the running turn holds the `1` for those 5 s. A queued `!` command starts
+turn starts with its text, or until 10 s after a main turn's end with no turn started since (#2806).
+A prompt that went into the running turn holds the `1` for those 10 s. A queued `!` command starts
 no model turn and raises no event the mod reads, so a prompt queued behind one that runs longer than
-5 s loses its `1` while the command runs. Whether a turn's end reaches the mod before or after its
-`Stop` hooks is not in Claude Code's logs. The queue goes out after them, and they took up to 5.02 s
-over 118,991 runs, so a slower one leaves the same gap. A write tmux's format time limit cuts on
-both of its copies leaves the mark before it. A
+10 s loses its `1` while the command runs. Whether a turn's end reaches the mod before or after its
+`Stop` hooks is not in Claude Code's logs. The queue goes out after them, and the slowest of 119,047
+runs took 5.02 s, so a `Stop` hook slower than 10 s leaves the same gap. A write tmux's format
+time limit cuts on both of its copies leaves the mark before it. A
 restart and a `SessionEnd` unset the mark, but for a `/clear` or a resume, after which the same
 claude goes on and its mark stays right, and so does an unload of the mod.
 
