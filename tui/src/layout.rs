@@ -1049,7 +1049,8 @@ fn lock(dir: &Path, how: libc::c_int) -> Result<Held, Unlocked> {
 /// The save's line, or why it was refused. When tmux does not take the record, those stay as they
 /// are, and a save by hand says so in one line on stderr. An automatic save that was refused,
 /// which prints nothing, says so in one line in the log: tmux's cut pane listing (#2718), or a
-/// failure in its own words (#2747).
+/// failure in its own words (#2747). Only the timer's saves have a log: the event saves run from
+/// `run-shell -b` with no `COCKPIT_LOG`, so [`crate::data::log`] writes nothing for them.
 fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     let mut held = None;
     let said = save(w, trigger, &mut held);
