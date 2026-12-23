@@ -392,13 +392,38 @@ pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<S
     reread(&["list-panes", "-a", "-F", &fmt], label, None, |out| shown_rows(out, sep)).map(|(rows, _)| rows)
 }
 
-/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its popup test and its end,
-/// a popup's left out.
+/// Each row of `list`, a tmux listing of `fields` and [`READ_END`] made by `call`
+/// ([`reread_by`]), without its end: `restore::pass_on`'s listing of sessions, read through its
+/// world (#2746). A row without its end was cut by tmux's format time limit, and the whole listing
+/// is read again, each cut answer a line in the log with `label` (#2699); a third cut is
+/// [`Reread::Cut`] with [`cut_words`] of `what`.
+pub(crate) fn rows_by(
+    call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    list: &[&str],
+    fields: &str,
+    label: &str,
+    what: &str,
+) -> Result<Vec<String>, Reread> {
+    let fmt = format!("{fields}{READ_END}");
+    let mut args = list.to_vec();
+    args.extend(["-F", fmt.as_str()]);
+    let parse = |out: &str| ended_rows(out, || Parsed::Cut(cut_words(what))).map(|rows| rows.into_iter().map(String::from).collect());
+    reread_by(call, &args, label, None, parse).map(|(rows, _)| rows)
+}
+
+/// Each row of `out`, a listing whose rows end in [`READ_END`], without its end ([`unended`]):
+/// the one place that tells a listing's row whole. A row without its end is `cut()`.
+fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> {
+    out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
+}
+
+/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its popup test and its end
+/// ([`ended_rows`]), a popup's left out.
 fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
     let mut rows = Vec::new();
-    for line in out.lines() {
-        let cut = || Parsed::Cut("tmux cut the pane listing".into());
-        let (shown, row) = unended(line).and_then(|l| l.split_once(sep)).ok_or_else(cut)?;
+    let cut = || Parsed::Cut("tmux cut the pane listing".into());
+    for line in ended_rows(out, cut)? {
+        let (shown, row) = line.split_once(sep).ok_or_else(cut)?;
         if shown == "1" {
             rows.push(row.to_string());
         }
