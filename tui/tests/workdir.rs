@@ -55,11 +55,12 @@ impl Rig {
         fake::stub_tmux(
             &d.join("bin/tmux"),
             &format!(
-                "case \"$1\" in\n\
-                 list-panes) cat '{s}/rows' ;;\n\
+                "{listed}case \"$1\" in\n\
+                 list-panes) listed \"$@\" < '{s}/rows' ;;\n\
                  display-message) grep -a \"^$4$(printf '\\037')\" '{s}/rows' || printf '\\037%.0s' $(seq 15) ;;\n\
                  show-option) printf '|claude|codex|' ;;\n\
-                 esac\n"
+                 esac\n",
+                listed = fake::LISTED
             ),
         );
         exec(&d.join("bin/ps"), &format!("#!/bin/sh\necho 1 >> '{s}/ps-calls'\ncat '{s}/ps'\n"));

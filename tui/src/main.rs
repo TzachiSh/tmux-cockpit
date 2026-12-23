@@ -7,12 +7,13 @@
 use cockpit_tui::panel::{action, app, view};
 use cockpit_tui::{board, data, fleet, out, theme};
 
-/// Exit 1 with no stdout is "no tmux", so a wrapper can tell it from `[]`.
+/// Exit 1 with no stdout is no list, with why on stderr: no tmux, or a listing tmux cut at each
+/// read (#2718). A wrapper can tell it from `[]`.
 fn panes() -> Vec<data::Pane> {
     match data::list_panes() {
-        Some(ps) => ps,
-        None => {
-            out::err_line("cockpit-tui: tmux is not reachable");
+        Ok(ps) => ps,
+        Err(why) => {
+            out::err_line(format_args!("cockpit-tui: {why}"));
             std::process::exit(1);
         }
     }

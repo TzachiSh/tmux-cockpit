@@ -95,8 +95,9 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         human hands back comments, the batch on stdout,
                                         0 when nothing comes back (none pinned, approved,
                                         discarded or left for later),
-                                        1 when the popup cannot open (no attached client, the
-                                        pane gone, cockpit-tui workdir timed out or failed, no
+                                        1 when the popup cannot open (no client on the
+                                        pane's session, or only control-mode ones, the pane
+                                        gone, cockpit-tui workdir timed out or failed, no
                                         session dir), revdiff is missing or failed, git
                                         refuses the repo, or no review opened,
                                         2 when <pane> is empty or not a pane id, or -p is
