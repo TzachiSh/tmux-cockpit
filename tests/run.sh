@@ -2215,8 +2215,9 @@ is "msg list's fetch line prints the body in B's pane, and a list after it print
     "0||line one"$'\n\t'"line two"$'\n.'"|0||." \
     "$msrc|$msrun|$mslbody|$msl|$(cat "$MS/o"; printf .)"
 # #2676: past 16 links to older sessions' folders list says on stderr which link it left, as that
-# session's mail is left out. B's chain here is 17 links long, its folders empty. The links go
-# after the row.
+# session's mail is left out. B's chain here is 17 links long, its folders empty. With the 17th
+# link gone, and on a loop back to B, the walk ends before that bound and says nothing. The links
+# go after the row.
 msp=$MS/state/tmux-cockpit/msg msu=$MSHB msx=
 for msi in $(seq 1 17); do
     msn=$(printf '%08x-0000-4000-8000-%012x' "$msi" "$msi")
@@ -2225,9 +2226,18 @@ for msi in $(seq 1 17); do
     [ "$msi" != 16 ] || msx=$msu
 done
 msl=$(ms "$MSB" list --session "$MSHB")
-is "msg list past 16 links says on stderr which link it left, and lists nothing" \
-    "0|cockpit-tui: msg: 16 links to older sessions were followed, and $msp/$msx.prev names one more, whose mail is left out|." \
-    "$msl|$(cat "$MS/o"; printf .)"
+msl="$msl|$(cat "$MS/o"; printf .)"
+rm -f -- "$msp/$msx.prev"
+msl="$msl|$(ms "$MSB" list --session "$MSHB")|$(cat "$MS/o"; printf .)"
+rm -f -- "$msp"/*.prev
+msn=00000001-0000-4000-8000-000000000001 msi=00000002-0000-4000-8000-000000000002
+printf '%s\n' "$msn" > "$msp/$MSHB.prev"
+printf '%s\n' "$msi" > "$msp/${msn//-/}.prev"
+printf '%s\n' 7a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9 > "$msp/${msi//-/}.prev"
+msl="$msl|$(ms "$MSB" list --session "$MSHB")|$(cat "$MS/o"; printf .)"
+is "msg list past 16 links says on stderr which link it left, and not at 16 links or on a loop" \
+    "0|cockpit-tui: msg: 16 links to older sessions were followed, and $msp/$msx.prev names one more, whose mail is left out|.|0||.|0||." \
+    "$msl"
 rm -f -- "$msp"/*.prev
 is "msg send refuses a --session that is not its pane's" \
     "1|cockpit-tui: msg: --session is not the session of pane $MSA" \
