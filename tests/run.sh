@@ -6495,27 +6495,31 @@ is "#2467: a repo whose folder name is not UTF-8 gives no label, and clears an o
 printf '#!/bin/sh\ncase $1 in bar-branch) echo "cockpit-tui: unknown screen bar-branch" >&2; exit 2 ;; esac\nexec %s "$@"\n' \
     "$(tq "$COCKPIT_TUI_BIN")" > "$WSD/oldb"
 chmod +x "$WSD/oldb"
+# A load whose board cannot run bar-branch, one built before it or none at all, clears every
+# pane's branch: no push keeps a label right until the build, and master's tmux-where cleared it
+# too. The load runs its pane loop in the background, so each leg's labels are set before its
+# load, and read once both are clear or the bounded wait ends. That loop handles WSR and WSP
+# first (list-panes -a's order), so once both read clear, no write of the old-board load is left
+# that can reach the no-board leg's labels. The old-board leg is the load whose hint is said here.
+wsbs() { printf '%s|%s' "$(wsb "$WSR")" "$(wsb "$WSP")"; }
+wslb() { "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch was1 \; \
+    set-option -p -t "$WSP" @cockpit_branch was2 >/dev/null 2>&1; wsn_o="$wsn_o$(wsbs)>"; }
+wsn_o=
+wslb
 reload_on "$WS" "COCKPIT_TUI_BIN='$WSD/oldb' '$DIR/cockpit.tmux'"
 wsn_h="#2467: a board with no bar-branch is said at the load: run make tui"
 loaded_on "$WS" "$wsn_h" && is "$wsn_h" "tmux-cockpit: cockpit-tui is older than the plugin: run make tui" \
     "$("$TMUX_REAL" -L "$WS" show-option -gqv @cockpit_load_hint)"
-# A load whose board cannot run bar-branch, one built before it or none at all, clears every
-# pane's branch: no push keeps a label right until the build, and master's tmux-where cleared it
-# too. Both panes get a label first, and the load runs its pane loop in the background.
-wsbs() { printf '%s|%s' "$(wsb "$WSR")" "$(wsb "$WSP")"; }
-wsn_o=
-for wsf in "$WSD/oldb" "$WSD/no-board"; do
-    "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch was1 >/dev/null 2>&1
-    "$TMUX_REAL" -L "$WS" set-option -p -t "$WSP" @cockpit_branch was2 >/dev/null 2>&1
-    wsn_o="$wsn_o$(wsbs)>"
-    reload_on "$WS" "COCKPIT_TUI_BIN='$wsf' '$DIR/cockpit.tmux'" || :
-    POLLS=300 until_out '|' wsbs || :
-    wsn_o="$wsn_o$(wsbs);"
-done
+POLLS=300 until_out '|' wsbs || :
+wsn_o="$wsn_o$(wsbs);"
+wslb
+reload_on "$WS" "COCKPIT_TUI_BIN='$WSD/no-board' '$DIR/cockpit.tmux'" || :
+POLLS=300 until_out '|' wsbs || :
+wsn_o="$wsn_o$(wsbs);"
 is "#2467: a load with an old board, and one with none, clears every pane's branch" \
     "was1|was2>|;was1|was2>|;" "$wsn_o"
 unset wsn_e wsnrc wsn_o wsf wsg wsc wsr3 wsr4 wsr5 wsu wsn_h
-unset -f wsbs
+unset -f wsbs wslb
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
