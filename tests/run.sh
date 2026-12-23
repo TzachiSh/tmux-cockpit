@@ -41365,8 +41365,8 @@ unset -f ol_row ol_log ol_new ol_said ol_gone; unset ol_fix ol_n0
 fi
 
 echo "== a popup tmux refuses is said, never dropped (#2629) =="
-# tmux-open-path's files browser and click picker ran display-popup and dropped what tmux said,
-# under run-shell -b, whose stderr goes nowhere (tmux 3.8 job.c). --request sent it to /dev/null,
+# tmux-open-path's files browser, click picker and markdown viewer ran display-popup and dropped
+# what tmux said, under run-shell -b, whose stderr goes nowhere (tmux 3.8 job.c). --request sent it to /dev/null,
 # and the empty rc then exited 0. Each now opens through lib/fmt.sh's popup_open. Here one real
 # client, 80x24, is attached, and @cockpit_popup_width is 500: tmux refuses a width over the
 # client in words, "width too large" (cmd-display-menu.c:612, arguments.c:1094). A status-line
@@ -41412,6 +41412,15 @@ is "#2629: the click picker's popup tmux refuses is said on the client that clic
 pr_o=$(pr_run tmux-review --request "$PRP")
 is "#2629: --request's popup tmux refuses exits 1 with tmux's words as its last stderr line" \
    "1|0|tmux-review: tmux opened no popup: width too large" "$pr_o|$(tail -n 1 "$PRD/err")"
+# The viewer a lone markdown file opens in is a popup the size of the pane, at the pane. With
+# window-size manual the window is 200 wide on the 80-column client, so that width is refused.
+printf '# n
+' > "$PRD/r/n.md"
+"$TMUX_REAL" -L "$PRS" set -g window-size manual >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" resize-window -t =s: -x 200 -y 10 >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see n.md' >/dev/null 2>&1
+is "#2629: the markdown viewer's popup tmux refuses is said on the client that clicked, with tmux's words"    "200|0|1" "$("$TMUX_REAL" -L "$PRS" display-message -p -t "$PRP" '#{pane_width}' 2>/dev/null)|$(
+       pr_run tmux-open-path "$PRC" "$PRP")"
 unset -f pr_log pr_run
 "$TMUX_REAL" -L "$PRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" kill-server >/dev/null 2>&1

@@ -17,7 +17,8 @@ so no popup appears. **Several** open a `cockpit-tui pick` popup with the list:
 `↵` opens the highlighted row, `esc` cancels, and typing filters. When the line
 yields nothing, the status line says so and no popup appears. When tmux refuses the popup,
 as for a `@cockpit_popup_width` wider than the client, the status line of the client that
-clicked says so with tmux's words (#2629).
+clicked says so with tmux's words (#2629). So does the viewer popup a lone markdown file
+opens in, which is the size of the pane.
 
 It reads `file:12:3`, `file:12`, `file(12,3)` (tsc), `a/file` (git diff),
 `~/file` and absolute paths, and strips the quotes, brackets and trailing commas

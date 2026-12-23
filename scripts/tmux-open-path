@@ -173,10 +173,11 @@ md_view() {
         size=$(tmux display-message -p -t "$pane" '#{pane_width} #{pane_height}')
         # the border draws the name: plain_name drops what can break or reorder it
         title=$(plain_name "${file##*/}")
-        # -d and -T expand formats, the command does not (#289)
-        tmux display-popup -c "$client" -t "$pane" -E -x P -y P -w "${size% *}" -h "${size#* }" \
-            -d "$(fesc "$dir")" -T "$(fesc " $title ")" \
-            "$(popup_cmd "$0" --view "$client" "$pane" "$file" "$ln")"
+        # -d and -T expand formats, the command does not (#289). A refusal is said on the
+        # client, as browse_folder's is (#2629). 0: the file is handled, and no editor opens in its place.
+        popup_open "$client" "$pane" "${size% *}" "${size#* }" "$(fesc " $title ")" \
+            -x P -y P -d "$(fesc "$dir")" -- "$0" --view "$client" "$pane" "$file" "$ln" ||
+            note "cockpit: $REPLY"
         return 0
     fi
     # the viewer's ? (#365): the panel opens in this popup, then the viewer again

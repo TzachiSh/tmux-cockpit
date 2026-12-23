@@ -267,8 +267,9 @@ popup_cells() {               # <var> <value> <whole>
 # cancels exits 1 here. tmux's refusal is mostly a line on stderr (cmdq_error), while a popup
 # that ran prints nothing here: its command's output goes to the popup. A size over the client
 # is refused in words, as -w and -h are read with the client as their most (cmd-display-menu.c:
-# 602, :612). Each -e pair goes in outside the command: tmux puts the value in the environment
-# as it is, and no shell reads it (cmd-display-menu.c:647-654). tmux 3.8 still says nothing,
+# 602, :612). Each display-popup option given before -- goes in as it is, before -E, as md_view's
+# -x, -y and -d do. Each -e pair so goes in outside the command: tmux puts the value in the
+# environment as it is, and no shell reads it (cmd-display-menu.c:647-654). tmux 3.8 still says nothing,
 # with exit 0, in three cases left to the caller (part of #2565):
 # - A popup already up on the client, which display-popup only modifies (cmd-display-menu.c:
 #   692-694). No format shows an open popup. Only a race reaches it: while a popup is up, its
@@ -279,7 +280,7 @@ popup_cells() {               # <var> <value> <whole>
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
 #   no cockpit key is known to come from one.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
-popup_open() {  # <client> <target> <width> <height> <title> [-e VAR=VALUE]... -- <word>...
+popup_open() {  # <client> <target> <width> <height> <title> [display-popup option]... -- <word>...
   local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5")
   local said
   shift 5
