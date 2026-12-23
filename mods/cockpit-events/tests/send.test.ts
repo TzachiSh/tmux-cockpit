@@ -49,10 +49,12 @@ const DESCRIBED = new RegExp(
     esc(
       ' with the one argument `who`. Each line it prints is a session id, its branch, ' +
         'its folder and its label, split by tabs, and an older board leaves the label out. ' +
-        'Give `to` as the session id that opens a line. Write the summary, one line, and the ' +
-        "body to two files first. The board refuses a summary it cannot take, and the tool's " +
-        'error names why. A session woken 3 times since its person last typed, or one that ' +
-        'keeps no wake count, is not sent to.',
+        'The label is the name cockpit gives the pane in its messages. It only helps you find ' +
+        'a session, and two panes can share one, so it is no address. Give `to` as the ' +
+        'session id that opens a line. Write the summary, one line, and the body to two files ' +
+        "first. The board refuses a summary it cannot take, and the tool's error names why. A " +
+        'session woken 3 times since its person last typed, or one that keeps no wake count, is ' +
+        'not sent to.',
     ) +
     '$',
 )

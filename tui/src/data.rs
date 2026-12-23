@@ -905,7 +905,7 @@ thread_local! {
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
 /// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`],
-/// [`one_row`], the panel's capture and the panel's open hold one. A guard begun while a pass
+/// [`one_row`], [`label_of`], the panel's capture and the panel's open hold one. A guard begun while a pass
 /// is open joins that pass, and only the guard that opened it ends it: one pass per outermost
 /// guard (#2518).
 pub(crate) struct ReadPass {
@@ -2118,10 +2118,11 @@ fn agents_listed() -> Option<bool> {
 /// [`agentish`] names no command an agent's. The layout save's, `cockpit-tui resume`'s and
 /// [`agents_on`]'s.
 pub(crate) fn agents_read() -> Result<(), &'static str> {
-    agents_listed()
-        .map(drop)
-        .ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")
+    agents_listed().map(drop).ok_or(AGENTS_UNREAD)
 }
+
+/// [`agents_read`]'s refusal, which `msg who` names for an empty label too (#2683).
+pub const AGENTS_UNREAD: &str = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
 
 /// #2056: the agent list names a command, for a caller that must refuse while it names none, as
 /// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
@@ -3525,8 +3526,10 @@ pub enum NoLabel {
 /// [`Pane::full_label`] of any pane by its id, off one FIELDS read (#1407). An agent's, by the
 /// board's own test ([`row_pane`]), carries its name; any other is named by its window (#2116).
 /// [`NoLabel::ListUnread`] rather than a label while the agent list is unread: without it the
-/// window would stand in for an agent's name.
+/// window would stand in for an agent's name. One [`ReadPass`], so the row's agent test and the
+/// list's read take one answer, or one no answer, from at most one call (#2683).
 pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
+    let _pass = ReadPass::begin();
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(NoLabel::Gone)?;
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     // a missing pane exits 0 with every field empty, as for one_row

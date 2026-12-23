@@ -34,8 +34,11 @@ const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
 const DETACHED: &str = "(no branch)";
 const NO_REPO: &str = "(no repo)";
 const NO_FOLDER: &str = "(no folder)";
-/// Who's stderr line when a pane's label field is empty (#2683).
-const UNLABELED: &str = "cockpit-tui: msg: who leaves a label empty: tmux did not answer the read of the agent list, @cockpit_agents_glob";
+/// Who's stderr line when a pane's label field is empty, in [`crate::data::AGENTS_UNREAD`]'s words
+/// (#2683).
+fn unlabeled() -> String {
+    format!("cockpit-tui: msg: who leaves a label empty: {}", crate::data::AGENTS_UNREAD)
+}
 
 /// What a command reads from outside, and the line it says on stderr without ending. [`main`]
 /// hands it the real ones, a test its own.
@@ -201,7 +204,7 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
 /// The sessions that can receive: a [`who_line`] for each of the [`receivers`], all off one
 /// list of the panes, in its order. The list is written once every line is known, so a refusal
 /// before that write prints none of it. A pane whose label is unread, as tmux did not answer the
-/// read of the agent list, has an empty label field, and once the list is out one [`UNLABELED`]
+/// read of the agent list, has an empty label field, and once the list is out one [`unlabeled`]
 /// line on stderr says why, however many such panes (#2683).
 fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
@@ -225,7 +228,7 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let said = out.write_all(list.as_bytes()).and_then(|()| out.flush());
     said.map_err(|e| format!("cannot print the list: {e}"))?;
     if unlabeled {
-        w.note(UNLABELED);
+        w.note(&unlabeled());
     }
     Ok(())
 }
@@ -2115,9 +2118,9 @@ mod tests {
         w.git = vec![(a.clone(), Ok("main\n".into()))];
         let list = format!("{HA}\tmain\t{a}\t\n{HA}\tmain\t{a}\tt:3 · claude\n{HB}\tmain\t{a}\t\n");
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
-        assert_eq!(*w.notes.borrow(), [UNLABELED]);
+        assert_eq!(*w.notes.borrow(), [unlabeled()]);
         assert_eq!(
-            UNLABELED,
+            unlabeled(),
             "cockpit-tui: msg: who leaves a label empty: tmux did not answer the read of the agent list, @cockpit_agents_glob"
         );
     }
