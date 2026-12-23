@@ -282,28 +282,35 @@ tui_stale() {
 # and REPLY is tui_refusal's line. A failed call gives tui_failed's line in REPLY: stale_fix's for a
 # board older than the plugin, one with no panes, else the verb's own words, such as an empty agent
 # list or a listing tmux cut at each read, from the verb's stderr. Either way it returns 1 and the
-# caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads),
-# removed before it returns, so no line on it becomes a row. Call it plainly: inside $( ) both
-# variables are lost with the subshell. tmux-jump says REPLY on its client.
+# caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads
+# with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms
+# cleanup_traps with tui_panes_rm before it takes the file, as each own_tmpfile caller does, so a
+# signal in between leaves nothing (#2209): that sets the caller's EXIT, HUP, INT and TERM traps.
+# Call it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on
+# its client.
+tui_panes_err=''
+# tui_panes' one remover: the file tui_panes_err names, from tui_panes and from the EXIT trap.
+tui_panes_rm() { [ -z "$tui_panes_err" ] || rm -f -- "$tui_panes_err"; tui_panes_err=''; }
 tui_panes() {
-    local out rc err
+    local out rc
     if ! tui_state; then
         tui_refusal "$TUI_RC" "$TUI_VER"
         return 1
     fi
-    if ! own_tmpfile err; then
+    cleanup_traps tui_panes_rm
+    if ! own_tmpfile tui_panes_err; then
         # shellcheck disable=SC2154  # set by own_tmpfile, which the caller loads
         REPLY="no temp file for cockpit-tui panes' errors (own_tmpfile: $own_tmpfile_why)"
         return 1
     fi
-    out=$("$COCKPIT_TUI_BIN" panes "$1" 2>"$err")
+    out=$("$COCKPIT_TUI_BIN" panes "$1" 2>"$tui_panes_err")
     rc=$?
     if [ "$rc" != 0 ]; then
-        tui_failed "$rc" "panes $1" "$(<"$err")"
-        rm -f -- "$err"
+        tui_failed "$rc" "panes $1" "$(<"$tui_panes_err")"
+        tui_panes_rm
         return 1
     fi
-    rm -f -- "$err"
+    tui_panes_rm
     # shellcheck disable=SC2034  # read by tmux-jump
     PANE_ROWS=$out
 }
