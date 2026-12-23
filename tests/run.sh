@@ -4507,6 +4507,11 @@ if [ "\$1" = if-shell ] && [ -e "$DQD/stall" ]; then
     p=\$(printf '%s\n' "\$6" | sed 's/set-option -pqu -t [^ ]* @cockpit_review_queued ; //g')
     exec "$TMUX_REAL" -L "$DQ" "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
 fi
+# While a nosent file is there, the paste arm's sent mark has an empty name, as when a cut ends it.
+if [ "\$1" = if-shell ] && [ -e "$DQD/nosent" ]; then
+    p=\$(printf '%s\n' "\$6" | sed 's/ @cockpit_review sent ;/ "" sent ;/')
+    exec "$TMUX_REAL" -L "$DQ" "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
+fi
 # While a blank file names b or o, each check read's b: rows or o: line keep their end and lose
 # what they expand, the other answer a cut may give.
 if [ "\$1 \$2" = "-u list-buffers" ] && [ -e "$DQD/blank" ]; then
@@ -4704,6 +4709,17 @@ done
 grep -qF "$dqtell" "$DQD/said" || DQV="${DQV:-said [$(cat "$DQD/said")]}"
 is "#2774: a paste that lands with both unsets of the queued mark cut says it cannot tell, with one paste, the mark gone and nothing handed over" \
     "cannot|1|" "$DQK|$dqn|$DQV"
+# A sent mark with no name fails (3.8 cmd-set-option.c:263-270), and tmux drops the rest of the
+# paste arm (cmd-queue.c:757), the paste with it, so the staged buffer stays. A cut on the name does
+# this, at one clock call the idle pane walk hits only when its J lands there. The stub empties the
+# name. The delivery refuses in a message that names the store, pastes nothing and says nothing
+# pasted, and the older review stays queued for the Stop.
+: > "$DQD/nosent"; dqreset done n; dqgo 0 n; rm -f "$DQD/nosent"; dqjudge n
+dqn=$(grep -cF "cockpit: tmux neither pasted nor queued the review for" "$DQD/said")
+dqw=$(grep -cF "refusing to deliver; comments kept at $DQD/store" "$DQD/said")
+dqp=$(grep -cF "review pasted into" "$DQD/said")
+is "#2774: a paste arm whose sent mark tmux fails leaves the staged buffer, and the delivery refuses in a message that names the store, with nothing pasted or said as pasted" \
+    "refused|1|1|0|" "$DQK|$dqn|$dqw|$dqp|$DQV"
 # A staging load tmux fails each of its three times: the delivery refuses in a message that names
 # the store, as every refusal after the store check does, and pastes nothing.
 : > "$DQD/ldfail"; dqreset done f; dqgo 0 f; rm -f "$DQD/ldfail"; dqjudge f
