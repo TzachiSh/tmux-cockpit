@@ -1437,7 +1437,9 @@ every line is known, and a write that fails exits 1 with `cannot print the list`
 A `/clear` gives the pane's claude a new session with a new id, so the old session's unread
 messages stay in the old id's inbox (#2676). The hook's SessionStart for a clear links the two:
 `msg/<new id>.prev` holds the old id as the pane's `@cockpit_session` held it, and a newline. A
-link already there stays. List and read follow the links from the session's own inbox to each
+link already there stays. A link the hook cannot make, as in a `msg/` the store refuses, is the
+session verb's error, said after the pane writes that save the new id, as no later event makes it.
+List and read follow the links from the session's own inbox to each
 older one. List shows the unread messages of each with its own, and read finds a message in the
 inbox that holds it and leaves its marker there. An envelope in an older inbox must have that
 inbox's session as its `to`. The walk stops at an inbox with no link, at an id it has seen
