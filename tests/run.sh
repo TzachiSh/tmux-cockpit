@@ -22657,7 +22657,9 @@ gt_run() {     # <copy> <conf> <signal to it alone at its run hold|-> [2nd, to i
     fi
     printf '\n' >&7; printf '\n' >&8
     wait "$gt_p" 2>/dev/null; rc=$?; exec 7>&- 8>&-
-    # the client ends once its server is gone, by itself or by the trap: waited for, not slept
+    # the server ends a moment after kill-server returns (#2319), and the client once its server
+    # is gone, by itself or by the trap: each waited for, not slept
+    [ -z "$sp" ] || until_out - gt_up "$sp" 'tmux: server' >/dev/null
     [ -z "$cp" ] || until_out - gt_up "$cp" script >/dev/null
     gt_out="${c:-$rc}|$(ls -A "$GT/t" | tr '\n' ,)|$(gt_up "$sp" 'tmux: server')"
     gt_out="$gt_out|$([ -e "$SOCKDIR/cockpit-gate-$gt_p" ] && echo up || echo -)"
