@@ -49,6 +49,8 @@ pub mod layout;
 pub mod layouts;
 // the rules of resuming a session in a new pane: running, and the command (#1691)
 pub mod resume;
+// the one pane listing for the scripts, by named fields (#2718)
+pub mod panes;
 // the process's one panic hook: a panic outside a hook plugin ends it by SIGABRT, its cleanups first (#2119)
 pub mod panics;
 // the agent-view poller's read of the background jobs (#2255)
