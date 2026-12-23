@@ -28968,7 +28968,7 @@ ams_m() {                     # [VAR=value...]: one m press on the pane, through
     rm -f "$amsd/once"; : > "$amsd/notes"
     env HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" \
         COCKPIT_CLAUDE="$amsd/zzclaude" TMUX="$SOCKDIR/$AMS,0,0" COCKPIT_TUI_BIN="$amsd/brd" "$@" \
-        "$DIR/scripts/cockpit-board" -p "$amsp" < /dev/null > /dev/null 2>&1
+        "$DIR/scripts/cockpit-board" < /dev/null > /dev/null 2>&1
     paste -sd'|' "$amsd/notes"
 }
 "$TMUX_REAL" -L "$AMS" set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
