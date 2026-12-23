@@ -4895,7 +4895,8 @@ nfq_nc() {                    # <J>: every slot red, then the load's NO_COLOR ca
     nfq_at "$1" "${NFQA[@]}"
 }
 nfq_nc 1000000; NFQN=$(wc -l < "$WQD/log" | tr -d ' ')
-[ "$NFQN" -gt 0 ] || bad "the NO_COLOR call makes clock calls to cut" "above 0" "$NFQN"
+is "#2774: the NO_COLOR call makes a clock call for each of its 40 sets" "yes" \
+    "$([ "$NFQN" -ge 40 ] && echo yes || echo "$NFQN calls")"
 NFQM=0 NFQF=""
 for j in $(seq 1 $((NFQN + 1))); do
     nfq_nc "$j"; g=$(nfq_slots)
@@ -4931,7 +4932,8 @@ for d in in out; do
     w="off off off"; [ "$d" = in ] || w="- - -"
     nfq_fs "$d" 1000000; NFQN=$(wc -l < "$WQD/log" | tr -d ' ')
     is "the full screen key's uncut list going $d leaves every window as it wants" "$w" "$(nfq_own)"
-    [ "$NFQN" -gt 0 ] || bad "the full screen key's list going $d makes clock calls to cut" "above 0" "$NFQN"
+    is "#2774: the full screen key's list going $d makes a clock call for each of its 6 sets" "yes" \
+        "$([ "$NFQN" -ge 6 ] && echo yes || echo "$NFQN calls")"
     NFQM=0 NFQF=""
     for j in $(seq 1 $((NFQN + 1))); do
         nfq_fs "$d" "$j"; g=$(nfq_own)
@@ -42704,7 +42706,7 @@ is "#2774: a Stop's done cut at any clock call of its write leaves @cockpit_subs
 # cut name failed master's bare set of @cockpit_dir or @cockpit_folder and dropped the folder's set
 # after it, so the pane kept the old folder's name. Through twice_q each set goes twice with -q, so
 # one copy lands. Each J of the call that sets @cockpit_folder is cut in turn.
-mkdir -p "$CQD/wd"
+mkdir -p "$CQD/wd" "$CQD/rv"
 cqJ() {
     env -u TMUX TMUX="$SOCKDIR/$CQ,0,0" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" dir "$CQD/wd" "$CQP" \
         >/dev/null 2>&1
@@ -42721,8 +42723,56 @@ for j in $(cqcalljs 'set-option -pq* -t [^ ]* @cockpit_folder' "$CQN"); do
 done
 is "#2774: workdir --set cut at any clock call of its write leaves the folder and its name right" "Js bad=0" \
     "$([ "$cqdn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdm${cqd1:+, first $cqd1 of the $cqdn Js of $CQN}"
-unset -f cqI cqJ cq2774 cqdirreset cqcalljs cqwalk_count cqsum27
+unset -f cqI cqJ cq2774 cqdirreset cqwalk_count cqsum27
 cqt set -gu @cockpit_plugin_review-gate
+# #2774: review-gate's ◆ (plan in tui/src/hook/plugins/review_gate.rs), which the dispatcher puts
+# first in a Stop's one call, ahead of done. A cut name failed master's plain set or unset of
+# @cockpit_review and ended the call there, so done was never written and the pane read running
+# while the agent waited. Through twice_q each goes twice with -q, and one copy lands. With the
+# plugin on and no review queued, the Stop runs tmux-review --delta on the pane's folder: a folder
+# with no repo says 1 and the plugin takes the ◆ off, a repo with a change says 0 and it sets the
+# ◆. Each J of the call that writes @cockpit_review is cut in turn, and each wants done and the
+# new ◆.
+(
+  cd "$CQD/rv" || exit
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main .; printf 'a\n' > f; git add -A; git commit -q -m init; printf 'a\nb\n' > f
+) >/dev/null 2>&1
+cqrvreset() {                 # <folder> <◆>: running, no review queued, the pane's folder, the ◆
+    local a=(set -pu -t "$CQP" @cockpit_review_queued \; delete-buffer -b "cockpit-review-${CQP#%}"
+        \; set -p -t "$CQP" @cockpit_dir "$1" \; set -p -t "$CQP" @cockpit_cwd "$1")
+    if [ -n "$2" ]; then a+=(\; set -p -t "$CQP" @cockpit_review "$2")
+    else a+=(\; set -pu -t "$CQP" @cockpit_review); fi
+    cqreset running =/b "" ""; cqt "${a[@]}"
+}
+# <folder> <◆ before> <◆ after>: the walk. CQRVM counts the Js that leave the state or the ◆
+# wrong, or whose check read never came whole, and CQRVN the Js walked.
+cqrvwalk() {
+    local j g
+    CQRVM=0 CQRV1="" CQRVN=0
+    cqrvreset "$1" "$2"; : > "$CQD/inv"; CQN=$(cqcount cqE)
+    for j in $(cqcalljs 'set-option -pq?u? -t [^ ]* @cockpit_review( |$)' "$CQN"); do
+        CQRVN=$((CQRVN + 1))
+        cqrvreset "$1" "$2"; cqat "$j" cqE
+        g=$(cqread '#{@panestate}|#{@cockpit_review}') || { CQRVM=$((CQRVM + 1)); CQRV1="J=$j: $g"; break; }
+        [ "$g" = "done|$3" ] || { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1="J=$j left [$g]"; }
+    done
+}
+cqsumrv() {
+    printf '%s bad=%s%s' "$([ "$CQRVN" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" \
+        "$CQRVM" "${CQRV1:+, first $CQRV1 of the $CQRVN Js of $CQN}"
+}
+is "#2774: an uncut Stop in a folder with no repo takes the ◆ off and writes done" "done|" \
+    "$(cqrvreset "$CQD/w" pending; cqE; cqread '#{@panestate}|#{@cockpit_review}')"
+cqrvwalk "$CQD/w" pending ""
+is "#2774: a Stop's ◆ unset cut at any clock call of its call still writes done and takes the ◆ off" \
+    "Js bad=0" "$(cqsumrv)"
+is "#2774: an uncut Stop in a repo with a change sets the ◆ and writes done" "done|pending" \
+    "$(cqrvreset "$CQD/rv" ""; cqE; cqread '#{@panestate}|#{@cockpit_review}')"
+cqrvwalk "$CQD/rv" "" pending
+is "#2774: a Stop's ◆ set cut at any clock call of its call still writes done and sets the ◆" \
+    "Js bad=0" "$(cqsumrv)"
+unset -f cqcalljs cqrvreset cqrvwalk cqsumrv
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
     "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"

@@ -577,7 +577,8 @@ pub enum End {
     Back(String),
     /// The record names no folder: the folder and its name go.
     Bare,
-    /// No record, as a session begun before #323 leaves: the folder and its name go only when the
+    /// No record, `@cockpit_dir_before` unset, as a session begun before #323 leaves, and as a
+    /// second SessionEnd finds once the first dropped it: the folder and its name go only when the
     /// folder is the hooks' own, `@cockpit_cwd`, as the hooks write the two together.
     Unrecorded,
 }
@@ -593,7 +594,8 @@ pub fn ended_unset(pane: &str) -> String {
 /// A SessionEnd's folder clauses for `end`, each ending with tmux's `;`, ahead of off's guard, as
 /// agent-state off wrote them (#323, #2116, #1817). [`End::Keep`] has none. A record drops
 /// `@cockpit_dir` and `@cockpit_folder`, and no record drops them only when `@cockpit_dir` is
-/// `@cockpit_cwd`, a test that reads 1 only when whole. Then `@cockpit_cwd`, the record and
+/// `@cockpit_cwd`, a test that reads 1 only when whole, its body each unset twice with -q, as a cut
+/// name failed a plain one, kept the ended claude's folder name and exited the call 1 (#2774). Then `@cockpit_cwd`, the record and
 /// `@cockpit_claude_pid` go (#2711: a mark left behind would outlive the claude it names), and
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod.
@@ -603,7 +605,7 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
         End::Keep => return Vec::new(),
         End::Back(_) | End::Bare => [unset("@cockpit_dir"), unset("@cockpit_folder")].concat(),
         End::Unrecorded => {
-            let undo = format!("set-option -pu -t {pane} @cockpit_dir ; set-option -pu -t {pane} @cockpit_folder");
+            let undo = crate::data::twice_q(pane, &[("@cockpit_dir", None), ("@cockpit_folder", None)]).join(" ");
             [
                 "if-shell",
                 "-F",
@@ -1104,7 +1106,8 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. Each set and unset
 /// of the sums ([`put`]) carries -q, so tmux refuses none of them for a pane gone since the event: a
 /// state that sets `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with
-/// no mark (off, interrupted, input-ended, idle, a held Stop) writes nothing and usually says
+/// no mark (off, interrupted, input-ended, idle, a held Stop, a relayed agent_completed with no
+/// text) writes nothing and usually says
 /// nothing. Its plain -pu ([`off_unset`]) carries no -q, and with a client on another
 /// pane tmux can still say "no such pane" there. Nothing to send
 /// makes no call. When the first call fails, its words are the error, and no state sent alone is
@@ -1916,7 +1919,7 @@ mod tests {
         assert_eq!(call(End::Keep), format!("{part} {off}"));
         assert_eq!(call(End::Back("/w".into())), format!("{part} {dropped}{tail} {off}"));
         assert_eq!(call(End::Bare), format!("{part} {dropped}{tail} {off}"));
-        let hooks = "if-shell -F -t %3 #{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0} set-option -pu -t %3 @cockpit_dir ; set-option -pu -t %3 @cockpit_folder ;";
+        let hooks = "if-shell -F -t %3 #{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0} set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ; set-option -pqu -t %3 @cockpit_folder ;";
         assert_eq!(call(End::Unrecorded), format!("{part} {hooks}{tail} {off}"));
         assert!(!off.contains("@cockpit_fg"), "{off}");
     }

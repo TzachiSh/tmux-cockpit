@@ -260,7 +260,10 @@ enum Drain {
 /// text, trailing newlines trimmed as bash's `$(...)` trims them, is handed over. Nothing: no
 /// option by then, as a paste that took the review leaves. A failed exit: the pane's buffer is
 /// gone. The mark then another value: the option named another buffer, a hand-set value, and is
-/// unset. A call tmux did not answer or could not run is unchecked.
+/// unset. A call tmux did not answer or could not run is unchecked. The take arm unsets the option
+/// twice with -q (#2774): tmux expands its name as a format, and a plain unset on a cut name failed
+/// and dropped the rename and the show, so the drain said the review was lost with its option and
+/// buffer both still there. One -q alone would let the rename go on with the option still set.
 fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxError>) -> (Drain, u32) {
     if value.is_empty() {
         return (Drain::Nothing, 0);
@@ -271,10 +274,8 @@ fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[
     let own = review::queued(pane);
     let (mine, mark) = (format!("{own}-drain-{pid}"), format!("cockpit-drain-{pid}:"));
     let test = format!("#{{==:#{{@cockpit_review_queued}},{own}}}");
-    let take = format!(
-        "set-option -pu -t {pane} @cockpit_review_queued ; set-buffer -b {own} -n {mine} ; \
-         show-buffer -b {mine} ; delete-buffer -b {mine}"
-    );
+    let unset = crate::data::twice_q(pane, &[("@cockpit_review_queued", None)]).join(" ");
+    let take = format!("{unset} ; set-buffer -b {own} -n {mine} ; show-buffer -b {mine} ; delete-buffer -b {mine}");
     let other = format!(
         "if-shell -F -t {pane} '#{{@cockpit_review_queued}}' {{ display-message -p -t {pane} \
          '{mark}#{{@cockpit_review_queued}}' ; set-option -pu -t {pane} @cockpit_review_queued }}"
@@ -425,25 +426,32 @@ fn of_exit(review: &str, rc: i32, err: &[u8]) -> (String, String) {
 
 /// The writes for the mark `want` and the reason `err` on `pane`, from `read`: the mark set or unset
 /// when it changes, with [`Req::Recount`], and the reason when it changes, a new one said with the
-/// pane's label, `label`, asked only then (#1407).
+/// pane's label, `label`, asked only then (#1407). The dispatcher puts these writes first in the
+/// Stop's one call (`crate::panestate::send_with`), and tmux expands each set's option name as a
+/// format, which a stall can cut to "". A plain set on a cut name failed and ended the call there:
+/// done was never written and the recount skipped, so the pane read running while the agent waited
+/// (#2774). So the mark goes twice with -q ([`crate::data::twice_q`]), and one copy lands, and the
+/// reason once with -q, as a cut loses only that line, which the next Stop writes again. The -q also
+/// hides a pane gone before the call, which the done state's mark still says.
 fn plan(pane: &str, read: &Read, want: &str, err: &str, label: &dyn Fn() -> String) -> Effects {
     let opt = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<String>>();
     let mut fx = Effects::default();
     if read.review != want {
-        fx.tmux.push(if want.is_empty() {
-            opt(&["set-option", "-pu", "-t", pane, "@cockpit_review"])
+        let mark = if want.is_empty() {
+            crate::data::twice_q(pane, &[("@cockpit_review", None)])
         } else {
-            opt(&["set-option", "-p", "-t", pane, "@cockpit_review", want])
-        });
+            crate::data::twice_q(pane, &[("@cockpit_review", Some(want))])
+        };
+        fx.tmux.push(opt(&mark));
         fx.state = Some(Req::Recount);
     }
     if err != read.err {
         if err.is_empty() {
-            fx.tmux.push(opt(&["set-option", "-pu", "-t", pane, "@cockpit_review_err"]));
+            fx.tmux.push(opt(&["set-option", "-pqu", "-t", pane, "@cockpit_review_err"]));
         } else {
             fx.tmux.push(opt(&[
                 "set-option",
-                "-p",
+                "-pq",
                 "-t",
                 pane,
                 "@cockpit_review_err",
@@ -468,6 +476,9 @@ mod tests {
     fn read(review: &str, err: &str, queued: &str) -> Read {
         Read::of(&format!("{review}\u{1f}{err}\u{1f}{queued}"))
     }
+
+    /// The mark's write of pending on %5: its set twice with -q (#2774).
+    const PENDING: &str = "set-option -pq -t %5 @cockpit_review pending ; set-option -pq -t %5 @cockpit_review pending";
 
     fn calls(fx: &Effects) -> Vec<String> {
         fx.tmux.iter().map(|c| c.join(" ")).collect()
@@ -522,16 +533,19 @@ mod tests {
             "s:1 · t".to_string()
         };
         let fx = plan("%5", &read("", "", ""), "pending", "", &label);
-        assert_eq!(calls(&fx), ["set-option -p -t %5 @cockpit_review pending"]);
+        assert_eq!(calls(&fx), [PENDING]);
         assert_eq!((fx.state, fx.say), (Some(Req::Recount), None));
         let fx = plan("%5", &read("pending", "x", ""), "", "", &label);
         assert_eq!(
             calls(&fx),
-            ["set-option -pu -t %5 @cockpit_review", "set-option -pu -t %5 @cockpit_review_err"]
+            [
+                "set-option -pqu -t %5 @cockpit_review ; set-option -pqu -t %5 @cockpit_review",
+                "set-option -pqu -t %5 @cockpit_review_err"
+            ]
         );
         assert_eq!(fx.state, Some(Req::Recount));
         let fx = plan("%5", &read("pending", "", ""), "pending", "the diff cannot be read", &label);
-        assert_eq!(calls(&fx), ["set-option -p -t %5 @cockpit_review_err the diff cannot be read"]);
+        assert_eq!(calls(&fx), ["set-option -pq -t %5 @cockpit_review_err the diff cannot be read"]);
         assert_eq!(
             (fx.state, fx.say.as_deref()),
             (None, Some("the ◆ of s:1 · t cannot be updated: the diff cannot be read"))
@@ -583,11 +597,7 @@ mod tests {
         none(&plain, "%5\u{1f}\u{1f}\u{1f}\n", None);
         none(&plain, "\u{1f}\u{1f}\u{1f}\n", Some("%5"));
         let fx = on(&plain, "%5\u{1f}\u{1f}\u{1f}\n", Some("%5"));
-        assert_eq!(
-            calls(&fx),
-            ["set-option -p -t %5 @cockpit_review pending"],
-            "nothing queued runs the delta"
-        );
+        assert_eq!(calls(&fx), [PENDING], "nothing queued runs the delta");
     }
 
     /// The drain's call on %5 for the pid 42, as review-gate made it (PR 2 of #2112).
@@ -597,7 +607,7 @@ mod tests {
         "-t",
         "%5",
         "#{==:#{@cockpit_review_queued},cockpit-review-5}",
-        "set-option -pu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-42 ; show-buffer -b cockpit-review-5-drain-42 ; delete-buffer -b cockpit-review-5-drain-42",
+        "set-option -pqu -t %5 @cockpit_review_queued ; set-option -pqu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-42 ; show-buffer -b cockpit-review-5-drain-42 ; delete-buffer -b cockpit-review-5-drain-42",
         "if-shell -F -t %5 '#{@cockpit_review_queued}' { display-message -p -t %5 'cockpit-drain-42:#{@cockpit_review_queued}' ; set-option -pu -t %5 @cockpit_review_queued }",
     ];
 
@@ -663,7 +673,7 @@ mod tests {
         };
         let label = || "s:1 · t".to_string();
         let go = |d: Option<(Drain, u32)>| stop("%5", false, &read("", "", "cockpit-review-5"), d, &delta, &label);
-        let mark = vec!["set-option -p -t %5 @cockpit_review pending".to_string()];
+        let mark = vec![PENDING.to_string()];
         let fx = go(Some((Drain::Handed("look at x".into()), 1)));
         let handed = json!({"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "look at x"}});
         assert_eq!(fx.out, Some(handed));

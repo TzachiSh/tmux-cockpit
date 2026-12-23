@@ -259,14 +259,19 @@ refused the call, which it had not, and skipped the states sent on their own. Wi
 loses that one value, and the next event writes it: the next relay sets the mark or unsets its
 `@cockpit_fg` again, the poller's scan drops a SessionEnd's `@cockpit_fg` once the pane runs no
 agent (`Tick::scan` in `tui/src/poll/tick.rs`), and the next hook of a pane writes or takes back
-the scrub's note. These stay as they are:
+the scrub's note. The review-gate plugin's ◆ (`plan` in `tui/src/hook/plugins/review_gate.rs`)
+goes first in a Stop's one call, ahead of done: a plain set or unset of `@cockpit_review` on a cut
+name ended the call there, so done was never written and the pane read running while the agent
+waited. The ◆ now goes twice with `-q`, and one copy lands, and its reason
+`@cockpit_review_err` once with `-q`, which the next Stop writes again. The drain's take arm
+unsets `@cockpit_review_queued` twice with `-q`: a plain unset on a cut name dropped the
+rename and the show, and the hook said the review was lost with its option and buffer still
+there. A SessionEnd with no folder record (`end_part` in `tui/src/panestate.rs`), which any
+SessionEnd finds with `@cockpit_dir_before` unset, a second one too, unsets `@cockpit_dir` and
+`@cockpit_folder` in its `if-shell` body twice with `-q` each: a plain one on a cut name kept
+the ended claude's folder name and failed the call. These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
-- `end_part` in `tui/src/panestate.rs`, a SessionEnd with no folder record, which only a
-  session begun before #323 has: its `if-shell` body unsets `@cockpit_dir` and
-  `@cockpit_folder` with no `-q`. A cut name there keeps the ended claude's folder name until
-  the pane's next folder change or new session, and the client exits 1, so the hook says the
-  call failed.
 - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the
   slot's release and a job's bind: the next claim clears a dead pid, and the next tick compares
   the bind and sets it again.

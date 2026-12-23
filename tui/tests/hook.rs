@@ -5065,22 +5065,20 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     let (code, err, calls, ran, line) = reviewed_with("rg-dirty", "", "\u{1f}\u{1f}", Some("exit 0"), "on", false);
     assert_eq!((code, err.as_str(), ran), (Some(0), "", true));
     let done = own_state(&calls, Req::Stopped);
-    assert_eq!(
-        two(&calls),
-        (format!("set-option -p -t %5 @cockpit_review pending ; {done}"), recount.clone())
-    );
+    assert_eq!(two(&calls), (format!("{PENDING} ; {done}"), recount.clone()));
     assert_eq!(line.expect("a trace line")["tmux_calls"], serde_json::json!(3));
     let (code, err, calls, _) = reviewed("rg-clean", "", "pending\u{1f}\u{1f}", Some("exit 1"));
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let done = own_state(&calls, Req::Stopped);
-    assert_eq!(two(&calls), (format!("set-option -pu -t %5 @cockpit_review ; {done}"), recount));
+    let unset = "set-option -pqu -t %5 @cockpit_review ; set-option -pqu -t %5 @cockpit_review";
+    assert_eq!(two(&calls), (format!("{unset} ; {done}"), recount));
     let (code, err, calls, ran, _) = reviewed_with("rg-refused", "", "\u{1f}\u{1f}", Some("exit 0"), "", true);
     assert_eq!(
         (code, err.as_str(), ran),
         (Some(1), "cockpit-tui: hook: tmux refused the call: refused here\n", true)
     );
     let done = own_state(&calls, Req::Stopped);
-    assert_eq!(one(&calls), format!("set-option -p -t %5 @cockpit_review pending ; {done}"));
+    assert_eq!(one(&calls), format!("{PENDING} ; {done}"));
     let (code, _, calls, _) = reviewed("rg-same", "", "pending\u{1f}\u{1f}", Some("exit 0"));
     assert_eq!((code, one(&calls)), (Some(0), own_state(&calls, Req::Stopped)));
     let shell = r#"{"id":"b1","type":"shell","status":"running"}"#;
@@ -5112,8 +5110,11 @@ fn drained(
     (code, out, err, calls, ran.exists())
 }
 
+/// review-gate's write of pending on %5: the mark set twice with -q (#2774).
+const PENDING: &str = "set-option -pq -t %5 @cockpit_review pending ; set-option -pq -t %5 @cockpit_review pending";
+
 /// The start of the drain's one call on %5, up to its pid ([`drained`]), as review-gate made it.
-const DRAIN: &str = "if-shell -F -t %5 #{==:#{@cockpit_review_queued},cockpit-review-5} set-option -pu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-";
+const DRAIN: &str = "if-shell -F -t %5 #{==:#{@cockpit_review_queued},cockpit-review-5} set-option -pqu -t %5 @cockpit_review_queued ; set-option -pqu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-";
 
 /// #2112: a review queued for the pane is drained in one tmux call after the one read, the real
 /// verb prints it on stdout as the Stop's additionalContext, the one line a plugin planned, and the
@@ -5142,7 +5143,7 @@ fn a_queued_review_is_drained_in_one_call_then_done_and_running() {
         .expect("the call writes @cockpit_fg's second");
     let running = request_call("%5", Req::Running, Some(n), Some(0)).join(" ");
     assert_eq!((lines[2], lines[3]), (own_state(&calls, Req::Stopped).as_str(), running.as_str()));
-    assert!(!calls.contains("set-option -p -t %5 @cockpit_review "), "no mark written: {calls}");
+    assert!(!calls.contains("set-option -pq -t %5 @cockpit_review "), "no mark written: {calls}");
 }
 
 /// #2719: a done whose report tmux cut whole (the stand-in answers done's call with an empty line,
@@ -5198,7 +5199,7 @@ fn a_lost_or_foreign_review_is_said_and_the_stop_flags_the_diamond() {
     use cockpit_tui::panestate::Req;
     let who = "%5 (tmux has no such pane or did not answer)";
     let lost = |name: &str| format!("cockpit-tui: hook: the review queued for {who} is lost: tmux holds no buffer {name} for this pane\n");
-    let set = |calls: &str| format!("set-option -p -t %5 @cockpit_review pending ; {}", own_state(calls, Req::Stopped));
+    let set = |calls: &str| format!("{PENDING} ; {}", own_state(calls, Req::Stopped));
     let (code, out, err, calls, ran) = drained("rq-lost", "", "cockpit-review-5", &[("STUB_QUEUED", "fail")], |_| ());
     assert_eq!((code, out.as_str(), err, ran), (Some(1), "", lost("cockpit-review-5"), true));
     assert!(calls.lines().nth(1).is_some_and(|l| l.starts_with(DRAIN)), "{calls}");
@@ -5422,7 +5423,7 @@ fn a_tmux_review_that_cannot_tell_writes_its_reason_and_says_a_new_one() {
     let done = own_state(&calls, Req::Stopped);
     assert_eq!(
         last(&calls),
-        format!("set-option -p -t %5 @cockpit_review_err the diff cannot be read ; {done}")
+        format!("set-option -pq -t %5 @cockpit_review_err the diff cannot be read ; {done}")
     );
     let same = "pending\u{1f}the diff cannot be read\u{1f}";
     let (code, err, calls, _) = reviewed("rg-same-why", "", same, Some("exit 2"));
