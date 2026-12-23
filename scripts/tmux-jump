@@ -9,7 +9,7 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
-. "$d/lib/fmt.sh" || exit 1   # dmsg (#1096)
+. "$d/lib/fmt.sh" || exit 1   # dmsg (#1096), say_to (#2619)
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal (#2521)
 # shellcheck source=lib/tmpdir.sh
@@ -35,7 +35,7 @@ fi
 # agent by the board's rule (#2718). When the board cannot give it, the client is told why and
 # nothing moves.
 if ! tui_panes id,state,review; then
-    dmsg -c "$client" "cockpit: tmux-jump moved nothing: $REPLY" 2>/dev/null
+    say_to "$client" "cockpit: tmux-jump moved nothing: $REPLY"
     exit 1
 fi
 blocked=()
