@@ -815,6 +815,9 @@ fn busy_line(pane: &str, busy: Busy) -> String {
         Busy::BgBad(v) => format!(
             "{pane} was not switched, as @cockpit_bg reads {v:?}, not a count of tasks: send it a prompt, which clears it, then switch it once its turn is done"
         ),
+        Busy::Interrupted => format!(
+            "{pane}'s last turn was cut with Esc, so a background task it started may still run where the switch cannot see it: send it a prompt, then switch it once that turn is done"
+        ),
         Busy::ClaudeUnseen => {
             format!("{pane}'s hooks have not seen its claude start, so a turn may be running: switch it once it has had a turn")
         }
@@ -1777,8 +1780,9 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 
 #[cfg(test)]
 mod tests {
-    use super::{Way, account_lines, add_args, claude_mark, end_of, start_args, switch_args, switch_way};
+    use super::{Way, account_lines, add_args, busy_line, claude_mark, end_of, start_args, switch_args, switch_way};
     use crate::data::accounts::STRIPPED;
+    use crate::data::{Busy, State};
     use std::path::Path;
 
     const T: u64 = 1_793_700_000;
@@ -1791,6 +1795,77 @@ mod tests {
     /// The pane's claude now, as [`crate::data::claude_proc`] names it.
     fn live() -> Result<String, String> {
         Ok("4242:987654".into())
+    }
+
+    /// #2671: every reason [`Pane::busy`](crate::data::Pane::busy) gives has its own refusal at
+    /// the switch's first read ([`busy_line`]) and its own words at the second read
+    /// ([`Busy::now`](crate::data::Busy::now)), one row each.
+    #[test]
+    fn every_busy_reason_has_its_own_words_at_both_reads() {
+        let wait = "switch it once it is done";
+        let turn = "switch it once it has had a turn";
+        let rows: [(Busy, State, String, &str); 11] = [
+            (Busy::Running, State::Running, format!("%5 is running a turn: {wait}"), "running"),
+            (Busy::Asking, State::NeedsInput, format!("%5 waits for an answer in its turn: {wait}"), "needs-input"),
+            (
+                Busy::Subagents,
+                State::Done,
+                "%5 has background subagents still running: switch it once they are done".into(),
+                "background subagents running",
+            ),
+            (
+                Busy::NoState,
+                State::Unknown,
+                format!("%5 has no state from its hooks yet, so a turn may be running: {wait}"),
+                "no state from its hooks",
+            ),
+            (
+                Busy::Job,
+                State::Unknown,
+                "%5 shows a background job's session, not a claude of its own, so there is nothing to switch".into(),
+                "a background job's session",
+            ),
+            (
+                Busy::BgHeld,
+                State::Unknown,
+                "%5 has background tasks that hold its turn: switch it once they are done".into(),
+                "background tasks that hold its turn",
+            ),
+            (
+                Busy::BgBad("x".into()),
+                State::Unknown,
+                "%5 was not switched, as @cockpit_bg reads \"x\", not a count of tasks: send it a prompt, which clears it, then switch it once its turn is done".into(),
+                "@cockpit_bg reads \"x\"",
+            ),
+            (
+                Busy::Interrupted,
+                State::Unknown,
+                "%5's last turn was cut with Esc, so a background task it started may still run where the switch cannot see it: send it a prompt, then switch it once that turn is done".into(),
+                "an interrupted turn",
+            ),
+            (
+                Busy::ClaudeUnseen,
+                State::Unknown,
+                format!("%5's hooks have not seen its claude start, so a turn may be running: {turn}"),
+                "its hooks have not seen its claude start",
+            ),
+            (
+                Busy::ClaudeOther,
+                State::Unknown,
+                "%5's claude is not the one its hooks saw start, so it may still be starting: switch it once it has started, or once it has had a turn".into(),
+                "another claude than its hooks saw start",
+            ),
+            (
+                Busy::ClaudeBad("why".into()),
+                State::Unknown,
+                format!("%5 was not switched, as cockpit cannot tell which claude its hooks saw start: why: {turn}"),
+                "why",
+            ),
+        ];
+        for (busy, state, first, second) in rows {
+            assert_eq!(busy_line("%5", busy.clone()), first, "{busy:?} at the first read");
+            assert_eq!(busy.now(state), second, "{busy:?} at the second read");
+        }
     }
 
     /// #2646: the claude `CLAUDE_PID` names is that pid and its start time, field 22 of its stat

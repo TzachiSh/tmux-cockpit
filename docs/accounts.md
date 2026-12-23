@@ -279,9 +279,12 @@ It moves only a claude between turns, and none of whose background subagents sti
 a restart would lose a turn still running and end those subagents, and through the account mod
 one turn's requests go out on one account. Its hooks' `done`, or `error`, which is how a turn
 that hits its limit ends, is between turns. So, for the switch by hand and the board's `m`, is a
-claude whose hooks set no state yet, as from its start until its first prompt or after an
-interrupt, while no task holds its turn (`@cockpit_bg`) and its hooks saw that claude start
-(`@cockpit_claude_pid` names the claude in the pane, #2671). Auto mode moves only on `done` or
+claude whose hooks set no state yet, as from its start until its first prompt, while no task
+holds its turn (`@cockpit_bg`) and its hooks saw that claude start (`@cockpit_claude_pid` names
+the claude in the pane, #2671). A claude whose last turn was cut with Esc stays, though the mod
+or the idle notification has cleared its state: Esc fires no `Stop`, so `@cockpit_bg` cannot say
+that a background task the turn started is over. The switch tells such a claude by its
+transcript, whose newest turn row is then the interrupt marker. Auto mode moves only on `done` or
 `error`. Otherwise it moves nothing and says why, and what to do next. The
 reasons include no pool, the pane's account left out of it, no other account open or logged in,
 a login check with no answer, a reading it cannot read, a pane that is busy, still runs

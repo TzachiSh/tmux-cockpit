@@ -888,6 +888,12 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+    /// #2671: the newest turn row of its transcript is the interrupt marker, nothing after it
+    /// (#1330 A3): a turn began in this session and was cut with Esc, which fires no Stop, so
+    /// `@cockpit_bg` says nothing of a task that turn left running. The fetch reads it with the
+    /// transcript, and `accounts switch` for a pane whose hooks set no state ([`agent_at`]). Only
+    /// [`Pane::busy`] reads it, for a person
+    pub interrupted: bool,
 }
 
 /// #2671: `@cockpit_bg` as [`Pane::bg`] holds it: unset, a count of the tasks that hold the turn,
@@ -922,7 +928,7 @@ pub enum Mark {
 }
 
 /// #2671: `@cockpit_claude_pid`'s value `raw` against the claude in the pane whose process is
-/// `pane_pid`, its tree read through `procs_t` ([`tree_claude`]).
+/// `pane_pid`, as [`claude_proc`] names it, its tree read through `procs_t`.
 fn claude_mark(raw: &str, pane_pid: &str, procs_t: &mut Option<Procs>) -> Mark {
     if raw.is_empty() {
         return Mark::Unset;
@@ -930,7 +936,7 @@ fn claude_mark(raw: &str, pane_pid: &str, procs_t: &mut Option<Procs>) -> Mark {
     if agents::split_key(raw).is_none() {
         return Mark::Bad(format!("@cockpit_claude_pid reads {raw:?}, not <pid>:<start>"));
     }
-    match tree_claude(pane_pid, procs_t).and_then(|pid| agents::proc_mark(&agents::proc_root(), &pid)) {
+    match claude_proc_in(pane_pid, procs_t) {
         Some(live) if live == raw => Mark::Own,
         Some(_) => Mark::Other,
         None => Mark::Bad("the claude in the pane, or its start time, cannot be read".into()),
@@ -962,12 +968,33 @@ pub enum Busy {
     BgHeld,
     /// `@cockpit_bg` is no count, as read
     BgBad(String),
+    /// its last turn was cut with Esc ([`Pane::interrupted`]), so a task it started may still run
+    Interrupted,
     /// the hooks named no claude at its SessionStart
     ClaudeUnseen,
     /// the hooks named another claude: one still starting, or before a restart
     ClaudeOther,
     /// why the claude the hooks named cannot be told
     ClaudeBad(String),
+}
+
+impl Busy {
+    /// #2671: what the switch's second read ([`unchanged`]) names for `self` in its refusal, with
+    /// `state` the hooks' state it read: the state for a turn that runs or asks, else the reason.
+    pub(crate) fn now(&self, state: State) -> String {
+        match self {
+            Busy::Running | Busy::Asking => state.as_str().to_string(),
+            Busy::Subagents => "background subagents running".to_string(),
+            Busy::NoState => "no state from its hooks".to_string(),
+            Busy::Job => "a background job's session".to_string(),
+            Busy::BgHeld => "background tasks that hold its turn".to_string(),
+            Busy::BgBad(v) => format!("@cockpit_bg reads {v:?}"),
+            Busy::Interrupted => "an interrupted turn".to_string(),
+            Busy::ClaudeUnseen => "its hooks have not seen its claude start".to_string(),
+            Busy::ClaudeOther => "another claude than its hooks saw start".to_string(),
+            Busy::ClaudeBad(why) => why.clone(),
+        }
+    }
 }
 
 /// #1600: one window of a status line reading, at the fetch: the share used, in whole
@@ -1163,6 +1190,7 @@ impl Hash for Pane {
             bg,
             claude,
             ask,
+            interrupted,
         } = self;
         [
             id, wher, name, cmd, title, msg, sess, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job, agent_name,
@@ -1170,7 +1198,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
-        (state_from_transcript, bg, claude).hash(h);
+        (state_from_transcript, bg, claude, interrupted).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
@@ -1192,9 +1220,10 @@ impl Pane {
     /// is between turns. With no state from the hooks, as a claude has from its SessionStart until
     /// its first prompt, and after an interrupt, `Auto` holds it ([`Busy::NoState`]), and so does a
     /// state the transcript filled in ([`Pane::state_from_transcript`]), as `accounts switch` does
-    /// not read the pane's own transcript. For a `Person` such a claude is between turns when the
-    /// pane shows no job, `@cockpit_bg` is unset and `@cockpit_claude_pid` names the claude that
-    /// runs there, so its hooks saw it start.
+    /// not read the pane's own transcript for its state. For a `Person` such a claude is between turns when the
+    /// pane shows no job, `@cockpit_bg` is unset, its last turn was not cut with Esc
+    /// ([`Pane::interrupted`]: Esc fires no Stop, so the count cannot speak for that turn's tasks)
+    /// and `@cockpit_claude_pid` names the claude that runs there, so its hooks saw it start.
     pub fn busy(&self, by: Asker) -> Option<Busy> {
         let hooks_said = !self.state_from_transcript;
         match self.state {
@@ -1210,6 +1239,9 @@ impl Pane {
                     Count::Unset => {}
                     Count::Held(_) => return Some(Busy::BgHeld),
                     Count::Bad(v) => return Some(Busy::BgBad(v.clone())),
+                }
+                if self.interrupted {
+                    return Some(Busy::Interrupted);
                 }
                 match &self.claude {
                     Mark::Own => {}
@@ -1495,6 +1527,7 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
         p.msg = q;
     }
     p.ask = fa.ask;
+    p.interrupted = fa.interrupted;
     p.doing = fa.tool;
     p.doing_failed = fa.tool_failed;
     p.model = fa.model;
@@ -2857,7 +2890,13 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
 /// its pid, and the claude it became is the tree's first process. `None` when the pane's tree
 /// holds no claude, or its start time cannot be read.
 pub(crate) fn claude_proc(pane_pid: &str) -> Option<String> {
-    agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, &mut None)?)
+    claude_proc_in(pane_pid, &mut None)
+}
+
+/// [`claude_proc`] with the fetch's process table `procs_t`, which [`claude_mark`] passes. The one
+/// body of both.
+fn claude_proc_in(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
+    agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, procs_t)?)
 }
 
 /// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
@@ -3311,12 +3350,26 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
 /// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, and the account
 /// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `None` for
-/// a pane that is not there or not an agent's.
+/// a pane that is not there or not an agent's. A pane whose hooks set no state also reads whether
+/// its last turn was cut with Esc ([`fill_interrupted`], #2671).
 pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    fill_subs(&mut p, &f, &transcript::roots(listed));
+    let roots = transcript::roots(listed);
+    fill_subs(&mut p, &f, &roots);
+    if p.state == State::Unknown {
+        fill_interrupted(&mut p, &f, &roots);
+    }
     Some((p, account_of(&f, listed), login_of(&f, listed)))
+}
+
+/// #2671: [`Pane::interrupted`] off the transcript the fetch reads ([`read_facts`]), found under
+/// `roots` by `@cockpit_transcript` (Field::Transcript), the session and the cwd. No transcript
+/// leaves it false, as a claude that has had no prompt has none.
+fn fill_interrupted(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) {
+    if let Some(t) = transcript::locate(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
+        p.interrupted = read_facts(&t.to_string_lossy()).interrupted;
+    }
 }
 
 /// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
@@ -3367,17 +3420,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
                     ));
                 }
                 if let Some(busy) = p.busy(*by) {
-                    let now = match busy {
-                        Busy::Running | Busy::Asking => p.state.as_str().to_string(),
-                        Busy::Subagents => "background subagents running".to_string(),
-                        Busy::NoState => "no state from its hooks".to_string(),
-                        Busy::Job => "a background job's session".to_string(),
-                        Busy::BgHeld => "background tasks that hold its turn".to_string(),
-                        Busy::BgBad(v) => format!("@cockpit_bg reads {v:?}"),
-                        Busy::ClaudeUnseen => "its hooks have not seen its claude start".to_string(),
-                        Busy::ClaudeOther => "another claude than its hooks saw start".to_string(),
-                        Busy::ClaudeBad(why) => why,
-                    };
+                    let now = busy.now(p.state);
                     return Err(format!(
                         "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
                     ));
@@ -5349,6 +5392,18 @@ mod tests {
             ..fresh()
         };
         assert_eq!(p.busy(Asker::Person), Some(Busy::Job), "a job viewer");
+    }
+
+    /// #2671: a claude whose last turn was cut with Esc holds for a person too: Esc fires no Stop,
+    /// so an unset `@cockpit_bg` cannot say that turn's tasks are over.
+    #[test]
+    fn an_interrupted_claude_with_no_state_is_busy() {
+        let p = Pane {
+            interrupted: true,
+            ..fresh()
+        };
+        assert_eq!(p.busy(Asker::Person), Some(Busy::Interrupted), "an interrupted turn");
+        assert_eq!(p.busy(Asker::Auto), Some(Busy::NoState), "auto mode holds it as before");
     }
 
     /// #1725, #2671: the hooks' own states hold or free a claude alike for both askers: running and
