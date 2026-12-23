@@ -515,6 +515,16 @@ after a request went out on a token and `refused <account> <why>` when it
 refused one. A bill that names no account is refused with no mark, since
 agent-state takes no such name and writes nothing.
 
+Before any word writes, `account-mod` asks cockpit-tui's launch gate, the rule
+the hooks ask (`hook launch`, #1992, #2797). A claude -p that a turn's Bash
+runs inherits the pane's `TMUX_PANE` and loads the mod too, so without the
+gate its `loaded` would name itself on the pane and its `held` would drop
+the pane's bill. Under such a claude each word writes nothing, prints
+`agent-state account-mod: a nested claude marks nothing on the pane it
+inherited, so <word> was not written` and exits 0. A gate that fails, as a
+walk that cannot read a process does, writes nothing: `account-mod` prints
+why and exits 2.
+
 agent-state writes `loaded` as `loaded <pid>:<start>`: the claude process the
 mod runs in, and that process's start time (#2290, #2646). The mod names its claude
 by the `CLAUDE_PID` that `$.process.hookEnv()` gives, the variables "as its
@@ -531,8 +541,8 @@ keeps it. With no `CLAUDE_PID`, or an empty one, `account-mod` prints
 `agent-state account-mod: CLAUDE_PID is not set, so loaded was not written` and
 exits 1, and with one that names no process whose start time can be read,
 `agent-state account-mod: CLAUDE_PID "<pid>" names no process whose start time can be read, so loaded was not written`.
-A board that `lib/tui.sh` refuses, or one older than the plugin, writes no mark:
-`account-mod` prints why and exits 2. When `hookEnv` rejects, no run is made.
+A board that `lib/tui.sh` refuses, or one older than the plugin, writes no mark
+for any word: `account-mod` prints why and exits 2. When `hookEnv` rejects, no run is made.
 The mod says each as it says any write that failed (below). The switch takes the mod's way only while the pane's claude is the
 process the mark names (docs/accounts.md).
 
