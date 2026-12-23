@@ -23525,6 +23525,12 @@ is "XDG_STATE_HOME=rel: the panel logs under HOME's .local/state" \
     "1" "$(grep -c XS-ERR "$XSH/tui.log" 2>/dev/null)"
 is "and reads its hidden panels there, nothing under its cwd" \
     "D=[%9999]|" "$(cat "$XD/ran" 2>/dev/null)|$(xs_cwd)"
+# #2699: with no tmux-cockpit/ under the state folder yet, the panel makes the log's folder
+# (log_dir) before its stderr goes there.
+xs_new
+xs_win "-u COCKPIT_LOG $XSREL" "$(tq "$DIR/scripts/cockpit-panel") -p $XSP -c xs-client"
+is "XDG_STATE_HOME=rel: a panel with no log folder yet makes it and logs there (#2699)" \
+    "1" "$(grep -c XS-ERR "$XSH/tui.log" 2>/dev/null)"
 xs_new
 (cd "$XD/cwd" && HOME="$XD/home" XDG_STATE_HOME=rel TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
     "$DIR/scripts/review-gate" --concede why >/dev/null 2>&1)

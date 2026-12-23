@@ -3468,12 +3468,14 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 /// with the read's words, which name every option asked ([`SWITCHES`]), as a cut line may have lost
 /// its name (#2608). The read is taken again, three times in all, each answer cut the same way
 /// (#2704), so no plugin runs, the three reads are the only calls, and nothing is written.
-/// The other record and the pane reads come back whole ([`READS`]).
+/// The other record and the pane reads come back whole ([`READS`]). cockpit-tui's log holds each
+/// cut and the verb's line with the kind cut (#2699).
 #[test]
 fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     let f = fixture("session-cut-record");
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    let tui_log = f.0.join("tui.log");
     let body = format!(
         "printf '\\036%s\\n' \"$*\" >> '{}'\n\
          printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_review-gate\\037off\\037\\n'\n\
@@ -3485,6 +3487,7 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%1"),
         ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("COCKPIT_LOG", tui_log.to_str().unwrap()),
     ];
     let state = f.0.join("state");
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
@@ -3494,6 +3497,13 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
+    let want = [
+        "tmux cut hook read %1, try 1 of 3",
+        "tmux cut hook read %1, try 2 of 3",
+        "tmux cut the hook read %1 three times",
+        "hook session %1: failed, cut",
+    ];
+    assert_eq!(logged(&tui_log), want, "{calls}");
 }
 
 /// #2608: a joined read whose answer holds the asked records whole and one empty line, as when
