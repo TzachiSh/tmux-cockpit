@@ -267,10 +267,10 @@ popup_cells() {               # <var> <value> <whole>
 # cancels exits 1 here. tmux's refusal is mostly a line on stderr (cmdq_error), while a popup
 # that ran prints nothing here: its command's output goes to the popup. A size over the client
 # is refused in words, as -w and -h are read with the client as their most (cmd-display-menu.c:
-# 602, :612). Each display-popup option given before -- goes in as it is, before -E, as md_view's
-# -x, -y and -d do. Each -e pair so goes in outside the command: tmux puts the value in the
-# environment as it is, and no shell reads it (cmd-display-menu.c:647-654). tmux 3.8 still says nothing,
-# with exit 0, in three cases left to the caller (part of #2565):
+# 602, :612). Each display-popup option given before -- goes in as it is, after -T and before
+# -E, as md_view's -x, -y and -d do. Each -e pair so goes in outside the command: tmux puts the
+# value in the environment as it is, and no shell reads it (cmd-display-menu.c:647-654). tmux 3.8
+# still says nothing, with exit 0, in three cases left to the caller (part of #2565):
 # - A popup already up on the client, which display-popup only modifies (cmd-display-menu.c:
 #   692-694). No format shows an open popup. A key press reaches it only in a race: while a
 #   popup is up, its popup_key_cb takes every key and mouse event (popup.c:392-401, :430-456),

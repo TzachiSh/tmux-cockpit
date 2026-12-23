@@ -174,7 +174,8 @@ md_view() {
         # the border draws the name: plain_name drops what can break or reorder it
         title=$(plain_name "${file##*/}")
         # -d and -T expand formats, the command does not (#289). A refusal is said on the
-        # client, as browse_folder's is (#2629). 0: the file is handled, and no editor opens in its place.
+        # client, as browse_folder's is (#2629). 0: the file is handled, and no editor opens in
+        # its place.
         popup_open "$client" "$pane" "${size% *}" "${size#* }" "$(fesc " $title ")" \
             -x P -y P -d "$(fesc "$dir")" -- "$0" --view "$client" "$pane" "$file" "$ln" ||
             note "cockpit: $REPLY"

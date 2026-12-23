@@ -39906,7 +39906,7 @@ mvrun() {                     # mvrun <click line> <args...> -- the log after on
 # here; the argv logged by the stubs carries it raw (#990)
 MVQA=$(tq "$MV/w/a.md")
 is "a lone .md opens a popup the pane's size over it, which re-enters with --view" \
-   "POPUP [-c] [c1] [-t] [%1] [-E] [-x] [P] [-y] [P] [-w] [90] [-h] [30] [-d] [$MV/w] [-T] [ a.md ] $(
+   "POPUP [-c] [c1] [-t] [%1] [-w] [90] [-h] [30] [-T] [ a.md ] [-x] [P] [-y] [P] [-d] [$MV/w] [-E] $(
    )[COCKPIT_POPUP=1 $(tq "$DIR/scripts/tmux-open-path") '--view' 'c1' '%1' $MVQA '']" \
    "$(mvrun 'see a.md' c1 %1)"
 for f in B.MD c.markdown e.mdown g.mkd 'a.md:12'; do
@@ -39943,8 +39943,9 @@ mv_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
 is "no cockpit-tui: a click on a .md opens nothing and says tui_refusal's line (#2146)" \
     "MSG cockpit: no cockpit-tui runs at $MV/none: $mv_fix" "$(MV_BIN="$MV/none" mvrun a.md c1 %1)"
 unset mv_fix
-is "the popup's title and directory spell each # as ##" "[-d] [$MV/w] [-T] [ h##(x)##{y}.md ]" \
-   "$(mvrun 'h#(x)#{y}.md' c1 %1 | grep -o '\[-d\] \[[^]]*\] \[-T\] \[[^]]*\]')"
+is "the popup's title and directory spell each # as ##" \
+   "[-T] [ h##(x)##{y}.md ] [-x] [P] [-y] [P] [-d] [$MV/w]" \
+   "$(mvrun 'h#(x)#{y}.md' c1 %1 | grep -o '\[-T\] \[[^]]*\] \[-x\] \[P\] \[-y\] \[P\] \[-d\] \[[^]]*\]')"
 is "the popup's title drops a bidi override and control characters" "[-T] [ bq[2Jz.md ]" \
    "$(mvrun "$MVB" c1 %1 | grep -o '\[-T\] \[[^]]*\]')"
 # --view is the popup's re-entry: the viewer runs in it, and e comes back here.
@@ -41366,12 +41367,13 @@ fi
 
 echo "== a popup tmux refuses is said, never dropped (#2629) =="
 # tmux-open-path's files browser, click picker and markdown viewer ran display-popup and dropped
-# what tmux said, under run-shell -b, whose stderr goes nowhere (tmux 3.8 job.c). --request sent it to /dev/null,
-# and the empty rc then exited 0. Each now opens through lib/fmt.sh's popup_open. Here one real
-# client, 80x24, is attached, and @cockpit_popup_width is 500: tmux refuses a width over the
-# client in words, "width too large" (cmd-display-menu.c:612, arguments.c:1094). A status-line
-# message is logged as "CLIENT message: TEXT" (status.c:361-362) after its time, newest first, so
-# each row counts the log before the run and reads only the lines after it.
+# what tmux said, under run-shell -b, whose stderr goes nowhere (tmux 3.8 job.c). --request
+# sent it to /dev/null, and the empty rc then exited 0. Each now opens through lib/fmt.sh's
+# popup_open. Here one real client, 80x24, is attached, and @cockpit_popup_width is 500: tmux
+# refuses a width over the client in words, "width too large" (cmd-display-menu.c:612,
+# arguments.c:1094). A status-line message is logged as "CLIENT message: TEXT" (status.c:361-362)
+# after its time, newest first, so each row counts the log before the run and reads only the
+# lines after it.
 if need_tmux "popups tmux refuses"; then :; else
 PRS="cockpit-pr2629-$$"; PRO="cockpit-pr2629o-$$"; SOCKS="$SOCKS $PRS"; PRD=$(mktmpd)
 mkdir -p "$PRD/bin" "$PRD/st" "$PRD/r"
@@ -41416,12 +41418,12 @@ is "#2629: --request's popup tmux refuses exits 1 with tmux's words as its last 
    "$pr_o|$(tail -n 1 "$PRD/err")|$(find "$PRD/st" -name comments.md | grep -c .)"
 # The viewer a lone markdown file opens in is a popup the size of the pane, at the pane. With
 # window-size manual the window is 200 wide on the 80-column client, so that width is refused.
-printf '# n
-' > "$PRD/r/n.md"
+printf '# n\n' > "$PRD/r/n.md"
 "$TMUX_REAL" -L "$PRS" set -g window-size manual >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" resize-window -t =s: -x 200 -y 10 >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see n.md' >/dev/null 2>&1
-is "#2629: the markdown viewer's popup tmux refuses is said on the client that clicked, with tmux's words"    "200|0|1" "$("$TMUX_REAL" -L "$PRS" display-message -p -t "$PRP" '#{pane_width}' 2>/dev/null)|$(
+is "#2629: the markdown viewer's popup tmux refuses is said on the client that clicked, with tmux's words" \
+   "200|0|1" "$("$TMUX_REAL" -L "$PRS" display-message -p -t "$PRP" '#{pane_width}' 2>/dev/null)|$(
        pr_run tmux-open-path "$PRC" "$PRP")"
 unset -f pr_log pr_run
 "$TMUX_REAL" -L "$PRO" kill-server >/dev/null 2>&1
