@@ -214,10 +214,12 @@ an option's name and lose that set (#2774), and the switch then reads the bill b
 not hold what was written, it says `%N is not billed to <b>: tmux holds bill "…", file "…", said
 "…"; switch again` and exits 1. When the bill it holds already names `<b>`, a new switch would move
 on from `<b>`, so the line says to switch on to another account and back instead. The mod may write
-`on <b>` into what it said between the write and the read, and that counts as the bill landed. A
-pane gone by then is said too, with exit 1. A read back tmux cuts three times or fails exits 4, as
-a write tmux did not answer does: the bill may have landed, so the board's note and auto mode's log
-give the line as it is and never say the pane stayed.
+`on <b>` into what it said between the write and the read, and that counts as the bill landed.
+A switch back to the login account needs only the bill gone, as the mod bills nothing on an empty
+bill, whatever its file and what it said still hold. A pane gone by then is said too, with exit 1.
+A read back tmux cuts three times or fails exits 4, as a write tmux did not answer does: the bill
+may have landed, so the board's note and auto mode's log give the line as it is and never say the
+pane stayed.
 
 Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not through the account mod:
 <why>`. The reason is that its claude has not loaded the account mod, that the mod's mark names

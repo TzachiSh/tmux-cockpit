@@ -677,13 +677,15 @@ fn accounts_switch(
             let to = next.as_str();
             // #2774: the bill is unset first and set last. One stall of the server cuts one copy
             // of one set, which twice_q's other copy makes good; two stalls can cut both copies of
-            // a set. The order helps when both copies of the last set are lost: the pane is left
-            // on its login account, not billed to the new account with the old one's file. Any
-            // other loss the read back below finds.
+            // a set. When both copies of the last set are lost, the unset first leaves the pane on
+            // its login account, never the old account's name with the new account's file. The
+            // order does not help when both copies of the file set are lost, the new name with the
+            // old file: the read back below finds that, and any other loss.
             let sets = [(bill[0], None), (bill[1], Some(file)), (bill[2], None), (bill[0], Some(to))];
             crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
-            bill_held(pane, [to, file], &["", &format!("on {to}")], &next, &format!("billed to {next}"))?;
+            let on = format!("on {to}");
+            bill_held(pane, to, Some((file, &["", on.as_str()][..])), &next, &format!("billed to {next}"))?;
             Ok(Moved {
                 said: format!("{pane} is billed to {next} through the account mod{also}"),
                 to: next,
@@ -696,7 +698,7 @@ fn accounts_switch(
             let sets = bill.map(|o| (o, None));
             crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
-            bill_held(pane, ["", ""], &[""], &next, &format!("billed to its login account {next}"))?;
+            bill_held(pane, "", None, &next, &format!("billed to its login account {next}"))?;
             Ok(Moved {
                 said: format!("{pane} is billed to its login account {next} again{also}"),
                 to: next,
@@ -721,14 +723,16 @@ fn accounts_switch(
 }
 
 /// #2774: pane `pane`'s bill, its file and what the mod said, read back after the switch wrote
-/// them in one read labelled `bill read` ([`crate::layout::pane_read`]): `Ok` when the bill and
-/// its file are `want` and what the mod said is one of `said`, as the mod may write `on <account>`
-/// between the write and the read. Else why, naming what tmux holds, and when its bill already
+/// them in one read labelled `bill read` ([`crate::layout::pane_read`]): `Ok` when the bill is
+/// `want` and, with `rest`, its file is `rest`'s and what the mod said is one of its words, as
+/// the mod may write `on <account>` between the write and the read. With no `rest`, an empty bill
+/// is the login account whatever its file and said hold, as the mod bills nothing on an empty
+/// bill (account.js, engine). Else why, naming what tmux holds, and when its bill already
 /// names `next`, the account the switch went to, how to write it whole again, as a new switch
 /// would move on from that account. A pane that is gone is an error too: the write's `-q`
 /// ([`crate::data::twice_q`]) hides whether it landed. A read cut three times or failed is
 /// [`Unswitched::Unsure`]: the write may have landed. `is` names what the pane should be.
-fn bill_held(pane: &str, want: [&str; 2], said: &[&str], next: &str, is: &str) -> Result<(), Unswitched> {
+fn bill_held(pane: &str, want: &str, rest: Option<(&str, &[&str])>, next: &str, is: &str) -> Result<(), Unswitched> {
     let fields = [
         crate::data::clean_option!("@cockpit_bill"),
         crate::data::clean_option!("@cockpit_bill_file"),
@@ -740,10 +744,10 @@ fn bill_held(pane: &str, want: [&str; 2], said: &[&str], next: &str, is: &str) -
             let mut fields = held.split('\u{1f}');
             let mut field = || fields.next().unwrap_or("");
             let (bill, file, was) = (field(), field(), field());
-            if [bill, file] == want && said.contains(&was) {
+            if bill == want && rest.is_none_or(|(f, said)| file == f && said.contains(&was)) {
                 return Ok(());
             }
-            let help = if bill == want[0] {
+            let help = if bill == want {
                 format!(
                     "its bill already names {next}, so a switch now would move on from it: switch on to another account and back to {next}, which writes the whole bill again"
                 )

@@ -298,8 +298,9 @@ while :; do
         # (#1407). What it prints on stdout goes to this popup as it runs: before it asks claude
         # whether an account is logged in, which can take a while, it says so there (#2696). Its
         # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
-        # which may still move the pane: that note has no "not switched" (#2695). $f.expect is the account the tile showed, passed as --seen: a
-        # pane that has moved off it since, as after a switch tmux answered late, is left alone.
+        # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
+        # the account the tile showed, passed as --seen: a pane that has moved off it since, as
+        # after a switch tmux answered late, is left alone.
         # An account name is letters, digits, - and _; any other value, or none, is refused.
         switch)
             lbl=$(label_ask "$target")

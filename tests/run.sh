@@ -29480,8 +29480,8 @@ echo "== accounts switch, cut at each clock call of its bill write and read back
 # an old file back after it, or answer every read back cut: the switch then says what tmux holds,
 # or that it could not read it, exit 1, or 4 for a read back it could not read, which may still
 # have moved the pane: the board's note and auto mode's log say so as they say a late write. The
-# mod writing on 2 between the write and the read counts as billed, and a pane killed before the
-# write is said as gone. Each cut answer of the read back writes its line in the log, labelled
+# mod writing on 2 between the write and the read counts as billed, an empty bill counts as the
+# login account whatever else is left, and a pane killed before the write is said as gone. Each cut answer of the read back writes its line in the log, labelled
 # bill read (#2699). The pane's claude, its token and its login are those of the account mod block
 # above.
 if need_tmux "accounts switch cut"; then :; else
@@ -29610,6 +29610,9 @@ is "#2774: a read back tmux cuts each time says the pane may have moved and exit
 acx_set "" "" "" "main 2 3"
 is "#2774: a read back that finds what the mod said for the new account counts as billed" \
     "$acxsaid|rc=0 2|$acxtok|on 2" "$(acx_run saidon) $(acx_bill)"
+acx_set 2 "$acxtok" "on 2" "main 2 3"
+is "#2774: a switch back to the login account whose bill is gone counts as moved, though what the mod said is back" \
+    "$acxback|rc=0 ||on 2" "$(acx_run saidon) $(acx_bill)"
 # The board's switch key through cockpit-board, the real switch in it under the stand-in's cutread:
 # a stand-in board ($acxd/bw) hands accounts switch, label and --version to the real one, writes
 # the switch action at its first run and keeps each later run's argv and note file (#1725's rig).
