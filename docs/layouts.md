@@ -1200,7 +1200,9 @@ that refuses, the note is its line after the pane's label, such as `✕ cockpit:
 <label>: account unknown` (#1746). With no line, or usage from an older cockpit-tui, it
 splits nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`.
 `running` needs a cockpit-tui that has `resume`, 0.8.0 or newer, and `command` with a folder
-and a pane needs 0.8.4 or newer. `TUI_MIN` requires both.
+and a pane needs 0.8.4 or newer. `TUI_MIN` requires both. `panes id,made` comes after 0.8.4: until a
+release moves `TUI_MIN` past it (`docs/releasing.md`, step 5), a fetched 0.8.4 board has no
+`made`, and `o` refuses with the listing's line before it splits.
 The wrapper's own glob test
 and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
 test:

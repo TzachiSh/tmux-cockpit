@@ -240,7 +240,8 @@ while :; do
             elif fault=$(folder_fault "$dir"); then
                 printf "✕ cockpit: not resumed: %s's start folder %s\n" \
                     "$(label_ask "$target")" "$fault" > "$note"
-            # The checks above hold whatever the client is. This one goes last, before the split.
+            # The checks above hold whatever the client is. This one and the listing's below
+            # go right before the split.
             elif ! need_client resume; then
                 :
             # #2746: the resume finds its pane in cockpit-tui panes id,made, so a board that cannot
