@@ -1758,12 +1758,17 @@ pub(crate) fn version_shaped(s: &str) -> bool {
     seps >= 2 && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_')
 }
 
-/// A pane option `name` (such as `@cockpit_cfg`) as a list-panes field whose newline, tab and
-/// `\x1f` print as spaces, in one class, so a value cannot split a row or a field. The poller's
-/// scan (`poll::tick`) and `cockpit-tui panes` read their options through it (#2718).
-pub(crate) fn clean_option(name: &str) -> String {
-    format!("#{{s/[\n\t\u{1f}]/ /:#{{{name}}}}}")
+/// A pane option or format `name`, a string literal (such as `"@cockpit_cfg"`), as a list-panes
+/// field whose newline, tab and `\x1f` print as spaces, in one class, so a value cannot split a
+/// row or a field. A macro, so [`FIELDS`], a `concat!` const, holds it too. FIELDS, the sessions
+/// popup's message, the poller's scan (`poll::tick`) and `cockpit-tui panes` read their options
+/// through it (#2718).
+macro_rules! clean_option {
+    ($name:literal) => {
+        concat!("#{s/[\n\t\u{1f}]/ /:#{", $name, "}}")
+    };
 }
+pub(crate) use clean_option;
 
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
@@ -2167,41 +2172,41 @@ const FIELDS: &str = concat!(
     // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
     "\u{1f}#{pane_current_command}",
     "\u{1f}#{?#{@panestate},#{@panestate},-}",
-    "\u{1f}#{?#{@cockpit_title},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_title}}}},-}",
-    "\u{1f}#{?#{@panestate_msg},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_msg}}}},-}",
+    concat!("\u{1f}#{?#{@cockpit_title},", clean_option!("@cockpit_title"), ",-}"),
+    concat!("\u{1f}#{?#{@panestate_msg},", clean_option!("@panestate_msg"), ",-}"),
     "\u{1f}#{?#{@cockpit_session},#{@cockpit_session},-}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{pane_current_path}}}}",
+    concat!("\u{1f}", clean_option!("pane_current_path")),
     "\u{1f}#{pane_pid}",
     "\u{1f}#{?#{@cockpit_review},#{@cockpit_review},-}",
     "\u{1f}#{?#{@cockpit_review_queued},#{@cockpit_review_queued},-}",
     "\u{1f}#{window_id}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_dir}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_dir")),
     // #313: Subs the hook's subagent count, Transcript the session's transcript, for its
     // subagents/ dir
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_subs}}}}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_transcript}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_subs")),
+    concat!("\u{1f}", clean_option!("@cockpit_transcript")),
     // #460: Job the background job the poller bound a viewer pane to
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_name}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_job_name")),
     // #2116: AgentName an agent's name in the tab's own format, the plugin's @cockpit_agent_name
     // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{E:@cockpit_agent_name}}}}",
+    concat!("\u{1f}", clean_option!("E:@cockpit_agent_name")),
     // #448: JobSess the bound job's session, the poller's; the session of a pane that has none
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_session}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_job_session")),
     // #1343: Cwd the cwd the hooks saw last, which agent-state writes with @cockpit_dir. Last,
     // so no reader of Subs to JobSess moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cwd}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_cwd")),
     // #1409: Role the pane's name, which tmux-rename pane sets with -p. A format reads a
     // window's or the server's @cockpit_role too (format_find); cockpit sets neither, and a
     // name only shows, as on the tabs and borders. `cockpit-tui pane` reads -p. Last, so
     // no reader of Subs to Cwd moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_role}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_role")),
     // #1600: Allowance the allowance scripts/agent-context writes from the status line. Last, so no
     // reader of Subs to Role moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_rl}}}}",
+    concat!("\u{1f}", clean_option!("@panestate_rl")),
     // #1601: Cfg the config dir the hooks saw, CfgUnseen their mark that the env scrub hid it.
     // Last, so no reader of Subs to Allowance moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg}}}}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg_unseen}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_cfg")),
+    concat!("\u{1f}", clean_option!("@cockpit_cfg_unseen")),
     // #1691: PaneIndex the pane's index in its window, Layout its window's layout, and PathOdd,
     // 1 when the folder (Path) holds a \n, \t or \037, which Path turns into spaces, for a layout
     // save. A glob, not `m/r`, which compiles its regex again on every row (cockpit.tmux). Last,
@@ -2218,19 +2223,19 @@ const FIELDS: &str = concat!(
     "\u{1f}#{automatic-rename}",
     // #1691: ResumeDir the folder the session started in, which agent-state session writes with a
     // new id and at each launch of claude (#2077). Last, so no reader of Subs to AutoRename moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_resume_dir}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_resume_dir")),
     // #1817: Bill the account the account mod bills the pane's model requests to, which
     // `accounts switch` writes. Last, so no reader of Subs to ResumeDir moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_bill}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_bill")),
     // #1738: PollErr why the agent view cannot poll, the global @cockpit_poll_err the poller and
     // the hooks write; a format reads the global for a pane with none (format_find), so every row
     // holds the same. Last, so no reader of Subs to Bill moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_poll_err}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_poll_err")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
-/// format (#1374). Each field opens `#{`, and a `\037` inside one is the `s/\037/ /` that
-/// strips it from the value, so the separators are the `\037`s before a `#`.
+/// format (#1374). Each field opens `#{`, and a `\037` inside one is the one in
+/// `clean_option!`'s class, `[\n\t\x1f]`, so the separators are the `\037`s before a `#`.
 pub const FIELDS_N: usize = {
     let b = FIELDS.as_bytes();
     let (mut i, mut n) = (0, 1);

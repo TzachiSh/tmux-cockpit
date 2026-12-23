@@ -1424,6 +1424,8 @@ mod tests {
         pub(super) foreign_on: RefCell<Vec<(String, String, String)>>,
         /// a write whose words start so gets no answer in time, and is not made (#2695)
         pub(super) late_on: RefCell<Vec<String>>,
+        /// a write whose words start so is made, then gets no answer in time (#2695)
+        pub(super) made_late_on: RefCell<Vec<String>>,
         /// the program [`World::claude`] names
         pub(super) claude: RefCell<String>,
         pub(super) readonly: std::cell::Cell<bool>,
@@ -1489,6 +1491,7 @@ mod tests {
                 vanish_on: RefCell::new(Vec::new()),
                 foreign_on: RefCell::new(Vec::new()),
                 late_on: RefCell::new(Vec::new()),
+                made_late_on: RefCell::new(Vec::new()),
                 claude: RefCell::new("claude".into()),
                 readonly: std::cell::Cell::new(false),
                 base_index: std::cell::Cell::new(0),
@@ -1755,6 +1758,9 @@ mod tests {
                         panes: vec![format!("%{m}")],
                     });
                 }
+            }
+            if self.made_late_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                return Err(WriteError::Late(args[0].to_string()));
             }
             // no -P: tmux says nothing of what it made
             Ok(String::new())
