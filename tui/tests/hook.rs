@@ -3992,7 +3992,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let (code, calls, line, _) = routed("session-route", "on", "", WHOLE);
     assert_eq!(code, Some(0));
     assert!(
-        calls.contains(&format!("set-option -p -t %5 @cockpit_session {ROUTED} ;")),
+        calls.contains(&format!("set-option -pq -t %5 @cockpit_session {ROUTED} ;")),
         "{calls}"
     );
     let line = line.expect("a trace line");
@@ -4000,19 +4000,20 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let want = serde_json::json!({"name": "session", "effects": ["pane"], "dropped": []});
     assert_eq!(session_entry(&line), want);
     // the line's tmux calls: the one read, of the switches and the pane, and the one write, the 8
-    // writes a new id plans on a pane with no record, in "/" with no transcript (@cockpit_dir_before,
-    // the two unsets, the id, @cockpit_resume_dir, the bump, @cockpit_dir, and @cockpit_cwd with
-    // @cockpit_folder), then pane-state's running (#2398)
+    // writes a new id plans on a pane with no record, in "/" with no transcript (the two unsets and
+    // the id, each twice, then @cockpit_resume_dir, the bump, @cockpit_dir_before, @cockpit_dir, and
+    // @cockpit_cwd with @cockpit_folder, #2774), then pane-state's running (#2398)
     let each: Vec<&str> = calls.split('\u{1e}').skip(1).collect();
     let starts = |w: &str| each.iter().filter(|c| c.starts_with(w)).count();
     let shape = (
         each.len(),
         starts("show-options "),
-        starts("set-option -p -t %5 @cockpit_dir_before "),
+        starts("set-option -pqu -t %5 @cockpit_transcript "),
     );
     assert_eq!((shape, &line["tmux_calls"]), ((3, 1, 1), &serde_json::json!(2)), "{calls}");
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     assert!(calls.contains(&format!(" ; {running}")), "running after the writes: {calls}");
+    assert!(calls.contains(" ; set-option -p -t %5 @cockpit_dir_before "), "{calls}");
 }
 
 /// #2112: with `@cockpit_plugin_session` `observe` the plugin runs and its pane writes are
@@ -4024,7 +4025,7 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
     assert_eq!((code, out.as_str()), (Some(0), ""));
     // the session plugin sets neither, and the one write is pane-state's running alone (#2112)
     assert!(
-        !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
+        !calls.contains("-t %5 @cockpit_session ") && !calls.contains("-t %5 @cockpit_dir_before "),
         "{calls}"
     );
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
@@ -4589,7 +4590,8 @@ fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
     let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
     assert_eq!((code, err.as_str()), (Some(1), want));
     let write = calls.lines().nth(1).unwrap_or_default();
-    assert!(write.starts_with("set-option -p -t %5 @cockpit_dir_before "), "{calls}");
+    assert!(write.starts_with("set-option -pqu -t %5 @cockpit_transcript "), "{calls}");
+    assert!(write.contains(" ; set-option -p -t %5 @cockpit_dir_before "), "{calls}");
     assert!(write.contains(&format!("@cockpit_session {ROUTED} ;")), "{calls}");
 }
 
