@@ -223,11 +223,12 @@ fn unresolved(tag: &str) -> Unresolved {
     fake::stub_tmux(
         &d.join("bin/tmux"),
         &format!(
-            "case \"$1\" in\n\
-             list-panes) cat '{s}/rows' ;;\n\
+            "{listed}case \"$1\" in\n\
+             list-panes) listed \"$@\" < '{s}/rows' ;;\n\
              display-message) grep -a \"^$4$(printf '\\037')\" '{s}/rows' ;;\n\
              show-option) case \"$3\" in -t) ;; *) printf '|claude|' ;; esac ;;\n\
-             esac\n"
+             esac\n",
+            listed = fake::LISTED
         ),
     );
     fake::write_exec(

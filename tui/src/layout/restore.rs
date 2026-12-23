@@ -3,7 +3,7 @@
 //! it. docs/layouts.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::accounts::MAIN;
-use crate::data::{LISTING_CUT, LayoutPane, Unlisted};
+use crate::data::{LayoutPane, Reread, Unlisted, cut_words};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -124,7 +124,7 @@ fn missing(save: &str) -> String {
 fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, String> {
     let (name, v) = read_named(dir, save)?;
     let (live, left_out) = w.panes().map_err(|e| match e {
-        Unlisted::Cut => format!("the live read: {LISTING_CUT}"),
+        Unlisted::Cut => format!("the live read: {}", cut_words("pane listing")),
         Unlisted::Failed(why) => why,
     })?;
     if left_out > 0 {
@@ -584,10 +584,12 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
 /// has after the restore. Nothing when it has none of them. When that is not the save's first
 /// session, a line for the report says so.
 fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<Option<String>, String> {
-    let said = w
-        .tmux(&["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"])
-        .map_err(|e| format!("tmux did not list its sessions: {}", escaped(&e.to_string())))?;
-    let live: Vec<(&str, &str)> = said.lines().filter_map(|l| l.split_once('\u{1f}')).collect();
+    let fields = "#{session_id}\u{1f}#{session_name}";
+    let said = crate::data::rows_by(|a| w.tmux(a), &["list-sessions"], fields, "session listing").map_err(|e| match e {
+        Reread::Tmux(e) => format!("tmux did not list its sessions: {}", escaped(&e.to_string())),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })?;
+    let live: Vec<(&str, &str)> = said.iter().filter_map(|l| l.split_once('\u{1f}')).collect();
     let found = p.windows.iter().find_map(|win| live.iter().find(|(_, name)| *name == win.session));
     let (Some((id, name)), Some(first)) = (found, p.windows.first()) else {
         return Ok(None);
@@ -2088,6 +2090,26 @@ mod tests {
             ),
             "{report}"
         );
+    }
+
+    /// #2746: a listing of sessions tmux cut is read again, and the session made is passed on;
+    /// one cut at each of the three reads passes nothing on, in the cut's words.
+    #[test]
+    fn a_cut_listing_of_sessions_is_read_again_and_passed_on() {
+        let (_t, w, r) = rig("attachcut", &[]);
+        let act = format!("{r}/act");
+        *w.action.borrow_mut() = Some(act.clone());
+        *w.panes.borrow_mut() = Some(vec![live("x", 0, "w0", true)]);
+        put(&w, json!([session_json("s", &format!("{r}/a"))]));
+        w.sessions_cut.set(1);
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert_eq!(std::fs::read_to_string(&act).ok().as_deref(), Some("switch $1\n"), "{report}");
+        std::fs::remove_file(&act).unwrap();
+        w.sessions_cut.set(3);
+        let (report, _) = restore(&w, "latest").unwrap();
+        let want = "the session to attach to was not passed on: tmux cut the session listing three times\n";
+        assert!(report.ends_with(want), "{report}");
+        assert!(!std::path::Path::new(&act).exists());
     }
 
     /// The first session of the save may be one that was there already.

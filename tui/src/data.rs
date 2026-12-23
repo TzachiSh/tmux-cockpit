@@ -204,6 +204,14 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
 /// The most calls [`reread`] makes for one read (#2704).
 pub(crate) const READ_TRIES: u32 = 3;
 
+/// What a read says when tmux cut `what` at each of [`READ_TRIES`] reads: the one place its words
+/// and their count are (#2747).
+pub(crate) fn cut_words(what: &str) -> String {
+    format!("tmux cut the {what} three times")
+}
+
+const _: () = assert!(READ_TRIES == 3, "cut_words says three");
+
 /// How [`reread`]'s `parse` read one answer it could not take.
 pub(crate) enum Parsed {
     /// Cut by tmux's format time limit, so the read is made again: what to say if every try is.
@@ -231,9 +239,19 @@ pub(crate) enum Reread {
 /// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three. The
 /// value comes with how many calls were made (#2699).
 pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<(T, u32), Reread> {
+    reread_by(tmux_said, args, parse)
+}
+
+/// [`reread`], each call made by `call` in place of [`tmux_said`]: a layout command reads tmux
+/// through its world, which a test stands in for (#2747).
+pub(crate) fn reread_by<T>(
+    call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    args: &[&str],
+    parse: impl Fn(&str) -> Result<T, Parsed>,
+) -> Result<(T, u32), Reread> {
     let mut cut = String::new();
     for calls in 1..=READ_TRIES {
-        let out = tmux_said(args).map_err(Reread::Tmux)?;
+        let out = call(args).map_err(Reread::Tmux)?;
         match parse(&out) {
             Ok(v) => return Ok((v, calls)),
             Err(Parsed::Cut(why)) => cut = why,
@@ -244,8 +262,9 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
-/// #2596), of the restore's start read of one pane ([`crate::layout`]'s `pane_read`, #2701), and of
-/// each row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
+/// #2596), of each of a layout command's lone reads (`layout::ended_read`, #2747): the save's server
+/// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), and of each
+/// row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
 /// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
 /// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
@@ -277,13 +296,36 @@ pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Rerea
     reread(&["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep)).map(|(rows, _)| rows)
 }
 
-/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its popup test and its end,
-/// a popup's left out.
+/// Each row of `list`, a tmux listing of `fields` and [`READ_END`] made by `call`
+/// ([`reread_by`]), without its end: `restore::pass_on`'s listing of sessions, read through its
+/// world (#2746). A row without its end was cut by tmux's format time limit, and the whole listing
+/// is read again; a third cut is [`Reread::Cut`] with [`cut_words`] of `what`.
+pub(crate) fn rows_by(
+    call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    list: &[&str],
+    fields: &str,
+    what: &str,
+) -> Result<Vec<String>, Reread> {
+    let fmt = format!("{fields}{READ_END}");
+    let mut args = list.to_vec();
+    args.extend(["-F", fmt.as_str()]);
+    let parse = |out: &str| ended_rows(out, || Parsed::Cut(cut_words(what))).map(|rows| rows.into_iter().map(String::from).collect());
+    reread_by(call, &args, parse).map(|(rows, _)| rows)
+}
+
+/// Each row of `out`, a listing whose rows end in [`READ_END`], without its end ([`unended`]):
+/// the one place that tells a listing's row whole. A row without its end is `cut()`.
+fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> {
+    out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
+}
+
+/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its popup test and its end
+/// ([`ended_rows`]), a popup's left out.
 fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
     let mut rows = Vec::new();
-    for line in out.lines() {
-        let cut = || Parsed::Cut("tmux cut the pane listing".into());
-        let (shown, row) = unended(line).and_then(|l| l.split_once(sep)).ok_or_else(cut)?;
+    let cut = || Parsed::Cut("tmux cut the pane listing".into());
+    for line in ended_rows(out, cut)? {
+        let (shown, row) = line.split_once(sep).ok_or_else(cut)?;
         if shown == "1" {
             rows.push(row.to_string());
         }
@@ -291,7 +333,7 @@ fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
     Ok(rows)
 }
 
-/// A pane read's answer, from [`split_reads`] or a lone `display-message` (`layout::pane_read`),
+/// A pane read's answer, from [`split_reads`] or a lone `display-message` (`layout::ended_read`),
 /// without its [`READ_END`] ([`unended`]), and the line's newline. None for a cut read.
 pub(crate) fn read_whole(answer: &str) -> Option<String> {
     unended(answer.strip_suffix('\n').unwrap_or(answer)).map(|body| format!("{body}\n"))
@@ -463,20 +505,26 @@ impl std::fmt::Display for TmuxError {
     }
 }
 
-/// #2378: a fleet read that tmux failed ([`list_fleet`]): the command word of its call and how
-/// the call failed. Its Display is the line the board's card names it with.
+/// #2378: a fleet read that gave no panes ([`list_fleet`]). Its Display is the line the board's
+/// card names it with.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReadFail {
-    pub word: String,
-    pub err: TmuxError,
+pub enum ReadFail {
+    /// A tmux call that failed: its command word and how.
+    Call { word: String, err: TmuxError },
+    /// A listing with no call that failed: tmux cut it at each read, in [`listing_why`]'s words
+    /// (#2718).
+    Listing(String),
 }
 
 impl std::fmt::Display for ReadFail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.err {
-            TmuxError::NoAnswer => f.write_str(&no_answer(Some(&self.word))),
-            TmuxError::Unreachable => write!(f, "tmux {} failed: {UNREACHABLE}", self.word),
-            TmuxError::Failed(said) => write!(f, "tmux {} failed: {said}", self.word),
+        match self {
+            ReadFail::Call { word, err } => match err {
+                TmuxError::NoAnswer => f.write_str(&no_answer(Some(word))),
+                TmuxError::Unreachable => write!(f, "tmux {word} failed: {UNREACHABLE}"),
+                TmuxError::Failed(said) => write!(f, "tmux {word} failed: {said}"),
+            },
+            ReadFail::Listing(why) => f.write_str(why),
         }
     }
 }
@@ -1869,7 +1917,7 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
 
 /// One pane by id.
 pub fn one_pane(id: &str) -> Option<Pane> {
-    let found = list_panes()?.into_iter().find(|p| p.id == id);
+    let found = list_panes().ok()?.into_iter().find(|p| p.id == id);
     Some(found.unwrap_or(Pane {
         id: id.to_string(),
         ..Default::default()
@@ -2106,10 +2154,10 @@ impl Field {
 
 const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup, a `list-panes -f` filter, and the first
-/// field of [`pane_listing`]'s rows, where a filter its time limit cut would drop the row whole
-/// (#2700, #2718). On tmux
-/// next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
+/// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
+/// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
+/// cut would drop the row whole (#2700, #2718), and the popup test of `panestate`'s agent sum. On
+/// tmux next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
 /// tmux 3.8 prints 0 or 1, never empty. A copy of scripts/lib/fmt.sh's `COCKPIT_NOT_POPUP`.
@@ -2159,9 +2207,14 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
     }
 }
 
-/// `None` when the list-panes call itself failed: no tmux, not "no agents".
-pub fn list_panes() -> Option<Vec<Pane>> {
-    list_fleet(GIT_WAIT).ok().map(|f| f.panes)
+/// `Err` says why there is no list, not "no agents": [`UNREACHABLE`] for a tmux call that failed,
+/// as `--rows` and `--json` have said, or a listing tmux cut at each read in its own words
+/// ([`ReadFail::Listing`], #2718).
+pub fn list_panes() -> Result<Vec<Pane>, String> {
+    list_fleet(GIT_WAIT).map(|f| f.panes).map_err(|e| match e {
+        ReadFail::Call { .. } => UNREACHABLE.to_string(),
+        ReadFail::Listing(why) => why,
+    })
 }
 
 /// One fleet read ([`list_fleet`]).
@@ -2176,16 +2229,20 @@ pub struct Fleet {
     pub poll_err: String,
 }
 
-/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]). A
-/// list-panes call that fails gives the [`ReadFail`] that names it, its word off the call's own
-/// argv (#2378). `wait` is how long it waits for the git scans it starts ([`fill_git_at`]):
-/// the board passes none, as its next read takes what lands.
+/// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
+/// the one pane listing ([`pane_listing`], #2718). A list-panes call that fails gives the
+/// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
+/// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
+/// waits for the git scans it starts ([`fill_git_at`]): the board passes none, as its next read
+/// takes what lands.
 pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
-    let args = ["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS];
-    let out = tmux_said(&args).map_err(|err| ReadFail {
-        word: call_word(&args).into(),
-        err,
+    let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {
+        Reread::Tmux(err) => ReadFail::Call {
+            word: "list-panes".into(),
+            err,
+        },
+        e => ReadFail::Listing(listing_why(e)),
     })?;
     let mut sessions = std::collections::BTreeSet::new();
     // #1738: the global every row holds; none with no row
@@ -2196,7 +2253,7 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     // board runs is named at the next (#1814)
     let accounts = accounts::listed();
     let roots = transcript::roots(&accounts);
-    for l in out.lines() {
+    for l in &rows {
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
         if f.len() < FIELDS_N {
@@ -2541,22 +2598,17 @@ pub struct LayoutPane {
     pub resume_dir: Option<String>,
 }
 
-/// What [`layout_panes`] and [`listing_why`] say when tmux cut the listing at each of
-/// [`READ_TRIES`] reads.
-pub(crate) const LISTING_CUT: &str = "tmux cut the pane listing three times";
-
-const _: () = assert!(READ_TRIES == 3, "LISTING_CUT says three");
-
-/// Why [`pane_listing`] gave no rows, in words: [`LISTING_CUT`] for a listing tmux cut at each
+/// Why [`pane_listing`] gave no rows, in words: [`cut_words`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
-/// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the sweep's list of
-/// config dirs (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its
-/// own for one arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`)
-/// words the same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`,
-/// not [`LISTING_CUT`], and each arm also tells whether the tick ends late.
+/// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the fleet's
+/// ([`list_fleet`]), the sessions list (`sessions::fetch`), the sweep's list of config dirs
+/// (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its own for one
+/// arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`) words the
+/// same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`, not
+/// [`cut_words`], and each arm also tells whether the tick ends late.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
-        Reread::Cut(_) => LISTING_CUT.to_string(),
+        Reread::Cut(_) => cut_words("pane listing"),
         Reread::Tmux(e) => e.to_string(),
         Reread::Bad(why) => why,
     }
@@ -2565,7 +2617,7 @@ pub(crate) fn listing_why(e: Reread) -> String {
 /// Why [`layout_panes`] gave no panes.
 #[derive(Debug)]
 pub enum Unlisted {
-    /// tmux's format time limit cut the listing at each read: [`LISTING_CUT`]
+    /// tmux's format time limit cut the listing at each read: [`cut_words`]
     Cut,
     /// the read that failed, or an agent list that is empty
     Failed(String),
@@ -2574,7 +2626,7 @@ pub enum Unlisted {
 impl std::fmt::Display for Unlisted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unlisted::Cut => f.write_str(LISTING_CUT),
+            Unlisted::Cut => f.write_str(&cut_words("pane listing")),
             Unlisted::Failed(why) => f.write_str(why),
         }
     }
