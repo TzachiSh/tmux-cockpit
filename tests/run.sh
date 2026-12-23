@@ -36885,10 +36885,17 @@ loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for t
 -cxF -- "$kpl 28 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep -cxF -- \
 "$kpl 37 by 2, so make the window bigger" "$KPD/calls")|$(grep -cxF -- \
 "$kpl 31 by 1, so make the window bigger" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+    # The calls log is written before the real tmux runs, so each message is waited for in the
+    # server's messages, then the modes are read for 3 s, then the lines counted: a late second
+    # line is counted too.
     kpl="cockpit: tmux opens no popup under 3 cells, and this one would be"
+    for kpn in "36 by 2" "28 by 2" "37 by 2" "31 by 1"; do
+        until_out '[1-9]*' kp_msgs "$kpl $kpn" >/dev/null
+    done
+    kpm=$(kp_calm)
     is "#2765: a client under 3 cells gets each line once, and no pane goes to view mode" \
        "1|2|1|1|0|0" "$(kp_msgs "$kpl 36 by 2")|$(kp_msgs "$kpl 28 by 2")|$(kp_msgs \
-"$kpl 37 by 2")|$(kp_msgs "$kpl 31 by 1")|$(kp_calm)"
+"$kpl 37 by 2")|$(kp_msgs "$kpl 31 by 1")|$kpm"
     rc_size "$KPS" "$KPO" 0 80x24
 }
 # K9 (#2627): key-popup called with a client's size, as a key calls it. The hint names an option
@@ -36941,9 +36948,11 @@ loaded_on "$KPS" "#2765: a popup tmux refuses on a press says it once" && {
     : > "$KPD/calls"; kp_plain
     "$TMUX_REAL" -L "$KPS" set-environment -g KP_SAY "no popup on a press" >/dev/null 2>&1
     kp_press "$KPA" w
-    until_file "$KPD/calls" "*tmux opened no popup: no popup on a press*"
+    kpl="cockpit: tmux opened no popup: no popup on a press"
+    until_out '[1-9]*' kp_msgs "$kpl" >/dev/null
+    kpm=$(kp_calm)
     is "#2765: a popup tmux refuses on a press says it once, and no pane goes to view mode" \
-       "1|0|0" "$(kp_msgs "cockpit: tmux opened no popup: no popup on a press")|$(kp_calm)"
+       "1|0|0" "$(kp_msgs "$kpl")|$kpm"
     "$TMUX_REAL" -L "$KPS" set-environment -gu KP_SAY >/dev/null 2>&1
 }
 # K4: key-popup checks its words before it asks tmux: a pane that is no pane id (as tmux-jump
@@ -37016,8 +37025,11 @@ kpl+=" gets no popup, so no popup opened"
 until_file "$KPD/calls" "*$kpl*"
 is "#2627: a control-mode client's press says it gets no popup" "1|0" \
    "$(grep -cxF -- "$kpl" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+kpl="cockpit: key-popup has no client height: a control-mode client"
+until_out '[1-9]*' kp_msgs "$kpl" >/dev/null
+kpm=$(kp_calm)
 is "#2765: a control-mode press, a size it cannot read, says it once, no pane in view mode" \
-   "1|0|0" "$(kp_msgs "cockpit: key-popup has no client height: a control-mode client")|$(kp_calm)"
+   "1|0|0" "$(kp_msgs "$kpl")|$kpm"
 # K12 (#2627): A presses t, then B. The agents list takes no pane and no client, so each popup's
 # command is the mark and the script alone, at the fixed 78% by 40%, on the client that pressed.
 # It runs last: a bound display-popup, as t was before, opens a real popup that waits for a key
@@ -37038,6 +37050,7 @@ loaded_on "$KPS" "#2627: the agents key opens each client's popup on its own cli
 wait "$KPPIDC" 2>/dev/null
 unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_said kp_small kp_cockpit kp_modes kp_calm \
     kp_plain kp_msgs
+unset kpm kpn
 rm -rf "$KPD"
 fi
 

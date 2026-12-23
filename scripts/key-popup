@@ -19,10 +19,10 @@ case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 
 pane=${2:-} client=${1:-}
 # run-shell -b sends the job's stderr nowhere (tmux 3.8 job.c, as in #2552), so a refusal is
-# said on the client's status line, by lib/fmt.sh's say_to. Each exits 0 after it: run-shell -b
-# shows a job that exits non-zero in the pressed pane's view mode, "returned 1", and that mode
-# takes the user's keys until q (#493, #2765). Only a missing lib/fmt.sh exits 1: there is no
-# say_to to say it with.
+# said on the client's status line, by lib/fmt.sh's say_to; with no client, as in a run by hand,
+# say_to writes it to stderr. Each exits 0 after it: run-shell -b shows a job that exits non-zero
+# in the pressed pane's view mode, "returned 1", and that mode takes the user's keys until q
+# (#493, #2765). Only a missing lib/fmt.sh exits 1: there is no say_to to say it with.
 say() { say_to "$client" "$1"; }
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" ||   # is_pane, pane_refusal
