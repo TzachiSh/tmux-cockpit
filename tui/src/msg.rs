@@ -1,5 +1,6 @@
-//! `cockpit-tui msg send|read|who` (#1575, epic #1573): one agent session's message to another,
-//! kept in a private store under XDG state, and the sessions that can receive one.
+//! `cockpit-tui msg send|read|list|who` (#1575, epic #1573): one agent session's message to
+//! another, kept in a private store under XDG state, a session's unread messages (#2670), and the
+//! sessions that can receive one.
 //! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
 use crate::data::gitsafe::{BRANCH, OnBranch, Said, branch_said};
@@ -13,6 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>
        cockpit-tui msg read --session <id> <msg_id>
+       cockpit-tui msg list --launcher <path> --session <id>
        cockpit-tui msg who";
 /// Why a send with no `--launcher` is refused: it was run as the board itself, so its fetch line
 /// would name the board, and the receiver's read would skip scripts/cockpit-msg, which takes the
@@ -20,8 +22,9 @@ const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id
 const DIRECT: &str = "send runs only through scripts/cockpit-msg, which names itself in the fetch line: run cockpit-msg send";
 /// The summary line's bytes, its newline not counted.
 const SUMMARY_MAX: usize = 200;
-/// What a send reads of the summary file: a line at the most, its newline, and one byte more
-/// to tell a longer file. SUMMARY_MAX + 2, written out so it stays a constant.
+/// What a send reads of the summary file, and list of a stored summary: a line at the most, its
+/// newline, and one byte more to tell a longer file. SUMMARY_MAX + 2, written out so it stays a
+/// constant.
 const SUMMARY_READ: u64 = 202;
 /// The calling pane's id and session in one display-message: a pane that is not there
 /// answers with no id, or with another one.
@@ -31,8 +34,20 @@ const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
 const DETACHED: &str = "(no branch)";
 const NO_REPO: &str = "(no repo)";
 const NO_FOLDER: &str = "(no folder)";
+/// The most links [`chain`] follows, so a loop of links or a long chain cannot hold up a list or
+/// a read (#2676). A pane's /clears past it leave their oldest folders out of the walk.
+const LINKS_MAX: usize = 16;
+/// What [`chain`] reads of a link: a session id, its newline, and one byte more to tell a longer
+/// file.
+const LINK_READ: u64 = 38;
+/// Who's stderr line when a pane's label field is empty, in [`crate::data::AGENTS_UNREAD`]'s words
+/// (#2683).
+fn unlabeled_line() -> String {
+    format!("cockpit-tui: msg: who leaves a label empty: {}", crate::data::AGENTS_UNREAD)
+}
 
-/// What a command reads from outside. [`main`] hands it the real ones, a test its own.
+/// What a command reads from outside, and the line it says on stderr without ending. [`main`]
+/// hands it the real ones, a test its own.
 trait World {
     fn var(&self, name: &str) -> Option<String>;
     fn tmux(&self, args: &[&str]) -> Option<String>;
@@ -43,9 +58,12 @@ trait World {
     fn git(&self, dir: &str, args: &[&str]) -> Said;
     fn now(&self) -> SystemTime;
     fn random(&self) -> io::Result<[u8; 16]>;
-    /// Whether `path` is a file, or why it cannot be looked at: the launcher a send's fetch line
-    /// names (#1751).
+    /// Whether `path` is a file, or why it cannot be looked at: the launcher the fetch lines of a
+    /// send and of a list name (#1751, #2670).
     fn is_file(&self, path: &Path) -> io::Result<bool>;
+    /// A line on stderr that ends nothing: who's word on the labels it could not read (#2683), and
+    /// the walk's on a link past its bound (#2676).
+    fn note(&self, line: &str);
 }
 
 struct Os;
@@ -80,6 +98,10 @@ impl World for Os {
     fn is_file(&self, path: &Path) -> io::Result<bool> {
         std::fs::metadata(path).map(|m| m.is_file())
     }
+
+    fn note(&self, line: &str) {
+        crate::out::err_line(line);
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -106,6 +128,10 @@ enum Cmd {
     Read {
         session: String,
         id: String,
+    },
+    List {
+        launcher: String,
+        session: String,
     },
     Who,
 }
@@ -146,6 +172,10 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
             session: session.into(),
             id: id.into(),
         }),
+        ["list", "--launcher", launcher, "--session", session] => Ok(Cmd::List {
+            launcher: launcher.into(),
+            session: session.into(),
+        }),
         ["who"] => Ok(Cmd::Who),
         _ => Err(Fail::Usage),
     }
@@ -169,6 +199,10 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
             let me = caller(w, &session)?;
             read(w, &me, &id, out)?;
         }
+        Cmd::List { launcher, session } => {
+            let me = caller(w, &session)?;
+            list(w, &me, &launcher, out)?;
+        }
         Cmd::Who => who(w, out)?,
     }
     Ok(())
@@ -176,14 +210,16 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
 
 /// The sessions that can receive: a [`who_line`] for each of the [`receivers`], all off one
 /// list of the panes, in its order. The list is written once every line is known, so a refusal
-/// before that write prints none of it.
+/// before that write prints none of it. A pane whose label is unread, as tmux did not answer the
+/// read of the agent list, has an empty label field, and once the list is out one [`unlabeled_line`]
+/// line on stderr says why, however many such panes (#2683).
 fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
     let panes = listed_panes(w)?;
     if !panes.iter().any(|p| p.id == pane) {
         return Err(format!("pane {pane} is not a pane of this tmux server"));
     }
-    let mut list = String::new();
+    let (mut list, mut unlabeled) = (String::new(), false);
     for (sid, p) in receivers(&panes) {
         // git -C runs only in a folder: an empty one would read the cwd's repo
         let branch = if crate::data::workdir::holds(&p.dir) {
@@ -191,10 +227,17 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
         } else {
             NO_FOLDER.to_string()
         };
-        list.push_str(&who_line(&sid, &branch, &p.dir));
+        // `cockpit-tui label`'s spelling, its dot always `·`
+        let label = p.label.as_ref().map(|l| l.spelled("·"));
+        unlabeled |= label.is_none();
+        list.push_str(&who_line(&sid, &branch, &p.dir, label.as_deref().unwrap_or("")));
     }
     let said = out.write_all(list.as_bytes()).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the list: {e}"))
+    said.map_err(|e| format!("cannot print the list: {e}"))?;
+    if unlabeled {
+        w.note(&unlabeled_line());
+    }
+    Ok(())
 }
 
 /// The branch `dir` is on, as gitsafe's [`branch_said`] reads git's answer to [`BRANCH`]: a
@@ -212,12 +255,16 @@ fn branch_of(dir: &str, said: Said) -> Result<String, String> {
     }
 }
 
-/// One line of who, `<session>\t<branch>\t<folder>`. [`crate::pick::clean`] makes a tab in a
-/// field a space and drops a newline and any other character [`crate::pick::breaks_line`] names,
-/// so no field can start another field or another line.
-fn who_line(sid: &str, branch: &str, dir: &str) -> String {
+/// One line of who, `<session>\t<branch>\t<folder>\t<label>`. The session is the address, and the
+/// label, how a message names the pane, only helps a reader find it: two panes can share one. The
+/// label comes last, so a board older than it prints the same first three fields.
+/// [`crate::pick::clean`] makes a tab in a field a space and drops a newline and any other
+/// character [`crate::pick::breaks_line`] names, so no field can start another field or another
+/// line. The label keeps its first [`crate::data::LABEL_MAX`] characters.
+fn who_line(sid: &str, branch: &str, dir: &str, label: &str) -> String {
     let clean = crate::pick::clean;
-    format!("{}\t{}\t{}\n", clean(sid), clean(branch), clean(dir))
+    let label: String = clean(label).chars().take(crate::data::LABEL_MAX).collect();
+    format!("{}\t{}\t{}\t{label}\n", clean(sid), clean(branch), clean(dir))
 }
 
 /// The calling session (epic #1573, D9): the session the pane `$TMUX_PANE` publishes, which
@@ -270,15 +317,16 @@ fn is_id(s: &str) -> bool {
     (16..=64).contains(&s.len()) && crate::panel::changes::is_hex(s)
 }
 
-/// The panes of [`World::panes`], the list who prints and send checks, or the refusal with why
-/// there is none: tmux's words for a failed call, or that it cut the listing at each read (#2718).
+/// The panes of [`World::panes`], the list who prints and send and list check, or the refusal
+/// with why there is none: tmux's words for a failed call, or that it cut the listing at each
+/// read (#2718).
 fn listed_panes(w: &dyn World) -> Result<Vec<PaneDir>, String> {
     w.panes().map_err(|why| format!("cannot list the panes of this tmux server: {why}"))
 }
 
 /// The sessions that can receive (#1668): each pane of `panes` that publishes a session, with
-/// that session's id, in the list's order. who prints each, and send takes a `<to>` only when it
-/// is one of them.
+/// that session's id, in the list's order. who prints each, send takes a `<to>` only when it is
+/// one of them, and list a `--session` likewise.
 fn receivers(panes: &[PaneDir]) -> impl Iterator<Item = (String, &PaneDir)> {
     panes.iter().filter_map(|p| sid_hex(&p.session).map(|s| (s, p)))
 }
@@ -406,10 +454,16 @@ fn launcher_word(w: &dyn World, launcher: &str) -> Result<String, String> {
 }
 
 /// What a send prints once the message is stored (#1583): the msg_id, the summary as stored, and
-/// the command that prints the body for the receiver, the launcher's read, `launcher` being its
-/// path as one shell word ([`launcher_word`], #1751).
+/// the [`fetch`] line.
 fn sent_lines(id: &str, summary: &str, launcher: &str, to: &str) -> String {
-    format!("{id}\n{summary}\n{launcher} read --session {to} {id}\n")
+    format!("{id}\n{summary}\n{}\n", fetch(launcher, to, id))
+}
+
+/// The command that prints the body of message `id` for its receiver `to`, the launcher's read,
+/// `launcher` being its path as one shell word ([`launcher_word`], #1751). A send prints it, and
+/// list names it for each message (#2670).
+fn fetch(launcher: &str, to: &str, id: &str) -> String {
+    format!("{launcher} read --session {to} {id}")
 }
 
 /// 16 random bytes as 32 lowercase hex.
@@ -521,20 +575,102 @@ fn read_stored(path: &Path, cap: u64) -> Result<Vec<u8>, Bad> {
 }
 
 /// The body of message `id` to `me` on `out`, every time, then its read marker once it is
-/// printed.
+/// printed, in the folder that holds it ([`holder`]).
 fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), String> {
     if !is_id(id) {
         return Err("the msg_id given is not 16 to 64 lowercase hex".into());
     }
     let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
     let (msg, refs) = (root.join("msg"), root.join("refs"));
-    let inbox = msg.join(me);
     let uid = euid();
-    for dir in [&msg, &inbox, &refs] {
+    for dir in [&msg, &refs] {
         if !present_dir(dir, uid)? {
             return Err(format!("no message {id} for session {me}"));
         }
     }
+    let held = holder(w, &msg, me, id)?;
+    let inbox = msg.join(&held);
+    envelope_in(&inbox, id, &held)?;
+    let body = stored_ref(&refs, id, "body", "md", u64::MAX)?;
+    let said = out.write_all(&body).and_then(|()| out.flush());
+    said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
+    mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+}
+
+/// The session whose folder in `msg` holds message `id` to `me` (#2676): `me`'s own, else the
+/// first older one of [`chain`] that holds it. Only a whole pane list tells which older folders
+/// are still `me`'s, so with none the message must be in `me`'s own, and the refusal says why no
+/// other folder was read.
+fn holder(w: &dyn World, msg: &Path, me: &str, id: &str) -> Result<String, String> {
+    let holds = |s: &str| -> Result<bool, String> {
+        let inbox = msg.join(s);
+        if !present_dir(&inbox, euid())? {
+            return Ok(false);
+        }
+        match std::fs::symlink_metadata(inbox.join(format!("{id}.json"))) {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(format!("cannot read message {id}: {e}")),
+        }
+    };
+    if holds(me)? {
+        return Ok(me.to_string());
+    }
+    let unlisted = |why: String| {
+        format!("no message {id} in the folder of session {me}, and the folders of its sessions before a /clear went unread: {why}")
+    };
+    let live: Vec<String> = receivers(&listed_panes(w).map_err(unlisted)?).map(|(s, _)| s).collect();
+    for held in chain(w, msg, me, &live)?.into_iter().skip(1) {
+        if holds(&held)? {
+            return Ok(held);
+        }
+    }
+    Err(format!("no message {id} for session {me}"))
+}
+
+/// The folders in `msg` whose mail is `me`'s, by their session ids, `me`'s own first (#2676).
+/// Each /clear in a pane links its new session's folder to the old one's, `<new>.prev` holding
+/// the old id and a newline (the hook's session plugin), the id in the one form [`sid_hex`]
+/// takes. The walk ends at a folder with no link, at an id it has seen, at one a pane of `live`
+/// publishes, whose folder is that session's own again (a `claude --resume`), or after
+/// [`LINKS_MAX`] links, where a link one further gets a note on stderr ([`World::note`]) that names
+/// it, as its mail is left out. A link that cannot be read, or holds anything else, is a refusal that names it.
+fn chain(w: &dyn World, msg: &Path, me: &str, live: &[String]) -> Result<Vec<String>, String> {
+    let mut ids = vec![me.to_string()];
+    while ids.len() <= LINKS_MAX {
+        let link = msg.join(format!("{}.prev", ids[ids.len() - 1]));
+        let text = match read_stored(&link, LINK_READ) {
+            Ok(text) => text,
+            Err(Bad::Missing) => break,
+            Err(Bad::Link) => {
+                return Err(format!(
+                    "{} is a symbolic link; a link to an older session is read only as a file",
+                    shown(&link)
+                ));
+            }
+            Err(Bad::NotFile) => return Err(format!("{} is not a regular file", shown(&link))),
+            Err(Bad::Io(e)) => return Err(format!("cannot read {}: {e}", shown(&link))),
+        };
+        let old = std::str::from_utf8(&text).ok().and_then(|t| t.strip_suffix('\n')).and_then(sid_hex);
+        let old = old.ok_or_else(|| format!("{} holds no session id", shown(&link)))?;
+        if ids.contains(&old) || live.contains(&old) {
+            break;
+        }
+        ids.push(old);
+    }
+    let past = msg.join(format!("{}.prev", ids[ids.len() - 1]));
+    if ids.len() > LINKS_MAX && std::fs::symlink_metadata(&past).is_ok() {
+        w.note(&format!(
+            "cockpit-tui: msg: {LINKS_MAX} links to older sessions were followed, and {} names one more, whose mail is left out",
+            shown(&past)
+        ));
+    }
+    Ok(ids)
+}
+
+/// The envelope of message `id` in `me`'s `inbox`, a regular file of at most [`FILE_MAX`] bytes
+/// that passes [`check_envelope`]: what read and list take of it.
+fn envelope_in(inbox: &Path, id: &str, me: &str) -> Result<Vec<u8>, String> {
     let text = read_stored(&inbox.join(format!("{id}.json")), FILE_MAX + 1).map_err(|bad| match bad {
         Bad::Missing => format!("no message {id} for session {me}"),
         Bad::Link => format!("message {id} is a symbolic link; envelopes are read only as files"),
@@ -545,15 +681,89 @@ fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), St
         return Err(format!("message {id} is over {FILE_MAX} bytes"));
     }
     check_envelope(&text, id, me)?;
-    let body = read_stored(&refs.join(format!("{id}.md")), u64::MAX).map_err(|bad| match bad {
-        Bad::Missing => format!("message {id} has no body in refs/"),
-        Bad::Link => format!("the body of message {id} is a symbolic link; refs are read only as files"),
-        Bad::NotFile => format!("the body of message {id} is not a regular file"),
-        Bad::Io(e) => format!("cannot read the body of message {id}: {e}"),
-    })?;
-    let said = out.write_all(&body).and_then(|()| out.flush());
-    said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
-    mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+    Ok(text)
+}
+
+/// The `what` of message `id` in `refs`, the file `<id>.<ext>`, at most `cap` bytes of it: the
+/// body read prints, or the summary list prints.
+fn stored_ref(refs: &Path, id: &str, what: &str, ext: &str, cap: u64) -> Result<Vec<u8>, String> {
+    read_stored(&refs.join(format!("{id}.{ext}")), cap).map_err(|bad| match bad {
+        Bad::Missing => format!("message {id} has no {what} in refs/"),
+        Bad::Link => format!("the {what} of message {id} is a symbolic link; refs are read only as files"),
+        Bad::NotFile => format!("the {what} of message {id} is not a regular file"),
+        Bad::Io(e) => format!("cannot read the {what} of message {id}: {e}"),
+    })
+}
+
+/// The messages to `me` that no read has marked, one line each (#2670):
+/// `<msg_id>\t<from>\t<summary>\t<fetch line>`, oldest first by the envelope's timestamp, then by
+/// msg_id. `me` must be a session a pane of the list publishes, as send's `<to>` must: a pane the
+/// list leaves out, a cockpit popup, passes [`caller`] and is refused here. A name in the inbox
+/// that is no `<msg_id>.json` is no envelope, as put's temp files and read/ are not, and is left
+/// out. Each envelope listed is held as read holds it ([`envelope_in`]), and its summary to
+/// [`summary_line`]: one that fails is a refusal that names it, never a skip. The older folders
+/// [`chain`] links to `me`'s are listed with it, each held to its own session (#2676). A list
+/// marks nothing and makes no folder: with no inbox it is empty. It is written once every line is
+/// known, so a refusal prints none of it.
+fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<(), String> {
+    let live: Vec<String> = receivers(&listed_panes(w)?).map(|(s, _)| s).collect();
+    if !live.iter().any(|s| s == me) {
+        return Err("no pane of this tmux server publishes the session given as --session".into());
+    }
+    let word = launcher_word(w, launcher)?;
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    let (msg, refs) = (root.join("msg"), root.join("refs"));
+    let uid = euid();
+    if !present_dir(&msg, uid)? {
+        return Ok(());
+    }
+    // held to the folder rule here; a refs/ that is not there leaves each summary missing
+    present_dir(&refs, uid)?;
+    let mut rows = Vec::new();
+    for held in chain(w, &msg, me, &live)? {
+        unread(&msg.join(&held), &refs, &held, me, &word, &mut rows)?;
+    }
+    rows.sort();
+    let lines: String = rows.into_iter().map(|(_, _, line)| line).collect();
+    let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
+    said.map_err(|e| format!("cannot print the list: {e}"))
+}
+
+/// The [`list_line`] of each message in `inbox`, the folder of the session `held`, that no read
+/// has marked, added to `rows`. A folder that is not there holds none.
+fn unread(inbox: &Path, refs: &Path, held: &str, me: &str, launcher: &str, rows: &mut Vec<(String, String, String)>) -> Result<(), String> {
+    let uid = euid();
+    if !present_dir(inbox, uid)? {
+        return Ok(());
+    }
+    let marks = inbox.join("read");
+    let marked = present_dir(&marks, uid)?;
+    let cannot = |e: io::Error| format!("cannot read {}: {e}", shown(inbox));
+    for entry in std::fs::read_dir(inbox).map_err(cannot)? {
+        let name = entry.map_err(cannot)?.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".json")).filter(|n| is_id(n)) else {
+            continue;
+        };
+        let seen = marked && marks.join(id).try_exists().map_err(cannot)?;
+        if !seen {
+            rows.push(list_line(inbox, refs, id, held, me, launcher)?);
+        }
+    }
+    Ok(())
+}
+
+/// Message `id`'s line of [`list`], after its timestamp and msg_id, which it sorts by. Its
+/// envelope is held to `held`, the session whose folder keeps it, and its fetch line is `me`'s.
+/// The sender is cleaned as who cleans a field ([`who_line`]); the msg_id, the summary and the
+/// fetch line passed their checks.
+fn list_line(inbox: &Path, refs: &Path, id: &str, held: &str, me: &str, launcher: &str) -> Result<(String, String, String), String> {
+    let v: Value = serde_json::from_slice(&envelope_in(inbox, id, held)?).unwrap_or_default();
+    let (Some(ts), Some(from)) = (v["timestamp"].as_str(), v["from"].as_str()) else {
+        return Err(format!("message {id} names no sender or no time"));
+    };
+    let summary = summary_line(&stored_ref(refs, id, "summary", "txt", SUMMARY_READ)?).map_err(|why| format!("message {id}: {why}"))?;
+    let line = format!("{id}\t{}\t{summary}\t{}\n", crate::pick::clean(from), fetch(launcher, me, id));
+    Ok((ts.to_string(), id.to_string(), line))
 }
 
 /// `Ok` when `text`, stored as message `id` for `me`, is that message: an agent-message v2
@@ -591,6 +801,7 @@ fn mark(dir: &Path, id: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::Label;
     use std::cell::RefCell;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::process::{Command, Stdio};
@@ -661,6 +872,8 @@ mod tests {
         calls: RefCell<Vec<String>>,
         /// is_file's answer for the launcher, `Err` holding the error's words (#1583, #1751)
         launcher_file: Result<bool, &'static str>,
+        /// each note, in order (#2683)
+        notes: RefCell<Vec<String>>,
     }
 
     impl World for Fake {
@@ -698,6 +911,10 @@ mod tests {
         fn is_file(&self, _: &Path) -> io::Result<bool> {
             self.launcher_file.map_err(io::Error::other)
         }
+
+        fn note(&self, line: &str) {
+            self.notes.borrow_mut().push(line.into());
+        }
     }
 
     /// A run from pane %1, which publishes A, on a server whose list holds %1 publishing A and %2
@@ -716,6 +933,7 @@ mod tests {
             now: UNIX_EPOCH + Duration::from_secs(NOW),
             calls: RefCell::default(),
             launcher_file: Ok(true),
+            notes: RefCell::default(),
         }
     }
 
@@ -862,7 +1080,7 @@ mod tests {
     #[test]
     fn exit_code_is_0_1_or_2_with_the_line_that_says_why() {
         assert_eq!(exit_code(Ok(())), (0, None));
-        let usage = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg who";
+        let usage = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg list --launcher <path> --session <id>\n       cockpit-tui msg who";
         assert_eq!(exit_code(Err(Fail::Usage)), (2, Some(usage.to_string())));
         let refused = exit_code(Err(Fail::Refused("why".into())));
         assert_eq!(refused, (1, Some("cockpit-tui: msg: why".to_string())));
@@ -1715,13 +1933,484 @@ mod tests {
         assert!(!read.join(ID).exists());
     }
 
-    /// A pane of pane_dirs' list that publishes `session` and works in `dir`.
+    /// B lists its unread messages.
+    fn list_b(t: &Path) -> (Result<(), Fail>, String) {
+        go(&as_b(world(t)), &["list", "--launcher", LAUNCHER, "--session", HB])
+    }
+
+    /// A message from A to B with the summary given, the random bytes `r` and the clock `secs`
+    /// past NOW.
+    fn sent_at(t: &Path, secs: u64, r: [u8; 16], summary: &str) {
+        let mut w = world(t);
+        (w.random, w.now) = (Some(r), UNIX_EPOCH + Duration::from_secs(NOW + secs));
+        assert_eq!(send_ab(&w, t, summary, "b\n").0, Ok(()));
+    }
+
+    /// The line list prints for message `id` from A to B.
+    fn line_b(id: &str, summary: &str) -> String {
+        format!("{id}\t{HA}\t{summary}\t'{LAUNCHER}' read --session {HB} {id}\n")
+    }
+
+    #[test]
+    fn list_is_taken_in_its_one_shape() {
+        let t = Tmp::new("listshape");
+        assert_eq!(list_b(&t), (Ok(()), String::new()));
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let bads: [&[&str]; 7] = [
+            &["list"],
+            &["list", "--session", HB],
+            &["list", "--launcher", LAUNCHER],
+            &["list", "--launcher", LAUNCHER, "--session"],
+            &["list", "--launcher", LAUNCHER, "--session", HB, "x"],
+            &["list", "--session", HB, "--launcher", LAUNCHER],
+            &["list", "--launcher", LAUNCHER, "--sess", HB],
+        ];
+        for bad in bads {
+            assert_eq!(parse(&args(bad)), Err(Fail::Usage), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn list_prints_each_unread_message_oldest_first_with_its_fetch_line() {
+        let t = Tmp::new("listorder");
+        let (old, new) = ("ab".repeat(16), "cd".repeat(16));
+        sent_at(&t, 0, [0xab; 16], "first\n");
+        sent_at(&t, 1, [0xcd; 16], "third\n");
+        sent_at(&t, 1, RAND, "second\n");
+        let all = [line_b(&old, "first"), line_b(ID, "second"), line_b(&new, "third")].concat();
+        assert_eq!(list_b(&t), (Ok(()), all), "by time, then by msg_id");
+        assert_eq!(read_b(&t), (Ok(()), "b\n".into()));
+        let left = [line_b(&old, "first"), line_b(&new, "third")].concat();
+        assert_eq!(list_b(&t), (Ok(()), left), "a message read is left out");
+    }
+
+    #[test]
+    fn list_of_an_empty_or_absent_inbox_prints_nothing_and_makes_no_folder() {
+        let t = Tmp::new("listnone");
+        assert_eq!(list_b(&t), (Ok(()), String::new()));
+        assert!(!t.join("state").exists(), "no store, and none is made");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let before = tree(&t.root());
+        let a = go(&world(&t), &["list", "--launcher", LAUNCHER, "--session", HA]);
+        assert_eq!(a, (Ok(()), String::new()));
+        assert_eq!(tree(&t.root()), before, "A has no inbox, and none is made");
+        std::fs::remove_file(t.root().join(format!("msg/{HB}/{ID}.json"))).unwrap();
+        assert_eq!(list_b(&t), (Ok(()), String::new()), "an empty inbox");
+    }
+
+    #[test]
+    fn list_leaves_out_names_that_are_no_envelope() {
+        let t = Tmp::new("listnames");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let inbox = t.root().join(format!("msg/{HB}"));
+        std::fs::write(inbox.join(format!(".{ID}.json.1.new")), "half").unwrap();
+        std::fs::write(inbox.join(format!("{ID}.json.bak")), "{}").unwrap();
+        std::fs::write(inbox.join("0123.json"), "{}").unwrap();
+        std::fs::create_dir(inbox.join("read")).unwrap();
+        std::fs::set_permissions(inbox.join("read"), std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")));
+    }
+
+    #[test]
+    fn list_refuses_a_message_that_fails_its_checks_and_prints_none() {
+        let t = Tmp::new("listbad");
+        sent_at(&t, 0, [0xab; 16], "fine\n");
+        let summary = t.root().join(format!("refs/{ID}.txt"));
+        let to_a = ENVELOPE.replacen(&format!(r#""to":"{HB}""#), &format!(r#""to":"{HA}""#), 1);
+        stored(&t, &to_a, "b\n");
+        std::fs::write(&summary, "hi\n").unwrap();
+        let not_b = no(&format!("message {ID} is not addressed to session {HB}"));
+        assert_eq!(list_b(&t), (not_b, String::new()));
+        let no_time = || no(&format!("message {ID} names no sender or no time"));
+        let ts = r#""timestamp":"2026-11-28T08:07:05Z""#;
+        stored(&t, &ENVELOPE.replacen(ts, r#""timestamp":7"#, 1), "b\n");
+        assert_eq!(list_b(&t), (no_time(), String::new()));
+        stored(&t, &ENVELOPE.replacen(&format!(r#""from":"{HA}""#), r#""from":null"#, 1), "b\n");
+        assert_eq!(list_b(&t), (no_time(), String::new()));
+        stored(&t, ENVELOPE, "b\n");
+        std::fs::write(&summary, "run `ls`\n").unwrap();
+        let tick = no(&format!("message {ID}: the summary holds a backtick"));
+        assert_eq!(list_b(&t), (tick, String::new()));
+        std::fs::remove_file(&summary).unwrap();
+        let gone = no(&format!("message {ID} has no summary in refs/"));
+        assert_eq!(list_b(&t), (gone, String::new()));
+    }
+
+    #[test]
+    fn list_holds_session_to_the_pane() {
+        let t = Tmp::new("listcaller");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let w = world(&t);
+        let other = no("--session is not the session of pane %1");
+        assert_eq!(go(&w, &["list", "--launcher", LAUNCHER, "--session", HB]), (other, String::new()));
+        assert_eq!(*w.calls.borrow(), ["display-message -p -t %1 #{pane_id}\u{1f}#{@cockpit_session}"]);
+    }
+
+    /// caller() reads the pane alone, so a pane the list leaves out passes it: a cockpit popup
+    /// (#1248), or a pane whose session changed between the two reads.
+    #[test]
+    fn list_refuses_a_session_no_pane_of_the_list_publishes() {
+        let t = Tmp::new("listgone");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let mut w = as_b(world(&t));
+        w.panes = Ok(vec![listed("%1", UA, "")]);
+        let gone = no("no pane of this tmux server publishes the session given as --session");
+        assert_eq!(go(&w, &["list", "--launcher", LAUNCHER, "--session", HB]), (gone, String::new()));
+        let calls = ["display-message -p -t %2 #{pane_id}\u{1f}#{@cockpit_session}", "panes"];
+        assert_eq!(*w.calls.borrow(), calls);
+    }
+
+    #[test]
+    fn list_marks_nothing() {
+        let t = Tmp::new("listmarks");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let before = tree(&t.root());
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")));
+        assert_eq!(list_b(&t), (Ok(()), line_b(ID, "hi")), "a second list shows it again");
+        assert_eq!(tree(&t.root()), before);
+    }
+
+    #[test]
+    fn list_holds_the_store_folders_and_read_marks_to_the_folder_rule() {
+        let t = Tmp::new("listdirs");
+        let r = t.root();
+        for d in ["msg".to_string(), format!("msg/{HB}"), "refs".into(), format!("msg/{HB}/read")] {
+            assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+            std::fs::create_dir(r.join(format!("msg/{HB}/read"))).unwrap();
+            std::fs::set_permissions(r.join(format!("msg/{HB}/read")), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let dir = r.join(&d);
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+            let why = format!("{} is not a private folder: it has mode 750: chmod 700 it", dir.display());
+            assert_eq!(list_b(&t), (no(&why), String::new()), "{d}");
+            std::fs::remove_dir_all(&r).unwrap();
+        }
+    }
+
+    #[test]
+    fn list_says_when_it_cannot_print_the_list() {
+        let t = Tmp::new("listout");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let args = ["list", "--launcher", LAUNCHER, "--session", HB];
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        assert_eq!(run(&args, &as_b(world(&t)), &mut Shut), no("cannot print the list: closed"));
+    }
+
+    /// list cleans the sender as who cleans a field: a tab shows as a space, and a newline is
+    /// dropped, so the line keeps its four fields.
+    #[test]
+    fn list_shows_a_sender_with_a_tab_or_a_newline_cleaned() {
+        let t = Tmp::new("listfrom");
+        let from = ENVELOPE.replacen(&format!(r#""from":"{HA}""#), r#""from":"x\ty\nz""#, 1);
+        stored(&t, &from, "b\n");
+        std::fs::write(t.root().join(format!("refs/{ID}.txt")), "hi\n").unwrap();
+        let line = format!("{ID}\tx yz\thi\t'{LAUNCHER}' read --session {HB} {ID}\n");
+        assert_eq!(list_b(&t), (Ok(()), line));
+    }
+
+    /// A list whose fetch lines could not name their launcher refuses, as a send does, and prints
+    /// nothing.
+    #[test]
+    fn a_list_whose_launcher_cannot_be_named_refuses_and_prints_nothing() {
+        let t = Tmp::new("listlauncher");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let relative = "the launcher cockpit-msg is not an absolute path".to_string();
+        let cases: [(&str, Result<bool, &'static str>, String); 2] = [
+            ("cockpit-msg", Ok(true), relative),
+            (LAUNCHER, Err("gone"), format!("cannot stat the launcher {LAUNCHER}: gone")),
+        ];
+        for (launcher, file, why) in cases {
+            let mut w = as_b(world(&t));
+            w.launcher_file = file;
+            let listed = go(&w, &["list", "--launcher", launcher, "--session", HB]);
+            assert_eq!(listed, (no(&why), String::new()), "{launcher}");
+        }
+    }
+
+    /// #2676: the sessions a /clear made of B's pane, D and then E.
+    const UD: &str = "9b8c7d6e-5f40-4132-a4b5-c6d7e8f90a1b";
+    const HD: &str = "9b8c7d6e5f404132a4b5c6d7e8f90a1b";
+    const UE: &str = "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f";
+    const HE: &str = "c1d2e3f4a5b64c7d8e9f0a1b2c3d4e5f";
+
+    /// A message from A to the session `to`, by its hex, as [`sent_at`] sends one to B, from a
+    /// list that holds B in %3 and D in %2 too.
+    fn sent_to(t: &Path, to: &str, secs: u64, r: [u8; 16], summary: &str) {
+        let mut w = world(t);
+        w.panes = Ok(vec![listed("%1", UA, ""), listed("%2", UD, ""), listed("%3", UB, "")]);
+        (w.random, w.now) = (Some(r), UNIX_EPOCH + Duration::from_secs(NOW + secs));
+        std::fs::write(t.join("sum"), summary).unwrap();
+        std::fs::write(t.join("body"), "b\n").unwrap();
+        let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
+        assert_eq!(go(&w, &["send", "--launcher", LAUNCHER, "--session", HA, to, &s, &b]).0, Ok(()));
+    }
+
+    /// A run from pane %2 after a /clear made its session `sid`: the list holds %1 publishing A and
+    /// %2 publishing `sid`.
+    fn cleared(t: &Path, sid: &str) -> Fake {
+        let mut w = world(t);
+        w.vars[1].1 = "%2".into();
+        w.pane = Some(format!("%2\u{1f}{sid}\n"));
+        w.panes = Ok(vec![listed("%1", UA, ""), listed("%2", sid, "")]);
+        w
+    }
+
+    /// The link a /clear leaves: msg/<new>.prev holding `text`, in a private msg/.
+    fn linked(t: &Tmp, new: &str, text: &str) {
+        let msg = t.root().join("msg");
+        std::fs::create_dir_all(&msg).unwrap();
+        std::fs::set_permissions(&msg, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = msg.join(format!("{new}.prev"));
+        let _ = std::fs::remove_file(&link);
+        std::fs::write(link, text).unwrap();
+    }
+
+    fn list_as(w: &Fake, me: &str) -> (Result<(), Fail>, String) {
+        go(w, &["list", "--launcher", LAUNCHER, "--session", me])
+    }
+
+    fn read_as(w: &Fake, me: &str, id: &str) -> (Result<(), Fail>, String) {
+        go(w, &["read", "--session", me, id])
+    }
+
+    /// The line list prints to the session `me` for message `id` from A.
+    fn line_to(me: &str, id: &str, summary: &str) -> String {
+        format!("{id}\t{HA}\t{summary}\t'{LAUNCHER}' read --session {me} {id}\n")
+    }
+
+    /// #2676: after B's /clear, its pane's new session D lists B's unread messages with its own,
+    /// oldest first, each with D's fetch line, and reads one of B's. The read mark goes in B's
+    /// folder, which holds the message, and a list after it leaves the message out.
+    #[test]
+    fn a_clear_s_new_session_lists_and_reads_the_old_sessions_unread_mail() {
+        let t = Tmp::new("clearlist");
+        let (old, new) = ("ab".repeat(16), "cd".repeat(16));
+        sent_to(&t, HB, 0, [0xab; 16], "to b\n");
+        sent_to(&t, HB, 1, RAND, "read by b\n");
+        assert_eq!(read_b(&t), (Ok(()), "b\n".into()));
+        linked(&t, HD, &format!("{UB}\n"));
+        sent_to(&t, HD, 2, [0xcd; 16], "to d\n");
+        let w = cleared(&t, UD);
+        let both = [line_to(HD, &old, "to b"), line_to(HD, &new, "to d")].concat();
+        assert_eq!(list_as(&w, HD), (Ok(()), both));
+        assert_eq!(read_as(&w, HD, &old), (Ok(()), "b\n".into()));
+        assert!(t.root().join(format!("msg/{HB}/read/{old}")).exists(), "marked where it is held");
+        assert!(!t.root().join(format!("msg/{HD}/read/{old}")).exists());
+        assert_eq!(list_as(&w, HD), (Ok(()), line_to(HD, &new, "to d")));
+    }
+
+    /// #2676: a send that took B off the list before the /clear and stored after it lands in B's
+    /// folder. D still lists and reads it, as each list and read follows the link.
+    #[test]
+    fn a_send_stored_in_the_old_folder_after_the_clear_is_still_listed() {
+        let t = Tmp::new("clearlate");
+        linked(&t, HD, &format!("{UB}\n"));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), String::new()));
+        sent_to(&t, HB, 0, RAND, "late\n");
+        assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), line_to(HD, ID, "late")));
+        assert_eq!(read_as(&cleared(&t, UD), HD, ID), (Ok(()), "b\n".into()));
+    }
+
+    /// #2676: B resumed in pane %3 publishes B again, so B's folder is B's: D neither lists nor
+    /// reads its messages, and B in %3 lists them.
+    #[test]
+    fn a_resumed_old_session_owns_its_folder_and_the_new_one_stops_listing_it() {
+        let t = Tmp::new("clearresume");
+        sent_to(&t, HB, 0, RAND, "to b\n");
+        linked(&t, HD, &format!("{UB}\n"));
+        let mut w = cleared(&t, UD);
+        w.panes = Ok(vec![listed("%1", UA, ""), listed("%2", UD, ""), listed("%3", UB, "")]);
+        assert_eq!(list_as(&w, HD), (Ok(()), String::new()));
+        let none = no(&format!("no message {ID} for session {HD}"));
+        assert_eq!(read_as(&w, HD, ID), (none, String::new()));
+        w.vars[1].1 = "%3".into();
+        w.pane = Some(format!("%3\u{1f}{UB}\n"));
+        assert_eq!(list_as(&w, HB), (Ok(()), line_b(ID, "to b")));
+    }
+
+    /// #2676: two /clears, B to D to E: E lists the unread mail of both, oldest first, and a read
+    /// of B's marks it in B's folder.
+    #[test]
+    fn two_clears_chain_each_old_sessions_mail_to_the_newest() {
+        let t = Tmp::new("cleartwice");
+        let (b, d) = ("ab".repeat(16), "cd".repeat(16));
+        sent_to(&t, HD, 0, [0xcd; 16], "to d\n");
+        sent_to(&t, HB, 1, [0xab; 16], "to b\n");
+        linked(&t, HD, &format!("{UB}\n"));
+        linked(&t, HE, &format!("{UD}\n"));
+        let w = cleared(&t, UE);
+        let both = [line_to(HE, &d, "to d"), line_to(HE, &b, "to b")].concat();
+        assert_eq!(list_as(&w, HE), (Ok(()), both));
+        assert_eq!(read_as(&w, HE, &b), (Ok(()), "b\n".into()));
+        assert!(t.root().join(format!("msg/{HB}/read/{b}")).exists());
+    }
+
+    /// #2676: a link's text names a folder, so it must be one session id, as the hooks save one
+    /// ([`sid_hex`]), and a newline. Anything else is a refusal that names the link, and nothing
+    /// is printed.
+    #[test]
+    fn a_link_that_holds_no_session_id_is_refused_and_named() {
+        let t = Tmp::new("clearbadlink");
+        sent_to(&t, HB, 0, RAND, "to b\n");
+        let link = t.root().join(format!("msg/{HD}.prev"));
+        let why = || no(&format!("{} holds no session id", link.display()));
+        let bads = [
+            UB.to_string(),
+            format!("{HB}\n"),
+            format!("{UB}\n{UA}\n"),
+            "../x\n".into(),
+            format!("{}\n", UB.to_uppercase()),
+            String::new(),
+        ];
+        for text in bads {
+            linked(&t, HD, &text);
+            assert_eq!(list_as(&cleared(&t, UD), HD), (why(), String::new()), "{text:?}");
+            assert_eq!(read_as(&cleared(&t, UD), HD, ID), (why(), String::new()), "{text:?}");
+        }
+    }
+
+    /// The envelope of message `id` to the session `to`, by its hex, written by hand with its
+    /// summary and body.
+    fn stored_to(t: &Tmp, to: &str, id: &str) {
+        let (inbox, refs) = (t.root().join("msg").join(to), t.root().join("refs"));
+        for d in [&inbox, &refs] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for d in [inbox.parent().unwrap(), inbox.as_path(), refs.as_path()] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let env = ENVELOPE.replace(ID, id).replace(HB, to);
+        std::fs::write(inbox.join(format!("{id}.json")), env).unwrap();
+        std::fs::write(refs.join(format!("{id}.txt")), "hi\n").unwrap();
+        std::fs::write(refs.join(format!("{id}.md")), "b\n").unwrap();
+    }
+
+    /// #2676: the walk follows 16 links at the most, and stops at an id it has seen, so a loop or
+    /// a long chain cannot hold list up. Each message is listed once. The loop, B to E and back,
+    /// holds no session a pane publishes.
+    #[test]
+    fn the_walk_stops_at_an_id_seen_before_and_after_16_links() {
+        let t = Tmp::new("clearloop");
+        stored_to(&t, HB, ID);
+        linked(&t, HD, &format!("{UB}\n"));
+        linked(&t, HB, &format!("{UE}\n"));
+        linked(&t, HE, &format!("{UB}\n"));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), line_to(HD, ID, "hi")), "a loop");
+        let t = Tmp::new("clearlong");
+        let old = |i: u32| format!("{i:08x}-0000-4000-8000-{i:012x}");
+        let mut new = UD.to_string();
+        for i in 1..=17 {
+            linked(&t, &hex_of(&new), &format!("{}\n", old(i)));
+            new = old(i);
+        }
+        let (at16, at17) = ("16".repeat(16), "17".repeat(16));
+        stored_to(&t, &hex_of(&old(16)), &at16);
+        stored_to(&t, &hex_of(&old(17)), &at17);
+        assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), line_to(HD, &at16, "hi")), "16 links");
+    }
+
+    /// #2676: past 16 links the walk notes, once, the link it did not follow, as that session's
+    /// mail is left out. At 16 links with no 17th, and on a loop, it notes nothing.
+    #[test]
+    fn a_walk_past_16_links_notes_the_link_it_left() {
+        let t = Tmp::new("clearnote");
+        let old = |i: u32| format!("{i:08x}-0000-4000-8000-{i:012x}");
+        let mut new = UD.to_string();
+        for i in 1..=17 {
+            linked(&t, &hex_of(&new), &format!("{}\n", old(i)));
+            new = old(i);
+        }
+        let w = cleared(&t, UD);
+        assert_eq!(list_as(&w, HD), (Ok(()), String::new()));
+        let past = t.root().join(format!("msg/{}.prev", hex_of(&old(16))));
+        let line = format!(
+            "cockpit-tui: msg: 16 links to older sessions were followed, and {} names one more, whose mail is left out",
+            past.display()
+        );
+        assert_eq!(*w.notes.borrow(), [line]);
+        std::fs::remove_file(&past).unwrap();
+        let w = cleared(&t, UD);
+        assert_eq!(list_as(&w, HD), (Ok(()), String::new()));
+        assert!(w.notes.borrow().is_empty(), "16 links and no 17th: {:?}", w.notes.borrow());
+        let t = Tmp::new("clearnoteloop");
+        linked(&t, HD, &format!("{UB}\n"));
+        linked(&t, HB, &format!("{UE}\n"));
+        linked(&t, HE, &format!("{UB}\n"));
+        let w = cleared(&t, UD);
+        assert_eq!(list_as(&w, HD), (Ok(()), String::new()));
+        assert!(w.notes.borrow().is_empty(), "a loop ends the walk first: {:?}", w.notes.borrow());
+    }
+
+    /// #2676: no link ends the chain, but a link that cannot be read is a refusal that names it.
+    #[test]
+    fn a_link_that_cannot_be_read_is_refused_and_named() {
+        let t = Tmp::new("clearlinkio");
+        sent_to(&t, HB, 0, RAND, "to b\n");
+        linked(&t, HD, &format!("{UB}\n"));
+        let link = t.root().join(format!("msg/{HD}.prev"));
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(t.join("held"), format!("{UB}\n")).unwrap();
+        symlink(t.join("held"), &link).unwrap();
+        let why = no(&format!(
+            "{} is a symbolic link; a link to an older session is read only as a file",
+            link.display()
+        ));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (why, String::new()));
+        std::fs::remove_file(&link).unwrap();
+        std::fs::create_dir(&link).unwrap();
+        let why = no(&format!("{} is not a regular file", link.display()));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (why, String::new()));
+    }
+
+    /// #2676: a read whose message is not in its own folder needs the whole pane list to know
+    /// which older folders are still its own. With none it says so and reads its own folder
+    /// alone, so it never shows another session's mail. A list with none refuses, as before.
+    #[test]
+    fn a_read_with_no_pane_list_reads_its_own_folder_alone_and_says_so() {
+        let t = Tmp::new("clearnolist");
+        let own = "cd".repeat(16);
+        sent_to(&t, HB, 0, RAND, "to b\n");
+        linked(&t, HD, &format!("{UB}\n"));
+        sent_to(&t, HD, 1, [0xcd; 16], "to d\n");
+        let mut w = cleared(&t, UD);
+        w.panes = Err("tmux failed".into());
+        assert_eq!(read_as(&w, HD, &own), (Ok(()), "b\n".into()));
+        let why = format!(
+            "no message {ID} in the folder of session {HD}, and the folders of its sessions before a /clear went unread: cannot list the panes of this tmux server: tmux failed"
+        );
+        assert_eq!(read_as(&w, HD, ID), (no(&why), String::new()));
+        let why = no("cannot list the panes of this tmux server: tmux failed");
+        assert_eq!(list_as(&w, HD), (why, String::new()));
+    }
+
+    /// #2676: a message in an older folder is held to that folder's session: one addressed to D
+    /// but kept in B's folder is refused.
+    #[test]
+    fn a_message_in_an_old_folder_must_be_addressed_to_that_folders_session() {
+        let t = Tmp::new("clearto");
+        stored_to(&t, HB, ID);
+        let env = t.root().join(format!("msg/{HB}/{ID}.json"));
+        let to_d = text(&env).replacen(&format!(r#""to":"{HB}""#), &format!(r#""to":"{HD}""#), 1);
+        std::fs::write(&env, to_d).unwrap();
+        linked(&t, HD, &format!("{UB}\n"));
+        let why = || no(&format!("message {ID} is not addressed to session {HB}"));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (why(), String::new()));
+        assert_eq!(read_as(&cleared(&t, UD), HD, ID), (why(), String::new()));
+    }
+
+    /// A pane of pane_dirs' list that publishes `session` and works in `dir`, labeled
+    /// `t:<n> · claude` for `%<n>`.
     fn listed(id: &str, session: &str, dir: &str) -> PaneDir {
+        let label = Label {
+            wher: format!("t:{}", &id[1..]),
+            role: String::new(),
+            title: "claude".into(),
+        };
         PaneDir {
             id: id.into(),
             agent: false,
             dir: dir.into(),
             session: session.into(),
+            label: Some(label),
         }
     }
 
@@ -1756,10 +2445,47 @@ mod tests {
         let t = Tmp::new("who");
         let w = who_world(&t);
         let (a, b, c) = (folder(&t, "a"), folder(&t, "b"), folder(&t, "c"));
-        let list = format!("{HA}\tmain\t{a}\n{HB}\t(no branch)\t{b}\n{HA}\t(no repo)\t{c}\n");
+        let list = format!("{HA}\tmain\t{a}\tt:1 · claude\n{HB}\t(no branch)\t{b}\tt:2 · claude\n{HA}\t(no repo)\t{c}\tt:5 · claude\n");
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
         let git = |d: &str| format!("git {d} symbolic-ref --quiet --short HEAD");
         assert_eq!(*w.calls.borrow(), ["panes".to_string(), git(&a), git(&b), git(&c)]);
+        assert!(w.notes.borrow().is_empty(), "every label was read");
+    }
+
+    /// #2683: two panes with one label are two lines that differ only in the session, the address.
+    #[test]
+    fn who_names_each_pane_and_two_panes_with_one_label_differ_only_in_the_session() {
+        let t = Tmp::new("wholabel");
+        let mut w = world(&t);
+        let a = folder(&t, "a");
+        let mut b = listed("%2", UB, &a);
+        b.label = listed("%1", UA, &a).label;
+        w.panes = Ok(vec![listed("%1", UA, &a), b]);
+        w.git = vec![(a.clone(), Ok("main\n".into()))];
+        let list = format!("{HA}\tmain\t{a}\tt:1 · claude\n{HB}\tmain\t{a}\tt:1 · claude\n");
+        assert_eq!(go(&w, &["who"]), (Ok(()), list));
+    }
+
+    /// #2683: a pane whose label is unread has an empty label field, and who says why once, after
+    /// the list, however many panes have none.
+    #[test]
+    fn who_leaves_an_unread_label_empty_and_says_why_once() {
+        let t = Tmp::new("whounread");
+        let mut w = world(&t);
+        let a = folder(&t, "a");
+        let unread = |id: &str, s: &str| PaneDir {
+            label: None,
+            ..listed(id, s, &a)
+        };
+        w.panes = Ok(vec![unread("%1", UA), listed("%3", UA, &a), unread("%2", UB)]);
+        w.git = vec![(a.clone(), Ok("main\n".into()))];
+        let list = format!("{HA}\tmain\t{a}\t\n{HA}\tmain\t{a}\tt:3 · claude\n{HB}\tmain\t{a}\t\n");
+        assert_eq!(go(&w, &["who"]), (Ok(()), list));
+        assert_eq!(*w.notes.borrow(), [unlabeled_line()]);
+        assert_eq!(
+            unlabeled_line(),
+            "cockpit-tui: msg: who leaves a label empty: tmux did not answer the read of the agent list, @cockpit_agents_glob"
+        );
     }
 
     #[test]
@@ -1772,7 +2498,11 @@ mod tests {
         let dirs = [String::new(), "src".into(), gone, t.join("file").display().to_string()];
         let ids = ["%1", "%2", "%3", "%4"];
         w.panes = Ok(ids.iter().zip(&dirs).map(|(id, d)| listed(id, UA, d)).collect());
-        let list: String = dirs.iter().map(|d| format!("{HA}\t(no folder)\t{d}\n")).collect();
+        let list: String = ids
+            .iter()
+            .zip(&dirs)
+            .map(|(id, d)| format!("{HA}\t(no folder)\t{d}\tt:{} · claude\n", &id[1..]))
+            .collect();
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
         assert_eq!(*w.calls.borrow(), ["panes"]);
     }
@@ -1860,9 +2590,25 @@ mod tests {
         assert_eq!(branch_of("/a\nb", bad), Err("cannot read the branch of /ab: fatal: [31mbad".into()));
     }
 
+    /// #2683: the session, the branch, the folder and the label, last, each cleaned so none can
+    /// start another field or line.
     #[test]
-    fn who_line_is_three_fields_on_tabs_each_cleaned() {
-        assert_eq!(who_line(HA, "main", "/w"), format!("{HA}\tmain\t/w\n"));
-        assert_eq!(who_line("s\tx", "b\u{1b}[1m\u{202e}r", "/a\tb\nc"), "s x\tb[1mr\t/a bc\n");
+    fn who_line_is_four_fields_on_tabs_each_cleaned() {
+        assert_eq!(
+            who_line(HA, "main", "/w", "t:1 · claude"),
+            format!("{HA}\tmain\t/w\tt:1 · claude\n")
+        );
+        let odd = who_line("s\tx", "b\u{1b}[1m\u{202e}r", "/a\tb\nc", "l\ta\nb\u{1b}[1m\u{202e}l");
+        assert_eq!(odd, "s x\tb[1mr\t/a bc\tl ab[1ml\n");
+    }
+
+    /// #2683: a label longer than LABEL_MAX characters keeps its first LABEL_MAX, counted in
+    /// characters, not bytes.
+    #[test]
+    fn who_line_keeps_the_first_label_max_characters_of_a_label() {
+        let long = "é".repeat(crate::data::LABEL_MAX + 5);
+        let cut = "é".repeat(crate::data::LABEL_MAX);
+        assert_eq!(who_line(HA, "main", "/w", &long), format!("{HA}\tmain\t/w\t{cut}\n"));
+        assert_eq!(crate::data::LABEL_MAX, 60);
     }
 }

@@ -39,8 +39,9 @@ TUI_LOCK_BOUND=4
 # The seconds install.sh --check's reconcile row gives cockpit-tui subs reconcile, which reads the
 # tail of every log in the hooks' subs folder (#2705). Measured on a release board: medians of
 # 16 ms for 200 logs, 154 ms for 2000 and 739 ms for 10000 in RAM, 749 ms on disk warm, and
-# 2.5 s on disk cold (max 2.6 s). 10 s is about four times that worst healthy run: a person typed
-# the check and can press ^C, so a false alarm costs more than the wait.
+# 2.5 s on disk cold with the inodes cached (max 2.6 s). 10 s is about four times that worst
+# healthy run: a person typed the check and can press ^C, so a false alarm costs more than the
+# wait.
 # shellcheck disable=SC2034  # read by install.sh
 RECONCILE_BOUND=10
 
@@ -64,10 +65,11 @@ tui_check() {
 # tui_check and keeps its code in TUI_RC and the version in TUI_VER. A later call forks nothing.
 # It returns TUI_RC. Call it plainly: inside $( ) both variables are lost with the subshell.
 # Neither is exported, and the lib drops an inherited one as it loads, so a child script runs
-# its own check. tm, the board, the panel, tmux-branch, tmux-open-path and tmux-review ask it
-# before a verb, and the two libs that hold workdir_ask and label_ask as they load, so both and
-# every subshell after them read the kept answer and fork nothing. Those libs are not named by
-# file here: tests/changed.sh reads a lib's name in another lib as a dependency (#748).
+# its own check. tm, the board, the panel, tmux-branch, tui_panes, tmux-open-path and
+# tmux-review ask it before a verb, and the two libs that hold workdir_ask and label_ask as they
+# load, so both and every subshell after them read the kept answer and fork nothing. Those libs
+# are not named by file here: tests/changed.sh reads a lib's name in another lib as a dependency
+# (#748).
 # agent-state's account arms and its dir ask it before their verb, and hook_run
 # and stale_fix after a refusal, so a run asks the board's --version once (#2155).
 tui_state() {
@@ -146,9 +148,12 @@ pinned_fields() {
 # TUI_MIN (0.6.0 to 0.8.3 on ABI 9), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
-# otherwise.
+# otherwise. The verb runs with COCKPIT_LOG set to the log lib/hook.sh's hook_log names, so its
+# faults and cut reads go there (#2699). For this call alone: with no log named COCKPIT_LOG stays
+# as it was.
 hook_run() {
     local rc said err msg sig
+    if hook_log; then local -x COCKPIT_LOG=$REPLY; fi
     case $1 in
         sub-reconcile) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
         *) said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) ;;
@@ -189,8 +194,8 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook
 # --abi) at the load and in install.sh --check's cockpit-tui row (#2666), and the doctor's
 # layout-save row (layout every, #2255). accounts_unread (lib/claudedir.sh) words accounts dirs'
-# silence as a drive's, and pane_no_dir words workdir's own bound, WORKDIR_BOUND, with no rebuild
-# hint: a slow workdir is no sign of an old board (#2640).
+# silence as a drive's, through folder_silent, and pane_no_dir words workdir's own bound,
+# WORKDIR_BOUND, with no rebuild hint: a slow workdir is no sign of an old board (#2640).
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
@@ -198,8 +203,10 @@ tui_silent() {
 }
 # folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
 # which bound ends with 124. REPLY is the line and FOLDER_FIX the cause: the board answered
-# --version first, so the drive is the cause, not the board (#2705). Each caller adds its own
-# next step after FOLDER_FIX. install.sh --check's reconcile row says it.
+# --version first, so the drive is the likely cause, not the board (#2705). Each caller adds its
+# own next step: install.sh --check's reconcile row after FOLDER_FIX, and after REPLY the load's
+# saves-folder hint and its account folder hint (cockpit.tmux), accounts_unread's no-answer words
+# (lib/claudedir.sh) and tm's restore offer, which do not use FOLDER_FIX.
 folder_silent() {
     REPLY="no answer from $1 in $2 s"
     # shellcheck disable=SC2034  # read by install.sh
@@ -273,11 +280,49 @@ tui_stale() {
     done < "$2"
     return 1
 }
+# tui_panes NAMES: cockpit-tui panes NAMES (#2718), the one pane listing by named fields, in
+# PANE_ROWS: one row per pane, its fields joined by \x1f. A board tui_state refuses runs no verb,
+# and REPLY is tui_refusal's line. A failed call gives tui_failed's line in REPLY: stale_fix's for a
+# board older than the plugin, one with no panes, else the verb's own words, such as an empty agent
+# list or a listing tmux cut at each read, from the verb's stderr. Either way it returns 1 and the
+# caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads
+# with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms no
+# trap: each caller arms cleanup_traps before the call, with a function that runs tui_panes_rm,
+# so a signal during the call leaves nothing (#2209). tmux-jump, writes_elsewhere and
+# agent-state's account-mod held arm it with tui_panes_rm, and the board with board_rm.
+# Call it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on
+# its client, writes_elsewhere and account-mod held on their stderr, the board's kill in its log
+# and its resume in its note.
+tui_panes_err=''
+# tui_panes' one remover: the file tui_panes_err names, from tui_panes and from the EXIT trap.
+tui_panes_rm() { [ -z "$tui_panes_err" ] || rm -f -- "$tui_panes_err"; tui_panes_err=''; }
+tui_panes() {
+    local out rc
+    if ! tui_state; then
+        tui_refusal "$TUI_RC" "$TUI_VER"
+        return 1
+    fi
+    if ! own_tmpfile tui_panes_err; then
+        # shellcheck disable=SC2154  # set by own_tmpfile, which the caller loads
+        REPLY="no temp file for cockpit-tui panes' errors (own_tmpfile: $own_tmpfile_why)"
+        return 1
+    fi
+    out=$("$COCKPIT_TUI_BIN" panes "$1" 2>"$tui_panes_err")
+    rc=$?
+    if [ "$rc" != 0 ]; then
+        tui_failed "$rc" "panes $1" "$(<"$tui_panes_err")"
+        tui_panes_rm
+        return 1
+    fi
+    tui_panes_rm
+    # shellcheck disable=SC2034  # read by tmux-jump, writes_elsewhere, account-mod held and the board's kill and resume
+    PANE_ROWS=$out
+}
 # tui_failed RC VERB ERR: the words for a board whose VERB (its words after the path) exited RC
 # with ERR on its stderr, in REPLY, for hook_fault. stale_fix's line for an answer tui_stale reads
 # as a board older than the plugin, and for a board tui_state refuses. Otherwise "cockpit-tui VERB
 # exited RC", with ERR's first line after it when there is one (err_line). agent-state's state
-# verbs say it (#2112).
+# verbs say it (#2112), and tui_panes (#2718).
 tui_failed() {
     if ! tui_stale "$1" /dev/stdin <<< "$3" && tui_state; then
         err_line "$3"

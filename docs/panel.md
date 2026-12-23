@@ -1155,9 +1155,9 @@ offered: without it `?` leaves a note and the viewer stays, so a launcher that
 reads only `edit` never loses the screen to it. `tmux-open-path` sets it on the
 viewer's command alone, checks the line (`ask`, then two numbers from 1 with no
 leading zero, the first not past the second, and nothing else), and runs
-`cockpit-panel -p <pane> --ask <file> <a> <b>` by its own path in the same
-popup, with the file and the pane its own, never the viewer's. When the panel
-closes, the viewer opens again at line `a`. See
+`cockpit-panel -p <pane> -c <client> --ask <file> <a> <b>` by its own path in
+the same popup, with the file, the pane and the client its own, never the
+viewer's. When the panel closes, the viewer opens again at line `a`. See
 [Asking about code](#asking-about-code).
 `esc` clears the selection before the matches, and the help moved from `?` to
 `h` and `F1`. A tap and a release, then a press, a drag and a release, select

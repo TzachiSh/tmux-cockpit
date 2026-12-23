@@ -2,11 +2,11 @@
 //! pass. The rows after it in that pass take the same no answer without a call, so they are
 //! judged as the first was, and the next pass asks again. `one_row`'s read of one pane is a pass
 //! of its own, however many processes its tree holds; the panel's open of a pane is one pass,
-//! and so is a capture on its own, as a refresh's (#2518). Its own test binary: the list is a
-//! thread-local, the env process-wide.
+//! and so is a capture on its own, as a refresh's (#2518), and so are `label_of` and `workdir --set`
+//! (#2683). Its own test binary: the list is a thread-local, the env process-wide.
 mod fake;
 
-use cockpit_tui::data::{Field, account_at, list_panes, pane_dirs};
+use cockpit_tui::data::{Field, NoLabel, account_at, label_of, list_panes, pane_dirs};
 use cockpit_tui::panel::capture::capture;
 use cockpit_tui::panel::open;
 use fake::write_exec;
@@ -39,14 +39,15 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     };
     let rows = [row("%1", "101"), row("%2", "102"), row("%3", "103")].join("\n");
     std::fs::write(dir.join("rows"), rows + "\n").unwrap();
-    // every read of the list fails, as a tmux that does not answer, and leaves a line in `calls`.
+    // every read of the list fails, as a tmux that does not answer, and leaves a line in `calls`,
+    // until the test makes `answer`: then it names claude, as cockpit.tmux sets it (#2683).
     // list-panes gives the rows as each listing asks for them (#2718).
     // `$*`: the option a show-option reads is a later word than the command
     fake::stub_tmux(
         &dir.join("bin/tmux"),
         &format!(
             "{listed}case \"$*\" in\n\
-             *@cockpit_agents_glob*) echo g >> {d}/calls; exit 1 ;;\n\
+             *@cockpit_agents_glob*) [ -e {d}/answer ] && {{ echo '|claude|'; exit 0; }}; echo g >> {d}/calls; exit 1 ;;\n\
              *'display -p'*) printf 'win\\thtop\\t/w\\n' ;;\n\
              *capture-pane*) echo '$ htop' ;;\n\
              *list-panes*) listed \"$@\" < {d}/rows ;;\n\
@@ -90,6 +91,8 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
         "pane_dirs judges them the same"
     );
     assert_eq!(calls(), 3, "pane_dirs is a pass of its own and asks once");
+    let labels: Vec<_> = dirs.iter().map(|p| p.label.clone()).collect();
+    assert_eq!(labels, [None, None, None], "with the list unread, no pane has a label (#2683)");
     // one_row's read, the hook's: the row's command and each of the three processes under it
     // test the list
     assert_eq!(account_at("%1"), None, "with the list unread, %1 is no agent's");
@@ -101,6 +104,49 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     // a capture outside the open, as a refresh's, wants it for all but App::new
     assert!(capture("%1").is_some(), "%1 read as gone");
     assert_eq!(calls(), 6, "a capture on its own asks for the list once");
+    // label_of, review-gate's hook line's: the row's agent test and the list's own read take one
+    // no answer (#2683)
+    assert_eq!(label_of("%1"), Err(NoLabel::ListUnread), "with the list unread, %1 has no label");
+    assert_eq!(calls(), 7, "label_of asks for the list once");
+    // workdir --set's read of %1, the hook's dispatch's too: its agent test and its label take one
+    // no answer. The env above is the child's, COCKPIT_READONLY refusing its write (#2683)
+    let set = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["workdir", "--set", &format!("{d}/bin"), "%1"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&set.stderr).into_owned();
+    assert_eq!(
+        (set.status.code(), said.as_str()),
+        (Some(1), "cockpit-tui: workdir --set: COCKPIT_READONLY is set\n")
+    );
+    assert_eq!(calls(), 8, "workdir --set asks for the list once");
+    // #2683: with the list read, who's labels name a pane by its window, and an agent, %4 by its
+    // @panestate, by its own name, which is not its window's
+    std::fs::write(dir.join("answer"), "").unwrap();
+    let agent = fake::board_row_at(&[
+        (Field::Id, "%4"),
+        (Field::Wher, "w:1"),
+        (Field::Name, "win"),
+        (Field::AgentName, "fixer"),
+        (Field::Cmd, "bash"),
+        (Field::State, "idle"),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, "-"),
+        (Field::Path, "/w"),
+        (Field::Pid, "104"),
+        (Field::Review, "-"),
+        (Field::Queued, "-"),
+        (Field::Win, "@2"),
+    ]);
+    std::fs::write(dir.join("rows"), [row("%1", "101"), agent].join("\n") + "\n").unwrap();
+    let dirs = pane_dirs().unwrap();
+    let labels: Vec<_> = dirs
+        .iter()
+        .map(|p| (p.id.as_str(), p.agent, p.label.as_ref().map(|l| l.spelled("·"))))
+        .collect();
+    let named = |s: &str| Some(s.to_string());
+    assert_eq!(labels, [("%1", false, named("w:0 · win")), ("%4", true, named("w:1 · fixer"))]);
 }
 
 /// #1066: started by hand with a caller's XDG_CACHE_HOME kept, this binary's rig

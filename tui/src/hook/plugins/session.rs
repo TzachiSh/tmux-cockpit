@@ -2,21 +2,25 @@
 //! `sub-reconcile`, which keeps the pane's session id, its folder and its transcript as pane
 //! options, and at a SessionStart the claude process its hook runs under (#2290). Its grants are
 //! the pane's options on SessionStart, UserPromptSubmit, CwdChanged and Stop, which saves the id
-//! alone, as review-gate's Stop did (#1624). It names one pane read,
+//! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
+//! new session's inbox to the old one's (#2676). It names one pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
 //! out of a tmux pane, it writes nothing. A read that failed or is of no pane, as of one that is
 //! gone, is its fault, so the trace line names it and nothing is written (#2112, S2 plan section
 //! 7). No older value stands in for it. A read that tmux cut never gets here: the dispatcher's one
 //! read fails on it (#2414).
 use crate::hook::event::{Body, Event, HookEvent};
+use crate::hook::plan::{Dir, Op};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::session;
 
 const PANE: &[Cap] = &[Cap::State(Scope::PaneOpts)];
+/// A SessionStart's: the pane's options, and `msg/` for a /clear's link (#2676).
+const START: &[Cap] = &[Cap::State(Scope::PaneOpts), Cap::State(Scope::Files(Dir::Msg))];
 
 #[rustfmt::skip]
 static GRANTS: &[Grant] = &[
-    Grant { event: Event::SessionStart, matcher: None, caps: PANE },
+    Grant { event: Event::SessionStart, matcher: None, caps: START },
     Grant { event: Event::UserPromptSubmit, matcher: None, caps: PANE },
     Grant { event: Event::CwdChanged, matcher: None, caps: PANE },
     Grant { event: Event::Stop, matcher: None, caps: PANE },
@@ -51,11 +55,30 @@ impl Plugin for Session {
         }
         let folder = |d: &str| crate::data::folder_name(d, seen.tp.as_deref());
         let full = !matches!(ev.body, Body::Stop(_));
+        let linked = match &ev.body {
+            Body::SessionStart(e) if e.source == Some("clear") => link(&seen, &had),
+            _ => None,
+        };
         Ok(Effects {
+            files: linked.into_iter().collect(),
             tmux: session::calls(pane, &seen, &had, full, &folder),
             ..Effects::default()
         })
     }
+}
+
+/// #2676: a /clear gives the pane a new session id, and cockpit-msg keys an inbox by the id, so the
+/// old session's unread mail would drop out of sight. The link `msg/<new hex>.prev` holds the old
+/// id, the pane's @cockpit_session before this write, and list and read follow it
+/// ([`crate::msg`]). None when the pane held no session id, or the new one.
+fn link(seen: &session::Seen, had: &session::Had) -> Option<Op> {
+    let new = crate::msg::sid_hex(seen.sid.as_deref()?)?;
+    crate::msg::sid_hex(&had.cur).filter(|old| *old != new)?;
+    Some(Op::Create {
+        dir: Dir::Msg,
+        name: format!("{new}.prev"),
+        text: format!("{}\n", had.cur),
+    })
 }
 
 #[cfg(test)]
@@ -90,13 +113,15 @@ mod tests {
         };
         let fx = Session.on(&ev, &cx).expect("a whole read");
         let got: Vec<String> = fx.tmux.iter().map(|c| c.join(" ")).collect();
+        // #2774: each set twice with -q (session::calls)
+        let twice = |c: &str| format!("{c} ; {c}");
         assert_eq!(
             got,
             [
-                "set-option -pu -t %1 @cockpit_transcript",
-                "set-option -pu -t %1 @cockpit_resume_dir",
-                format!("set-option -p -t %1 @cockpit_session {ID}").as_str(),
-                "run-shell -C #{@cockpit_layout_bump}",
+                twice("set-option -pqu -t %1 @cockpit_transcript"),
+                twice("set-option -pqu -t %1 @cockpit_resume_dir"),
+                twice(&format!("set-option -pq -t %1 @cockpit_session {ID}")),
+                "run-shell -C #{@cockpit_layout_bump}".to_string(),
             ]
         );
     }
@@ -133,15 +158,89 @@ mod tests {
         let got = last("1:1", Some(me.as_str()));
         assert_eq!(
             got.last(),
-            Some(&format!("set-option -p -t %1 @cockpit_claude_pid {mark}")),
+            Some(&format!(
+                "set-option -pq -t %1 @cockpit_claude_pid {mark} ; set-option -pq -t %1 @cockpit_claude_pid {mark}"
+            )),
             "{got:?}"
         );
         let got = last("1:1", None);
         assert_eq!(
             got.last().map(String::as_str),
-            Some("set-option -pu -t %1 @cockpit_claude_pid"),
+            Some("set-option -pqu -t %1 @cockpit_claude_pid ; set-option -pqu -t %1 @cockpit_claude_pid"),
             "{got:?}"
         );
         assert!(last(&mark, Some(me.as_str())).is_empty(), "the same claude");
+    }
+
+    /// #2676: the old id of the hook test's pane, which a /clear's SessionStart replaces with ID.
+    const OLD: &str = "66666666-7777-4888-9999-aaaaaaaaaaaa";
+
+    /// What the plugin plans for a SessionStart of `source` on a pane whose @cockpit_session is
+    /// `cur`, under the hook's root `root`.
+    fn started(source: &str, cur: &str, root: &std::path::Path) -> Effects {
+        let p = format!(r#"{{"session_id":"{ID}","cwd":"/w","hook_event_name":"SessionStart","source":"{source}"}}"#);
+        let ev = event::read(Verb::Session, p.as_bytes()).expect("the payload types");
+        let said = format!("%1\u{1f}1:1\u{1f}\u{1f}{cur}\u{1f}/w\u{1f}/w\u{1f}1\n");
+        let cx = Ctx {
+            now: 0,
+            us: 0,
+            pane: Some("%1"),
+            config: None,
+            said: Some(said.as_str()),
+            tmux_review: None,
+            root: Some(root),
+            tmux: None,
+            rewake_cap: "",
+            sets: true,
+            faulted: false,
+            claude_pid: None,
+        };
+        Session.on(&ev, &cx).expect("a whole read")
+    }
+
+    /// #2676: a /clear's SessionStart, on a pane whose @cockpit_session is the old id, links the
+    /// new session's inbox to the old one's: msg/<new hex>.prev holds the old id and a newline,
+    /// 0600 in a 0700 msg/. It is made once, so a link there already stays, and a link at its name
+    /// is not followed.
+    #[test]
+    fn a_clear_links_the_new_sessions_inbox_to_the_old_ones() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = crate::hook::apply::tests::fixture("clearlink");
+        let root = f.0.join("tmux-cockpit");
+        let mode = |p: &std::path::Path| std::fs::symlink_metadata(p).map(|m| m.permissions().mode() & 0o777).ok();
+        crate::hook::apply::apply(&root, &started("clear", OLD, &root).files);
+        let link = root.join(format!("msg/{}.prev", ID.replace('-', "")));
+        assert_eq!(std::fs::read_to_string(&link).ok(), Some(format!("{OLD}\n")));
+        assert_eq!((mode(&root.join("msg")), mode(&link)), (Some(0o700), Some(0o600)));
+        let other = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
+        crate::hook::apply::apply(&root, &started("clear", other, &root).files);
+        assert_eq!(std::fs::read_to_string(&link).ok(), Some(format!("{OLD}\n")), "made once");
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(f.0.join("victim"), "keep").unwrap();
+        std::os::unix::fs::symlink(f.0.join("victim"), &link).unwrap();
+        crate::hook::apply::apply(&root, &started("clear", OLD, &root).files);
+        assert_eq!(std::fs::read_to_string(f.0.join("victim")).ok().as_deref(), Some("keep"));
+        let names: Vec<_> = std::fs::read_dir(root.join("msg"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "no temp is left: {names:?}");
+    }
+
+    /// #2676: only a /clear links, and only from an old session id the pane holds that is not the
+    /// new one: startup, resume, compact and fork plan no link, nor does a clear on a pane with no
+    /// session, one that is no session id, or the same id.
+    #[test]
+    fn no_link_but_a_clears_from_another_session_id() {
+        let f = crate::hook::apply::tests::fixture("nolink");
+        let root = f.0.join("tmux-cockpit");
+        for source in ["startup", "resume", "compact", "fork"] {
+            assert!(started(source, OLD, &root).files.is_empty(), "{source}");
+        }
+        let upper = OLD.to_uppercase();
+        for cur in ["", "old", ID, upper.as_str()] {
+            assert!(started("clear", cur, &root).files.is_empty(), "{cur:?}");
+        }
     }
 }

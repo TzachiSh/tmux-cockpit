@@ -7,18 +7,19 @@
 use cockpit_tui::panel::{action, app, view};
 use cockpit_tui::{board, data, fleet, out, theme};
 
-/// Exit 1 with no stdout is "no tmux", so a wrapper can tell it from `[]`.
+/// Exit 1 with no stdout is no list, with why on stderr: no tmux, or a listing tmux cut at each
+/// read (#2718). A wrapper can tell it from `[]`.
 fn panes() -> Vec<data::Pane> {
     match data::list_panes() {
-        Some(ps) => ps,
-        None => {
-            out::err_line("cockpit-tui: tmux is not reachable");
+        Ok(ps) => ps,
+        Err(why) => {
+            out::err_line(format_args!("cockpit-tui: {why}"));
             std::process::exit(1);
         }
     }
 }
 
-const USAGE: &str = "cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h";
+const USAGE: &str = "cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h";
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -205,6 +206,8 @@ fn main() {
         Some("layout") => std::process::exit(cockpit_tui::layout::main(&args[1..])),
         // whether a session runs already, and the command that resumes it (#1691)
         Some("resume") => std::process::exit(cockpit_tui::resume::main(&args[1..])),
+        // the one pane listing for the scripts, by named fields (#2718)
+        Some("panes") => std::process::exit(cockpit_tui::panes::main(&args[1..])),
         Some("panel") => {
             panel(&args[1..]);
             None

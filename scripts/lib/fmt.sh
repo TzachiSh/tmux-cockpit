@@ -86,6 +86,17 @@ dmsg() {                      # [--bound <secs>] [display-message flags...] <tex
   ${b:+bound} ${b:+"$b"} tmux display-message "$@" "${t//#/##}"
 }
 
+# A script's outcome line, said to the client whose key ran it: on that client's status line,
+# by name, since a bare display-message picks the most recently active client, which may be
+# another device (#296, #2619). With no client named, as in a run by hand, the line goes to
+# stderr and no client is guessed. A client gone since is not an error to display-message -c
+# (tmux 3.8 cmd-display-message.c, CMD_CLIENT_CANFAIL) and the line posts nowhere. Any other
+# failure, such as a server that is gone, puts the line on stderr, without tmux's error.
+say_to() {                    # <client> <text>
+  if [ -z "$1" ] || ! dmsg -c "$1" "$2" 2>/dev/null; then printf '%s\n' "$2" >&2; fi
+  return 0
+}
+
 # A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
 # for a cockpit-tui hook that fails, among them the review-gate plugin's line for a ◆ it cannot
 # update or a queued review it cannot hand over (#2053, #2112), load_fault's for a lib that cannot
@@ -194,10 +205,9 @@ cockpit_saves_key() {
 # #{pane_start_command} prints it through args_escape, which double-quotes any string with a
 # space: so the mark reads back as `"COCKPIT_POPUP=1 ` at the start, whatever follows. The
 # flag is read as true or false, never as empty: tmux 3.8 already prints 0 or 1 for it. The
-# board holds a copy of the filter (tui/src/data.rs NOT_POPUP). popup_cmd writes the mark.
+# test is the board's alone (tui/src/data.rs NOT_POPUP), and a script takes the panes through
+# cockpit-tui panes (#2718). popup_cmd writes the mark.
 COCKPIT_POPUP_MARK='COCKPIT_POPUP=1 '
-# shellcheck disable=SC2034  # read by the scripts that source this
-COCKPIT_NOT_POPUP='#{?pane_modal_flag,#{?#{m:"COCKPIT_POPUP=1 *,#{pane_start_command}},0,1},1}'
 
 # Words for a shell (#1467): each through shq, joined by blanks. tmux runs a window's and a
 # popup's one-string command with the session's default-shell -c, and fish refuses a whole line

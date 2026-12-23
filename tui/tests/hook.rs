@@ -726,7 +726,7 @@ fn accounts_says_why_when_it_lists_none() {
 }
 
 /// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
-const VERBS: &str = "accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]";
+const VERBS: &str = "accounts [pick | start <name> %N | switch %N [--seen <account>] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]";
 
 /// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
 #[test]
@@ -1021,6 +1021,7 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
         "case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
+           *' #{{window_id}}'*'#{{@cockpit_dir}}'*) printf '%s\\037%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" \"$(cat '{d}/dir' 2>/dev/null)\" ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *) cat '{d}/row' 2>/dev/null ;;\n\
          esac ;;\n\
@@ -1060,6 +1061,32 @@ fn accounts_out(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String, Str
 fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
     let (code, out, err) = accounts_out(a, env);
     (code, out + &err)
+}
+
+/// #2467: from a shell pane whose @cockpit_dir names a folder, the window opens in that folder,
+/// the one the bar and every shell reader name for the pane, not in its cwd.
+#[test]
+fn accounts_start_from_a_shell_pane_opens_in_its_cockpit_dir() {
+    let f = fixture("acct-start-dir");
+    let env = start_rig(&f);
+    let dir = format!("{}/w/hand", f.0.display());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(f.0.join("dir"), &dir).unwrap();
+    let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
+    let set = format!(
+        "env {} 'CLAUDE_CONFIG_DIR={}' {} '/o p/zz-claude'",
+        stripped(),
+        p2.display(),
+        none_word(&f)
+    );
+    let run = entered(
+        &dir,
+        &format!("cockpit: claude for 2 did not start: {dir} is gone or can't be entered"),
+        &set,
+    );
+    let opened = std::fs::read_to_string(f.0.join("new-window")).ok();
+    assert_eq!(opened, Some(format!("new-window\n-a\n-t\n@3\n-c\n{dir}\n{run}\n")));
 }
 
 #[test]
@@ -2345,6 +2372,33 @@ fn accounts_switch_leaves_a_pane_another_run_restarted_during_the_login_check() 
     refused_after(&f, &env, &["2"], why);
 }
 
+/// #2695: the switch copies main's trust into the account it restarts under before its last look
+/// at the pane, so only that look stands between the copy and the restart. A switch the look
+/// refuses keeps the copy, which grants nothing main does not.
+#[test]
+fn accounts_switch_takes_its_last_look_after_the_trust_copy() {
+    let f = fixture("acct-switch-trust-first");
+    let (env, row) = switch_rig(&f);
+    let (target, own) = untrusted(&f.0, &f.0.join(".claude-2"));
+    flip_at_check(&f, &row, Field::State, "running");
+    let why = "%5 started working (running) after the switch read it, so its account was not switched: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+    let copied = text_of(&target).filter(|t| t.as_str() != own && t.contains("/p/a"));
+    assert!(copied.is_some(), "the copy came before the look: {:?}", text_of(&target));
+}
+
+/// #2695: a pane another run restarted during the login check, whose new claude's hooks have not
+/// run yet, has no state: the switch names the restart, not a turn it started.
+#[test]
+fn accounts_switch_names_a_restart_whose_hooks_have_not_run_yet() {
+    let f = fixture("acct-switch-restart-fresh");
+    let (env, mut row) = switch_rig(&f);
+    row[Field::Pid.i()] = "999999999".into();
+    flip_at_check(&f, &row, Field::State, "");
+    let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
+    refused_after(&f, &env, &["2"], why);
+}
+
 /// #2696: a pane that is on another account once the login check is done is left as it is.
 #[test]
 fn accounts_switch_leaves_a_pane_moved_to_another_account_during_the_login_check() {
@@ -2550,7 +2604,8 @@ fn accounts_auto_all_logs_why_it_cannot_name_the_panes() {
 
 /// #2718: a pane listing tmux cut at each of its three reads leaves `accounts auto-all` unable to
 /// name the account's panes: exit 1, with why on stderr and in the log, and nothing moves. Before,
-/// the cut rows were left out: the run moved no pane and said nothing.
+/// the cut rows were left out: the run moved no pane and said nothing. The log holds each cut
+/// first, with the listing's label (#2699).
 #[test]
 fn accounts_auto_all_logs_why_when_tmux_cuts_the_pane_list_at_each_read() {
     let f = fixture("acct-auto-all-cut");
@@ -2562,7 +2617,13 @@ fn accounts_auto_all_logs_why_when_tmux_cuts_the_pane_list_at_each_read() {
         accounts_on(&["auto-all", "main"], &env),
         (Some(1), format!("cockpit-tui: accounts: {why}\n"))
     );
-    assert_eq!(auto_log(&f), vec![format!("accounts auto-all main: {why}")]);
+    let want = [
+        "tmux cut account panes -, try 1 of 3".to_string(),
+        "tmux cut account panes -, try 2 of 3".to_string(),
+        "tmux cut the account panes - three times".to_string(),
+        format!("accounts auto-all main: {why}"),
+    ];
+    assert_eq!(auto_log(&f), want);
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
@@ -2829,6 +2890,28 @@ fn accounts_auto_refuses_a_switch_mode_it_does_not_know() {
         );
         assert_eq!(auto_log(&f).last().cloned(), Some(format!("accounts auto %5: {why}")));
     }
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #2699: an `@cockpit_switch` record tmux's format time limit cut, its value ended by a newline
+/// with no pid after it, is cut at each of the option read's three tries: `accounts auto` exits 1,
+/// and the log holds each cut with the label `option read` and then the run's own line.
+#[test]
+fn accounts_auto_logs_each_cut_of_the_option_read() {
+    let f = fixture("acct-auto-cut");
+    let (env, _) = auto_rig(&f, Some("auto\nzz"), true);
+    let why = "tmux cut the option read of @cockpit_switch";
+    assert_eq!(
+        accounts_on(&["auto", "%5"], &env),
+        (Some(1), format!("cockpit-tui: accounts: {why}\n"))
+    );
+    let want = [
+        "tmux cut option read -, try 1 of 3".to_string(),
+        "tmux cut option read -, try 2 of 3".to_string(),
+        "tmux cut the option read - three times".to_string(),
+        format!("accounts auto %5: {why}"),
+    ];
+    assert_eq!(auto_log(&f), want);
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
@@ -3456,12 +3539,14 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 /// with the read's words, which name every option asked ([`SWITCHES`]), as a cut line may have lost
 /// its name (#2608). The read is taken again, three times in all, each answer cut the same way
 /// (#2704), so no plugin runs, the three reads are the only calls, and nothing is written.
-/// The other record and the pane reads come back whole ([`READS`]).
+/// The other record and the pane reads come back whole ([`READS`]). cockpit-tui's log holds each
+/// cut and the verb's line with the kind cut (#2699).
 #[test]
 fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     let f = fixture("session-cut-record");
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    let tui_log = f.0.join("tui.log");
     let body = format!(
         "printf '\\036%s\\n' \"$*\" >> '{}'\n\
          printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_review-gate\\037off\\037\\n'\n\
@@ -3473,6 +3558,7 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%1"),
         ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("COCKPIT_LOG", tui_log.to_str().unwrap()),
     ];
     let state = f.0.join("state");
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
@@ -3482,6 +3568,13 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
+    let want = [
+        "tmux cut hook read %1, try 1 of 3",
+        "tmux cut hook read %1, try 2 of 3",
+        "tmux cut the hook read %1 three times",
+        "hook session %1: failed, cut",
+    ];
+    assert_eq!(logged(&tui_log), want, "{calls}");
 }
 
 /// #2608: a joined read whose answer holds the asked records whole and one empty line, as when
@@ -3548,11 +3641,17 @@ fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
 /// prints `later`, as a read taken again finds it. A call that is no read prints nothing. The
 /// verb's exit, its stdout and its stderr, then the calls, each after a `\x1e`.
 fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, String), String) {
+    read_again_logged(name, first, later, "")
+}
+
+/// [`read_again`] with COCKPIT_LOG `log`, the path cockpit-tui's log is written at, none when
+/// empty (#2699).
+fn read_again_logged(name: &str, first: &str, later: &str, log: &str) -> ((Option<i32>, String, String), String) {
     let f = fixture(name);
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
-    let (log, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
+    let (calls, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
     let body = [
-        format!("printf '\\036%s\\n' \"$*\" >> '{}'\n", log.display()),
+        format!("printf '\\036%s\\n' \"$*\" >> '{}'\n", calls.display()),
         "[ \"$1\" = show-options ] || exit 0\n".to_string(),
         format!("n=$(($(cat '{0}' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{0}'\n", n.display()),
         format!("if [ \"$n\" = 1 ]; then\n{first}\nelse\n{later}\nfi\n"),
@@ -3563,10 +3662,11 @@ fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, St
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%1"),
         ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("COCKPIT_LOG", log),
     ];
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
     let said = verb_said(&f.0.join("state"), "session", p, &env);
-    (said, std::fs::read_to_string(&log).unwrap_or_default())
+    (said, std::fs::read_to_string(&calls).unwrap_or_default())
 }
 
 /// The switch record whole, as [`read_again`]'s reads print it, and the pane reads ([`READS`]).
@@ -3638,6 +3738,104 @@ fn a_stray_record_is_not_read_again() {
     let head = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: ");
     assert!(code == Some(1) && err.starts_with(&head), "{code:?} {err}");
     assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
+}
+
+/// The lines of cockpit-tui's log at `p`, each without the stamp `data::log` puts first, its
+/// microseconds and a space, and none for a file that is not there (#2699). A line whose first
+/// word is not a number is kept whole, so a missing stamp shows.
+fn logged(p: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let line = |l: &str| match l.split_once(' ') {
+        Some((us, rest)) if !us.is_empty() && us.bytes().all(|b| b.is_ascii_digit()) => rest.to_string(),
+        _ => l.to_string(),
+    };
+    text.lines().map(line).collect()
+}
+
+/// A switch record with a second record of the same switch after it, which no clock cut prints,
+/// and the pane reads ([`READS`]): the verb refuses it (#2704).
+fn stray() -> String {
+    [
+        "printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_session\\037on\\0371\\n'\n",
+        READS,
+    ]
+    .concat()
+}
+
+/// #2699: a read tmux's format time limit cut once writes one line in cockpit-tui's log: the read,
+/// the pane and the try, and no word of tmux's answer. The verb runs on the second read.
+#[test]
+fn a_hook_read_cut_once_writes_one_try_line_with_its_pane() {
+    let f = fixture("log-cut-once-log");
+    let log = f.0.join("tui.log");
+    let cut = ["printf '@cockpit_plugin_session\\037on\\037\\n'\n", READS].concat();
+    let ((code, _, err), calls) = read_again_logged("log-cut-once", &cut, &whole(), log.to_str().unwrap());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(logged(&log), ["tmux cut hook read %1, try 1 of 3"], "{calls}");
+}
+
+/// #2699: a read tmux answers with a stray record fails the verb, and its one line in cockpit-tui's
+/// log names the verb, the pane and the kind, refused, and none of the error's words: no option
+/// name and no path.
+#[test]
+fn a_stray_record_fails_the_verb_with_a_refused_line() {
+    let f = fixture("log-stray-log");
+    let log = f.0.join("tui.log");
+    let ((code, _, _), calls) = read_again_logged("log-stray", &stray(), &whole(), log.to_str().unwrap());
+    assert_eq!(code, Some(1), "{calls}");
+    assert_eq!(logged(&log), ["hook session %1: failed, refused"], "{calls}");
+}
+
+/// #2699: a read tmux fails in its own words fails the verb with one line in the log that says
+/// failed once, and a read whose words say no server runs, in either wording `data::no_server`
+/// reads, fails it with no line and no log: that hook had no work to do and nobody to tell.
+#[test]
+fn a_failed_read_logs_failed_once_and_a_read_with_no_server_logs_nothing() {
+    let f = fixture("log-failed-log");
+    let log = f.0.join("tui.log");
+    let failed = "echo 'zz refused' >&2; exit 1";
+    let ((code, _, _), calls) = read_again_logged("log-failed", failed, failed, log.to_str().unwrap());
+    assert_eq!(code, Some(1), "{calls}");
+    assert_eq!(logged(&log), ["hook session %1: failed"], "{calls}");
+    let gone = [
+        "no server running on /zz/s",
+        "error connecting to /zz/s (No such file or directory)",
+    ];
+    for (i, said) in gone.into_iter().enumerate() {
+        let log = f.0.join(format!("none-{i}.log"));
+        let none = format!("echo '{said}' >&2; exit 1");
+        let ((code, _, _), calls) = read_again_logged(&format!("log-none-{i}"), &none, &none, log.to_str().unwrap());
+        assert_eq!((code, log.exists()), (Some(1), false), "{said}: {calls}");
+    }
+}
+
+/// #2699: a log that cannot be written, a folder at its path or a path under a plain file, leaves
+/// the failed verb's exit, stdout and stderr as they are with no log, and makes nothing.
+#[test]
+fn a_log_that_cannot_be_written_changes_nothing() {
+    let f = fixture("log-unwritable-log");
+    let file = f.0.join("file");
+    std::fs::write(&file, "").unwrap();
+    let under = file.join("tui.log");
+    let none = read_again_logged("log-unwritable-none", &stray(), &whole(), "").0;
+    assert_eq!(none.0, Some(1), "{none:?}");
+    for (i, log) in [f.0.to_str().unwrap(), under.to_str().unwrap()].into_iter().enumerate() {
+        let said = read_again_logged(&format!("log-unwritable-{i}"), &stray(), &whole(), log).0;
+        assert_eq!(said, none, "{log}");
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), b"", "the file is as it was");
+}
+
+/// #2699: a log whose folder is not there gets the folder on its first line, as lib/xdg.sh's
+/// tui_log only spells the path: the cut read's line is written in it.
+#[test]
+fn a_log_in_a_missing_folder_gets_the_folder_on_its_first_line() {
+    let f = fixture("log-new-folder-log");
+    let log = f.0.join("new").join("tui.log");
+    let cut = ["printf '@cockpit_plugin_session\\037on\\037\\n'\n", READS].concat();
+    let ((code, _, _), calls) = read_again_logged("log-new-folder", &cut, &whole(), log.to_str().unwrap());
+    assert_eq!(code, Some(0), "{calls}");
+    assert_eq!(logged(&log), ["tmux cut hook read %1, try 1 of 3"], "{calls}");
 }
 
 /// #2699: a hook whose read tmux's format time limit cut once counts both reads in its trace
@@ -3720,7 +3918,20 @@ fn routed_with(
     cut: &str,
     mark: &str,
 ) -> (Option<i32>, String, Option<serde_json::Value>, String) {
+    routed_logged(name, trace, switch, read, cut, mark).said
+}
+
+/// What [`routed_logged`] gives: [`routed`]'s exit, calls, trace line and stdout, and the lines
+/// the hook wrote to its log.
+struct Routed {
+    said: (Option<i32>, String, Option<serde_json::Value>, String),
+    log: Vec<String>,
+}
+
+/// [`routed_with`], with the lines the hook wrote to its log, `COCKPIT_LOG` ([`logged`], #2699).
+fn routed_logged(name: &str, trace: &str, switch: &str, read: &str, cut: &str, mark: &str) -> Routed {
     let f = fixture(name);
+    let log = f.0.join("tui.log");
     let d = f.0.display();
     let body = format!(
         "printf '\\036%s\\n' \"$*\" >> '{d}/calls'\n\
@@ -3734,7 +3945,7 @@ fn routed_with(
          esac\n\
          [ -z \"$STUB_MARK\" ] || for a; do case $a in *cockpit-mark:*)\n\
          n=$(($(cat '{d}/marks' 2>/dev/null || echo 0) + 1)); echo $n > '{d}/marks'\n\
-         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:42; fi\n\
+         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:%5:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:%5:42; fi\n\
          break ;; esac; done\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
@@ -3750,6 +3961,7 @@ fn routed_with(
         ("STUB_PANE", "%5"),
         ("STUB_CUT", cut),
         ("STUB_MARK", mark),
+        ("COCKPIT_LOG", log.to_str().unwrap()),
     ];
     let state = f.0.join("state");
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);
@@ -3760,7 +3972,10 @@ fn routed_with(
         assert_eq!(t.lines().count(), 1, "{t}");
         serde_json::from_str(&t).expect("a JSON line")
     });
-    (code, calls, line, out)
+    Routed {
+        said: (code, calls, line, out),
+        log: logged(&log),
+    }
 }
 
 /// The calls in a stub's `calls` log whose text holds a mark (#2719). A resend's text holds three
@@ -3771,10 +3986,22 @@ fn marked(calls: &str) -> usize {
 
 /// #2719: a state write whose mark tmux cuts on every call is sent again, three calls in all, and
 /// then fails the verb: it is never sent a fourth time, though the stub's fifth would be whole.
+/// cockpit-tui's log holds each cut, in the read's words with the label `state write`, and the
+/// verb's line (#2699).
 #[test]
 fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
-    let (code, calls, _, _) = routed_with("mark-cut-always", "", "", WHOLE, "", "1");
+    let Routed {
+        said: (code, calls, _, _),
+        log,
+    } = routed_logged("mark-cut-always", "", "", WHOLE, "", "1");
     assert_eq!((code, marked(&calls)), (Some(1), 3), "{calls}");
+    let want = [
+        "tmux cut state write %5, try 1 of 3",
+        "tmux cut state write %5, try 2 of 3",
+        "tmux cut the state write %5 three times",
+        "hook session %5: failed",
+    ];
+    assert_eq!(log, want, "{calls}");
 }
 
 /// #2719: a mark cut whole, an empty line, cannot tell whether the set landed: the verb fails
@@ -3814,7 +4041,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let (code, calls, line, _) = routed("session-route", "on", "", WHOLE);
     assert_eq!(code, Some(0));
     assert!(
-        calls.contains(&format!("set-option -p -t %5 @cockpit_session {ROUTED} ;")),
+        calls.contains(&format!("set-option -pq -t %5 @cockpit_session {ROUTED} ;")),
         "{calls}"
     );
     let line = line.expect("a trace line");
@@ -3822,19 +4049,20 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let want = serde_json::json!({"name": "session", "effects": ["pane"], "dropped": []});
     assert_eq!(session_entry(&line), want);
     // the line's tmux calls: the one read, of the switches and the pane, and the one write, the 8
-    // writes a new id plans on a pane with no record, in "/" with no transcript (@cockpit_dir_before,
-    // the two unsets, the id, @cockpit_resume_dir, the bump, @cockpit_dir, and @cockpit_cwd with
-    // @cockpit_folder), then pane-state's running (#2398)
+    // writes a new id plans on a pane with no record, in "/" with no transcript (the two unsets and
+    // the id, each twice, then @cockpit_resume_dir, the bump, @cockpit_dir_before, @cockpit_dir, and
+    // @cockpit_cwd with @cockpit_folder, #2774), then pane-state's running (#2398)
     let each: Vec<&str> = calls.split('\u{1e}').skip(1).collect();
     let starts = |w: &str| each.iter().filter(|c| c.starts_with(w)).count();
     let shape = (
         each.len(),
         starts("show-options "),
-        starts("set-option -p -t %5 @cockpit_dir_before "),
+        starts("set-option -pqu -t %5 @cockpit_transcript "),
     );
     assert_eq!((shape, &line["tmux_calls"]), ((3, 1, 1), &serde_json::json!(2)), "{calls}");
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     assert!(calls.contains(&format!(" ; {running}")), "running after the writes: {calls}");
+    assert!(calls.contains(" ; set-option -p -t %5 @cockpit_dir_before "), "{calls}");
 }
 
 /// #2112: with `@cockpit_plugin_session` `observe` the plugin runs and its pane writes are
@@ -3846,7 +4074,7 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
     assert_eq!((code, out.as_str()), (Some(0), ""));
     // the session plugin sets neither, and the one write is pane-state's running alone (#2112)
     assert!(
-        !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
+        !calls.contains("-t %5 @cockpit_session ") && !calls.contains("-t %5 @cockpit_dir_before "),
         "{calls}"
     );
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
@@ -3997,7 +4225,7 @@ fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
     let f = fixture("refused-none");
     let root = f.0.join("tmux-cockpit");
     assert_eq!(hook::refused_dir(&root), None, "no folder");
-    for n in ["subs", "writes", "accounts", "trace", "review"] {
+    for n in ["subs", "writes", "accounts", "trace", "review", "msg"] {
         let d = root.join(n);
         std::fs::create_dir_all(&d).unwrap();
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -4006,17 +4234,18 @@ fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
 }
 
 /// #1921: the first hook folder the store refuses, in the order subs/, writes/, accounts/, trace/
-/// (#2119) and review/ (#2112), as `store::present_dir` words its refusal.
+/// (#2119), review/ (#2112) and msg/ (#2676), as `store::present_dir` words its refusal.
 #[test]
 fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     use cockpit_tui::store::{euid, present_dir};
     use std::os::unix::fs::PermissionsExt;
     let f = fixture("refused-first");
     let root = f.0.join("tmux-cockpit");
-    let [subs, writes, accounts, trace, review] = ["subs", "writes", "accounts", "trace", "review"].map(|n| root.join(n));
+    let [subs, writes, accounts, trace, review, msg] = ["subs", "writes", "accounts", "trace", "review", "msg"].map(|n| root.join(n));
     let mode = |d: &Path, m: u32| std::fs::set_permissions(d, std::fs::Permissions::from_mode(m)).unwrap();
-    // subs/, trace/ and review/ open to others, writes/ a file, accounts/ a link to a private folder
-    for d in [&subs, &trace, &review] {
+    // subs/, trace/, review/ and msg/ open to others, writes/ a file, accounts/ a link to a private
+    // folder
+    for d in [&subs, &trace, &review, &msg] {
         std::fs::create_dir_all(d).unwrap();
         mode(d, 0o755);
     }
@@ -4045,6 +4274,9 @@ fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
     let (got, want) = said(&review);
     assert_eq!(got, want, "then review/");
     mode(&review, 0o700);
+    let (got, want) = said(&msg);
+    assert_eq!(got, want, "then msg/");
+    mode(&msg, 0o700);
     assert_eq!(hook::refused_dir(&root), None, "none refused");
 }
 
@@ -4270,7 +4502,10 @@ fn a_prompt_through_session_writes_running_after_the_held_count_in_one_call() {
     // the pane's own part first (#2112), then the held count's unset ahead of the guard
     assert!(prompt.starts_with("if-shell -F -t %5 #{@cockpit_agentview} "), "{prompt}");
     assert!(
-        prompt.contains(" ; if-shell -F -t %5 #{@cockpit_bg} set-option -pu -t %5 @cockpit_bg ; if-shell -F -t %5 "),
+        prompt.contains(concat!(
+            " ; if-shell -F -t %5 #{?#{==:#{@cockpit_bg},},1,0}  set-option -pqu -t %5 @cockpit_bg ;",
+            " if -F -t %5 '#{?#{==:#{@cockpit_bg},},1,0}' {} { set-option -pqu -t %5 @cockpit_bg } ; if-shell -F -t %5 "
+        )),
         "{prompt}"
     );
     let line = line.expect("a trace line");
@@ -4402,6 +4637,39 @@ fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets()
     }
 }
 
+/// #2676: a /clear's SessionStart through `session` in pane %5, on a pane whose @cockpit_session
+/// holds an old id, plans the link of the new session's inbox to the old one's, and with
+/// `@cockpit_trace` `on` its line names msg and pane for the session plugin. A `msg/` the store
+/// refuses gets no link, and that is the verb's error, said after the pane writes that save the
+/// new id, as no later event makes the link.
+#[test]
+fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    let old = "bbbbbbbb-1111-4222-8333-444444444444";
+    let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0");
+    let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"clear"}}"#);
+    let (code, _, err, _, line, _, _) = stated_out("clear-link", "session", &p, Some("%5"), "on", "", &read, false, &[], |_| ());
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let line = line.expect("a trace line");
+    let plugins = line["plugins"].as_array().expect("a plugin list");
+    let session = plugins.iter().find(|e| e["name"] == "session").expect("the session plugin's entry");
+    assert_eq!(session["effects"], serde_json::json!(["msg", "pane"]), "{line}");
+    let mut why = String::new();
+    let refused = |d: &Path| {
+        let msg = d.join("state/tmux-cockpit/msg");
+        std::fs::create_dir_all(&msg).unwrap();
+        std::fs::set_permissions(&msg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        why = cockpit_tui::store::present_dir(&msg, cockpit_tui::store::euid()).unwrap_err();
+    };
+    let (code, _, err, calls, _, _, _) = stated_out("clear-unlinked", "session", &p, Some("%5"), "", "", &read, false, &[], refused);
+    let hex = ROUTED.replace('-', "");
+    assert_eq!(
+        (code, err),
+        (Some(1), format!("cockpit-tui: hook: cannot make msg/{hex}.prev: {why}\n"))
+    );
+    assert!(calls.contains(&format!("@cockpit_session {ROUTED} ")), "{calls}");
+}
+
 /// #2398: the session plugin's pane writes ride the state's call, and a call tmux refuses fails the
 /// verb with tmux's words, where each write was once dropped without a word.
 #[test]
@@ -4411,7 +4679,8 @@ fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
     let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
     assert_eq!((code, err.as_str()), (Some(1), want));
     let write = calls.lines().nth(1).unwrap_or_default();
-    assert!(write.starts_with("set-option -p -t %5 @cockpit_dir_before "), "{calls}");
+    assert!(write.starts_with("set-option -pqu -t %5 @cockpit_transcript "), "{calls}");
+    assert!(write.contains(" ; set-option -p -t %5 @cockpit_dir_before "), "{calls}");
     assert!(write.contains(&format!("@cockpit_session {ROUTED} ;")), "{calls}");
 }
 
@@ -4429,7 +4698,7 @@ fn a_pre_tool_use_through_pre_tool_writes_running_with_the_own_part() {
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", pre.as_str()], "{calls}");
     assert!(
-        pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        pre.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pqu -t %5 @cockpit_agentview ; "),
         "{pre}"
     );
 }
@@ -4518,7 +4787,8 @@ fn a_notice_through_notify_writes_its_text_and_needs_input_in_one_call() {
 /// The agent view's relay through `notify` from %5 (#174, #2112), by a stub tmux that answers the
 /// one read with `read`, logs every other call on a line, and answers the poller slot's read, a
 /// `show-options` with no pane read after it (#2608), with `status`'s record alone, as real tmux
-/// always has global options to print, or fails it with `fail`. The board's path is `bin`. Its
+/// always has global options to print, or fails it with `fail`. The board's path is `bin`, and a
+/// poller start that runs a board under `/zz/late` is answered past the 2 s tmux gets (#2695). Its
 /// exit, stderr and calls.
 fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Option<i32>, String, String) {
     let f = fixture(name);
@@ -4533,6 +4803,7 @@ fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Opt
          echo slot-read >> '{d}/calls'\n\
          [ -z \"$STUB_FAIL\" ] || {{ echo 'no slot here' >&2; exit 1; }}\n\
          printf 'status\\037on\\0371\\n' ;;\n\
+         run-shell*/zz/late*) printf '%s\\n' \"$*\" >> '{d}/calls'; sleep 3 ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls' ;;\n\
          esac\n"
@@ -4593,17 +4864,28 @@ fn a_relay_through_notify_marks_the_pane_writes_its_state_and_starts_the_poller(
     let (code, err, calls) = relayed("relay-off-done", &done, "%5\u{1f}0\u{1f}off", false, "/zz/board");
     assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"));
     let (code, err, calls) = relayed("relay-fail", &ask, "%5\u{1f}0\u{1f}", true, "/zz/board");
-    let why = "cockpit-tui: hook: the agent view's poller did not start: cannot read @cockpit_poll_pid";
+    let why = "cockpit-tui: hook: the agent view's poller: cannot read @cockpit_poll_pid";
     assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
     assert_eq!(lines, ["show-options", want.as_str(), "slot-read"], "{calls}");
     let (code, err, calls) = relayed("relay-nobin", &ask, "%5\u{1f}0\u{1f}", false, "");
-    let why = "cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: COCKPIT_TUI_BIN names no board";
+    let why = "cockpit-tui: hook: the agent view's poller: cannot start a poller: COCKPIT_TUI_BIN names no board";
     assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
     assert_eq!(lines, ["show-options", want.as_str(), "slot-read"], "{calls}");
+}
+
+/// #2695: a poller start whose run-shell tmux does not answer in 2 s may still start the poller:
+/// the relay's verb says that after the poller's name, not that it did not start, and exits 1.
+#[test]
+fn a_relay_whose_poller_start_tmux_did_not_answer_says_it_may_still_start() {
+    let ask = format!(r#"{{"session_id":"{ROUTED}","notification_type":"agent_needs_input","message":"m1"}}"#);
+    let (code, err, calls) = relayed("relay-late", &ask, "%5\u{1f}0\u{1f}", false, "/zz/late/board");
+    let why = "cockpit-tui: hook: the agent view's poller: tmux did not answer run-shell in 2 s; it may still do it";
+    assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
+    assert!(calls.lines().any(|l| l.starts_with("run-shell -b ")), "{calls}");
 }
 
 /// #2112, #157, #1561: an idle_prompt through `notify` in a tmux pane, and a payload with no type
@@ -5220,7 +5502,7 @@ fn a_post_tool_use_edit_through_post_tool_lists_its_file_and_writes_running_with
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines, ["show-options", post.as_str()], "{calls}");
     assert!(
-        post.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pu -t %5 @cockpit_agentview ; "),
+        post.starts_with("if-shell -F -t %5 #{@cockpit_agentview} set-option -pqu -t %5 @cockpit_agentview ; "),
         "{post}"
     );
     let (us, path) = writes.trim_end_matches('\n').split_once('\t').unwrap_or_default();
