@@ -195,7 +195,7 @@ fn ended_read(w: &dyn World, pane: Option<&str>, fmt: &str, what: &str) -> Resul
 /// when the pane is not there ([`pane_answer`]). A third cut is the error `tmux cut the read of
 /// pane <pane> three times`, and a failed call is tmux's words.
 fn pane_read(pane: &str, field: &str) -> Result<Option<String>, String> {
-    // tmux 3.8, display-message on a dead pane: exit 0, empty fields, end mark present. So a gone
+    // tmux 3.8, display-message on a pane that is gone: exit 0, empty fields, end mark present. So a gone
     // pane's answer is whole with an empty id, and reads as gone at once, never as a cut.
     let (fmt, what) = (format!("#{{pane_id}}\u{1f}{field}"), format!("read of pane {pane}"));
     let body = ended_read(&Os, Some(pane), &fmt, &what).map_err(|e| match e {
@@ -1049,7 +1049,8 @@ fn lock(dir: &Path, how: libc::c_int) -> Result<Held, Unlocked> {
 /// The save's line, or why it was refused. When tmux does not take the record, those stay as they
 /// are, and a save by hand says so in one line on stderr. An automatic save that was refused,
 /// which prints nothing, says so in one line in the log: tmux's cut pane listing (#2718), or a
-/// failure in its own words (#2747).
+/// failure in its own words (#2747). Only the timer's saves have a log: the event saves run from
+/// `run-shell -b` with no `COCKPIT_LOG`, so [`crate::data::log`] writes nothing for them.
 fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     let mut held = None;
     let said = save(w, trigger, &mut held);
