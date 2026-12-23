@@ -102,10 +102,10 @@ reads. The lines:
   switch's read back of the bill it wrote, #2774), `server read` (a
   save's read of the server's start and kept count), `last read` (`layout
   last`'s read of the last save's record), `session listing` (a restore's list
-  of sessions) and `restore panes` (a restore's list of the panes of the session
-  it writes to). Other reads leave no line when cut:
-  the heal's list of gone panes and the folder read at a session's end among
-  them.
+  of sessions), `restore panes` (a restore's list of the panes of the session
+  it writes to) and `buffer listing` (the login window's check of tmux's paste
+  buffers, #2785). A read not named here leaves no line when cut, as the heal's
+  list of gone panes and the folder read at a session's end do.
 - `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
   mark came back cut, and the hook sent the write again (#2719). `tmux cut the
   state write %5 three times`: the third call's was cut too, and the hook sends

@@ -1621,8 +1621,8 @@ fn clear_window() -> Result<(), String> {
 }
 
 /// What [`drop_token_buffers`] did: how many buffers it deleted, the first delete tmux did not
-/// answer, which may still land (#2695), and why it stopped before it checked every buffer, in
-/// tmux's words.
+/// answer, which may still land (#2695), and why it could not check every buffer, in tmux's words
+/// or, for a listing tmux cut three times, in fixed ones (#2785).
 struct Dropped {
     gone: usize,
     late: Option<crate::data::WriteError>,
@@ -1635,21 +1635,46 @@ struct Dropped {
 /// not answer may still land, and the other buffers are still checked (#2695). A read that fails, or
 /// a delete tmux refuses, stops it, with tmux's words: the buffers not checked may still hold the
 /// token.
+///
+/// #2785: tmux expands each buffer's row once, and its 100 ms format time limit can cut one to an
+/// empty line (cmd-list-buffers.c, format.c's `format_expand1`). So each row ends in
+/// [`READ_END`](crate::data::READ_END), and a listing with a row cut is read again
+/// ([`reread`](crate::data::reread)). After a third cut the buffers named whole in the last
+/// listing are still checked, as a token found is a token removed, and `stopped` gives the cut's
+/// words ([`cut_words`](crate::data::cut_words)).
 fn drop_token_buffers(token: &str) -> Dropped {
-    use crate::data::WriteError;
+    use crate::data::{Parsed, Reread, WriteError};
     let mut d = Dropped {
         gone: 0,
         late: None,
         stopped: None,
     };
-    let names = match crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]) {
-        Ok(names) => names,
-        Err(e) => {
+    let fmt = format!("#{{buffer_name}}{}", crate::data::READ_END);
+    // each answer's whole rows, so the last one's are there after a third cut
+    let whole = std::cell::RefCell::new(Vec::new());
+    let parse = |out: &str| {
+        let rows: Vec<Option<&str>> = out.lines().map(crate::data::unended).collect();
+        *whole.borrow_mut() = rows.iter().flatten().map(|b| b.to_string()).collect();
+        if rows.iter().all(Option::is_some) {
+            Ok(())
+        } else {
+            Err(Parsed::Cut(crate::data::cut_words("buffer listing")))
+        }
+    };
+    match crate::data::reread(&["list-buffers", "-F", &fmt], "buffer listing", None, parse) {
+        Ok(_) => {}
+        Err(Reread::Cut(why)) => d.stopped = Some(why),
+        Err(Reread::Tmux(e)) => {
             d.stopped = Some(e.to_string());
             return d;
         }
-    };
-    for b in names.lines().filter(|b| !b.is_empty()) {
+        Err(Reread::Bad(why)) => {
+            d.stopped = Some(why);
+            return d;
+        }
+    }
+    let names = whole.into_inner();
+    for b in names.iter().map(String::as_str) {
         let text = match crate::data::tmux_said(&["show-buffer", "-b", b]) {
             Ok(text) => text,
             Err(e) => {
