@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LISTING_CUT, LayoutPane, Runs, TmuxError, Unlisted, Wrapper, pane_answer};
+use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, cut_words, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -103,10 +103,11 @@ trait World {
     fn managed(&self) -> PathBuf;
     /// Pane `pane`'s `@cockpit_session`, which Claude Code's SessionStart hook sets
     /// (`cockpit-tui hook session`); `None` when the pane is not there ([`pane_answer`]),
-    /// `Err` tmux's words when it answered nothing.
+    /// `Err` tmux's words when it answered nothing, or the cut when tmux cut each read ([`pane_read`]).
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String>;
     /// Pane `pane`'s command as tmux names it, `#{pane_current_command}` (#1796); `None` when
-    /// the pane is not there ([`pane_answer`]), `Err` tmux's words when it answered nothing.
+    /// the pane is not there ([`pane_answer`]), `Err` tmux's words when it answered nothing, or
+    /// the cut when tmux cut each read ([`pane_read`]).
     fn pane_command(&self, pane: &str) -> Result<Option<String>, String>;
     fn sleep(&self, d: Duration);
     /// One line on stderr, a restore's progress or a save's record that was not kept: stdout is
@@ -158,13 +159,11 @@ impl World for Os {
     }
 
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String> {
-        let said = crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_id}\u{1f}#{@cockpit_session}"])?;
-        Ok(pane_answer(pane, &said))
+        pane_read(pane, "#{@cockpit_session}")
     }
 
     fn pane_command(&self, pane: &str) -> Result<Option<String>, String> {
-        let said = crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_id}\u{1f}#{pane_current_command}"])?;
-        Ok(pane_answer(pane, &said))
+        pane_read(pane, "#{pane_current_command}")
     }
 
     fn sleep(&self, d: Duration) {
@@ -174,6 +173,36 @@ impl World for Os {
     fn progress(&self, line: &str) {
         crate::out::err_line(format_args!("{line}"));
     }
+}
+
+/// One `display-message` of `fmt` and [`READ_END`], of pane `pane` when given (#2701, #2747):
+/// the answer without its end, the line's newline kept ([`crate::data::read_whole`]). An answer
+/// with no end was cut by tmux's format time limit, which a read on a busy machine trips, so it is
+/// read again ([`crate::data::reread_by`]); a third cut is [`Reread::Cut`] with
+/// [`cut_words`] of `what`.
+fn ended_read(w: &dyn World, pane: Option<&str>, fmt: &str, what: &str) -> Result<String, Reread> {
+    let fmt = format!("{fmt}{READ_END}");
+    let mut args = vec!["display-message", "-p"];
+    if let Some(pane) = pane {
+        args.extend(["-t", pane]);
+    }
+    args.push(&fmt);
+    let parse = |out: &str| crate::data::read_whole(out).ok_or_else(|| Parsed::Cut(cut_words(what)));
+    crate::data::reread_by(|a| w.tmux(a), &args, parse).map(|(read, _)| read)
+}
+
+/// Pane `pane`'s `field`, one [`ended_read`] of the pane's own id and the field (#2701): `None`
+/// when the pane is not there ([`pane_answer`]). A third cut is the error `tmux cut the read of
+/// pane <pane> three times`, and a failed call is tmux's words.
+fn pane_read(pane: &str, field: &str) -> Result<Option<String>, String> {
+    // tmux 3.8, display-message on a pane that is gone: exit 0, empty fields, end mark present. So a gone
+    // pane's answer is whole with an empty id, and reads as gone at once, never as a cut.
+    let (fmt, what) = (format!("#{{pane_id}}\u{1f}{field}"), format!("read of pane {pane}"));
+    let body = ended_read(&Os, Some(pane), &fmt, &what).map_err(|e| match e {
+        Reread::Tmux(e) => String::from(e),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })?;
+    Ok(pane_answer(pane, &body))
 }
 
 /// What [`World::server_up`] says when no tmux server runs.
@@ -451,11 +480,14 @@ fn left_out_rows(n: usize) -> String {
 }
 
 /// The server's start in seconds, whether the restore is decided, and the count of saves to
-/// keep.
+/// keep, off one [`ended_read`] (#2747): a cut keep field would read as unset, and a prune keep
+/// 50. A third cut is the error `tmux cut the server read three times`, so a save writes and
+/// prunes nothing and records it as `failed:`.
 fn server(w: &dyn World) -> Result<(u64, bool, usize), String> {
-    let out = w
-        .tmux(&["display-message", "-p", SERVER_FMT])
-        .map_err(|_| crate::data::UNREACHABLE)?;
+    let out = ended_read(w, None, SERVER_FMT, "server read").map_err(|e| match e {
+        Reread::Tmux(_) => crate::data::UNREACHABLE.to_string(),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })?;
     let fields: Vec<&str> = out.trim_end_matches('\n').splitn(3, '\u{1f}').collect();
     let [start, decided, keep] = fields[..] else {
         return Err(format!("tmux answered {} of 3 fields", fields.len()));
@@ -980,7 +1012,7 @@ impl From<String> for Refused {
 
 /// What a save says when tmux cut its pane listing at each read.
 fn no_save() -> String {
-    format!("{LISTING_CUT}; no save written")
+    format!("{}; no save written", cut_words("pane listing"))
 }
 
 /// Why [`lock`] did not take the folder.
@@ -1015,8 +1047,10 @@ fn lock(dir: &Path, how: libc::c_int) -> Result<Held, Unlocked> {
 /// in [`LAST`], whatever came of it, with the time [`World::now`] gives. The record goes out while
 /// the save still holds the folder, so of two saves at once the later record is the later save's.
 /// The save's line, or why it was refused. When tmux does not take the record, those stay as they
-/// are, and a save by hand says so in one line on stderr. An automatic save that tmux's cut pane
-/// listing refused, which prints nothing, says so in one line in the log (#2718).
+/// are, and a save by hand says so in one line on stderr. An automatic save that was refused,
+/// which prints nothing, says so in one line in the log: tmux's cut pane listing (#2718), or a
+/// failure in its own words (#2747). Only the timer's saves have a log: the event saves run from
+/// `run-shell -b` with no `COCKPIT_LOG`, so [`crate::data::log`] writes nothing for them.
 fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     let mut held = None;
     let said = save(w, trigger, &mut held);
@@ -1026,9 +1060,13 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
         Err(Refused::Failed(why)) => format!("failed: {why}"),
     };
     if trigger != Trigger::Manual
-        && let Err(Refused::Cut) = said
+        && let Err(r) = &said
     {
-        crate::data::log(&format!("layout save --auto {}: {}", trigger.word(), no_save()));
+        let why = match r {
+            Refused::Cut => no_save(),
+            Refused::Failed(_) => outcome.clone(),
+        };
+        crate::data::log(&format!("layout save --auto {}: {why}", trigger.word()));
     }
     let kept = record(w, trigger, &outcome);
     drop(held);
@@ -1283,9 +1321,14 @@ fn pinned_line(w: &dyn World) -> Result<String, String> {
 /// `layout last`: the last save's record ([`LAST`]) as one line, `<age> ago (<trigger>):
 /// <outcome>`. Nothing while no save on this server recorded one. The option can be set by hand,
 /// so the trigger and the outcome are [`restore::escaped`]. A value of another shape is refused by
-/// its words, never read in part.
+/// its words, never read in part. It is one [`ended_read`] (#2747): a cut read would be empty, as
+/// if no save recorded one, and a third cut is the error `tmux cut the read of
+/// @cockpit_layout_last three times`.
 fn last(w: &dyn World) -> Result<String, String> {
-    let said = w.tmux(&["display-message", "-p", &format!("#{{{LAST}}}")]).map_err(down)?;
+    let said = ended_read(w, None, &format!("#{{{LAST}}}"), &format!("read of {LAST}")).map_err(|e| match e {
+        Reread::Tmux(e) => down(e),
+        Reread::Cut(why) | Reread::Bad(why) => why,
+    })?;
     let value = said.strip_suffix('\n').unwrap_or(&said);
     if value.is_empty() {
         return Ok(String::new());
@@ -1385,6 +1428,11 @@ mod tests {
         sessions_made: RefCell<Vec<String>>,
         /// the server's `@cockpit_layout_last`, `""` while unset
         pub(super) last: RefCell<String>,
+        /// in order, the answers the server's read and `@cockpit_layout_last`'s give in place of
+        /// their own, one each (#2747)
+        pub(super) said: RefCell<std::collections::VecDeque<Said>>,
+        /// how many reads of the server and of `@cockpit_layout_last` were made
+        pub(super) displays: std::cell::Cell<usize>,
         /// for each record written, whether a save held the folder as it went out
         records_held: RefCell<Vec<bool>>,
         /// the first write says it has come on the first sender, then waits for the second
@@ -1422,6 +1470,8 @@ mod tests {
                 sessions_unread: RefCell::new(None),
                 sessions_made: RefCell::new(Vec::new()),
                 last: RefCell::new(String::new()),
+                said: RefCell::new(std::collections::VecDeque::new()),
+                displays: std::cell::Cell::new(0),
                 records_held: RefCell::new(Vec::new()),
                 stall: RefCell::new(None),
             }
@@ -1437,6 +1487,13 @@ mod tests {
         }
     }
 
+    /// An answer [`Fake::said`] holds: one read whole, which gets the end mark as tmux's does, or
+    /// one tmux's format time limit cut, which tmux gives back without it.
+    pub(super) enum Said {
+        Whole(String),
+        Cut(String),
+    }
+
     impl World for Fake {
         fn var(&self, name: &str) -> Option<String> {
             match name {
@@ -1446,12 +1503,33 @@ mod tests {
             }
         }
         /// The server's start, its `@cockpit_layout_last`, or its sessions: the live panes'
-        /// first, then each one a `new-session` made, numbered `$0` on.
+        /// first, then each one a `new-session` made, numbered `$0` on. A read whose format
+        /// ends in [`READ_END`] is answered as tmux answers it, with `\x1f` and a pid before the
+        /// newline; the first of [`Fake::said`] stands in for the server's read or the record's.
         fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
+            let mut args = args.to_vec();
+            let fmt = args.last().copied().and_then(|a| a.strip_suffix(READ_END));
+            if let Some(fmt) = fmt {
+                *args.last_mut().unwrap() = fmt;
+            }
+            let ended = |s: String| match (fmt, s.strip_suffix('\n')) {
+                (None, _) => s,
+                (Some(_), Some(line)) => format!("{line}\u{1f}4242\n"),
+                (Some(_), None) => format!("{s}\u{1f}4242"),
+            };
+            let display = args == ["display-message", "-p", "#{@cockpit_layout_last}"] || args == ["display-message", "-p", SERVER_FMT];
+            if display {
+                self.displays.set(self.displays.get() + 1);
+                match self.said.borrow_mut().pop_front() {
+                    Some(Said::Whole(s)) => return Ok(ended(s)),
+                    Some(Said::Cut(s)) => return Ok(s),
+                    None => {}
+                }
+            }
             if args == ["display-message", "-p", "#{@cockpit_layout_last}"] {
                 let up = self.server.borrow().is_some();
                 return up
-                    .then(|| format!("{}\n", self.last.borrow()))
+                    .then(|| ended(format!("{}\n", self.last.borrow())))
                     .ok_or_else(|| TmuxError::Failed("no server running on /tmp/fake".into()));
             }
             if args.first() == Some(&"list-sessions") {
@@ -1476,6 +1554,7 @@ mod tests {
             self.server
                 .borrow()
                 .clone()
+                .map(ended)
                 .ok_or_else(|| TmuxError::Failed("no server running on /tmp/fake".into()))
         }
         fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted> {
@@ -1886,6 +1965,33 @@ mod tests {
         }
         *w.server.borrow_mut() = None;
         assert_eq!(go(&w, &["last"]), Err(Fail::Refused("no tmux server running".into())));
+    }
+
+    /// #2747: a read of the record tmux cut, here to an empty line, is read again, and the whole
+    /// second answer is the record: never nothing, as if no save had recorded one.
+    #[test]
+    fn a_cut_read_of_the_record_is_read_again() {
+        let t = Tmp::new("lastcut");
+        let w = Fake::new(&t.0);
+        let record = "1795951160\tmanual\tsaved 1795951160000-manual.json";
+        let answers = [Said::Cut("\n".into()), Said::Whole(format!("{record}\n"))];
+        w.said.borrow_mut().extend(answers);
+        let line = "0s ago (manual): saved 1795951160000-manual.json\n";
+        assert_eq!((go(&w, &["last"]), w.displays.get()), (Ok(line.into()), 2));
+    }
+
+    /// #2747: a read of the record tmux cut at each of three reads is refused by the cut.
+    #[test]
+    fn a_read_of_the_record_cut_three_times_is_refused() {
+        let t = Tmp::new("lastcut3");
+        let w = Fake::new(&t.0);
+        w.said.borrow_mut().extend([
+            Said::Cut("\n".into()),
+            Said::Cut("1795951160\tman\n".into()),
+            Said::Cut("\n".into()),
+        ]);
+        let why = "tmux cut the read of @cockpit_layout_last three times";
+        assert_eq!((go(&w, &["last"]), w.displays.get()), (Err(Fail::Refused(why.into())), 3));
     }
 
     /// #1859: a record set by hand stays on one line with no control character: its trigger and
@@ -2578,6 +2684,104 @@ mod tests {
                 "1795951160000-manual.json"
             ]
         );
+    }
+
+    /// #2747: `n` saves by hand, one a second before the Fake's clock, in a private folder: all
+    /// in one clock hour and after the server's start, so only the kept count saves them.
+    fn saves_before(w: &Fake, n: u64) {
+        private(w);
+        for k in 1..=n {
+            let doc = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+            std::fs::write(w.dir().join(at(NOW - k * 1000)), doc).unwrap();
+        }
+    }
+
+    /// #2747: a server read tmux cut before the kept count, which would read as unset, is read
+    /// again, and the whole answer's 200 is the count kept. Red if the cut read is taken, which
+    /// keeps 50.
+    #[test]
+    fn a_cut_server_read_is_read_again_and_its_kept_count_stands() {
+        let t = Tmp::new("keepcut");
+        let w = Fake::new(&t.0);
+        saves_before(&w, 250);
+        w.said.borrow_mut().extend([
+            Said::Cut("1795900000\u{1f}1\u{1f}\n".into()),
+            Said::Whole("1795900000\u{1f}1\u{1f}200\n".into()),
+        ]);
+        let line = go(&w, &["save"]).unwrap();
+        assert!(line.contains("; 51 older removed"), "{line}");
+        assert_eq!((names(&w).len(), w.displays.get()), (200, 2));
+    }
+
+    /// #2747: a server read tmux cut at each of three reads fails the save, which writes and
+    /// removes nothing and records the failure. An automatic one prints nothing: only the record
+    /// tells. Red if a cut read is taken, which saves and prunes to 50.
+    #[test]
+    fn a_server_read_cut_three_times_fails_the_save_and_removes_nothing() {
+        let t = Tmp::new("keepcut3");
+        let w = Fake::new(&t.0);
+        saves_before(&w, 60);
+        let cut = || Said::Cut("1795900000\u{1f}1\u{1f}\n".into());
+        w.said.borrow_mut().extend([cut(), cut(), cut()]);
+        let why = "tmux cut the server read three times";
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
+        assert_eq!((names(&w).len(), w.displays.get()), (60, 3));
+        assert_eq!(*w.last.borrow(), format!("1795951160\tmanual\tfailed: {why}"));
+        w.said.borrow_mut().extend([cut(), cut(), cut()]);
+        assert_eq!(go(&w, &["save", "--auto", "timer"]), Ok(String::new()));
+        assert_eq!((names(&w).len(), w.displays.get()), (60, 6));
+        assert_eq!(*w.last.borrow(), format!("1795951160\ttimer\tfailed: {why}"));
+    }
+
+    /// #2747: the child half of the next row. With `LAYOUT_LOG_CHILD` set, an automatic save
+    /// whose server read tmux cut three times; unset, it returns. COCKPIT_LOG is process-wide, so
+    /// the save logs in a process of its own.
+    #[test]
+    fn log_child() {
+        if std::env::var("LAYOUT_LOG_CHILD").is_err() {
+            return;
+        }
+        let t = Tmp::new("logchild");
+        let w = Fake::new(&t.0);
+        let cut = || Said::Cut("1795900000\u{1f}1\u{1f}\n".into());
+        w.said.borrow_mut().extend([cut(), cut(), cut()]);
+        assert_eq!(go(&w, &["save", "--auto", "timer"]), Ok(String::new()));
+    }
+
+    /// #2747: an automatic save that fails prints nothing, so it says why in the log as well as
+    /// in the record: one line. Red if the failed refusal logs nothing.
+    #[test]
+    fn an_automatic_save_that_fails_says_why_in_the_log() {
+        let d = std::env::temp_dir().join(format!("cockpit-layout-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "layout::tests::log_child", "--test-threads=1"])
+            .env("LAYOUT_LOG_CHILD", "1")
+            .env("COCKPIT_LOG", d.join("log"))
+            .env_remove("TMUX")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        let log = std::fs::read_to_string(d.join("log")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&d);
+        let lines: Vec<&str> = log.lines().map(|l| l.split_once(' ').map_or(l, |(_, s)| s)).collect();
+        let want = "layout save --auto timer: failed: tmux cut the server read three times";
+        assert_eq!(lines, [want], "{log}");
+    }
+
+    /// #2747: a whole answer with the kept count empty is the option unset: 50 kept, after one
+    /// read.
+    #[test]
+    fn a_whole_server_read_with_no_kept_count_keeps_fifty() {
+        let t = Tmp::new("keepnone");
+        let w = Fake::new(&t.0);
+        saves_before(&w, 60);
+        w.said.borrow_mut().push_back(Said::Whole("1795900000\u{1f}1\u{1f}\n".into()));
+        let line = go(&w, &["save"]).unwrap();
+        assert!(line.contains("; 11 older removed"), "{line}");
+        assert_eq!((names(&w).len(), w.displays.get()), (50, 1));
     }
 
     /// The Fake's clock, 11:19:20 UTC, its day's midnight, and a minute, an hour and a day in
@@ -3475,5 +3679,93 @@ mod tests {
         assert_eq!(age(3599), "59m");
         assert_eq!(age(86399), "23h");
         assert_eq!(age(90000), "1d");
+    }
+
+    // the tests' write of a fake to exec (#2698)
+    mod exec {
+        include!("../tests/fake/exec.rs");
+    }
+
+    /// #2701: the child half of the start-read rows. With `LAYOUT_READ_CHILD` set to `session` or
+    /// `command`, [`Os`]'s read of pane %1, written to `LAYOUT_READ_OUT`; unset, it returns.
+    /// COCKPIT_TMUX is process-wide, so each row reads in a process of its own.
+    #[test]
+    fn read_child() {
+        let Ok(which) = std::env::var("LAYOUT_READ_CHILD") else { return };
+        let read = if which == "session" {
+            Os.pane_session("%1")
+        } else {
+            Os.pane_command("%1")
+        };
+        std::fs::write(std::env::var("LAYOUT_READ_OUT").unwrap(), format!("{read:?}")).unwrap();
+    }
+
+    /// #2701: [`read_child`]'s read (`which`) of pane %1, its tmux a stand-in that answers its
+    /// n-th call with the n-th of `answers`, the last for any later one: what it read, how many
+    /// calls it made, and whether each call's words ended in [`READ_END`].
+    fn read_on(name: &str, which: &str, answers: &[&str]) -> (String, usize, bool) {
+        let d = std::env::temp_dir().join(format!("cockpit-layout-read-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for (i, a) in answers.iter().enumerate() {
+            std::fs::write(d.join(format!("a{}", i + 1)), a).unwrap();
+        }
+        // not named tmux: the test guard refuses a program named tmux with no -L or -S
+        let stub = d.join("stand-in");
+        let body = format!(
+            "#!/bin/sh\ncd '{}' || exit 9\nprintf '%s\\n' \"$*\" >> calls\nn=$(($(wc -l < calls)))\n[ -e a$n ] || n={}\ncat a$n\n",
+            d.display(),
+            answers.len()
+        );
+        exec::write_exec(&stub, &body);
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "layout::tests::read_child", "--test-threads=1"])
+            .env("LAYOUT_READ_CHILD", which)
+            .env("LAYOUT_READ_OUT", d.join("read"))
+            .env("COCKPIT_TMUX", &stub)
+            .env_remove("TMUX")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+        let read = std::fs::read_to_string(d.join("read")).unwrap();
+        let calls = std::fs::read_to_string(d.join("calls")).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&d);
+        (read, calls.lines().count(), calls.lines().all(|c| c.ends_with(READ_END)))
+    }
+
+    /// The session a restored Claude's pane is marked with, in [`read_on`]'s rows.
+    const MARK: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+
+    /// #2701: a pane's session read that tmux's format time limit cut, here to an empty line, is
+    /// read again, and the whole second answer is the session: a live pane, not a gone one.
+    #[test]
+    fn a_cut_session_read_is_read_again() {
+        let whole = format!("%1\u{1f}{MARK}\u{1f}4242\n");
+        let (read, calls, ended) = read_on("session", "session", &["\n", &whole]);
+        assert_eq!((read, calls, ended), (format!("Ok(Some({MARK:?}))"), 2, true));
+    }
+
+    /// #2701: the same for an ssh pane's command, cut after the pane's id.
+    #[test]
+    fn a_cut_command_read_is_read_again() {
+        let (read, calls, ended) = read_on("command", "command", &["%1\u{1f}\n", "%1\u{1f}ssh\u{1f}4242\n"]);
+        assert_eq!((read.as_str(), calls, ended), ("Ok(Some(\"ssh\"))", 2, true));
+    }
+
+    /// #2701: a read tmux cut each of three times is an error that says so, not a gone pane.
+    #[test]
+    fn a_read_cut_three_times_is_an_error() {
+        let (read, calls, _) = read_on("thrice", "session", &["%1\u{1f}\u{1f}\n"]);
+        let cut = "Err(\"tmux cut the read of pane %1 three times\")";
+        assert_eq!((read.as_str(), calls), (cut, 3));
+    }
+
+    /// #2701: a gone pane, which tmux 3.8 answers with exit 0, its fields empty and the end there,
+    /// reads as gone after one call: no cut, so no read again.
+    #[test]
+    fn a_gone_panes_whole_answer_is_gone_at_once() {
+        let (read, calls, _) = read_on("gone", "session", &["\u{1f}\u{1f}4242\n"]);
+        assert_eq!((read.as_str(), calls), ("Ok(None)", 1));
     }
 }

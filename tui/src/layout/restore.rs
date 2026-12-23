@@ -3,7 +3,7 @@
 //! it. docs/layouts.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::accounts::MAIN;
-use crate::data::{LISTING_CUT, LayoutPane, Unlisted};
+use crate::data::{LayoutPane, Unlisted, cut_words};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -124,7 +124,7 @@ fn missing(save: &str) -> String {
 fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, String> {
     let (name, v) = read_named(dir, save)?;
     let (live, left_out) = w.panes().map_err(|e| match e {
-        Unlisted::Cut => format!("the live read: {LISTING_CUT}"),
+        Unlisted::Cut => format!("the live read: {}", cut_words("pane listing")),
         Unlisted::Failed(why) => why,
     })?;
     if left_out > 0 {
@@ -2901,6 +2901,36 @@ mod tests {
         let from: Vec<String> = writes(&w).iter().filter(|a| a[0] == "split-window").map(|a| a[3].clone()).collect();
         assert_eq!(from, ["%1", "%1"]);
         assert_eq!(code, 3);
+    }
+
+    /// #2701: a later Claude whose start tmux cut at each read is kept, with a note that says
+    /// so: it is restored, and the next split goes from it, as from a pane that is there.
+    #[test]
+    fn a_claude_whose_start_read_was_cut_is_kept_with_a_note() {
+        let (_t, w, r) = rig("startcut", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        let cut = "tmux cut the read of pane %2 three times";
+        w.session_of.borrow_mut().push(("%2".into(), Err(cut.into())));
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&a), "", Value::Null),
+                pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))),
+                pane_json(2, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(
+            report.contains(&format!("s:0.1  restored: claude 0b5e7c1a ({acct}) in {b}\n")),
+            "{report}"
+        );
+        assert!(
+            report.contains(&format!("\ns:0    claude 0b5e7c1a in %2: its start could not be read: {cut}\n")),
+            "{report}"
+        );
+        let from: Vec<String> = writes(&w).iter().filter(|a| a[0] == "split-window").map(|a| a[3].clone()).collect();
+        assert_eq!(from, ["%1", "%2"]);
+        assert_eq!(code, 0);
     }
 
     /// A first pane is alone in its window while it is waited for: when its Claude ends, the

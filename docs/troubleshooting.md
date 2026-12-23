@@ -129,11 +129,12 @@ line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So th
 unbind unsets `@cockpit_job` last. A `show-options -q` of a cut name prints nothing, as for an
 unset option, so cockpit-tui reads the global options it needs with one `show-options -g` that
 names none, and checks the end of every line (#2608). A hook's read that comes back cut is made
-again, up to three reads in all, and only a third cut fails the hook (#2704). These stay as they
-are:
-- The state itself, the `@panestate` set in `tui/src/panestate.rs` (`call_with` and
-  `needs_call`): a cut on `@panestate`'s own name keeps the old state until the pane's next
-  event. The rest of the list still runs.
+again, up to three reads in all, and only a third cut fails the hook (#2704). A state write that
+sets `@panestate` is checked by the mark it prints right after the set, and one a cut left
+unwritten is sent again, up to three calls in all. Two cuts in one call, on the set and on its
+mark, are not healed, and the hook fails with `tmux cut the state write of %N and its report`
+(#2719). The unsets of `@panestate` carry no `-q`, so a cut there fails
+the call and the hook says so. These stay as they are:
 - `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
   the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
   `scripts/agent-context`: a cut name drops that put's retest, so a session's or the
@@ -184,6 +185,13 @@ every row. A session whose running a listing cut at each read leaves untold is r
 `cockpit-tui resume` says `tmux cut the pane listing three times: run it again`, and a restore is
 refused with the pane and its claude named first. A sweep whose list of dirs is cut at each read
 starts no poller and takes back no slot, and a poller that runs goes on.
+Goto's, msg's and the accounts' lists of the panes read the same listing. Cut at each read, goto
+writes nothing and shows `cockpit: cannot list the panes: tmux cut the pane listing three times,
+press the key again`. `msg who` and `send` refuse with `cockpit-tui: msg: cannot list the panes
+of this tmux server: tmux cut the pane listing three times`. `accounts login`, `start`, `add`
+and `switch` copy no trust and say `the board cannot tell whether a claude runs on account
+<name>, so no trust was copied: tmux cut the pane listing three times`, and `accounts auto-all`
+exits 1 and logs `accounts auto-all <name>: tmux cut the pane listing three times`.
 A save cut at each read writes no save. It records `cut: tmux cut the pane listing three times; no
 save written`, the timer, when timed saves run, tries it again a minute later, and the doctor's
 `layout-save` row warns.

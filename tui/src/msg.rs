@@ -36,8 +36,9 @@ const NO_FOLDER: &str = "(no folder)";
 trait World {
     fn var(&self, name: &str) -> Option<String>;
     fn tmux(&self, args: &[&str]) -> Option<String>;
-    /// Every pane's id, session and work folder off one list-panes; `None` when tmux failed.
-    fn panes(&self) -> Option<Vec<PaneDir>>;
+    /// Every pane's id, session and work folder off the one pane listing, or why there is none:
+    /// tmux failed the call, or cut the listing at each read (#2718).
+    fn panes(&self) -> Result<Vec<PaneDir>, String>;
     /// git `args` in `dir`, with git's own words when it fails.
     fn git(&self, dir: &str, args: &[&str]) -> Said;
     fn now(&self) -> SystemTime;
@@ -58,7 +59,7 @@ impl World for Os {
         crate::data::tmux(args)
     }
 
-    fn panes(&self) -> Option<Vec<PaneDir>> {
+    fn panes(&self) -> Result<Vec<PaneDir>, String> {
         crate::data::pane_dirs()
     }
 
@@ -269,11 +270,10 @@ fn is_id(s: &str) -> bool {
     (16..=64).contains(&s.len()) && crate::panel::changes::is_hex(s)
 }
 
-/// The panes of [`World::panes`], the list who prints and send checks, or the refusal for a tmux
-/// that failed.
+/// The panes of [`World::panes`], the list who prints and send checks, or the refusal with why
+/// there is none: tmux's words for a failed call, or that it cut the listing at each read (#2718).
 fn listed_panes(w: &dyn World) -> Result<Vec<PaneDir>, String> {
-    w.panes()
-        .ok_or_else(|| "cannot list the panes of this tmux server: tmux failed".to_string())
+    w.panes().map_err(|why| format!("cannot list the panes of this tmux server: {why}"))
 }
 
 /// The sessions that can receive (#1668): each pane of `panes` that publishes a session, with
@@ -654,7 +654,7 @@ mod tests {
         /// display-message's answer
         pane: Option<String>,
         /// pane_dirs' list, and git's answer for each folder (#1575)
-        panes: Option<Vec<PaneDir>>,
+        panes: Result<Vec<PaneDir>, String>,
         git: Vec<(String, Said)>,
         random: Option<[u8; 16]>,
         now: SystemTime,
@@ -676,7 +676,7 @@ mod tests {
             }
         }
 
-        fn panes(&self) -> Option<Vec<PaneDir>> {
+        fn panes(&self) -> Result<Vec<PaneDir>, String> {
             self.calls.borrow_mut().push("panes".into());
             self.panes.clone()
         }
@@ -710,7 +710,7 @@ mod tests {
                 ("XDG_STATE_HOME", t.join("state").display().to_string()),
             ],
             pane: Some(format!("%1\u{1f}{UA}\n")),
-            panes: Some(vec![listed("%1", UA, ""), listed("%2", UB, "")]),
+            panes: Ok(vec![listed("%1", UA, ""), listed("%2", UB, "")]),
             git: Vec::new(),
             random: Some(RAND),
             now: UNIX_EPOCH + Duration::from_secs(NOW),
@@ -1289,7 +1289,7 @@ mod tests {
     fn send_refuses_a_session_no_pane_of_the_list_publishes() {
         let t = Tmp::new("sendlist");
         let mut w = world(&t);
-        w.panes = Some(vec![listed("%1", UA, "")]);
+        w.panes = Ok(vec![listed("%1", UA, "")]);
         let unknown = no("no pane of this tmux server publishes the session given as <to>");
         assert_eq!(send_ab(&w, &t, "hi\n", "b\n"), (unknown, String::new()));
         let calls = ["display-message -p -t %1 #{pane_id}\u{1f}#{@cockpit_session}", "panes"];
@@ -1343,13 +1343,13 @@ mod tests {
         let w = world(&t);
         assert_eq!(send_ab(&w, &t, "\n", "b\n").0, no("the summary is empty"));
         let mut w = world(&t);
-        w.panes = None;
+        w.panes = Err("zz no list".into());
         assert_eq!(
             send_ab(&w, &t, "hi\n", "b\n").0,
-            no("cannot list the panes of this tmux server: tmux failed")
+            no("cannot list the panes of this tmux server: zz no list")
         );
         let mut w = world(&t);
-        w.panes = Some(vec![listed("%1", UA, "")]);
+        w.panes = Ok(vec![listed("%1", UA, "")]);
         let unknown = no("no pane of this tmux server publishes the session given as <to>");
         assert_eq!(send_ab(&w, &t, "hi\n", "b\n").0, unknown);
         let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
@@ -1735,7 +1735,7 @@ mod tests {
     fn who_world(t: &Tmp) -> Fake {
         let mut w = world(t);
         let (a, b, c) = (folder(t, "a"), folder(t, "b"), folder(t, "c"));
-        w.panes = Some(vec![
+        w.panes = Ok(vec![
             listed("%1", UA, &a),
             listed("%2", UB, &b),
             listed("%3", "", &a),
@@ -1771,7 +1771,7 @@ mod tests {
         let gone = t.join("gone (deleted)").display().to_string();
         let dirs = [String::new(), "src".into(), gone, t.join("file").display().to_string()];
         let ids = ["%1", "%2", "%3", "%4"];
-        w.panes = Some(ids.iter().zip(&dirs).map(|(id, d)| listed(id, UA, d)).collect());
+        w.panes = Ok(ids.iter().zip(&dirs).map(|(id, d)| listed(id, UA, d)).collect());
         let list: String = dirs.iter().map(|d| format!("{HA}\t(no folder)\t{d}\n")).collect();
         assert_eq!(go(&w, &["who"]), (Ok(()), list));
         assert_eq!(*w.calls.borrow(), ["panes"]);
@@ -1781,7 +1781,7 @@ mod tests {
     fn who_prints_nothing_when_no_pane_publishes_a_session() {
         let t = Tmp::new("whonone");
         let mut w = world(&t);
-        w.panes = Some(vec![listed("%1", "", &folder(&t, "a"))]);
+        w.panes = Ok(vec![listed("%1", "", &folder(&t, "a"))]);
         assert_eq!(go(&w, &["who"]), (Ok(()), String::new()));
     }
 
@@ -1799,11 +1799,11 @@ mod tests {
         assert_eq!(go(&w, &["who"]), (not_listed, String::new()));
         assert_eq!(*w.calls.borrow(), ["panes"], "no git before the pane is in the list");
         let mut w = who_world(&t);
-        w.panes = Some(Vec::new());
+        w.panes = Ok(Vec::new());
         let empty = no("pane %1 is not a pane of this tmux server");
         assert_eq!(go(&w, &["who"]), (empty, String::new()), "an empty list is not one of no sessions");
-        w.panes = None;
-        let failed = no("cannot list the panes of this tmux server: tmux failed");
+        w.panes = Err("zz no list".into());
+        let failed = no("cannot list the panes of this tmux server: zz no list");
         assert_eq!(go(&w, &["who"]), (failed, String::new()));
     }
 

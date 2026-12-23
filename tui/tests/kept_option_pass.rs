@@ -40,17 +40,19 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     let rows = [row("%1", "101"), row("%2", "102"), row("%3", "103")].join("\n");
     std::fs::write(dir.join("rows"), rows + "\n").unwrap();
     // every read of the list fails, as a tmux that does not answer, and leaves a line in `calls`.
+    // list-panes gives the rows as each listing asks for them (#2718).
     // `$*`: the option a show-option reads is a later word than the command
     fake::stub_tmux(
         &dir.join("bin/tmux"),
         &format!(
-            "case \"$*\" in\n\
+            "{listed}case \"$*\" in\n\
              *@cockpit_agents_glob*) echo g >> {d}/calls; exit 1 ;;\n\
              *'display -p'*) printf 'win\\thtop\\t/w\\n' ;;\n\
              *capture-pane*) echo '$ htop' ;;\n\
-             *list-panes*) cat {d}/rows ;;\n\
+             *list-panes*) listed \"$@\" < {d}/rows ;;\n\
              *display-message*) head -n 1 {d}/rows ;;\n\
-             esac\n"
+             esac\n",
+            listed = fake::LISTED
         ),
     );
     // no agent in any pane's process tree, and %1's holds three processes

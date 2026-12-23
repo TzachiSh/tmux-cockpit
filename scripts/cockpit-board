@@ -298,10 +298,17 @@ while :; do
         # (#1407). What it prints on stdout goes to this popup as it runs: before it asks claude
         # whether an account is logged in, which can take a while, it says so there (#2696). Its
         # exit 4 is a write tmux did not answer, which may still move the pane: that note has no
-        # "not switched" (#2695).
+        # "not switched" (#2695). $f.expect is the account the tile showed, passed as --seen: a
+        # pane that has moved off it since, as after a switch tmux answered late, is left alone.
+        # An account name is letters, digits, - and _; any other value, or none, is refused.
         switch)
             lbl=$(label_ask "$target")
-            if { why=$("$BIN" accounts switch "$target" 2>&1 >&3); } 3>&1; then
+            want=
+            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
+            case $want in *[!A-Za-z0-9_-]*) want= ;; esac
+            if [ -z "$want" ]; then
+                printf '✕ cockpit: not switched: the board named no account to check\n' > "$note"
+            elif { why=$("$BIN" accounts switch "$target" --seen "$want" 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
                 did=${did//"$target"/"$lbl"}
