@@ -1110,9 +1110,10 @@ the board's `L` in the board's own popup.
 
 `cockpit-tui resume running <id>`, `cockpit-tui resume live` and
 `cockpit-tui resume command <id> <folder> <pane>` are the rules of resuming a Claude Code
-session in a new pane. The board's `o` calls `running` and `command`. `live` is the list that
-`scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so a pane's `◆`
-and the `o` key agree on which sessions run (#1719).
+session in a new pane. The board's `o` calls `running` and `command`. No script calls `live`:
+`scripts/lib/writes.sh`'s `writes_elsewhere` reads the live sessions from `cockpit-tui panes
+id,session,agent`, a pane that runs an agent by `data::runs_agent`, and not by `running`'s
+rule, so a pane's `◆` and the `o` key can still disagree on which sessions run (#1719, #2718).
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is Claude Code's by
@@ -1200,7 +1201,7 @@ splits nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, s
 `running` needs a cockpit-tui that has `resume`, 0.8.0 or newer, and `command` with a folder
 and a pane needs 0.8.4 or newer. `TUI_MIN` requires both.
 The wrapper's own glob test
-and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
+and version-title test are gone. Two things differ from that
 test:
 - An agent-list entry matches literally, as the board matches (#880), where tmux's `m/i`
   read a `*` in a command as a pattern.
