@@ -4258,14 +4258,21 @@ else
 WQA=$(wqt display -p -t c: '#{pane_id}')
 WQB=$(wqt split-window -d -P -F '#{pane_id}' -t c: -c "$WQD/w" 'exec sleep 300')
 wqt run-shell "$DIR/cockpit.tmux"
-# The load's background job (the sweep and tmux-where) makes clock calls of its own: wait until
+# The load's background sweep writes every @cockpit_fmt_* and then @cockpit_fmt_v, its stamp, last
+# in the same list (defs in tui/src/panestate.rs): once the stamp is there, the cheap cells format
+# set below stays. The job (the sweep and tmux-where) also makes clock calls of its own: wait until
 # 0.2 s pass with none, so the walk counts only the focus change.
+until_out '[0-9]*' wqt show-options -gqv @cockpit_fmt_v ||
+    bad "the focus hook block's load writes the format stamp" "@cockpit_fmt_v set" \
+        "[$(wqt show-options -gqv @cockpit_fmt_v)]"
 wqq=0
 while [ $((wqq += 1)) -le 50 ]; do
     : > "$WQD/log"; "$WQD/cutarm" 1000000; sleep 0.2; "$WQD/cutarm" 0
     wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
     [ -s "$WQD/log" ] || break
 done
+[ "$wqq" -le 50 ] || bad "the focus hook block's load goes quiet" "0.2 s with no clock call" \
+    "a call in each of 50 rounds"
 # Only the hook under test: the others may fork, and their calls are not this hook's.
 for j in $(wqt show-hooks -g window-pane-changed | sed -n 's/^window-pane-changed\[\([0-9]*\)\].*/\1/p'); do
     [ "$j" = 8 ] || wqt set-hook -gu "window-pane-changed[$j]"
@@ -4280,6 +4287,7 @@ wq_focus() {
 wq_focus
 is "an uncut focus change writes the gauge cells" "7" "$(wqt show-options -qv -t c: @cockpit_ctx_all)"
 wq_focus 1000000; WQN=$(wc -l < "$WQD/log" | tr -d ' ')
+[ "$WQN" -gt 0 ] || bad "the focus change makes clock calls to cut" "above 0" "$WQN"
 wqm=0 wq1=""
 for j in $(seq 1 $((WQN + 1))); do
     wq_focus "$j"; g=$(wqt show-options -qv -t c: @cockpit_ctx_all)
