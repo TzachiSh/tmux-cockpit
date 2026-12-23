@@ -3992,7 +3992,7 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let (code, calls, line, _) = routed("session-route", "on", "", WHOLE);
     assert_eq!(code, Some(0));
     assert!(
-        calls.contains(&format!("set-option -p -t %5 @cockpit_session {ROUTED} ;")),
+        calls.contains(&format!("set-option -pq -t %5 @cockpit_session {ROUTED} ;")),
         "{calls}"
     );
     let line = line.expect("a trace line");
@@ -4000,19 +4000,20 @@ fn a_prompt_through_session_saves_the_id_and_its_line_names_the_pane() {
     let want = serde_json::json!({"name": "session", "effects": ["pane"], "dropped": []});
     assert_eq!(session_entry(&line), want);
     // the line's tmux calls: the one read, of the switches and the pane, and the one write, the 8
-    // writes a new id plans on a pane with no record, in "/" with no transcript (@cockpit_dir_before,
-    // the two unsets, the id, @cockpit_resume_dir, the bump, @cockpit_dir, and @cockpit_cwd with
-    // @cockpit_folder), then pane-state's running (#2398)
+    // writes a new id plans on a pane with no record, in "/" with no transcript (the two unsets and
+    // the id, each twice, then @cockpit_resume_dir, the bump, @cockpit_dir_before, @cockpit_dir, and
+    // @cockpit_cwd with @cockpit_folder, #2774), then pane-state's running (#2398)
     let each: Vec<&str> = calls.split('\u{1e}').skip(1).collect();
     let starts = |w: &str| each.iter().filter(|c| c.starts_with(w)).count();
     let shape = (
         each.len(),
         starts("show-options "),
-        starts("set-option -p -t %5 @cockpit_dir_before "),
+        starts("set-option -pqu -t %5 @cockpit_transcript "),
     );
     assert_eq!((shape, &line["tmux_calls"]), ((3, 1, 1), &serde_json::json!(2)), "{calls}");
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
     assert!(calls.contains(&format!(" ; {running}")), "running after the writes: {calls}");
+    assert!(calls.contains(" ; set-option -p -t %5 @cockpit_dir_before "), "{calls}");
 }
 
 /// #2112: with `@cockpit_plugin_session` `observe` the plugin runs and its pane writes are
@@ -4024,7 +4025,7 @@ fn an_observed_session_plugin_saves_no_id_and_its_line_drops_pane() {
     assert_eq!((code, out.as_str()), (Some(0), ""));
     // the session plugin sets neither, and the one write is pane-state's running alone (#2112)
     assert!(
-        !calls.contains("set-option -p -t %5 @cockpit_session ") && !calls.contains("set-option -p -t %5 @cockpit_dir_before "),
+        !calls.contains("-t %5 @cockpit_session ") && !calls.contains("-t %5 @cockpit_dir_before "),
         "{calls}"
     );
     let running = own_state(&calls, cockpit_tui::panestate::Req::Prompt);
@@ -4589,7 +4590,8 @@ fn a_refused_session_write_fails_the_prompt_with_tmuxs_words() {
     let want = "cockpit-tui: hook: tmux refused the call: refused here\n";
     assert_eq!((code, err.as_str()), (Some(1), want));
     let write = calls.lines().nth(1).unwrap_or_default();
-    assert!(write.starts_with("set-option -p -t %5 @cockpit_dir_before "), "{calls}");
+    assert!(write.starts_with("set-option -pqu -t %5 @cockpit_transcript "), "{calls}");
+    assert!(write.contains(" ; set-option -p -t %5 @cockpit_dir_before "), "{calls}");
     assert!(write.contains(&format!("@cockpit_session {ROUTED} ;")), "{calls}");
 }
 
@@ -4696,7 +4698,8 @@ fn a_notice_through_notify_writes_its_text_and_needs_input_in_one_call() {
 /// The agent view's relay through `notify` from %5 (#174, #2112), by a stub tmux that answers the
 /// one read with `read`, logs every other call on a line, and answers the poller slot's read, a
 /// `show-options` with no pane read after it (#2608), with `status`'s record alone, as real tmux
-/// always has global options to print, or fails it with `fail`. The board's path is `bin`. Its
+/// always has global options to print, or fails it with `fail`. The board's path is `bin`, and a
+/// poller start that runs a board under `/zz/late` is answered past the 2 s tmux gets (#2695). Its
 /// exit, stderr and calls.
 fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Option<i32>, String, String) {
     let f = fixture(name);
@@ -4711,6 +4714,7 @@ fn relayed(name: &str, payload: &str, read: &str, fail: bool, bin: &str) -> (Opt
          echo slot-read >> '{d}/calls'\n\
          [ -z \"$STUB_FAIL\" ] || {{ echo 'no slot here' >&2; exit 1; }}\n\
          printf 'status\\037on\\0371\\n' ;;\n\
+         run-shell*/zz/late*) printf '%s\\n' \"$*\" >> '{d}/calls'; sleep 3 ;;\n\
          *)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls' ;;\n\
          esac\n"
@@ -4771,17 +4775,28 @@ fn a_relay_through_notify_marks_the_pane_writes_its_state_and_starts_the_poller(
     let (code, err, calls) = relayed("relay-off-done", &done, "%5\u{1f}0\u{1f}off", false, "/zz/board");
     assert_eq!((code, err.as_str(), calls.as_str()), (Some(0), "", "show-options\n"));
     let (code, err, calls) = relayed("relay-fail", &ask, "%5\u{1f}0\u{1f}", true, "/zz/board");
-    let why = "cockpit-tui: hook: the agent view's poller did not start: cannot read @cockpit_poll_pid";
+    let why = "cockpit-tui: hook: the agent view's poller: cannot read @cockpit_poll_pid";
     assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
     assert_eq!(lines, ["show-options", want.as_str(), "slot-read"], "{calls}");
     let (code, err, calls) = relayed("relay-nobin", &ask, "%5\u{1f}0\u{1f}", false, "");
-    let why = "cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: COCKPIT_TUI_BIN names no board";
+    let why = "cockpit-tui: hook: the agent view's poller: cannot start a poller: COCKPIT_TUI_BIN names no board";
     assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
     let lines: Vec<&str> = calls.lines().collect();
     let want = call(Some(Msg::Set("m1".into())), true, since(&calls));
     assert_eq!(lines, ["show-options", want.as_str(), "slot-read"], "{calls}");
+}
+
+/// #2695: a poller start whose run-shell tmux does not answer in 2 s may still start the poller:
+/// the relay's verb says that after the poller's name, not that it did not start, and exits 1.
+#[test]
+fn a_relay_whose_poller_start_tmux_did_not_answer_says_it_may_still_start() {
+    let ask = format!(r#"{{"session_id":"{ROUTED}","notification_type":"agent_needs_input","message":"m1"}}"#);
+    let (code, err, calls) = relayed("relay-late", &ask, "%5\u{1f}0\u{1f}", false, "/zz/late/board");
+    let why = "cockpit-tui: hook: the agent view's poller: tmux did not answer run-shell in 2 s; it may still do it";
+    assert!(code == Some(1) && err.starts_with(why), "{code:?} {err}");
+    assert!(calls.lines().any(|l| l.starts_with("run-shell -b ")), "{calls}");
 }
 
 /// #2112, #157, #1561: an idle_prompt through `notify` in a tmux pane, and a payload with no type

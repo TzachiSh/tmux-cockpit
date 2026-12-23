@@ -98,7 +98,8 @@ reads. The lines:
   msg's list), `account panes` (the panes of one account), `fleet listing`
   (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
   which tmux-jump reads), `sessions listing` (the sessions picker's),
-  `restore read %5` (a restore's read of one pane), `server read` (a
+  `restore read %5` (a restore's read of one pane), `bill read %5` (accounts
+  switch's read back of the bill it wrote, #2774), `server read` (a
   save's read of the server's start and kept count), `last read` (`layout
   last`'s read of the last save's record), `session listing` (a restore's list
   of sessions) and `restore panes` (a restore's list of the panes of the session
@@ -119,6 +120,14 @@ reads. The lines:
   cut the state write of %5 and its report`, no cut line) among them. `-`
   stands for no pane. The reason itself is shown on the tmux client and never
   written in the log, as it can name a folder.
+- After a SessionStart, `hook session %5: failed` can be a cut on one of the
+  session plugin's folder writes (#2774). The session id, the claude and the
+  drop of the old bill go first in the hook's write, each twice, so they landed.
+  The folder writes go once, after them. When the folder or `@cockpit_cwd` was
+  lost, the next prompt writes both again. The start folder a resume uses
+  (`@cockpit_resume_dir`) is written again only by the next new session or
+  launch, and the folder's name (`@cockpit_folder`), when only it was cut, by
+  the next move to another folder or new session.
 
 Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is
@@ -199,11 +208,20 @@ mark, are not healed, and the hook fails with `tmux cut the state write of %N an
 (#2719). The unsets of `@panestate` carry no `-q`, so a cut there fails
 the call and the hook says so. The `window-pane-changed[8]` hook in `cockpit.tmux` carries `-q`
 on its set of `@cockpit_ctx_all`, so a cut name ends only that set and the retest writes the
-gauge cells (#2479). These stay as they are:
-- `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`, the
-  cells clause (`ct` and `cs`) in `scripts/agent-context`: a cut name drops that put's retest,
-  so a session's or the fleet's sum waits for the next event. A window's set sits in an `if`
-  body of its own, so its retest still runs.
+gauge cells (#2479). `accounts switch` (`Go::Mod` and `Go::Clear` in `tui/src/fleet.rs`) writes
+each set of a pane's bill twice with `-q` through `twice_q` in `tui/src/data.rs`: one call takes
+at most one cut, so one copy lands, and every set in that call goes through it, as a plain set
+after a doubled one could still be cut and drop the rest. `-q` hides a pane that is gone as well,
+so the switch reads the bill back and says what tmux holds (#2774). The board's resume
+(`scripts/cockpit-board`) sets the new pane's `remain-on-exit` and `@cockpit_made` twice each
+with `-q` the same way: a cut name drops one copy, and the other lands (#2746). Two stalls in one
+call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
+then says the resume closed its pane at once. `scripts/agent-context` carries `-q` on each set of
+`@cockpit_ctx_all`, `@panestate_ctx` and `@panestate_rl`, and tests each value again after its
+set, so a cut name ends only that set and the retest writes (#747). These stay as they are:
+- `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`: a cut
+  name drops that put's retest, so a session's or the fleet's sum waits for the next event. A
+  window's set sits in an `if` body of its own, so its retest still runs.
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
@@ -250,7 +268,7 @@ refused with the pane and its claude named first. A sweep whose list of dirs is 
 starts no poller and takes back no slot, and a poller that runs goes on.
 Goto's, msg's and the accounts' lists of the panes read the same listing. Cut at each read, goto
 writes nothing and shows `cockpit: cannot list the panes: tmux cut the pane listing three times,
-press the key again`. `msg who` and `send` refuse with `cockpit-tui: msg: cannot list the panes
+press the key again`. `msg who`, `send` and `list` refuse with `cockpit-tui: msg: cannot list the panes
 of this tmux server: tmux cut the pane listing three times`. `accounts login`, `start`, `add`
 and `switch` copy no trust and say `the board cannot tell whether a claude runs on account
 <name>, so no trust was copied: tmux cut the pane listing three times`, and `accounts auto-all`
