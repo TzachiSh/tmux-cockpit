@@ -349,3 +349,64 @@ test('register() starts the draft mark at the session start and hooks the edits'
   for (let i = 0; i < 1000 && drafts().length < 2; i++) await Promise.resolve()
   expect(drafts()).toEqual(['%9 draft 1', '%9 draft 0'])
 })
+
+// #2806: register.js's turn hooks hand the draft mark a main turn's start and end, and a
+// subagent's start nothing: a prompt the person sent over a running turn holds the 1 through a
+// subagent's start, the main turn's end asks for its wait, and the main start it began writes 0.
+test('a main turn start ends the 1 of a prompt sent over the turn, and a subagent start keeps it',
+  async () => {
+    type Hook = (...args: unknown[]) => Promise<unknown>
+    const hooks: Record<string, Hook> = {}
+    register((event: string, ...rest: unknown[]) => {
+      if (['session.start', 'prompt.submit', 'turn.start', 'turn.complete'].includes(event)) {
+        hooks[event] = rest[rest.length - 1] as Hook
+      }
+      return { catch: () => undefined }
+    })
+    const store: Record<string, unknown> = {}
+    const runs: (readonly string[])[] = []
+    const waits: number[] = []
+    const mod = {
+      plugin: { root: '/mod' },
+      env: { get: async (name: string) => (name === 'TMUX_PANE' ? '%9' : undefined) },
+      session: { id: async () => SID },
+      store: {
+        get: async (key: string) => store[key],
+        set: async (key: string, value: unknown) => void (store[key] = value),
+      },
+      tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+      prompt: { read: async () => ({ text: '', cursor: 0 }) },
+      clock: {
+        after: (ms: number) => {
+          waits.push(ms)
+          return { cancel: () => {} }
+        },
+      },
+      ui: { log: () => {} },
+      process: {
+        hookEnv: async () => ({ CLAUDE_PID: '42' }),
+        run: async (argv: readonly string[]) => {
+          runs.push(argv)
+          return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\n' : '' }
+        },
+      },
+    }
+    const drafts = () =>
+      runs.filter(a => a[1] === 'account-mod' && a[3] === 'draft').map(a => a.slice(2).join(' '))
+    const settled = async (n: number) => {
+      for (let i = 0; i < 1000 && drafts().length < n; i++) await Promise.resolve()
+    }
+    await hooks['session.start']!(mod, { cwd: '/' }, async (x: unknown) => x)
+    await settled(1)
+    const sent = { text: 'go', turnId: 't-run', origin: { kind: 'composer' } }
+    await hooks['prompt.submit']!(mod, sent, async (e: { text: string }) => ({ text: e.text }))
+    await settled(2)
+    await hooks['turn.start']!(mod, { text: '', turnId: 't-sub', agentId: 'a-sub' }, async () => ({}))
+    await hooks['turn.complete']!(mod, end('aborted', { turnId: 't-run' }), async () => ({ text: '' }))
+    expect(waits).toEqual([10000])
+    for (let i = 0; i < 1000; i++) await Promise.resolve()
+    expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1'])
+    await hooks['turn.start']!(mod, { text: 'go', turnId: 't-next' }, async () => ({}))
+    await settled(3)
+    expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1', '%9 draft 0'])
+  })
