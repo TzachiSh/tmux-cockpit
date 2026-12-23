@@ -29265,7 +29265,18 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
         'exit 2' > "$akd/oldtui"
     chmod +x "$akd/oldtui"
-    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/oldtui" >/dev/null 2>&1
+    # From here to the start-fails row, two stand-ins first on the popup's PATH widen the gap
+    # between a popup's last line and its close to a second (#2315): a tmux that sleeps after it
+    # says the board is older than the plugin, tm's last command there (lib/fmt.sh's dmsg), and an
+    # rm that sleeps before it removes, as tm's exit trap does after the no-account key. The
+    # server took this shell's PATH at its start.
+    mkdir -p "$akd/slow"
+    printf '%s\n' '#!/bin/sh' "$(tq "$TMUX_REAL") \"\$@\"; rc=\$?" \
+        'case "$*" in *"older than the plugin"*) sleep 1 ;; esac' 'exit $rc' > "$akd/slow/tmux"
+    printf '#!/bin/sh\nsleep 1\nexec %s "$@"\n' "$(tq "$(command -v rm)")" > "$akd/slow/rm"
+    chmod +x "$akd/slow/tmux" "$akd/slow/rm"
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/oldtui" \; \
+        set-environment -g PATH "$akd/slow:$PATH" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*older than the plugin*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
@@ -29275,8 +29286,11 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "cockpit-tui is older than the plugin ..." \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
+    # tm says it before it ends, and its popup closes as it ends: the next prefix y waits for the
+    # popup to be gone (#2315).
+    until_out shut accounts_shut "$AKO" o
     # A home with no account reaches the user: the picker's reason, which the popup keeps until a
-    # key, and q closes it.
+    # key, and q closes it. That tm ends a second after the key, by the rm above.
     "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_TUI_BIN \; \
         set-environment -g HOME "$akd/empty" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
@@ -29291,7 +29305,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # A row whose start fails says why: 2's folder goes while the picker is open, so tm's
     # `accounts start 2` finds no such account, and the popup keeps that reason until a key.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" >/dev/null 2>&1
+    until_out shut accounts_shut "$AKO" o
+    "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" \; \
+        set-environment -g PATH "$PATH" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*3     5h *'
     mv "$akh/.claude-2" "$akd/gone-2"
@@ -42785,9 +42801,9 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 if need_tmux "agent-state cut name"; then :; else
 # CQSTAND, when set, names a tmux stand-in that cqt runs in its place (#2489's rows below)
 cqt() { "${CQSTAND:-$TMUX_REAL}" -L "$CQ" "$@" 2>/dev/null; }
-# <-L name>: the cut server of a block of cut walks, this one and the review-gate one below it, and
-# its shim. It sets CQ, CQD and CQP, and returns as cut_server does, before the rest when that is
-# not 0.
+# <-L name>: the cut server of a block of cut walks, this one, the two after it and the review-gate
+# one below them, and its shim. It sets CQ, CQD and CQP, and returns as cut_server does, before the
+# rest when that is not 0.
 cqserver() {
     CQ=$1; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
     cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600' || return
@@ -42856,17 +42872,6 @@ elif [ "$cqr" != 0 ]; then
     bad "the agent-state block's cut server runs the clock" "cutclock.so in a live server" \
         "$CUT_WHY"
 else
-printf '%s\n' '{"hook_event_name":"SessionEnd","reason":"other"}' > "$CQD/end.json"
-# A failed tool: error's hook writes running with the pane's own part (#2112).
-printf '%s\n' '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_interrupt":false}' \
-    > "$CQD/fail.json"
-cqask='{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash",'
-printf '%s"tool_input":{"command":"ls -l"}}\n' "$cqask" > "$CQD/ask.json"
-# A Notification's idle and its permission prompt: notify's hook writes idle or needs-input with
-# the pane's own part, needs-input after the text, by the read of whether the pane waits (#2112).
-printf '%s\n' '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' > "$CQD/idle.json"
-printf '%s\n' '{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"m"}' \
-    > "$CQD/notice.json"
 # <state> <pane> <stdin> [config dir] [TMUX]: agent-state as that pane's own hook, on the cut
 # server. needs-input and error are cockpit-tui's hook since #2112, which plans nothing out of a
 # tmux pane, so their runs give TMUX. The hook reaches tmux through PATH, so the shim still names
@@ -42885,10 +42890,6 @@ cqD() { cqhook needs-input "$CQP" "$CQD/ask.json" "" "$SOCKDIR/$CQ,0,0"; }
 cqE() { cqhook sub-reconcile "$CQP" "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqF() { cqhook notify "$CQP" "$CQD/idle.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqG() { cqhook notify "$CQP" "$CQD/notice.json" "" "$SOCKDIR/$CQ,0,0"; }
-# #2719: the asking agent's PostToolUse of the tool it asked for: post-tool's hook writes running
-# over its needs-input, its key a1/Bash passing the test.
-printf '%s\n' '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"},"tool_response":{}}' \
-    > "$CQD/post.json"
 cqH() { cqhook post-tool "$CQP" "$CQD/post.json" "" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key> [stamp]: the pane as each run finds it, and the
 # swapped formats. A review is queued, its buffer there, so a session's end that deletes the
@@ -42919,7 +42920,6 @@ cqcount() {                   # <run>: the clock calls it makes
     cqt show-options -gqv @cq_none >/dev/null       # its first call reads the disarm
     wc -l < "$CQD/log" | tr -d ' '
 }
-CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#{@panestate_ask}'
 # <format>: a walk's check read of the pane's <format> (#2489, #2654). The read ends in the
 # server's pid, as the hook's own pane reads do (data::READ_END), so an answer tmux's 100 ms format
 # limit cut, or an empty one, has no end, and a call that exits non-zero has no answer. Either is
@@ -43027,16 +43027,37 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
 cqsum() {
     printf '%sbad=%s own=%s%s%s' "${CQNOREAD:+$CQNOREAD, }" "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"
 }
-# The stamp, written with the stock formats by one whole run.
-cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
-cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
-# The hook reads every global option in one show-options -g with no name, each record ended like
-# a pane read, and a cut line, which may have lost its name, names every option asked (#2608).
-cqopt="exited 1: cockpit-tui: hook: tmux cut the option read of @cockpit_trace,"
-cqopt+=" @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake,"
-cqopt+=" @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes,"
-cqopt+=" @cockpit_rewake_cap"
-cqreset needs-input = ask ""; cqB
+# The setup of each of the three blocks of these walks, once its cut server runs: the hook's
+# inputs, the format a walk's check read takes and the words a cut read says. It ends in the
+# stamp, written with the stock formats by one whole run, the first hook run on the server.
+cqsetup() {
+    printf '%s\n' '{"hook_event_name":"SessionEnd","reason":"other"}' > "$CQD/end.json"
+    # A failed tool: error's hook writes running with the pane's own part (#2112).
+    printf '%s\n' '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_interrupt":false}' \
+        > "$CQD/fail.json"
+    cqask='{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash",'
+    printf '%s"tool_input":{"command":"ls -l"}}\n' "$cqask" > "$CQD/ask.json"
+    # A Notification's idle and its permission prompt: notify's hook writes idle or needs-input with
+    # the pane's own part, needs-input after the text, by the read of whether the pane waits (#2112).
+    printf '%s\n' '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' > "$CQD/idle.json"
+    printf '%s\n' '{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"m"}' \
+        > "$CQD/notice.json"
+    # #2719: the asking agent's PostToolUse of the tool it asked for: post-tool's hook writes running
+    # over its needs-input, its key a1/Bash passing the test.
+    printf '%s\n' '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"},"tool_response":{}}' \
+        > "$CQD/post.json"
+    CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#{@panestate_ask}'
+    cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
+    cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
+    # The hook reads every global option in one show-options -g with no name, each record ended like
+    # a pane read, and a cut line, which may have lost its name, names every option asked (#2608).
+    cqopt="exited 1: cockpit-tui: hook: tmux cut the option read of @cockpit_trace,"
+    cqopt+=" @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake,"
+    cqopt+=" @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes,"
+    cqopt+=" @cockpit_rewake_cap"
+    cqreset needs-input = ask ""; cqB
+}
+cqsetup
 cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
     "$([ "$CQKEPT" -gt 0 ] && echo yes || echo "none of $CQN calls")"
@@ -43123,6 +43144,22 @@ is "a PermissionRequest's write: a cut on @panestate's own name is written again
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+fi
+cqt kill-server
+fi
+
+echo "== agent-state (#1450): a Stop's done, counts and folder, a Notification's writes, the resends and account-auto =="
+# The #1450 block's walks of a Stop's done, counts and folder, a Notification's writes, the
+# resends and account-auto, on a cut server of their own, so that par.sh runs them on a shard
+# of their own. The helpers are that block's, and cqsetup gives the server its inputs and stamp.
+if need_tmux "agent-state cut name, Stop and resends"; then :; else
+cqserver "cockpit-cutqb-$$"; cqr=$?
+if [ "$cqr" = 2 ]; then skip_ "agent-state cut name, Stop and resends ($CUT_WHY)"
+elif [ "$cqr" != 0 ]; then
+    bad "the agent-state Stop and resend block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+cqsetup
 # The Stop's walk runs with the review-gate plugin off (@cockpit_plugin_review-gate, docs/reference/
 # options.md), so it holds pane-state's done alone, as its row says. On, the plugin hands a queued
 # review over, running in a call of its own after the write (crate::panestate::alone), or with none
@@ -43353,6 +43390,21 @@ cqdup=$(sort "$CQD/auto" | uniq -d | paste -sd' ')
 is "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" \
     "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup"
 cqt set -gu @cockpit_plugin_review-gate \; set -gu @cockpit_switch \; set -gu @cockpit_state_cmd
+fi
+cqt kill-server
+fi
+
+echo "== agent-state (#1450): a cut option read, a read taken again, the walk's check read, cqstep and a gone pane =="
+# The #1450 block's walks of a cut option read, a read taken again, the walk's own check read
+# and cqstep, and the hooks of a gone pane, on a cut server of their own, as the block above.
+if need_tmux "agent-state cut name, reads and gone pane"; then :; else
+cqserver "cockpit-cutqc-$$"; cqr=$?
+if [ "$cqr" = 2 ]; then skip_ "agent-state cut name, reads and gone pane ($CUT_WHY)"
+elif [ "$cqr" != 0 ]; then
+    bad "the agent-state read block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+cqsetup
 # #2608: a cut that falls on an option's name in the hook's read is said, and never reads that
 # option as unset. pane-state's switch is set off outside every armed run: on, a Stop's
 # sub-reconcile writes done, as cqE's walk above does; off, it writes nothing and says nothing.
@@ -43517,9 +43569,9 @@ fi
 
 echo "== review-gate (#2774): a cut option name in the ◆'s set or the drain's test still ends the Stop right =="
 # The #1450 block's walks of review-gate's ◆ and drain, on a cut server of their own, so that
-# par.sh runs them on a shard of their own beside that block, the longest of the suite. cqserver
-# and the walk helpers (cqreset, cqjs, cqcalljs, cqread) are that block's, and cqstep is defined
-# above every block: par.sh puts every top-level function in each shard.
+# par.sh runs them on a shard of their own beside that block's three. cqserver and the walk
+# helpers (cqreset, cqjs, cqcalljs, cqread) are that block's, and cqstep is defined above every
+# block: par.sh puts every top-level function in each shard.
 if need_tmux "review-gate cut name"; then :; else
 cqserver "cockpit-cutrv-$$"; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "review-gate cut name ($CUT_WHY)"
