@@ -845,14 +845,15 @@ line, exit 1 and nothing on stdout when the pane is not there, and exit 2 for a
 missing or malformed pane id.
 
 **`cockpit-tui workdir %N`** (#500) prints the folder a pane works in, the
-path alone on one line, for tmux-review, goto and every shell reader: the board's
+path alone on one line, for tmux-review and every shell reader (goto reads
+`pane_dirs`, its own list): the board's
 `dir` for an agent's pane, and for any other pane its `@cockpit_dir` when that is
 a folder, else its cwd (#2467). `workdir --source %N` (#1343) prints `dir`, a tab
 and the source that named it: `declared`, `active-in`, `session` or
 `pane-cwd`. A transcript's cwd may hold a tab, so split at the last one. It reads
-the pane's id, `@cockpit_dir` and cwd with one `display-message`, then the pane
-with one `display-message` of the board's own format, and runs the fetch's
-per-row code (`row_pane`, `work_candidates`, `workdir::choose`), so its agent
+the pane with one `display-message` of the board's own format, which holds its id,
+`@cockpit_dir` and cwd, so a failed or short read is exit 3, never a pane taken for
+no agent's, and runs the fetch's per-row code (`row_pane`, `work_candidates`, `workdir::choose`), so its agent
 test and its order are the board's. Unlike the fetch it never runs `claude
 agents`: a pane with no `@cockpit_session` and no bound job's
 `@cockpit_job_session` (#448) has no transcript to read, so its dir is

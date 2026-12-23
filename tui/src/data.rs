@@ -2671,23 +2671,54 @@ pub struct AgentFacts {
     pub model: String,
 }
 
-/// The folder a pane works in, the one rule (#2467): [`workdir_agent`]'s for an agent's pane whose
-/// folder is on disk (#507), else `dir`, the pane's `@cockpit_dir`, when it is an absolute path to
-/// a folder (`workdir::holds`), else `cwd`, the pane's `pane_current_path`, unchecked, as tmux
-/// gives a dead pane none. `@cockpit_cwd` is a claude's hook cwd, stale once that claude is gone,
-/// so a pane that is no agent's never reads it. `cockpit-tui workdir` (#500), the info screen, the panel's capture, the window `accounts
-/// start` opens (#1724) and the pane `accounts switch` restarts (#1725) take it so, and
+/// The folder a pane works in (#2467): [`workdir_agent`]'s for an agent's pane whose folder is on
+/// disk (#507), else [`plain_work`]. The info screen, the panel's capture, the window `accounts
+/// start` opens (#1724) and the pane `accounts switch` restarts (#1725) take it so.
+/// `cockpit-tui workdir` (#500) takes the same rule off one read ([`workdir_read`]), and
 /// lib/workdir.sh's pane_workdir asks `workdir` for every shell reader.
 pub fn pane_work(pane: &str, cwd: &str, dir: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
     let (work, agent) = workdir_agent(pane).unzip();
-    let work = work.unwrap_or_else(|| {
-        workdir::choose(&Candidates {
-            declared: dir.to_string(),
-            pane_cwd: cwd.to_string(),
-            ..Default::default()
-        })
-    });
-    (work, agent)
+    (work.unwrap_or_else(|| plain_work(dir, cwd)), agent)
+}
+
+/// The folder of a pane that is no agent's, or an agent's whose folder is not on disk (#2467):
+/// `dir`, the pane's `@cockpit_dir`, when it is an absolute path to a folder (`workdir::holds`),
+/// else `cwd`, the pane's `pane_current_path`, unchecked, as tmux gives a dead pane none.
+/// `@cockpit_cwd` is a claude's hook cwd, stale once that claude is gone, so it is never read here.
+fn plain_work(dir: &str, cwd: &str) -> workdir::WorkDir {
+    workdir::choose(&Candidates {
+        declared: dir.to_string(),
+        pane_cwd: cwd.to_string(),
+        ..Default::default()
+    })
+}
+
+/// Why [`workdir_read`] gives no folder. `cockpit-tui workdir` exits 4 for the first and 3 for the
+/// second.
+pub enum NoWorkdir {
+    /// Another pane, or none, answered the read: tmux takes `-t` quietly ([`pane_answer`]).
+    Gone,
+    /// tmux did not answer the read, or gave a row short of FIELDS (#1374).
+    Unread,
+}
+
+/// [`pane_work`]'s folder off one FIELDS read (#2467), which holds the pane's id, `@cockpit_dir`
+/// and cwd, so no second read can fail between the agent test and the folder: an agent's by the
+/// board's per-row code, any other pane's, or an agent's whose folder is not on disk, by
+/// [`plain_work`].
+pub fn workdir_read(pane: &str) -> Result<workdir::WorkDir, NoWorkdir> {
+    // a pass of its own: the agent test asks for the agent list once for the row (#2371)
+    let _pass = ReadPass::begin();
+    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(NoWorkdir::Unread)?;
+    // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the agent
+    // test can fork `ps` for a pid that is not there.
+    pane_answer(pane, &out).ok_or(NoWorkdir::Gone)?;
+    let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
+    if f.len() < FIELDS_N {
+        return Err(NoWorkdir::Unread);
+    }
+    let agent = row_pane(&f, &mut None, false).and_then(|(p, _)| agent_work(p, &f));
+    Ok(agent.map_or_else(|| plain_work(f[Field::Dir.i()], f[Field::Path.i()]), |(w, _)| w))
 }
 
 /// An agent's pane's folder off one `display-message` of the board's own FIELDS and the same
@@ -2696,9 +2727,14 @@ pub fn pane_work(pane: &str, cwd: &str, dir: &str) -> (workdir::WorkDir, Option<
 /// fetch it never runs `claude agents` (hundreds of ms): a pane with no @cockpit_session has no
 /// transcript to read.
 pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
-    let (mut p, f) = one_row(pane)?;
-    let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    let w = workdir::choose(&work_candidates(&mut p, &f, &transcript::roots(&accounts::listed())));
+    let (p, f) = one_row(pane)?;
+    agent_work(p, &f.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// An agent's folder and facts off its FIELDS row `f`, which [`row_pane`] gave `p` for, or `None`
+/// when that folder is not on disk (#507).
+fn agent_work(mut p: Pane, f: &[&str]) -> Option<(workdir::WorkDir, AgentFacts)> {
+    let w = workdir::choose(&work_candidates(&mut p, f, &transcript::roots(&accounts::listed())));
     // #507: a dir that is not on disk (removed, or a name tmux's lossy decode
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
@@ -3267,8 +3303,9 @@ pub fn is_agent(pane: &str) -> bool {
 /// `#{pane_id}`, when `pane` answered for itself: what follows its first `\037`, empty when there
 /// is none. `None` when another pane or none answered: tmux takes `-t` quietly there, so a pane
 /// that is not there answers an empty line and exit 0, not an error. The reads that test the
-/// answer's own id call it (#1769), and `cockpit-panel` asks through `cockpit-tui label`. The
-/// info screen and `lib/workdir.sh` test only that the id is not empty (#2126).
+/// answer's own id call it (#1769), `cockpit-panel` asks through `cockpit-tui label`, and
+/// lib/workdir.sh through `cockpit-tui workdir` (#2467). The info screen tests only that the id is
+/// not empty (#2126).
 pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
     let said = said.strip_suffix('\n').unwrap_or(said);
     let (id, rest) = said.split_once(SEP).unwrap_or((said, ""));

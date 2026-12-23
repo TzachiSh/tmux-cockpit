@@ -8,7 +8,9 @@
 # @cockpit_dir when that is a folder, else pane_current_path. pane_workdir asks it for every pane
 # and keeps no rule of its own: its test of an agent pane, data.rs row_pane, walks the process
 # tree (#2168). A board tui_state refuses is not asked and gives no folder (#2146). One that
-# runs past WORKDIR_BOUND or fails gives no folder, and pane_no_dir says which (#2640).
+# runs past WORKDIR_BOUND (#2640), or answers with an exit other than 0, 3 and 4, as a board older
+# than the plugin exits 1 for a pane it does not count (#2467), gives no folder, and pane_no_dir
+# says which. workdir's exit 4 alone is a gone pane.
 
 # shellcheck source=pane.sh
 . "${BASH_SOURCE[0]%/*}/pane.sh" || return 1
@@ -40,9 +42,11 @@ workdir_ask() {               # <pane> -> its dir
     # tui_state refused above, so bound is not reached (#2154).
     out=$(bound "$WORKDIR_BOUND" "$COCKPIT_TUI_BIN" workdir "$1" \
         </dev/null 2>/dev/null); rc=$?
+    # bound gives timeout's own failure (125) as 1, so it reads as an older board's 1: status 5
     case $rc in
         0) ;;
         3) return 2 ;;
+        # the board's exit 4, a gone pane, is status 1, not pane_workdir's 4 (past the bound)
         4) return 1 ;;
         124) return 4 ;;
         *) return 5 ;;

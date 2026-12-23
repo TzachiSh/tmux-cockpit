@@ -6519,8 +6519,8 @@ else
 fi
 # A pane tm cannot take a folder from stops it, with the reason, and it makes no session, where
 # $PWD would start one in the popup's start folder (#1810): a pane that is gone, a dead pane,
-# which tmux gives no folder, and a tmux that fails pane_workdir's read (a stand-in that refuses
-# that display-message, by its format).
+# which tmux gives no folder, and a tmux that fails the board's read of the pane (a stand-in
+# that refuses the display-message of its FIELDS, by their last field, #2467).
 tc_no() {                     # <name> <TM_PANE> [PATH] -> rc|its last line|made or none
     local out rc
     out=$(cd "$TCD/a" && env -u TMUX_PANE TM_PANE="$2" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
@@ -6529,7 +6529,7 @@ tc_no() {                     # <name> <TM_PANE> [PATH] -> rc|its last line|made
 }
 mkdir "$TCD/ft"
 printf '%s\n' '#!/bin/sh' \
-    'case "$*" in *display-message*@cockpit_dir*pane_current_path*) exit 1 ;; esac' \
+    'case "$*" in *display-message*@cockpit_poll_err*) exit 1 ;; esac' \
     "exec $(tq "$(command -v tmux)") \"\$@\"" > "$TCD/ft/tmux"
 chmod +x "$TCD/ft/tmux"
 "$TMUX_REAL" -L "$TC" set -g remain-on-exit on
@@ -6556,6 +6556,13 @@ is "tm's new-session path asks the board's version once, as lib/workdir.sh loads
    "1|1|cockpit: could not create session 'nocnt': the pane %99999 is gone|none" \
    "$(grep -cx -- --version "$TCD/vc.log")|$tc_o"
 unset tc_o
+# #2467: a board older than the plugin, which meets TUI_MIN, exits 1 from workdir for a pane it does
+# not count. tm names that board and its fix, run make tui, and never says the pane is gone.
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; *) exit 1 ;; esac\n' > "$TCD/old1"
+chmod +x "$TCD/old1"
+is "#2467: a board whose workdir exits 1, as an older one does: tm says run make tui, never gone" \
+   "1|cockpit: could not create session 'noold': cockpit-tui workdir did not answer as the plugin needs for the pane $tcpa: cockpit-tui is older than the plugin: run make tui|none" \
+   "$(COCKPIT_TUI_BIN="$TCD/old1" tc_no noold "$tcpa")"
 # #2168: the board's test is the only test of an agent pane, so a shell pane asks it too. With
 # a board that does not run, tm makes no session there and says why, where it used to start one
 # in the pane's folder.
@@ -7213,8 +7220,9 @@ case "$fixout" in
 esac
 # A pane it cannot take a folder from stops the popup, with the reason, where $PWD would be the
 # popup's start folder (#1810): a pane that is gone, a dead pane, which tmux gives no folder, a
-# tmux that fails pane_workdir's read (a stand-in that refuses that display-message, by its
-# format), and, with no -p, one that fails every display-message, so the pane is not named.
+# tmux that fails the board's read of the pane (a stand-in that refuses the display-message of
+# its FIELDS, by their last field, #2467), and, with no -p, one that fails every display-message,
+# so the pane is not named.
 BPF=$(mktmpd); BPA=$(mktmpd)
 bp_no() {                     # <PATH> <tmux-branch args...> -> rc|its first line
     local p=$1 out rc
@@ -7227,7 +7235,7 @@ for c in git bash timeout; do
     ln -s "$(command -v $c)" "$BPF/$c"; ln -s "$(command -v $c)" "$BPA/$c"
 done
 printf '%s\n' '#!/bin/sh' \
-    'case "$*" in *display-message*@cockpit_dir*pane_current_path*) exit 1 ;; esac' \
+    'case "$*" in *display-message*@cockpit_poll_err*) exit 1 ;; esac' \
     "exec $(tq "$(command -v tmux)") \"\$@\"" > "$BPF/tmux"
 printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*) exit 1 ;; esac' \
     "exec $(tq "$(command -v tmux)") \"\$@\"" > "$BPA/tmux"
@@ -38094,10 +38102,11 @@ BJS="cockpit-bj228-$$"; SOCKS="$SOCKS $BJS"
     >/dev/null 2>&1
 BJP=$("$TMUX_REAL" -L "$BJS" list-panes -a -F '#{pane_id}' | head -1)
 sock_path "$BJS" BJK
-# A stub that records the two variables it was given, then leaves like esc.
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
+# A stub that records the two variables it was given, then leaves like esc. Its workdir is the
+# built board's, so the record is the picker's alone (#2467).
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n%s\n'\
 'printf "%%s|%%s" "$COCKPIT_BRANCH_PANE" "$COCKPIT_BRANCH_CLIENT" > %s\nexit 1\n' \
-    "$(tq "$BJD/env")" > "$BJD/rec"
+    "[ \"\$1\" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir \"\$2\"" "$(tq "$BJD/env")" > "$BJD/rec"
 chmod +x "$BJD/rec"
 rm -f "$BJD/env"
 env TMUX="$BJK,0,0" COCKPIT_TUI_BIN="$BJD/rec" timeout 30 "$DIR/scripts/tmux-branch" \
@@ -40542,10 +40551,12 @@ for h in "$OKT/w*" "$OKT/?"; do
        "MSG cockpit: copied $OKT/w/b.txt" "$(OKHOME=$h PICK_RC=10 okrun 1 | grep '^MSG')"
 done
 # ...and in a pick row's label (#1179): candidates outside the clicked folder are shown
-# shortened by HOME. A pick stub records the rows it is handed; HOME is "$OKH/x*".
+# shortened by HOME. A pick stub records the rows it is handed; HOME is "$OKH/x*". Its workdir
+# is the built board's (#2467).
 OKH=$(mktmpd); mkdir -p "$OKH/x"; : > "$OKH/x/c.txt"; : > "$OKH/x/d.txt"
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
-'cat > %s\nprintf "0\\n"\n' "'$OKT/rows.got'" > "$OKT/pickrec"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n%s\n'\
+'cat > %s\nprintf "0\\n"\n' "[ \"\$1\" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir \"\$2\"" \
+    "'$OKT/rows.got'" > "$OKT/pickrec"
 chmod +x "$OKT/pickrec"; : > "$OKT/rows.got"
 OKPL="a HOME of [x*] is text in a pick row's label: the path is shown whole"
 case $OKH in

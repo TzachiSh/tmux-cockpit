@@ -52,9 +52,7 @@ impl Rig {
         std::fs::create_dir_all(d.join("bin")).unwrap();
         let s = d.display();
         // display-message answers for the -t pane only, as tmux does; nothing for a missing one.
-        // workdir's own read of the id, @cockpit_dir and cwd gets those three fields of the row,
-        // and STUB_READ_FAIL fails every read, as a tmux that cannot answer does (#2467).
-        let (id, dir, cwd) = (Field::Id.i() + 1, Field::Dir.i() + 1, Field::Path.i() + 1);
+        // STUB_READ_FAIL fails every read, as a tmux that cannot answer does (#2467).
         fake::stub_tmux(
             &d.join("bin/tmux"),
             &format!(
@@ -62,12 +60,7 @@ impl Rig {
                  case \"$1\" in\n\
                  list-panes) listed \"$@\" < '{s}/rows' ;;\n\
                  display-message) [ -z \"$STUB_READ_FAIL\" ] || exit 1\n\
-                   case \"$5\" in\n\
-                   \"#{{pane_id}}$us#{{@cockpit_dir}}$us\"*)\n\
-                     awk -F\"$us\" -v p=\"$4\" -v OFS=\"$us\" '${id} == p {{ print ${id}, ${dir}, ${cwd}; f = 1 }}\n\
-                       END {{ if (!f) print \"\", \"\", \"\" }}' '{s}/rows' ;;\n\
-                   *) grep -a \"^$4$us\" '{s}/rows' || printf '\\037%.0s' $(seq 15) ;;\n\
-                   esac ;;\n\
+                   grep -a \"^$4$us\" '{s}/rows' || printf '\\037%.0s' $(seq 15) ;;\n\
                  show-option) printf '|claude|codex|' ;;\n\
                  esac\n",
                 listed = fake::LISTED
@@ -227,28 +220,30 @@ fn workdir_forks_no_ps_for_a_marked_wrapper_pane() {
     assert_eq!(forks(), 0, "workdir forked ps for a pane it already knows is an agent's");
 }
 
-/// #507: a dir that is not on disk is no dir, never a path a script would cd into. An agent's
-/// pane whose folder is gone gets its @cockpit_dir, as any pane does (#2467). Rows: a launch dir
-/// since removed, and one whose name is not UTF-8, which tmux's lossy decode turns into a path
-/// that is not there.
+/// #507: an agent's dir that is not on disk is no agent's answer. The pane then takes the rule of
+/// any other pane (#2467): with no @cockpit_dir, its cwd, unchecked, which here is that same path.
+/// Before, workdir exited 1. Rows: a launch dir since removed, and one whose name is not UTF-8,
+/// which tmux's lossy decode turns into a path that is not there.
 #[test]
-fn workdir_never_answers_an_agent_dir_that_is_not_on_disk() {
+fn workdir_gives_an_agent_whose_dir_is_not_on_disk_its_cwd_unchecked() {
     use std::os::unix::ffi::OsStrExt;
     let r = Rig::new("gone");
-    let (gone, kept) = (r.dir("gone"), r.dir("kept"));
+    let gone = r.dir("gone");
     std::fs::remove_dir(&gone).unwrap();
     let mut raw = r.t.0.as_os_str().as_bytes().to_vec();
     raw.extend_from_slice(b"/bad\xffname");
     std::fs::create_dir(std::ffi::OsStr::from_bytes(&raw)).unwrap();
-    let mut rows = (row("%1", "claude", "running", "-", &gone, "101", &kept) + "\n").into_bytes();
-    let bad = row("%2", "claude", "running", "-", "@BAD@", "102", &kept) + "\n";
+    let mut rows = (row("%1", "claude", "running", "-", &gone, "101", "") + "\n").into_bytes();
+    let bad = row("%2", "claude", "running", "-", "@BAD@", "102", "") + "\n";
     let at = bad.find("@BAD@").unwrap();
     rows.extend_from_slice(&bad.as_bytes()[..at]);
     rows.extend_from_slice(&raw);
     rows.extend_from_slice(&bad.as_bytes()[at + 5..]);
     std::fs::write(r.t.0.join("rows"), rows).unwrap();
-    assert_eq!(r.run(&["workdir", "%1"]), (Some(0), format!("{kept}\n")), "a removed dir");
-    assert_eq!(r.run(&["workdir", "%2"]), (Some(0), format!("{kept}\n")), "a non-UTF-8 dir");
+    let lossy = String::from_utf8_lossy(&raw).into_owned();
+    assert!(!std::path::Path::new(&lossy).exists(), "the lossy name is a path that is not there");
+    assert_eq!(r.run(&["workdir", "%1"]), (Some(0), format!("{gone}\n")), "a removed dir");
+    assert_eq!(r.run(&["workdir", "%2"]), (Some(0), format!("{lossy}\n")), "a non-UTF-8 dir");
 }
 
 /// #2467: a read tmux does not answer is no gone pane: exit 3 and nothing on stdout, which
@@ -282,15 +277,14 @@ fn the_tests_leave_the_callers_cache_alone() {
     assert_eq!(fake::tests_leave_alone(&["XDG_CACHE_HOME"]), Vec::<String>::new());
 }
 
-/// #1374: a row one field short of FIELDS is not the board's format, so it counts no agent:
-/// workdir answers the pane by the rule of any other pane, its cwd here, as pane_workdir took it
-/// on the exit 1 before (#2467).
+/// #1374: a row one field short of FIELDS is not the board's format: no whole read, so exit 3 and
+/// nothing on stdout, never the folder of a pane taken for no agent's (#2467).
 #[test]
-fn workdir_counts_no_agent_in_a_row_one_field_short() {
+fn workdir_exits_3_for_a_row_one_field_short() {
     let r = Rig::new("short");
     let launch = r.dir("main");
     let whole = row("%5", "claude", "running", "-", &launch, "105", "");
     let short = whole.rsplit_once('\u{1f}').unwrap().0;
     std::fs::write(r.t.0.join("rows"), format!("{short}\n")).unwrap();
-    assert_eq!(r.run(&["workdir", "%5"]), (Some(0), format!("{launch}\n")));
+    assert_eq!(r.run(&["workdir", "%5"]), (Some(3), String::new()));
 }
