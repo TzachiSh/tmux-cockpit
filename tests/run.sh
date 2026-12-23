@@ -48371,9 +48371,18 @@ cemark() { "$TMUX_REAL" -L "$CE" set-option -p -t "$CEP" "$1" "$2" >/dev/null 2>
 ANS=',"outcome":"answer"'
 
 ceset done; ce "$(cel turn.start)" >/dev/null
-is "turn.start lifts done to running (wake)" "running" "$(cev)"
+is "turn.start lifts done to running" "running" "$(cev)"
+# #2799: turn.start drops the ◆, as the agent works again, and lifts an error too: Claude Code
+# starts a turn on its own after a failed one, an auto continuation once a usage limit resets,
+# with no prompt hook. A waiting ask stays.
 ceset done; cemark @cockpit_review pending; ce "$(cel turn.start)" >/dev/null
-is "turn.start keeps a delivered review mark" "running|pending" "$(cev)|$(ceo @cockpit_review)"
+is "#2799: turn.start drops a delivered review mark" "running|" "$(cev)|$(ceo @cockpit_review)"
+ceset error; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start lifts error to running" "running" "$(cev)"
+ceset ""; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start lifts no state to running" "running" "$(cev)"
+ceset needs-input; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start leaves a waiting ask" "needs-input" "$(cev)"
 ceset ""; ce "$(cel tool.start)" >/dev/null
 is "tool.start is running" "running" "$(cev)"
 ceset done; ce "$(cel tool.end ',"failed":false')" >/dev/null
@@ -48415,7 +48424,7 @@ cefg() {                      # <request> <state before> <state after> <line>: o
     ce "$4" >/dev/null
     is "#2112: the $1 request writes ${3:-no state} and no fg mark" "$3|" "$(cev)|$(ceo @cockpit_fg)"
 }
-cefg wake done running "$(cel turn.start)"
+cefg turn-start done running "$(cel turn.start)"
 cefg running "" running "$(cel tool.start)"
 cefg needs-input running needs-input "$(cel input.needed)"
 cefg input-ended needs-input "" "$(cel input.ended)"
