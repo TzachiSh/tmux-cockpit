@@ -715,29 +715,40 @@ end waits for that write.
 
 A prompt the person sends while a turn runs (`prompt.submit` with a `turnId`)
 waits in Claude Code's queue: it goes into the running turn, or starts a turn
-of its own once that turn ends, a moment after its Stop wrote `done` (#2806).
-A restart in that moment would lose it, so the mark is `1` while such a prompt
-is counted, whatever the box holds: `1` is text of the person's that a restart
-would lose, typed or queued. The count goes up as the prompt is sent, before
-the hooks beneath it, and a prompt they dropped is taken off. A main turn's
-start takes one off. A main turn's end with one counted waits 5 s
-(`$.clock.after`) for the turn it starts, and with no main turn started by
-then the count goes: in Claude Code's logs a queued prompt's turn started 0.04
-to 2.82 s after the Stop before it. A prompt that went into the turn starts no
+of its own once that turn ends, after its Stop hooks (#2806). A prompt sent
+with no turn running while one is counted may queue behind it too, so it is
+counted as well. A restart in that moment would lose it, so the mark is `1`
+while such a prompt is counted, whatever the box holds: `1` is text of the
+person's that a restart would lose, typed or queued. The mod counts each
+prompt by its text, held in memory alone and never written, logged or kept,
+and writes its `1` before the prompt goes down, as its turn may start first. A
+prompt the hooks beneath dropped is taken off. A main turn's start whose text
+is a counted prompt's takes that one off, and a notification's or a peer's
+turn takes none: in Claude Code's logs 21 of 23 queued prompts' turns held
+their text unchanged. A main turn's end with one counted notes the turns
+started so far and, once the hooks beneath it ran, waits 5 s (`$.clock.after`)
+for the turn the prompt starts: in the logs the queue went out after the Stop
+hooks, a queued prompt's turn 0.04 to 2.82 s after them. With no main turn
+started by then the count goes. A prompt that went into the turn starts no
 turn, and no row of the mods API tells it from a notification that went in, as
-the API types name both the engine's (`PromptAttachmentOrigin`). A prompt sent
-with no turn running empties the count, as the queue goes out by itself, and
-so do the session's start and an unload. Each change of the count reads the
-box again, through the same read, so a read already running writes nothing.
+the API types name both the engine's (`PromptAttachmentOrigin`). A compaction
+of the main conversation (`session.compact`) holds the let-go, and its end
+starts the wait again, as a queued `/compact` starts no model turn. The
+session's start and an unload empty the count. Each change of the count reads
+the box again, through the same read, so a read already running writes
+nothing.
 
 A count that a turn end's wait lets go is most often a prompt that went into
 the turn. The Stop's auto run found the mark at `1` and left the pane, and
 nothing runs auto mode again until the next turn ends. So once the wait's `0`
-is written, and only when the mark reads `0`, the mod runs `agent-state
-request auto %N`: the Stop's own account-auto (`panestate::auto_part`),
-started by tmux's `run-shell -b` outside this claude, which a restart ends,
-while the switch is set and the pane reads `done` or `error` in that same
-tmux call, as a turn may have started since.
+is written, and only when the mark reads `0`, the mod runs
+`agent-state request auto %N`: the Stop's own account-auto
+(`panestate::auto_part`), started by tmux's `run-shell -b` outside this
+claude, which a restart ends, while the switch is set and the pane reads
+`done` or `error` in that same tmux call, as a turn may have started since. A
+request that fails is tried once more at once. A second failure, or a box read
+that rejects, is said through `$.ui.log`, on the transcript once a session and
+then in the debug log.
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`

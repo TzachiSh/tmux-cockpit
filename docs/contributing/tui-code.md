@@ -481,7 +481,8 @@ clears the subagent and held counts. A request writes no ask and sets no count o
 clears the counts first, and off drops them with the marks. It writes no own part of the pane's
 (the agent view's mark, `@cockpit_fg`, the config dir and the scrub's note), which the pane's
 hooks write. auto writes no state: it is the Stop's `auto_part` alone, whose if-shell also tests
-that the pane reads done or error, so a turn begun since runs no account-auto. When TMUX_PANE is the pane it asks the launch gate first.
+that the pane reads done or error, so a turn begun since runs no account-auto. When TMUX_PANE
+is the pane it asks the launch gate first.
 It exits 0 when tmux took the call, 4 when a nested claude asked and nothing was
 written, which agent-state says nowhere, and 1 when the gate could not read a process or tmux
 refused the call or gave no answer within
