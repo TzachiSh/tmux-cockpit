@@ -1179,13 +1179,18 @@ that acts on a dead pane when `remain-on-exit` changes.
 The split prints nothing (#2746): tmux's format time limit could cut a `-P -F` answer while the
 pane was made, and the board said not resumed while claude ran. A second `set-option -p` in the
 same command sequence sets the new pane's `@cockpit_made` to a token of the board's pid and a
-count of its splits, and the board takes the pane from `cockpit-tui panes id,made`: the one row
-that holds the token. It unsets `@cockpit_made` on that pane, then switches the client to it. A
-split tmux refuses gives `✕ cockpit: not resumed: tmux would not split <label>`. No row with
-the token, as for a claude that exited 0 at once, gives `✕ cockpit: the resume of <first 8 of
-the id> closed its pane at once`, and a listing that fails gives `✕ cockpit: cannot tell whether
-the resume of <first 8 of the id> started: <why>`. Two rows with it give `✕ cockpit: <n> panes
-hold the mark <token> of the resume of <first 8 of the id>`.
+count of its splits, and the board takes the pane from `cockpit-tui panes id,made`: the pane
+that holds the token. A grouped or linked window lists that pane once per session, under one id.
+Before the split the board asks the same listing once, and when it fails the note is
+`✕ cockpit: not resumed: <why>` and nothing is split. After the split it lists whatever the
+split's exit: tmux exits non-zero when a user's `after-split-window` hook fails while the pane
+runs. The board unsets `@cockpit_made` on the pane it found, then switches the client to it. No
+pane with the token after a split tmux refused gives `✕ cockpit: not resumed: tmux would not
+split <label>`, and after a split that worked, as for a claude that exited 0 at once,
+`✕ cockpit: the resume of <first 8 of the id> closed its pane at once`. A listing that fails
+after the split gives `✕ cockpit: cannot tell whether the resume of <first 8 of the id> started:
+<why>`, and the pane, if tmux made one, keeps its `@cockpit_made`. The board's log says the
+split's exit for each of the last three.
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When the session runs in some pane, the note is `✕ cockpit: <first 8 of the id> is

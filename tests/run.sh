@@ -34302,7 +34302,15 @@ if [ "\$1 \${2:-}" = "resume command" ]; then
     $(tq "$COCKPIT_TUI_BIN") resume command "\$@" > "$RSD/rcline" || exit
     exec cat "$RSD/rcline"
 fi
-# panes: the resume finds the pane it made by the real verb (#2746)
+# panes: the resume finds the pane it made by the real verb (#2746). RS_PANES=refuse refuses
+# every listing; RS_PANES=marked refuses once a pane holds a resume's mark, so after the split.
+if [ "\$1" = panes ]; then
+    case \${RS_PANES:-} in
+        refuse) echo "cockpit-tui: panes: a stand-in refusal" >&2; exit 1 ;;
+        marked) ! tmux list-panes -a -F '#{@cockpit_made}' | grep -q . \
+            || { echo "cockpit-tui: panes: a stand-in refusal" >&2; exit 1; } ;;
+    esac
+fi
 case "\$1" in resume|panes) exec $(tq "$COCKPIT_TUI_BIN") "\$@" ;; esac
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
@@ -34405,6 +34413,69 @@ is "#2746: a resume whose split the clock cuts at any J resumes: one trip, one p
     "bad=0" "$rsg"
 unset -f rs_cut; unset RSCN rsb rs1 rsj rsg
 fi
+# #2746: the board takes the pane that holds its mark, read whatever the split's exit, and one
+# pane is one id however many sessions list it. A session grouped onto t lists each pane twice.
+rs_marks() { "$TMUX_REAL" -L "$RS" list-panes -t "$1" -F '#{@cockpit_made}' | grep -c .; }
+"$TMUX_REAL" -L "$RS" new-session -d -t t -s rsgroup
+R=$(rs_agent "$SID")
+rs_run "resume $R" "$SID" >/dev/null
+is "#2746: with a grouped session one resume makes one pane, takes it and unsets its mark" \
+    "1|2|0" "$(grep -c '^board' "$RSD/bargv")|$(rs_panes "$R")|$(rs_marks "$R")"
+"$TMUX_REAL" -L "$RS" kill-session -t rsgroup; "$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# A user's after-split-window hook that fails makes split-window exit 1 while the pane runs.
+"$TMUX_REAL" -L "$RS" set-hook -g after-split-window 'run-shell "exit 1"'
+R=$(rs_agent "$SID")
+rs_note=$(rs_run "resume $R" "$SID")
+"$TMUX_REAL" -L "$RS" set-hook -gu after-split-window
+is "#2746: a failing after-split-window hook of the user's still resumes: one trip, one pane" \
+    "1|2|" "$(grep -c '^board' "$RSD/bargv")|$(rs_panes "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# A board that cannot list the panes is asked before the split, so it splits nothing.
+rs_ref="cockpit-tui panes id,made exited 1: cockpit-tui: panes: a stand-in refusal"
+R=$(rs_agent "$SID")
+rs_note=$(RS_ENV=RS_PANES=refuse rs_run "resume $R" "$SID")
+is "#2746: a panes listing that refuses before the split splits nothing and says why" \
+    "1|✕ cockpit: not resumed: $rs_ref" \
+    "$(rs_panes "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# stubn's tmux refuses the split; stubz's waits after the split until its claude, which exits 0
+# at once, has closed the pane, so the listing finds no mark.
+mkdir -p "$RSD/stubn" "$RSD/stubz"
+printf '#!/bin/sh\ncase " $* " in *" split-window "*) exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$RSD/stubn/tmux"
+printf '#!/bin/sh\nexit 0\n' > "$RSD/stubz/claude"
+cat > "$RSD/stubz/tmux" <<RSZ
+#!/bin/sh
+$(tq "$TMUX_REAL") "\$@"; rc=\$?
+case " \$* " in
+    *" split-window "*)
+        n=0
+        while [ \$n -lt 100 ] &&
+            $(tq "$TMUX_REAL") list-panes -a -F '#{@cockpit_made}' | grep -q .; do
+            sleep 0.1; n=\$((n + 1))
+        done ;;
+esac
+exit \$rc
+RSZ
+chmod +x "$RSD/stubn/tmux" "$RSD/stubz/claude" "$RSD/stubz/tmux"
+R=$(rs_agent "$SID")
+rs_note=$(RS_STUB="$RSD/stubn" rs_run "resume $R" "$SID")
+is "#2746: a split tmux refuses leaves no mark and says tmux would not split" \
+    "1|✕ cockpit: not resumed: tmux would not split lbl${R#%}" "$(rs_panes "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+R=$(rs_agent "$SID")
+rs_note=$(RS_STUB="$RSD/stubz" rs_run "resume $R" "$SID")
+is "#2746: a split that worked whose pane closed before the listing says so" \
+    "1|✕ cockpit: the resume of ${SID:0:8} closed its pane at once" "$(rs_panes "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+# A listing that fails after the split: the pane runs, and its mark stays.
+R=$(rs_agent "$SID")
+rs_note=$(RS_ENV=RS_PANES=marked rs_run "resume $R" "$SID")
+is "#2746: a listing that fails after the split cannot tell, and the pane keeps its mark" \
+    "2|1|✕ cockpit: cannot tell whether the resume of ${SID:0:8} started: $rs_ref" \
+    "$(rs_panes "$R")|$(rs_marks "$R")|$rs_note"
+"$TMUX_REAL" -L "$RS" kill-window -t "$R"
+unset -f rs_marks; unset rs_note rs_ref
 # #2567: with no -c the board knows no client, so resume splits nothing, runs no
 # claude, and comes back with need_client's note.
 R=$(rs_agent "$SID")
