@@ -321,12 +321,23 @@ accounts() {
 # line (#1899): the offer is a passive path, as the first-start line is, and the owner ruled on
 # #1785 that an old cockpit-tui shows no line there. The load's stale hint is shown to the
 # first client, and tm -r refuses with the stale line. A declined offer is the decision too:
-# DECIDED has go mark the server it starts.
+# DECIDED has go mark the server it starts. pinned runs under TUI_LOCK_BOUND, as the load's does
+# (#2666): it takes the saves folder's lock, and a slow or stuck drive under the state folder
+# would hold tm before its prompt. No answer in time says so on stderr, offers nothing and leaves
+# DECIDED unset, so the server go starts stays undecided and its load asks again (#2688). The 4
+# in the line is TUI_LOCK_BOUND. tm -r and its picker stay unbounded: a person typed them and can
+# press ^C, and a restore of a big save can run past the bound.
 DECIDED=''
 offer() {
-  local pin yn
+  local pin yn rc
   [ -t 0 ] && load_tui || return 0
-  pin=$("$COCKPIT_TUI_BIN" layout pinned) || return 0
+  pin=$(bound "$TUI_LOCK_BOUND" "$COCKPIT_TUI_BIN" layout pinned); rc=$?
+  case $rc in
+    0) ;;
+    124) folder_silent "the saves folder" "$TUI_LOCK_BOUND"
+         printf 'cockpit: %s, so no restore is offered. Once it answers: tm -r\n' "$REPLY" >&2; return 0 ;;
+    *) return 0 ;;
+  esac
   [ -n "$pin" ] || return 0
   pinned_fields "$pin" || { printf 'cockpit: %s\n' "$REPLY" >&2; return 0; }
   read -r -p "Restore $PIN_SAVE ($PIN_AGE ago: $PIN_WHAT) [Y/n] " yn || return 0

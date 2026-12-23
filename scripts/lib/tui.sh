@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced, never run. The required cockpit-tui (#199): where it is, how old it
-# may be. It loads on builtins only, like vnum.sh: install.sh's fail rows use it. tui_check
-# forks timeout, through lib/bound.sh, only when it asks the board (#2152).
+# may be. It loads on builtins only, like vnum.sh: install.sh's fail rows use it. tui_check and
+# hook_abi_ok fork timeout, through lib/bound.sh, only when they ask the board (#2152, #2666).
 
 TUI_MIN=0.8.4
 # shellcheck disable=SC2034  # read by tui-fetch: the release it installs is the floor
@@ -26,8 +26,24 @@ esac
 
 # The seconds cockpit-tui has to answer --version: the board's in tui_check (#2152), and a release
 # binary's in tui-fetch before it installs one (#2166). It prints a constant (tui/src/main.rs), so
-# an answer takes as long as a process start.
+# an answer takes as long as a process start. hook_abi_ok's hook --abi at the load has the same
+# bound (#2666).
 TUI_BOUND=2
+# The seconds a board call that takes the saves folder's lock has: LOCK_WAIT (2 s,
+# tui/src/layout.rs), the board's own wait for a lock another layout command holds, plus
+# TUI_BOUND's 2 s that any board call gets. So the board's "another layout command held" answer
+# comes before the bound ends it. Only for calls that take that lock: the load's layout pinned
+# (#2666) and tm's offer (scripts/tm, #2688).
+# shellcheck disable=SC2034  # read by cockpit.tmux and scripts/tm
+TUI_LOCK_BOUND=4
+# The seconds install.sh --check's reconcile row gives cockpit-tui subs reconcile, which reads the
+# tail of every log in the hooks' subs folder (#2705). Measured on a release board: medians of
+# 16 ms for 200 logs, 154 ms for 2000 and 739 ms for 10000 in RAM, 749 ms on disk warm, and
+# 2.5 s on disk cold with the inodes cached (max 2.6 s). 10 s is about four times that worst
+# healthy run: a person typed the check and can press ^C, so a false alarm costs more than the
+# wait.
+# shellcheck disable=SC2034  # read by install.sh
+RECONCILE_BOUND=10
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN; 3: no answer to
 # --version within TUI_BOUND seconds, which timeout ends with 124; 4: no timeout on PATH, so the
@@ -69,9 +85,16 @@ tui_state() {
 # wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's session-id,
 # gone, into the session plugin under sub-reconcile (#2112).
 HOOK_ABI=9
-# hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
+# hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
+# for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
+# 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.
+# The load and install.sh --check word 1 with TUI_ABI_MSG, 3 with tui_silent and 4 with
+# tui_refusal (#2666). They ask it after tui_check gave 0, so timeout was on PATH a moment before.
 hook_abi_ok() {
-    [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
+    local a
+    a=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)
+    case $? in 124) return 3 ;; 125) return 4 ;; esac
+    [ "$a" = "$HOOK_ABI" ]
 }
 # The fix for a binary that meets TUI_MIN and refuses HOOK_ABI (#1949), which the load, hook_run's
 # exit 3 and the doctor give. Unpinned, tui-fetch keeps a binary that meets TUI_MIN, whatever ABI
@@ -164,13 +187,26 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # tui_silent VERB: a board that gave no answer to VERB within TUI_BOUND, which bound ends with 124:
 # TUI_WHY names it by its path and the bound, TUI_HOW is TUI_FIX, and REPLY is the line. It words
-# the silence of the two verbs bound by TUI_BOUND: tui_refusal's 3 (--version) and the doctor's
-# layout-save row (layout every, #2255). pane_no_dir words workdir's own bound, WORKDIR_BOUND,
-# with no rebuild hint: a slow workdir is no sign of an old board (#2640).
+# the silence of the verbs bound by TUI_BOUND: tui_refusal's 3 (--version), hook_abi_ok's 3 (hook
+# --abi) at the load and in install.sh --check's cockpit-tui row (#2666), and the doctor's
+# layout-save row (layout every, #2255). accounts_unread (lib/claudedir.sh) words accounts dirs'
+# silence as a drive's, through folder_silent, and pane_no_dir words workdir's own bound,
+# WORKDIR_BOUND, with no rebuild hint: a slow workdir is no sign of an old board (#2640).
 tui_silent() {
     TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer $1 within $TUI_BOUND s"
     TUI_HOW=$TUI_FIX
     REPLY="$TUI_WHY: $TUI_HOW"
+}
+# folder_silent FOLDER SECS: a read of FOLDER, named in words, that gave no answer within SECS,
+# which bound ends with 124. REPLY is the line and FOLDER_FIX the cause: the board answered
+# --version first, so the drive is the likely cause, not the board (#2705). Each caller adds its
+# own next step: install.sh --check's reconcile row after FOLDER_FIX, and after REPLY the load's
+# saves-folder hint and its account folder hint (cockpit.tmux), accounts_unread's no-answer words
+# (lib/claudedir.sh) and tm's restore offer, which do not use FOLDER_FIX.
+folder_silent() {
+    REPLY="no answer from $1 in $2 s"
+    # shellcheck disable=SC2034  # read by install.sh
+    FOLDER_FIX="the drive under it may be slow or stuck"
 }
 # tui_refusal CODE [VERSION]: the one rule from tui_check's code to words (#2099, #2102). TUI_WHY
 # says what is wrong, TUI_HOW is the fix, and REPLY is the line, TUI_WHY then TUI_HOW. One below
@@ -216,15 +252,15 @@ stale_fix() {
 # stderr to a file, replay it, then ask here; hook_run, agent-state's account arms and dir,
 # review-gate --concede and tui_failed hand what they read in on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
-# counts only because its callers, agent-state's account arms and tm's accounts picker, give words
-# a current board takes. So does workdir's: its caller, agent-state's dir, gives workdir --set,
-# and a current board's usage line reads otherwise. So does layout's: its caller,
-# install.sh's layout-save row, gives layout every one value, which a current board never answers
-# with usage. So does state's: its caller, agent-state's request, gives state <verb> %N for a
-# verb a current board takes, which it never answers with usage, and the current board's usage line
-# names each verb, so the two lines match only an older board: one with recount and sweep alone, and
-# one with running alone. A board below TUI_MIN runs no verb to answer: tui_check refuses it first
-# (#1899).
+# counts only because its callers, agent-state's account arms, tm's accounts picker and
+# accounts_unread (accounts dirs, #2062), give words a current board takes. So does
+# workdir's: its caller, agent-state's dir, gives workdir --set, and a current board's usage line
+# reads otherwise. So does layout's: its caller, install.sh's layout-save row, gives layout every
+# one value, which a current board never answers with usage. So does state's: its caller,
+# agent-state's request, gives state <verb> %N for a verb a current board takes, which it never
+# answers with usage, and the current board's usage line names each verb, so the two lines match
+# only an older board: one with recount and sweep alone, and one with running alone. A board below
+# TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1

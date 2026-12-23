@@ -326,9 +326,10 @@ unset -f takes
 
 Q_BRANCH=$(shq "$DIR/scripts/tmux-branch")
 Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
-# The board, review, branch, info and panel keys run scripts/key-popup by run-shell -b, which
-# expands '#{client_name}' and '#{pane_id}' at the press, and the launcher hands the pane, and
-# the client to the scripts that take one, to the popup's script as words (#2566).
+# The board, review, branch, info, panel and agents (t) keys run scripts/key-popup by run-shell
+# -b, which expands '#{client_name}' and '#{pane_id}' at the press. The launcher hands the
+# popup's script its words: the pane to every script but cockpit-board and cockpit-agents, and
+# the client to cockpit-board, cockpit-panel and tmux-branch (#2566).
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
 if [ "$(tmux show-option -gqv mouse)" != on ]; then
@@ -341,8 +342,9 @@ PH=$(tmux show-option -gqv @cockpit_popup_height); PH=${PH:-70%}
 # Browse folder is the menu's o row. That row and the path tap both send o to
 # the cockpit table, and this binding opens the pane's folder in the cockpit-tui
 # file browser (#363). run-shell expands #{pane_id}; the script's path goes
-# through fesc as pick_on's does.
-tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder #{pane_id}"
+# through fesc as pick_on's does. The client goes first, so the popup and its notes open on the
+# one that pressed, not the most recently active (#2630).
+tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_name}' #{pane_id}"
 # What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
 # on the pressing client at a fixed 78% by 40% (#2627).
 tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
@@ -410,14 +412,12 @@ Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads i
 # (#296). The window forms pass it with -c, and the popup forms through key-popup:
 # run-shell expands formats in both.
 # prefix w and prefix r both open the board (#253, #1477): the review queue is the grouped
-# list, and `r` on a row opens the review. Each key's own option puts it in a window, where
-# new-window activates itself before its command runs, so run-shell expands #{pane_id} on the
-# source pane (#45). The popup's title has no #{session_name}: it named the client's session,
-# not the agent's.
+# list, and `r` on a row opens the review. Each key's own option puts it in a window. The
+# popup's title has no #{session_name}: it named the client's session, not the agent's.
 bind_board() {                # <name> <key> <window option> -> 1 when tmux refused the key
     if [ "$(tmux show-option -gqv "$3")" = on ]; then
         ckey "$1" "$2" run-shell "tmux new-window -n board -e COCKPIT_PANEL_MODE=${pmode:-auto} \
-$(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
+$(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
         ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
 '#{client_height}' 90% $(fesc "$(shq "$PH")") h ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
@@ -439,13 +439,21 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 [ -z "$ak" ] || ckey start "$ak" switch-client -T cockpit '\;' send-keys -K y || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
-# also answers the scripts' hook ABI, one `hook --abi` (#1620). tui_rc keeps the answer for what
+# also answers the scripts' hook ABI, one `hook --abi` (#1620), within TUI_BOUND: a silence is
+# tui_silent's TUI_WHY with the folder and TUI_FIX, as a silent --version's, not TUI_ABI_MSG
+# (#2666). tui_rc keeps the answer for what
 # the load runs on the board on its own, the bumps below (#1899). A refusal is tui_refusal's words,
 # with the version, and the folder the fix runs in (#1739, #2102). With no timeout on PATH (4) it
 # is tui_refusal's line, as its fix runs in no folder (#2154).
 tv=$(tui_check); tui_rc=$?
 case $tui_rc in
-    0) hook_abi_ok || lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
+    0) hook_abi_ok
+       case $? in
+           0) ;;
+           3) tui_silent "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
+           4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
+           *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
+       esac ;;
     4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
     *) tui_refusal "$tui_rc" "$tv"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
 esac
@@ -609,10 +617,18 @@ fi
 # The line does not say the save is from before the start: on a server with no session
 # `layout pinned` counts the server's own saves too (#1891), and the newest may be one of them.
 # An answer that is not a save line is refused by pinned_fields' words, as a refused one is by
-# the binary's (#1827).
+# the binary's (#1827). The read has TUI_LOCK_BOUND, as a stuck drive under the state folder would
+# hold the load: it takes the saves folder's lock, so a held lock is the binary's own line. No
+# answer in time names the saves folder, not the board and not TUI_FIX: this board just answered
+# --version and hook --abi, so a rebuild changes nothing. The restore stays undecided, as for a
+# refused one, so the automatic saves skip (#2666). The line names both ways out, within 120
+# columns, as a client narrower than the line cuts its end: tm -r restores and decides (tm's
+# restore()), and a reload with a client on a session decides without a restore (the lh_clients
+# test of the restore decision below). tm -r waits on a drive that is still stuck (#2688). With
+# no timeout on PATH it is tui_refusal's line, and nothing is read.
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
-    lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
+    lh_pin=$(bound "$TUI_LOCK_BOUND" "$COCKPIT_TUI_BIN" layout pinned 2>&1)
     case $? in
         0) if [ -z "$lh_pin" ]; then
                lh_none=1
@@ -623,36 +639,104 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
+        124) folder_silent "the saves folder" "$TUI_LOCK_BOUND"
+             lhint "tmux-cockpit: $REPLY: auto-saves off. Once it answers: tm -r restores, a reload skips it" ;;
+        125) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
 fi
 
+# lh_hooks_said: the hooks hint for the settings.json claude_hooks_read has just read, from its
+# ch_ globals, in REPLY: what is not wired, or else a line a release retired that is still
+# installed (#2112). Returns 1, REPLY empty, when it is wired with no retired line. lh_unread is
+# set when the file could not be read, so lh_accounts words an account's short hint from the same
+# rule (#2062).
+lh_hooks_said() {
+    local fix="Run $DIR/install.sh --hooks"
+    local old="tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $fix"
+    REPLY='' lh_unread=''
+    case $ch_rc:${ch_n:-0} in
+        0:0) if [ -n "$ch_old" ]; then REPLY=$old
+             else REPLY="tmux-cockpit: $ch_set has no cockpit hooks. $fix"; fi ;;
+        0:*) if [ -n "$ch_lack" ]; then
+                 REPLY="tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $fix"
+             elif [ -n "$ch_old" ]; then REPLY=$old
+             fi ;;
+        *) lh_unread=1
+           REPLY="tmux-cockpit: cannot read Claude Code's hooks in $claude_cfg. $DIR/install.sh --check says why" ;;
+    esac
+    [ -n "$REPLY" ]
+}
+# lh_accounts: the account folders' hooks hint (#2062), once the config dir's own gives none. Each
+# folder the board lists (cockpit-tui accounts dirs, through claude_accounts) other than that dir
+# is read as it is, in the list's order, each read of its settings.json bounded by TUI_BOUND as
+# the list is (ch_bound). The first that lacks a hook, holds a retired one or cannot be read is
+# named by its account, with how many more do after it, and the one command that names each
+# folder and its fix, install.sh --check: the hint fits a line of about 100 columns, the plugin's
+# folder written from ~ when it is in HOME. A folder whose read gets no answer within the bound
+# ends the walk with the hint that says so. A list with no answer within TUI_BOUND is the hint in
+# accounts_unread's words, as install.sh --check's hooks/accounts row says it. A board too old for
+# accounts dirs never gets here: hook_abi_ok holds any board off the hook ABI with its own hint,
+# and every board on it has accounts dirs, so that case is --check's alone. Any other list the
+# board cannot give is the hint, in the board's words. A list with an account and no jq is the jq
+# hint, as the list itself needs no jq. claude_cfg is this function's own, so the dir the server
+# has is left as it was.
+lh_accounts() {
+    local claude_cfg=$claude_cfg ch_bound=$TUI_BOUND k first='' n=0 more='' cmd="$DIR/install.sh --check"
+    # shellcheck disable=SC2088  # a ~ for the user to read, as the shell expands it when pasted
+    case ${HOME:+$DIR} in "$HOME"/*) cmd="~${DIR#"$HOME"}/install.sh --check" ;; esac
+    if ! claude_accounts "$COCKPIT_TUI_BIN"; then
+        if accounts_unread; then
+            lhint "tmux-cockpit: account folders not read: $REPLY"
+        else
+            lhint "tmux-cockpit: ${ca_said:-cockpit-tui accounts dirs exited $ca_rc}, so the account folders' hooks were not read. $DIR/install.sh --check says why"
+        fi
+        return
+    fi
+    [ "${#ca_dirs[@]}" -gt 0 ] || return 0
+    if ! command -v jq >/dev/null 2>&1; then
+        lhint "tmux-cockpit: no jq, so the account folders' hooks were not read: install jq"
+        return
+    fi
+    for k in "${!ca_dirs[@]}"; do
+        claude_cfg=${ca_dirs[$k]}
+        claude_hooks_read "$DIR"
+        if [ "$ch_rc" = 124 ]; then
+            folder_silent "account ${ca_names[$k]}'s folder" "$TUI_BOUND"
+            lhint "tmux-cockpit: $REPLY: once its drive answers, install.sh --check reads it"
+            return
+        fi
+        lh_hooks_said || continue
+        if [ -n "$first" ]; then n=$((n + 1))
+        elif [ -n "$lh_unread" ]; then first="account ${ca_names[$k]}'s hooks can't be read"
+        else first="account ${ca_names[$k]} needs cockpit's hooks"
+        fi
+    done
+    [ -n "$first" ] || return 0
+    [ "$n" = 0 ] || more=" (and $n more)"
+    lhint "tmux-cockpit: $first$more: $cmd"
+}
+
 # Claude Code's hooks, the last hint (#1740), only while no other holds the slot and only where
 # Claude Code is in use: claude_here, with CLAUDE_CONFIG_DIR as this server has it, else
 # ~/.claude. claude_hooks_read reads its settings.json against examples/claude-hooks.json as
-# install.sh --check's hooks row does, and the hint names what is not wired, or else a line a
-# release retired that is still installed (#2112). Account folders
-# (~/.claude-<name>) are not read. A claudedir.sh that did not load says so in the same place.
+# install.sh --check's hooks row does, and lh_hooks_said words the hint. When that dir gives none,
+# lh_accounts reads the account folders (#2062). With no such dir, the account folders are read
+# all the same, as install.sh --check reads them, since a box can hold accounts alone: the dir
+# itself gives no hint, and with no jq lh_accounts gives its own jq hint. A board that is
+# missing, old or off the hook ABI never gets here: its own hint above holds the slot. A
+# claudedir.sh that did not load says so in the same place.
 if [ -n "$load_hint" ]; then :
 elif ! declare -F claude_hooks_read >/dev/null; then
     lhint "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git"
-elif ! claude_here; then :
+elif ! claude_here; then
+    lh_accounts
 elif ! command -v jq >/dev/null 2>&1; then
     lh_jq="tmux-cockpit: jq is missing, so cockpit cannot read Claude Code's hooks in $claude_cfg."
     lhint "$lh_jq Install jq, then run $DIR/install.sh --hooks"
 else
     claude_hooks_read "$DIR"
-    lh_fix="Run $DIR/install.sh --hooks" lh_chk="$DIR/install.sh --check says why"
-    lh_old="tmux-cockpit: $ch_set holds a retired cockpit hook: $ch_old. $lh_fix"
-    case $ch_rc:${ch_n:-0} in
-        0:0) if [ -n "$ch_old" ]; then lhint "$lh_old"
-             else lhint "tmux-cockpit: $ch_set has no cockpit hooks. $lh_fix"; fi ;;
-        0:*) if [ -n "$ch_lack" ]; then
-                 lhint "tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $lh_fix"
-             elif [ -n "$ch_old" ]; then lhint "$lh_old"
-             fi ;;
-        *) lhint "tmux-cockpit: cannot read Claude Code's hooks in $claude_cfg. $lh_chk" ;;
-    esac
+    if lh_hooks_said; then lhint "$REPLY"; else lh_accounts; fi
 fi
 
 # Armed only when no client has a session: on a reload, the hook armed again would show the
@@ -669,7 +753,7 @@ fi
 # while the server is still empty must not become the newest one. A load makes it at once when
 # `layout pinned` names no save, or when a client is on a session
 # already, as when the plugin is added to, or reloaded into, a running server. A binary that
-# cannot say (missing, stale, or refused) leaves it to a later load: the
+# cannot say (missing, stale, refused, or silent past its bound) leaves it to a later load: the
 # saves cannot run with it either, and once it is fixed, a load with no client on a session
 # offers the save again.
 if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
@@ -743,7 +827,7 @@ tmux bind-key -n MouseUp3Status if-shell -F '#{m:cp-*,#{mouse_status_range}}' \
 # Bound from argv, not a sourced file: in a tmux "..." string shq()'s '\'' loses its \.
 pick_on() {
     tmux bind-key -n "$1" select-pane -t= '\;' set -pF -t= @cockpit_click_line '#{mouse_line}' \
-        '\;' run-shell -b "$(fesc "$Q_OPEN") #{pane_id}"
+        '\;' run-shell -b "$(fesc "$Q_OPEN") '#{client_name}' #{pane_id}"
 }
 pick_on C-DoubleClick1Pane
 # Ctrl+right-click: no terminal link handler claims it, unlike Ctrl+left on an OSC 8 link.

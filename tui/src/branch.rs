@@ -347,7 +347,9 @@ pub fn owner_of<'a>(dir: &str, trees: &'a [String]) -> Option<&'a str> {
 /// any pane in it, else a new window there beside the origin pane. Never a cd of an
 /// existing pane. `path` must be a tree git lists for `dir`'s repo and must not be gone, and a
 /// new window needs one tmux can enter ([`folder_fault`], #1796). A pane there needs the client
-/// to move, and with none goto writes nothing (#2590). `Err` is the line the popup shows.
+/// to move, and with none goto writes nothing (#2590). With no list of the panes, as tmux cut it at
+/// each read or failed the call, goto writes nothing and says why ([`data::pane_dirs`], #2718).
+/// `Err` is the line the popup shows.
 pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
     let trees = branches::worktree_paths(dir).map_err(|e| format!("cockpit: {e}"))?;
     if !trees.iter().any(|w| w == path) {
@@ -360,7 +362,7 @@ pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
     if data::readonly() {
         return Err(format!("cockpit: COCKPIT_READONLY is set; no goto to {path}"));
     }
-    let panes = data::pane_dirs().unwrap_or_default();
+    let panes = data::pane_dirs().map_err(|why| format!("cockpit: cannot list the panes: {why}, press the key again"))?;
     let mine = |p: &&data::PaneDir| owner_of(&p.dir, &trees) == Some(path);
     let found = panes.iter().filter(mine).find(|p| p.agent).or_else(|| panes.iter().find(mine));
     if let Some(p) = found {
@@ -390,9 +392,9 @@ pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
         args.extend(["-a", "-t", w]);
     }
     args.extend(["-c", &at]);
-    data::tmux_write(&args)
+    data::tmux_write_said(&args)
         .map(|_| String::new())
-        .ok_or_else(|| format!("cockpit: could not open a window in {path}"))
+        .map_err(|e| format!("cockpit: {}", e.refused_as(|_| format!("could not open a window in {path}"))))
 }
 
 /// Runs a chosen line: `goto <path>` through [`goto`], the rest through [`act`].

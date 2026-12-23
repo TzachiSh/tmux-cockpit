@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cockpit-board — the shell half of the board, and the loop that brings it back.
-#   cockpit-board -p <pane> [-c <client>]   the pane and client the key was pressed in
+#   cockpit-board [-c <client>]   the client the key was pressed in
 # The action comes back through a file, never $(…): ratatui paints on stdout.
 set -u
 
@@ -24,12 +24,11 @@ sep=$'\037'
 
 # The client a jump moves: a bare switch-client moves the most recently active
 # one, which may be another (#296). -c, which the window forms and key-popup pass (#2566).
-PANE='' CLIENT=''
+CLIENT=''
 while [ $# -gt 0 ]; do
     case "$1" in
-        -p) PANE=${2:-}; shift ;;
         -c) CLIENT=${2:-}; shift ;;
-        *)  printf 'usage: cockpit-board -p <pane> [-c <client>]\n' >&2; exit 2 ;;
+        *)  printf 'usage: cockpit-board [-c <client>]\n' >&2; exit 2 ;;
     esac
     shift
 done
@@ -50,8 +49,8 @@ done
 LOG=''
 ! tui_log || LOG=$REPLY
 BIN=$COCKPIT_TUI_BIN
-# In a popup a bare display-message picks the most recently active client.
-say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
+# The outcome line goes to the client the key was pressed in, or to stderr with none (say_to).
+say() { say_to "$CLIENT" "$1"; }
 # jump, layouts and resume tell or move the client, and each calls this first. CLIENT is empty
 # when no -c was given, as in a run by hand, and then the verb runs nothing: a ✕ note on the
 # board says so, and no client is guessed (#2552, #2567).
@@ -66,10 +65,10 @@ need_client() {               # <what> -> 1, with the ✕ note, when CLIENT is e
 # and for one not asked with no timeout on PATH (#2109, #2152, #2154).
 if ! tui_state; then
     tui_refusal "$TUI_RC" "$TUI_VER"
-    say "cockpit: $REPLY" 2>/dev/null
+    say "cockpit: $REPLY"
     exit 0
 fi
-[ -n "$LOG" ] || { say "cockpit: $NO_STATE_HOME" 2>/dev/null; exit 1; }
+[ -n "$LOG" ] || { say "cockpit: $NO_STATE_HOME"; exit 1; }
 
 # A private 0700 directory: the note is shown on the board, so no other user
 # may get to write it first. Taken only when it is a fresh dir of the user's own, as the
@@ -79,7 +78,7 @@ d=''
 board_rm() { rm -rf "$d"; }
 cleanup_traps board_rm
 own_tmpdir d || {
-    say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)" 2>/dev/null; exit 1; }
+    say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)"; exit 1; }
 f="$d/act" note="$d/note"
 
 # @cockpit_board_return off: every action is one-way, as before the loop, except that a ✕ note
@@ -104,7 +103,7 @@ while :; do
         tui_glyphs_export
         exec "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" ) || {
         rc=$?
-        say "cockpit: the board exited $rc — see $LOG" 2>/dev/null
+        say "cockpit: the board exited $rc — see $LOG"
         exit 0
     }
 
@@ -153,7 +152,7 @@ while :; do
                 TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
             ;;
         deliver)
-            say "cockpit: replying from the board is not wired up yet" 2>/dev/null
+            say "cockpit: replying from the board is not wired up yet"
             exit 0
             ;;
         # #228 verbs
@@ -296,10 +295,20 @@ while :; do
         # nothing. When it moved the pane, that last line says how (#1817): billed through the
         # account mod, back on the login, or restarted and why not through the mod. Every line it
         # said is logged. Its lines name the pane by its id, and the note puts the label in for it
-        # (#1407).
+        # (#1407). What it prints on stdout goes to this popup as it runs: before it asks claude
+        # whether an account is logged in, which can take a while, it says so there (#2696). Its
+        # exit 4 is a write tmux did not answer, which may still move the pane: that note has no
+        # "not switched" (#2695). $f.expect is the account the tile showed, passed as --seen: a
+        # pane that has moved off it since, as after a switch tmux answered late, is left alone.
+        # An account name is letters, digits, - and _; any other value, or none, is refused.
         switch)
             lbl=$(label_ask "$target")
-            if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
+            want=
+            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
+            case $want in *[!A-Za-z0-9_-]*) want= ;; esac
+            if [ -z "$want" ]; then
+                printf '✕ cockpit: not switched: the board named no account to check\n' > "$note"
+            elif { why=$("$BIN" accounts switch "$target" --seen "$want" 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
                 did=${did//"$target"/"$lbl"}
@@ -311,9 +320,16 @@ while :; do
                 esac
                 log "switched $target ($lbl): $why"
             else
+                swrc=$?
                 why=${why##*$'\n'}
                 why=${why//"$target"/"$lbl"}
-                printf '✕ cockpit: not switched: %s\n' "${why#cockpit-tui: accounts: }" > "$note"
+                why=${why#cockpit-tui: accounts: }
+                # #2695: exit 4 is a write tmux did not answer, which may still move the pane
+                if [ "$swrc" = 4 ]; then
+                    printf '✕ cockpit: %s\n' "$why" > "$note"
+                else
+                    printf '✕ cockpit: not switched: %s\n' "$why" > "$note"
+                fi
             fi
             ;;
         # Version skew: a verb from a board built from another tree. tui-fetch keeps an unpinned
@@ -322,7 +338,7 @@ while :; do
         *)
             log "unknown verb [$verb $target]"
             unk="cockpit: the board sent \"$verb\", which this plugin does not know"
-            say "$unk; run make tui in $DIR" 2>/dev/null
+            say "$unk; run make tui in $DIR"
             exit 0
             ;;
     esac
