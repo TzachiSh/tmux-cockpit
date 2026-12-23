@@ -4584,6 +4584,39 @@ fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets()
     }
 }
 
+/// #2676: a /clear's SessionStart through `session` in pane %5, on a pane whose @cockpit_session
+/// holds an old id, plans the link of the new session's inbox to the old one's, and with
+/// `@cockpit_trace` `on` its line names msg and pane for the session plugin. A `msg/` the store
+/// refuses gets no link, and that is the verb's error, said after the pane writes that save the
+/// new id, as no later event makes the link.
+#[test]
+fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
+    use std::os::unix::fs::PermissionsExt;
+    let old = "bbbbbbbb-1111-4222-8333-444444444444";
+    let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0");
+    let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"clear"}}"#);
+    let (code, _, err, _, line, _, _) = stated_out("clear-link", "session", &p, Some("%5"), "on", "", &read, false, &[], |_| ());
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let line = line.expect("a trace line");
+    let plugins = line["plugins"].as_array().expect("a plugin list");
+    let session = plugins.iter().find(|e| e["name"] == "session").expect("the session plugin's entry");
+    assert_eq!(session["effects"], serde_json::json!(["msg", "pane"]), "{line}");
+    let mut why = String::new();
+    let refused = |d: &Path| {
+        let msg = d.join("state/tmux-cockpit/msg");
+        std::fs::create_dir_all(&msg).unwrap();
+        std::fs::set_permissions(&msg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        why = cockpit_tui::store::present_dir(&msg, cockpit_tui::store::euid()).unwrap_err();
+    };
+    let (code, _, err, calls, _, _, _) = stated_out("clear-unlinked", "session", &p, Some("%5"), "", "", &read, false, &[], refused);
+    let hex = ROUTED.replace('-', "");
+    assert_eq!(
+        (code, err),
+        (Some(1), format!("cockpit-tui: hook: cannot make msg/{hex}.prev: {why}\n"))
+    );
+    assert!(calls.contains(&format!("@cockpit_session {ROUTED} ")), "{calls}");
+}
+
 /// #2398: the session plugin's pane writes ride the state's call, and a call tmux refuses fails the
 /// verb with tmux's words, where each write was once dropped without a word.
 #[test]

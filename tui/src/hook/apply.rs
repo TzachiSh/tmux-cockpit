@@ -1,6 +1,8 @@
 //! The only file writes of a hook verb: the [`Op`]s of [`super::plan`], each in its folder of the
 //! hook's own. A write that cannot happen is skipped, silently, as a hook's must be: the next
-//! event writes again. A folder is held to the store's private-folder rule
+//! event writes again. A create is not ([`Op::Create`], a /clear's link, #2676): no later event
+//! makes it, as the same call saves the new session id, so [`apply`] gives its failure back for the
+//! verb's error. A folder is held to the store's private-folder rule
 //! ([`crate::store::own_leaf`]): one made is 0700, and one found that is a link, another user's
 //! or open to others gets no write, remove or sweep (#1921). Each file is 0600 whatever the
 //! umask, a link at a log name gets no write, and a rename replaces a link at the `.live` name, or
@@ -13,8 +15,10 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
-/// `ops` in order, each in its folder under `root`, the state folder's `tmux-cockpit/`.
-pub fn apply(root: &Path, ops: &[Op]) {
+/// `ops` in order, each in its folder under `root`, the state folder's `tmux-cockpit/`, and the
+/// line of each create that failed.
+pub fn apply(root: &Path, ops: &[Op]) -> Vec<String> {
+    let mut unmade = Vec::new();
     for op in ops {
         match op {
             Op::Append { dir, name, line } => {
@@ -37,9 +41,14 @@ pub fn apply(root: &Path, ops: &[Op]) {
                     sweep(&d, *dir, *before);
                 }
             }
-            Op::Create { dir, name, text } => create(&root.join(dir.name()), name, text),
+            Op::Create { dir, name, text } => {
+                if let Err(why) = create(&root.join(dir.name()), name, text) {
+                    unmade.push(format!("cannot make {}/{name}: {why}", dir.name()));
+                }
+            }
         }
     }
+    unmade
 }
 
 /// `dir` is there and private ([`crate::store::present_dir`]): a remove or a sweep acts only in
@@ -100,12 +109,14 @@ fn replace(dir: &Path, name: &str, text: &str) -> io::Result<()> {
 
 /// `text` as the new file `name`, by the store's one create ([`crate::store::create_file`]):
 /// link(2) makes it only where nothing is, a link included, so a reader sees the whole text or no
-/// file, and a name there already stays as it is (#2676).
-fn create(dir: &Path, name: &str, text: &str) {
-    if made(dir) {
-        let tmp = dir.join(format!(".{name}.{}.new", std::process::id()));
-        let _ = crate::store::create_file(dir, &tmp, &dir.join(name), text.as_bytes());
-    }
+/// file, and a name there already stays as it is (#2676). A folder the store refuses, or a write
+/// that fails, is the error's line.
+fn create(dir: &Path, name: &str, text: &str) -> Result<(), String> {
+    crate::store::own_leaf(dir, crate::store::euid())?;
+    let tmp = dir.join(format!(".{name}.{}.new", std::process::id()));
+    let made = crate::store::create_file(dir, &tmp, &dir.join(name), text.as_bytes());
+    made.map(|_| ())
+        .map_err(|(p, e)| format!("cannot write {}: {e}", crate::store::shown(&p)))
 }
 
 /// The files of `d`, the folder of `dir`, that [`Dir::swept`] takes, last written before
