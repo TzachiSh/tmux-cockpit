@@ -30621,6 +30621,8 @@ chmod +x "$ammd/low"
 is "#2797: account-mod on a board below TUI_MIN writes nothing, its gate unasked, and exits 2 with the fix" \
     "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$(AMM_PID="$ammpid" AMM_BIN="$ammd/low" amm_run "$amma" loaded) $(amm_opts)"
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
+    set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 # #2797: a board whose hook knows no launch, as an older board's, and one on another hook ABI,
 # which refuses every hook verb with 3, write no word and exit 2 with the fix.
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' \
