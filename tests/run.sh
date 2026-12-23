@@ -16467,11 +16467,11 @@ rqe_cmd() {                   # [VAR=value] -> the --loop root the popup was giv
       PATH="$RQESHIM:$PATH" XDG_STATE_HOME=$RQES "$DIR/scripts/tmux-review" --request "$RQEP" \
           >/dev/null 2>&1 )
     # The popup's command is the mark, then each word shq-quoted (#1441, #1467): /bin/sh, -c,
-    # its fixed script, sh, then the pane, tmux-review's path, the root, the store and rc. A
-    # word is '...' with each ' and \ outside them as \' and \\, so a blank inside the quotes is
-    # not a word's end.
+    # its fixed script, sh, then the pane, tmux-review's path, the root, the store, rc and the
+    # client the loop's lines go to (#2630). A word is '...' with each ' and \ outside them as
+    # \' and \\, so a blank inside the quotes is not a word's end.
     local w="(\\\\.|'[^']*')+" pre="^COCKPIT_POPUP=1 '\\/bin\\/sh' '-c' '[^']*' 'sh'"
-    sed -nE "s/$pre $w $w ($w) $w $w\$/\\3/p" "$RQES/cmd" 2>/dev/null
+    sed -nE "s/$pre $w $w ($w) $w $w $w\$/\\3/p" "$RQES/cmd" 2>/dev/null
 }
 rqewant=$(tq "$(git -C "$RQED/pane" rev-parse --show-toplevel)")
 is "the popup reviews the pane repo's root, nothing inherited" "$rqewant" "$(rqe_cmd)"
@@ -41415,6 +41415,13 @@ is "tmux-review -p with no -c refuses, exit 2, and says it needs the client" \
    "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID -u REVIEW_CLIENT "$DIR/scripts/tmux-review" -p %1 \
         </dev/null 2>"$STATE/rv2630.err" >/dev/null; printf '%s|%s' "$?" "$(head -1 "$STATE/rv2630.err")")"
 rm -f "$STATE/rv2630.err"
+# Every line the review entry and its loop say goes through lib/fmt.sh's say_to (#2630): no bare
+# dmsg, and no display-message but a -p read, in review-fleet.sh or review-revdiff.sh. Comment
+# lines aside. A bare one posts on the most recently active client, which may be another device.
+is "the review libs say no line with a bare dmsg or display-message" "" \
+   "$(cd "$DIR" && grep -nE -e '(^|[^_[:alnum:]-])dmsg( |$)' -e 'display-message' \
+        scripts/lib/review-fleet.sh scripts/lib/review-revdiff.sh |
+      grep -v -e 'display-message -p' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')"
 # Two real clients from rc_host on one session, C0 and C1. C0 presses the board key; the
 # stand-in board waits on a file, then writes "review <pane>". Meanwhile C1 takes a key, which
 # makes it the most recently active client, where a display-message with no -c posts. The pane

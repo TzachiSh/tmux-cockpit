@@ -150,8 +150,8 @@ done
     printf 'tmux-review: no pane: give -p, the pane the key was pressed in, and -c, its client\n' >&2
     usage; exit 2
 }
-# A pane and no client: the review's lines and its delivery's, from run-shell -b, would go to
-# stderr, which a popup and run-shell drop, and nobody would see them (#2630).
+# A pane and no client: the review's lines would go to stderr, which the popup drops, and
+# nobody would see them (#2630).
 [ -n "${1:-}" ] || [ -z "$REVIEW_PANE_ID" ] || [ -n "$REVIEW_CLIENT" ] || {
     printf 'tmux-review: no client: give -c, the client the key was pressed in, with -p\n' >&2
     usage; exit 2
