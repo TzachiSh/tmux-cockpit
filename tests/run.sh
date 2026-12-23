@@ -38200,11 +38200,12 @@ is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the
 # #2695: a put-back tmux does not answer in 2 s may still land: the client is told that, not that
 # the folder is not back, and the folder is back. $SCF/late/tmux runs the put-back's one call
 # through $SCF/tmux, which logs the messages, then holds its answer 3 s, past the 2 s the board
-# waits. The payload goes through feed (#1861).
+# waits. The board puts -u first on each tmux call (data::tmux_argv). The payload goes through
+# feed (#1861).
 mkdir "$SCF/late"
 cat > "$SCF/late/tmux" <<SCFLEOF
 #!/bin/sh
-if [ \$# = 13 ] && [ "\$1 \$2 \$3 \$5 \$7 \${12}" = "set-option -p -t @cockpit_dir ; @cockpit_folder" ]; then
+if [ \$# = 14 ] && [ "\$1 \$2 \$3 \$4 \$6 \$8 \${13}" = "-u set-option -p -t @cockpit_dir ; @cockpit_folder" ]; then
     "$SCF/tmux" "\$@"; sleep 3; exit 0
 fi
 exec "$SCF/tmux" "\$@"
