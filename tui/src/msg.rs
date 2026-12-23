@@ -1968,6 +1968,37 @@ mod tests {
         assert_eq!(run(&args, &as_b(world(&t)), &mut Shut), no("cannot print the list: closed"));
     }
 
+    /// list cleans the sender as who cleans a field: a tab shows as a space, and a newline is
+    /// dropped, so the line keeps its four fields.
+    #[test]
+    fn list_shows_a_sender_with_a_tab_or_a_newline_cleaned() {
+        let t = Tmp::new("listfrom");
+        let from = ENVELOPE.replacen(&format!(r#""from":"{HA}""#), r#""from":"x\ty\nz""#, 1);
+        stored(&t, &from, "b\n");
+        std::fs::write(t.root().join(format!("refs/{ID}.txt")), "hi\n").unwrap();
+        let line = format!("{ID}\tx yz\thi\t'{LAUNCHER}' read --session {HB} {ID}\n");
+        assert_eq!(list_b(&t), (Ok(()), line));
+    }
+
+    /// A list whose fetch lines could not name their launcher refuses, as a send does, and prints
+    /// nothing.
+    #[test]
+    fn a_list_whose_launcher_cannot_be_named_refuses_and_prints_nothing() {
+        let t = Tmp::new("listlauncher");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, Ok(()));
+        let relative = "the launcher cockpit-msg is not an absolute path".to_string();
+        let cases: [(&str, Result<bool, &'static str>, String); 2] = [
+            ("cockpit-msg", Ok(true), relative),
+            (LAUNCHER, Err("gone"), format!("cannot stat the launcher {LAUNCHER}: gone")),
+        ];
+        for (launcher, file, why) in cases {
+            let mut w = as_b(world(&t));
+            w.launcher_file = file;
+            let listed = go(&w, &["list", "--launcher", launcher, "--session", HB]);
+            assert_eq!(listed, (no(&why), String::new()), "{launcher}");
+        }
+    }
+
     /// A pane of pane_dirs' list that publishes `session` and works in `dir`.
     fn listed(id: &str, session: &str, dir: &str) -> PaneDir {
         PaneDir {
