@@ -163,14 +163,20 @@ if [ -n "$pct" ]; then
     # after a write, as put in tui/src/panestate.rs does; the gauge is a literal, never cut.
     # The allowance has its own test, last in the call, so a minute's new stamp
     # rewrites only it.
+    # tmux expands a set's option name as a format too, and a cut name fails that set and drops
+    # the rest of its list (#747). So every set here carries -q, a cut on the first cells set
+    # leaves its retest to write, and @panestate_ctx stands twice: one call jumps the clock
+    # once, so one copy lands. No set without -q follows them. Do not merge the copies or drop
+    # the -q.
     cells='#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}'
     ct="#{?#{e|==:$cells,#{@cockpit_ctx_all}},1,0}"
-    cs="set-option -F -t $pane @cockpit_ctx_all '$cells'"
+    cs="set-option -qF -t $pane @cockpit_ctx_all '$cells'"
     cs="if -F -t $pane '$ct' {} { $cs ; if -F -t $pane '$ct' {} { $cs } }"
+    pc="set-option -pq -t $pane @panestate_ctx $pct"
     rs="set-option -pqu -t $pane @panestate_rl"
     [ -z "$rl" ] || rs="set-option -pq -t $pane @panestate_rl $rl"
     call+=(\; if-shell -F -t "$pane" "#{?#{==:#{@panestate_ctx},$pct},1,0}" ""
-        "set-option -p -t $pane @panestate_ctx $pct ; $cs"
+        "$pc ; $pc ; $cs"
         \; if-shell -F -t "$pane" "#{?#{==:#{@panestate_rl},$rl},1,0}" "" "$rs")
 fi
 got=$(tmux "${call[@]}" 2>/dev/null)

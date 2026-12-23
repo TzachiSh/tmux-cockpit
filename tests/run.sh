@@ -4240,7 +4240,7 @@ sct kill-server
 trap cleanup EXIT
 fi
 
-echo "== the gauge cells' focus hook, cut at each clock call, still writes the cells (#2479) =="
+echo "== the gauge cells' focus hook and agent-context, cut at each clock call, still write the cells (#2479, #747) =="
 # tmux expands the option name of the hook's set as a format (3.8 cmd-set-option.c:252). A cut at
 # its one time check reads it as "", the set fails, and the failure drops the rest of its list
 # (cmd-queue.c:756), the retest with it: @cockpit_ctx_all kept its old value. With -q the cut name
@@ -4296,6 +4296,50 @@ for j in $(seq 1 $((WQN + 1))); do
 done
 is "#2479: a focus change cut at any clock call leaves no J with the gauge cells stale" \
     "0" "$wqm${wq1:+, first $wq1 of $WQN calls}"
+# #747: agent-context's one tmux call writes @panestate_ctx, the cells and the allowance in the
+# bodies of its ifs. A cut name failed master's bare @panestate_ctx set and dropped the cells
+# clause after it, and a cut on its bare first cells set dropped the retest. agent-context selects
+# no pane, so the focus hook stays still. A shim on its PATH arms the clock at J for its call that
+# holds the sets (the one that reads @panestate_rl), and writes that call's count of clock calls to
+# wqcl; J walks every one of them. The payload has no rate_limits, so the call unsets a stale
+# @panestate_rl and runs no acct-note.
+mkdir -p "$WQD/bin"
+cat > "$WQD/bin/tmux" <<WQSHIM
+#!/bin/sh
+case " \$* " in
+    *" display-message "*"@panestate_rl"*)
+        : > "$WQD/log"
+        [ ! -e "$WQD/j" ] || "$WQD/cutarm" "\$(cat "$WQD/j")"
+        "$TMUX_REAL" -L "$WQ" "\$@"; rc=\$?
+        "$WQD/cutarm" 0; wc -l < "$WQD/log" | tr -d ' ' > "$WQD/wqcl"
+        exit \$rc ;;
+esac
+exec "$TMUX_REAL" -L "$WQ" "\$@"
+WQSHIM
+chmod +x "$WQD/bin/tmux"
+wqt set -g @cockpit_ctx_on 1
+wqx() {                       # [J]: agent-context on B over stale values, its call cut at J
+    wqt set -p -t "$WQB" @panestate_ctx 7; wqt set -t c: @cockpit_ctx_all stale
+    wqt set -p -t "$WQB" @panestate_rl stale
+    rm -f "$WQD/j" "$WQD/wqcl"; [ -z "${1:-}" ] || printf '%s\n' "$1" > "$WQD/j"
+    feed '{"context_window":{"used_percentage":85}}' env TMUX="$SOCKDIR/$WQ,0,0" \
+        TMUX_PANE="$WQB" PATH="$WQD/bin:$PATH" "$DIR/scripts/agent-context" >/dev/null 2>&1
+    rm -f "$WQD/j"
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+    wqt display -p -t "$WQB" '#{@panestate_ctx}|#{@cockpit_ctx_all}|#{@panestate_rl}'
+}
+is "an uncut agent-context run writes the gauge and the cells, and unsets the allowance" \
+    "85|5|" "$(wqx)"
+wqx 1000000 >/dev/null; WQX=$(cat "$WQD/wqcl" 2>/dev/null)
+case $WQX in ''|*[!0-9]*|0) bad "agent-context's call makes clock calls to cut" "above 0" "[$WQX]"
+    WQX=0 ;; esac
+wxm=0 wx1=""
+for j in $(seq 1 "$WQX"); do
+    g=$(wqx "$j")
+    [ "$g" = "85|5|" ] || { wxm=$((wxm + 1)); [ -n "$wx1" ] || wx1="J=$j left [$g]"; }
+done
+is "#747: an agent-context call cut at any clock call leaves no J with a value stale" \
+    "0" "$wxm${wx1:+, first $wx1 of $WQX calls}"
 fi
 wqt kill-server
 fi
