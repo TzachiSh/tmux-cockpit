@@ -2558,7 +2558,8 @@ fn accounts_auto_all_logs_why_it_cannot_name_the_panes() {
 
 /// #2718: a pane listing tmux cut at each of its three reads leaves `accounts auto-all` unable to
 /// name the account's panes: exit 1, with why on stderr and in the log, and nothing moves. Before,
-/// the cut rows were left out: the run moved no pane and said nothing.
+/// the cut rows were left out: the run moved no pane and said nothing. The log holds each cut
+/// first, with the listing's label (#2699).
 #[test]
 fn accounts_auto_all_logs_why_when_tmux_cuts_the_pane_list_at_each_read() {
     let f = fixture("acct-auto-all-cut");
@@ -2570,7 +2571,13 @@ fn accounts_auto_all_logs_why_when_tmux_cuts_the_pane_list_at_each_read() {
         accounts_on(&["auto-all", "main"], &env),
         (Some(1), format!("cockpit-tui: accounts: {why}\n"))
     );
-    assert_eq!(auto_log(&f), vec![format!("accounts auto-all main: {why}")]);
+    let want = [
+        "tmux cut account panes -, try 1 of 3".to_string(),
+        "tmux cut account panes -, try 2 of 3".to_string(),
+        "tmux cut the account panes - three times".to_string(),
+        format!("accounts auto-all main: {why}"),
+    ];
+    assert_eq!(auto_log(&f), want);
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
@@ -2837,6 +2844,28 @@ fn accounts_auto_refuses_a_switch_mode_it_does_not_know() {
         );
         assert_eq!(auto_log(&f).last().cloned(), Some(format!("accounts auto %5: {why}")));
     }
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #2699: an `@cockpit_switch` record tmux's format time limit cut, its value ended by a newline
+/// with no pid after it, is cut at each of the option read's three tries: `accounts auto` exits 1,
+/// and the log holds each cut with the label `option read` and then the run's own line.
+#[test]
+fn accounts_auto_logs_each_cut_of_the_option_read() {
+    let f = fixture("acct-auto-cut");
+    let (env, _) = auto_rig(&f, Some("auto\nzz"), true);
+    let why = "tmux cut the option read of @cockpit_switch";
+    assert_eq!(
+        accounts_on(&["auto", "%5"], &env),
+        (Some(1), format!("cockpit-tui: accounts: {why}\n"))
+    );
+    let want = [
+        "tmux cut option read -, try 1 of 3".to_string(),
+        "tmux cut option read -, try 2 of 3".to_string(),
+        "tmux cut the option read - three times".to_string(),
+        format!("accounts auto %5: {why}"),
+    ];
+    assert_eq!(auto_log(&f), want);
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
@@ -3461,12 +3490,14 @@ fn a_joined_read_with_no_answer_for_the_pane_read_fails_the_verb_and_runs_no_plu
 /// with the read's words, which name every option asked ([`SWITCHES`]), as a cut line may have lost
 /// its name (#2608). The read is taken again, three times in all, each answer cut the same way
 /// (#2704), so no plugin runs, the three reads are the only calls, and nothing is written.
-/// The other record and the pane reads come back whole ([`READS`]).
+/// The other record and the pane reads come back whole ([`READS`]). cockpit-tui's log holds each
+/// cut and the verb's line with the kind cut (#2699).
 #[test]
 fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     let f = fixture("session-cut-record");
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
     let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
+    let tui_log = f.0.join("tui.log");
     let body = format!(
         "printf '\\036%s\\n' \"$*\" >> '{}'\n\
          printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_review-gate\\037off\\037\\n'\n\
@@ -3478,6 +3509,7 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%1"),
         ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("COCKPIT_LOG", tui_log.to_str().unwrap()),
     ];
     let state = f.0.join("state");
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
@@ -3487,6 +3519,13 @@ fn a_cut_switch_record_fails_the_verb_and_runs_no_plugin() {
     assert_eq!(calls.matches('\u{1e}').count(), 3, "three reads, no write: {calls}");
     assert!(!calls.contains("set-option -p") && !calls.contains("if-shell"), "no write: {calls}");
     assert!(!state.exists(), "no plugin ran");
+    let want = [
+        "tmux cut hook read %1, try 1 of 3",
+        "tmux cut hook read %1, try 2 of 3",
+        "tmux cut the hook read %1 three times",
+        "hook session %1: failed, cut",
+    ];
+    assert_eq!(logged(&tui_log), want, "{calls}");
 }
 
 /// #2608: a joined read whose answer holds the asked records whole and one empty line, as when
@@ -3553,11 +3592,17 @@ fn an_option_read_with_no_record_fails_the_verb_and_runs_no_plugin() {
 /// prints `later`, as a read taken again finds it. A call that is no read prints nothing. The
 /// verb's exit, its stdout and its stderr, then the calls, each after a `\x1e`.
 fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, String), String) {
+    read_again_logged(name, first, later, "")
+}
+
+/// [`read_again`] with COCKPIT_LOG `log`, the path cockpit-tui's log is written at, none when
+/// empty (#2699).
+fn read_again_logged(name: &str, first: &str, later: &str, log: &str) -> ((Option<i32>, String, String), String) {
     let f = fixture(name);
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
-    let (log, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
+    let (calls, stub, n) = (f.0.join("calls"), f.0.join("tmux-log"), f.0.join("reads"));
     let body = [
-        format!("printf '\\036%s\\n' \"$*\" >> '{}'\n", log.display()),
+        format!("printf '\\036%s\\n' \"$*\" >> '{}'\n", calls.display()),
         "[ \"$1\" = show-options ] || exit 0\n".to_string(),
         format!("n=$(($(cat '{0}' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{0}'\n", n.display()),
         format!("if [ \"$n\" = 1 ]; then\n{first}\nelse\n{later}\nfi\n"),
@@ -3568,10 +3613,11 @@ fn read_again(name: &str, first: &str, later: &str) -> ((Option<i32>, String, St
         ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", "%1"),
         ("COCKPIT_TMUX", stub.to_str().unwrap()),
+        ("COCKPIT_LOG", log),
     ];
     let p = r#"{"hook_event_name":"UserPromptSubmit","session_id":"11111111-2222-4333-8444-555555555555","cwd":"/"}"#;
     let said = verb_said(&f.0.join("state"), "session", p, &env);
-    (said, std::fs::read_to_string(&log).unwrap_or_default())
+    (said, std::fs::read_to_string(&calls).unwrap_or_default())
 }
 
 /// The switch record whole, as [`read_again`]'s reads print it, and the pane reads ([`READS`]).
@@ -3643,6 +3689,104 @@ fn a_stray_record_is_not_read_again() {
     let head = format!("cockpit-tui: hook: tmux gave no {SWITCHES}: ");
     assert!(code == Some(1) && err.starts_with(&head), "{code:?} {err}");
     assert_eq!(calls.matches("show-options -g -F ").count(), 1, "read once: {calls}");
+}
+
+/// The lines of cockpit-tui's log at `p`, each without the stamp `data::log` puts first, its
+/// microseconds and a space, and none for a file that is not there (#2699). A line whose first
+/// word is not a number is kept whole, so a missing stamp shows.
+fn logged(p: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(p).unwrap_or_default();
+    let line = |l: &str| match l.split_once(' ') {
+        Some((us, rest)) if !us.is_empty() && us.bytes().all(|b| b.is_ascii_digit()) => rest.to_string(),
+        _ => l.to_string(),
+    };
+    text.lines().map(line).collect()
+}
+
+/// A switch record with a second record of the same switch after it, which no clock cut prints,
+/// and the pane reads ([`READS`]): the verb refuses it (#2704).
+fn stray() -> String {
+    [
+        "printf '@cockpit_plugin_session\\037on\\0371\\n@cockpit_plugin_session\\037on\\0371\\n'\n",
+        READS,
+    ]
+    .concat()
+}
+
+/// #2699: a read tmux's format time limit cut once writes one line in cockpit-tui's log: the read,
+/// the pane and the try, and no word of tmux's answer. The verb runs on the second read.
+#[test]
+fn a_hook_read_cut_once_writes_one_try_line_with_its_pane() {
+    let f = fixture("log-cut-once-log");
+    let log = f.0.join("tui.log");
+    let cut = ["printf '@cockpit_plugin_session\\037on\\037\\n'\n", READS].concat();
+    let ((code, _, err), calls) = read_again_logged("log-cut-once", &cut, &whole(), log.to_str().unwrap());
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{calls}");
+    assert_eq!(logged(&log), ["tmux cut hook read %1, try 1 of 3"], "{calls}");
+}
+
+/// #2699: a read tmux answers with a stray record fails the verb, and its one line in cockpit-tui's
+/// log names the verb, the pane and the kind, refused, and none of the error's words: no option
+/// name and no path.
+#[test]
+fn a_stray_record_fails_the_verb_with_a_refused_line() {
+    let f = fixture("log-stray-log");
+    let log = f.0.join("tui.log");
+    let ((code, _, _), calls) = read_again_logged("log-stray", &stray(), &whole(), log.to_str().unwrap());
+    assert_eq!(code, Some(1), "{calls}");
+    assert_eq!(logged(&log), ["hook session %1: failed, refused"], "{calls}");
+}
+
+/// #2699: a read tmux fails in its own words fails the verb with one line in the log that says
+/// failed once, and a read whose words say no server runs, in either wording `data::no_server`
+/// reads, fails it with no line and no log: that hook had no work to do and nobody to tell.
+#[test]
+fn a_failed_read_logs_failed_once_and_a_read_with_no_server_logs_nothing() {
+    let f = fixture("log-failed-log");
+    let log = f.0.join("tui.log");
+    let failed = "echo 'zz refused' >&2; exit 1";
+    let ((code, _, _), calls) = read_again_logged("log-failed", failed, failed, log.to_str().unwrap());
+    assert_eq!(code, Some(1), "{calls}");
+    assert_eq!(logged(&log), ["hook session %1: failed"], "{calls}");
+    let gone = [
+        "no server running on /zz/s",
+        "error connecting to /zz/s (No such file or directory)",
+    ];
+    for (i, said) in gone.into_iter().enumerate() {
+        let log = f.0.join(format!("none-{i}.log"));
+        let none = format!("echo '{said}' >&2; exit 1");
+        let ((code, _, _), calls) = read_again_logged(&format!("log-none-{i}"), &none, &none, log.to_str().unwrap());
+        assert_eq!((code, log.exists()), (Some(1), false), "{said}: {calls}");
+    }
+}
+
+/// #2699: a log that cannot be written, a folder at its path or a path under a plain file, leaves
+/// the failed verb's exit, stdout and stderr as they are with no log, and makes nothing.
+#[test]
+fn a_log_that_cannot_be_written_changes_nothing() {
+    let f = fixture("log-unwritable-log");
+    let file = f.0.join("file");
+    std::fs::write(&file, "").unwrap();
+    let under = file.join("tui.log");
+    let none = read_again_logged("log-unwritable-none", &stray(), &whole(), "").0;
+    assert_eq!(none.0, Some(1), "{none:?}");
+    for (i, log) in [f.0.to_str().unwrap(), under.to_str().unwrap()].into_iter().enumerate() {
+        let said = read_again_logged(&format!("log-unwritable-{i}"), &stray(), &whole(), log).0;
+        assert_eq!(said, none, "{log}");
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), b"", "the file is as it was");
+}
+
+/// #2699: a log whose folder is not there gets the folder on its first line, as lib/xdg.sh's
+/// tui_log only spells the path: the cut read's line is written in it.
+#[test]
+fn a_log_in_a_missing_folder_gets_the_folder_on_its_first_line() {
+    let f = fixture("log-new-folder-log");
+    let log = f.0.join("new").join("tui.log");
+    let cut = ["printf '@cockpit_plugin_session\\037on\\037\\n'\n", READS].concat();
+    let ((code, _, _), calls) = read_again_logged("log-new-folder", &cut, &whole(), log.to_str().unwrap());
+    assert_eq!(code, Some(0), "{calls}");
+    assert_eq!(logged(&log), ["tmux cut hook read %1, try 1 of 3"], "{calls}");
 }
 
 /// #2699: a hook whose read tmux's format time limit cut once counts both reads in its trace
@@ -3725,7 +3869,20 @@ fn routed_with(
     cut: &str,
     mark: &str,
 ) -> (Option<i32>, String, Option<serde_json::Value>, String) {
+    routed_logged(name, trace, switch, read, cut, mark).said
+}
+
+/// What [`routed_logged`] gives: [`routed`]'s exit, calls, trace line and stdout, and the lines
+/// the hook wrote to its log.
+struct Routed {
+    said: (Option<i32>, String, Option<serde_json::Value>, String),
+    log: Vec<String>,
+}
+
+/// [`routed_with`], with the lines the hook wrote to its log, `COCKPIT_LOG` ([`logged`], #2699).
+fn routed_logged(name: &str, trace: &str, switch: &str, read: &str, cut: &str, mark: &str) -> Routed {
     let f = fixture(name);
+    let log = f.0.join("tui.log");
     let d = f.0.display();
     let body = format!(
         "printf '\\036%s\\n' \"$*\" >> '{d}/calls'\n\
@@ -3755,6 +3912,7 @@ fn routed_with(
         ("STUB_PANE", "%5"),
         ("STUB_CUT", cut),
         ("STUB_MARK", mark),
+        ("COCKPIT_LOG", log.to_str().unwrap()),
     ];
     let state = f.0.join("state");
     let p = format!(r#"{{"hook_event_name":"UserPromptSubmit","session_id":"{ROUTED}","cwd":"/","prompt":"hi"}}"#);
@@ -3765,7 +3923,10 @@ fn routed_with(
         assert_eq!(t.lines().count(), 1, "{t}");
         serde_json::from_str(&t).expect("a JSON line")
     });
-    (code, calls, line, out)
+    Routed {
+        said: (code, calls, line, out),
+        log: logged(&log),
+    }
 }
 
 /// The calls in a stub's `calls` log whose text holds a mark (#2719). A resend's text holds three
@@ -3776,10 +3937,22 @@ fn marked(calls: &str) -> usize {
 
 /// #2719: a state write whose mark tmux cuts on every call is sent again, three calls in all, and
 /// then fails the verb: it is never sent a fourth time, though the stub's fifth would be whole.
+/// cockpit-tui's log holds each cut, in the read's words with the label `state write`, and the
+/// verb's line (#2699).
 #[test]
 fn a_state_write_cut_on_every_call_is_sent_three_times_then_fails() {
-    let (code, calls, _, _) = routed_with("mark-cut-always", "", "", WHOLE, "", "1");
+    let Routed {
+        said: (code, calls, _, _),
+        log,
+    } = routed_logged("mark-cut-always", "", "", WHOLE, "", "1");
     assert_eq!((code, marked(&calls)), (Some(1), 3), "{calls}");
+    let want = [
+        "tmux cut state write %5, try 1 of 3",
+        "tmux cut state write %5, try 2 of 3",
+        "tmux cut the state write %5 three times",
+        "hook session %5: failed",
+    ];
+    assert_eq!(log, want, "{calls}");
 }
 
 /// #2719: a mark cut whole, an empty line, cannot tell whether the set landed: the verb fails

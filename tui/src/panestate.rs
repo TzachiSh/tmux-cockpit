@@ -1195,13 +1195,13 @@ fn pane_gone(mark: &Option<(String, bool, bool)>) -> bool {
 /// The state write of `r` on `pane` checked by its mark in `said`, its place `at` (#2719). No
 /// mark: the guard refused, and that is done. A whole mark with the state `r` sets: done. Any
 /// other mark, a state the set did not leave or a mark tmux's format time limit cut, is a cut: it
-/// writes one line in the log and sends the guarded call alone again ([`resend`]), never the
-/// pane writes, the own part or the rest of the list, under a test that also needs `@panestate` to hold what
-/// the mark showed, so a newer hook's write of a different state stays ([`resend`]). A set that
-/// did land and only lost its mark is refused by its own guard, which never passes over the state
-/// it sets. A cut mark that shows no state cannot tell whether the set landed: two cuts in one
-/// call, or a mark cut whole, which is the verb's error, a false alarm when only the mark was cut,
-/// and is not sent again. Up to
+/// writes one line in the log ([`crate::data::cut_line`], `state write`) and sends the guarded
+/// call alone again ([`resend`]), never the pane writes, the own part or the rest of the list,
+/// under a test that also needs `@panestate` to hold what the mark showed, so a newer hook's
+/// write of a different state stays ([`resend`]). A set that did land and only lost its mark is
+/// refused by its own guard, which never passes over the state it sets. A cut mark that shows no
+/// state cannot tell whether the set landed: two cuts in one call, or a mark cut whole, which is
+/// the verb's error, a false alarm when only the mark was cut, and is not sent again. Up to
 /// [`crate::data::READ_TRIES`] calls in all, and a cut on the last one is the error. A mark whose
 /// state is neither empty nor a word a state write leaves is the error at once, as it never goes
 /// into a guard's format. A resend tmux refuses or does not answer is the error too, and like the
@@ -1230,10 +1230,10 @@ fn settle(pane: &str, r: &Req, now: Option<u64>, said: &str, at: usize) -> Repor
                 "the state write of {pane} found @panestate holding {shown:?}, which no state write leaves"
             ));
         }
+        crate::data::cut_line("state write", Some(pane), n);
         if n == tries {
             return Some(format!("tmux cut the state write of {pane} {tries} times"));
         }
-        crate::data::log(&format!("tmux cut the state write {pane}, try {n} of {tries}"));
         let mark = Some(Mark {
             at: 0,
             held: Some(shown.as_str()),

@@ -463,7 +463,7 @@ else
     win=$(pane_read "$pane" '#{window_id}' 2>/dev/null)
     case $? in 2) note "cockpit: $(pane_no_dir 1 "$pane")"; exit 0 ;; esac
     if [ "$FOLDER" -eq 1 ] || [ "$BROWSE" -eq 1 ]; then
-        [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 1; }
+        [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 0; }   # 0, as above
         browse_folder; exit $?
     fi
     [ "$VIEW" -eq 0 ] || { open_one "${3:-}" "${4:-}" ""; exit 0; }
