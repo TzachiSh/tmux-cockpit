@@ -417,7 +417,8 @@ fn a_pane_row_cut_short_leaves_gathers_folder_unknown() {
     let env = rig(&t, &t.sub("cwd"), "", "");
     std::fs::write(t.0.join("rows"), "%1\u{1f}w:0\u{1f}win\n").unwrap();
     set(&g, &t, &env);
-    let why = format!("{}, so the folder of %1 is not known", cockpit_tui::data::ROW_UNREAD);
+    // written out: a board before #2467 has no ROW_UNREAD, and the row must build there to fail
+    let why = "tmux did not answer the read of the pane, so the folder of %1 is not known".to_string();
     assert_eq!(gather("%1").map(|x| x.work), Err(why));
 }
 
