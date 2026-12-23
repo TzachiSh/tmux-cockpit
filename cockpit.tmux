@@ -119,12 +119,13 @@ if [ -n "${NO_COLOR:-}" ] && [ "$(tmux show-option -gqv @cockpit_statusbar)" != 
     done
     tmux "$@"
 fi
-# The branch is a pane option these hooks push (a shell per event, never per
-# redraw). Index 9 leaves a user's own hook at [0]; OSC 133 shells add a push per
-# prompt, which catches a `git switch` typed in place.
+# The branch is a pane option these hooks push (a cockpit-tui bar-branch per event, never per
+# redraw, #2467). Index 9 leaves a user's own hook at [0]; OSC 133 shells add a push per
+# prompt, which catches a `git switch` typed in place. A missing or old board runs no push, and
+# its output is dropped, so the load below says it once and clears every pane's branch.
 for h in window-pane-changed session-window-changed client-session-changed \
          after-new-window after-split-window pane-shell-prompt pane-command-finished; do
-    tmux set-hook -g "${h}[9]" 'run-shell -b "exec #{@cockpit_where_cmd} branch --set #{pane_id}"'
+    tmux set-hook -g "${h}[9]" 'run-shell -b "#{@cockpit_tui_cmd} bar-branch #{pane_id} >/dev/null 2>&1 || :"'
 done
 # Moving, killing or closing changes the summaries without a state transition, so
 # these hooks recount every window and session (agent-state sweep). Debounced (#258):
@@ -159,7 +160,10 @@ tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {}
 {
     "$DIR/scripts/agent-state" sweep
     tmux list-panes -a -F '#{pane_id}' 2>/dev/null | while IFS= read -r p; do
-        "$DIR/scripts/tmux-where" branch --set "$p"
+        # bar-branch exits 0 for every pane id it takes, so a missing board, or one built before
+        # bar-branch, fails it: then the pane's branch is cleared, as no push can keep it right
+        # until the build (#2467). No label is made here.
+        "$COCKPIT_TUI_BIN" bar-branch "$p" || tmux set-option -pu -t "$p" @cockpit_branch
     done
 } >/dev/null 2>&1 &
 # Stock overflow markers, rewritten: "< " and " >" on desktop; touch has ‹ › instead.
@@ -457,7 +461,12 @@ tv=$(tui_check); tui_rc=$?
 case $tui_rc in
     0) hook_abi_ok
        case $? in
-           0) ;;
+           # The hooks run bar-branch with its output dropped (#2467), so a board that meets
+           # TUI_MIN but was built before bar-branch is said here, once a load: a bare call
+           # gives its usage, and an older board's is tui_stale's "unknown screen". This call
+           # can go once TUI_MIN names a release that has bar-branch.
+           0) bb=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" bar-branch 2>&1 >/dev/null)
+              ! tui_stale "$?" /dev/stdin <<< "$bb" || lhint "tmux-cockpit: $TUI_BUILD_MSG" ;;
            3) tui_silent "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
            4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
            *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;

@@ -233,30 +233,19 @@ you run several agents across worktrees of one repo:
 
 Branch and worktree come from reading `.git/HEAD` directly, with **no `git`
 process at all**, since a repo's HEAD is a one-line file. The branch is not read on a
-redraw: hooks run `tmux-where branch --set` on a focus change, a new window or
+redraw: hooks run `cockpit-tui bar-branch` on a focus change, a new window or
 split, and a shell prompt (OSC 133), and it writes the pane's `@cockpit_branch`
-only when the branch changed. The branch is the one of the pane's work folder,
-the folder the board's row names (`pane_workdir` in `lib/workdir.sh`): for an
-agent whose tool calls reached another git tree in the last 600 s, that tree's
-branch, not the launch folder's. So each push starts `cockpit-tui` twice in
-the background, once for its version and once for the folder. A board the
-plugin refuses (missing, older than the plugin needs, or no `timeout` on PATH)
-gives no pane a folder, so the branch is cleared and the bar names none; the
-load hint already says why. A `cockpit-tui workdir` that took over 3 s or failed
-for the pane gives it no folder either, so its branch is cleared the same way,
-and nothing says so, since the hook runs on every focus change. A pane gone
-before the read, or a read tmux fails, writes nothing. A pane id that `lib/pane.sh`'s `is_pane`
-refuses (`%1x` too) writes nothing and says so on stderr, with exit 0: the
-hooks pass `#{pane_id}`, which `is_pane` always takes, so only a call by hand
-sees it. A `lib/pane.sh` or `lib/workdir.sh` that cannot load writes nothing
-either, and says `tmux-cockpit: tmux-where branch --set could not load
-scripts/lib/workdir.sh, so @cockpit_branch is unchanged` (with that file's
-name) on the client through `hook_fault`, held until a key; outside tmux, or
-without `lib/fmt.sh`, it says nothing. git is still
-asked for one case it alone can answer: a detached HEAD, whose short-hash
-width git decides from the size of
-the repo. The path is a native format. Only an ssh pane runs `tmux-where` on a
-redraw, to name its destination.
+only when the branch changed (#2467). The branch is the one of the pane's work folder,
+the folder `cockpit-tui workdir` names: for an agent whose tool calls reached another
+git tree in the last 600 s, that tree's branch, not the launch folder's. The walk up
+to `.git` stops at a `.git` file that names no repo, as git's does. A detached HEAD
+shows `@` and 7 characters of its sha. A reftable repo's HEAD names no branch in its
+file, so there alone git is asked. A folder outside a repo, or whose name is not
+UTF-8, clears the branch. A pane gone before the read, a read tmux fails, or a pane
+with no folder at all (a dead pane with no cwd) writes nothing. A missing board, or
+one built before `bar-branch`, runs no push: the load clears every pane's branch and
+says so once, so no label stays on to name the wrong branch. The path is a native
+format. Only an ssh pane runs `tmux-where` on a redraw, to name its destination.
 
 The one deliberate difference from `git rev-parse` is that this ignores
 `safe.directory`: for a status bar, labelling the directory you are sitting in
