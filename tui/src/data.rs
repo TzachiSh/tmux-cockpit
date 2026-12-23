@@ -263,10 +263,12 @@ pub(crate) fn reread_by<T>(
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
 /// #2596), of each of a layout command's lone reads (`layout::ended_read`, #2747): the save's server
-/// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), and of each
-/// row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
-/// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
-/// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
+/// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), of each row
+/// of a listing read through [`rows_by`] (the restore's sessions, #2746), and of each row of the
+/// pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
+/// each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
+/// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too, as
+/// display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
 /// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
 /// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty, so a cut
@@ -292,12 +294,27 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// (`panestate::guard_whole`). Its fields, the pane, [`GLOB_FIELD`], `@cockpit_claude_pid` and the
 /// command, hold no newline.
 pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Reread> {
+    pane_listing_by(tmux_said, &["-a"], fields, sep)
+}
+
+/// [`pane_listing`] of the panes `list-panes` with `scope` lists (`-a` every pane), each read
+/// made by `call` ([`reread_by`]): a restore lists the panes of the session it writes to
+/// (`-s -t`) through its world, around each pane it makes (`restore::make`, #2746).
+pub(crate) fn pane_listing_by(
+    call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    scope: &[&str],
+    fields: &str,
+    sep: char,
+) -> Result<Vec<String>, Reread> {
     let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
-    reread(&["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep)).map(|(rows, _)| rows)
+    let mut args = vec!["list-panes"];
+    args.extend(scope);
+    args.extend(["-F", fmt.as_str()]);
+    reread_by(call, &args, |out| shown_rows(out, sep)).map(|(rows, _)| rows)
 }
 
 /// Each row of `list`, a tmux listing of `fields` and [`READ_END`] made by `call`
-/// ([`reread_by`]), without its end: `restore::pass_on`'s listing of sessions, read through its
+/// ([`reread_by`]), without its end: `restore::sessions`, the listing of sessions read through its
 /// world (#2746). A row without its end was cut by tmux's format time limit, and the whole listing
 /// is read again; a third cut is [`Reread::Cut`] with [`cut_words`] of `what`.
 pub(crate) fn rows_by(
@@ -1630,6 +1647,18 @@ pub(crate) fn version_shaped(s: &str) -> bool {
     seps >= 2 && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_')
 }
 
+/// A pane option or format `name`, a string literal (such as `"@cockpit_cfg"`), as a list-panes
+/// field whose newline, tab and `\x1f` print as spaces, in one class, so a value cannot split a
+/// row or a field. A macro, so [`FIELDS`], a `concat!` const, holds it too. FIELDS, the sessions
+/// popup's message, the poller's scan (`poll::tick`) and `cockpit-tui panes` read their options
+/// through it (#2718).
+macro_rules! clean_option {
+    ($name:literal) => {
+        concat!("#{s/[\n\t\u{1f}]/ /:#{", $name, "}}")
+    };
+}
+pub(crate) use clean_option;
+
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
 pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
@@ -2032,41 +2061,41 @@ const FIELDS: &str = concat!(
     // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
     "\u{1f}#{pane_current_command}",
     "\u{1f}#{?#{@panestate},#{@panestate},-}",
-    "\u{1f}#{?#{@cockpit_title},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_title}}}},-}",
-    "\u{1f}#{?#{@panestate_msg},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_msg}}}},-}",
+    concat!("\u{1f}#{?#{@cockpit_title},", clean_option!("@cockpit_title"), ",-}"),
+    concat!("\u{1f}#{?#{@panestate_msg},", clean_option!("@panestate_msg"), ",-}"),
     "\u{1f}#{?#{@cockpit_session},#{@cockpit_session},-}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{pane_current_path}}}}",
+    concat!("\u{1f}", clean_option!("pane_current_path")),
     "\u{1f}#{pane_pid}",
     "\u{1f}#{?#{@cockpit_review},#{@cockpit_review},-}",
     "\u{1f}#{?#{@cockpit_review_queued},#{@cockpit_review_queued},-}",
     "\u{1f}#{window_id}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_dir}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_dir")),
     // #313: Subs the hook's subagent count, Transcript the session's transcript, for its
     // subagents/ dir
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_subs}}}}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_transcript}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_subs")),
+    concat!("\u{1f}", clean_option!("@cockpit_transcript")),
     // #460: Job the background job the poller bound a viewer pane to
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_name}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_job_name")),
     // #2116: AgentName an agent's name in the tab's own format, the plugin's @cockpit_agent_name
     // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{E:@cockpit_agent_name}}}}",
+    concat!("\u{1f}", clean_option!("E:@cockpit_agent_name")),
     // #448: JobSess the bound job's session, the poller's; the session of a pane that has none
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_session}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_job_session")),
     // #1343: Cwd the cwd the hooks saw last, which agent-state writes with @cockpit_dir. Last,
     // so no reader of Subs to JobSess moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cwd}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_cwd")),
     // #1409: Role the pane's name, which tmux-rename pane sets with -p. A format reads a
     // window's or the server's @cockpit_role too (format_find); cockpit sets neither, and a
     // name only shows, as on the tabs and borders. `cockpit-tui pane` reads -p. Last, so
     // no reader of Subs to Cwd moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_role}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_role")),
     // #1600: Allowance the allowance scripts/agent-context writes from the status line. Last, so no
     // reader of Subs to Role moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_rl}}}}",
+    concat!("\u{1f}", clean_option!("@panestate_rl")),
     // #1601: Cfg the config dir the hooks saw, CfgUnseen their mark that the env scrub hid it.
     // Last, so no reader of Subs to Allowance moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg}}}}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg_unseen}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_cfg")),
+    concat!("\u{1f}", clean_option!("@cockpit_cfg_unseen")),
     // #1691: PaneIndex the pane's index in its window, Layout its window's layout, and PathOdd,
     // 1 when the folder (Path) holds a \n, \t or \037, which Path turns into spaces, for a layout
     // save. A glob, not `m/r`, which compiles its regex again on every row (cockpit.tmux). Last,
@@ -2083,19 +2112,19 @@ const FIELDS: &str = concat!(
     "\u{1f}#{automatic-rename}",
     // #1691: ResumeDir the folder the session started in, which agent-state session writes with a
     // new id and at each launch of claude (#2077). Last, so no reader of Subs to AutoRename moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_resume_dir}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_resume_dir")),
     // #1817: Bill the account the account mod bills the pane's model requests to, which
     // `accounts switch` writes. Last, so no reader of Subs to ResumeDir moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_bill}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_bill")),
     // #1738: PollErr why the agent view cannot poll, the global @cockpit_poll_err the poller and
     // the hooks write; a format reads the global for a pane with none (format_find), so every row
     // holds the same. Last, so no reader of Subs to Bill moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_poll_err}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_poll_err")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
-/// format (#1374). Each field opens `#{`, and a `\037` inside one is the `s/\037/ /` that
-/// strips it from the value, so the separators are the `\037`s before a `#`.
+/// format (#1374). Each field opens `#{`, and a `\037` inside one is the one in
+/// `clean_option!`'s class, `[\n\t\x1f]`, so the separators are the `\037`s before a `#`.
 pub const FIELDS_N: usize = {
     let b = FIELDS.as_bytes();
     let (mut i, mut n) = (0, 1);
@@ -2160,7 +2189,8 @@ const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIE
 /// tmux next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
-/// tmux 3.8 prints 0 or 1, never empty. A copy of scripts/lib/fmt.sh's `COCKPIT_NOT_POPUP`.
+/// tmux 3.8 prints 0 or 1, never empty. The scripts take the panes through `cockpit-tui panes`
+/// (#2718), so the test has no shell copy.
 pub const NOT_POPUP: &str = "#{?pane_modal_flag,#{?#{m:\"COCKPIT_POPUP=1 *,#{pane_start_command}},0,1},1}";
 
 /// `-` back to empty. A sentinelled option whose real value is a bare `-` would
