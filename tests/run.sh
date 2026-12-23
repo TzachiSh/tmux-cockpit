@@ -39692,7 +39692,7 @@ is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the
 mkdir "$SCF/late"
 cat > "$SCF/late/tmux" <<SCFLEOF
 #!/bin/sh
-if [ \$# = 28 ] && [ "\$1 \$2 \$3 \$4 \$6 \$8 \${13} \$15 \${20} \$22 \${27}" = "-u set-option -pq -t @cockpit_dir ; @cockpit_dir ; @cockpit_folder ; @cockpit_folder" ]; then
+if [ \$# = 28 ] && [ "\$1 \$2 \$3 \$4 \$6 \$8 \${13} \${15} \${20} \${22} \${27}" = "-u set-option -pq -t @cockpit_dir ; @cockpit_dir ; @cockpit_folder ; @cockpit_folder" ]; then
     "$SCF/tmux" "\$@"; sleep 3; exit 0
 fi
 exec "$SCF/tmux" "\$@"
