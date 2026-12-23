@@ -2244,13 +2244,15 @@ mod tests {
     }
 
     /// #2676: the walk follows 16 links at the most, and stops at an id it has seen, so a loop or
-    /// a long chain cannot hold list up. Each message is listed once.
+    /// a long chain cannot hold list up. Each message is listed once. The loop, B to E and back,
+    /// holds no session a pane publishes.
     #[test]
     fn the_walk_stops_at_an_id_seen_before_and_after_16_links() {
         let t = Tmp::new("clearloop");
         stored_to(&t, HB, ID);
         linked(&t, HD, &format!("{UB}\n"));
-        linked(&t, HB, &format!("{UD}\n"));
+        linked(&t, HB, &format!("{UE}\n"));
+        linked(&t, HE, &format!("{UB}\n"));
         assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), line_to(HD, ID, "hi")), "a loop");
         let t = Tmp::new("clearlong");
         let old = |i: u32| format!("{i:08x}-0000-4000-8000-{i:012x}");
