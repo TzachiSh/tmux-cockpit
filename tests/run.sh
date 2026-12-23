@@ -28128,6 +28128,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account's auth status reads profiles from the empty anthropic-none (#2541)" \
         "$akh/.claude-4|$aknone" "$(grep -F "$akh/.claude-4|" "$akd/out.acd" 2>&1)"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    # The new window prints its line at the top while the closing popup still covers the middle,
+    # so that line is no sign the popup is gone: the next prefix y waits for it (#2780).
+    until_out shut accounts_shut "$AKO" o
     # #2541: with a file in anthropic-none's place, Add account's check has no answer. The window
     # says why, keeps the folder, puts no hooks in it and runs no auth status.
     rmdir "$aknone" && : > "$aknone"
@@ -28158,6 +28161,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
         "said|kept|no hooks|no check line|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    until_out shut accounts_shut "$AKO" o
     rm -rf "$akh/.claude-4"
     rm -f "$aknone"
     # #2606: akadd <why> runs Add account and prints whether the window said there is no word on
@@ -28186,6 +28190,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         esac
         printf '%s|%s' "$r" "$(( $(grep -c -F "$akh/.claude-4|" "$akd/out.acd") - n0 ))"
         "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+        until_out shut accounts_shut "$AKO" o
         rm -rf "$akh/.claude-4"
     }
     # #2606: the login leaves a settings.json that sets apiKeyHelper in the new folder (AKHELPER
@@ -36689,7 +36694,9 @@ is "enter on a row switches the popup's own client, and nests nothing" "$tqc two
    "$("$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}' 2>/dev/null)"
 # From "two" the popup marks two as here, and ^X on it refuses. The first popup is gone first,
 # so the keys below reach the new popup and not the closing one (#2776).
-until_out shut popup_shut "$TQO" o: ' sessions '
+until_out shut popup_shut "$TQO" o: ' sessions ' ||
+    bad "the first sessions popup closes" "no ' sessions ' border on the screen" \
+        "$("$TMUX_REAL" -L "$TQO" capture-pane -p -t o: 2>/dev/null)"
 tqs=$("$TMUX_REAL" -L "$TQI" display-message -p -t two: '#{session_id}')
 tqpop
 until_cap "$TQO" o: '*session>*two (here)*'
