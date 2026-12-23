@@ -21115,7 +21115,7 @@ echo "== tmux-review: a delivered review's comment store does not outlive the po
 # there is unambiguously it.
 if need_tmux "tmux-review -p deliver store cleanup"; then :; else
 FD="cockpit-fd-$$"; SOCKS="$SOCKS $FD"
-FDTMPDIR="$STATE/fd-tmp-$$"
+FDTMPDIR=$(mktmpd)
 mkdir -p "$FDTMPDIR"
 FDB=$(mktmpd); FDW=$(mktmpd); fake_revdiff "$FDB"
 printf '## src.go:3 (+)\nfix this\n' > "$FDW/out.1"; echo 10 > "$FDW/rc.1"
@@ -21206,8 +21206,8 @@ case "$(cat "$sessdir/delivered.md" 2>/dev/null)" in
             "fix this in delivered.md" "$(cat "$sessdir/delivered.md" 2>/dev/null)" ;;
 esac
 
-end_block "$FD_DIRTY" -L "$FD"
-rm -rf "$FDTMPDIR"
+end_block "$FDTMPDIR" -L "$FD"
+rm -rf "$FD_DIRTY"
 fi
 
 echo "== tmux-review: a delivery into a busy pane is queued — the store is archived, the pane's buffer holds the review, nothing is pasted =="
@@ -21222,7 +21222,7 @@ echo "== tmux-review: a delivery into a busy pane is queued — the store is arc
 # buffer -- not the store -- carries the review onward from here.
 if need_tmux "tmux-review busy-delivery queue"; then :; else
 RK="cockpit-rk-$$"; SOCKS="$SOCKS $RK"
-RKTMPDIR="$STATE/rk-tmp-$$"
+RKTMPDIR=$(mktmpd)
 mkdir -p "$RKTMPDIR"
 RKB=$(mktmpd); RKW=$(mktmpd); fake_revdiff "$RKB"
 printf '## src.go:3 (+)\nkeep me\n' > "$RKW/out.1"; echo 10 > "$RKW/rc.1"
@@ -21350,8 +21350,8 @@ case "$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RK_AGENT")" in
     *) ok "and nothing was pasted into the needs-input pane" ;;
 esac
 
-end_block "$RK_DIRTY" -L "$RK"
-rm -rf "$RKTMPDIR"
+end_block "$RKTMPDIR" -L "$RK"
+rm -rf "$RK_DIRTY"
 fi
 
 echo "== prefix r opens the board, prefix R reloads; off unbinds each =="
@@ -30892,8 +30892,9 @@ fi
 
 echo "== end_block waits for what a block's servers started before it removes the folder (#2443) =="
 # Two stand-in writers, each held open at teardown and found one way only. Each waits for its
-# server to go and for a go file the row makes, then makes its folder again and writes late in
-# it, and last a done file outside it.
+# server to go and for a go file the row makes, 30 s at most, then 2 s more, so the wait is
+# needed even when the go file comes first, then makes its folder again and writes late in it,
+# and last a done file outside it.
 # - home: HOME is the folder's h, and the writer a background subshell of a run-shell -b whose
 #   sh exits, as cockpit.tmux's load sweep is: no child of the server once that sh is gone,
 #   found by its environment.
@@ -30912,9 +30913,10 @@ zeb_tree() { tree_of "$("$TMUX_REAL" -L "$ZEBS" display -p '#{pid}' 2>/dev/null)
 zeb_late() {                  # <folder> <name> home|kid: a server and its writer for the folder
     local d=$1 n=$2 body cmd
     printf '%s\n' "$d" > "$ZEBD/where-$n"
-    body="d=\$(cat $(tq "$ZEBD/where-$n")); echo up > $(tq "$ZEBD/up-$n"); \
-while $(tq "$TMUX_REAL") -L $ZEBS has-session 2>/dev/null || [ ! -e $(tq "$ZEBD/go-$n") ]; \
-do sleep 0.1; done; mkdir -p \"\$d/h\" && : > \"\$d/h/late\"; echo done > $(tq "$ZEBD/done-$n")"
+    body="d=\$(cat $(tq "$ZEBD/where-$n")); echo up > $(tq "$ZEBD/up-$n"); i=0; \
+while { $(tq "$TMUX_REAL") -L $ZEBS has-session 2>/dev/null || [ ! -e $(tq "$ZEBD/go-$n") ]; } \
+&& [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done; sleep 2; mkdir -p \"\$d/h\" && \
+: > \"\$d/h/late\"; echo done > $(tq "$ZEBD/done-$n")"
     case $3 in
         home) cmd="( $body ) >/dev/null 2>&1 &"
               HOME="$d/h" fresh_server -L "$ZEBS" -f /dev/null -- -d -s t 'exec sleep 300' ;;
@@ -30957,7 +30959,7 @@ is "a holder past the wait is a bad row naming it, and nothing signals it" "row|
    "$(case $zebo in *"end_block: what holds $zebh leaves within 1 s"*"$zebp $zebs home"*) echo row ;;
           *) echo none ;; esac)|$({ read -r zebt < "/proc/$zebp/stat"; } 2>&1; zebt=${zebt##*) }
           printf '%s' "${zebt%% *}")"
-[ "$(pid_start "$zebp")" != "$zebs" ] || kill "$zebp"
+pid_sig TERM "$zebp" "$zebs" >/dev/null
 # A folder rm cannot remove: a 555 folder in it that holds a file.
 zebr=$(mktmpd); mkdir -p "$zebr/ro"; : > "$zebr/ro/f"; chmod 555 "$zebr/ro"
 zebo=$(end_block "$zebr" 2>&1)
@@ -30984,11 +30986,18 @@ is "end_block refuses its working folder, the checkout's stand-in, and leaves it
 zebp=$(cat "$ZEBD/hold"); zebs=$(pid_start "$zebp")
 is "held_by gives nothing for an empty folder or one mktmpd did not make" "|" \
    "$(held_by "")|$(held_by "$ZEBD/decoy")"
-[ "$(pid_start "$zebp")" != "$zebs" ] || kill "$zebp"
-# The run's exit: a writer under one of the run's folders and one under its HOME, both orphans
-# that write 1 s later, are waited for before the folder and $STATE go, and a sleep the shard
-# itself started, which outlives the wait, is not waited for.
-ZEBR=$(mktmpd); mkdir -p "$ZEBR/tests" "$ZEBD/out"
+pid_sig TERM "$zebp" "$zebs" >/dev/null
+# mktmpd's second line: under a TMPDIR that is a link, the folder's cd -P form is a line of $TMPS
+# too, as the blocks that keep that form give it to end_block.
+mkdir -p "$ZEBD/real"; ln -s "$ZEBD/real" "$ZEBD/link"
+zebo=$(TMPDIR="$ZEBD/link" mktmpd)
+is "mktmpd records a folder's cd -P form too, under a TMPDIR that is a link" "yes|yes" \
+   "$(tmps_has "$zebo" && echo yes)|$(tmps_has "$(cd -P "$zebo" && pwd)" && echo yes)"
+# The run's exit: a writer under one of the run's folders, 1 s later, and one under its HOME,
+# 3 s later, both orphans, are waited for before the folder and $STATE go, and a sleep the shard
+# itself started, which outlives the wait, is not waited for. The nested run's TMPDIR is a
+# folder under ZEBR, so what it leaves goes with ZEBR.
+ZEBR=$(mktmpd); mkdir -p "$ZEBR/tests" "$ZEBR/t" "$ZEBD/out"
 cp "$DIR/tests/par.sh" "$ZEBR/tests/par.sh"
 awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$ZEBR/tests/run.sh"
 zebq='"'
@@ -30998,19 +31007,25 @@ zebq='"'
     printf '( HOME="$F/h" sh -c %s ' "'"
     printf 'sleep 1; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-f"%s _ "$ZEB_OUT" & )\n' "'"
     printf '( sh -c %s' "'"
-    printf 'sleep 1; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-s"%s _ "$ZEB_OUT" & )\n' "'"
-    printf 'sleep 12 >/dev/null 2>&1 &\n'
+    printf 'sleep 3; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-s"%s _ "$ZEB_OUT" & )\n' "'"
+    printf 'sleep 12 >/dev/null 2>&1 & printf %%s "$!" > "$ZEB_OUT/sleep"\n'
+    printf 'pid_start "$!" > "$ZEB_OUT/sleep-start"\n'
     printf 'is "fake" 1 1\n'
 } >> "$ZEBR/tests/run.sh"
-zebo=$(env -u PAR_BLOCKS ZEB_OUT="$ZEBD/out" J=1 "$ZEBR/tests/par.sh" 2>&1)
+zebo=$(env -u PAR_BLOCKS TMPDIR="$ZEBR/t" ZEB_OUT="$ZEBD/out" J=1 "$ZEBR/tests/par.sh" 2>&1)
 until_file "$ZEBD/out/done-f" done
 until_file "$ZEBD/out/done-s" done
 is "the run's exit waits for a writer under one of its folders before it removes the folder" \
-   "gone" "$([ -e "$(cat "$ZEBD/out/where" 2>&1)" ] && echo there || echo gone)"
-is "and for one under its own HOME before it removes \$STATE" \
-   "gone" "$([ -e "$(cat "$ZEBD/out/state" 2>&1)" ] && echo there || echo gone)"
-is "and not for a process of the run itself, so it says no process is left" "0" \
-   "$(printf '%s\n' "$zebo" | grep -c 'still running under a folder of the run')"
+   "gone|done" "$([ -e "$(cat "$ZEBD/out/where" 2>&1)" ] && echo there || echo gone)|$(
+       cat "$ZEBD/out/done-f" 2>&1)"
+is "and for one under its own HOME before it removes \$STATE" "gone|done" \
+   "$([ -e "$(cat "$ZEBD/out/state" 2>&1)" ] && echo there || echo gone)|$(
+       cat "$ZEBD/out/done-s" 2>&1)"
+is "and not for a process of the run itself, so it says no process is left" "0|1" \
+   "$(printf '%s\n' "$zebo" | grep -c 'still running under a folder of the run')|$(
+       printf '%s\n' "$zebo" | grep -c '^  1 passed, 0 failed, 0 skipped')"
+# The row ends the sleep its fixture started, by its pid and start tick.
+pid_sig TERM "$(cat "$ZEBD/out/sleep" 2>&1)" "$(cat "$ZEBD/out/sleep-start" 2>&1)" > /dev/null
 unset -f zeb_late zeb_tree
 end_block "$ZEBR"
 end_block "$ZEBD"
