@@ -5778,7 +5778,7 @@ is "an ssh pane whose walk fails says ssh, not a local path" " 󰢹 ssh" \
 # direct "branch <pid> <path>" form is gone. It says the usage on stderr and exits 2.
 is "#2467: tmux-where branch with no --set says the usage and exits 2" \
    "usage: tmux-where path <pane_pid> <pane_id> | path <pane_pid> <path> <command> | branch --set <pane_id>|2" \
-   "$("$DIR/scripts/tmux-where" branch 999999 "$DIR" claude 2>&1 >/dev/null; echo "|$?")"
+   "$(tw_e=$("$DIR/scripts/tmux-where" branch 999999 "$DIR" claude 2>&1 >/dev/null); echo "$tw_e|$?")"
 # The ordinary case is untouched: a non-ssh command never reaches the walk.
 is "a normal pane still shows its path" " /tmp/x" \
    "$("$DIR/scripts/tmux-where" path 999999 /tmp/x bash 2>&1 | plain)"
