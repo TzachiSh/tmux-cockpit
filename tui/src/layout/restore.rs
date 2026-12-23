@@ -1388,7 +1388,7 @@ fn add(held: &mut BTreeMap<u32, Holder>, w: &SavedWindow, new_session: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{Fake, ID, Tmp, go, private, shell};
+    use super::super::tests::{Fake, ID, Tmp, child_log, go, private, shell};
     use super::super::{Fail, SCHEMA, World};
     use super::*;
     use crate::data::Runs;
@@ -2111,6 +2111,28 @@ mod tests {
         let want = "the session to attach to was not passed on: tmux cut the session listing three times\n";
         assert!(report.ends_with(want), "{report}");
         assert!(!std::path::Path::new(&act).exists());
+        let want = [
+            "tmux cut session listing -, try 1 of 3",
+            "tmux cut session listing -, try 2 of 3",
+            "tmux cut the session listing - three times",
+        ];
+        assert_eq!(child_log("layout::restore::tests::sessions_log_child", "sessions"), want);
+    }
+
+    /// #2699: the child half of the row above, through [`child_log`]: with `LAYOUT_LOG_CHILD`
+    /// `sessions`, a restore whose listing of sessions tmux cut at each of its three reads; else it
+    /// returns. COCKPIT_LOG is process-wide, so the restore logs in a process of its own.
+    #[test]
+    fn sessions_log_child() {
+        if std::env::var("LAYOUT_LOG_CHILD").as_deref() != Ok("sessions") {
+            return;
+        }
+        let (_t, w, r) = rig("attachcutlog", &[]);
+        *w.action.borrow_mut() = Some(format!("{r}/act"));
+        *w.panes.borrow_mut() = Some(vec![live("x", 0, "w0", true)]);
+        put(&w, json!([session_json("s", &format!("{r}/a"))]));
+        w.sessions_cut.set(3);
+        restore(&w, "latest").unwrap();
     }
 
     /// The first session of the save may be one that was there already.

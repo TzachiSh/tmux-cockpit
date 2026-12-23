@@ -2009,7 +2009,7 @@ mod tests {
             "tmux cut last read -, try 2 of 3",
             "tmux cut the last read - three times",
         ];
-        assert_eq!(child_log("last"), want);
+        assert_eq!(child_log("layout::tests::log_child", "last"), want);
     }
 
     /// #1859: a record set by hand stays on one line with no control character: its trigger and
@@ -2751,7 +2751,7 @@ mod tests {
         assert_eq!(*w.last.borrow(), format!("1795951160\ttimer\tfailed: {why}"));
     }
 
-    /// #2747: the child half of [`child_log`]. With `LAYOUT_LOG_CHILD` `save`, an automatic save
+    /// #2747: a child half of [`child_log`]. With `LAYOUT_LOG_CHILD` `save`, an automatic save
     /// whose server read tmux cut three times; with `last`, a `layout last` whose read of the
     /// record tmux cut three times (#2699); unset, it returns. COCKPIT_LOG is process-wide, so the
     /// command logs in a process of its own.
@@ -2772,14 +2772,14 @@ mod tests {
         assert_eq!(go(&w, &["save", "--auto", "timer"]), Ok(String::new()));
     }
 
-    /// [`log_child`]'s command `which` in a process of its own: the lines it wrote to its log,
-    /// each without its stamp.
-    fn child_log(which: &str) -> Vec<String> {
+    /// The child row `child`, [`log_child`] or another module's, run with `LAYOUT_LOG_CHILD`
+    /// `which` in a process of its own: the lines it wrote to its log, each without its stamp.
+    pub(super) fn child_log(child: &str, which: &str) -> Vec<String> {
         let d = std::env::temp_dir().join(format!("cockpit-layout-log-{which}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let o = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "layout::tests::log_child", "--test-threads=1"])
+            .args(["--exact", child, "--test-threads=1"])
             .env("LAYOUT_LOG_CHILD", which)
             .env("COCKPIT_LOG", d.join("log"))
             .env_remove("TMUX")
@@ -2803,7 +2803,7 @@ mod tests {
             "tmux cut the server read - three times",
             "layout save --auto timer: failed: tmux cut the server read three times",
         ];
-        assert_eq!(child_log("save"), want);
+        assert_eq!(child_log("layout::tests::log_child", "save"), want);
     }
 
     /// #2747: a whole answer with the kept count empty is the option unset: 50 kept, after one
