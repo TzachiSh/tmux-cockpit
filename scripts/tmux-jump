@@ -33,10 +33,11 @@ fi
 # The panes come from tui_panes, the one pane listing: cockpit's own popups left out, a listing
 # tmux's format time limit cut read again, and state and review read only on a pane that runs an
 # agent by the board's rule (#2718). When the board cannot give it, the client is told why and
-# nothing moves.
+# nothing moves. Exit 0 after it: the key runs this by run-shell with no -b, which shows a job
+# that exits non-zero in the pane's view mode and takes the user's keys until q (#493).
 if ! tui_panes id,state,review; then
     say_to "$client" "cockpit: tmux-jump moved nothing: $REPLY"
-    exit 1
+    exit 0
 fi
 blocked=()
 pending=()
@@ -44,7 +45,6 @@ review_pending=()
 # Sorted by pane number for a stable cycle. Cut by position, not `read id state review`: IFS
 # splitting drops empty fields.
 while IFS= read -r line; do
-    [ -n "$line" ] || continue
     id=${line%%$'\037'*}
     rest=${line#*$'\037'}
     state=${rest%%$'\037'*}
