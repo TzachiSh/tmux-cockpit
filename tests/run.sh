@@ -28411,8 +28411,9 @@ is "with the board's tmux writes refused the token is kept, and the window says 
 # says so, not that the screen could not be cleared. A shim as the board's COCKPIT_TMUX runs the
 # clear, then holds its answer 3 s, past the 2 s the board waits. It holds a delete-buffer's the same
 # way, so the buffer that is exactly the token goes, and the window says that delete may still land.
+# The board puts -u before each call (data::tmux_argv), so neither pattern is anchored at the start.
 printf '%s\n' '#!/bin/sh' 'case "$*" in' \
-    "    *'send-keys -R'* | 'delete-buffer '*) '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0 ;;" 'esac' \
+    "    *'send-keys -R'* | *'delete-buffer '*) '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0 ;;" 'esac' \
     "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzclear"
 chmod +x "$alsd/zzclear"
 rm -rf "$alsh/.claude-2" "$alsd/xdg"
