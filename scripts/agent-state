@@ -168,6 +168,9 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     # sub-reconcile's Stop runs the tmux-review beside this script's real file, links followed
     # (#1283), for the pane's ◆ (tui/src/hook/plugins/review_gate.rs, #2112).
     export COCKPIT_TMUX_REVIEW="${d%/*}/tmux-review"
+    # session's start note names the cockpit-msg beside it, whose list shows the mail it counts
+    # (tui/src/msg.rs, start_note, #2672).
+    export COCKPIT_MSG="${d%/*}/cockpit-msg"
     # Under the env scrub with no server answering there is no state folder: the verb runs no hook
     # and says so on stderr with lib/hook.sh's SCRUB_NO_STATE, as cockpit-msg, review-gate
     # --concede and tmux-review do, then exits 0 as every hook arm does (#2358).
@@ -175,10 +178,11 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
         printf 'agent-state %s: %s, so %s\n' "$1" "$SCRUB_NO_STATE" "$lost" >&2
         exit 0
     }
-    # sub-reconcile's stdout is Claude Code's: hook_run hands on the one line of hook JSON a plugin
-    # plans (tui/src/hook/dispatch.rs), and nothing else in this arm writes stdout. The arm exits 0
-    # whatever hook_run returns, the code Claude Code documents for JSON on stdout, also when the
-    # verb failed after printing its line (#2112; code.claude.com/docs/en/hooks, "Exit code output").
+    # sub-reconcile's and session's stdout is Claude Code's: hook_run hands on the one line of hook
+    # JSON a plugin plans (tui/src/hook/dispatch.rs, #2672), and nothing else in this arm writes
+    # stdout. The arm exits 0 whatever hook_run returns, the code Claude Code documents for JSON on
+    # stdout, also when the verb failed after printing its line (#2112;
+    # code.claude.com/docs/en/hooks, "Exit code output").
     TMUX_PANE=$hp hook_run "$1"
     exit 0
     ;;
@@ -252,13 +256,22 @@ account-auto|account-auto-all)
 # it from $.process.hookEnv() (#2646), as cockpit-tui's accounts claude prints it. accounts switch
 # takes the mod's way only while the pane runs that claude. With no CLAUDE_PID, or one that names
 # no process, it writes no loaded mark: it says why and exits 1, and the switch restarts the pane,
-# whose mark names no claude. The board is checked first, as #1899 asks of a script that runs a
-# verb: one tui_state refuses, an answer tui_stale reads as a board older than the plugin, one
-# with no accounts claude, and any other exit of the verb write no mark, say so and exit 2. held
-# also unsets the pane's
-# bill, its file and what the mod said, as no request goes out on that bill. on and refused are
-# @cockpit_bill_said: a request went out on the account's token, or the mod refused that token and
-# why.
+# whose mark names no claude. An answer of accounts claude that tui_stale reads as a board older
+# than the plugin, and any other exit of it, write no mark, say so and exit 2. held
+# also unsets the pane's bill, its file and what the mod said, as no request goes out on that bill.
+# It writes first, each of the four sets twice with -q, then checks the write through tui_panes
+# (#2774): 0 when the pane holds held and none of the bill, 1 when tmux lists no such pane or the
+# pane's options did not take the write, naming those options and no value, and 4 when the check
+# cannot run: a lib that did not load, or a listing the board refuses or fails, an older board's
+# among them. on and refused are @cockpit_bill_said: a request went out on the account's token, or
+# the mod refused that token and why.
+# Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
+# then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
+# TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing
+# board or one tui_state refuses, an answer tui_stale reads as an older
+# board's, a board on another hook ABI (its exit 3, said with the fix as hook_run says it), and any
+# other exit of the gate, a walk that could not read a process among them, write nothing, say so
+# and exit 2.
 # A word it does not know, a pane that is no pane id, an account name with a character accounts
 # never hold, or a why with a control character writes nothing, and it exits 1 with why.
 account-mod)
@@ -278,15 +291,36 @@ account-mod)
         printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>\n' >&2
         exit 1
     fi
+    # #2797: a claude -p that a turn's Bash runs inherits the pane's TMUX_PANE and loads the mod
+    # too, so its marks would land on the pane. Every word first asks cockpit-tui's launch gate
+    # (hook launch, data::acts, #1992), as agent-context does before it writes. A nested claude's
+    # answer (4) writes nothing, says so and exits 3, so the mod does not take the word as
+    # written. The board is checked first, as #1899 asks, and a gate that fails is said through
+    # tui_failed.
+    # shellcheck source=lib/tui.sh
+    . "${d%/*}/lib/tui.sh" ||
+        { printf 'agent-state account-mod: lib/tui.sh did not load, so %s was not written\n' "$3" >&2; exit 2; }
+    if ! tui_state; then
+        stale_fix
+        printf 'agent-state account-mod: %s, so %s was not written\n' "$REPLY" "$3" >&2
+        exit 2
+    fi
+    am_g=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" launch 2>&1 < /dev/null)
+    am_rc=$?
+    case $am_rc in
+        0) ;;
+        4) printf 'agent-state account-mod: a nested claude marks nothing on the pane it inherited, so %s was not written\n' "$3" >&2
+           exit 3 ;;
+        # A board on another hook ABI refuses every hook verb with 3: its fix, as hook_run says it.
+        *) if [ "$am_rc" = 3 ]; then
+               REPLY="cockpit-tui hook launch exited 3; $TUI_ABI_MSG"
+           else
+               tui_failed "$am_rc" "hook launch" "$am_g"
+           fi
+           printf 'agent-state account-mod: %s, so %s was not written\n' "$REPLY" "$3" >&2
+           exit 2 ;;
+    esac
     if [ "$am_val" = loaded ]; then
-        # shellcheck source=lib/tui.sh
-        . "${d%/*}/lib/tui.sh" ||
-            { printf 'agent-state account-mod: lib/tui.sh did not load, so loaded was not written\n' >&2; exit 2; }
-        if ! tui_state; then
-            stale_fix
-            printf 'agent-state account-mod: %s, so loaded was not written\n' "$REPLY" >&2
-            exit 2
-        fi
         am_cl=$("$COCKPIT_TUI_BIN" accounts claude 2>&1)
         am_rc=$?
         if tui_stale "$am_rc" /dev/stdin <<< "$am_cl"; then
@@ -304,11 +338,44 @@ account-mod)
         esac
     fi
     if [ "$am_val" = held ]; then
-        tmux set-option -p -t "$pane" "$am_opt" held \; \
-            set-option -pqu -t "$pane" @cockpit_bill \; \
-            set-option -pqu -t "$pane" @cockpit_bill_file \; \
-            set-option -pqu -t "$pane" @cockpit_bill_said
-        exit
+        # #2774: tmux expands an option's name as a format, and its format time limit can cut it,
+        # which fails that set and, without -q, drops the rest of the call (cmd-queue.c). One call
+        # takes one cut, so each set stands twice with -q and one copy lands. -q also hides a pane
+        # that is gone and a set it lost, so the write is checked after, through tui_panes, the one
+        # pane listing, which reads a cut listing again. The write comes first whatever the check
+        # can do.
+        tmux set-option -pq -t "$pane" "$am_opt" held \; set-option -pq -t "$pane" "$am_opt" held \; \
+            set-option -pqu -t "$pane" @cockpit_bill \; set-option -pqu -t "$pane" @cockpit_bill \; \
+            set-option -pqu -t "$pane" @cockpit_bill_file \; set-option -pqu -t "$pane" @cockpit_bill_file \; \
+            set-option -pqu -t "$pane" @cockpit_bill_said \; set-option -pqu -t "$pane" @cockpit_bill_said
+        # shellcheck source=lib/tmpdir.sh
+        . "${d%/*}/lib/tmpdir.sh" ||
+            { printf 'agent-state account-mod: lib/tmpdir.sh did not load, so held could not be checked\n' >&2; exit 4; }
+        # tui_panes arms no trap: tui_panes_rm removes its temp file however this ends.
+        cleanup_traps tui_panes_rm
+        if ! tui_panes id,bill_mod,bill,bill_file,bill_said; then
+            printf 'agent-state account-mod: %s, so held could not be checked\n' "$REPLY" >&2
+            exit 4
+        fi
+        # The pane's row by its id: a grouped or linked window lists a pane once per session.
+        am_seen='' am_got=''
+        while IFS= read -r am_row; do
+            [ "${am_row%%$'\037'*}" = "$pane" ] || continue
+            am_seen=1 am_got=${am_row#*$'\037'}
+        done <<< "$PANE_ROWS"
+        if [ -z "$am_seen" ]; then
+            printf 'agent-state account-mod: tmux lists no pane %s, so held was not written\n' "$pane" >&2
+            exit 1
+        fi
+        IFS=$'\037' read -r am_m am_b am_f am_s <<< "$am_got"
+        am_left=''
+        [ "$am_m" = held ] || am_left="$am_left @cockpit_bill_mod"
+        [ -z "$am_b" ] || am_left="$am_left @cockpit_bill"
+        [ -z "$am_f" ] || am_left="$am_left @cockpit_bill_file"
+        [ -z "$am_s" ] || am_left="$am_left @cockpit_bill_said"
+        [ -n "$am_left" ] || exit 0
+        printf "agent-state account-mod: %s's%s did not take held's write, so held did not land\n" "$pane" "$am_left" >&2
+        exit 1
     fi
     tmux set-option -p -t "$pane" "$am_opt" "$am_val"
     exit

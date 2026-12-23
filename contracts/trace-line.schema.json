@@ -5,7 +5,7 @@
   "description": "One line of a hook call's trace, one JSON object per line in trace/<session_id>.jsonl (#2119). Ids, names, counts and times only: no prompt, no tool input or response, no error or panic text.",
   "type": "object",
   "properties": {
-    "schema_version": { "const": 4 },
+    "schema_version": { "const": 5 },
     "at": {
       "description": "The call's second.",
       "$ref": "#/$defs/utc"
@@ -57,8 +57,8 @@
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
     },
     "effect": {
-      "description": "A folder of the hook's own, by its name in tmux-cockpit/, pane: the options of the hook's own pane (#2112), fleet: the window's, session's and global sums a state call writes after the pane's (#2112), or board: the board's wake, a poke of each poller's FIFO (#2255) or a state call's run-shell of @cockpit_board_wake (#2112).",
-      "enum": ["subs", "writes", "accounts", "trace", "review", "pane", "fleet", "board"]
+      "description": "A folder of the hook's own, by its name in tmux-cockpit/, msg among them for a /clear's link (#2676), pane: the options of the hook's own pane (#2112), fleet: the window's, session's and global sums a state call writes after the pane's (#2112), or board: the board's wake, a poke of each poller's FIFO (#2255) or a state call's run-shell of @cockpit_board_wake (#2112).",
+      "enum": ["subs", "writes", "accounts", "trace", "review", "msg", "pane", "fleet", "board"]
     },
     "plugin": {
       "type": "object",

@@ -69,10 +69,23 @@ pub const LISTED: &str = r##"listed() {
 
 /// A stub `tmux` at `path` running `body` in sh. cockpit-tui runs tmux with `-u` after the
 /// COCKPIT_TMUX words (`data::split_tmux_argv`); the stub drops it first, so `$1` is the tmux
-/// command each stub reads.
+/// command each stub reads. `workdir`'s read ends in `data::workdir_tail`: the stub answers it
+/// with the row `body` gives and, as tmux would, that row's cwd once more at its end (#2467).
 #[allow(dead_code)]
 pub fn stub_tmux(path: &Path, body: &str) {
-    write_exec(path, &format!("#!/bin/sh\n[ \"$1\" = -u ] && shift\n{body}"));
+    let tail = cockpit_tui::data::workdir_tail();
+    let k = Field::Path.i() + 1;
+    write_exec(
+        path,
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = -u ] && shift\n\
+             if [ \"$1\" = display-message ] && [ -z \"${{STUB_TAILED-}}\" ]; then\n\
+             case ${{5-}} in *'{tail}')\n\
+             r=$(STUB_TAILED=1 \"$0\" \"$@\") || exit $?\n\
+             [ -z \"$r\" ] || printf '%s\\n' \"$r\" | awk -F '\\037' -v OFS='\\037' '{{ print $0, ${k} }}'\n\
+             exit 0 ;;\nesac\nfi\n{body}"
+        ),
+    );
 }
 
 /// This thread's count of bytes written, wchar in /proc/thread-self/io: a row reads
@@ -1483,18 +1496,32 @@ fn canary_files(var: &str) -> &'static [&'static str] {
 /// where a test fails there. Returns what the child touched, as `<var>: <path>`:
 /// nothing, where no test reads or writes the caller's copy (#1066). In that
 /// child it returns nothing at once, so the row that calls it starts no other.
+/// The canaries sit outside the parent's TMPDIR, in [`canary_home`], and the
+/// child gets a TMPDIR of its own, a fresh folder under the parent's, so a test
+/// that walks either TMPDIR never opens them (#2454). That holds only while the
+/// target is not under TMPDIR. tests/clean-run.sh does not see the canary folder,
+/// and Scratch removes it. What the child leaves in its TMPDIR is returned too, as
+/// `TMPDIR: <path>`, and Scratch removes that folder after the scan.
 #[allow(dead_code)]
 pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
+    tests_leave_alone_with(vars, &[])
+}
+
+/// [`tests_leave_alone`] with `set` in the child's environment too.
+#[allow(dead_code)]
+pub fn tests_leave_alone_with(vars: &[&str], set: &[(&str, &str)]) -> Vec<String> {
     if in_a_whole_child() {
         return vec![];
     }
     // one folder per call: two such rows of one binary run at once
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let at = std::env::temp_dir().join(format!("ccan-{}-{n}", std::process::id()));
-    let at = Scratch::fresh(at);
+    let me = std::process::id();
+    let at = Scratch::fresh(canary_home().join(format!("ccan-{me}-{n}")));
+    let tmp = Scratch::fresh(std::env::temp_dir().join(format!("ccan-tmp-{me}-{n}")));
     let mut c = Command::new(std::env::current_exe().unwrap());
-    c.env(WHOLE_CHILD, "1");
+    c.env(WHOLE_CHILD, "1").env("TMPDIR", &tmp.0).envs(set.iter().copied());
+    let walk = |d: &Path| std::fs::read_dir(d).unwrap().flatten().map(|e| e.path());
     let mut folders = vec![];
     for v in vars {
         let dir = at.join(v);
@@ -1504,7 +1531,6 @@ pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
             std::fs::write(dir.join(f), "canary #1066 {{\n").unwrap();
         }
         c.env(v, if *v == "COCKPIT_LOG" { dir.join("log") } else { dir.clone() });
-        let walk = |d: &Path| std::fs::read_dir(d).unwrap().flatten().map(|e| e.path());
         let mut todo = vec![dir.clone()];
         while let Some(d) = todo.pop() {
             todo.extend(walk(&d).filter(|p| p.is_dir()));
@@ -1547,9 +1573,43 @@ pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
     }
     // SAFETY: closes this call's own fd.
     unsafe { libc::close(fd) };
+    // the child's own TMPDIR, which its Scratch removes after this scan;
+    // clean-run chmods first; here a file, an empty folder, or a folder this
+    // cannot read is named by itself, and any other folder by what it holds
+    let mut todo = vec![tmp.0.clone()];
+    while let Some(d) = todo.pop() {
+        for p in walk(&d) {
+            let full = std::fs::read_dir(&p).is_ok_and(|mut r| r.next().is_some());
+            if p.symlink_metadata().is_ok_and(|m| m.is_dir()) && full {
+                todo.push(p);
+            } else {
+                touched.push(format!("TMPDIR: {}", p.strip_prefix(&tmp.0).unwrap().display()));
+            }
+        }
+    }
     touched.sort();
     touched.dedup();
     touched
+}
+
+/// The target's tmp folder, where [`tests_leave_alone`] puts its canaries alone,
+/// the child's TMPDIR being a folder of its own under the parent's (#2454): no
+/// test walks it, tests/clean-run.sh does not see it, and Scratch removes each
+/// canary folder. A killed run's folder is cleared only by the next run of the
+/// same name. A test binary is `<target>/<profile>/deps/<bin>` and an example
+/// `<target>/<profile>/examples/<bin>`, so the target is three folders up.
+#[allow(dead_code)]
+pub fn canary_home() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let Some(target) = exe.ancestors().nth(3) else {
+        panic!(
+            "{} is not <target>/<profile>/<deps or examples>/<bin>: no target folder for the canaries",
+            exe.display()
+        );
+    };
+    let tmp = target.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    tmp
 }
 
 // --- pane start-up waits for the basket_claude tests (#1056) ---

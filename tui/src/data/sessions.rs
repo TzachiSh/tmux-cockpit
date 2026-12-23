@@ -13,7 +13,7 @@ const US: char = '\u{1f}';
 /// the epoch second a pane entered needs-input, written by agent-state alone.
 fn format() -> String {
     let agent = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
-    let msg = "#{?#{@panestate_msg},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_msg}}}},}";
+    let msg = concat!("#{?#{@panestate_msg},", super::clean_option!("@panestate_msg"), ",}");
     [
         "#{session_id}",
         "#{session_attached}",
@@ -190,7 +190,7 @@ pub fn now() -> u64 {
 /// `Err` says why there is none ([`super::listing_why`]): no server, or a listing cut at each
 /// read, is not "no sessions".
 pub fn fetch() -> Result<Vec<Sess>, String> {
-    super::pane_listing(&format(), US)
+    super::pane_listing("sessions listing", &format(), US)
         .map(|rows| parse(&rows.join("\n")))
         .map_err(super::listing_why)
 }

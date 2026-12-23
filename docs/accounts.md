@@ -97,8 +97,9 @@ helper's key, not the folder's login. Its row says `login unknown`, and the logg
 the file (#2606). So does a settings file that cannot be read or is no JSON, whose reason is
 `cannot tell whether <file> sets apiKeyHelper: <why>`.
 On a narrow client the bars shrink, then go, then the reset times go
-too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
-board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
+too. `1` to `9`, or ↵ on a row, opens a new window in the pane's work folder, the one the board
+shows, and for a shell pane its `@cockpit_dir` when that is a folder, else its cwd (#2467),
+running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
 is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude
 Code would look for its global config in that dir and not in home. Each start also removes the
 variables that would log claude in from the environment instead of the folder, such as
@@ -209,6 +210,17 @@ account's setup-token (see An account's setup-token below), in the same claude a
 says `%N is billed to <b> through the account mod` on stderr. A pick that is the pane's own login
 account drops the bill instead. The tile then names `<b>`. While a pane has a bill, its status line
 files no reading for any account, as no run has shown whose allowance it reports then.
+Each set of the bill goes twice with `-q` in one tmux call, since tmux's format time limit can cut
+an option's name and lose that set (#2774), and the switch then reads the bill back. When tmux does
+not hold what was written, it says `%N is not billed to <b>: tmux holds bill "…", file "…", said
+"…"; switch again` and exits 1. When the bill it holds already names `<b>`, a new switch would move
+on from `<b>`, so the line says to switch on to another account and back instead. The mod may write
+`on <b>` into what it said between the write and the read, and that counts as the bill landed.
+A switch back to the login account needs only the bill gone, as the mod bills nothing on an empty
+bill, whatever its file and what it said still hold. A pane gone by then is said too, with exit 1.
+A read back tmux cuts three times or fails exits 4, as a write tmux did not answer does: the bill
+may have landed, so the board's note and auto mode's log give the line as it is and never say the
+pane stayed.
 
 Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not through the account mod:
 <why>`. The reason is that its claude has not loaded the account mod, that the mod's mark names

@@ -73,7 +73,7 @@ fn rig(t: &Tmp, cwd: &str, opt: &str, said: &str) -> Vec<(&'static str, String)>
     let sh = format!(
         "{2}case \"$1\" in\nlist-panes) listed \"$@\" < '{0}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{0}/display' ;; *) cat '{0}/rows' ;; esac ;;\n\
-         show-option) case \"$*\" in *@cockpit_transcript*) echo '{1}' ;; *) echo '|claude|' ;; esac ;;\nesac\n",
+         show-option) case \"$*\" in *@cockpit_transcript*) echo '{1}' ;; *) [ ! -e '{0}/unread' ] || exit 1; [ ! -e '{0}/unread1' ] || {{ rm '{0}/unread1'; exit 1; }}; echo '|claude|' ;; esac ;;\nesac\n",
         d.display(),
         tr.display(),
         fake::LISTED
@@ -200,20 +200,24 @@ fn call_into(t: &Tmp, cwd: &str, tree: &str) {
     writeln!(f, "{v}").unwrap();
 }
 
-/// #1355: `@cockpit_cwd` is `hook` on the pane: the board's row's Field::Cwd, and info's own
-/// row 16 for a pane the board does not count.
+/// #1355: `@cockpit_cwd` is `hook` on the pane: the board's row's Field::Cwd, and field 16 of
+/// info's own row, where info's format read it for a pane the board does not count before #2467.
+/// The row keeps it there, so a format that read it again would show in the shell row below.
 fn hook_cwd(t: &Tmp, hook: &str) {
     set_fields(t, "rows", &[(Field::Cwd.i(), hook)]);
     set_fields(t, "display", &[(16, hook)]);
 }
 
 /// The rig's `file` row, the board's `rows` or info's `display`, with each `(field, value)`
-/// set: the row is a full one (#1374, #1396).
+/// set: the row is a full one (#1374, #1396), and grows to hold a field past its end.
 fn set_fields(t: &Tmp, file: &str, sets: &[(usize, &str)]) {
     let p = t.0.join(file);
     let row = std::fs::read_to_string(&p).unwrap();
     let mut f: Vec<&str> = row.trim_end_matches('\n').split('\u{1f}').collect();
     for &(i, v) in sets {
+        if f.len() <= i {
+            f.resize(i + 1, "");
+        }
         f[i] = v;
     }
     std::fs::write(&p, f.join("\u{1f}") + "\n").unwrap();
@@ -301,18 +305,19 @@ fn shell_pane(g: &EnvHeld, name: &str, opt: &str, hook: &str) -> (Facts, String)
     }
     shell(&t);
     set(g, &t, &env);
-    let want = [opt, hook, cwd].into_iter().find(|d| !d.is_empty()).unwrap();
+    let want = [opt, cwd].into_iter().find(|d| !d.is_empty()).unwrap();
     (gather("%1").unwrap(), want)
 }
 
-/// #1355: a shell pane has no transcript: its folder is `@cockpit_dir`, else `@cockpit_cwd`,
-/// else its cwd, as goto reads it. Rows: the dir alone, the cwd option alone, no option.
+/// #1355: a shell pane has no transcript: its folder is `@cockpit_dir`, else its cwd, the one
+/// rule every reader takes (#2467). `@cockpit_cwd` is a claude's hook cwd, stale once that claude
+/// is gone, so it is never the folder here. Rows: the dir alone, the cwd option alone, no option.
 #[test]
 fn a_shell_panes_work_dir_is_its_options_else_its_cwd() {
     let g = fake::env_lock();
     let rows = [
         ("dir", "opt", "", Source::Declared),
-        ("hook", "", "hook", Source::Session),
+        ("hook", "", "hook", Source::PaneCwd),
         ("none", "", "", Source::PaneCwd),
     ];
     for (name, opt, hook, src) in rows {
@@ -362,6 +367,59 @@ fn info_json_for_no_such_pane_is_exit_1_and_silent() {
     let env = rig(&t, &t.sub("cwd"), "", "");
     std::fs::write(t.0.join("display"), "").unwrap();
     assert_eq!(info_json(&g, &env, "%9"), (Some(1), vec![]));
+}
+
+/// #2467: while tmux does not answer the read of the agent list, a pane the board's test takes
+/// for no agent's may run one the list would name, so its folder is not known: gather says why and
+/// `info --json` exits 1 with nothing on stdout. A pane marked with @panestate is an agent's
+/// without the list, so its folder stands. Before, the unmarked pane got the plain folder.
+#[test]
+fn with_the_agent_list_unread_an_unmarked_panes_folder_is_not_known() {
+    let g = fake::env_lock();
+    let t = Tmp::new("unread-shell");
+    let env = rig(&t, &t.sub("cwd"), "", "");
+    shell(&t);
+    std::fs::write(t.0.join("unread"), "").unwrap();
+    set(&g, &t, &env);
+    let why = format!("{}, so the folder of %1 is not known", cockpit_tui::data::AGENTS_UNREAD);
+    assert_eq!(gather("%1").map(|x| x.work), Err(why));
+    assert_eq!(info_json(&g, &env, "%1"), (Some(1), vec![]));
+    let t = Tmp::new("unread-marked");
+    let (cwd, opt) = (t.sub("cwd"), t.sub("opt"));
+    let env = rig(&t, &cwd, &opt, "");
+    std::fs::write(t.0.join("unread"), "").unwrap();
+    set(&g, &t, &env);
+    let x = gather("%1").unwrap();
+    assert_eq!((x.agent, x.work), (true, opt), "a marked pane keeps its folder");
+}
+
+/// #2467: gather reads the row and checks the agent list in one pass, so when only the first read
+/// of the list goes unanswered, the check takes that no answer and the unmarked pane's folder is
+/// not known. A check of its own would ask again and get the list.
+#[test]
+fn one_unanswered_read_of_the_agent_list_holds_for_gathers_folder() {
+    let g = fake::env_lock();
+    let t = Tmp::new("unread-once");
+    let env = rig(&t, &t.sub("cwd"), "", "");
+    shell(&t);
+    std::fs::write(t.0.join("unread1"), "").unwrap();
+    set(&g, &t, &env);
+    let why = format!("{}, so the folder of %1 is not known", cockpit_tui::data::AGENTS_UNREAD);
+    assert_eq!(gather("%1").map(|x| x.work), Err(why));
+}
+
+/// #2467: a row tmux cut short of FIELDS, which still names the pane, is a read tmux did not answer
+/// whole, as `workdir` takes it (exit 3): gather says so, and names no folder off the cut row.
+#[test]
+fn a_pane_row_cut_short_leaves_gathers_folder_unknown() {
+    let g = fake::env_lock();
+    let t = Tmp::new("short-row");
+    let env = rig(&t, &t.sub("cwd"), "", "");
+    std::fs::write(t.0.join("rows"), "%1\u{1f}w:0\u{1f}win\n").unwrap();
+    set(&g, &t, &env);
+    // written out: a board before #2467 has no ROW_UNREAD, and the row must build there to fail
+    let why = "tmux did not answer the read of the pane, so the folder of %1 is not known".to_string();
+    assert_eq!(gather("%1").map(|x| x.work), Err(why));
 }
 
 /// #460: gather reads `@cockpit_job_name` and `@cockpit_job`, the name cleaned

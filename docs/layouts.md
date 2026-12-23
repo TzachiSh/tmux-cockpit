@@ -330,7 +330,9 @@ on top.
   save's. It is written through `data::tmux_write_said`, the one write path, so under
   `COCKPIT_READONLY` it is not kept. When tmux does not take it, the save's line, refusal and
   exit code stay as they are, and a save by hand says on stderr in one line that the record
-  was not kept, with tmux's words, escaped as a refusal's are. `cockpit-tui layout last` prints
+  was not kept, with tmux's words, escaped as a refusal's are. When tmux does not answer it in
+  2 s, the line says that in place of "not kept", as tmux may still keep it (#2695).
+  `cockpit-tui layout last` prints
   the record as one line, `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it,
   and nothing while the option is unset. The option can be set by hand, so the trigger and the
   outcome are escaped as tmux's words in a refusal are. It refuses a value that is not three
@@ -953,7 +955,20 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   The refused window is tried again once, and only when the read changed its fate: it is there
   now, or is added at another index or into the session that is there now. Else its panes fail
   with tmux's words. When that read fails or leaves rows out, a pane's line adds the read's error
-  to tmux's words.
+  to tmux's words. A `new-window` or split tmux does not answer in 2 s is listed after as well
+  (#2695): the one new pane found where the restore looks is taken as made, as for an answered
+  write. When it finds none, or the listing fails, its panes fail with `tmux did not answer
+  new-window in 2 s; it may still do it, so the window may be there: look before you restore
+  again` (`the pane` for a split), and nothing reads the server or makes it again: a window that
+  lands later would be placed at another index there, and its Claude resumed a second time. A
+  `new-session` tmux does not answer is not listed, as with no listing before it every pane of
+  the session would count as new, another client's too. Its window and every other window of
+  that session fail with `..., so the session may be there: look before you restore again`, and
+  no second `new-session` is sent; a restore run after it finds the session and matches its
+  windows. Three cases are left, each inside such a 2 s stall. A window another client makes at
+  that very index is taken as the new window, and the restore splits into it. A pane another
+  client splits into the window is taken as a split's pane, and so is a pane of an earlier late
+  split of the restore's own that lands then.
 - **What a pane runs.** Claude Code: the words that resume its session (`resume::words_under`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
   rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' 'ANTHROPIC_CONFIG_DIR=<none>'
@@ -985,7 +1000,11 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
   so on the window: `left at <index>: tmux: …`, `not rebalanced after pane <place>: tmux: …`
   (the splits go on), `role "<name>" not set on %N: tmux: …`, and a new session whose saved
-  layout gives no size is `made at tmux's default size`.
+  layout gives no size is `made at tmux's default size`. When tmux does not answer a step in
+  2 s, its note is `tmux did not answer <command> in 2 s; it may still do it` in place of tmux's
+  words, as tmux may still make it (#2695), and a pane's line says what may be there, as above.
+  The role note keeps its role and pane before it: `role "<name>" on %N: tmux did not answer
+  set ...`.
 - **One Claude or ssh at a time.** Before each pane that resumes a conversation, a line on
   stderr, `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until
   that pane's SessionStart hook marks it with its session (`@cockpit_session`, cockpit-tui's
@@ -1091,9 +1110,10 @@ the board's `L` in the board's own popup.
 
 `cockpit-tui resume running <id>`, `cockpit-tui resume live` and
 `cockpit-tui resume command <id> <folder> <pane>` are the rules of resuming a Claude Code
-session in a new pane. The board's `o` calls `running` and `command`. `live` is the list that
-`scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so a pane's `◆`
-and the `o` key agree on which sessions run (#1719).
+session in a new pane. The board's `o` calls `running` and `command`. No script calls `live`:
+`scripts/lib/writes.sh`'s `writes_elsewhere` reads the live sessions from `cockpit-tui panes
+id,session,agent`, a pane that runs an agent by `data::runs_agent`, and not by `running`'s
+rule, so a pane's `◆` and the `o` key can still disagree on which sessions run (#1719, #2718).
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is Claude Code's by
@@ -1171,6 +1191,25 @@ the two, without `-b`, so the queue waits there for a turn of the server loop. A
 ends in that turn keeps `key` whatever its status, and closes on a key: tmux 3.8 has no hook
 that acts on a dead pane when `remain-on-exit` changes.
 
+The split prints nothing (#2746): tmux's format time limit could cut a `-P -F` answer while the
+pane was made, and the board said not resumed while claude ran. A `set-option -pq` in the same
+command sequence sets the new pane's `@cockpit_made` to a token of the board's pid and a count
+of its splits, and the board takes the pane from `cockpit-tui panes id,made`: the pane that
+holds the token. That set and the one of `remain-on-exit` are each written twice with `-q`: tmux
+expands an option's name as a format, and a cut name lands nothing, so one cut takes one copy,
+`-q` keeps the sequence going and the other copy lands. A grouped or linked window lists that
+pane once per session, under one id.
+Before the split the board asks the same listing once, and when it fails the note is
+`✕ cockpit: not resumed: <why>` and nothing is split. After the split it lists whatever the
+split's exit: tmux exits non-zero when a user's `after-split-window` hook fails while the pane
+runs. The board unsets `@cockpit_made` on the pane it found, then switches the client to it. No
+pane with the token after a split tmux refused gives `✕ cockpit: not resumed: tmux would not
+split <label>`, and after a split that worked, as for a claude that exited 0 at once,
+`✕ cockpit: the resume of <first 8 of the id> closed its pane at once`. A listing that fails
+after the split gives `✕ cockpit: cannot tell whether the resume of <first 8 of the id> started:
+<why>`, and the pane, if tmux made one, keeps its `@cockpit_made`. The board's log says the
+split's exit for each of the last three.
+
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When the session runs in some pane, the note is `✕ cockpit: <first 8 of the id> is
 already running in <label>`. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
@@ -1179,9 +1218,11 @@ that refuses, the note is its line after the pane's label, such as `✕ cockpit:
 <label>: account unknown` (#1746). With no line, or usage from an older cockpit-tui, it
 splits nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`.
 `running` needs a cockpit-tui that has `resume`, 0.8.0 or newer, and `command` with a folder
-and a pane needs 0.8.4 or newer. `TUI_MIN` requires both.
+and a pane needs 0.8.4 or newer. `TUI_MIN` requires both. `panes id,made` comes after 0.8.4: until a
+release moves `TUI_MIN` past it (`docs/releasing.md`, step 5), a fetched 0.8.4 board has no
+`made`, and `o` refuses with the listing's line before it splits.
 The wrapper's own glob test
-and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
+and version-title test are gone. Two things differ from that
 test:
 - An agent-list entry matches literally, as the board matches (#880), where tmux's `m/i`
   read a `*` in a command as a pattern.

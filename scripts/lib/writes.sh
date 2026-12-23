@@ -18,6 +18,12 @@
 
 # shellcheck source=xdg.sh
 . "${BASH_SOURCE[0]%/*}/xdg.sh" || return 1
+# cleanup_traps and own_tmpfile, for tui_panes' temp file (#2718).
+# shellcheck source=tmpdir.sh
+. "${BASH_SOURCE[0]%/*}/tmpdir.sh" || return 1
+# tui_panes, the pane listing writes_elsewhere reads (#2718).
+# shellcheck source=tui.sh
+. "${BASH_SOURCE[0]%/*}/tui.sh" || return 1
 
 writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
     state_home || return 1
@@ -26,26 +32,34 @@ writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
 
 # writes_elsewhere <pane> <root> <numstat>: 0 when every file in the numstat, git diff --numstat
 # at <root>, is another live session's and not the pane's own session's. Then the change is
-# the other pane's to review. 1 when one file is the pane's session's or nobody's. A session is
-# live while a pane of this server holds its id in @cockpit_session and runs an agent: its
-# command in the agent glob, read by tmux's m/i, or a name shaped like a Claude version. Its
-# caller has version_cmd, which tmux-review loads at its top. A file is another session's while
-# that session's newest line for it is newer than the file. Whatever cannot be read, a path git
-# quotes, a file stat cannot see, a missing list or tmux, leaves the file nobody's.
+# the other pane's to review. 1 when one file is the pane's session's or nobody's. 2 when the
+# panes cannot be read: tui_panes, the one pane listing, which gives tmux's list whole or fails
+# (#2718), failed, and stderr has its line, REPLY, whole. A row tmux cut would have made a live
+# session's files nobody's, or the pane's own another session's. A session is live while a pane
+# of this server holds its id in @cockpit_session and runs an agent by the board's rule, the
+# listing's agent field. A file is another session's while that session's newest line for it is
+# newer than the file. Whatever else cannot be read, a path git quotes, a file stat cannot see,
+# a missing list, leaves the file nobody's.
 writes_elsewhere() {
-    local pane=$1 root=$2 dir own="" id p t m line g cmd us=$'\037' fmt
+    local pane=$1 root=$2 dir own="" id p t m line g rc us=$'\037'
     local -A live=() other=() mine=() mtime=()
     local -a want=()
-    fmt="#{pane_id}$us#{@cockpit_session}"
-    fmt+="$us#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}"
-    fmt+="$us#{pane_current_command}"
     writes_dir || return 1; dir=$REPLY
     [ -d "$dir" ] || return 1
-    while IFS=$us read -r p id g cmd; do
+    # tui_panes arms no trap, so the traps that remove its temp file are armed here and cleared
+    # after: delta_mode, the caller, holds none of its own then.
+    cleanup_traps tui_panes_rm
+    tui_panes id,session,agent; rc=$?
+    trap - EXIT HUP INT TERM
+    if [ "$rc" != 0 ]; then
+        printf '%s\n' "$REPLY" >&2
+        return 2
+    fi
+    while IFS=$us read -r p id g; do
         case $id in ''|*[!A-Za-z0-9_-]*) continue ;; esac
         if [ "$p" = "$pane" ]; then own=$id
-        elif [ "$g" = 1 ] || version_cmd "$cmd"; then live[$id]=1; fi
-    done < <(tmux list-panes -a -F "$fmt" 2>/dev/null)
+        elif [ "$g" = 1 ]; then live[$id]=1; fi
+    done <<< "$PANE_ROWS"
     [ -z "$own" ] || unset 'live[$own]'
     for id in "${!live[@]}"; do
         [ -f "$dir/$id" ] && [ ! -L "$dir/$id" ] || continue

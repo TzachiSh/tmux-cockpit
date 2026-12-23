@@ -120,7 +120,7 @@ pub(crate) fn global_option(name: &str) -> Result<String, String> {
 /// no pane read: one `show-options -g` with no name, every line's end checked (#2608), and an
 /// answer with no record at all is `tmux gave no <names>: no option record`.
 pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
-    Ok(options_and_reads(names, None, &[])?.0)
+    Ok(options_and_reads("option read", names, None, &[]).map_err(|f| f.why)?.0)
 }
 
 /// The global tmux options `names` and, on `pane` when there is one, the answer to each format of
@@ -144,8 +144,17 @@ pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
 /// [`READ_TRIES`] calls in all, each answer read whole on its own, never joined to the records of
 /// an earlier one (#2704); a third cut is the error. Nothing to read makes no call: tmux with no
 /// command at all is new-session. With the values and the answers comes how many tmux calls were
-/// made, each try one (#2699).
-pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>, u32), String> {
+/// made, each try one (#2699). `label` names the read in the log's line for each cut answer
+/// ([`reread`]), with `pane`. A fault comes with its [`Kind`]: [`Kind::Cut`] for a third cut,
+/// [`Kind::Refused`] for a record no cut prints, [`Kind::NoAnswer`] for a tmux killed past
+/// [`TMUX_WAIT`], [`Kind::NoServer`] for a tmux whose words say no server runs, by [`no_server`],
+/// and [`Kind::Failed`] for any other.
+pub(crate) fn options_and_reads(
+    label: &str,
+    names: &[&str],
+    pane: Option<&str>,
+    reads: &[&str],
+) -> Result<(Vec<String>, Vec<String>, u32), Fault> {
     let reads = pane.map(|p| (p, reads)).filter(|(_, r)| !r.is_empty());
     if names.is_empty() && reads.is_none() {
         return Ok((vec![], vec![], 0));
@@ -193,11 +202,20 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
         })?;
         Ok((values, answers))
     };
-    reread(&argv, parse)
+    reread(&argv, label, pane, parse)
         .map(|((values, answers), calls)| (values, answers, calls))
         .map_err(|e| match e {
-            Reread::Tmux(e) => gave(&e.to_string()),
-            Reread::Cut(why) | Reread::Bad(why) => why,
+            Reread::Tmux(e @ TmuxError::NoAnswer) => Fault {
+                kind: Kind::NoAnswer,
+                why: gave(&e.to_string()),
+            },
+            Reread::Tmux(TmuxError::Failed(said)) if no_server(&said) => Fault {
+                kind: Kind::NoServer,
+                why: gave(&said),
+            },
+            Reread::Tmux(e) => Fault::from(gave(&e.to_string())),
+            Reread::Cut(why) => Fault { kind: Kind::Cut, why },
+            Reread::Bad(why) => Fault { kind: Kind::Refused, why },
         })
 }
 
@@ -220,6 +238,57 @@ pub(crate) enum Parsed {
     Bad(String),
 }
 
+/// How a hook's fault came about, as the hook's line in the log names it (#2699): one fixed word
+/// each but [`Kind::Failed`] ([`Kind::word`]), so the line holds none of the fault's own words,
+/// which can name a pane or a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Every try's answer was cut ([`Reread::Cut`]).
+    Cut,
+    /// tmux was killed past [`TMUX_WAIT`] ([`TmuxError::NoAnswer`]).
+    NoAnswer,
+    /// An answer held a record no cut prints ([`Reread::Bad`]).
+    Refused,
+    /// No tmux server runs on the socket. tmux's words are the only sign, read by [`no_server`]
+    /// as layout's start read does: its client exits 1 for this and for a command that fails.
+    NoServer,
+    /// Any other fault.
+    Failed,
+}
+
+impl Kind {
+    /// The kind's word in the log's line after `failed`, none for [`Kind::Failed`], which the
+    /// line's `failed` already says.
+    pub(crate) fn word(self) -> Option<&'static str> {
+        match self {
+            Kind::Cut => Some("cut"),
+            Kind::NoAnswer => Some("no answer"),
+            Kind::Refused => Some("refused"),
+            Kind::Failed | Kind::NoServer => None,
+        }
+    }
+}
+
+/// A hook's fault: `why`, the words the client is shown, and its [`Kind`], the word the log keeps
+/// (#2699). Words with no kind of their own are [`Kind::Failed`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Fault {
+    pub(crate) kind: Kind,
+    pub(crate) why: String,
+}
+
+impl From<String> for Fault {
+    fn from(why: String) -> Fault {
+        Fault { kind: Kind::Failed, why }
+    }
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
 /// Why [`reread`] gave no value.
 pub(crate) enum Reread {
     /// The tmux call failed ([`tmux_said`]).
@@ -237,9 +306,17 @@ pub(crate) enum Reread {
 /// last tool never comes (#2704). At most [`READ_TRIES`] calls. Each answer is parsed whole on its
 /// own, never joined to an earlier one, so no value is put together from two moments. A failed
 /// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three. The
-/// value comes with how many calls were made (#2699).
-pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<(T, u32), Reread> {
-    reread_by(tmux_said, args, parse)
+/// value comes with how many calls were made (#2699). Each cut answer writes one line in the log
+/// ([`cut_line`]), with the caller's `label` for the read and its `pane`, so a caller passes both:
+/// the hook's read is `hook read` and [`global_options`]'s `option read`, each [`pane_listing`]
+/// caller names its listing, and each of layout's ended reads names its own.
+pub(crate) fn reread<T>(
+    args: &[&str],
+    label: &str,
+    pane: Option<&str>,
+    parse: impl Fn(&str) -> Result<T, Parsed>,
+) -> Result<(T, u32), Reread> {
+    reread_by(tmux_said, args, label, pane, parse)
 }
 
 /// [`reread`], each call made by `call` in place of [`tmux_said`]: a layout command reads tmux
@@ -247,6 +324,8 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 pub(crate) fn reread_by<T>(
     call: impl Fn(&[&str]) -> Result<String, TmuxError>,
     args: &[&str],
+    label: &str,
+    pane: Option<&str>,
     parse: impl Fn(&str) -> Result<T, Parsed>,
 ) -> Result<(T, u32), Reread> {
     let mut cut = String::new();
@@ -254,11 +333,27 @@ pub(crate) fn reread_by<T>(
         let out = call(args).map_err(Reread::Tmux)?;
         match parse(&out) {
             Ok(v) => return Ok((v, calls)),
-            Err(Parsed::Cut(why)) => cut = why,
+            Err(Parsed::Cut(why)) => {
+                cut_line(label, pane, calls);
+                cut = why
+            }
             Err(Parsed::Bad(why)) => return Err(Reread::Bad(why)),
         }
     }
     Err(Reread::Cut(cut))
+}
+
+/// The log's line for the `n`th cut answer of `label`'s read on `pane`, `-` for none (#2699):
+/// `tmux cut <label> <pane>, try <n> of 3`, and on the last [`cut_words`] of the label and the pane,
+/// `tmux cut the <label> <pane> three times`. Fixed words, so it holds nothing tmux printed. The
+/// one writer of these lines: [`reread_by`] and the state write's check (`panestate::settle`).
+pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
+    let p = pane.unwrap_or("-");
+    if n < READ_TRIES {
+        log(&format!("tmux cut {label} {p}, try {n} of {READ_TRIES}"));
+    } else {
+        log(&cut_words(&format!("{label} {p}")));
+    }
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
@@ -266,7 +361,8 @@ pub(crate) fn reread_by<T>(
 /// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), of each row
 /// of a listing read through [`rows_by`] (the restore's sessions, #2746), and of each row of the
 /// pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
-/// each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
+/// each window or pane it makes, #2746), and of each row of the login window's buffer listing
+/// (`fleet::drop_token_buffers`, #2785): `\x1f` and the server's pid, a global format
 /// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too, as
 /// display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
@@ -278,7 +374,8 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane: the
 /// one listing of all panes for a layout save, the poller, the check of which pane runs a session
 /// (`resume::panes`), the sweep's list of config dirs, goto's and msg's list ([`pane_dirs`]) and
-/// the accounts' ([`agents_on`]) (#2718). [`NOT_POPUP`] is the row's first field and
+/// the accounts' ([`agents_on`]) (#2718), `label` naming the listing in the log's line for each
+/// cut answer ([`reread`]). [`NOT_POPUP`] is the row's first field and
 /// [`READ_END`] its end, and both are taken off. A row without its end was cut by tmux's format
 /// time limit, and the whole listing is read again ([`reread`]). The popup
 /// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
@@ -293,15 +390,17 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// or meets `gone`'s guard, which clears only on a test read whole in the server
 /// (`panestate::guard_whole`). Its fields, the pane, [`GLOB_FIELD`], `@cockpit_claude_pid` and the
 /// command, hold no newline.
-pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Reread> {
-    pane_listing_by(tmux_said, &["-a"], fields, sep)
+pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
+    pane_listing_by(tmux_said, label, &["-a"], fields, sep)
 }
 
 /// [`pane_listing`] of the panes `list-panes` with `scope` lists (`-a` every pane), each read
-/// made by `call` ([`reread_by`]): a restore lists the panes of the session it writes to
-/// (`-s -t`) through its world, around each pane it makes (`restore::make`, #2746).
+/// made by `call` ([`reread_by`]) and each cut answer a line in the log with `label` (#2699): a
+/// restore lists the panes of the session it writes to (`-s -t`) through its world, around each
+/// pane it makes (`restore::make`, #2746).
 pub(crate) fn pane_listing_by(
     call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    label: &str,
     scope: &[&str],
     fields: &str,
     sep: char,
@@ -310,28 +409,32 @@ pub(crate) fn pane_listing_by(
     let mut args = vec!["list-panes"];
     args.extend(scope);
     args.extend(["-F", fmt.as_str()]);
-    reread_by(call, &args, |out| shown_rows(out, sep)).map(|(rows, _)| rows)
+    reread_by(call, &args, label, None, |out| shown_rows(out, sep)).map(|(rows, _)| rows)
 }
 
 /// Each row of `list`, a tmux listing of `fields` and [`READ_END`] made by `call`
 /// ([`reread_by`]), without its end: `restore::sessions`, the listing of sessions read through its
 /// world (#2746). A row without its end was cut by tmux's format time limit, and the whole listing
-/// is read again; a third cut is [`Reread::Cut`] with [`cut_words`] of `what`.
+/// is read again, each cut answer a line in the log with `label` (#2699); a third cut is
+/// [`Reread::Cut`] with [`cut_words`] of `what`.
 pub(crate) fn rows_by(
     call: impl Fn(&[&str]) -> Result<String, TmuxError>,
     list: &[&str],
     fields: &str,
+    label: &str,
     what: &str,
 ) -> Result<Vec<String>, Reread> {
     let fmt = format!("{fields}{READ_END}");
     let mut args = list.to_vec();
     args.extend(["-F", fmt.as_str()]);
     let parse = |out: &str| ended_rows(out, || Parsed::Cut(cut_words(what))).map(|rows| rows.into_iter().map(String::from).collect());
-    reread_by(call, &args, parse).map(|(rows, _)| rows)
+    reread_by(call, &args, label, None, parse).map(|(rows, _)| rows)
 }
 
 /// Each row of `out`, a listing whose rows end in [`READ_END`], without its end ([`unended`]):
-/// the one place that tells a listing's row whole. A row without its end is `cut()`.
+/// the one place that tells a listing's row whole but the login window's buffer listing, which
+/// keeps the whole rows of a cut answer and so calls [`unended`] itself (#2785). A row without its
+/// end is `cut()`.
 fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> {
     out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
 }
@@ -661,6 +764,32 @@ pub fn tmux_write(args: &[&str]) -> Option<String> {
     tmux_write_said(args).ok()
 }
 
+/// #2774: one tmux call that sets each of `sets` on pane `pane`, an option and its value, or
+/// unsets it for `None`, each written twice with `-q`. tmux expands an option's name as a
+/// format, and its format time limit can cut that name to "", which fails the set; without `-q`
+/// the failure drops the rest of the call (cmd-queue.c, `cmdq_remove_sequence`). One call takes
+/// at most one cut, so one copy of each lands. The rule: a set that must land goes through this,
+/// before any plain set in the call, as a cut on a plain set drops what follows it.
+/// `hook::session::calls` puts its sets that hold a path after its doubled ones, once and plain,
+/// and says why. `-q` also hides a pane that is gone, so a caller that must know the write landed
+/// reads the options back (`layout::pane_read`), as accounts switch does. `hook::session::calls`
+/// says why it does not.
+pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) -> Vec<&'a str> {
+    let mut args = Vec::new();
+    for &(opt, value) in sets {
+        for _ in 0..2 {
+            if !args.is_empty() {
+                args.push(";");
+            }
+            match value {
+                Some(v) => args.extend(["set-option", "-pq", "-t", pane, opt, v]),
+                None => args.extend(["set-option", "-pqu", "-t", pane, opt]),
+            }
+        }
+    }
+    args
+}
+
 /// [`tmux_write`] with why it failed: [`WriteError::Late`] when tmux did not answer in
 /// [`TMUX_WAIT`], else [`WriteError::Refused`] with tmux's own words ([`tmux_said`]), or
 /// `COCKPIT_READONLY is set` under that guard.
@@ -703,10 +832,21 @@ pub(crate) fn roll(f: File, path: &std::path::Path, cap: u64, open: impl FnOnce(
     f
 }
 
+/// One line in the log COCKPIT_LOG names, after its stamp, the microseconds since 1970; nothing
+/// with none set. A folder that is not there is made on the line's first open, with the umask's
+/// mode as `mkdir -p` makes it, since lib/xdg.sh's tui_log only spells the path (#2699). Any
+/// failure writes nothing and is not said.
 pub fn log(s: &str) {
     let Ok(p) = std::env::var("COCKPIT_LOG") else { return };
     let open = || OpenOptions::new().append(true).create(true).open(&p);
-    let Ok(f) = open() else { return };
+    let f = match open() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::path::Path::new(&p).parent().map(std::fs::create_dir_all);
+            open()
+        }
+        f => f,
+    };
+    let Ok(f) = f else { return };
     let mut f = roll(f, std::path::Path::new(&p), LOG_CAP, open);
     let us = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -794,9 +934,9 @@ thread_local! {
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
 /// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`],
-/// [`one_row`], the panel's capture and the panel's open hold one. A guard begun while a pass
-/// is open joins that pass, and only the guard that opened it ends it: one pass per outermost
-/// guard (#2518).
+/// [`one_row`], [`workdir_read`], [`label_of`], [`set_workdir`], [`pane_work`], the info screen's
+/// gather, the panel's capture and the panel's open hold one. A guard begun while a pass is open
+/// joins that pass, and only the guard that opened it ends it: one pass per outermost guard (#2518).
 pub(crate) struct ReadPass {
     /// this guard opened the pass, as none was open at its begin, so its drop ends the pass
     owner: bool,
@@ -1201,6 +1341,9 @@ impl Pane {
         }
     }
 }
+
+/// The most characters of a spelled [`Label`] a one-line list prints: `msg who`'s (#2683).
+pub const LABEL_MAX: usize = 60;
 
 /// A pane as a person reads it (#1407): its `session:window`, its name, `""` when it has
 /// none (#1409), and its title.
@@ -1641,11 +1784,23 @@ pub(crate) fn cmd_base(comm: &str) -> String {
 /// Claude Code's version-shaped process title (`2.1.318`, `2_1_318`): a leading
 /// digit, then only digits, dots and underscores, two or more of them dots or
 /// underscores. The one copy of the rule in Rust: basket's claude_cmd calls it
-/// (#776). scripts/lib/cmdname.sh's version_cmd is its shell twin.
+/// (#776).
 pub(crate) fn version_shaped(s: &str) -> bool {
     let seps = s.chars().filter(|c| *c == '.' || *c == '_').count();
     seps >= 2 && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_')
 }
+
+/// A pane option or format `name`, a string literal (such as `"@cockpit_cfg"`), as a list-panes
+/// field whose newline, tab and `\x1f` print as spaces, in one class, so a value cannot split a
+/// row or a field. A macro, so [`FIELDS`], a `concat!` const, holds it too. FIELDS, the sessions
+/// popup's message, the poller's scan (`poll::tick`) and `cockpit-tui panes` read their options
+/// through it (#2718).
+macro_rules! clean_option {
+    ($name:literal) => {
+        concat!("#{s/[\n\t\u{1f}]/ /:#{", $name, "}}")
+    };
+}
+pub(crate) use clean_option;
 
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
@@ -1932,15 +2087,6 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
     }
 }
 
-/// One pane by id.
-pub fn one_pane(id: &str) -> Option<Pane> {
-    let found = list_panes().ok()?.into_iter().find(|p| p.id == id);
-    Some(found.unwrap_or(Pane {
-        id: id.to_string(),
-        ..Default::default()
-    }))
-}
-
 /// A pane's name, set on purpose by `scripts/tmux-rename pane` and only with `-p` (#1408).
 const ROLE: &str = "@cockpit_role";
 
@@ -1989,13 +2135,14 @@ fn agents_listed() -> Option<bool> {
 }
 
 /// The agent list read, for a caller that must refuse without it: while the list is unread,
-/// [`agentish`] names no command an agent's. The layout save's, `cockpit-tui resume`'s and
-/// [`agents_on`]'s.
+/// [`agentish`] names no command an agent's. The layout save's, `cockpit-tui resume`'s,
+/// [`agents_on`]'s, and [`row_work`]'s, for [`pane_work`] and the info screen (#2467).
 pub(crate) fn agents_read() -> Result<(), &'static str> {
-    agents_listed()
-        .map(drop)
-        .ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")
+    agents_listed().map(drop).ok_or(AGENTS_UNREAD)
 }
+
+/// [`agents_read`]'s refusal, which `msg who` names for an empty label too (#2683).
+pub const AGENTS_UNREAD: &str = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
 
 /// #2056: the agent list names a command, for a caller that must refuse while it names none, as
 /// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
@@ -2043,47 +2190,47 @@ pub(crate) const SEP: char = '\u{1f}';
 /// (`panestate::poll_call`), @cockpit_session an id `board::is_session_id` checked
 /// (`hook::session::seen`), @cockpit_review a word (`plan` in hook/plugins/review_gate.rs and
 /// `deliver` in scripts/lib/review-deliver.sh) and @cockpit_review_queued a buffer name
-/// (`deliver`).
+/// (`deliver`, and review-gate's drain, which names its copy, `hook::review::queued_named`).
 const FIELDS: &str = concat!(
     "#{pane_id}\u{1f}#{session_name}:#{window_index}\u{1f}#{window_name}",
     // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8
     "\u{1f}#{pane_current_command}",
     "\u{1f}#{?#{@panestate},#{@panestate},-}",
-    "\u{1f}#{?#{@cockpit_title},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_title}}}},-}",
-    "\u{1f}#{?#{@panestate_msg},#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_msg}}}},-}",
+    concat!("\u{1f}#{?#{@cockpit_title},", clean_option!("@cockpit_title"), ",-}"),
+    concat!("\u{1f}#{?#{@panestate_msg},", clean_option!("@panestate_msg"), ",-}"),
     "\u{1f}#{?#{@cockpit_session},#{@cockpit_session},-}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{pane_current_path}}}}",
+    concat!("\u{1f}", clean_option!("pane_current_path")),
     "\u{1f}#{pane_pid}",
     "\u{1f}#{?#{@cockpit_review},#{@cockpit_review},-}",
     "\u{1f}#{?#{@cockpit_review_queued},#{@cockpit_review_queued},-}",
     "\u{1f}#{window_id}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_dir}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_dir")),
     // #313: Subs the hook's subagent count, Transcript the session's transcript, for its
     // subagents/ dir
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_subs}}}}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_transcript}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_subs")),
+    concat!("\u{1f}", clean_option!("@cockpit_transcript")),
     // #460: Job the background job the poller bound a viewer pane to
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_name}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_job_name")),
     // #2116: AgentName an agent's name in the tab's own format, the plugin's @cockpit_agent_name
     // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{E:@cockpit_agent_name}}}}",
+    concat!("\u{1f}", clean_option!("E:@cockpit_agent_name")),
     // #448: JobSess the bound job's session, the poller's; the session of a pane that has none
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_session}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_job_session")),
     // #1343: Cwd the cwd the hooks saw last, which agent-state writes with @cockpit_dir. Last,
     // so no reader of Subs to JobSess moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cwd}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_cwd")),
     // #1409: Role the pane's name, which tmux-rename pane sets with -p. A format reads a
     // window's or the server's @cockpit_role too (format_find); cockpit sets neither, and a
     // name only shows, as on the tabs and borders. `cockpit-tui pane` reads -p. Last, so
     // no reader of Subs to Cwd moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_role}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_role")),
     // #1600: Allowance the allowance scripts/agent-context writes from the status line. Last, so no
     // reader of Subs to Role moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@panestate_rl}}}}",
+    concat!("\u{1f}", clean_option!("@panestate_rl")),
     // #1601: Cfg the config dir the hooks saw, CfgUnseen their mark that the env scrub hid it.
     // Last, so no reader of Subs to Allowance moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg}}}}",
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg_unseen}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_cfg")),
+    concat!("\u{1f}", clean_option!("@cockpit_cfg_unseen")),
     // #1691: PaneIndex the pane's index in its window, Layout its window's layout, and PathOdd,
     // 1 when the folder (Path) holds a \n, \t or \037, which Path turns into spaces, for a layout
     // save. A glob, not `m/r`, which compiles its regex again on every row (cockpit.tmux). Last,
@@ -2100,19 +2247,19 @@ const FIELDS: &str = concat!(
     "\u{1f}#{automatic-rename}",
     // #1691: ResumeDir the folder the session started in, which agent-state session writes with a
     // new id and at each launch of claude (#2077). Last, so no reader of Subs to AutoRename moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_resume_dir}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_resume_dir")),
     // #1817: Bill the account the account mod bills the pane's model requests to, which
     // `accounts switch` writes. Last, so no reader of Subs to ResumeDir moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_bill}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_bill")),
     // #1738: PollErr why the agent view cannot poll, the global @cockpit_poll_err the poller and
     // the hooks write; a format reads the global for a pane with none (format_find), so every row
     // holds the same. Last, so no reader of Subs to Bill moves.
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_poll_err}}}}",
+    concat!("\u{1f}", clean_option!("@cockpit_poll_err")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
-/// format (#1374). Each field opens `#{`, and a `\037` inside one is the `s/\037/ /` that
-/// strips it from the value, so the separators are the `\037`s before a `#`.
+/// format (#1374). Each field opens `#{`, and a `\037` inside one is the one in
+/// `clean_option!`'s class, `[\n\t\x1f]`, so the separators are the `\037`s before a `#`.
 pub const FIELDS_N: usize = {
     let b = FIELDS.as_bytes();
     let (mut i, mut n) = (0, 1);
@@ -2177,7 +2324,8 @@ const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIE
 /// tmux next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
-/// tmux 3.8 prints 0 or 1, never empty. A copy of scripts/lib/fmt.sh's `COCKPIT_NOT_POPUP`.
+/// tmux 3.8 prints 0 or 1, never empty. The scripts take the panes through `cockpit-tui panes`
+/// (#2718), so the test has no shell copy.
 pub const NOT_POPUP: &str = "#{?pane_modal_flag,#{?#{m:\"COCKPIT_POPUP=1 *,#{pane_start_command}},0,1},1}";
 
 /// `-` back to empty. A sentinelled option whose real value is a bare `-` would
@@ -2254,7 +2402,7 @@ pub struct Fleet {
 /// takes what lands.
 pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
-    let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {
+    let rows = pane_listing("fleet listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Tmux(err) => ReadFail::Call {
             word: "list-panes".into(),
             err,
@@ -2507,15 +2655,6 @@ fn role_of(f: &[&str]) -> String {
     crate::pick::clean(f[Field::Role.i()]).trim().to_string()
 }
 
-/// #500: the board's `Pane.dir` for one pane and its source (#1343), off one
-/// `display-message` of the board's own FIELDS and the same per-row code as the fetch.
-/// `None` for a pane that is not there, is not an agent's, or whose dir is not on disk
-/// (#507). Unlike the fetch it never runs `claude agents` (hundreds of ms): a pane with
-/// no @cockpit_session has no transcript to read.
-pub fn workdir(pane: &str) -> Option<workdir::WorkDir> {
-    workdir_agent(pane).map(|(w, _)| w)
-}
-
 /// The board's facts on one pane's agent, for the panel's Explain (#1353). Agent text,
 /// so it stays in memory: never written to a tmux option.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -2527,25 +2666,107 @@ pub struct AgentFacts {
     pub model: String,
 }
 
-/// The folder a pane works in: [`workdir_agent`]'s for an agent's pane, else `cwd`, the pane's
-/// `pane_current_path`, through the same rule. The panel's capture, the window `accounts start`
-/// opens (#1724) and the pane `accounts switch` restarts (#1725) take it so.
-pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
-    let (work, agent) = workdir_agent(pane).unzip();
-    let work = work.unwrap_or_else(|| {
-        workdir::choose(&Candidates {
-            pane_cwd: cwd.to_string(),
-            ..Default::default()
-        })
-    });
-    (work, agent)
+/// The folder a pane works in (#2467), by [`row_work`] off [`pane_row`]'s read, with `dir`, the
+/// pane's `@cockpit_dir`, and `cwd`, its `pane_current_path`, for the plain rule. The panel's
+/// capture, the window `accounts start` opens (#1724) and the pane `accounts switch` restarts
+/// (#1725) take it so. One [`ReadPass`], so the agent test and the check of the agent list take
+/// one answer. `cockpit-tui workdir` (#500) takes the same rule off one read ([`workdir_read`]),
+/// and the info screen takes [`row_work`] off the row it reads for its agent test.
+/// lib/workdir.sh's pane_workdir asks `workdir` for every shell reader.
+pub fn pane_work(pane: &str, cwd: &str, dir: &str) -> Result<(workdir::WorkDir, Option<AgentFacts>), &'static str> {
+    let _pass = ReadPass::begin();
+    let row = pane_row(pane);
+    row_work(row, agents_read(), dir, cwd)
 }
 
-/// [`workdir()`], and the facts the same read gave on the pane's agent (#1353).
-pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
-    let (mut p, f) = one_row(pane)?;
+/// The folder of a pane off [`pane_row`]'s answer `row` (#2467): an agent's by [`agent_work`] when
+/// that folder is on disk (#507), with its facts, else [`plain_work`]'s off `dir` and `cwd`. A
+/// read tmux did not answer is its `Err`, as no folder is known. A pane `pane_row` gives no row
+/// for is no agent's by a test that needs the agent list, as a pane marked with @panestate is an
+/// agent's without it. So when `listed`, [`agents_read`]'s answer in the same pass, says the list
+/// is unread, that pane's folder is not known, and the `Err` is why. A row's answer stands
+/// whatever the list's.
+pub(crate) fn row_work(
+    row: Result<Option<(Pane, Vec<String>)>, &'static str>,
+    listed: Result<(), &'static str>,
+    dir: &str,
+    cwd: &str,
+) -> Result<(workdir::WorkDir, Option<AgentFacts>), &'static str> {
+    let Some((p, f)) = row? else {
+        listed?;
+        return Ok((plain_work(dir, cwd), None));
+    };
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    let w = workdir::choose(&work_candidates(&mut p, &f, &transcript::roots(&accounts::listed())));
+    let (work, agent) = agent_work(p, &f, &transcript::roots(&accounts::listed())).unzip();
+    Ok((work.unwrap_or_else(|| plain_work(dir, cwd)), agent))
+}
+
+/// The folder of a pane that is no agent's, or an agent's whose folder is not on disk (#2467):
+/// `dir`, the pane's `@cockpit_dir`, when it is an absolute path to a folder (`workdir::holds`),
+/// else `cwd`, the pane's `pane_current_path`, unchecked, as tmux gives a dead pane none.
+/// `@cockpit_cwd` is a claude's hook cwd, stale once that claude is gone, so it is never read here.
+fn plain_work(dir: &str, cwd: &str) -> workdir::WorkDir {
+    workdir::choose(&Candidates {
+        declared: dir.to_string(),
+        pane_cwd: cwd.to_string(),
+        ..Default::default()
+    })
+}
+
+/// Why [`workdir_read`] gives no folder. `cockpit-tui workdir` exits 4 for the first and 3 for the
+/// second.
+pub enum NoWorkdir {
+    /// Another pane, or none, answered the read: tmux takes `-t` quietly ([`pane_answer`]).
+    Gone,
+    /// tmux did not answer the read, gave a row short of FIELDS (#1374), or did not answer the read
+    /// of the agent list ([`agents_read`]), without which the agent test would take an agent's pane
+    /// for no agent's and give it the plain rule's folder.
+    Unread,
+}
+
+/// [`pane_work`]'s folder off one FIELDS read (#2467), which holds the pane's id, `@cockpit_dir`
+/// and cwd, with [`workdir_tail`]'s cwd after it, so no second read can fail between the agent
+/// test and the folder: an agent's by the board's per-row code, any other pane's, or an agent's
+/// whose folder is not on disk, by [`plain_work`]. The agent list is read in the same pass, once,
+/// and an unread one is [`NoWorkdir::Unread`], as [`label_of`] refuses it.
+pub fn workdir_read(pane: &str) -> Result<workdir::WorkDir, NoWorkdir> {
+    // a pass of its own: the agent test asks for the agent list once for the row (#2371)
+    let _pass = ReadPass::begin();
+    let fmt = format!("{FIELDS}{}", workdir_tail());
+    let out = tmux(&["display-message", "-p", "-t", pane, &fmt]).ok_or(NoWorkdir::Unread)?;
+    // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the agent
+    // test can fork `ps` for a pid that is not there.
+    pane_answer(pane, &out).ok_or(NoWorkdir::Gone)?;
+    // The one newline is tmux's. FIELDS' fields hold no US, so the cwd, last, is the rest whole.
+    let row: Vec<&str> = out.strip_suffix('\n').unwrap_or(&out).splitn(FIELDS_N + 1, SEP).collect();
+    let (f, cwd) = match row.split_last() {
+        Some((cwd, f)) if f.len() >= FIELDS_N => (f, *cwd),
+        _ => return Err(NoWorkdir::Unread),
+    };
+    agents_read().map_err(|_| NoWorkdir::Unread)?;
+    let agent = row_pane(f, &mut None, false).and_then(|(p, _)| agent_work(p, f, &transcript::roots(&accounts::listed())));
+    Ok(agent.map_or_else(|| plain_work(f[Field::Dir.i()], cwd), |(w, _)| w))
+}
+
+/// What [`workdir_read`] reads after FIELDS: the pane's cwd as the info screen's format reads it,
+/// [`blank_us`], so a tab or a newline in a folder's name comes back whole, where FIELDS' cwd
+/// turns it into a space (#1189). Last in the row, it takes the rest and shifts no field.
+pub fn workdir_tail() -> String {
+    format!("{SEP}{}", blank_us("#{pane_current_path}"))
+}
+
+/// The format `f` with each US byte a space, and every other byte as tmux gives it: a US would
+/// split a row's field in two. The info screen's format reads its fields so.
+pub(crate) fn blank_us(f: &str) -> String {
+    format!("#{{s/{SEP}/ /:{f}}}")
+}
+
+/// An agent's folder and facts off its FIELDS row `f`, which [`row_pane`] gave `p` for, its
+/// transcript found under `roots` ([`transcript::roots`]), or `None` when that folder is not on
+/// disk (#507). It never runs `claude agents` (hundreds of ms): a pane with no @cockpit_session has
+/// no transcript to read.
+fn agent_work(mut p: Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Option<(workdir::WorkDir, AgentFacts)> {
+    let w = workdir::choose(&work_candidates(&mut p, f, roots));
     // #507: a dir that is not on disk (removed, or a name tmux's lossy decode
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
@@ -2654,7 +2875,7 @@ impl std::fmt::Display for Unlisted {
 /// or an agent list that is empty ([`agents_named`], #2066): without the list, a claude with no
 /// @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
-    let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {
+    let rows = pane_listing("layout listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Cut(_) => Unlisted::Cut,
         Reread::Tmux(_) => Unlisted::Failed(UNREACHABLE.into()),
         Reread::Bad(why) => Unlisted::Failed(why),
@@ -3003,18 +3224,20 @@ pub struct PaneDir {
     pub dir: String,
     /// @cockpit_session as the pane holds it, empty when unset (#1575)
     pub session: String,
+    /// How a message names the pane ([`row_label`], #2683), `None` while the agent list is unread
+    pub label: Option<Label>,
 }
 
 /// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
 /// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
-/// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Only an agent
-/// with no declared @cockpit_dir has its transcript read (#462), as [`workdir()`] reads it.
-/// Cockpit's own popups are no panes (#1248). Each carries the session its pane publishes (#1575).
+/// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Each row's
+/// folder is the one rule's ([`pane_dir`]). Cockpit's own popups are no panes (#1248). Each
+/// carries the session its pane publishes (#1575) and its label ([`row_label`], #2683).
 /// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
 /// leave its pane out.
 pub fn pane_dirs() -> Result<Vec<PaneDir>, String> {
     let _pass = ReadPass::begin();
-    let rows = pane_listing(FIELDS, SEP).map_err(listing_why)?;
+    let rows = pane_listing("pane dirs", FIELDS, SEP).map_err(listing_why)?;
     let roots = transcript::roots(&accounts::listed());
     let (mut procs_t, mut skipped, mut dirs) = (None, 0, vec![]);
     for f in rows.iter().map(|l| l.split(SEP).collect::<Vec<_>>()) {
@@ -3030,38 +3253,26 @@ pub fn pane_dirs() -> Result<Vec<PaneDir>, String> {
 }
 
 /// One row's [`PaneDir`], by the board's agent test ([`row_pane`]), whose walk of a tree reads
-/// `procs_t` ([`lineage`]).
+/// `procs_t` ([`lineage`]). Its folder is the one rule's (#2467), as [`workdir_read`] takes it: an
+/// agent's by [`agent_work`], its transcript found under `roots`, any other pane's, or an agent's
+/// whose folder is not on disk, by [`plain_work`], which never reads @cockpit_cwd.
 fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs>) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::board::is_pane_id(f[Field::Id.i()]) {
         return None;
     }
     let pane = row_pane(f, procs_t, false).map(|(p, _)| p);
     let agent = pane.is_some();
-    let base = Candidates {
-        pane_cwd: f[Field::Path.i()].to_string(),
-        ..row_options(f)
-    };
-    let holds = |d: &str| std::path::Path::new(d).is_absolute() && std::path::Path::new(d).is_dir();
-    // the transcript only answers when no folder was declared: its tool calls' tree outranks
-    // the hooks' cwd (#462)
-    let (transcript_cwd, active) = pane
-        .filter(|_| !holds(&base.declared))
-        .map(|mut p| {
-            let c = work_candidates(&mut p, f, roots);
-            (c.transcript_cwd, c.active)
-        })
-        .unwrap_or_default();
-    let dir = workdir::choose(&Candidates {
-        transcript_cwd,
-        active,
-        ..base
-    })
-    .dir;
+    let label = row_label(f, pane.as_ref(), agents_read()).ok();
+    let dir = pane
+        .and_then(|p| agent_work(p, f, roots))
+        .map_or_else(|| plain_work(f[Field::Dir.i()], f[Field::Path.i()]), |(w, _)| w)
+        .dir;
     Some(PaneDir {
         id: f[Field::Id.i()].to_string(),
         agent,
         dir,
         session: unsentinel(f[Field::Sess.i()]),
+        label,
     })
 }
 
@@ -3073,33 +3284,29 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
 /// says why nothing was set: tmux failed the read, answered with a row that is not the pane's own
 /// ([`pane_answer`], as [`one_row`] tests its read; a pane that is not there answers an empty one),
 /// gave no whole row, or refused the write ([`tmux_write_said`], `COCKPIT_READONLY` among its
-/// reasons).
-pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
-    let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS])?;
-    pane_answer(pane, &out).ok_or_else(|| format!("tmux has no pane {pane}"))?;
+/// reasons), each [`WriteError::Refused`]. A write tmux did not answer may still land
+/// ([`WriteError::Late`], #2695). One [`ReadPass`], so the row's agent test and its label take one
+/// answer, or one no answer, from at most one read of the agent list (#2683). Each set goes twice
+/// with -q ([`twice_q`], #2774): a cut option name drops one copy and the other lands, where a plain
+/// set's failure dropped @cockpit_folder after it and left the old folder's name. The -q also hides
+/// a pane gone between the read and the write, which has no folder left to name, so the write reads
+/// nothing back.
+pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), WriteError> {
+    let _pass = ReadPass::begin();
+    let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS]).map_err(|e| WriteError::Refused(e.to_string()))?;
+    pane_answer(pane, &out).ok_or_else(|| WriteError::Refused(no_pane(pane)))?;
     let mut f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     if let Some(d) = f.get_mut(Field::Dir.i()) {
         *d = dir;
     }
-    let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None).ok_or_else(|| format!("tmux gave no whole row for {pane}"))?;
+    let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None)
+        .ok_or_else(|| WriteError::Refused(format!("tmux gave no whole row for {pane}")))?;
     let (dir, name) = (crate::branch::semi_esc(dir.to_string()), crate::branch::semi_esc(folder_of(&w.dir)));
-    tmux_write_said(&[
-        "set-option",
-        "-p",
-        "-t",
+    tmux_write_said(&twice_q(
         pane,
-        "@cockpit_dir",
-        &dir,
-        ";",
-        "set-option",
-        "-p",
-        "-t",
-        pane,
-        "@cockpit_folder",
-        &name,
-    ])
+        &[("@cockpit_dir", Some(dir.as_str())), ("@cockpit_folder", Some(name.as_str()))],
+    ))
     .map(drop)
-    .map_err(String::from)
 }
 
 /// #519: the board's agent test for one pane (`row_pane`: @panestate, an agentish
@@ -3113,31 +3320,52 @@ pub fn is_agent(pane: &str) -> bool {
 /// `#{pane_id}`, when `pane` answered for itself: what follows its first `\037`, empty when there
 /// is none. `None` when another pane or none answered: tmux takes `-t` quietly there, so a pane
 /// that is not there answers an empty line and exit 0, not an error. The reads that test the
-/// answer's own id call it (#1769), and `cockpit-panel` asks through `cockpit-tui label`. The
-/// info screen and `lib/workdir.sh` test only that the id is not empty (#2126).
+/// answer's own id call it (#1769), `cockpit-panel` asks through `cockpit-tui label`, and
+/// lib/workdir.sh through `cockpit-tui workdir` (#2467). The info screen tests only that the id is
+/// not empty (#2126).
 pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
     let said = said.strip_suffix('\n').unwrap_or(said);
     let (id, rest) = said.split_once(SEP).unwrap_or((said, ""));
     (id == pane).then(|| rest.to_string())
 }
 
+/// What is said of `pane` when tmux's answer for it, whole, has another pane id ([`pane_answer`]):
+/// the empty one a format prints for a pane that is gone.
+pub(crate) fn no_pane(pane: &str) -> String {
+    format!("tmux has no pane {pane}")
+}
+
 /// One pane's FIELDS row, read with one `display-message`, through the fetch's
 /// `row_pane`, in a [`ReadPass`], its own or the one its caller holds (#2518): its Pane and the
-/// fields, or `None` when it is not there or not an agent's.
+/// fields, or `None` when it is not there, is not an agent's, or tmux did not answer ([`pane_row`]).
 fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
+    pane_row(pane).ok().flatten()
+}
+
+/// [`pane_work`]'s and the info screen's refusal when tmux did not answer the read of the pane's
+/// FIELDS row, or gave one short of FIELDS (#2467), as `workdir` refuses it (exit 3).
+pub const ROW_UNREAD: &str = "tmux did not answer the read of the pane";
+
+/// [`one_row`]'s read, which tells a read tmux did not answer, or a row short of FIELDS (#1374),
+/// the `Err` [`ROW_UNREAD`], from a pane that is not there or is not an agent's, `Ok(None)`.
+fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     // a pass of its own, or the caller's: the agent test asks for the agent list once for the
     // row, and once for each process of its tree, so an unanswered list would cost a call at
     // each (#2371)
     let _pass = ReadPass::begin();
-    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
+    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(ROW_UNREAD)?;
     // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the
     // agent test can fork `ps` for a pid that is not there.
-    pane_answer(pane, &out)?;
+    if pane_answer(pane, &out).is_none() {
+        return Ok(None);
+    }
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
+    if f.len() < FIELDS_N {
+        return Err(ROW_UNREAD);
+    }
     // of the callers only `accounts switch` reads `ended`, through `Pane::subs_running` (#1984),
     // and a pane it moves runs claude, so it has not ended
-    let (p, _) = row_pane(&f, &mut None, false)?;
-    Some((p, f.iter().map(|s| s.to_string()).collect()))
+    Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
 }
 
 /// #1603: one pane's account by its id, off [`one_row`]'s read, for the hook that keeps each
@@ -3343,7 +3571,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
 /// ([`agents_read`]) or empty ([`agents_named`], #2056), the accounts cannot be read
 /// ([`accounts::read`]), or `name` is not among them.
 pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
-    let rows = pane_listing(FIELDS, SEP).map_err(|e| match e {
+    let rows = pane_listing("account panes", FIELDS, SEP).map_err(|e| match e {
         Reread::Tmux(e) => format!("tmux gave no list of panes: {e}"),
         e => listing_why(e),
     })?;
@@ -3381,6 +3609,7 @@ fn name_of(raw: &str) -> String {
 }
 
 /// Why [`label_of`] gives no label. `cockpit-tui label` exits 1 for the first and 3 for the second.
+#[derive(Debug, PartialEq, Eq)]
 pub enum NoLabel {
     /// tmux has no such pane, or is not reachable
     Gone,
@@ -3392,25 +3621,37 @@ pub enum NoLabel {
 /// [`Pane::full_label`] of any pane by its id, off one FIELDS read (#1407). An agent's, by the
 /// board's own test ([`row_pane`]), carries its name; any other is named by its window (#2116).
 /// [`NoLabel::ListUnread`] rather than a label while the agent list is unread: without it the
-/// window would stand in for an agent's name.
+/// window would stand in for an agent's name. One [`ReadPass`], so the row's agent test and the
+/// list's read take one answer, or one no answer, from at most one call (#2683).
 pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
+    let _pass = ReadPass::begin();
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(NoLabel::Gone)?;
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     // a missing pane exits 0 with every field empty, as for one_row
     if f.len() < FIELDS_N || pane_answer(pane, &out).is_none() {
         return Err(NoLabel::Gone);
     }
-    agents_read().map_err(|_| NoLabel::ListUnread)?;
-    let p = match row_pane(&f, &mut None, false) {
-        Some((p, _)) => p,
+    let pane = row_pane(&f, &mut None, false).map(|(p, _)| p);
+    row_label(&f, pane.as_ref(), agents_read())
+}
+
+/// [`Pane::full_label`] of one FIELDS row, `pane` the row's [`row_pane`] verdict: an agent's
+/// carries its name, any other pane is named by its window (#2116). `read` is [`agents_read`]'s
+/// answer, and [`NoLabel::ListUnread`] stands for a label while the list is unread, as the window
+/// would stand in for an agent's name. The one rule of [`label_of`] and of [`pane_dirs`]' labels,
+/// which `msg who` prints (#2683).
+fn row_label(f: &[&str], pane: Option<&Pane>, read: Result<(), &str>) -> Result<Label, NoLabel> {
+    read.map_err(|_| NoLabel::ListUnread)?;
+    Ok(match pane {
+        Some(p) => p.full_label(),
         None => Pane {
             wher: f[Field::Wher.i()].into(),
             name: f[Field::Name.i()].into(),
-            role: role_of(&f),
+            role: role_of(f),
             ..Default::default()
-        },
-    };
-    Ok(p.full_label())
+        }
+        .full_label(),
+    })
 }
 
 /// A pane can hold one multi-megabyte line, and the ANSI parser re-runs over the
@@ -4584,8 +4825,8 @@ mod tests {
     fn pane_dir_carries_the_session_the_pane_publishes() {
         let dir = std::env::temp_dir().display().to_string();
         let mut f = ["-"; FIELDS_N];
-        // a hooks' pane whose declared folder holds: an agent's by @panestate, with no tree walked
-        // and no transcript read
+        // a hooks' pane whose declared folder holds: an agent's by @panestate, with no tree walked,
+        // and its transcript looked for under no root
         let uuid = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
         (
             f[Field::Id.i()],
@@ -4600,11 +4841,36 @@ mod tests {
             agent: true,
             dir: dir.clone(),
             session: uuid.into(),
+            label: None,
         };
-        assert_eq!(pane_dir(&f, &[], &mut None), Some(want));
+        // the label is row_label's, whose rows are below
+        assert_eq!(pane_dir(&f, &[], &mut None).map(|p| PaneDir { label: None, ..p }), Some(want));
         f[Field::Sess.i()] = "-";
         assert_eq!(pane_dir(&f, &[], &mut None).map(|p| p.session), Some(String::new()));
         assert_eq!(pane_dir(&f[..FIELDS_N - 1], &[], &mut None), None);
+    }
+
+    /// #2683: a row's label names a pane that is no agent's by its session:window, its role and its
+    /// window's name, an agent's by its own name, and is none while the agent list is unread.
+    #[test]
+    fn row_label_names_the_pane_by_its_row_and_none_while_the_agent_list_is_unread() {
+        let mut f = ["-"; FIELDS_N];
+        (f[Field::Wher.i()], f[Field::Name.i()], f[Field::Role.i()]) = ("t:1", "w\tx", "lead");
+        let window = Label {
+            wher: "t:1".into(),
+            role: "lead".into(),
+            title: "w x".into(),
+        };
+        assert_eq!(row_label(&f, None, Ok(())), Ok(window));
+        let agent = Pane {
+            wher: "t:1".into(),
+            agent_name: "fixer".into(),
+            name: "w".into(),
+            ..Default::default()
+        };
+        assert_eq!(row_label(&f, Some(&agent), Ok(())).map(|l| l.title), Ok("fixer".into()));
+        assert_eq!(row_label(&f, Some(&agent), Err("unread")), Err(NoLabel::ListUnread));
+        assert_eq!(row_label(&f, None, Err("unread")), Err(NoLabel::ListUnread));
     }
 
     /// #1691: a layout save's row. The session and window off Field::Wher, the window's name and
