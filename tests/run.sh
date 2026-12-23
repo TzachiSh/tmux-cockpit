@@ -18322,6 +18322,7 @@ case \$WD_CT in
     stale)   echo "cockpit-tui: unknown screen workdir" >&2; exit 2 ;;
     hang)    exec sleep 30 ;;
     x124)    exit 124 ;;
+    x3)      exit 3 ;;
     crash)   exit 139 ;;
 esac
 EOF
@@ -18339,9 +18340,19 @@ wd5() {                       # wd5 <args...> -> tmux-review's exit|its stderr
 }
 is "a stub's absolute directory is taken" "1 $WD/other" "$(wd_ct ok "$WDP")"
 is "and it was asked as workdir <pane>" "workdir $WDP" "$(cat "$WD/ct.log")"
-for row in rel gone two empty fail noagent; do
-    is "a binary answering $row is asked once, and the launch dir stands" "1 $WD/launch" \
+# #2467: the binary's answer is the folder, its rule the one rule: no second pick here. An answer
+# that is no absolute path (a relative one, or two lines) is no answer, status 5; an empty one is
+# a pane with no folder; exit 1 is a gone pane.
+is "a binary answering a path not on disk is asked once, and its answer stands" "1 $WD/no-such" \
+   "$(wd_ct gone "$WDP")"
+is "a binary answering nothing is asked once: the pane has no folder" "1 " "$(wd_ct empty "$WDP")"
+for row in fail noagent; do
+    is "a binary exiting 1 ($row) is asked once and gives no folder: the pane is gone" "1 " \
        "$(wd_ct "$row" "$WDP")"
+done
+for row in rel two; do
+    is "a binary answering $row is asked once and gives no folder, status 5" "1 |5" \
+       "$(wd_ct "$row" "$WDP")|$(WD_CT=$row wd_lib "$WD/ct" 'pane_workdir "$1" >/dev/null; echo $?' "$WDP")"
 done
 # #2640: only exit 1 is no answer. Any other exit gives no folder, and --dir says why and exits 4.
 is "#2640: a binary that exits 2 is asked once, gives no folder, and --dir exits 4 saying so" \
@@ -18368,15 +18379,16 @@ printf '#!/bin/sh\nexec sleep 15\n' > "$WD/hang"; chmod +x "$WD/hang"
 is "a board silent on --version for 2 s: no dir, exit 5 and the line that says so (#2152)" \
    "5|cockpit: cockpit-tui at $WD/hang did not answer --version within 2 s: $wd_fix" \
    "$(COCKPIT_TUI_BIN="$WD/hang" wd5 --dir "$WDP")"
-is "a pane that is gone prints nothing and asks nothing" "0 " "$(wd_ct ok %99999)"
+is "a pane that is gone is asked once, and the binary's exit 1 gives no folder" "1 " \
+   "$(wd_ct noagent %99999)"
 # pane_workdir answers 1 for a pane that is gone and for an id that is no pane (#1810), and
 # tmux-review --dir exits with it.
 is "tmux-review --dir exits 1, printing nothing, for a pane that is gone and an id that is none" \
    "1| 1|" "$(wd --dir %99999; printf '%s|' "$?") $(wd --dir nopane; printf '%s|' "$?")"
-# The shell keeps no agent test of its own (#2168): it asks the binary for every pane, and the
-# binary's exit 1 for a pane it does not count leaves the launch dir.
-is "a shell pane is asked too: the binary's exit 1 leaves its launch dir" "1 $WD/launch" \
-   "$(wd_ct noagent "$WDSH")"
+# The shell keeps no agent test of its own (#2168), nor a rule of its own (#2467): it asks the
+# binary for every pane, and the binary's answer stands.
+is "a shell pane is asked too, and the binary's answer stands" "1 $WD/other" \
+   "$(wd_ct ok "$WDSH")"
 WDST=$(wd_pane snooze)
 "$TMUX_REAL" -L "$WDS" set -p -t "$WDST" @panestate running >/dev/null 2>&1
 "$TMUX_REAL" -L "$WDS" set -p -t "$WDP" @cockpit_dir "$WD/launch" >/dev/null 2>&1
@@ -18440,6 +18452,8 @@ is "#2640: pane_workdir with a board that crashes: status 5, no folder, the line
    "5||cockpit-tui workdir failed for the pane $WDP" "$(wd_st crash)"
 is "#2640: pane_workdir with a board that exits 2: status 5, no folder, the line that says so" \
    "5||cockpit-tui workdir failed for the pane $WDP" "$(wd_st stale)"
+is "#2467: pane_workdir with a board whose tmux read failed (exit 3): status 2, no folder" \
+   "2||tmux could not read the pane $WDP" "$(wd_st x3)"
 is "#2640: tmux-review --dir with a board past its bound prints nothing and exits 4 saying so" \
    "1 |4|cockpit: cockpit-tui workdir took over 3 s for the pane $WDP" \
    "$(wd_ct x124 "$WDP")|$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=x124 wd5 --dir "$WDP")"
@@ -44900,13 +44914,12 @@ is "the glob is the one set, not the default" "|Cursor|OpenCode|claude|" \
 is "statusbar.conf: @cockpit_is_agent on cursor, OPENCODE, CLAUDE, snooze" "1 1 1 0 " \
     "$(ac_each '#{E:@cockpit_is_agent}')"
 
-# The board: cockpit-tui workdir exits 1 for a pane that is no agent (#470).
-ac_wd() {                     # ac_wd <pane> -> cockpit-tui workdir's exit code
-    local rc=0
-    TMUX="$ACSP,0,0" "$COCKPIT_TUI_BIN" workdir "$1" </dev/null >/dev/null 2>&1 || rc=$?
-    printf '%s' "$rc"
+# The board's agent test, cockpit-tui panes' agent field (#470, #2718): 1 for an agent's pane.
+ac_wd() {                     # ac_wd <pane> -> the board's agent field for it
+    TMUX="$ACSP,0,0" "$COCKPIT_TUI_BIN" panes id,agent </dev/null 2>/dev/null |
+        awk -F "$(printf '\037')" -v p="$1" '$1 == p { print $2 }'
 }
-is "the board: cursor, OPENCODE, CLAUDE are agents, snooze is not" "0 0 0 1" \
+is "the board: cursor, OPENCODE, CLAUDE are agents, snooze is not" "1 1 1 0" \
     "$(ac_wd "$ACU") $(ac_wd "$ACO") $(ac_wd "$ACL") $(ac_wd "$ACS")"
 
 # prefix t's popup: scripts/cockpit-agents, run on this server with no key to wait for (#2627).
@@ -46565,20 +46578,21 @@ is "no shipped file tests the agent glob on the raw #{pane_current_command}" "" 
         -prune -o -type f -print0 |
       xargs -0 grep -lF '#{m/i:*|#{pane_current_command}|*,#{@cockpit_agents_glob}}' 2>/dev/null |
       sed "s|^$DIR/||")"
-# The board and the shell agree: cockpit-tui workdir answers 0 for an agent, 1 for none.
-gs_agree() {                  # <pane> -> agree | board=<rc> shell=<is_agent>
-    local rc=0 a
-    TMUX="$GSK,0,0" "$COCKPIT_TUI_BIN" workdir "$1" </dev/null >/dev/null 2>&1 || rc=$?
+# The board and the shell agree: cockpit-tui panes' agent field (#2718) is 1 for an agent, 0 for
+# none, as the shell's @cockpit_is_agent.
+gs_agree() {                  # <pane> -> agree | board=<agent> shell=<is_agent>
+    local b a
+    b=$(TMUX="$GSK,0,0" "$COCKPIT_TUI_BIN" panes id,agent </dev/null 2>/dev/null |
+        awk -F "$(printf '\037')" -v p="$1" '$1 == p { print $2 }')
     a=$(gs display -p -t "$1" '#{E:@cockpit_is_agent}')
-    if { [ "$rc" = 0 ] && [ "$a" = 1 ]; } || { [ "$rc" = 1 ] && [ "$a" = 0 ]; }; then
-        printf agree; else printf 'board=%s shell=%s' "$rc" "$a"; fi
+    if [ -n "$b" ] && [ "$b" = "$a" ]; then printf agree; else printf 'board=%s shell=%s' "$b" "$a"; fi
 }
 is "the board and the shell say the same of ./claude ./codex <abs> <plain>" \
    "agree agree agree agree" \
    "$(gs_agree "$GS_RC") $(gs_agree "$GS_RX") $(gs_agree "$GS_AB") $(gs_agree "$GS_PL")"
 # And of a pane that is no agent: both say no, not both yes.
 GS_NO=$(gs display -p -t t:0 '#{pane_id}')
-is "and of a pane that is no agent (a sleep): board 1, shell 0" "agree|0" \
+is "and of a pane that is no agent (a sleep): board 0, shell 0" "agree|0" \
    "$(gs_agree "$GS_NO")|$(gs display -p -t "$GS_NO" '#{E:@cockpit_is_agent}')"
 # A glob token holding a slash no longer matches (#840's one narrowing): the test sees the
 # basename, so |x/claude| meets claude, not x/claude. Stated in docs/reference/options.md.
