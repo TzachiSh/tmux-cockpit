@@ -509,8 +509,10 @@ fn without(run: &Run) -> String {
 /// make, and every saved session comes from new-session (#1957). The steps write to the server
 /// `w` names, whatever the plan read. A session or window tmux refuses to make is read again
 /// ([`rematch`], #2429, #2431): when the session is there then, its windows are matched as a
-/// live session's, and a window whose fate the read changed is tried again, once. The report, and
-/// the exit code: 0 no pane failed, 3 some did, 4 every pane to restore did.
+/// live session's, and a window whose fate the read changed is tried again, once. A session whose
+/// `new-session` tmux did not answer in 2 s may be there: none of its windows is made, and their
+/// panes fail with that line (#2695). The report, and the exit code: 0 no pane failed, 3 some did,
+/// 4 every pane to restore did.
 pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32), String> {
     if w.readonly() {
         return Err("COCKPIT_READONLY is set: nothing restored".into());
@@ -531,16 +533,30 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
     let mut starts = Starts { n: 0, of };
     // the windows tried again after a refusal, each once
     let mut retried = BTreeSet::new();
+    // the sessions whose new-session tmux did not answer, and its line
+    let mut late_sessions: BTreeMap<String, String> = BTreeMap::new();
     // by index, as a window tmux refused runs again
     let mut k = 0;
     while k < p.windows.len() {
         let win = &mut p.windows[k];
+        if let Some(said) = late_sessions.get(&win.session) {
+            for pn in 0..win.panes.len() {
+                if matches!(win.panes[pn].fate, PaneFate::Restore { .. } | PaneFate::Running { .. }) {
+                    unstarted(win, pn, said.clone(), &mut starts);
+                }
+            }
+            k += 1;
+            continue;
+        }
         let new_session = to_make.contains(&win.session) && !made_sessions.contains(&win.session);
         match add_window(w, win, new_session, &mut starts) {
             Added::Made if new_session => {
                 made_sessions.insert(win.session.clone());
             }
             Added::Made | Added::NotMade => {}
+            Added::LateSession(said) => {
+                late_sessions.insert(win.session.clone(), said);
+            }
             Added::Refused { said, made } => {
                 let again = if retried.insert(k) { rematch(w, &p.windows, k) } else { Ok(None) };
                 match again {
@@ -855,14 +871,18 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
 enum Added {
     Made,
     NotMade,
-    /// tmux refused the `new-session` or `new-window` that makes it, in these words
-    /// ([`failed_line`]). No pane of `made`, the panes to make, has failed yet: the caller reads the
-    /// server again ([`rematch`]). A write tmux did not answer is never this: the window may still
-    /// land, so it is not made again ([`Unmade::Late`], #2695).
+    /// tmux refused the `new-session` or `new-window` that makes it, in these words, after
+    /// `tmux: `. No pane of `made`, the panes to make, has failed yet: the caller reads the server
+    /// again ([`rematch`]). A write tmux did not answer is never this: the window may still land,
+    /// so it is not made again ([`Unmade::Late`], #2695).
     Refused {
         said: String,
         made: Vec<usize>,
     },
+    /// tmux did not answer the `new-session` that makes it in 2 s, so the session may be there:
+    /// its panes failed with this line, and the caller makes no other window of that session
+    /// (#2695).
+    LateSession(String),
 }
 
 /// The steps of one window the plan adds, each failure on its pane or in the window's notes.
@@ -932,8 +952,8 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             Ok(found) => found,
             Err(Unmade::Refused(said)) => return Added::Refused { said, made },
             Err(Unmade::Late(said)) => {
-                fail_made(win, &made, said, starts);
-                return Added::NotMade;
+                fail_made(win, &made, said.clone(), starts);
+                return if new_session { Added::LateSession(said) } else { Added::NotMade };
             }
             Err(Unmade::Unlisted(why)) => {
                 fail_made(win, &made, format!("not made: {why}"), starts);
@@ -1015,13 +1035,6 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<(), WriteError> {
     w.write(&args).map(drop)
 }
 
-/// A failed write's line: tmux's words after `tmux: `, or, when tmux did not answer, that it may
-/// still land (#2695). [`make`] gives it a refusal alone: a late write there is listed after, and
-/// what it did not find takes [`late_line`]'s words.
-fn failed_line(e: WriteError) -> String {
-    e.refused_as(|s| format!("tmux: {s}"))
-}
-
 /// What pane `p` runs that the restore waits for ([`await_start`]), as the report names it, with
 /// the session id a Claude's pane is marked with. `None` for a pane not waited for.
 fn waited(p: &PanePlan) -> Option<(String, Option<String>)> {
@@ -1065,7 +1078,7 @@ struct Listed {
 enum Unmade {
     /// The listing before the write failed, in these words: nothing was made.
     Unlisted(String),
-    /// tmux refused the write, in [`failed_line`]'s words: nothing is listed after it.
+    /// tmux refused the write, in its words after `tmux: `: nothing is listed after it.
     Refused(String),
     /// tmux did not answer the write in 2 s, and the listing after it found nothing it made, in
     /// [`late_line`]'s words: it may still land, so nothing makes it again (#2695).
@@ -1098,9 +1111,13 @@ enum Find<'a> {
 /// server's [`sessions`] hold no `session`, and [`Unmade::Lost`] when they hold it or cannot be
 /// read. Two or more new panes are [`Unmade::Lost`], naming them: none is taken by a guess. A write
 /// tmux did not answer in 2 s is listed after as well (#2695): the one new pane found where `find`
-/// says is the one it made, and finding none, or a listing that fails, is [`Unmade::Late`], as it
-/// may still land. For a `new-window`, another client could have made the one window at its index
-/// in those 2 s, and that window is then taken for the new one.
+/// says is the one it made. When it finds none, or the listing fails, the write is
+/// [`Unmade::Late`], as it may still land. A `new-session` tmux did not answer is [`Unmade::Late`]
+/// with no listing: with none before it, every pane of the session would count as new, another
+/// client's too. Three cases are left, each inside those 2 s: a window another client made at a
+/// `new-window`'s index is taken for the new one, a pane another client split into the window is
+/// taken for a split's, and so is a pane of an earlier late split of this restore's that lands
+/// then.
 fn make(w: &dyn super::World, args: &[String], session: &str, find: Find) -> Result<Option<Listed>, Unmade> {
     let before = match find {
         Find::Session => Vec::new(),
@@ -1114,8 +1131,9 @@ fn make(w: &dyn super::World, args: &[String], session: &str, find: Find) -> Res
     };
     let late = match write(w, args) {
         Ok(()) => None,
+        Err(e @ WriteError::Late(_)) if matches!(find, Find::Session) => return Err(Unmade::Late(late_line(e, find))),
         Err(e @ WriteError::Late(_)) => Some(e),
-        Err(e) => return Err(Unmade::Refused(failed_line(e))),
+        Err(WriteError::Refused(s)) => return Err(Unmade::Refused(format!("tmux: {s}"))),
     };
     let after = match listing(w, session) {
         Ok(after) => after,
@@ -2908,26 +2926,38 @@ mod tests {
         assert_eq!(code, 0);
     }
 
-    /// #2695: a `new-session` tmux makes but does not answer in 2 s is found by the listing after
-    /// it: its panes are restored.
+    /// #2695: a `new-session` tmux does not answer in 2 s is not listed, even when tmux made it:
+    /// with no listing before it, another client's panes would count as new. Its window and the
+    /// session's other window fail with the late line, and no second `new-session` is sent.
     #[test]
-    fn a_late_new_session_the_listing_finds_is_taken_as_made() {
-        let (_t, w, r) = rig("latesessionmade", &[]);
+    fn a_late_new_session_fails_its_whole_session_and_is_not_sent_again() {
+        let (_t, w, r) = rig("latesessionall", &[]);
         let (a, b) = (format!("{r}/a"), format!("{r}/b"));
         w.made_late_on.borrow_mut().push("new-session".into());
-        put(
-            &w,
-            one_window(vec![
-                pane_json(0, Some(&a), "", Value::Null),
-                pane_json(1, Some(&b), "", Value::Null),
-            ]),
-        );
+        put(&w, two_windows(&a, &b));
         let (report, code) = restore(&w, "latest").unwrap();
-        assert!(
-            report.ends_with("restored 2 of 2 panes, 0 already there or running, 0 failed\n"),
-            "{report}"
-        );
-        assert_eq!(code, 0);
+        let count = |c: &str| writes(&w).iter().filter(|a| a[0] == c).count();
+        assert_eq!((count("new-session"), count("new-window")), (1, 0), "{:?}", writes(&w));
+        let late = "failed: tmux did not answer new-session in 2 s; it may still do it, so the session may be there: look before you restore again";
+        for at in ["s:0.0", "s:1.0", "s:1.1"] {
+            assert!(report.contains(&format!("{at}  {late} (shell)\n")), "{at}: {report}");
+        }
+        assert_eq!(code, 4);
+    }
+
+    /// #2695: a `new-window` tmux does not answer in 2 s whose listing after it fails may still
+    /// land: its panes fail with the late line, not with the listing's words.
+    #[test]
+    fn a_late_new_window_whose_listing_fails_fails_with_the_late_line() {
+        let (_t, w, r) = rig("latewindowunlisted", &[]);
+        let (a, b) = (format!("{r}/a"), format!("{r}/b"));
+        w.late_on.borrow_mut().push("new-window".into());
+        // the listings: 0 after the new-session, 1 before the new-window, 2 after it
+        w.refused_lists.borrow_mut().push(2);
+        put(&w, two_windows(&a, &b));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let late = "s:1.0  failed: tmux did not answer new-window in 2 s; it may still do it, so the window may be there: look before you restore again (shell)\n";
+        assert!(report.contains(late), "{report}");
     }
 
     /// #2695: a split tmux makes but does not answer in 2 s is found by the listing after it, in

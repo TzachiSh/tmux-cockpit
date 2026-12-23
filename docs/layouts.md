@@ -955,14 +955,20 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   The refused window is tried again once, and only when the read changed its fate: it is there
   now, or is added at another index or into the session that is there now. Else its panes fail
   with tmux's words. When that read fails or leaves rows out, a pane's line adds the read's error
-  to tmux's words. A `new-session`, `new-window` or split tmux does not answer in 2 s is listed
-  after as well (#2695): the one new pane found where the restore looks is taken as made, as for
-  an answered write. Finding none, its panes fail with `tmux did not answer new-window in 2 s; it
-  may still do it, so the window may be there: look before you restore again` (`the session` for a
-  `new-session`, `the pane` for a split), and nothing reads the server or makes it again: a window
-  that lands later would be placed at another index there, and its Claude resumed a second time.
-  One case is left. Another client that makes a window at that very index during such a 2 s stall
-  has its window taken as the new one, and the restore splits into it.
+  to tmux's words. A `new-window` or split tmux does not answer in 2 s is listed after as well
+  (#2695): the one new pane found where the restore looks is taken as made, as for an answered
+  write. When it finds none, or the listing fails, its panes fail with `tmux did not answer
+  new-window in 2 s; it may still do it, so the window may be there: look before you restore
+  again` (`the pane` for a split), and nothing reads the server or makes it again: a window that
+  lands later would be placed at another index there, and its Claude resumed a second time. A
+  `new-session` tmux does not answer is not listed, as with no listing before it every pane of
+  the session would count as new, another client's too. Its window and every other window of
+  that session fail with `..., so the session may be there: look before you restore again`, and
+  no second `new-session` is sent; a restore run after it finds the session and matches its
+  windows. Three cases are left, each inside such a 2 s stall. A window another client makes at
+  that very index is taken as the new window, and the restore splits into it. A pane another
+  client splits into the window is taken as a split's pane, and so is a pane of an earlier late
+  split of the restore's own that lands then.
 - **What a pane runs.** Claude Code: the words that resume its session (`resume::words_under`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
   rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' 'ANTHROPIC_CONFIG_DIR=<none>'
