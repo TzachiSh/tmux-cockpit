@@ -15,7 +15,9 @@ its own is offered.
 **One candidate opens at once**, a folder included: there is nothing to choose,
 so no popup appears. **Several** open a `cockpit-tui pick` popup with the list:
 `↵` opens the highlighted row, `esc` cancels, and typing filters. When the line
-yields nothing, the status line says so and no popup appears.
+yields nothing, the status line says so and no popup appears. When tmux refuses the popup,
+as for a `@cockpit_popup_width` wider than the client, the status line of the client that
+clicked says so with tmux's words (#2629).
 
 It reads `file:12:3`, `file:12`, `file(12,3)` (tsc), `a/file` (git diff),
 `~/file` and absolute paths, and strips the quotes, brackets and trailing commas
@@ -49,7 +51,8 @@ or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
 `.ignore` and git's global excludes hide (shown entries are drawn dim; `.git` is
 never listed). The footer names both keys and their state. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
 absolute path (a folder's too), `esc` leaves. The header shows the folder, cut on
-the left when it is long, and browsing above the repo root is allowed.
+the left when it is long, and browsing above the repo root is allowed. A popup tmux refuses
+is said on that client's status line, as the picker's is.
 
 `↵` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
 browser's popup), on a touch client too; `@cockpit_md_view off` sends it to the editor

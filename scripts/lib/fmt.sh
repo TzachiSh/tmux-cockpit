@@ -225,13 +225,6 @@ popup_cmd() {                 # <word>... -> the command
   printf '%s%s' "$COCKPIT_POPUP_MARK" "$(shq_words "$@")"
 }
 
-# A popup's command that runs a shell script (#1441, #1456): /bin/sh runs <script> with the
-# args as $1 on, since fish has no read -r and refuses the rest of the syntax a script holds.
-popup_sh() {                  # <sh script> <arg>... -> the command
-  local s=$1; shift
-  popup_cmd /bin/sh -c "$s" sh "$@"
-}
-
 # Whether tmux opens a popup W by H (#2565). tmux 3.8 opens none under 3 cells, and says nothing
 # and exits 0 (popup.c:585-586, then cmd-display-menu.c:696-697), so the caller says it before it
 # asks. 1, with the reason in REPLY, for a size under 3 either way.

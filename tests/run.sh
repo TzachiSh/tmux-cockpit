@@ -1807,14 +1807,10 @@ echo "== cockpit.tmux's popups open under a default-shell that reads plain words
 # popup.c:649-651, job.c:96-106 and :182-185), and fish refuses a whole line that holds sh syntax
 # it lacks. Each popup held some: the stored pane's ${TMUX##*,} (b, i, f, w and r), the info
 # popup's g=$(...) and ${g:+...}, and the agents popup's read -r. The keys' popups now open through
-# key-popup's popup_open and popup_cmd, and lib/fmt.sh's popup_sh is left to the review popup. It
-# gives that shell the mark and shq'd words only, and /bin/sh runs the script: each word arrives
-# whole.
+# key-popup's popup_open and popup_cmd, and so does the review popup, whose words run its script
+# under /bin/sh (#2629). That shell gets the mark and shq'd words only. The #1441 rows run the
+# review popup's command under the same stand-in.
 FWD=$(mktmpd); words_shell "$FWD"
-is "popup_sh: a ', a \\, a blank and a #{} reach the script whole under the stand-in (#1456)" \
-   "[a'b][c\\d][e f][#{x}]" \
-   "$("$FWD/zzstub-words" -c "$(. "$DIR/scripts/lib/fmt.sh" &&
-       popup_sh 'printf "[%s]" "$@"' "a'b" 'c\d' 'e f' '#{x}' 2>/dev/null)" 2>&1)"
 # A server whose default-shell is the stand-in, a client on it, and a stub cockpit-tui that logs
 # each call (the board's -c is its caller's, as in #494's block). A key's popup must reach it.
 if need_tmux "popups under a plain-words default-shell"; then :; else
@@ -41366,6 +41362,60 @@ rc=0" "$(ol_gone "$OLD/dead,0,0")"
 "$TMUX_REAL" -L "$OLO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OLS" kill-server >/dev/null 2>&1
 unset -f ol_row ol_log ol_new ol_said ol_gone; unset ol_fix ol_n0
+fi
+
+echo "== a popup tmux refuses is said, never dropped (#2629) =="
+# tmux-open-path's files browser and click picker ran display-popup and dropped what tmux said,
+# under run-shell -b, whose stderr goes nowhere (tmux 3.8 job.c). --request sent it to /dev/null,
+# and the empty rc then exited 0. Each now opens through lib/fmt.sh's popup_open. Here one real
+# client, 80x24, is attached, and @cockpit_popup_width is 500: tmux refuses a width over the
+# client in words, "width too large" (cmd-display-menu.c:612, arguments.c:1094). A status-line
+# message is logged as "CLIENT message: TEXT" (status.c:361-362), newest first, so each row
+# counts the log before the run and reads only the lines after it.
+if need_tmux "popups tmux refuses"; then :; else
+PRS="cockpit-pr2629-$$"; PRO="cockpit-pr2629o-$$"; SOCKS="$SOCKS $PRS"; PRD=$(mktmpd)
+mkdir -p "$PRD/bin" "$PRD/st" "$PRD/r"
+( cd "$PRD/r" && git init -q -b main . && printf 'a\n' > f && printf 'b\n' > g && git add f g &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$PRD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" set -g @cockpit_popup_width 500 >/dev/null 2>&1
+PRP=$("$TMUX_REAL" -L "$PRS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+# The click line names two files of the repo, so the click opens the picker.
+"$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see f and g' >/dev/null 2>&1
+printf '#!/bin/sh\nexec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$PRS")" > "$PRD/bin/tmux"
+# A board that runs and gives no declared folder, so the pane's own is used.
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\nexit 1\n' \
+    > "$PRD/bin/cockpit-tui"
+chmod +x "$PRD/bin/tmux" "$PRD/bin/cockpit-tui"
+rc_host "$PRS" "$PRO" 80x24 s || bad "a real client attaches to the #2629 server" "1 client" \
+    "$(rc_count "$PRS") clients"
+PRC=${RC_CLIENTS[0]:-}
+pr_log() { "$TMUX_REAL" -L "$PRS" show-messages 2>/dev/null; }
+# <script> <arg>... -> its exit|how many lines tmux logged on PRC since the run began that are
+# tmux's refusal, said by cockpit. Its stderr is kept in err.
+pr_run() {
+    local s=$1 n0 rc l n
+    shift
+    l=$(pr_log); n0=$(grep -c '' <<< "$l")
+    env -u TMUX -u TMUX_PANE PATH="$PRD/bin:$PATH" COCKPIT_TUI_BIN="$PRD/bin/cockpit-tui" \
+        XDG_STATE_HOME="$PRD/st" "$DIR/scripts/$s" "$@" </dev/null >/dev/null 2>"$PRD/err"; rc=$?
+    l=$(pr_log); n=$(grep -c '' <<< "$l")
+    l=$(head -n "$((n - n0))" <<< "$l")
+    printf '%s|%s' "$rc" \
+        "$(grep -cxF -- "$PRC message: cockpit: tmux opened no popup: width too large" <<< "$l")"
+}
+is "#2629: the files browser's popup tmux refuses is said on the client that asked, with tmux's words" \
+   "0|1" "$(pr_run tmux-open-path --folder "$PRC" "$PRP")"
+is "#2629: the click picker's popup tmux refuses is said on the client that clicked, with tmux's words" \
+   "0|1" "$(pr_run tmux-open-path "$PRC" "$PRP")"
+pr_o=$(pr_run tmux-review --request "$PRP")
+is "#2629: --request's popup tmux refuses exits 1 with tmux's words as its last stderr line" \
+   "1|0|tmux-review: tmux opened no popup: width too large" "$pr_o|$(tail -n 1 "$PRD/err")"
+unset -f pr_log pr_run
+"$TMUX_REAL" -L "$PRO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" kill-server >/dev/null 2>&1
+rm -rf "$PRD"; unset PRS PRO PRD PRP PRC pr_o
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
