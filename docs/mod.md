@@ -10,7 +10,7 @@ receiving half of the wake limit (see Wake limit), a tool that sends a
 message to another session and wakes it (see Send tool), the account
 mod, which sends a pane's model requests on the account the cockpit bills it
 to (see Account switch), and the draft mark, which tells auto mode whether the
-person has text in the prompt box (see Draft mark).
+pane holds text of the person's that a restart would lose (see Draft mark).
 
 Its plugin name and its folder are both `cockpit-events`. Claude Code reserves
 plugin names that start with `claude-` for Anthropic's own plugins.
@@ -695,9 +695,10 @@ no `prompt.*` event but `compose`, `section`, `context` and `attachment`
 user's mod don't run").
 
 The mark is `0 <pid>:<start>` while the box is empty and `1 <pid>:<start>`
-while it holds text, naming the claude the mod runs in by the `CLAUDE_PID`
-that `$.process.hookEnv()` gives, as the account mod's `loaded` mark does. It
-holds no text. At the session's start the mod writes the box as it stands
+while it holds text or a queued prompt is counted (below), naming the claude
+the mod runs in by the `CLAUDE_PID` that `$.process.hookEnv()` gives, as the
+account mod's `loaded` mark does. It holds no text. At the session's start
+the mod writes the box as it stands
 (`$.prompt.read()`), since a start also comes at an enable or a reload with
 text in the box. Then each edit writes the box it leaves, and each
 `prompt.change` but one of kind `clear` the box as it stands. A clear keeps
@@ -711,6 +712,23 @@ clear, or an unload came while it ran, as that one marked a newer box. A clear
 marks nothing, so a read it came during still writes the box it read. An
 unload of the plugin (`session.end`, reason `unload`) unsets the mark, and its
 end waits for that write.
+
+A prompt the person sends while a turn runs (`prompt.submit` with a `turnId`)
+waits in Claude Code's queue: it goes into the running turn, or starts a turn
+of its own once that turn ends, a moment after its Stop wrote `done` (#2806).
+A restart in that moment would lose it, so the mark is `1` while such a prompt
+is counted, whatever the box holds: `1` is text of the person's that a restart
+would lose, typed or queued. The count goes up as the prompt is sent, before
+the hooks beneath it, and a prompt they dropped is taken off. A main turn's
+start takes one off. A main turn's end with one counted waits 10 s
+(`$.clock.after`) for the turn it starts, and with no main turn started by
+then the count goes: in Claude Code's logs a queued prompt's turn started 0.04
+to 2.82 s after the Stop before it. A prompt that went into the turn starts no
+turn, and no row of the mods API tells it from a notification that went in, as
+the API types name both the engine's (`PromptAttachmentOrigin`). A prompt sent
+with no turn running empties the count, as the queue goes out by itself, and
+so do the session's start and an unload. Each change of the count reads the
+box again, through the same read, so a read already running writes nothing.
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
@@ -730,12 +748,13 @@ Auto mode trusts a `0` only for the claude `@cockpit_claude_pid` names, so
 a `0` that outlives its claude, one killed with no `SessionEnd`, leaves the
 pane. A restart and a `SessionEnd` unset the mark, but for a `/clear` or a
 resume, after which the same claude goes on. An unset mark is a pane auto
-mode leaves: nobody can tell whether someone types there.
+mode leaves: nobody can tell whether it holds text a restart would lose.
 
 ## How it runs
 
 - `register.js` hooks `turn.start` and `turn.complete`, and keeps no state
-  between those events.
+  between those events. A main turn's start and end also go to `draft.js`'s
+  count of queued prompts (see Draft mark).
   At a main turn's end it first awaits `account.js`'s mark for that turn.
   It also holds the mod's one `session.start` hook: a second one with no
   matcher is refused at load, "a repeat throws" (API types, On). That hook

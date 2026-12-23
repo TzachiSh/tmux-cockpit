@@ -437,13 +437,15 @@ reaches 100% before a turn fails on its limit. If it does not, the turn stops on
 the reading does not close the account, and auto mode leaves the pane: the log then says that the
 turn failed on `rate_limit` and what the reading said.
 
-Auto mode restarts no pane someone may be typing in (#2673). The account mod writes `@cockpit_draft`
-on its pane, never the text: `0 <pid>:<start>` while the prompt box is empty and `1 <pid>:<start>`
-while it holds text, each naming the claude the mod runs in as `@cockpit_claude_pid` does. Auto mode
-restarts a pane only while the mark reads `0` for the claude in `@cockpit_claude_pid` and
-`@panestate` reads `done` or `error`, all read in the same tmux call as the restart. Anything else
-leaves the pane, and the log says why: `... was not restarted under <b>: a prompt is being typed in
-it; auto mode restarts no pane someone may be typing in, and m restarts it by hand`. The other
+Auto mode restarts no pane that may hold text a restart would lose (#2673, #2806). The account mod
+writes `@cockpit_draft` on its pane, never the text: `1 <pid>:<start>` while the prompt box holds
+text or a prompt the person sent while a turn ran waits in Claude Code's queue, and
+`0 <pid>:<start>` when neither does, each naming the claude the mod runs in as `@cockpit_claude_pid`
+does. Auto mode restarts a pane only while the mark reads `0` for the claude in
+`@cockpit_claude_pid` and `@panestate` reads `done` or `error`, all read in the same tmux call as
+the restart. Anything else leaves the pane, and the log says why: `... was not restarted under <b>:
+it holds text a restart would lose, typed in its prompt box or queued behind its turn; auto mode
+restarts no pane that may hold text a restart would lose, and m restarts it by hand`. The other
 reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
 ended with no `SessionEnd` leaves, and a turn that started. Its next turn end, or the next closing
 edge, tries again. A move through the account mod restarts nothing and reads no mark, and `m`
