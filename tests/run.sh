@@ -28772,10 +28772,21 @@ printf '%s\n' made-up > "$akd/profile/active_config"
 "$TMUX_REAL" -L "$AK" set-environment -g ANTHROPIC_CONFIG_DIR "$akd/profile" >/dev/null 2>&1
 aknone="$akd/state/tmux-cockpit/anthropic-none"
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+# #2810: the outer pane gets the attach client's output through slow, which hands it on in
+# 128-byte pieces, 50 ms apart while slow.on exists, so the picker's first draw lands top to
+# bottom over a second or two: row 3 shows well before the footer under it. script gives the
+# client its terminal.
+printf '%s\n' '#!/usr/bin/env bash' 'while :; do' \
+    '    IFS= read -r -t 0.05 -N 128 c; rc=$?' '    printf "%s" "$c"' \
+    '    [ "$rc" -eq 0 ] || [ "$rc" -gt 128 ] || exit 0' '    [ ! -e "$1" ] || sleep 0.05' \
+    'done' > "$akd/slow"
+chmod +x "$akd/slow"
 if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814)"; then
     "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
-        "TERM=xterm-256color exec $TMUX_REAL -L $AK attach -t t" >/dev/null 2>&1
+        "script -qfec 'TERM=xterm-256color exec $TMUX_REAL -L $AK attach -t t' /dev/null | $akd/slow $akd/slow.on" \
+        >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$AK" list-clients -F '#{client_name}'
+    : > "$akd/slow.on"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*3     5h *'
     akm=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
@@ -28789,6 +28800,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         *"a add"*) ok "the picker's a adds an account (#1815)" ;;
         *) bad "the picker's a adds an account (#1815)" "a add in its footer" "$akm" ;;
     esac
+    rm -f "$akd/slow.on"
     # #1846: rows fill in as the answers come. 5's claude says it is not logged in, and 6's says
     # nothing the picker can read. Every folder is asked, main with no CLAUDE_CONFIG_DIR.
     until_cap "$AKO" o '*5     not logged in*6     login unknown*'
