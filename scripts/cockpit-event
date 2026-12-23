@@ -64,7 +64,7 @@ event() {
     [ "$f_kind" = '"turn.end"' ] || [ -z "$f_outcome" ] || return 1
     [ "$f_kind" = '"tool.end"' ] || [ -z "$f_failed" ] || return 1
     case $f_kind in
-        '"turn.start"') REQ=wake ;;
+        '"turn.start"') REQ=turn-start ;;
         '"tool.start"') REQ=running ;;
         '"tool.end"') REQ=running ;;    # failed or not: a tool's failure is not the turn's (#1331)
         '"input.needed"') REQ=needs-input ;;

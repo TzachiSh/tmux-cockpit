@@ -431,7 +431,14 @@ pub enum Req {
     Gone(String),
     Interrupted,
     InputEnded,
+    /// TeammateIdle's wake: done, or no state, to running, with the review mark and an error kept.
     Wake,
+    /// A main turn's start, cockpit-event's `turn.start` (#2799): running from done, error or no
+    /// state, never over a waiting ask, and the review mark dropped, as entering running does. Error
+    /// too: Claude Code starts a turn on its own after a failed one, an auto continuation once a
+    /// usage limit resets, with no prompt hook, and a prompt queued during a turn runs after its
+    /// Stop with no prompt hook of its own, as its UserPromptSubmit ran at Enter.
+    TurnStart,
     /// UserPromptSubmit: running, after `@cockpit_bg` is unset ([`bg_clear`]).
     Prompt,
     /// SubagentStart: running, but never over a waiting ask with a key (#1403).
@@ -558,7 +565,7 @@ impl Req {
             "off" => Req::Off(None),
             "interrupted" => Req::Interrupted,
             "input-ended" => Req::InputEnded,
-            "wake" => Req::Wake,
+            "turn-start" => Req::TurnStart,
             _ => return None,
         })
     }
@@ -904,6 +911,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 /// byte for byte, which the pin rows hold, for each verb a hook still sends.
 /// - running is refused when the pane already reads running, and drops the review mark, as entering
 ///   running means a turn started. wake lifts done, or no state, to running and keeps the mark.
+///   turn-start lifts done, error or no state to running and drops the mark (#2799).
 ///   Prompt is running after [`bg_clear`]. SubagentStart is running, refused over needs-input that
 ///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403). PreTool and
 ///   PostTool are running that ends such an ask only on its key ([`keyed`], [`ask_test`]).
@@ -919,7 +927,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 ///   (#1330). input-ended is interrupted's, only over needs-input whose ask's key is the main
 ///   thread's, `/<tool>` (#1332, #1403).
 /// - Every state but needs-input clears the stamp, and every one that leaves a turn or ends it
-///   (running, wake, off, interrupted, input-ended, idle) drops the ask and its key.
+///   (running, wake, turn-start, off, interrupted, input-ended, idle) drops the ask and its key.
 ///
 /// `mark` is the state write's place among the marked calls of its tmux call ([`mark_clause`],
 /// #2719), none for no mark.
@@ -977,6 +985,10 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::PreTool(c) => (keyed(&ask_test(c, None)), running(pane, mark)),
         Req::PostTool(c, t) => (keyed(&ask_test(c, Some(t))), running(pane, mark)),
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
+        Req::TurnStart => (
+            "#{?#{@panestate},#{m/r:^(done|error)$,#{@panestate}},1}".into(),
+            running(pane, mark),
+        ),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => ("#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}".into(), set("done")),
         Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
@@ -1160,7 +1172,9 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
 fn sets(r: &Req) -> Option<&'static str> {
     match r {
         Req::NeedsInput | Req::Asked(_) | Req::Notice(_) | Req::Relayed { msg: Some(_), .. } => Some("needs-input"),
-        Req::Running | Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Wake => Some("running"),
+        Req::Running | Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Wake | Req::TurnStart => {
+            Some("running")
+        }
         Req::Error | Req::Failed(_) => Some("error"),
         Req::Done | Req::Stopped => Some("done"),
         _ => None,
@@ -1468,7 +1482,7 @@ pub fn main(args: &[String]) -> i32 {
         },
         _ => {
             out::err_line(
-                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|wake %N",
+                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start %N",
             );
             2
         }
@@ -1575,7 +1589,7 @@ mod tests {
             assert!(size(&with) - size(&without) < 100, "{r:?}: {} over {}", size(&with), size(&without));
             assert!(size(&with) < 12_200, "{r:?}: {} bytes", size(&with));
         }
-        for r in [Req::Running, Req::Wake, Req::Done, Req::Error, Req::NeedsInput] {
+        for r in [Req::Running, Req::Wake, Req::TurnStart, Req::Done, Req::Error, Req::NeedsInput] {
             let c = request_call("%3", r.clone(), Some(7), Some(0));
             assert!(size(&c) < 12_200, "{r:?}: {} bytes", size(&c));
         }
@@ -1864,6 +1878,7 @@ mod tests {
         let relayed = Req::Relayed { msg: None, view: true };
         for r in [
             Req::Wake,
+            Req::TurnStart,
             Req::Running,
             Req::NeedsInput,
             Req::Error,
@@ -2069,15 +2084,28 @@ mod tests {
             ("off", Req::Off(None)),
             ("interrupted", Req::Interrupted),
             ("input-ended", Req::InputEnded),
-            ("wake", Req::Wake),
+            ("turn-start", Req::TurnStart),
         ] {
             assert_eq!(Req::of(w), Some(r), "{w:?}");
         }
-        for w in ["notify", "recount", "Running", "input_ended", ""] {
+        for w in ["notify", "recount", "Running", "input_ended", "wake", ""] {
             assert_eq!(Req::of(w), None, "{w:?}");
         }
         assert_eq!(main(&[String::from("running"), String::from("3")]), 2);
         assert_eq!(main(&[String::from("running")]), 2);
+    }
+
+    /// #2799: turn-start lifts done, error or no state, and leaves running and a waiting ask. Its
+    /// body is running's, which drops the review mark, then the stamp and the ask cleared.
+    #[test]
+    fn turn_start_lifts_done_error_or_none_and_drops_the_review_mark() {
+        let body = format!("{}{}{}", running("%3", None), since_clear("%3"), ask_unset("%3"));
+        let when = "#{?#{@panestate},#{m/r:^(done|error)$,#{@panestate}},1}";
+        assert_eq!(
+            request_call("%3", Req::TurnStart, None, None),
+            guard("%3", when, &format!("{}{}", quoted(&body), tail("%3")))
+        );
+        assert!(body.contains("set-option -pqu -t %3 @cockpit_review"), "{body}");
     }
 
     /// interrupted and input-ended have no hook, so no pin row: interrupted runs from any state and
