@@ -275,18 +275,44 @@ while :; do
                 # empty after a signal, so the line names the signal, a number on Linux.
                 keep="cockpit: the resume of ${want:0:8} ended with"
                 keep+=" #{?pane_dead_signal,signal #{pane_dead_signal},status #{pane_dead_status}}."
-                new=$(tmux split-window -P -F '#{pane_id}' -t "$target" -c "$(fesc "$dir")" \
+                # #2746: the split prints nothing. tmux's format time limit could cut a -P -F answer
+                # while the pane was made, and the board said not resumed while claude ran. The
+                # second set-option marks the new pane with @cockpit_made, a token of the board's
+                # pid and a count of its splits, and the pane is the row of cockpit-tui panes that
+                # holds it. tui_panes runs in the $( ) and prints its rows or REPLY there, so its
+                # cleanup_traps does not replace the board's own.
+                made_n=$((${made_n:-0} + 1))
+                tok="b$$n$made_n"
+                if ! tmux split-window -t "$target" -c "$(fesc "$dir")" \
                     -m "$keep A key closes this pane." "$run" \; \
-                    set-option -p remain-on-exit failed-key 2>/dev/null)
-                if is_pane "$new"; then
-                    log "resumed session $want in $new beside $target"
-                    tmux switch-client -c "$CLIENT" -t "$new" 2>/dev/null || true
-                    tmux select-window -t "$new" 2>/dev/null
-                    tmux select-pane -t "$new" 2>/dev/null
-                    exit 0
+                    set-option -p remain-on-exit failed-key \; \
+                    set-option -p @cockpit_made "$tok" 2>/dev/null; then
+                    printf '✕ cockpit: not resumed: tmux would not split %s\n' \
+                        "$(label_ask "$target")" > "$note"
+                elif ! rows=$(tui_panes id,made || { printf '%s' "$REPLY"; exit 1; }
+                        printf '%s' "$PANE_ROWS"); then
+                    printf '✕ cockpit: cannot tell whether the resume of %s started: %s\n' \
+                        "${want:0:8}" "$rows" > "$note"
+                else
+                    new='' n=0
+                    while IFS=$'\x1f' read -r id made; do
+                        [ "$made" != "$tok" ] || { new=$id; n=$((n + 1)); }
+                    done <<< "$rows"
+                    if [ "$n" = 1 ]; then
+                        tmux set-option -p -u -t "$new" @cockpit_made 2>/dev/null
+                        log "resumed session $want in $new beside $target"
+                        tmux switch-client -c "$CLIENT" -t "$new" 2>/dev/null || true
+                        tmux select-window -t "$new" 2>/dev/null
+                        tmux select-pane -t "$new" 2>/dev/null
+                        exit 0
+                    elif [ "$n" = 0 ]; then
+                        printf '✕ cockpit: the resume of %s closed its pane at once\n' \
+                            "${want:0:8}" > "$note"
+                    else
+                        printf '✕ cockpit: %s panes hold the mark %s of the resume of %s\n' \
+                            "$n" "$tok" "${want:0:8}" > "$note"
+                    fi
                 fi
-                printf '✕ cockpit: not resumed: tmux would not split %s\n' \
-                    "$(label_ask "$target")" > "$note"
             fi
             ;;
         # #1725: the board's `m`. `cockpit-tui accounts switch` moves the pane's claude to the

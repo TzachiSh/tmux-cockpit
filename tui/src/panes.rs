@@ -1,20 +1,21 @@
 //! `cockpit-tui panes <name>[,<name>...]` (#2718): the one pane listing, [`data::pane_listing`],
 //! for the scripts. Cockpit's own popups are left out, and a listing tmux's format time limit cut
 //! is read again, so a script never takes a cut listing for fewer panes. Each name is a field the verb
-//! knows, never a tmux format. tmux-jump asks `id,state,review`, and the verb knows no other name
-//! until a caller needs one.
+//! knows, never a tmux format. tmux-jump asks `id,state,review`, the board's resume `id,made`, and
+//! the verb knows no other name until a caller needs one.
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review";
+const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review made";
 
 /// The names a caller may ask.
-const NAMES: [&str; 3] = ["id", "state", "review"];
+const NAMES: [&str; 4] = ["id", "state", "review", "made"];
 
 /// How many fields each row of [`listing`] has.
-const FIELDS_N: usize = 5;
+const FIELDS_N: usize = 6;
 
-/// One row per pane: its id, [`data::GLOB_FIELD`], `@panestate`, `@cockpit_review`, then its
+/// One row per pane: its id, [`data::GLOB_FIELD`], `@panestate`, `@cockpit_review`,
+/// `@cockpit_made` (the token the board's resume sets on the pane it makes, #2746), then its
 /// command last, the glob flag and the command for the board's agent rule. Each option goes
 /// through [`data::clean_option`], so no value splits a row or a field. tmux 3.8 keeps none in a
 /// command (`clean_name` in tmux.c).
@@ -24,6 +25,7 @@ fn listing() -> String {
         data::GLOB_FIELD.to_string(),
         data::clean_option("@panestate"),
         data::clean_option("@cockpit_review"),
+        data::clean_option("@cockpit_made"),
         "#{pane_current_command}".to_string(),
     ]
     .join("\u{1f}")
@@ -88,10 +90,10 @@ fn listed(asked: &[usize]) -> Result<String, String> {
 
 /// One row of [`listing`] as the fields `asked`. state and review are the pane's only when it
 /// runs an agent by [`data::runs_agent`], the board's rule, and empty otherwise, so a mark left on
-/// a pane whose agent ended is not read.
+/// a pane whose agent ended is not read. made is every pane's.
 fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
     let f: Vec<&str> = row.splitn(FIELDS_N, SEP).collect();
-    let [id, glob, state, review, command] = f[..] else {
+    let [id, glob, state, review, made, command] = f[..] else {
         return Err(format!("tmux gave a pane row of {} fields, not {FIELDS_N}", f.len()));
     };
     let agent = data::runs_agent(glob, command);
@@ -99,6 +101,7 @@ fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
         "id" => id,
         "state" if agent => state,
         "review" if agent => review,
+        "made" => made,
         _ => "",
     };
     Ok(asked.iter().map(|&at| field(at)).collect::<Vec<_>>().join("\u{1f}"))
@@ -115,7 +118,7 @@ mod tests {
     #[test]
     fn the_listing_cleans_each_option_and_ends_with_the_command() {
         let l = listing();
-        for option in ["@panestate", "@cockpit_review"] {
+        for option in ["@panestate", "@cockpit_review", "@cockpit_made"] {
             let field = format!("\u{1f}{}\u{1f}", data::clean_option(option));
             assert!(l.contains(&field), "{option} is not cleaned in {l:?}");
         }
@@ -126,6 +129,7 @@ mod tests {
     fn names_are_known_once_each_and_kept_in_the_order_asked() {
         assert_eq!(asked("review,id"), Some(vec![2, 0]));
         assert_eq!(asked("id,state,review"), Some(vec![0, 1, 2]));
+        assert_eq!(asked("id,made"), Some(vec![0, 3]));
         assert_eq!(asked(""), None);
         assert_eq!(asked("id,session"), None);
         assert_eq!(asked("agent"), None);
@@ -142,15 +146,17 @@ mod tests {
         let all = asked("id,state,review").unwrap();
         let row = |r: &[&str]| r.join("\u{1f}");
         // the glob names it
-        let claude = row(&["%1", "1", "needs-input", "sent", "claude"]);
+        let claude = row(&["%1", "1", "needs-input", "sent", "", "claude"]);
         assert_eq!(shaped(&claude, &all), Ok(row(&["%1", "needs-input", "sent"])));
         // version-shaped, as a live claude renames itself
-        let renamed = row(&["%2", "0", "running", "pending", "2.1.3"]);
+        let renamed = row(&["%2", "0", "running", "pending", "", "2.1.3"]);
         assert_eq!(shaped(&renamed, &all), Ok(row(&["%2", "running", "pending"])));
         // a mark left on a shell
-        let shell = row(&["%3", "0", "needs-input", "sent", "bash"]);
+        let shell = row(&["%3", "0", "needs-input", "sent", "b1t2n3", "bash"]);
         assert_eq!(shaped(&shell, &all), Ok(row(&["%3", "", ""])));
+        // made is read on any pane
+        assert_eq!(shaped(&shell, &asked("id,made").unwrap()), Ok(row(&["%3", "b1t2n3"])));
         assert_eq!(shaped(&claude, &asked("review,id").unwrap()), Ok(row(&["sent", "%1"])));
-        assert_eq!(shaped("%4", &all), Err("tmux gave a pane row of 1 fields, not 5".to_string()));
+        assert_eq!(shaped("%4", &all), Err("tmux gave a pane row of 1 fields, not 6".to_string()));
     }
 }

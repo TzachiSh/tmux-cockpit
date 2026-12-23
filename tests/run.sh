@@ -34302,7 +34302,8 @@ if [ "\$1 \${2:-}" = "resume command" ]; then
     $(tq "$COCKPIT_TUI_BIN") resume command "\$@" > "$RSD/rcline" || exit
     exec cat "$RSD/rcline"
 fi
-[ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
+# panes: the resume finds the pane it made by the real verb (#2746)
+case "\$1" in resume|panes) exec $(tq "$COCKPIT_TUI_BIN") "\$@" ;; esac
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
 [ ! -e "$RSD/once" ] || exit 0
@@ -34312,8 +34313,8 @@ cat "$RSD/line" > "\$COCKPIT_ACTION"
 RSBIN
 chmod +x "$RSD/bin"
 SID=0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
-RSPWN="$RSD/pwned" "$TMUX_REAL" -L "$RS" -f /dev/null new-session -d -s t -x 120 -y 40 \
-    'exec sleep 3600' >/dev/null 2>&1
+# cut_server: the clock is inert until a row arms it, as #2746's cut split does
+RSPWN="$RSD/pwned" cut_server "$RSD" "$RS" -d -s t -x 120 -y 40 'exec sleep 3600'; rscut=$?
 RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
 # The agent list cockpit.tmux sets: o's running check, `cockpit-tui resume running`, refuses
 # without one (#2066).
@@ -34360,6 +34361,50 @@ is "claude --resume <id> runs in the folder its session started in" \
     "$(cat "$RSD/ran" 2>/dev/null)"
 is "in a new pane beside it, the agent's pane kept" "2 $R" \
    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -x -- "$R")"
+# #2746: the board marks the pane it made with @cockpit_made, and takes the mark off once read
+is "#2746: no pane of the resume keeps @cockpit_made once the board found its pane" "2 []" \
+    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '[#{@cockpit_made}]' | sort -u | tr -d '\n')"
+# #2746: the split's clock cut at each of its calls in turn (cut_server). Before, the board read the
+# new pane from split-window -P -F, and tmux's format time limit cut that answer while the pane was
+# made: the board said not resumed while claude ran, and a second resume ran it twice. stubc's tmux
+# arms the clock at J for the split alone and counts its calls in rscl; J walks every one of them.
+if [ "$rscut" = 2 ]; then skip_ "#2746: the board's resume with a cut split ($CUT_WHY)"
+elif [ "$rscut" != 0 ]; then
+    bad "#2746: the resume block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+mkdir -p "$RSD/stubc"; cp "$RSD/stub/claude" "$RSD/stubc/claude"
+cat > "$RSD/stubc/tmux" <<RSCUT
+#!/bin/sh
+case " \$* " in
+    *" split-window "*)
+        : > $(tq "$RSD/log")
+        [ ! -e $(tq "$RSD/j") ] || $(tq "$RSD/cutarm") "\$(cat $(tq "$RSD/j"))"
+        $(tq "$TMUX_REAL") "\$@"; rc=\$?
+        $(tq "$RSD/cutarm") 0; wc -l < $(tq "$RSD/log") | tr -d ' ' > $(tq "$RSD/rscl")
+        exit \$rc ;;
+esac
+exec $(tq "$TMUX_REAL") "\$@"
+RSCUT
+chmod +x "$RSD/stubc/tmux"
+rs_cut() {                    # <J>: one resume, its split's clock cut at J: "<boards>|<panes>"
+    local r; r=$(rs_agent "$SID"); printf '%s\n' "$1" > "$RSD/j"
+    RS_STUB="$RSD/stubc" rs_run "resume $r" "$SID" >/dev/null; rm -f "$RSD/j"
+    printf '%s|%s' "$(grep -c '^board' "$RSD/bargv")" "$(rs_panes "$r")"
+    "$TMUX_REAL" -L "$RS" kill-window -t "$r" 2>/dev/null
+}
+rs_cut 1000000 >/dev/null; RSCN=$(cat "$RSD/rscl" 2>/dev/null)
+rsb=0 rs1=""
+for rsj in $(seq 1 "${RSCN:-0}"); do
+    rsg=$(rs_cut "$rsj")
+    [ "$rsg" = "1|2" ] || { rsb=$((rsb + 1))
+        [ -n "$rs1" ] || rs1="J=$rsj [$rsg] $(sed -n '3p' "$RSD/bargv")"; }
+done
+rsg="bad=$rsb${rs1:+, first $rs1}"
+[ "${RSCN:-0}" -gt 0 ] || rsg="no clock call counted in the split"
+is "#2746: a resume whose split the clock cuts at any J resumes: one trip, one pane made" \
+    "bad=0" "$rsg"
+unset -f rs_cut; unset RSCN rsb rs1 rsj rsg
+fi
 # #2567: with no -c the board knows no client, so resume splits nothing, runs no
 # claude, and comes back with need_client's note.
 R=$(rs_agent "$SID")

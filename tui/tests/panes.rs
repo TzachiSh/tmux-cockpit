@@ -8,10 +8,11 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review\n";
+const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review made\n";
 
-/// One stand-in row: id, the glob flag, state, review, command, as the verb's listing orders them.
-fn row(f: [&str; 5]) -> String {
+/// One stand-in row: id, the glob flag, state, review, made, command, as the verb's listing orders
+/// them.
+fn row(f: [&str; 6]) -> String {
     f.join("\u{1f}")
 }
 
@@ -75,8 +76,8 @@ fn run_to(tag: &str, args: &[&str], rows: &str, cuts: u32, glob: Option<&str>, s
 }
 
 fn two_rows() -> String {
-    let claude = row(["%1", "1", "needs-input", "sent", "claude"]);
-    let shell = row(["%2", "0", "needs-input", "pending", "bash"]);
+    let claude = row(["%1", "1", "needs-input", "sent", "", "claude"]);
+    let shell = row(["%2", "0", "needs-input", "pending", "", "bash"]);
     format!("{claude}\n{shell}\n")
 }
 
@@ -136,7 +137,7 @@ fn an_unread_agent_list_refuses_the_agent_fields() {
 /// never jumped to.
 #[test]
 fn a_version_shaped_command_runs_an_agent_without_the_glob() {
-    let rows = row(["%3", "0", "needs-input", "sent", "2.1.3"]) + "\n";
+    let rows = row(["%3", "0", "needs-input", "sent", "", "2.1.3"]) + "\n";
     assert_eq!(
         run("version", &["id,state,review"], &rows, 0, Some("|claude|")),
         (Some(0), "%3\u{1f}needs-input\u{1f}sent\n".to_string(), String::new())
@@ -183,7 +184,8 @@ fn panes_says_when_it_cannot_print() {
 /// #2718: on a real tmux each name reads its own field: the state with its newline, tab and
 /// `\x1f` each as a space (the class of `data::clean_option`), so the value splits no row or
 /// field, and state and review only on the pane that runs an agent by the glob, so a mark left on
-/// a shell is not read.
+/// a shell is not read. made, the board's resume token (#2746), is read on every pane, cleaned the
+/// same way.
 #[test]
 fn each_name_reads_its_field_on_a_real_tmux() {
     fake::fixed_env();
@@ -219,8 +221,9 @@ fn each_name_reads_its_field_on_a_real_tmux() {
         tmux(&["set-option", "-p", "-t", p, "@panestate", state]);
         tmux(&["set-option", "-p", "-t", p, "@cockpit_review", review]);
     }
+    tmux(&["set-option", "-p", "-t", &shell, "@cockpit_made", "m\n1"]);
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-        .args(["panes", "id,state,review"])
+        .args(["panes", "id,state,review,made"])
         .env("COCKPIT_TMUX", format!("tmux -L {sock}"))
         .env_remove("TMUX")
         .output()
@@ -229,6 +232,6 @@ fn each_name_reads_its_field_on_a_real_tmux() {
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let line = |p: &str| text.lines().find(|l| l.starts_with(&format!("{p}\u{1f}"))).map(String::from);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(line(&claude), Some(format!("{claude}\u{1f}a b c d\u{1f}sent")));
-    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}\u{1f}")));
+    assert_eq!(line(&claude), Some(format!("{claude}\u{1f}a b c d\u{1f}sent\u{1f}")));
+    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}\u{1f}\u{1f}m 1")));
 }
