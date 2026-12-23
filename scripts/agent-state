@@ -268,7 +268,8 @@ account-auto|account-auto-all)
 # with -q, unchecked.
 # Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
 # then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
-# TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing board or one tui_state refuses, an answer tui_stale reads as an older
+# TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing
+# board or one tui_state refuses, an answer tui_stale reads as an older
 # board's, a board on another hook ABI (its exit 3, said with the fix as hook_run says it), and any
 # other exit of the gate, a walk that could not read a process among them, write nothing, say so
 # and exit 2.

@@ -97,8 +97,9 @@ helper's key, not the folder's login. Its row says `login unknown`, and the logg
 the file (#2606). So does a settings file that cannot be read or is no JSON, whose reason is
 `cannot tell whether <file> sets apiKeyHelper: <why>`.
 On a narrow client the bars shrink, then go, then the reset times go
-too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
-board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
+too. `1` to `9`, or ↵ on a row, opens a new window in the pane's work folder, the one the board
+shows, and for a shell pane its `@cockpit_dir` when that is a folder, else its cwd (#2467),
+running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
 is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude
 Code would look for its global config in that dir and not in home. Each start also removes the
 variables that would log claude in from the environment instead of the folder, such as

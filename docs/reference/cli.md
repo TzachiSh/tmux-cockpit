@@ -12,8 +12,9 @@ cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
-as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the board's dir for one
-pane, and `label %N` how a message names it. `trace` prints one session's hook trace: by session id,
+as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the folder of any
+pane, and exits 4 for a pane that is gone and 3 when tmux fails the read, and `label %N` how a
+message names it. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
 `--json` as the lines themselves, or with `--otlp` ([Hook trace](options.md#hook-trace)).
 There is no `fleet` or `ask` verb: an unknown word, or none, exits 2 with
@@ -348,7 +349,8 @@ or the panel with no terminal), `2` usage error (unknown verb, bad pane id, a ba
 `sessions`, `layouts`, `accounts pick`) no terminal to draw on. The board's key never fails
 silently: a missing or unusable binary and a non-zero exit each end in one message. `3` and `4`
 mean what each verb says: `pane <name>`, `accounts pick` and `diffstat` in the table above,
-`label` in [The info screen](../board.md#the-info-screen), `state` and `state sweep` in
+`label` in [The info screen](../board.md#the-info-screen), `workdir` in
+[board.md](../board.md), `state` and `state sweep` in
 [tui-code.md](../contributing/tui-code.md#the-state-verb), `sessions` and `layout restore` in
 [layouts.md](../layouts.md), and `hook` in [states.md](states.md).
 `layouts` exits 3 when its action cannot be written.
