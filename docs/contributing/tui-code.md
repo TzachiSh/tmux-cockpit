@@ -125,7 +125,7 @@ root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
 subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
 role, allow: Option<Allowance>, account: Option<String>, bg: Count, claude: Mark,
-ask: Option<Ask>, interrupted
+ask: Option<Ask>
 ```
 
 Derives `Default, Clone, PartialEq`. `Hash` is written by hand and skips the three ages
