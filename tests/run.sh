@@ -2388,7 +2388,7 @@ smid=$(sed -n 1p "$MS/o")
 feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear","cwd":"%s"}' \
     "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
     PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" "$DIR/scripts/agent-state" session \
-    >/dev/null 2>&1
+    >"$MS/note" 2>/dev/null
 sm2=$(sm scrub "$MSB" "$DIR/scripts/cockpit-msg" list --session "$smh")
 smline=$(printf '%s\t%s\thello from A\t%s read --session %s %s' "$smid" "$MSHA" "$(tq "$MSSELF")" \
     "$smh" "$smid")
@@ -2397,6 +2397,27 @@ is "a /clear under the env scrub links the new session's folder to B's in the se
     "$sm1|$("$TMUX_REAL" -L "$MSS" show-options -pqv -t "$MSB" @cockpit_session)|$(
         cat "$MS/srv/tmux-cockpit/msg/$smh.prev" 2>/dev/null)|$sm2|$(cat "$MS/o"; printf .)|$(
         [ -e "$MS/home/.local/state/tmux-cockpit" ] && echo h)"
+# #2672: that SessionStart hands Claude Code the start note on stdout. A /clear's names only the
+# mail the link makes D's, by the label of the pane that sent it, and where list shows it. A resume
+# of D says a new claude process runs it, and names the same mail.
+smnote() {                    # the start note on $MS/note, its time as T
+    sed 's/"Cockpit, [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z: /"Cockpit, T: /' \
+        "$MS/note"
+}
+smwait="1 unread message waits: 1 from $msla; \`$(tq "$DIR/scripts/cockpit-msg") list --session $smh\` lists it."
+is "#2672: a /clear's start note names the mail its link makes D's, by its sender's label" \
+    "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Cockpit, T: $smwait\"}}" \
+    "$(smnote)"
+feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"resume","cwd":"%s"}' \
+    "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
+    PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" "$DIR/scripts/agent-state" session \
+    >"$MS/note" 2>/dev/null
+smres="this session was resumed in a new claude process. Background shells and sub-agents of"
+smres+=" the earlier process are not running in this one."
+is "#2672: a resume's start note says a new claude process runs D, and names the same mail" \
+    "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Cockpit, T: $smres $smwait\"}}" \
+    "$(smnote)"
+unset -f smnote; unset smwait smres
 "$TMUX_REAL" -L "$MSS" kill-server >/dev/null 2>&1
 unset -f ms ms_pane msenvs sm smkept
 fi
@@ -43931,6 +43952,8 @@ is "a binary that prints to stdout and exits 0: dropped, no error" "0 0 0" \
     "$(hr "$HRD/fake/out" "$HRD/pay")"
 is "#2112: sub-reconcile's stdout reaches hook_run's caller, byte for byte, with no error" \
     "0 5 0 leak" "$(hr "$HRD/fake/out" "$HRD/pay" sub-reconcile) $(cat "$HRD/out")"
+is "#2672: and so does session's, which carries SessionStart's note" \
+    "0 5 0 leak" "$(hr "$HRD/fake/out" "$HRD/pay" session) $(cat "$HRD/out")"
 # Each case's error names the exit hook_run got from it.
 for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
         'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
