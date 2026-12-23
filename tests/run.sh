@@ -2401,20 +2401,21 @@ is "a /clear under the env scrub links the new session's folder to B's in the se
         cat "$MS/srv/tmux-cockpit/msg/$smh.prev" 2>/dev/null)|$sm2|$(cat "$MS/o"; printf .)|$(
         [ -e "$MS/home/.local/state/tmux-cockpit" ] && echo h)"
 # #2672: that SessionStart hands Claude Code the start note on stdout. A /clear's names only the
-# mail the link makes D's, by the label of the pane that sent it, and where list shows it. A resume
-# of D says a new claude process runs it, and names the same mail.
+# mail the link makes D's, by the label of the pane that sent it in quotes, and where list shows it.
+# A resume of D in a claude process the pane names none for, the suite's shell as its CLAUDE_PID,
+# says a new claude process runs it, and names the same mail.
 smnote() {                    # the start note on $MS/note, its time as T
     sed 's/"Cockpit, [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z: /"Cockpit, T: /' \
         "$MS/note"
 }
-smwait="1 unread message waits: 1 from $msla; \`$(tq "$DIR/scripts/cockpit-msg") list --session $smh\` lists it."
+smwait="1 unread message waits: 1 from \\\"$msla\\\"; \`$(tq "$DIR/scripts/cockpit-msg") list --session $smh\` lists it."
 is "#2672: a /clear's start note names the mail its link makes D's, by its sender's label" \
     "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Cockpit, T: $smwait\"}}" \
     "$(smnote)"
 feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"resume","cwd":"%s"}' \
     "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
-    PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" "$DIR/scripts/agent-state" session \
-    >"$MS/note" 2>/dev/null
+    PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" CLAUDE_PID=$$ \
+    "$DIR/scripts/agent-state" session >"$MS/note" 2>/dev/null
 smres="this session was resumed in a new claude process. Background shells and sub-agents of"
 smres+=" the earlier process are not running in this one."
 is "#2672: a resume's start note says a new claude process runs D, and names the same mail" \

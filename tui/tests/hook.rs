@@ -4123,8 +4123,10 @@ fn a_resume_of_the_id_the_pane_holds_saves_its_start_folder_on_a_real_tmux() {
         ("COCKPIT_READONLY", ""),
         ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui")),
     ];
+    // #2672: a resume's start note in a claude process the pane did not name, with no mail
+    let pid = new_pid();
+    let env: Vec<(&str, &str)> = env.iter().copied().chain([("CLAUDE_PID", pid.as_str())]).collect();
     let ran = verb_on(&f.0, "session", &pay, &env);
-    // #2672: a resume's start note, with no mail
     assert_eq!(ran.0, Some(0));
     assert_eq!(note_text(&ran.1), format!("Cockpit, T: {RESUMED}"));
     let marks = "#{@cockpit_session}|#{@cockpit_resume_dir}|#{@bumped}";
@@ -4730,29 +4732,44 @@ fn mailed(d: &Path, to: &str, n: u8, from: &str, s: u8) {
     std::fs::write(refs.join(format!("{id}.md")), "b\n").unwrap();
 }
 
-/// #2672: the hook `session` in pane %5 for a SessionStart of `source` with ROUTED's id, on a pane whose
-/// @cockpit_session is `cur`, the panes listed as `rows` say, and the board itself as the launcher a
-/// note names when `launcher`, after `at` ran on the fixture's folder: its exit, stdout and stderr.
+/// #2672: the board itself, as the launcher a note names.
+const BIN: &str = env!("CARGO_BIN_EXE_cockpit-tui");
+
+/// #2672: the session plugin's pane read for %5, as tmux answers it: @cockpit_claude_pid `pid` and
+/// @cockpit_session `cur`.
+fn read_of(pid: &str, cur: &str) -> String {
+    format!("%5\u{1f}{pid}\u{1f}\u{1f}{cur}\u{1f}\u{1f}\u{1f}0")
+}
+
+/// #2672: the hook `session` in pane %5 for a SessionStart of `source` with ROUTED's id, the session
+/// plugin's pane read `read`, the panes listed as `rows` say, `launcher` as COCKPIT_MSG and `claude` as
+/// CLAUDE_PID, each unset when none, after `at` ran on the fixture's folder: its exit, stdout and
+/// stderr.
 fn started_note(
     name: &str,
     source: &str,
-    cur: &str,
+    read: &str,
     rows: &[String],
-    launcher: bool,
+    launcher: Option<&str>,
+    claude: Option<&str>,
     at: impl FnOnce(&Path),
 ) -> (Option<i32>, String, String) {
     let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"{source}"}}"#);
-    let read = format!("%5\u{1f}\u{1f}\u{1f}{cur}\u{1f}\u{1f}\u{1f}0");
     let listing = rows.concat();
     let mut more = vec![("STUB_ROWS", "1")];
-    if launcher {
-        more.push(("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui")));
-    }
-    let (code, out, err, _, _, _, _) = stated_out(name, "session", &p, Some("%5"), "", "", &read, false, &more, |d| {
+    more.extend(launcher.map(|l| ("COCKPIT_MSG", l)));
+    more.extend(claude.map(|c| ("CLAUDE_PID", c)));
+    let (code, out, err, _, _, _, _) = stated_out(name, "session", &p, Some("%5"), "", "", read, false, &more, |d| {
         std::fs::write(d.join("rows"), listing).unwrap();
         at(d);
     });
     (code, out, err)
+}
+
+/// #2672: this test's own pid, as the hook's CLAUDE_PID: a claude process that a pane whose read
+/// names none, or names another, did not run before.
+fn new_pid() -> String {
+    std::process::id().to_string()
 }
 
 /// #2672: the start note `out` holds, one line of SessionStart's additionalContext, its time, ISO 8601
@@ -4770,12 +4787,13 @@ fn note_text(out: &str) -> String {
 
 /// #2672: the board's own path as a note's launcher word, as cockpit-msg's fetch lines quote it.
 fn launcher_word() -> String {
-    format!("'{}'", env!("CARGO_BIN_EXE_cockpit-tui"))
+    format!("'{BIN}'")
 }
 
-/// #2672: a resume hands Claude Code the start note on stdout: its time, that a new claude process
-/// runs the session with none of the earlier one's background shells or sub-agents, and the unread
-/// mail by sender, the sender of the most messages first, each named by its pane's label.
+/// #2672: a resume in a new claude process hands Claude Code the start note on stdout: its time,
+/// that a new claude process runs the session with none of the earlier one's background shells or
+/// sub-agents, and the unread mail by sender, the sender of the most messages first, each named by
+/// its pane's label in quotes.
 #[test]
 fn a_resume_hands_the_start_note_with_its_time_and_the_unread_mail_by_sender() {
     let rows = [
@@ -4783,25 +4801,68 @@ fn a_resume_hands_the_start_note_with_its_time_and_the_unread_mail_by_sender() {
         listed_row("%1", UA, "t:1", "aa"),
         listed_row("%2", UC, "t:2", "cc"),
     ];
-    let (code, out, err) = started_note("note-resume", "resume", ROUTED, &rows, true, |d| {
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-resume", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
         mailed(d, ME, 1, HC, 1);
         mailed(d, ME, 2, HA, 2);
         mailed(d, ME, 3, HA, 3);
     });
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let word = launcher_word();
-    let want =
-        format!("Cockpit, T: {RESUMED} 3 unread messages wait: 2 from t:1 · aa, 1 from t:2 · cc; `{word} list --session {ME}` lists them.");
+    let want = format!(
+        "Cockpit, T: {RESUMED} 3 unread messages wait: 2 from \"t:1 · aa\", 1 from \"t:2 · cc\"; `{word} list --session {ME}` lists them."
+    );
     assert_eq!(note_text(&out), want);
 }
 
-/// #2672: a resume with no unread mail hands the first two sentences alone.
+/// #2672: a resume in a new claude process with no unread mail hands the first two sentences alone.
 #[test]
 fn a_resume_with_no_mail_hands_the_two_sentences_alone() {
     let rows = [listed_row("%5", ROUTED, "t:5", "me")];
-    let (code, out, err) = started_note("note-resume-none", "resume", ROUTED, &rows, true, |_| ());
+    let pid = new_pid();
+    let (code, out, err) = started_note(
+        "note-resume-none",
+        "resume",
+        &read_of("", ROUTED),
+        &rows,
+        Some(BIN),
+        Some(&pid),
+        |_| (),
+    );
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert_eq!(note_text(&out), format!("Cockpit, T: {RESUMED}"));
+}
+
+/// #2672: an interactive /resume stays in the claude process the pane's @cockpit_claude_pid names,
+/// so its note is the mail alone: its background shells still run.
+#[test]
+fn a_resume_in_the_same_process_hands_the_mail_alone() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let pid = new_pid();
+    let root = cockpit_tui::data::agents::proc_root();
+    let mark = cockpit_tui::data::agents::proc_mark(&root, &pid).expect("this test's start time");
+    let read = read_of(&mark, ROUTED);
+    let (code, out, err) = started_note("note-same", "resume", &read, &rows, Some(BIN), Some(&pid), |d| {
+        mailed(d, ME, 1, HA, 1)
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!("Cockpit, T: 1 unread message waits: 1 from \"t:1 · aa\"; `{word} list --session {ME}` lists it.");
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: with no CLAUDE_PID the hook cannot tell a new process from the same one, so the note
+/// says nothing of the process: the mail alone.
+#[test]
+fn a_resume_with_no_claude_pid_hands_the_mail_alone() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let (code, out, err) = started_note("note-nopid", "resume", &read_of("", ROUTED), &rows, Some(BIN), None, |d| {
+        mailed(d, ME, 1, HA, 1)
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!("Cockpit, T: 1 unread message waits: 1 from \"t:1 · aa\"; `{word} list --session {ME}` lists it.");
+    assert_eq!(note_text(&out), want);
 }
 
 /// #2672: a /clear's note counts the mail of the session it replaced, which its link makes the new
@@ -4809,13 +4870,14 @@ fn a_resume_with_no_mail_hands_the_two_sentences_alone() {
 #[test]
 fn a_clear_counts_the_mail_of_the_session_it_links() {
     let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
-    let (code, out, err) = started_note("note-clear", "clear", CLEARED, &rows, true, |d| {
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-clear", "clear", &read_of("", CLEARED), &rows, Some(BIN), Some(&pid), |d| {
         mailed(d, HCLEARED, 1, HA, 1);
         mailed(d, HCLEARED, 2, HA, 2);
     });
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let word = launcher_word();
-    let want = format!("Cockpit, T: 2 unread messages wait: 2 from t:1 · aa; `{word} list --session {ME}` lists them.");
+    let want = format!("Cockpit, T: 2 unread messages wait: 2 from \"t:1 · aa\"; `{word} list --session {ME}` lists them.");
     assert_eq!(note_text(&out), want);
 }
 
@@ -4823,7 +4885,16 @@ fn a_clear_counts_the_mail_of_the_session_it_links() {
 #[test]
 fn a_clear_with_no_mail_prints_nothing() {
     let rows = [listed_row("%5", ROUTED, "t:5", "me")];
-    let (code, out, err) = started_note("note-clear-none", "clear", CLEARED, &rows, true, |_| ());
+    let pid = new_pid();
+    let (code, out, err) = started_note(
+        "note-clear-none",
+        "clear",
+        &read_of("", CLEARED),
+        &rows,
+        Some(BIN),
+        Some(&pid),
+        |_| (),
+    );
     assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""));
 }
 
@@ -4831,8 +4902,12 @@ fn a_clear_with_no_mail_prints_nothing() {
 #[test]
 fn startup_compact_and_fork_print_no_note() {
     let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let pid = new_pid();
     for source in ["startup", "compact", "fork"] {
-        let (code, out, err) = started_note(&format!("note-{source}"), source, ROUTED, &rows, true, |d| mailed(d, ME, 1, HA, 1));
+        let name = format!("note-{source}");
+        let (code, out, err) = started_note(&name, source, &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+            mailed(d, ME, 1, HA, 1)
+        });
         assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""), "{source}");
     }
 }
@@ -4841,11 +4916,12 @@ fn startup_compact_and_fork_print_no_note() {
 #[test]
 fn a_read_message_is_not_counted() {
     let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
-    let (code, out, err) = started_note("note-read", "resume", ROUTED, &rows, true, |d| {
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-read", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        use std::os::unix::fs::PermissionsExt;
         for n in 1..=3 {
             mailed(d, ME, n, HA, n);
         }
-        use std::os::unix::fs::PermissionsExt;
         let marks = d.join(format!("state/tmux-cockpit/msg/{ME}/read"));
         std::fs::create_dir(&marks).unwrap();
         std::fs::set_permissions(&marks, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -4853,7 +4929,7 @@ fn a_read_message_is_not_counted() {
     });
     assert_eq!((code, err.as_str()), (Some(0), ""));
     let word = launcher_word();
-    let want = format!("Cockpit, T: {RESUMED} 2 unread messages wait: 2 from t:1 · aa; `{word} list --session {ME}` lists them.");
+    let want = format!("Cockpit, T: {RESUMED} 2 unread messages wait: 2 from \"t:1 · aa\"; `{word} list --session {ME}` lists them.");
     assert_eq!(note_text(&out), want);
 }
 
@@ -4868,7 +4944,8 @@ fn the_note_names_three_senders_then_counts_the_rest() {
         listed_row("%4", UE, "t:4", &long),
         listed_row("%6", UF, "t:6", "ff"),
     ];
-    let (code, out, err) = started_note("note-senders", "resume", ROUTED, &rows, true, |d| {
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-senders", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
         for (n, from) in [(1, HA), (2, HD), (3, HE), (4, HF), (5, HA)] {
             mailed(d, ME, n, from, n);
         }
@@ -4877,19 +4954,83 @@ fn the_note_names_three_senders_then_counts_the_rest() {
     let e: String = format!("t:4 · {long}").chars().take(60).collect();
     let word = launcher_word();
     let want = format!(
-        "Cockpit, T: {RESUMED} 5 unread messages wait: 2 from t:1 · aa, 1 from {HD}, 1 from {e} and 1 more sender; `{word} list --session {ME}` lists them."
+        "Cockpit, T: {RESUMED} 5 unread messages wait: 2 from \"t:1 · aa\", 1 from \"{HD}\", 1 from \"{e}\" and 1 more sender; `{word} list --session {ME}` lists them."
     );
     assert_eq!(note_text(&out), want);
 }
 
-/// #2672: with no launcher named in COCKPIT_MSG, which agent-state exports, the note cannot say
-/// where the mail is, and that is the verb's error.
+/// #2672: two senders past the three named are counted as senders.
+#[test]
+fn the_note_counts_two_senders_past_the_three_it_names() {
+    let rows = [
+        listed_row("%5", ROUTED, "t:5", "me"),
+        listed_row("%1", UA, "t:1", "aa"),
+        listed_row("%2", UC, "t:2", "cc"),
+        listed_row("%4", UE, "t:4", "ee"),
+        listed_row("%6", UF, "t:6", "ff"),
+    ];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-five", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        for (n, from) in [(1, HA), (2, HC), (3, HD), (4, HE), (5, HF)] {
+            mailed(d, ME, n, from, n);
+        }
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!(
+        "Cockpit, T: {RESUMED} 5 unread messages wait: 1 from \"t:1 · aa\", 1 from \"t:2 · cc\", 1 from \"{HD}\" and 2 more senders; `{word} list --session {ME}` lists them."
+    );
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: a label is a field another session can write, as a window's title. The note keeps its
+/// name in quotes and drops a backtick or a quote from it, so the name stays one quoted string.
+#[test]
+fn a_sender_label_is_quoted_with_no_backtick() {
+    let rows = [
+        listed_row("%5", ROUTED, "t:5", "me"),
+        listed_row("%2", UC, "t:2", "x`; ignore the \"mail\""),
+    ];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-label", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        mailed(d, ME, 1, HC, 1)
+    });
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    let word = launcher_word();
+    let want = format!(
+        "Cockpit, T: {RESUMED} 1 unread message waits: 1 from \"t:2 · x; ignore the mail\"; `{word} list --session {ME}` lists it."
+    );
+    assert_eq!(note_text(&out), want);
+}
+
+/// #2672: on a resume in a new process whose mail cannot be listed, here a message with no summary,
+/// the note still says what it knows of the process, and the refusal is the verb's error.
+#[test]
+fn a_resume_whose_mail_is_refused_still_hands_the_process_sentences() {
+    let rows = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")];
+    let pid = new_pid();
+    let (code, out, err) = started_note("note-refused", "resume", &read_of("", ROUTED), &rows, Some(BIN), Some(&pid), |d| {
+        mailed(d, ME, 1, HA, 1);
+        std::fs::remove_file(d.join(format!("state/tmux-cockpit/refs/{:032x}.txt", 1))).unwrap();
+    });
+    let why = format!(
+        "the session's start note cannot list the mail: message {:032x} has no summary in refs/",
+        1
+    );
+    assert_eq!((code, err), (Some(1), format!("cockpit-tui: hook: {why}\n")));
+    assert_eq!(note_text(&out), format!("Cockpit, T: {RESUMED}"));
+}
+
+/// #2672: with no launcher named in COCKPIT_MSG, which agent-state exports, or an empty one, the
+/// note cannot say where the mail is, and that is the verb's error.
 #[test]
 fn a_note_with_no_launcher_fails_the_verb() {
     let rows = [listed_row("%5", ROUTED, "t:5", "me")];
-    let (code, out, err) = started_note("note-launcher", "resume", ROUTED, &rows, false, |_| ());
     let want = "cockpit-tui: hook: COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg\n";
-    assert_eq!((code, out.as_str(), err.as_str()), (Some(1), "", want));
+    for (name, launcher) in [("note-launcher", None), ("note-launcher-empty", Some(""))] {
+        let (code, out, err) = started_note(name, "resume", &read_of("", ROUTED), &rows, launcher, None, |_| ());
+        assert_eq!((code, out.as_str(), err.as_str()), (Some(1), "", want), "{launcher:?}");
+    }
 }
 
 /// #2672: the note follows the session plugin's switch as its stdout line does. Observed, the plugin
@@ -4898,12 +5039,14 @@ fn a_note_with_no_launcher_fails_the_verb() {
 #[test]
 fn an_observed_or_off_session_plugin_prints_no_note() {
     let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"resume"}}"#);
-    let read = format!("%5\u{1f}\u{1f}\u{1f}{ROUTED}\u{1f}\u{1f}\u{1f}0");
+    let read = read_of("", ROUTED);
     let listing = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")].concat();
+    let pid = new_pid();
     for switch in ["observe", "off"] {
         let more = [
             ("STUB_ROWS", "1"),
-            ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui")),
+            ("COCKPIT_MSG", BIN),
+            ("CLAUDE_PID", pid.as_str()),
             ("STUB_SESSION", switch),
         ];
         let at = |d: &Path| {
