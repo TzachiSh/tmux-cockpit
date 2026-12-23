@@ -28453,31 +28453,38 @@ is "a buffer delete tmux does not answer is said as one that may still land, and
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX >/dev/null 2>&1
 "$TMUX_REAL" -L "$ALS" delete-buffer -b zzexact \; delete-buffer -b zzexact2 >/dev/null 2>&1
 rm -f "$alsd/held"
-# A buffer tmux cannot read stops the check, and the window says the buffers could not be checked,
-# with tmux's words: the buffers not read may still hold the token (#2695). A shim as the board's
-# COCKPIT_TMUX fails the read of zzbad with words of its own.
-printf '%s\n' '#!/bin/sh' 'case "$*" in' \
-    "    *'show-buffer -b zzbad') echo 'zz no read' >&2; exit 1 ;;" \
-    'esac' "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzread"
-chmod +x "$alsd/zzread"
-rm -rf "$alsh/.claude-2" "$alsd/xdg"
-"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzread" \; set-buffer -b zzbad "$alstv" \
-    >/dev/null 2>&1
-als_add
-als_offer
-"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
-als_paste
-"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
-"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
-until_cap "$ALS" t:1 '*Enter closes this window*'
-case $(als_text) in
-    *"the tmux buffers could not be checked for the token: zz no read"*) alstc=said ;;
-    *) alstc=unsaid ;;
-esac
-is "a buffer tmux cannot read stops the check, and the window says the buffers could not be checked (#2695)" \
-    "said" "$alstc"
-"$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX \; delete-buffer -b zzbad \
-    >/dev/null 2>&1
+# A buffer list or a buffer tmux cannot read stops the check, and the window says the buffers could
+# not be checked, with tmux's words: the buffers not read may still hold the token (#2695). A shim
+# as the board's COCKPIT_TMUX fails the list, then the read of zzbad, with words of its own.
+for alsq in list show; do
+    case $alsq in
+        list) alsp="*'list-buffers '*"
+            alst="a buffer list tmux fails stops the check, and the window says the buffers could not be checked (#2695)" ;;
+        show) alsp="*'show-buffer -b zzbad'"
+            alst="a buffer tmux cannot read stops the check, and the window says the buffers could not be checked (#2695)" ;;
+    esac
+    printf '%s\n' '#!/bin/sh' 'case "$*" in' "    $alsp) echo 'zz no read' >&2; exit 1 ;;" \
+        'esac' "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzread"
+    chmod +x "$alsd/zzread"
+    rm -rf "$alsh/.claude-2" "$alsd/xdg"
+    "$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzread" \; set-buffer -b zzbad "$alstv" \
+        >/dev/null 2>&1
+    als_add
+    als_offer
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+    als_paste
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+    until_cap "$ALS" t:1 '*Enter closes this window*'
+    case $(als_text) in
+        *"the tmux buffers could not be checked for the token: zz no read"*) alstc=said ;;
+        *) alstc=unsaid ;;
+    esac
+    is "$alst" "said" "$alstc"
+    "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX \; delete-buffer -b zzbad \
+        >/dev/null 2>&1
+done
+unset alsq alsp alst
 # A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
 # name, which -t would take as that session's active pane: the add's own window, as tmux makes a
 # new window the current one. The clear is refused and said, and the window keeps the lines it
@@ -38284,6 +38291,23 @@ feed "$(printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"othe
 is "#2695: a put-back tmux does not answer is said as one that may still land, and the folder is back" \
     "$sc_say the pane's folder: tmux did not answer set-option in 2 s; it may still do it|$SCD/w" \
     "$(cat "$SCF/shown")|$(sc_dir)"
+# A put-back whose read of the pane tmux fails is the verb's error in tmux's words, and the folder
+# stays unset (#2695). $SCF/noread/tmux fails the board's read of the pane with words of its own.
+mkdir "$SCF/noread"
+cat > "$SCF/noread/tmux" <<SCFLEOF
+#!/bin/sh
+if [ "\$1 \$2 \$3 \$4 \$5" = "-u display-message -p -t $SCP" ]; then
+    echo 'zz no read' >&2; exit 1
+fi
+exec "$SCF/tmux" "\$@"
+SCFLEOF
+chmod +x "$SCF/noread/tmux"
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; : > "$SCF/shown"
+feed "$(printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"other"}' "$SCU1")"$'\n' \
+    env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" \
+        PATH="$SCF/noread:$SCF:$PATH" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" "$DIR/scripts/agent-state" sub-end
+is "#2695: a put-back whose pane read tmux fails says tmux's words, and the folder stays unset" \
+    "$sc_say zz no read$sc_back|" "$(cat "$SCF/shown")|$(sc_dir)"
 # A board older than the plugin, or one on an older hook ABI, puts no dir back at SessionEnd: the
 # sub verb's hook asks the launch gate itself, so hook_run says why under sub-end's name, and the
 # folder, the cwd and the record stay as they were (#2112). Each run asks the board's version once
