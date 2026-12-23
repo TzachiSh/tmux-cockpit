@@ -788,16 +788,18 @@ until_out() {                 # <pattern> <cmd...>
     done
     return 1
 }
-# accounts_shut <socket> <outer target>: prints shut once tm's accounts popup is gone from the
-# outer pane that shows the client: its border, titled " accounts " (scripts/tm), has left the
-# screen. A key the closing popup takes is lost (#2776), and the picker's own rows are no sign:
-# it leaves its alternate screen as it exits, and the popup stays open until tm's last line ran.
-accounts_shut() {
+# popup_shut <socket> <outer target> <title>: prints shut once the popup with that border title is
+# gone from the outer pane that shows the client. A key the closing popup takes is lost (#2776),
+# and what the popup's command drew is no sign: a picker leaves its alternate screen as it exits,
+# and the popup stays open until the command's last line ran. accounts_shut is tm's accounts
+# popup, titled " accounts " (scripts/tm).
+popup_shut() {
     case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null) in
-        *" accounts "*) ;;
+        *"$3"*) ;;
         *) echo shut ;;
     esac
 }
+accounts_shut() { popup_shut "$1" "$2" ' accounts '; }   # <socket> <outer target>
 # Real tmux clients for a block's own server (#2627). rc_host <inner> <outer> <WxH> <session>...
 # attaches one real client to each <session> of the caller's server <inner>: client N runs in
 # window N of session rc on <outer>, a private server started here (-f /dev/null) and added to
@@ -28272,7 +28274,8 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
     # A home with no account reaches the user: the picker's reason, which the popup keeps until a
-    # key, and q closes it.
+    # key, and q closes it. The old board's popup goes first: a prefix y it takes is lost (#2776).
+    until_out shut accounts_shut "$AKO" o
     "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_TUI_BIN \; \
         set-environment -g HOME "$akd/empty" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
@@ -28287,6 +28290,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # A row whose start fails says why: 2's folder goes while the picker is open, so tm's
     # `accounts start 2` finds no such account, and the popup keeps that reason until a key.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    until_out shut accounts_shut "$AKO" o
     "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*3     5h *'
@@ -36683,7 +36687,9 @@ until_cap "$TQO" o: '*session> two*1/1 of 3*'
 until_out "$tqc two" "$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}'
 is "enter on a row switches the popup's own client, and nests nothing" "$tqc two" \
    "$("$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}' 2>/dev/null)"
-# From "two" the popup marks two as here, and ^X on it refuses.
+# From "two" the popup marks two as here, and ^X on it refuses. The first popup is gone first,
+# so the keys below reach the new popup and not the closing one (#2776).
+until_out shut popup_shut "$TQO" o: ' sessions '
 tqs=$("$TMUX_REAL" -L "$TQI" display-message -p -t two: '#{session_id}')
 tqpop
 until_cap "$TQO" o: '*session>*two (here)*'
@@ -40286,7 +40292,7 @@ if need_tmux "popup client theme"; then :; else
 CT="cockpit-ct-$$"; CTO="cockpit-cto-$$"; SOCKS="$SOCKS $CT $CTO"; CTD=$(mktmpd)
 printf 'alpha\talpha\nbeta\tbeta\n' > "$CTD/rows"
 "$TMUX_REAL" -L "$CT" -f /dev/null new-session -d -s t -x 100 -y 30 'exec sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$CT" bind -n F5 display-popup -E -w 60 -h 16 \
+"$TMUX_REAL" -L "$CT" bind -n F5 display-popup -E -w 60 -h 16 -T ' theme ' \
     "$(printf '%q pick < %q' "$COCKPIT_TUI_BIN" "$CTD/rows")"
 "$TMUX_REAL" -L "$CTO" -f /dev/null new-session -d -s o -x 100 -y 32 \
     'exec sleep 300' >/dev/null 2>&1
@@ -40309,14 +40315,10 @@ ct_set() {                    # <light|dark> (the client) <theme option>: the se
         sleep 0.1
     done
     "$TMUX_REAL" -L "$CTO" send-keys -t o Escape
-    # A popup still up would hand its colours to the next case: fail this one.
-    for i in $(seq 1 "$POLLS"); do
-        case "$("$TMUX_REAL" -L "$CTO" capture-pane -p -t o)" in
-            *'pick>'*) sleep 0.1 ;;
-            *) printf %s "$got"; return ;;
-        esac
-    done
-    printf 'stuck: the popup did not close'
+    # A popup still up would hand its colours to the next case: fail this one. Its border title
+    # tells, not the picker's prompt, which goes as the picker leaves its screen (#2776).
+    if until_out shut popup_shut "$CTO" o ' theme '; then printf %s "$got"
+    else printf 'stuck: the popup did not close'; fi
 }
 until_out '?*' "$TMUX_REAL" -L "$CT" list-clients -F '#{client_name}'
 is "a client reported light gets the light set" "light" "$(ct_set light detect)"
