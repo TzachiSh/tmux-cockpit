@@ -1797,6 +1797,31 @@ is "i and f each open on the pane they were pressed in, one after the other" \
    "info $sp0|panel $sp1|info $sp0" "$(head -3 "$SPD/log" | tr '\n' '|' | sed 's/|$//')"
 is "and the board key (w) passes the client it was pressed in" "board -c ${RC_CLIENTS[0]:-}" \
     "$(sed -n 4p "$SPD/log")"
+# #2765: prefix s with @cockpit_popup_height 5% asks a popup 1 line tall. tm says so on the
+# client and exits 0, so no pane goes to view mode, "returned 1", which takes the user's keys
+# until q (#493). The saves row and the accounts y run the same tm --popup. The line is waited
+# for in the server's messages, less the " command: " lines (tmux logs each display-message
+# twice), then the modes are read for 3 s, then the line is counted.
+sp_said() {
+    "$TMUX_REAL" -L "$SP" show-messages 2>/dev/null | grep -v ' command: ' |
+        grep -cF 'cockpit: tmux opens no popup under 3 cells'
+}
+sp_modes() {                  # the modes of every pane, and how many show "returned"
+    local p
+    printf '%s|%s' \
+        "$("$TMUX_REAL" -L "$SP" list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)" \
+        "$(for p in $("$TMUX_REAL" -L "$SP" list-panes -a -F '#{pane_id}'); do
+               "$TMUX_REAL" -L "$SP" capture-pane -p -M -t "$p"
+           done | grep -c returned)"
+}
+"$TMUX_REAL" -L "$SP" set-option -g @cockpit_popup_height 5% >/dev/null 2>&1
+rc_keys "$SPO" 0 C-b s
+until_out '[1-9]*' sp_said >/dev/null
+for _ in $(seq 1 30); do [ "$(sp_modes)" = "0|0" ] || break; sleep 0.1; done
+spm=$(sp_modes)
+is "#2765: prefix s on a popup under 3 cells says why once and puts no pane in view mode" "1|0|0" \
+   "$(sp_said)|$spm"
+unset -f sp_said sp_modes; unset spm
 "$TMUX_REAL" -L "$SPO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SP" kill-server >/dev/null 2>&1
 fi
@@ -36033,6 +36058,18 @@ else
         "loaded" "none"
 fi
 unset tploc
+# #2765: a key runs tm --popup by run-shell -b, which shows a job that exits non-zero in the
+# pressed pane's view mode (#493). So a refusal tm says on the binding's client exits 0; run by
+# hand with no client, its line goes to stderr alone and it exits 1. A mode tm does not know is
+# the refusal here.
+tprc() {                      # <client> -> tm --popup's exit with that client and a bad mode
+    env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER=x \
+        "$DIR/scripts/tm" --popup "$1" '$3' 200 50 %7 --bad >/dev/null 2>&1
+    echo "$?"
+}
+is "#2765: a refused tm --popup exits 0 with a client to say it on, and 1 with none" "0|1" \
+   "$(tprc /dev/pts/9)|$(tprc '')"
+unset -f tprc
 
 echo "== tm --accounts: it takes no argument, and a board older than the picker is refused (#1724) =="
 # tm runs `cockpit-tui accounts pick` as prefix y's popup opens. The accounts menu's board, 0.8.3,
@@ -41282,6 +41319,32 @@ oc_got=$(oc_popups --browse "$OCP")
 [ "$oc_got" = 1 ] || oc_got="$oc_got|calls: $(tr '\n' ';' < "$OCD/calls")|C0: $(
     "$TMUX_REAL" -L "$OCO" capture-pane -p -t rc:0 2>/dev/null | tr '\n' ';')"
 is "#2630: o on C0 opens the files popup on C0, and its re-entry carries C0" "1" "$oc_got"
+# #2765: o on a dead pane, which tmux gives no folder: tmux-open-path says so on C0 and exits 0,
+# so no pane goes to view mode, "returned 1" (#493). Waited for and counted as prefix s's row
+# in #494's block does.
+"$TMUX_REAL" -L "$OCS" set-option -g remain-on-exit on >/dev/null 2>&1
+"$TMUX_REAL" -L "$OCS" new-window -t s: -c "$OCD/w" 'exit 0' >/dev/null 2>&1
+until_out 1 "$TMUX_REAL" -L "$OCS" display-message -p -c "$OC0" '#{pane_dead}'
+oc_said() {
+    "$TMUX_REAL" -L "$OCS" show-messages 2>/dev/null | grep -v ' command: ' |
+        grep -cF 'cockpit: the pane has no folder'
+}
+oc_modes() {                  # the modes of every pane, and how many show "returned"
+    local p
+    printf '%s|%s' \
+        "$("$TMUX_REAL" -L "$OCS" list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)" \
+        "$(for p in $("$TMUX_REAL" -L "$OCS" list-panes -a -F '#{pane_id}'); do
+               "$TMUX_REAL" -L "$OCS" capture-pane -p -M -t "$p"
+           done | grep -c returned)"
+}
+"$TMUX_REAL" -L "$OCS" switch-client -c "$OC0" -T cockpit >/dev/null 2>&1
+rc_keys "$OCO" 0 o
+until_out '[1-9]*' oc_said >/dev/null
+for _ in $(seq 1 30); do [ "$(oc_modes)" = "0|0" ] || break; sleep 0.1; done
+ocm=$(oc_modes)
+is "#2765: o on a dead pane says it has no folder once and puts no pane in view mode" "1|0|0" \
+   "$(oc_said)|$ocm"
+unset -f oc_said oc_modes; unset ocm
 "$TMUX_REAL" -L "$OCO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OCS" kill-server >/dev/null 2>&1
 unset -f oc_popups; unset oc_got oc_hp
