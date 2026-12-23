@@ -36497,6 +36497,22 @@ case "$out" in *"not a git repository: $BRN"*) ok "a directory that is not a rep
     *) bad "a directory that is not a repo is refused" "not a git repository: $BRN" "$out" ;;
 esac
 is "and exits 1" "1" "$rc"
+# A repo git refuses by its owner (safe.directory), made so by git's own test switch: git's
+# words and its advice line, not "not a git repository" (#2748). A folder with no .git above
+# it keeps that line under the same switch. The rows bring their own git config: GitHub's
+# runner images write safe.directory = * to /etc/gitconfig, which trusts every repo, and so
+# would a user's global one. git-env.sh strips neither variable on the way to git.
+BRG=$(mktmpd)/gitconfig; : > "$BRG"
+out=$(env -u TMUX GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BRG" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 \
+      "$DIR/scripts/tmux-branch" "$BRR" </dev/null 2>&1)
+rc=$?
+is "#2748: a repo git refuses by its owner says git's reason and its advice, and exits 1" \
+   "1|cockpit: git refuses $BRR:|1|1" \
+   "$rc|${out%%$'\n'*}|$(grep -c 'dubious ownership' <<< "$out")|$(grep -c 'safe.directory' <<< "$out")"
+out=$(env -u TMUX GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$BRG" GIT_TEST_ASSUME_DIFFERENT_OWNER=1 \
+      "$DIR/scripts/tmux-branch" "$BRN" </dev/null 2>&1)
+is "#2748: a folder with no .git above it still says not a git repository" \
+   "cockpit: not a git repository: $BRN" "${out%%$'\n'*}"
 out=$(env -u TMUX "$DIR/scripts/tmux-branch" -c ssh "$BRR" </dev/null 2>&1); rc=$?
 case "$out" in *"inside ssh"*) ok "an ssh pane is refused" ;;
     *) bad "an ssh pane is refused" "this pane is inside ssh" "$out" ;;
