@@ -28962,13 +28962,18 @@ is "with the board's tmux writes refused the token is kept, and the window says 
     delete-buffer -b zzexact >/dev/null 2>&1
 # #2695: a clear that tmux makes but does not answer in 2 s may have cleared the screen: the window
 # says so, not that the screen could not be cleared. A shim as the board's COCKPIT_TMUX runs the
-# clear, then holds its answer 3 s, past the 2 s the board waits.
+# clear, then holds its answer 3 s, past the 2 s the board waits. It holds the first delete-buffer's
+# the same way, of two buffers that are exactly the token: that one may still go, and the window
+# says so, and the board goes on to the other, which goes. The board puts -u before each call
+# (data::tmux_argv), so neither pattern is anchored at the start.
 printf '%s\n' '#!/bin/sh' 'case "$*" in' \
-    "    *'send-keys -R'*) '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0 ;;" 'esac' \
-    "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzclear"
+    "    *'send-keys -R'*) '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0 ;;" \
+    "    *'delete-buffer '*) [ -e '$alsd/held' ] || { : > '$alsd/held'; '$TMUX_REAL' -L '$ALS' \"\$@\"; sleep 3; exit 0; } ;;" \
+    'esac' "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzclear"
 chmod +x "$alsd/zzclear"
-rm -rf "$alsh/.claude-2" "$alsd/xdg"
-"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzclear" >/dev/null 2>&1
+rm -rf "$alsh/.claude-2" "$alsd/xdg" "$alsd/held"
+"$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzclear" \; set-buffer -b zzexact "$alstv" \; \
+    set-buffer -b zzexact2 "$alstv" >/dev/null 2>&1
 als_add
 als_offer
 "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
@@ -28983,7 +28988,50 @@ case $(als_text) in
 esac
 is "a clear tmux does not answer is said as one that may still land, not as one that could not (#2695)" \
     "said" "$alstc"
+alstc=$(als_text)
+case $alstc in
+    *"could not be checked for the token"*) alstr=refused ;;
+    *"a tmux buffer that holds the token: tmux did not answer delete-buffer in 2 s; it may still do it"*) alstr=said ;;
+    *) alstr=unsaid ;;
+esac
+case $alstc in *"removed 1 tmux buffers that held the token"*) alstr="$alstr|removed" ;; esac
+is "a buffer delete tmux does not answer is said as one that may still land, and the other buffer still goes (#2695)" \
+    "said|removed|" "$alstr|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -x -e zzexact -e zzexact2)"
 "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX >/dev/null 2>&1
+"$TMUX_REAL" -L "$ALS" delete-buffer -b zzexact \; delete-buffer -b zzexact2 >/dev/null 2>&1
+rm -f "$alsd/held"
+# A buffer list or a buffer tmux cannot read stops the check, and the window says the buffers could
+# not be checked, with tmux's words: the buffers not read may still hold the token (#2695). A shim
+# as the board's COCKPIT_TMUX fails the list, then the read of zzbad, with words of its own.
+for alsrq in list show; do
+    case $alsrq in
+        list) alsrp="*'list-buffers '*"
+            alsrt="a buffer list tmux fails stops the check, and the window says the buffers could not be checked (#2695)" ;;
+        show) alsrp="*'show-buffer -b zzbad'"
+            alsrt="a buffer tmux cannot read stops the check, and the window says the buffers could not be checked (#2695)" ;;
+    esac
+    printf '%s\n' '#!/bin/sh' 'case "$*" in' "    $alsrp) echo 'zz no read' >&2; exit 1 ;;" \
+        'esac' "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzread"
+    chmod +x "$alsd/zzread"
+    rm -rf "$alsh/.claude-2" "$alsd/xdg"
+    "$TMUX_REAL" -L "$ALS" set-environment -g COCKPIT_TMUX "$alsd/zzread" \; set-buffer -b zzbad "$alstv" \
+        >/dev/null 2>&1
+    als_add
+    als_offer
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+    als_paste
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+    "$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+    until_cap "$ALS" t:1 '*Enter closes this window*'
+    case $(als_text) in
+        *"the tmux buffers could not be checked for the token: zz no read"*) alstc=said ;;
+        *) alstc=unsaid ;;
+    esac
+    is "$alsrt" "said" "$alstc"
+    "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX \; delete-buffer -b zzbad \
+        >/dev/null 2>&1
+done
+unset alsrq alsrp alsrt
 # A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
 # name, which -t would take as that session's active pane: the add's own window, as tmux makes a
 # new window the current one. The clear is refused and said, and the window keeps the lines it
@@ -39319,6 +39367,44 @@ mkdir "$SCD/rm"; sc_clear; sc_hand "$SCD/rm"; sc "$SCD/a"; rmdir "$SCD/rm"; sc_e
 is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the client is told" \
     "::||$sc_say \"$SCD/rm\" $sc_no$sc_back" \
     "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")"
+# #2695: a put-back tmux does not answer in 2 s may still land: the client is told that, not that
+# the folder is not back, and the folder is back. $SCF/late/tmux runs the put-back's one call
+# through $SCF/tmux, which logs the messages, then holds its answer 3 s, past the 2 s the board
+# waits. The board puts -u first on each tmux call (data::tmux_argv). The payload goes through
+# feed (#1861).
+mkdir "$SCF/late"
+cat > "$SCF/late/tmux" <<SCFLEOF
+#!/bin/sh
+if [ \$# = 14 ] && [ "\$1 \$2 \$3 \$4 \$6 \$8 \${13}" = "-u set-option -p -t @cockpit_dir ; @cockpit_folder" ]; then
+    "$SCF/tmux" "\$@"; sleep 3; exit 0
+fi
+exec "$SCF/tmux" "\$@"
+SCFLEOF
+chmod +x "$SCF/late/tmux"
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; : > "$SCF/shown"
+feed "$(printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"other"}' "$SCU1")"$'\n' \
+    env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" \
+        PATH="$SCF/late:$SCF:$PATH" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" "$DIR/scripts/agent-state" sub-end
+is "#2695: a put-back tmux does not answer is said as one that may still land, and the folder is back" \
+    "$sc_say the pane's folder: tmux did not answer set-option in 2 s; it may still do it|$SCD/w" \
+    "$(cat "$SCF/shown")|$(sc_dir)"
+# A put-back whose read of the pane tmux fails is the verb's error in tmux's words, and the folder
+# stays unset (#2695). $SCF/noread/tmux fails the board's read of the pane with words of its own.
+mkdir "$SCF/noread"
+cat > "$SCF/noread/tmux" <<SCFLEOF
+#!/bin/sh
+if [ "\$1 \$2 \$3 \$4 \$5" = "-u display-message -p -t $SCP" ]; then
+    echo 'zz no read' >&2; exit 1
+fi
+exec "$SCF/tmux" "\$@"
+SCFLEOF
+chmod +x "$SCF/noread/tmux"
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; : > "$SCF/shown"
+feed "$(printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"other"}' "$SCU1")"$'\n' \
+    env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" \
+        PATH="$SCF/noread:$SCF:$PATH" COCKPIT_TUI_BIN="$COCKPIT_TUI_BIN" "$DIR/scripts/agent-state" sub-end
+is "#2695: a put-back whose pane read tmux fails says tmux's words, and the folder stays unset" \
+    "$sc_say zz no read$sc_back|" "$(cat "$SCF/shown")|$(sc_dir)"
 # A board older than the plugin, or one on an older hook ABI, puts no dir back at SessionEnd: the
 # sub verb's hook asks the launch gate itself, so hook_run says why under sub-end's name, and the
 # folder, the cwd and the record stay as they were (#2112). Each run asks the board's version once
@@ -45625,7 +45711,7 @@ is "#2112: a start after a new board moved over the running one spawns the plugi
 pf_relay "$PFB" COCKPIT_TUI_BIN= PATH="$PF/rec:$PATH" 2>"$PF/nobin.err"; pfrc=$?
 is "#2112: ...and with COCKPIT_TUI_BIN empty the hook verb fails, says why and starts nothing" "1|0|1" \
    "$pfrc|$(grep -c '^-u run-shell -b ' "$PFLOG")|$(grep -cxF \
-       "cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: COCKPIT_TUI_BIN names no board" \
+       "cockpit-tui: hook: the agent view's poller: cannot start a poller: COCKPIT_TUI_BIN names no board" \
        "$PF/nobin.err")"
 # The sweep shares the start and keeps its own words: with COCKPIT_TUI_BIN empty it starts nothing
 # and says so on stderr, as #2423 made it, and goes on.
@@ -45741,7 +45827,7 @@ pf_said() {                   # <glob> <option> [env...]: <poller starts>|<clien
         PF_FAIL="$g" PATH="$PF/fail:$PATH" "$DIR/scripts/agent-state" notify >/dev/null 2>&1
     rc=$?
     printf '%s|%s|%s|%s' "$(grep -c '^-u run-shell -b ' "$PFLOG")" "$(grep -cF \
-        "tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot read $o" \
+        "tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller: cannot read $o" \
         "$PFLOG")" "$("$TMUX_REAL" -L "$PFS" show-option -pqv -t "$PFP" @panestate)" "$rc"
 }
 is "#2112: a relay whose slot read tmux fails starts nothing, writes its state and says why on the client" \
@@ -45763,7 +45849,7 @@ case "\$*" in *"run-shell -b "*) "$TMUX_REAL" -L "$PFS" set -g "\$PF_SLOT" "\$PF
 exec "$TMUX_REAL" "\$@"
 PFCEOF
 chmod +x "$PF/claim/tmux"
-PFRS="tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller did not start: cannot start a poller: its run-shell did not run: "
+PFRS="tmux-cockpit: cockpit-tui hook notify exited 1: cockpit-tui: hook: the agent view's poller: cannot start a poller: its run-shell did not run: "
 pf_rs() {                     # <tmux dir> <config dir> [env...]: <said>|<state>|<dir option>|<slot>
     local t=$1 d=$2 k
     shift 2

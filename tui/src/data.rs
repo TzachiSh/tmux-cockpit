@@ -3223,15 +3223,17 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
 /// says why nothing was set: tmux failed the read, answered with a row that is not the pane's own
 /// ([`pane_answer`], as [`one_row`] tests its read; a pane that is not there answers an empty one),
 /// gave no whole row, or refused the write ([`tmux_write_said`], `COCKPIT_READONLY` among its
-/// reasons).
-pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
-    let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS])?;
-    pane_answer(pane, &out).ok_or_else(|| format!("tmux has no pane {pane}"))?;
+/// reasons), each [`WriteError::Refused`]. A write tmux did not answer may still land
+/// ([`WriteError::Late`], #2695).
+pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), WriteError> {
+    let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS]).map_err(|e| WriteError::Refused(e.to_string()))?;
+    pane_answer(pane, &out).ok_or_else(|| WriteError::Refused(format!("tmux has no pane {pane}")))?;
     let mut f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     if let Some(d) = f.get_mut(Field::Dir.i()) {
         *d = dir;
     }
-    let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None).ok_or_else(|| format!("tmux gave no whole row for {pane}"))?;
+    let w = pane_dir(&f, &transcript::roots(&accounts::listed()), &mut None)
+        .ok_or_else(|| WriteError::Refused(format!("tmux gave no whole row for {pane}")))?;
     let (dir, name) = (crate::branch::semi_esc(dir.to_string()), crate::branch::semi_esc(folder_of(&w.dir)));
     tmux_write_said(&[
         "set-option",
@@ -3249,7 +3251,6 @@ pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
         &name,
     ])
     .map(drop)
-    .map_err(String::from)
 }
 
 /// #519: the board's agent test for one pane (`row_pane`: @panestate, an agentish
