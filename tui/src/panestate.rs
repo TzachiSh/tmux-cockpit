@@ -627,8 +627,8 @@ pub fn bg_clear(pane: &str) -> Vec<String> {
 /// a new process ([`crate::hook::session::calls`], the one write of it) and that has started no
 /// turn since: every write of running drops it, in that write's own guarded body ([`call_with`],
 /// the one unset), and a restart forgets it with the claude's other options
-/// ([`crate::data::forget_claude`]). [`crate::data::Pane::busy`] lets a person switch a claude with no state from its
-/// hooks only while it names the claude in the pane.
+/// ([`crate::data::forget_claude`]). [`crate::data::Pane::busy`] lets a person switch a claude with
+/// no state from its hooks only while it names the claude in the pane.
 pub const FRESH: &str = "@cockpit_fresh";
 
 /// A Stop's counts on `pane` (#313, #1561): `@cockpit_subs`, the subagents in flight, with the
