@@ -147,6 +147,20 @@ pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back
     f.render_widget(Paragraph::new(lines), inner);
 }
 
+/// The first `rows` lines of `text`, each cut to `w` columns by
+/// [`crate::theme::Glyphs::trunc`] and drawn in `st`, never wrapped: a preview's columns are its
+/// meaning, as in code or a drawn layout. The picker's preview.
+pub fn cut(th: &Theme, text: &str, w: usize, rows: usize, st: Style) -> Vec<Line<'static>> {
+    text.lines().take(rows).map(|l| Line::styled(th.g.trunc(l, w), st)).collect()
+}
+
+/// The line that ends a body cut short: `… N more lines`, in the `meta` colour, its words
+/// saying the cut under `NO_COLOR` too. The panel's body.
+pub fn more(th: &Theme, n: usize) -> Line<'static> {
+    let s = if n == 1 { "" } else { "s" };
+    styled(format!("{} {n} more line{s}", th.g.ellipsis), Style::new().fg(th.meta))
+}
+
 /// One option as [`question`] draws it: the label, the note wrapped in full
 /// under it, and the mark before it (the panel's ★, or a blank).
 pub struct Row {
