@@ -4445,7 +4445,7 @@ fn stated_out(
          if-shell)\n\
          printf '%s\\n' \"$*\" >> '{d}/calls'\n\
          case $5 in\n\
-         '#{{==:#{{@cockpit_review_queued}},'*) case $6 in *show-buffer*) case ${{STUB_QUEUED-}} in\n\
+         '#{{?#{{==:#{{@cockpit_review_queued}},'*) case $6 in *show-buffer*) case ${{STUB_QUEUED-}} in\n\
            fail) echo 'no buffer cockpit-review-5' >&2; exit 1 ;;\n\
            hang) sleep 5 ;;\n\
            *) printf '%s' \"$STUB_QUEUED\" ;;\n\
@@ -5626,7 +5626,7 @@ fn drained(
 const PENDING: &str = "set-option -pq -t %5 @cockpit_review pending ; set-option -pq -t %5 @cockpit_review pending";
 
 /// The start of the drain's take on %5, up to its pid ([`drained`]), as review-gate makes it (#2817).
-const DRAIN: &str = "if-shell -F -t %5 #{==:#{@cockpit_review_queued},cockpit-review-5} set-option -pq -t %5 @cockpit_review_queued cockpit-review-5-drain-";
+const DRAIN: &str = "if-shell -F -t %5 #{?#{==:#{@cockpit_review_queued},cockpit-review-5},1,0} set-option -pq -t %5 @cockpit_review_queued cockpit-review-5-drain-";
 
 /// The start of the drain's release on %5, up to its pid (#2817).
 const RELEASE: &str = "delete-buffer -b cockpit-review-5-drain-";

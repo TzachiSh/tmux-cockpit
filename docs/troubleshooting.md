@@ -336,7 +336,7 @@ its row, which reads as cut, so each field that can hold one, a pane option, tur
 space.
 
 **A stalled tmux server runs a Stop's drain call late.**
-The hook kills a tmux call that takes over 2 s, and tmux still runs a command it read before
+The hook kills a tmux call that takes over 2 s, and tmux may still run a command it read before
 the kill. So the review-gate plugin hands a queued review over in two calls (#2817). The take
 points `@cockpit_review_queued` at a copy of the buffer named for that Stop, `cockpit-review-N`
 then `-drain-` and the hook's pid, and prints it, and deletes nothing. The release deletes the
@@ -354,9 +354,9 @@ pane's client:
   end took it (tmux: <words>)`: the copy was gone when the release came. Another Stop handed it
   over, or the session's end deleted it.
 - `the review queued for <pane> cannot be handed over: <why>. Its comments are in delivered.md
-  (prefix + i prints the folder)`: no server runs, or tmux could not be reached.
-- `the review queued for <pane> waits: review-gate is observed`, or `COCKPIT_READONLY is set`:
-  no call was made.
+  (prefix + i prints the folder)`: no server runs, tmux could not be reached, or the release
+  failed in words other than `unknown buffer`.
+- `the review queued for <pane> waits: COCKPIT_READONLY is set`: no call was made.
 
 A SessionEnd and a SessionStart off delete the copy like the pane's own buffer. A claude that
 exits with no SessionEnd while a late take left a copy leaves that buffer until the server exits.
