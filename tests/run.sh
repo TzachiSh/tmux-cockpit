@@ -29569,9 +29569,9 @@ echo "== accounts switch, cut at each clock call of its bill write and read back
 # or that it could not read it, exit 1, or 4 for a read back it could not read, which may still
 # have moved the pane: the board's note and auto mode's log say so as they say a late write. The
 # mod writing on 2 between the write and the read counts as billed, an empty bill counts as the
-# login account whatever else is left, and a pane killed before the write is said as gone. Each cut answer of the read back writes its line in the log, labelled
-# bill read (#2699). The pane's claude, its token and its login are those of the account mod block
-# above.
+# login account whatever else is left, and a pane killed before the write is said as gone. Each
+# cut answer of the read back writes its line in the log, labelled bill read (#2699). The pane's
+# claude, its token and its login are those of the account mod block above.
 if need_tmux "accounts switch cut"; then :; else
 ACX="cockpit-acx-$$"; SOCKS="$SOCKS $ACX"
 acxd=$(cd -P "$(mktmpd)" && pwd); acxh="$acxd/h"
