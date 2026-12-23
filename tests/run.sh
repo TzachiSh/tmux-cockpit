@@ -28456,14 +28456,14 @@ rm -f "$alsd/held"
 # A buffer list or a buffer tmux cannot read stops the check, and the window says the buffers could
 # not be checked, with tmux's words: the buffers not read may still hold the token (#2695). A shim
 # as the board's COCKPIT_TMUX fails the list, then the read of zzbad, with words of its own.
-for alsq in list show; do
-    case $alsq in
-        list) alsp="*'list-buffers '*"
-            alst="a buffer list tmux fails stops the check, and the window says the buffers could not be checked (#2695)" ;;
-        show) alsp="*'show-buffer -b zzbad'"
-            alst="a buffer tmux cannot read stops the check, and the window says the buffers could not be checked (#2695)" ;;
+for alsrq in list show; do
+    case $alsrq in
+        list) alsrp="*'list-buffers '*"
+            alsrt="a buffer list tmux fails stops the check, and the window says the buffers could not be checked (#2695)" ;;
+        show) alsrp="*'show-buffer -b zzbad'"
+            alsrt="a buffer tmux cannot read stops the check, and the window says the buffers could not be checked (#2695)" ;;
     esac
-    printf '%s\n' '#!/bin/sh' 'case "$*" in' "    $alsp) echo 'zz no read' >&2; exit 1 ;;" \
+    printf '%s\n' '#!/bin/sh' 'case "$*" in' "    $alsrp) echo 'zz no read' >&2; exit 1 ;;" \
         'esac' "exec '$TMUX_REAL' -L '$ALS' \"\$@\"" > "$alsd/zzread"
     chmod +x "$alsd/zzread"
     rm -rf "$alsh/.claude-2" "$alsd/xdg"
@@ -28480,11 +28480,11 @@ for alsq in list show; do
         *"the tmux buffers could not be checked for the token: zz no read"*) alstc=said ;;
         *) alstc=unsaid ;;
     esac
-    is "$alst" "said" "$alstc"
+    is "$alsrt" "said" "$alstc"
     "$TMUX_REAL" -L "$ALS" kill-window -t t:1 \; set-environment -gu COCKPIT_TMUX \; delete-buffer -b zzbad \
         >/dev/null 2>&1
 done
-unset alsq alsp alst
+unset alsrq alsrp alsrt
 # A TMUX_PANE that is no pane id: the board runs through env with TMUX_PANE=t, the test session's
 # name, which -t would take as that session's active pane: the add's own window, as tmux makes a
 # new window the current one. The clear is refused and said, and the window keeps the lines it
