@@ -205,10 +205,9 @@ cockpit_saves_key() {
 # #{pane_start_command} prints it through args_escape, which double-quotes any string with a
 # space: so the mark reads back as `"COCKPIT_POPUP=1 ` at the start, whatever follows. The
 # flag is read as true or false, never as empty: tmux 3.8 already prints 0 or 1 for it. The
-# board holds a copy of the filter (tui/src/data.rs NOT_POPUP). popup_cmd writes the mark.
+# test is the board's alone (tui/src/data.rs NOT_POPUP), and a script takes the panes through
+# cockpit-tui panes (#2718). popup_cmd writes the mark.
 COCKPIT_POPUP_MARK='COCKPIT_POPUP=1 '
-# shellcheck disable=SC2034  # read by the scripts that source this
-COCKPIT_NOT_POPUP='#{?pane_modal_flag,#{?#{m:"COCKPIT_POPUP=1 *,#{pane_start_command}},0,1},1}'
 
 # Words for a shell (#1467): each through shq, joined by blanks. tmux runs a window's and a
 # popup's one-string command with the session's default-shell -c, and fish refuses a whole line

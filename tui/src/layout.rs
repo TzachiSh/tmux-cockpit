@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
-use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, cut_words, pane_answer};
+use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -92,8 +92,9 @@ trait World {
     /// Whether the tmux server that answers has a session: `exit-empty off` keeps one up with
     /// none. `Err` says no server runs, or what tmux said.
     fn server_up(&self) -> Result<bool, String>;
-    /// A tmux write ([`crate::data::tmux_write_said`]): its output, or tmux's words.
-    fn write(&self, args: &[&str]) -> Result<String, String>;
+    /// A tmux write ([`crate::data::tmux_write_said`]): its output, or why it failed, which for
+    /// a write tmux did not answer is that it may still land (#2695).
+    fn write(&self, args: &[&str]) -> Result<String, WriteError>;
     /// `COCKPIT_READONLY` ([`crate::data::readonly`]).
     fn readonly(&self) -> bool;
     /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
@@ -142,8 +143,8 @@ impl World for Os {
         up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]))
     }
 
-    fn write(&self, args: &[&str]) -> Result<String, String> {
-        crate::data::tmux_write_said(args).map_err(String::from)
+    fn write(&self, args: &[&str]) -> Result<String, WriteError> {
+        crate::data::tmux_write_said(args)
     }
 
     fn readonly(&self) -> bool {
@@ -250,7 +251,7 @@ impl World for Serverless<'_> {
     fn server_up(&self) -> Result<bool, String> {
         Ok(false)
     }
-    fn write(&self, args: &[&str]) -> Result<String, String> {
+    fn write(&self, args: &[&str]) -> Result<String, WriteError> {
         self.0.write(args)
     }
     fn readonly(&self) -> bool {
@@ -1070,13 +1071,11 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     }
     let kept = record(w, trigger, &outcome);
     drop(held);
-    if let Err(why) = kept
+    if let Err(e) = kept
         && trigger == Trigger::Manual
     {
-        w.progress(&format!(
-            "cockpit-tui: layout: the record of this save was not kept in {LAST}: {}",
-            restore::escaped(&why)
-        ));
+        let line = e.refused_as(|why| format!("the record of this save was not kept in {LAST}: {why}"));
+        w.progress(&format!("cockpit-tui: layout: {}", restore::escaped(&line)));
     }
     said.map(|(_, line)| line).map_err(|r| match r {
         Refused::Cut => no_save(),
@@ -1085,9 +1084,11 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
 }
 
 /// A save's record in [`LAST`]: the time [`World::now`] gives in seconds, `trigger` and
-/// `outcome`, split by tabs. Err holds tmux's words when it did not take it.
-fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, String> {
-    now_ms(w).and_then(|ms| w.write(&["set-option", "-g", LAST, &format!("{}\t{}\t{outcome}", ms / 1000, trigger.word())]))
+/// `outcome`, split by tabs. Err holds tmux's words when it did not take it, and says it may still
+/// land when tmux did not answer (#2695).
+fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, WriteError> {
+    let ms = now_ms(w).map_err(WriteError::Refused)?;
+    w.write(&["set-option", "-g", LAST, &format!("{}\t{}\t{outcome}", ms / 1000, trigger.word())])
 }
 
 /// The record of a timed save the poller could not run (#2422): `failed: cannot run the timed
@@ -1103,7 +1104,7 @@ pub fn timer_failed(why: &str) -> Result<(), String> {
         Ok(_) => format!("failed: cannot run the timed layout save: {why}"),
         Err(fault) => format!("failed: cannot run the timed layout save: {why}; {fault}"),
     };
-    record(&Os, Trigger::Timer, &outcome).map(drop)
+    record(&Os, Trigger::Timer, &outcome).map(drop).map_err(String::from)
 }
 
 /// The saves folder, made a private folder if it is not there, as a save and a record write it.
@@ -1400,8 +1401,31 @@ mod tests {
         pub(super) writes: RefCell<Vec<Vec<String>>>,
         /// a write whose words start so fails with these words of tmux's
         pub(super) fail_on: RefCell<Vec<(String, String)>>,
-        /// a write whose words start so answers these words in place of the ids
-        pub(super) say_on: RefCell<Vec<(String, String)>>,
+        /// the windows the writes made, each with its panes: what a restore's listing of every
+        /// pane finds (#2746)
+        windows: RefCell<Vec<Made>>,
+        /// a write whose words start so makes two windows or panes, as when another client made
+        /// one at the same time
+        pub(super) twin_on: RefCell<Vec<String>>,
+        /// the listings of every pane, counted from 0 in the order they are read, that tmux's
+        /// format time limit cuts: each comes back as one empty row, with no end mark (#2746)
+        pub(super) cut_lists: RefCell<Vec<usize>>,
+        /// the listings of every pane, counted as [`Fake::cut_lists`] are, that tmux refuses, as
+        /// it refuses one of a session it does not have
+        pub(super) refused_lists: RefCell<Vec<usize>>,
+        /// how many listings of every pane were read
+        lists: std::cell::Cell<usize>,
+        /// a write whose words start so makes a pane the listings never find, as one that closed
+        /// at once; each is taken by the first write it matches
+        pub(super) vanish_on: RefCell<Vec<String>>,
+        /// a write whose words start so is followed by a window of one pane in that session at
+        /// that index, as another client made at the same time; each is taken by the first write
+        /// it matches
+        pub(super) foreign_on: RefCell<Vec<(String, String, String)>>,
+        /// a write whose words start so gets no answer in time, and is not made (#2695)
+        pub(super) late_on: RefCell<Vec<String>>,
+        /// a write whose words start so is made, then gets no answer in time (#2695)
+        pub(super) made_late_on: RefCell<Vec<String>>,
         /// the program [`World::claude`] names
         pub(super) claude: RefCell<String>,
         pub(super) readonly: std::cell::Cell<bool>,
@@ -1459,7 +1483,15 @@ mod tests {
                 up: RefCell::new(Ok(true)),
                 writes: RefCell::new(Vec::new()),
                 fail_on: RefCell::new(Vec::new()),
-                say_on: RefCell::new(Vec::new()),
+                windows: RefCell::new(Vec::new()),
+                twin_on: RefCell::new(Vec::new()),
+                cut_lists: RefCell::new(Vec::new()),
+                refused_lists: RefCell::new(Vec::new()),
+                lists: std::cell::Cell::new(0),
+                vanish_on: RefCell::new(Vec::new()),
+                foreign_on: RefCell::new(Vec::new()),
+                late_on: RefCell::new(Vec::new()),
+                made_late_on: RefCell::new(Vec::new()),
                 claude: RefCell::new("claude".into()),
                 readonly: std::cell::Cell::new(false),
                 base_index: std::cell::Cell::new(0),
@@ -1489,6 +1521,30 @@ mod tests {
             let t = *self.now.borrow() + Duration::from_secs(secs);
             *self.now.borrow_mut() = t;
         }
+
+        /// The sessions the server has: the live panes', then each one a `new-session` made that
+        /// still has a window, as tmux closes a session with its last window.
+        fn sessions(&self) -> Vec<String> {
+            let windows = self.windows.borrow();
+            let made = self.sessions_made.borrow();
+            let live = self.panes.borrow().clone().unwrap_or_default();
+            let kept = made.iter().filter(|s| windows.iter().any(|w| &w.session == *s)).cloned();
+            let mut names: Vec<String> = Vec::new();
+            for s in live.into_iter().map(|p| p.session).chain(kept) {
+                if !names.contains(&s) {
+                    names.push(s);
+                }
+            }
+            names
+        }
+    }
+
+    /// A window a write made in the fake: its session, id, index and panes.
+    pub(super) struct Made {
+        session: String,
+        id: String,
+        index: String,
+        panes: Vec<String>,
     }
 
     /// An answer [`Fake::said`] holds: one read whole, which gets the end mark as tmux's does, or
@@ -1506,8 +1562,9 @@ mod tests {
                 _ => None,
             }
         }
-        /// The server's start, its `@cockpit_layout_last`, or its sessions: the live panes'
-        /// first, then each one a `new-session` made, numbered `$0` on. A read whose format
+        /// The server's start, its `@cockpit_layout_last`, its sessions: the live panes'
+        /// first, then each one a `new-session` made, numbered `$0` on, or the panes the writes
+        /// made in the session a listing names. A read whose format
         /// ends in [`READ_END`] is answered as tmux answers it, with `\x1f` and a pid before the
         /// newline; the first of [`Fake::said`] stands in for the server's read or the record's.
         fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
@@ -1541,17 +1598,7 @@ mod tests {
                 if let Some(said) = &*self.sessions_unread.borrow() {
                     return Err(TmuxError::Failed(said.clone()));
                 }
-                let mut names: Vec<String> = Vec::new();
-                let live = self.panes.borrow().clone().unwrap_or_default();
-                for s in live
-                    .into_iter()
-                    .map(|p| p.session)
-                    .chain(self.sessions_made.borrow().iter().cloned())
-                {
-                    if !names.contains(&s) {
-                        names.push(s);
-                    }
-                }
+                let names = self.sessions();
                 let cut = self.sessions_cut.get();
                 self.sessions_cut.set(cut.saturating_sub(1));
                 let row = |(i, n): (usize, &String)| match (cut, fmt) {
@@ -1560,6 +1607,33 @@ mod tests {
                     (0, None) => format!("${i}\u{1f}{n}\n"),
                 };
                 return Ok(names.iter().enumerate().map(row).collect());
+            }
+            if args.first() == Some(&"list-panes") {
+                let fields = format!(
+                    "{}\u{1f}#{{window_id}}\u{1f}#{{window_index}}\u{1f}#{{pane_id}}",
+                    crate::data::NOT_POPUP
+                );
+                let session = args
+                    .get(3)
+                    .and_then(|t| t.strip_prefix('=')?.strip_suffix(':'))
+                    .expect("=<session>:");
+                assert_eq!(args, ["list-panes", "-s", "-t", args[3], "-F", fields.as_str()], "ended: {fmt:?}");
+                let k = self.lists.get();
+                self.lists.set(k + 1);
+                if self.refused_lists.borrow().contains(&k) || !self.sessions().iter().any(|s| s == session) {
+                    return Err(TmuxError::Failed(format!("the fake lists no session {session}")));
+                }
+                if self.cut_lists.borrow().contains(&k) {
+                    return Ok("\n".into());
+                }
+                let end = if fmt.is_some() { "\u{1f}4242" } else { "" };
+                let windows = self.windows.borrow();
+                let rows = windows.iter().filter(|w| w.session == session).flat_map(|w| {
+                    w.panes
+                        .iter()
+                        .map(move |p| format!("1\u{1f}{}\u{1f}{}\u{1f}{p}{end}\n", w.id, w.index))
+                });
+                return Ok(rows.collect());
             }
             assert_eq!(args, ["display-message", "-p", SERVER_FMT]);
             self.server
@@ -1590,7 +1664,7 @@ mod tests {
             self.up.borrow().clone()
         }
         /// New windows and panes get ids `@n` and `%n`, n counting the writes.
-        fn write(&self, args: &[&str]) -> Result<String, String> {
+        fn write(&self, args: &[&str]) -> Result<String, WriteError> {
             if let Some((at, go_on)) = self.stall.borrow_mut().take() {
                 let _ = at.send(());
                 let _ = go_on.recv();
@@ -1607,7 +1681,10 @@ mod tests {
             }
             drop(after);
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
-                return Err(said.clone());
+                return Err(WriteError::Refused(said.clone()));
+            }
+            if self.late_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                return Err(WriteError::Late(args[0].to_string()));
             }
             if let ["set-option", "-g", "@cockpit_layout_last", value] = args {
                 *self.last.borrow_mut() = value.to_string();
@@ -1619,21 +1696,74 @@ mod tests {
             {
                 self.sessions_made.borrow_mut().push(unfesc(name));
             }
-            if let Some((_, said)) = self.say_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
-                return Ok(said.clone());
-            }
             let n = self.ids.get() + 1;
             self.ids.set(n);
             if ["new-session", "new-window", "split-window"].contains(&args[0]) {
                 let command = args.last().map_or(String::new(), |c| c.to_string());
                 self.made.borrow_mut().push((format!("%{n}"), command));
+                let at = |flag: &str| {
+                    args.iter()
+                        .position(|a| *a == flag)
+                        .and_then(|i| args.get(i + 1))
+                        .copied()
+                        .unwrap_or("")
+                };
+                let vanish = {
+                    let mut on = self.vanish_on.borrow_mut();
+                    let at = on.iter().position(|p| line.starts_with(p.as_str()));
+                    at.map(|i| on.remove(i)).is_some()
+                };
+                let mut ns = if vanish { Vec::new() } else { vec![n] };
+                if self.twin_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                    self.ids.set(n + 1);
+                    ns.push(n + 1);
+                }
+                let mut windows = self.windows.borrow_mut();
+                // a new-session tmux takes makes a session of that name afresh
+                if args[0] == "new-session" {
+                    windows.retain(|w| w.session != unfesc(at("-s")));
+                }
+                for n in ns {
+                    let (session, index) = match args[0] {
+                        "split-window" => {
+                            let into = windows.iter_mut().find(|w| w.panes.iter().any(|p| p == at("-t")));
+                            into.expect("a split of a pane made").panes.push(format!("%{n}"));
+                            continue;
+                        }
+                        "new-session" => (unfesc(at("-s")), self.base_index.get().to_string()),
+                        _ => {
+                            let (s, i) = at("-t")
+                                .strip_prefix('=')
+                                .and_then(|t| t.rsplit_once(':'))
+                                .expect("=<session>:<index>");
+                            (s.to_string(), i.to_string())
+                        }
+                    };
+                    windows.push(Made {
+                        session,
+                        id: format!("@{n}"),
+                        index,
+                        panes: vec![format!("%{n}")],
+                    });
+                }
+                let mut foreign = self.foreign_on.borrow_mut();
+                if let Some(i) = foreign.iter().position(|(p, _, _)| line.starts_with(p.as_str())) {
+                    let (_, session, index) = foreign.remove(i);
+                    let m = self.ids.get() + 1;
+                    self.ids.set(m);
+                    windows.push(Made {
+                        session,
+                        id: format!("@{m}"),
+                        index,
+                        panes: vec![format!("%{m}")],
+                    });
+                }
             }
-            Ok(match args[0] {
-                "new-session" => format!("@{n} %{n} {}\n", self.base_index.get()),
-                "new-window" => format!("@{n} %{n}\n"),
-                "split-window" => format!("%{n}\n"),
-                _ => String::new(),
-            })
+            if self.made_late_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                return Err(WriteError::Late(args[0].to_string()));
+            }
+            // no -P: tmux says nothing of what it made
+            Ok(String::new())
         }
         fn readonly(&self) -> bool {
             self.readonly.get()
@@ -1944,6 +2074,19 @@ mod tests {
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused("tmux has no pane to save".into())));
         assert_eq!(*w.progress.borrow(), [note.clone(), note]);
         assert_eq!(*w.last.borrow(), "");
+    }
+
+    /// #2695: a record tmux does not answer may still be kept: the line says that, not that it was
+    /// not kept.
+    #[test]
+    fn a_record_tmux_does_not_answer_says_it_may_still_be_kept() {
+        let t = Tmp::new("latekept");
+        let w = Fake::new(&t.0);
+        w.late_on.borrow_mut().push("set-option -g @cockpit_layout_last".into());
+        let mut out = Vec::new();
+        assert_eq!(run(&["save".to_string()], &w, &mut out), Ok(0));
+        let note = "cockpit-tui: layout: tmux did not answer set-option in 2 s; it may still do it";
+        assert_eq!(*w.progress.borrow(), [note.to_string()]);
     }
 
     /// #1691 task 6: `layout last` is the record as one line, `<age> ago (<trigger>): <outcome>`,

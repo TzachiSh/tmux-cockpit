@@ -263,10 +263,12 @@ pub(crate) fn reread_by<T>(
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
 /// #2596), of each of a layout command's lone reads (`layout::ended_read`, #2747): the save's server
-/// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), and of each
-/// row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
-/// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
-/// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
+/// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), of each row
+/// of a listing read through [`rows_by`] (the restore's sessions, #2746), and of each row of the
+/// pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
+/// each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
+/// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too, as
+/// display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
 /// answer stops short, or what is left of it comes back empty (#707, #1450). Either way a read cut
 /// anywhere ends with no pid, where a gone pane leaves only the pane's own fields empty, so a cut
@@ -292,12 +294,27 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// (`panestate::guard_whole`). Its fields, the pane, [`GLOB_FIELD`], `@cockpit_claude_pid` and the
 /// command, hold no newline.
 pub(crate) fn pane_listing(fields: &str, sep: char) -> Result<Vec<String>, Reread> {
+    pane_listing_by(tmux_said, &["-a"], fields, sep)
+}
+
+/// [`pane_listing`] of the panes `list-panes` with `scope` lists (`-a` every pane), each read
+/// made by `call` ([`reread_by`]): a restore lists the panes of the session it writes to
+/// (`-s -t`) through its world, around each pane it makes (`restore::make`, #2746).
+pub(crate) fn pane_listing_by(
+    call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    scope: &[&str],
+    fields: &str,
+    sep: char,
+) -> Result<Vec<String>, Reread> {
     let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
-    reread(&["list-panes", "-a", "-F", &fmt], |out| shown_rows(out, sep)).map(|(rows, _)| rows)
+    let mut args = vec!["list-panes"];
+    args.extend(scope);
+    args.extend(["-F", fmt.as_str()]);
+    reread_by(call, &args, |out| shown_rows(out, sep)).map(|(rows, _)| rows)
 }
 
 /// Each row of `list`, a tmux listing of `fields` and [`READ_END`] made by `call`
-/// ([`reread_by`]), without its end: `restore::pass_on`'s listing of sessions, read through its
+/// ([`reread_by`]), without its end: `restore::sessions`, the listing of sessions read through its
 /// world (#2746). A row without its end was cut by tmux's format time limit, and the whole listing
 /// is read again; a third cut is [`Reread::Cut`] with [`cut_words`] of `what`.
 pub(crate) fn rows_by(
@@ -1630,6 +1647,13 @@ pub(crate) fn version_shaped(s: &str) -> bool {
     seps >= 2 && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '_')
 }
 
+/// A pane option `name` (such as `@cockpit_cfg`) as a list-panes field whose newline, tab and
+/// `\x1f` print as spaces, in one class, so a value cannot split a row or a field. The poller's
+/// scan (`poll::tick`) and `cockpit-tui panes` read their options through it (#2718).
+pub(crate) fn clean_option(name: &str) -> String {
+    format!("#{{s/[\n\t\u{1f}]/ /:#{{{name}}}}}")
+}
+
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
 pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
@@ -2160,7 +2184,8 @@ const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIE
 /// tmux next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
 /// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
 /// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
-/// tmux 3.8 prints 0 or 1, never empty. A copy of scripts/lib/fmt.sh's `COCKPIT_NOT_POPUP`.
+/// tmux 3.8 prints 0 or 1, never empty. The scripts take the panes through `cockpit-tui panes`
+/// (#2718), so the test has no shell copy.
 pub const NOT_POPUP: &str = "#{?pane_modal_flag,#{?#{m:\"COCKPIT_POPUP=1 *,#{pane_start_command}},0,1},1}";
 
 /// `-` back to empty. A sentinelled option whose real value is a bare `-` would
