@@ -471,7 +471,7 @@ test('text typed during the wait keeps the 1 when the count goes, and no auto ru
   expect(w.order()).toEqual(['0', '1'])
 })
 
-test('a compaction of the main conversation holds the let-go, and its end starts the wait again', async () => {
+test('a compaction running when the wait ends, or one that ended during it, makes it wait once more', async () => {
   const w = world()
   await draftStart(w.$)
   await w.send('t1')
@@ -488,16 +488,129 @@ test('a compaction of the main conversation holds the let-go, and its end starts
   w.waits[0]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
   done()
   await c
-  expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
+  expect(w.waits).toHaveLength(2)
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits).toHaveLength(3)
+  w.waits[2]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test('a compaction that starts and ends inside the wait keeps the 1 for one more wait', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  await w.hooks['session.compact'](w.$, { trigger: 'auto', messages: [] }, async () => ({ messages: [] }))
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits).toHaveLength(2)
   w.waits[1]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1', '0', 'auto'])
 })
 
+test("a compaction whose next(e) rejects still ends, and the wait after it lets the count go", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  const failed = w.hooks['session.compact'](w.$, { trigger: 'auto', messages: [] }, async () => {
+    throw new Error('compaction failed')
+  })
+  let said = ''
+  try {
+    await failed
+  } catch (x) {
+    said = String(x)
+  }
+  expect(said).toContain('compaction failed')
+  w.waits[0]!.fn()
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test('a prompt sent at idle during the wait is not emptied by it, and the next wait lets both go', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  await w.send(undefined, 'next')
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits).toHaveLength(2)
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test('a 0 write that fails twice at the let-go asks for no auto run, and says so once', async () => {
+  const w = world(n => ([3, 4].includes(n) ? { ...OK, exitCode: 1 } : OK))
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', '0'])
+  expect(w.said.map(s => s.to)).toEqual(['transcript'])
+})
+
+test('a let-go whose write an unload stopped says nothing', async () => {
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.state.read = held
+  w.waits[0]!.fn()
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  release()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '-'])
+  expect(w.said).toEqual([])
+})
+
+test('two counted prompts of the same text: each start takes one off', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  await w.send('t1')
+  draftTurn(w.$, 'go')
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go')
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test('a prompt a hook beneath rewrote is counted by the text its turn proceeds with', async () => {
+  const w = world()
+  await draftStart(w.$)
+  const e = { text: 'go', turnId: 't1', origin: { kind: 'composer' } }
+  await w.hooks['prompt.submit'](w.$, e, async () => ({ text: 'go, with context' }))
+  draftTurn(w.$, 'go')
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go, with context')
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
 test('an auto request that fails is tried once more at once, and two failures are said once', async () => {
-  const w = world(n => ([4, 8, 9].includes(n) ? { ...OK, exitCode: 1 } : OK))
+  // agent-state request exits 0 on its own failures: what fails is the run, rejected at its bound
+  const w = world(n => {
+    if ([4, 8, 9].includes(n)) throw new Error('timed out')
+    return OK
+  })
   await draftStart(w.$)
   await w.send('t1')
   w.end()

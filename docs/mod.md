@@ -736,11 +736,14 @@ Claude Code's logs on 2026-12-23, 5.02 s. 11 of those runs took over 4 s, 6
 over 5 s, and the 99.9th percentile was 1.63 s. With no main turn started by
 then the count goes. A prompt that went into the turn starts no turn, and no
 row of the mods API tells it from a notification that went in, as the API
-types name both the engine's (`PromptAttachmentOrigin`). A compaction of the
-main conversation (`session.compact`) holds the let-go, and its end starts the
-wait again, as a queued `/compact` starts no model turn. The session's start
-and an unload empty the count. Each change of the count reads the box again,
-through the same read, so a read already running writes nothing.
+types name both the engine's (`PromptAttachmentOrigin`). A wait that ends with
+a compaction of the main conversation (`session.compact`) running, or after
+one ended or a prompt was counted during it, waits once more: a queued
+`/compact` starts no model turn, and a prompt sent at idle starts its own a
+moment later. A compaction's end starts no wait, as an automatic one inside a
+running turn would let the count go mid-turn. The session's start and an
+unload empty the count. Each change of the count reads the box again, through
+the same read, so a read already running writes nothing.
 
 A count that a turn end's wait lets go is most often a prompt that went into
 the turn. The Stop's auto run found the mark at `1` and left the pane, and
@@ -750,9 +753,9 @@ is written, and only when the mark reads `0`, the mod runs
 (`panestate::auto_part`), started by tmux's `run-shell -b` outside this
 claude, which a restart ends, while the switch is set and the pane reads
 `done` or `error` in that same tmux call, as a turn may have started since. A
-request that fails is tried once more at once. A second failure, or a box read
-that rejects, is said through `$.ui.log`, on the transcript once a session and
-then in the debug log.
+request that fails is tried once more at once. A second failure, a box read
+that rejects, or a `0` write that fails twice is said through `$.ui.log`, on
+the transcript once a session and then in the debug log.
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
