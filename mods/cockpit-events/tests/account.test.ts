@@ -317,25 +317,37 @@ test('a held mark agent-state could not check that dropped the bill says the dro
 })
 
 // #2774: held may have landed when agent-state did not confirm it, so a read of the bill after it
-// that fails says that the drop cannot be said, not that no mark was written.
-test('a held mark agent-state could not check, whose bill cannot be read again, says so', async ($, on) => {
-  const w = world($, on, { state: 'unsure', bills: ['2', null] })
+// that fails says that the drop cannot be said, not that no mark was written: on the transcript
+// once per pane, then in the debug log, as the next turn's end runs held again.
+test('a held mark agent-state could not check, whose bill cannot be read again, says so once', async ($, on) => {
+  const w = world($, on, { state: 'unsure', bills: ['2', null, '2', null] })
   await w.turn()
-  expect(w.told).toEqual([w.mark('held')])
+  await w.turn()
+  expect(w.told).toEqual([w.mark('held'), w.mark('held')])
   const unsure = `cockpit: the account mod's held mark, @cockpit_bill_mod, could not be checked on ${w.pane}: agent-state account-mod exited 4: ${UNSURE}`
   const reread =
     `cockpit: the account mod could not read ${w.pane}'s bill again after its held mark, so a bill that ` +
     'held dropped is not said'
-  expect(w.logs).toEqual([{ text: unsure, to: 'transcript' }, { text: reread, to: 'transcript' }])
+  expect(w.logs).toEqual([
+    { text: unsure, to: 'transcript' },
+    { text: reread, to: 'transcript' },
+    { text: unsure, to: 'debug' },
+    { text: reread, to: 'debug' },
+  ])
 })
 
-// #2774: a held run that rejects, as one still going at RUN_MS does, may have written the mark.
-test('a held run that rejects says the mark may not have been written', async ($, on) => {
-  const w = world($, on, { state: 'throw', bills: ['2', '2'] })
+// #2774: a held run that rejects, as one still going at RUN_MS does, may have written the mark:
+// on the transcript once per pane, then in the debug log at the next turn's end.
+test('a held run that rejects says the mark may not have been written, once', async ($, on) => {
+  const w = world($, on, { state: 'throw', bills: ['2', '2', '2', '2'] })
+  await w.turn()
   await w.turn()
   const why = 'agent-state account-mod was refused, did not start or timed out'
   const text = `cockpit: the account mod's held mark, @cockpit_bill_mod, may not have been written on ${w.pane}: ${why}`
-  expect(w.logs).toEqual([{ text, to: 'transcript' }])
+  expect(w.logs).toEqual([
+    { text, to: 'transcript' },
+    { text, to: 'debug' },
+  ])
 })
 
 test('a held mark on a pane with no bill says nothing', async ($, on) => {

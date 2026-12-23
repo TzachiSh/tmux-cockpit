@@ -100,13 +100,11 @@ reads. The lines:
   which tmux-jump and agent-state's account-mod held read), `sessions listing`
   (the sessions picker's), `restore read %5` (a restore's read of one pane),
   `bill read %5` (accounts switch's read back of the bill it wrote, #2774),
-  `server read` (a
-  save's read of the server's start and kept count), `last read` (`layout
-  last`'s read of the last save's record), `session listing` (a restore's list
-  of sessions) and `restore panes` (a restore's list of the panes of the session
-  it writes to). Other reads leave no line when cut:
-  the heal's list of gone panes and the folder read at a session's end among
-  them.
+  `server read` (a save's read of the server's start and kept count), `last
+  read` (`layout last`'s read of the last save's record), `session listing` (a
+  restore's list of sessions) and `restore panes` (a restore's list of the panes
+  of the session it writes to). Other reads leave no line when cut: the heal's
+  list of gone panes and the folder read at a session's end among them.
 - `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
   mark came back cut, and the hook sent the write again (#2719). `tmux cut the
   state write %5 three times`: the third call's was cut too, and the hook sends
