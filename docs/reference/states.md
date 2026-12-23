@@ -50,9 +50,10 @@ any other text writes nothing. A needs-input's text is the message's raw JSON te
 first quote, cleaned and capped as an ask's text is, and an empty one unsets the old text.
 
 **The pane's own part.** The hook's state call for its own pane carries the pane's own part: the
-agent view's mark unset, `@cockpit_fg` set when unset (the job marks unset) and refreshed with
-each state change, the config dir from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with
-`@cockpit_cfg_any`, the scrub's note in `@cockpit_poll_err`, and `@cockpit_cfg_unseen`. For a
+agent view's mark unset, `@cockpit_fg` set when unset (after the job marks' unsets, and only
+once they read empty) and refreshed with each state change under the same test, the config dir
+from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with `@cockpit_cfg_any`, the scrub's note in
+`@cockpit_poll_err`, and `@cockpit_cfg_unseen`. For a
 dir with a control character, or one that is not UTF-8, `@cockpit_cfg` is unset and
 `@cockpit_poll_err` says `a config dir with a control character is not used: its pane is polled
 on the default dir`. A SessionEnd's own part unsets `@cockpit_fg` instead.
@@ -1208,9 +1209,11 @@ read and each failed verb leaves a line in cockpit-tui's log, `tui.log`, which
 [docs/troubleshooting.md](../troubleshooting.md#hooks-and-states) reads (#2699). A read
 that fails or is of no pane writes nothing and is the plugin's fault, which the trace line names.
 A state write that sets `@panestate` (running, needs-input, error or done) prints a mark right after
-the set, `cockpit-mark:<n>:` with `@panestate` as it stands and the server's pid, `:` apart, `<n>`
-its place among the call's marks. The hook reads tmux's answer, so the mark never reaches Claude
-Code or the board. A cut on `@panestate`'s own name ends only that set, so the mark shows the old
+the set, `cockpit-mark:<n>:` with `@panestate` as it stands, the pane's id and the server's pid, `:`
+apart, `<n>` its place among the call's marks. A mark with the pid whole and no pane id is a pane
+gone before the call: the hook says `tmux has no pane %N` and sends nothing again (#810). The
+hook reads tmux's answer, so the mark never reaches Claude Code or the board. A cut on
+`@panestate`'s own name ends only that set, so the mark shows the old
 state. The hook then sends that state's guarded call again on its own, without the pane writes or
 the auto-mode run after it. Its test also needs `@panestate` to hold the state the mark showed, so
 a newer hook's write of a different state in between stays. It writes only on a test read whole as
@@ -1435,11 +1438,19 @@ A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` wi
 exit 2, until a release that carries list moves `TUI_MIN` (#2670).
 
 `cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
-session, `<id>`, its branch and its work folder split by tabs, in the order tmux lists the panes.
-A session two panes publish has a line for each. The panes are the ones the board lists, from one
-`list-panes`, so a cockpit popup is none of them (#1248), and `send` checks its `<to>` against the
-same list (#1668). `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the
-board's rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with
+session, `<id>`, its branch, its work folder and its label split by tabs, in the order tmux lists
+the panes. A session two panes publish has a line for each. The panes are the ones the board lists,
+from one `list-panes`, so a cockpit popup is none of them (#1248), and `send` checks its `<to>`
+against the same list (#1668). The label is the name cockpit's messages give the pane, as
+`cockpit-tui label %N` prints it, off the same read, and keeps its first 60 characters. It only
+helps a reader find the id: two panes can share a label, and `send` takes the id alone. While tmux
+does not answer the read of the agent list, which the label needs, the field is empty, and after the
+list one line on stderr says `cockpit-tui: msg: who leaves a label empty: tmux did not answer the
+read of the agent list, @cockpit_agents_glob` (#2683). The label is the last field, so a board older
+than it prints the same first three. A board that meets `TUI_MIN` may print those three fields
+alone, with no label, until a release with #2683 moves `TUI_MIN`. `$TMUX_PANE` must be in that list.
+The folder is the pane's work folder by the board's rule (`data::workdir::choose`, #1343) on the
+fields of that one read. For an agent pane with
 no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
 reads the server's `@cockpit_agents_glob`. Each field that can hold a newline turns it into a space,
 so no newline cuts a row short. A row with no end, as tmux's format time limit leaves it, makes the
