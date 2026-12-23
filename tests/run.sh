@@ -4479,18 +4479,30 @@ dqt set -g @cockpit_agents_glob '|claude|'
 until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
 # Each message the delivery shows (dmsg: display-message, -l right before its text) is kept in
 # said, as the #1322 block's stub keeps it. While an every file names a J, each check read
-# (list-buffers) is cut at that J, and lbcl gets that read's clock calls.
+# (tmux -u list-buffers) is cut at that J, and lbcl gets that read's clock calls. An ldonce file
+# names a J for the next staging load (load-buffer) alone, and ldcl gets that load's clock calls.
 cat > "$DQD/bin/tmux" <<DQSHIM
 #!/bin/sh
 [ "\$1" = display-message ] && case " \$* " in *" -l "*)
     for a; do l=\$a; done; printf '%s\n' "\$l" >> "$DQD/said" ;; esac
+if [ "\$1" = load-buffer ] && [ -e "$DQD/ldonce" ]; then
+    : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/ldonce")"; rm -f "$DQD/ldonce"
+    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    "$DQD/cutarm" 0; wc -l < "$DQD/log" | tr -d ' ' > "$DQD/ldcl"; exit \$rc
+fi
+# While a stall file is there, the paste arm runs with no unset of the queued review's option,
+# as when a cut ends each of its two copies.
+if [ "\$1" = if-shell ] && [ -e "$DQD/stall" ]; then
+    p=\$(printf '%s\n' "\$6" | sed 's/set-option -pqu -t [^ ]* @cockpit_review_queued ; //g')
+    exec "$TMUX_REAL" -L "$DQ" "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
+fi
 # While a blank file names b or o, each check read's b: rows or o: line keep their end and lose
 # what they expand, the other answer a cut may give.
-if [ "\$1" = list-buffers ] && [ -e "$DQD/blank" ]; then
+if [ "\$1 \$2" = "-u list-buffers" ] && [ -e "$DQD/blank" ]; then
     k=\$(cat "$DQD/blank"); u=\$(printf '\037')
     "$TMUX_REAL" -L "$DQ" "\$@" | sed "s/^\$k:[^\$u]*\$u/\$k:\$u/"; exit
 fi
-if [ "\$1" = list-buffers ] && [ -e "$DQD/every" ]; then
+if [ "\$1 \$2" = "-u list-buffers" ] && [ -e "$DQD/every" ]; then
     : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/every")"
     "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
     wc -l < "$DQD/log" | tr -d ' ' > "$DQD/lbcl"; exit \$rc
@@ -4509,10 +4521,13 @@ dqreset() {                   # <@panestate> <tag>: the pane with an older revie
     dqt "${a[@]}"
 }
 dqgo() {                      # <J> <tag>: one delivery of a review holding DQ-<tag>-Z, cut at J
+    local e=(-u TMUX_PANE TMUX="$SOCKDIR/$DQ,0,0")
+    # DQC set: run outside tmux, in a locale that is not UTF-8; the stub names the server
+    [ -z "${DQC:-}" ] || e=(-u TMUX_PANE -u TMUX LC_ALL=C)
     printf '## src.go:1 (+)\n> foo\nDQ-%s-Z\nend\n' "$2" > "$DQD/store"
     : > "$DQD/said"
     "$DQD/cutarm" "$1"
-    env -u TMUX_PANE TMUX="$SOCKDIR/$DQ,0,0" PATH="$DQD/bin:$PATH" timeout 30 \
+    env "${e[@]}" PATH="$DQD/bin:$PATH" timeout 30 \
         "$DIR/scripts/tmux-review" --deliver "$DQP" "$DQD/store" </dev/null >/dev/null 2>&1
     dqrc=$?
     "$DQD/cutarm" 0
@@ -4566,6 +4581,8 @@ dqjudge() {
     else DQV=""; fi
     case $DQK in none*) DQV="exit $dqrc, $DQK" ;; esac
 }
+# What a delivery that cannot tell says, as where to look first
+dqtell='may already be in the pane or queued for it: look there before sending it again'
 dqreset done u; dqgo 0 u; dqjudge u
 is "an uncut delivery into an idle agent pane pastes the review once and drops the older one" \
     "pasted|" "$DQK|$DQV"
@@ -4635,7 +4652,7 @@ for j in $(seq 1 "$dqk"); do
                 dqn=$(grep -cxF "DQ-p$j-Z" "$DQD/got"); [ "$dqn" = 0 ] || break; sleep 0.1
             done
             [ "$dqn" = 1 ] || DQV="${DQV:-cannot tell, $dqn pastes landed}"
-            grep -qF 'may already be in the pane: look there before sending it again' "$DQD/said" ||
+            grep -qF "$dqtell" "$DQD/said" ||
                 DQV="${DQV:-cannot tell, said [$(cat "$DQD/said")]}" ;;
         pasted) ;;
         *) DQV="${DQV:-$DQK said}" ;;
@@ -4645,6 +4662,37 @@ done
 is "#2774: a paste that landed, then a check cut at each of its three reads, says the review may already be in the pane, with one paste and nothing handed over at the next Stop" \
     "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
         echo "no J cut each read")"
+# The staging's load expands its path "-" as a format (tmux 3.8 cmd-load-buffer.c:108), and a cut
+# makes it "", so the load fails with no buffer set. The first load of a delivery into an idle pane
+# is cut at each of its clock calls: the load goes again, and the review is pasted once.
+printf '1000000\n' > "$DQD/ldonce"; dqreset done l; dqgo 0 l; rm -f "$DQD/ldonce"; dqjudge l
+dql=$(cat "$DQD/ldcl" 2>/dev/null)
+case $dql in ''|*[!0-9]*|0) bad "the staging's load makes clock calls to cut" "above 0" "[$dql]"
+    dql=0 ;; esac
+dqm=0 dq1=""
+for j in $(seq 1 "$dql"); do
+    printf '%s\n' "$j" > "$DQD/ldonce"; dqreset done "l$j"; dqgo 0 "l$j"; rm -f "$DQD/ldonce"
+    dqjudge "l$j"
+    [ "$DQK|$DQV" = "pasted|" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQK $DQV"; }
+done
+is "#2774: a staging load cut at each of its clock calls is loaded again, and the review is pasted once" \
+    "0" "$dqm${dq1:+, first $dq1 of $dql calls}"
+# Outside tmux, in a locale that is not UTF-8, tmux writes each control character of an answer as _
+# (server-client.c, utf8_sanitize), the \037 that ends each check row too, unless the read has -u.
+DQC=1; dqreset done c; dqgo 0 c; unset DQC; dqjudge c
+is "#2774: a delivery with no TMUX under LC_ALL=C reads its check whole and says pasted, exit 0" \
+    "pasted|0|" "$DQK|$dqrc|$DQV"
+# Two cuts end both unsets of the queued review's option in a paste that lands, and the delete after
+# them frees its buffer, so the mark stays with no buffer and no staged buffer is left. The stub
+# drops both unsets from the paste arm. The delivery unsets the mark and says it cannot tell, as the
+# paste may have landed, which it did, and the next Stop hands nothing over.
+: > "$DQD/stall"; dqreset done s; dqgo 0 s; rm -f "$DQD/stall"; dqjudge s
+for i in $(seq 1 20); do
+    dqn=$(grep -cxF "DQ-s-Z" "$DQD/got"); [ "$dqn" = 0 ] || break; sleep 0.1
+done
+grep -qF "$dqtell" "$DQD/said" || DQV="${DQV:-said [$(cat "$DQD/said")]}"
+is "#2774: a paste that lands with both unsets of the queued mark cut says it cannot tell, with one paste, the mark gone and nothing handed over" \
+    "cannot|1|" "$DQK|$dqn|$DQV"
 fi
 dqt kill-server
 fi
@@ -20397,8 +20445,9 @@ is "an idle delivery drops the queued review: no option, no cockpit buffer" "|" 
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 # #2112: a queue arm that stops before its rename. A tmux on PATH deletes the staged buffers just
 # before --deliver's if-shell, so the busy pane's queue arm sets its option and then fails on
-# set-buffer -n. Nothing is queued: --deliver unsets the option it left, says why and exits 1,
-# so no Stop reads a lost review that was never queued.
+# set-buffer -n. Nothing is queued: --deliver unsets the option it left and exits 1, so no Stop
+# reads a lost review that was never queued. With no staged buffer left, the option alone reads as
+# a paste whose two unsets a cut ended (#2774), so it says it cannot tell.
 RDF=$(mktmpd)
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
@@ -20419,12 +20468,12 @@ for i in $(seq 1 "$POLLS"); do
     [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
     sleep 0.1
 done
-is "#2112: a queue arm that stops before its rename is refused: exit 1, no option left, no cockpit buffer" \
+is "#2112: a queue arm that stops before its rename says it cannot tell: exit 1, no option left, no cockpit buffer" \
     "RC=1||" "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 # #2112: a check tmux fails cannot tell what the arms did. A tmux on PATH fails the check's call,
-# after the busy pane's queue arm ran: --deliver refuses as one that cannot check, exit 1, and
-# leaves the queued review's option and buffer as they are.
+# after the busy pane's queue arm ran: --deliver says it cannot tell, exit 1, and leaves the queued
+# review's option and buffer as they are.
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
 case "\$*" in *list-buffers*) exit 1 ;; esac
@@ -20439,19 +20488,19 @@ for i in $(seq 1 "$POLLS"); do
     [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
     sleep 0.1
 done
-is "#2112: a check tmux fails is refused as one that cannot check, the queued option and buffer kept" \
+is "#2112: a check tmux fails says it cannot tell, the queued option and buffer kept" \
     "RC=1|cockpit-review-${AP#%}|cockpit-review-${AP#%}" \
     "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review_queued \; \
     delete-buffer -b "cockpit-review-${AP#%}" >/dev/null 2>&1
 # #2112: a check tmux fails after neither arm ran leaves nothing --deliver staged. A tmux on PATH
-# runs no arm (its if-shell does nothing) and fails the check's call: --deliver refuses and deletes
-# the buffers it staged, which are never a queued review. The delivery writes its exit status to a
-# file: NP's screen is full by now, so a count of RC= lines on it no longer grows.
+# runs no arm (its if-shell does nothing) and fails the check's call: --deliver says it cannot tell
+# and deletes the buffers it staged, which are never a queued review. The delivery writes its exit
+# status to a file: NP's screen is full by now, so a count of RC= lines on it no longer grows.
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
-case "\$1" in if-shell) exit 0 ;; list-buffers) exit 1 ;; esac
+case "\$1 \$2" in "if-shell "*) exit 0 ;; "-u list-buffers") exit 1 ;; esac
 exec $(printf '%q' "$SHIM/tmux") "\$@"
 RDFEOF
 chmod +x "$RDF/tmux"
@@ -20462,7 +20511,7 @@ for i in $(seq 1 "$POLLS"); do
     [ -s "$RDF/rc" ] && break
     sleep 0.1
 done
-is "#2112: a check tmux fails after no arm ran is refused, and the buffers --deliver staged go" \
+is "#2112: a check tmux fails after no arm ran says it cannot tell, and the buffers --deliver staged go" \
     "RC=1|" "$(cat "$RDF/rc" 2>/dev/null)|$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null |
         grep "^cockpit-review-${AP#%}-")"
 rm -rf -- "$RDF"; unset RDF rdf_n

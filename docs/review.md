@@ -333,8 +333,11 @@ pane id at all, or tmux neither pasted nor queued it, as when the queue stops
 before the review is in place. A busy one is not a refusal, it is the queue
 above. When tmux does not answer whether it pasted or queued the review, or cuts
 that answer at each of three reads, the delivery cannot tell: the paste may have
-landed, so the message says the review may already be in the pane and to look
-there before sending it again, and a queued review stays in place. That message
+landed, so the message says the review may already be in the pane or queued for
+it and to look there before sending it again, and a queued review stays in place.
+A queue mark left with no buffer under it and no staged buffer, as when cuts end
+both of its unsets in a paste, cannot be told either: the mark goes and the
+message is the same. That message
 and a refusal keep the batch: the comment store is left on disk, and the message names it
 along with the `--deliver <pane> <store>` that re-sends it, spelled with the
 script's own resolved path, not a bare `tmux-review`, so it pastes back even
