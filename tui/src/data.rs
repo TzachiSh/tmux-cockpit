@@ -204,6 +204,14 @@ pub(crate) fn options_and_reads(names: &[&str], pane: Option<&str>, reads: &[&st
 /// The most calls [`reread`] makes for one read (#2704).
 pub(crate) const READ_TRIES: u32 = 3;
 
+/// What a read says when tmux cut `what` at each of [`READ_TRIES`] reads: the one place its words
+/// and their count are (#2747).
+pub(crate) fn cut_words(what: &str) -> String {
+    format!("tmux cut the {what} three times")
+}
+
+const _: () = assert!(READ_TRIES == 3, "cut_words says three");
+
 /// How [`reread`]'s `parse` read one answer it could not take.
 pub(crate) enum Parsed {
     /// Cut by tmux's format time limit, so the read is made again: what to say if every try is.
@@ -231,9 +239,19 @@ pub(crate) enum Reread {
 /// call or a fault that is no cut ends it at once: a stuck server costs one wait, not three. The
 /// value comes with how many calls were made (#2699).
 pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>) -> Result<(T, u32), Reread> {
+    reread_by(tmux_said, args, parse)
+}
+
+/// [`reread`], each call made by `call` in place of [`tmux_said`]: a layout command reads tmux
+/// through its world, which a test stands in for (#2747).
+pub(crate) fn reread_by<T>(
+    call: impl Fn(&[&str]) -> Result<String, TmuxError>,
+    args: &[&str],
+    parse: impl Fn(&str) -> Result<T, Parsed>,
+) -> Result<(T, u32), Reread> {
     let mut cut = String::new();
     for calls in 1..=READ_TRIES {
-        let out = tmux_said(args).map_err(Reread::Tmux)?;
+        let out = call(args).map_err(Reread::Tmux)?;
         match parse(&out) {
             Ok(v) => return Ok((v, calls)),
             Err(Parsed::Cut(why)) => cut = why,
@@ -244,8 +262,9 @@ pub(crate) fn reread<T>(args: &[&str], parse: impl Fn(&str) -> Result<T, Parsed>
 }
 
 /// The end of each pane read's format and each option's record in [`options_and_reads`] (#2414,
-/// #2596), of the restore's start read of one pane ([`crate::layout`]'s `pane_read`, #2701), and of
-/// each row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
+/// #2596), of each of a layout command's lone reads (`layout::ended_read`, #2747): the save's server
+/// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), and of each
+/// row of the poller's pane listing (#2700): `\x1f` and the server's pid, a
 /// global format (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that
 /// is gone too, as display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
@@ -291,7 +310,7 @@ fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
     Ok(rows)
 }
 
-/// A pane read's answer, from [`split_reads`] or a lone `display-message` (`layout::pane_read`),
+/// A pane read's answer, from [`split_reads`] or a lone `display-message` (`layout::ended_read`),
 /// without its [`READ_END`] ([`unended`]), and the line's newline. None for a cut read.
 pub(crate) fn read_whole(answer: &str) -> Option<String> {
     unended(answer.strip_suffix('\n').unwrap_or(answer)).map(|body| format!("{body}\n"))
@@ -2570,23 +2589,17 @@ pub struct LayoutPane {
     pub resume_dir: Option<String>,
 }
 
-/// What [`layout_panes`] and [`listing_why`] say when tmux cut the listing at each of
-/// [`READ_TRIES`] reads.
-pub(crate) const LISTING_CUT: &str = "tmux cut the pane listing three times";
-
-const _: () = assert!(READ_TRIES == 3, "LISTING_CUT says three");
-
-/// Why [`pane_listing`] gave no rows, in words: [`LISTING_CUT`] for a listing tmux cut at each
+/// Why [`pane_listing`] gave no rows, in words: [`cut_words`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
 /// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the fleet's
 /// ([`list_fleet`]), the sessions list (`sessions::fetch`), the sweep's list of config dirs
 /// (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its own for one
 /// arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`) words the
 /// same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`, not
-/// [`LISTING_CUT`], and each arm also tells whether the tick ends late.
+/// [`cut_words`], and each arm also tells whether the tick ends late.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
-        Reread::Cut(_) => LISTING_CUT.to_string(),
+        Reread::Cut(_) => cut_words("pane listing"),
         Reread::Tmux(e) => e.to_string(),
         Reread::Bad(why) => why,
     }
@@ -2595,7 +2608,7 @@ pub(crate) fn listing_why(e: Reread) -> String {
 /// Why [`layout_panes`] gave no panes.
 #[derive(Debug)]
 pub enum Unlisted {
-    /// tmux's format time limit cut the listing at each read: [`LISTING_CUT`]
+    /// tmux's format time limit cut the listing at each read: [`cut_words`]
     Cut,
     /// the read that failed, or an agent list that is empty
     Failed(String),
@@ -2604,7 +2617,7 @@ pub enum Unlisted {
 impl std::fmt::Display for Unlisted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Unlisted::Cut => f.write_str(LISTING_CUT),
+            Unlisted::Cut => f.write_str(&cut_words("pane listing")),
             Unlisted::Failed(why) => f.write_str(why),
         }
     }
@@ -3227,6 +3240,9 @@ pub(crate) enum Seen {
     Claude(String),
     /// The account [`account_of`] named for it.
     Account(String),
+    /// #2695: the account the board's tile showed when `m` was pressed (`accounts switch
+    /// --seen`): the person's view, not the switch's, and its words say so.
+    Pressed(String),
 }
 
 /// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
@@ -3283,7 +3299,11 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
                 let now = on.as_deref().unwrap_or("no account");
                 return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed")));
             }
-            Seen::Claude(_) | Seen::Account(_) => {}
+            Seen::Pressed(a) if on.as_deref() != Some(a.as_str()) => {
+                let now = on.as_deref().unwrap_or("no account");
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed")));
+            }
+            Seen::Claude(_) | Seen::Account(_) | Seen::Pressed(_) => {}
         }
     }
     Ok(())

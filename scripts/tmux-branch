@@ -68,6 +68,9 @@ fi
 . "${d%/*}/lib/fmt.sh" || exit 1
 # shellcheck source=lib/tmpdir.sh
 . "${d%/*}/lib/tmpdir.sh" || exit 1
+# git_entry_above, the rule that tells a repo git refuses from no repo (#1286, #2748).
+# shellcheck source=lib/review-diff.sh
+. "${d%/*}/lib/review-diff.sh" || exit 1
 
 # The popup closes when this script exits, taking any error with it.
 pause() { printf '\n[any key]'; read -rsn1; }
@@ -81,19 +84,20 @@ DIR="${1:-}"
 # no folder of its own (no @cockpit_dir), a tmux that fails a read, and a cockpit-tui workdir
 # that timed out or failed (#2640) each stop here, where $PWD would be the popup's start folder
 # (#1810). Outside tmux the folder is $PWD, as the usage says. Without -p the read names only
-# the folder's pane, in from: PANE_ID stays -p's, goto's origin, since a bare display-message
-# can name another client's pane.
+# the folder's pane, in origin_pane: PANE_ID stays -p's, goto's origin, since a bare
+# display-message can name another client's pane.
 if [ -z "$DIR" ] && [ -n "${TMUX:-}" ]; then
-    from=$PANE_ID
-    if [ -z "$from" ]; then
-        if ! from=$(tmux display-message -p '#{pane_id}' 2>/dev/null) || [ -z "$from" ]; then
+    origin_pane=$PANE_ID
+    if [ -z "$origin_pane" ]; then
+        if ! origin_pane=$(tmux display-message -p '#{pane_id}' 2>/dev/null) ||
+            [ -z "$origin_pane" ]; then
             fail "cockpit: tmux could not name the pane the popup came from"
         fi
     fi
-    DIR=$(pane_workdir "$from"); rc=$?
-    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc" "$from")"; fi
+    DIR=$(pane_workdir "$origin_pane"); rc=$?
+    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc" "$origin_pane")"; fi
     [ -n "$PANE_CMD" ] ||
-        PANE_CMD=$(tmux display-message -p -t "$from" '#{pane_current_command}' 2>/dev/null)
+        PANE_CMD=$(tmux display-message -p -t "$origin_pane" '#{pane_current_command}' 2>/dev/null)
 fi
 DIR="${DIR:-$PWD}"
 
@@ -109,9 +113,14 @@ git_refused .; rc=$?
 [ "$rc" != 0 ] || fail "$GIT_REFUSAL"
 ! git_why "$rc" config || fail "cockpit: $REPLY, reading the filter drivers in $DIR"
 
-git rev-parse --git-dir >/dev/null 2>&1; rc=$?
+# git's 128 with a .git on the walk up is a repo git refuses, as one another user owns
+# (safe.directory): git's own words say why and what fixes it (#2748). Any other end is no repo.
+why=$(git rev-parse --git-dir 2>&1 >/dev/null); rc=$?
 ! git_why "$rc" rev-parse || fail "cockpit: $REPLY in $DIR"
-[ "$rc" = 0 ] || fail "cockpit: not a git repository: $DIR"
+if [ "$rc" != 0 ]; then
+    [ "$rc" = 128 ] && git_entry_above . && fail "cockpit: git refuses $DIR:"$'\n'"$why"
+    fail "cockpit: not a git repository: $DIR"
+fi
 
 redraw() { [ -n "${TMUX:-}" ] && tmux refresh-client -S 2>/dev/null; return 0; }
 
