@@ -2630,6 +2630,59 @@ mod tests {
         assert!(report.contains(note), "{report}");
     }
 
+    /// #2695: a move-window tmux does not answer may still move the window: the note says that,
+    /// not where the window was left.
+    #[test]
+    fn a_move_tmux_does_not_answer_is_a_note_that_it_may_still_land() {
+        let (_t, w, r) = rig("latemove", &[]);
+        w.base_index.set(1);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("move-window".into());
+        put(&w, one_window(vec![pane_json(0, Some(&a), "", Value::Null)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let note = "s:0    tmux did not answer move-window in 2 s; it may still do it\n";
+        assert!(report.contains(note), "{report}");
+    }
+
+    /// #2695: a tiled layout tmux does not answer after a split may still be applied: the note
+    /// says that, not that the window was not rebalanced.
+    #[test]
+    fn a_tiled_layout_tmux_does_not_answer_is_a_note_that_it_may_still_land() {
+        let (_t, w, r) = rig("latetiled", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("select-layout -t @1 tiled".into());
+        put(&w, one_window((0..2).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let note = "s:0    tmux did not answer select-layout in 2 s; it may still do it\n";
+        assert!(report.contains(note) && !report.contains("not rebalanced"), "{report}");
+    }
+
+    /// #2695: a role tmux does not answer may still be set: the note says that, not that the role
+    /// was not set.
+    #[test]
+    fn a_role_tmux_does_not_answer_is_a_note_that_it_may_still_land() {
+        let (_t, w, r) = rig("laterole", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("set -p".into());
+        put(&w, one_window(vec![pane_json(0, Some(&a), "api", Value::Null)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let note = "s:0    tmux did not answer set in 2 s; it may still do it\n";
+        assert!(report.contains(note), "{report}");
+    }
+
+    /// #2695: a split tmux does not answer may still make its pane: the pane's line says that, not
+    /// tmux's words of a refusal.
+    #[test]
+    fn a_split_tmux_does_not_answer_fails_its_pane_with_the_late_line() {
+        let (_t, w, r) = rig("latesplit", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("split-window".into());
+        put(&w, one_window((0..2).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let line = "s:0.1  failed: tmux did not answer split-window in 2 s; it may still do it (shell)";
+        assert_eq!(report.lines().nth(1), Some(line), "{report}");
+    }
+
     /// With no ids in tmux's answer the window is made, but no further pane can be split into it.
     #[test]
     fn a_window_tmux_names_no_ids_for_fails_the_panes_it_cannot_split() {
