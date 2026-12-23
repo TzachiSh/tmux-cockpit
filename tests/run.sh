@@ -43687,7 +43687,7 @@ case $CQSN in
     *) CQSP="" ;;
 esac
 cq2817no() { [ -n "$CQ17W" ] || CQ17W=$1; }   # <why>: the first reason a run's stage was not met
-CQ17B='did not answer in 2 s'
+CQ17B='did not answer( [^ ]+)? in 2 s'
 cqhalt() {                    # <n>: one Stop, the server stopped for 3 s from its n-th call on
     local hp i=0
     rm -f "$CQD/halted" "$CQD/go" "$CQD/nogo"; printf '%s\n' "$1" > "$CQD/halt"
@@ -43723,6 +43723,10 @@ cq2817s() {
     local k=0
     while [ $((k += 1)) -le 3 ]; do
         cq2817go "$@"
+        # a second hand-over, or one by a late call's Stop 1, is wrong: no run again
+        case "$1:|$CQ17R" in
+            *[\|\ ][xy]" "*[\|\ ][xy]" "* | "late:|"[xy]" "*) printf '%s' "$CQ17R"; return 0 ;;
+        esac
         [ -n "$CQ17W" ] || { printf '%s' "$CQ17R"; return 0; }
     done
     printf 'no run of 3 met the stage: %s' "$CQ17W"
@@ -43749,24 +43753,24 @@ cq2817go() {
             s=$(cq2817o "$CQD/dout" "$CQD/inv")
             case $1 in
                 late | halt)
-                    case $s in "- "*) grep -qF "$CQ17B" "$CQD/inv" || cq2817no "Stop 1 met no 2 s bound" ;; esac
+                    case $s in "- "*) grep -qF 'did not answer in 2 s' "$CQD/inv" || cq2817no "Stop 1 met no 2 s bound" ;; esac
                     [ "$2" != "$cq2817r" ] || [ "$s" != "- waits" ] || cq2817no "Stop 1's take met the bound, not its release" ;;
-                *) ! grep -qF "$CQ17B" "$CQD/inv" || cq2817no "Stop 1 met the 2 s bound" ;;
+                *) ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "Stop 1 met the 2 s bound" ;;
             esac
             [ "$1" != halt ] || s="$s $(cq2817ran "$2")"
             if [ -e "$CQD/dout2" ]; then
                 s="$s, $(cq2817o "$CQD/dout2" "$CQD/inv2")"
-                ! grep -qsF "$CQ17B" "$CQD/inv2" || cq2817no "the nested Stop met the 2 s bound"
+                ! grep -qsE "$CQ17B" "$CQD/inv2" || cq2817no "the nested Stop met the 2 s bound"
             fi
         else
             cqK; s=$(cq2817o "$CQD/dout" "$CQD/inv")
-            ! grep -qF "$CQ17B" "$CQD/inv" || cq2817no "Stop $i met the 2 s bound"
+            ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "Stop $i met the 2 s bound"
         fi
         CQ17R="$CQ17R${CQ17R:+|}$s"
     done
     if [ -n "${4:-}" ]; then
         : > "$CQD/inv"; CQ17R="$CQ17R|$("$4")"
-        ! grep -qF "$CQ17B" "$CQD/inv" || cq2817no "the session's end met the 2 s bound"
+        ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "the session's end met the 2 s bound"
     fi
 }
 cq2817nest() {                # <line>: nestrun, the script that runs that line
