@@ -73,7 +73,7 @@ fn rig(t: &Tmp, cwd: &str, opt: &str, said: &str) -> Vec<(&'static str, String)>
     let sh = format!(
         "{2}case \"$1\" in\nlist-panes) listed \"$@\" < '{0}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{0}/display' ;; *) cat '{0}/rows' ;; esac ;;\n\
-         show-option) case \"$*\" in *@cockpit_transcript*) echo '{1}' ;; *) echo '|claude|' ;; esac ;;\nesac\n",
+         show-option) case \"$*\" in *@cockpit_transcript*) echo '{1}' ;; *) [ ! -e '{0}/unread' ] || exit 1; echo '|claude|' ;; esac ;;\nesac\n",
         d.display(),
         tr.display(),
         fake::LISTED
@@ -367,6 +367,30 @@ fn info_json_for_no_such_pane_is_exit_1_and_silent() {
     let env = rig(&t, &t.sub("cwd"), "", "");
     std::fs::write(t.0.join("display"), "").unwrap();
     assert_eq!(info_json(&g, &env, "%9"), (Some(1), vec![]));
+}
+
+/// #2467: while tmux does not answer the read of the agent list, a pane the board's test takes
+/// for no agent's may run one the list would name, so its folder is not known: gather says why and
+/// `info --json` exits 1 with nothing on stdout. A pane marked with @panestate is an agent's
+/// without the list, so its folder stands. Before, the unmarked pane got the plain folder.
+#[test]
+fn with_the_agent_list_unread_an_unmarked_panes_folder_is_not_known() {
+    let g = fake::env_lock();
+    let t = Tmp::new("unread-shell");
+    let env = rig(&t, &t.sub("cwd"), "", "");
+    shell(&t);
+    std::fs::write(t.0.join("unread"), "").unwrap();
+    set(&g, &t, &env);
+    let why = format!("{}, so the folder of %1 is not known", cockpit_tui::data::AGENTS_UNREAD);
+    assert_eq!(gather("%1").map(|x| x.work), Err(why));
+    assert_eq!(info_json(&g, &env, "%1"), (Some(1), vec![]));
+    let t = Tmp::new("unread-marked");
+    let (cwd, opt) = (t.sub("cwd"), t.sub("opt"));
+    let env = rig(&t, &cwd, &opt, "");
+    std::fs::write(t.0.join("unread"), "").unwrap();
+    set(&g, &t, &env);
+    let x = gather("%1").unwrap();
+    assert_eq!((x.agent, x.work), (true, opt), "a marked pane keeps its folder");
 }
 
 /// #460: gather reads `@cockpit_job_name` and `@cockpit_job`, the name cleaned

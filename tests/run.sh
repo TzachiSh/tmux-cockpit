@@ -29764,6 +29764,20 @@ aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaud
 is "accounts start whose anthropic-none holds a file opens no window (#2612)" \
     "cockpit-tui: accounts: no window opened for 3: $aswfull|$aswwin" "$aswgot|$(asw_wins)"
 rm -f "$aswnone/planted"
+# #2467: while tmux does not answer the read of the agent list, a pane the board's test takes for
+# no agent's may run one the list would name, so its folder is not known: accounts start opens no
+# window and says why. A COCKPIT_TMUX stand-in fails that one read. Before, the window opened in
+# the pane's plain folder.
+aswu=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 'exec sleep 300' 2>/dev/null)
+printf '#!/bin/sh\ncase "$*" in *@cockpit_agents_glob*) exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$aswd/unread-tmux"
+chmod +x "$aswd/unread-tmux"
+aswwin=$(asw_wins)
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    COCKPIT_TMUX="$aswd/unread-tmux" TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswu" 2>&1)
+is "#2467: accounts start on a pane whose folder needs the unread agent list opens no window" \
+    "cockpit-tui: accounts: no window opened for 3: tmux did not answer the read of the agent list, @cockpit_agents_glob|$aswwin" \
+    "$aswgot|$(asw_wins)"
 for aswx in $("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null); do
     [ "$aswx" = "$aswp" ] || [ "$aswx" = "$aswr" ] ||
         "$TMUX_REAL" -L "$ASW" kill-pane -t "$aswx" >/dev/null 2>&1

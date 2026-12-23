@@ -265,6 +265,25 @@ fn at_cockpit_dir_names_the_tree_whatever_the_cwd() {
     assert_eq!(r.writes(), sel("%8"), "goto main skips it");
 }
 
+/// #2467: a shell pane is placed by the one rule, @cockpit_dir when it is a folder, else its cwd,
+/// never @cockpit_cwd, a claude's hook cwd that stays once that claude is gone. Here the claude
+/// that ran in the pane worked in the tree, and the shell is back in main with no @cockpit_dir.
+/// Before, goto took the stale cwd and picked the pane for the tree.
+#[test]
+fn a_shell_panes_old_hook_cwd_does_not_place_it() {
+    let r = Rig::new("hookcwd");
+    let shell = row("%5", "bash", "-", "-", &r.p("r"), "105", "");
+    let mut f: Vec<&str> = shell.split(US).collect();
+    let tree = r.p("w");
+    f[Field::Cwd.i()] = tree.as_str();
+    r.rows(&[f.join(&US.to_string())]);
+    assert_eq!(r.goto(&r.p("r"), &fake::here()), Ok(String::new()));
+    assert_eq!(r.writes(), sel("%5"), "goto main picks it, by its cwd");
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
+    let picked = r.writes().iter().any(|a| a[0] == "select-pane");
+    assert!(!picked, "goto the tree does not pick it: {:?}", r.writes());
+}
+
 /// Session s1's transcript, launched in main: `pad` rows of about 1 KiB with no cwd,
 /// before or after one row whose cwd is the tree. Then a shell in the tree, listed
 /// first, and the agent `%9` launched in main.
