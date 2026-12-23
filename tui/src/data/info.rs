@@ -344,7 +344,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         q("#{@cockpit_tui_version}"),
         // #460: 13 and 14
         q("#{@cockpit_job}"),
-        // a newline is a space, as in the board's FIELDS
+        // a newline is a space: the job name keeps its own newline-only form, not clean_option!'s class
         format!("#{{s/\n/ /:{}}}", q("#{@cockpit_job_name}")),
         // #1267: 15, the bound job's session: the session of a pane that has none
         q("#{@cockpit_job_session}"),

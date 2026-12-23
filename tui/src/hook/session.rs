@@ -77,7 +77,9 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 
 /// The one read of the pane's options: the pane's own id, the claude process a SessionStart
 /// named (#2290) and the account mod's mark (#2646), each \x1f in them a space so the fields
-/// stay apart, the id saved before, the folder
+/// stay apart. \x1f alone, not `data::clean_option!`'s whole class: this is one display-message
+/// record, which `data::options_and_reads` cuts only at a newline followed by the next read's key,
+/// so a newline or a tab in a value stays in its field. Then the id saved before, the folder
 /// the hooks saw last, the folder, and whether the folder as found at the session's start is
 /// recorded. tmux answers display-message for a target it cannot find as for no pane, every field
 /// empty (#2336), so the pane's id names the pane that answered. A read that tmux cut never gets
