@@ -1577,10 +1577,15 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
         match accounts_token::keep(name, path, &go) {
             Ok(token) => {
                 let mut said = vec![format!("account {name}'s setup-token is kept in {}", crate::store::shown(path))];
-                match drop_token_buffers(&token) {
-                    Ok(0) => {}
-                    Ok(n) => said.push(format!("removed {n} tmux buffers that held the token")),
-                    Err(why) => said.push(format!("the tmux buffers could not be checked for the token: {why}")),
+                let dropped = drop_token_buffers(&token);
+                if dropped.gone > 0 {
+                    said.push(format!("removed {} tmux buffers that held the token", dropped.gone));
+                }
+                if let Some(e) = dropped.late {
+                    said.push(format!("a tmux buffer that holds the token: {e}"));
+                }
+                if let Some(why) = dropped.stopped {
+                    said.push(format!("the tmux buffers could not be checked for the token: {why}"));
                 }
                 return (said, true);
             }
@@ -1615,20 +1620,58 @@ fn clear_window() -> Result<(), String> {
         .map_err(|e| e.refused_as(|why| format!("the setup-token's screen could not be cleared: {why}")))
 }
 
+/// What [`drop_token_buffers`] did: how many buffers it deleted, the first delete tmux did not
+/// answer, which may still land (#2695), and why it stopped before it checked every buffer, in
+/// tmux's words.
+struct Dropped {
+    gone: usize,
+    late: Option<crate::data::WriteError>,
+    stopped: Option<String>,
+}
+
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
-/// mode leaves it; how many. Each buffer is read into this process and compared here: no text of
-/// one is printed, logged or kept. A buffer that holds the token among other text stays.
-fn drop_token_buffers(token: &str) -> Result<usize, String> {
-    let names = crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]).map_err(String::from)?;
-    let mut gone = 0;
+/// mode leaves it. Each buffer is read into this process and compared here: no text of one is
+/// printed, logged or kept. A buffer that holds the token among other text stays. A delete tmux did
+/// not answer may still land, and the other buffers are still checked (#2695). A read that fails, or
+/// a delete tmux refuses, stops it, with tmux's words: the buffers not checked may still hold the
+/// token.
+fn drop_token_buffers(token: &str) -> Dropped {
+    use crate::data::WriteError;
+    let mut d = Dropped {
+        gone: 0,
+        late: None,
+        stopped: None,
+    };
+    let names = match crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]) {
+        Ok(names) => names,
+        Err(e) => {
+            d.stopped = Some(e.to_string());
+            return d;
+        }
+    };
     for b in names.lines().filter(|b| !b.is_empty()) {
-        let text = crate::data::tmux_said(&["show-buffer", "-b", b]).map_err(String::from)?;
-        if text == token {
-            crate::data::tmux_write_said(&["delete-buffer", "-b", b])?;
-            gone += 1;
+        let text = match crate::data::tmux_said(&["show-buffer", "-b", b]) {
+            Ok(text) => text,
+            Err(e) => {
+                d.stopped = Some(e.to_string());
+                return d;
+            }
+        };
+        if text != token {
+            continue;
+        }
+        match crate::data::tmux_write_said(&["delete-buffer", "-b", b]) {
+            Ok(_) => d.gone += 1,
+            Err(e @ WriteError::Late(_)) => {
+                d.late.get_or_insert(e);
+            }
+            Err(e) => {
+                d.stopped = Some(e.to_string());
+                return d;
+            }
         }
     }
-    Ok(gone)
+    d
 }
 
 /// #1817: another account as [`same_login`] found it: its name, and whether its login is the same,

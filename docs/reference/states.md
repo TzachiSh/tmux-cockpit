@@ -1264,7 +1264,7 @@ the agent. A new `session_id`, and a launch with a valid folder, also run `@cock
 the event bump the `window-linked` and `after-split-window` hooks run, so the session is in a
 layout save a second later (docs/layouts.md "Layout saves"). A prompt, a cd or a `compact` in the
 same session runs none. The bump is in cockpit-tui's hook, the one place that decides an id is
-new or claude launched, and is its last write. It comes after `@cockpit_resume_dir`, so the save
+new or claude launched. It comes after `@cockpit_resume_dir`, so the save
 keeps that folder even when the hook stalls past that second. The save at `Stop`
 (below) runs the bump too. A missing or refused field leaves the option as it was. The reader
 (`data::transcript::file`) takes `@cockpit_transcript` if it still passes that test under a

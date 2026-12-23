@@ -120,6 +120,14 @@ reads. The lines:
   cut the state write of %5 and its report`, no cut line) among them. `-`
   stands for no pane. The reason itself is shown on the tmux client and never
   written in the log, as it can name a folder.
+- After a SessionStart, `hook session %5: failed` can be a cut on one of the
+  session plugin's folder writes (#2774). The session id, the claude and the
+  drop of the old bill go first in the hook's write, each twice, so they landed.
+  The folder writes go once, after them. When the folder or `@cockpit_cwd` was
+  lost, the next prompt writes both again. The start folder a resume uses
+  (`@cockpit_resume_dir`) is written again only by the next new session or
+  launch, and the folder's name (`@cockpit_folder`), when only it was cut, by
+  the next move to another folder or new session.
 
 Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is
@@ -225,8 +233,9 @@ empty, and the hook says `tmux has no pane %N` (#810). These stay as they are:
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
   after it until the pane's next Stop.
 - `own_part_with` in `tui/src/panestate.rs`, the relay's view part: the agent view's set and
-  the `@cockpit_fg` unset carry no `-q`. A cut name there fails the call ahead of the relay's
-  needs-input write, so the hook reads the call as refused. Each has a test of its own, so the
+  the `@cockpit_fg` unset carry no `-q`. A cut name there ends only its own `if` body, so
+  the relay's needs-input still lands, but the client exits 1 and the hook says tmux refused
+  the call. A SessionEnd's `@cockpit_fg` unset is the same. Each has a test of its own, so the
   next relay writes it again.
 - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the
   slot's release and a job's bind: the next claim clears a dead pid, and the next tick compares
