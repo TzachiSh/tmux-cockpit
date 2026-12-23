@@ -40539,14 +40539,18 @@ is "#2719: a PostToolUse's running over a keyed ▲: a cut on @panestate's own n
     "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
 # #2719: the resend writes only while @panestate still holds the state its mark showed. Over done,
 # each J of the write that sends the state again finds needs-input written just before the
-# resend, as a newer hook's (the shim's between file), and the ▲ stays.
+# resend, as a newer hook's (the shim's between file), and the ▲ stays. Each step goes through
+# cqstep (#2755): a resend tmux did not answer in 2 s may end before the shim's needs-input, which
+# leaves done, so that run is made again. cqrun2 is the run, which writes the between count afresh,
+# so a run made again starts as the first did. The newer-ask walk below runs it too.
 cqreset done =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqH)
 CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
 cqfired=0 cqlost=0 cqlost1="" cqfj=()
+cqrun2() { echo 0 > "$CQD/between"; cqH; }
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqreset done =/b "" ""; echo 0 > "$CQD/between"
-    cqat "$j" cqH
+    cqg=$(cqstep cqat "$j" cqrun2 done =/b "" "") ||
+        { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1=$cqg; break; }
     [ "$(cat "$CQD/between")" -ge 2 ] || continue
     cqfired=$((cqfired + 1))
     cqfj+=("$j")
@@ -40559,12 +40563,15 @@ is "#2719: a needs-input written between a cut state write and its resend stays"
 # #2719: the call sent again writes only on a test read whole, and its else body only shows a mark,
 # so a test the clock cuts writes nothing. Each J that sent again above is run again with the
 # resend's own first clock calls cut in turn, K: the needs-input written before it stays, where a
-# guard, which runs its body on a cut test, would write running over it.
+# guard, which runs its body on a cut test, would write running over it. Each step goes through
+# cqstep, as above. cqrun3 is the run, which writes the between count and K afresh; the walk after
+# this one runs it too. A step that meets the bound three times ends the walk, both loops.
 cqlost=0 cqlost1="" cqk=0
+cqrun3() { echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"; cqH; }
 for j in "${cqfj[@]}"; do
     for k in 1 2 3 4 5 6; do
-        cqreset done =/b "" ""; echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"
-        cqat "$j" cqH
+        cqg=$(cqstep cqat "$j" cqrun3 done =/b "" "") ||
+            { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="K=$k [$cqg]"; break 2; }
         [ "$(cat "$CQD/between")" -ge 2 ] || continue
         cqk=$((cqk + 1))
         st=$(cqt display -p -t "$CQP" '#{@panestate}')
@@ -40578,16 +40585,14 @@ is "#2719: a resend whose test the clock cuts writes nothing" "cut lost=0" \
 # else body, which writes nothing, so the state write is sent a third time and lands. Each J that
 # sent again above, with the resend's first clock calls cut in turn, K, and nothing written between
 # (the shim's quiet file), ends running, and some K makes the third call. Each step goes through
-# cqstep (#2755): a resend tmux did not answer in 2 s leaves the between count at 2 and sends no
-# third call, so that run is made again. cqrun3 is the run, which writes the between count and K
-# afresh, so a run made again starts as the first did.
+# cqstep and cqrun3, as above: a resend tmux did not answer in 2 s leaves the between count at 2
+# and sends no third call, so that run is made again.
 cqlost=0 cqlost1="" cqk=0 cqthird=0
 : > "$CQD/quiet"
-cqrun3() { echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"; cqH; }
 for j in "${cqfj[@]}"; do
     for k in 1 2 3 4 5 6; do
         cqg=$(cqstep cqat "$j" cqrun3 done =/b "" "") ||
-            { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="K=$k [$cqg]"; continue; }
+            { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="K=$k [$cqg]"; break 2; }
         [ "$(cat "$CQD/between")" -ge 2 ] || continue
         cqk=$((cqk + 1))
         [ "$(cat "$CQD/between")" -lt 3 ] || cqthird=$((cqthird + 1))
@@ -40595,29 +40600,31 @@ for j in "${cqfj[@]}"; do
         [ "$st" = running ] || { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j K=$k [$st]"; }
     done
 done
-rm -f "$CQD/between" "$CQD/second" "$CQD/quiet"; unset -f cqrun3; unset cqg
+rm -f "$CQD/between" "$CQD/second" "$CQD/quiet"; unset -f cqrun3
 is "#2719: a resend whose test the clock cuts, with no newer write, is sent a third time and lands" \
     "third lost=0" \
     "$([ "$cqthird" -gt 0 ] && echo third || echo "no third call in $cqk resends") lost=$cqlost${cqlost1:+, first $cqlost1}"
 # #2719: over a keyed ▲, the first call's body unsets the ask's key and text, so the resend also
 # needs them unset. Each J of the write that sends the state again finds a newer ask written just
 # before the resend, the same key a1/Bash with its text, its needs-input refused as already there
-# (the shim's ask file), and that ▲, its key and its text stay.
+# (the shim's ask file), and that ▲, its key and its text stay. Each step goes through cqstep
+# and cqrun2, as in the needs-input walk above: a resend tmux did not answer in 2 s may end before
+# the shim's newer ask.
 cqreset needs-input =/b ask a1/Bash; : > "$CQD/inv"; CQN=$(cqcount cqH)
 CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
 cqfired=0 cqlost=0 cqlost1=""
 : > "$CQD/ask"
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqreset needs-input =/b ask a1/Bash; echo 0 > "$CQD/between"
-    cqat "$j" cqH
+    cqg=$(cqstep cqat "$j" cqrun2 needs-input =/b ask a1/Bash) ||
+        { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1=$cqg; break; }
     [ "$(cat "$CQD/between")" -ge 2 ] || continue
     cqfired=$((cqfired + 1))
     st=$(cqt display -p -t "$CQP" '#{@panestate}|#{@panestate_ask}|#{@panestate_msg}')
     [ "$st" = "needs-input|a1/Bash|second ask" ] ||
         { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j [$st]"; }
 done
-rm -f "$CQD/between" "$CQD/ask"
+rm -f "$CQD/between" "$CQD/ask"; unset -f cqrun2; unset cqg
 is "#2719: a newer ask written between a cut state write and its resend stays, its key and text too" \
     "sent again lost=0" \
     "$([ "$cqfired" -gt 0 ] && echo 'sent again' || echo "never sent again in $CQN calls") lost=$cqlost${cqlost1:+, first $cqlost1}"
