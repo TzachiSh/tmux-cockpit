@@ -2087,15 +2087,6 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
     }
 }
 
-/// One pane by id.
-pub fn one_pane(id: &str) -> Option<Pane> {
-    let found = list_panes().ok()?.into_iter().find(|p| p.id == id);
-    Some(found.unwrap_or(Pane {
-        id: id.to_string(),
-        ..Default::default()
-    }))
-}
-
 /// A pane's name, set on purpose by `scripts/tmux-rename pane` and only with `-p` (#1408).
 const ROLE: &str = "@cockpit_role";
 
