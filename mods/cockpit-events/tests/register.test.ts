@@ -160,6 +160,27 @@ test('a main turn.start emits turn.start, with no prompt text, and a subagent on
     for (const r of w.runs) expect(r.stdin).not.toContain(SECRET)
   })
 
+// #2799: the core's runs go one after another, and a main turn.start's hook waits for its own,
+// so the start is written before the turn's first model call and its end never lands first.
+test('a turn.start waits for its run, and the turn.complete line waits behind it',
+  { timeoutMs: 2000 }, async ($, on) => {
+    const w = world($, on, { run: 'hang' })
+    try {
+      let started = false
+      const start = $.turn.start({ text: '', turnId: 't-h1' }).then(() => (started = true))
+      await w.until(1)
+      await $.turn.complete(end('aborted', { turnId: 't-h1' }))
+      expect(w.runs).toHaveLength(1)
+      expect(started).toBe(false)
+      w.held.release()
+      await start
+      await w.until(2)
+      expect(w.kinds()).toEqual(['turn.start', 'turn.end'])
+    } finally {
+      w.held.release()
+    }
+  })
+
 test('subagent turns emit nothing', async ($, on) => {
   const w = world($, on)
   await $.turn.start({ text: '', turnId: 't-a1', agentId: 'a1' })
