@@ -788,6 +788,16 @@ until_out() {                 # <pattern> <cmd...>
     done
     return 1
 }
+# accounts_shut <socket> <outer target>: prints shut once tm's accounts popup is gone from the
+# outer pane that shows the client: its border, titled " accounts " (scripts/tm), has left the
+# screen. A key the closing popup takes is lost (#2776), and the picker's own rows are no sign:
+# it leaves its alternate screen as it exits, and the popup stays open until tm's last line ran.
+accounts_shut() {
+    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null) in
+        *" accounts "*) ;;
+        *) echo shut ;;
+    esac
+}
 # Real tmux clients for a block's own server (#2627). rc_host <inner> <outer> <WxH> <session>...
 # attaches one real client to each <session> of the caller's server <inner>: client N runs in
 # window N of session rc on <outer>, a private server started here (-f /dev/null) and added to
@@ -27968,17 +27978,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # take over the folder's login once that stops working. The start names the empty one.
     is "the claude a row starts reads Anthropic profiles from the empty anthropic-none, not tmux's folder (#2612)" \
         "$aknone" "$(cat "$akd/out.pcd" 2>&1)"
-    # akshut prints shut once the popup has closed: its border, titled " accounts " (scripts/tm), is
-    # gone, which is after tm's last line, not only the picker's. A key the closing popup takes is
-    # lost, so each prefix y after one waits for that: here the digit's tm exits once the window
-    # opens.
-    akshut() {
-        case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
-            *" accounts "*) ;;
-            *) echo shut ;;
-        esac
-    }
-    until_out shut akshut
+    # Here the digit's tm exits once the window opens. A key the closing popup takes is lost, so
+    # each prefix y after one waits for the popup to be gone (accounts_shut).
+    until_out shut accounts_shut "$AKO" o
     # A row names the account's login by its email, oauthAccount.emailAddress in its global config,
     # 20 cells here, the column's width. main's home holds no .claude.json. The address is made up.
     printf '%s\n' '{"oauthAccount":{"emailAddress":"alex.two@example.net"},"projects":{}}' \
@@ -27993,7 +27995,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    until_out shut akshut
+    until_out shut accounts_shut "$AKO" o
     rm -f "$akh/.claude-2/.claude.json"
     # #2017: with COCKPIT_LOG set in the server's environment, the line goes to that file.
     "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_LOG "$akd/pick.log" >/dev/null 2>&1
@@ -28003,7 +28005,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         "accounts pick: 6: login unknown: $akd/zzclaude auth status exited 3" \
         "$(aklog "$akd/pick.log")"
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    until_out shut akshut
+    until_out shut accounts_shut "$AKO" o
     "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
     # #2017: cockpit-tui's log writer makes the log's folder (data::log, #2699), as tui_log only
     # spells the path. A state folder with no tmux-cockpit/ before the key
@@ -28017,7 +28019,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         "absent|accounts pick: 6: login unknown: $akd/zzclaude auth status exited 3" \
         "$akbare|$(aklog "$akd/bare/tmux-cockpit/tui.log")"
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    until_out shut akshut
+    until_out shut accounts_shut "$AKO" o
     "$TMUX_REAL" -L "$AK" set-environment -g XDG_STATE_HOME "$akd/state" >/dev/null 2>&1
     # #2541: akrefused <log> <why> opens the picker with COCKPIT_LOG set to <log>, waits for its
     # five rows' lines, and prints them sorted, then how many checks ran meanwhile. Each row's line
@@ -28029,7 +28031,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
         until_out 5 grep -c 'login unknown' "$1"
         "$TMUX_REAL" -L "$AKO" send-keys -t o q
-        until_out shut akshut
+        until_out shut accounts_shut "$AKO" o
         "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
         n1=$(wc -l < "$akd/out.acd")
         printf '%s|%s' "$(aklog "$1" | LC_ALL=C sort | paste -sd'#')" "$((n1 - n0))"
@@ -28063,7 +28065,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     esac
     until_out 2 grep -c 'login unknown' "$akd/rh.log"
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    until_out shut akshut
+    until_out shut accounts_shut "$AKO" o
     "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
     is "a folder whose settings set apiKeyHelper is login unknown, not asked, the file logged (#2606)" \
         "row|accounts pick: 2: login unknown: $akh/.claude-2/settings.json sets apiKeyHelper, whose key outranks the account's sign-in|0" \
@@ -28214,7 +28216,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         l=${l%%40%*}
         [ "$l" = "${l##*$'\e'}" ] || printf '%s' "${l##*$'\e'}"
         "$TMUX_REAL" -L "$AKO" send-keys -t o q
-        until_out shut akshut
+        until_out shut accounts_shut "$AKO" o
     }
     akw0=$(akw)
     "$TMUX_REAL" -L "$AK" set -g @cockpit_warn_5h 50 >/dev/null 2>&1
@@ -28247,11 +28249,11 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "with no state folder prefix y says so, and starts no picker and asks no claude (#2017)" \
         "said|no claude" "$aknone"
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    until_out shut akshut
+    until_out shut accounts_shut "$AKO" o
     "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" \; \
         set-environment -g XDG_STATE_HOME "$akd/state" \; set-environment -g AKOUT "$akd/out" \
         >/dev/null 2>&1
-    unset -f akw akshut akauthn aklog
+    unset -f akw akauthn aklog
     unset akw0 akw1 akn aknone akmsg akbare
     # A board older than the picker: 0.8.3, the accounts menu's board, is below TUI_MIN, so tm
     # refuses it before `accounts pick` runs (#1899) and says on the status line that the board is
@@ -30273,6 +30275,7 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
     # A source-file of the config runs cockpit, tpm and the line again. The marker cockpit.tmux
     # binds, gone before it, shows that it ran.
     "$TMUX_REAL" -L "$YKO" send-keys -t o q
+    until_out shut accounts_shut "$YKO" o
     mkdir "$yh/.claude-2"
     "$TMUX_REAL" -L "$YK" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
     ( cd "$ykd/wd" && exec "$TMUX_REAL" -L "$YK" source-file "$DIR/examples/full.tmux.conf" ) \
@@ -30290,6 +30293,7 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
     # client's queue, and a key joins its end. show-messages cannot tell when the reload ends: it
     # logs each command, and the R binding's own text, logged at the load, says "config reloaded".
     "$TMUX_REAL" -L "$YKO" send-keys -t o q
+    until_out shut accounts_shut "$YKO" o
     mkdir "$yh/.claude-3"
     "$TMUX_REAL" -L "$YK" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
     "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space R
