@@ -1,11 +1,11 @@
 // The Claude mod adapter of tmux-cockpit (docs/mod.md). It reports what the settings
-// hooks cannot: a main turn that ended interrupted or on an API error, and a main turn's
-// answer, which ends an ask the person left with Esc. It hands one agent-event line to
-// scripts/cockpit-event and never waits for it. It also holds the receiving half of the wake
-// limit (wakes.js, #1583) and the send tool, which wakes another session (send.js, #1583). The
-// account mod sends the pane's model requests on the account the cockpit bills it to (account.js,
-// #1817), and the draft mark tells auto mode whether the person has text in the prompt box
-// (draft.js, #2673).
+// hooks cannot: a main turn's start, a main turn that ended interrupted or on an API error,
+// and a main turn's answer, which ends an ask the person left with Esc. It hands each one
+// agent-event line to scripts/cockpit-event, one after another, and waits only for a start's.
+// It also holds the receiving half of the wake limit (wakes.js, #1583) and the send tool, which
+// wakes another session (send.js, #1583). The account mod sends the pane's model requests on the
+// account the cockpit bills it to (account.js, #1817), and the draft mark tells auto mode whether
+// the person has text in the prompt box (draft.js, #2673).
 import { account, accountStart, accountTurn } from './account.js'
 import { draft, draftStart } from './draft.js'
 import { toEvent } from './map.js'
@@ -16,9 +16,10 @@ import { countAtStart, wakes } from './wakes.js'
 const SCRIPTS = '/../../scripts/'
 const MSG = SCRIPTS + 'cockpit-msg'
 
-// turn.start and turn.complete keep no state of their own: the line depends only on the event
-// itself. A main turn's start lifts a done pane to running: a prompt queued while the last turn
-// ran had its UserPromptSubmit at Enter, before that turn's Stop wrote done (#2799). The account
+// A line depends only on its event. A main turn's start lifts the pane to running: a prompt
+// queued while the last turn ran had its UserPromptSubmit at Enter, before that turn's Stop wrote
+// done (#2799). Its hook waits for its run, so the state is written before the turn's first model
+// call. The account
 // mod's mark for a main turn's end lands before the end goes on (account.js, accountTurn), which
 // says its own failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send
 // tool's tool.run hook is send.js's.
@@ -32,7 +33,7 @@ export const register = on => {
   })
   // map.js gives a subagent's start no line, so this hook needs no test of its own.
   on('turn.start', async ($, e, next) => {
-    await push($, 'turn.start', e).catch(() => {})
+    await push($, 'turn.start', e).then(p => p.ran).catch(() => {})
     return next(e)
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
@@ -54,15 +55,24 @@ export const register = on => {
   send(on, MSG)
 }
 
+// The core's runs, one after another: each line changes the pane's state, so a turn's end must
+// not land before its start, nor a start before the end of the turn before it (#2799).
+let runs = Promise.resolve()
+
 // Nothing runs outside tmux. The pane is read per event: no session.start follows /clear.
+// Resolves once the line is queued, with `ran`, which resolves once its run ended either way.
 async function push($, name, e) {
   const pane = await $.env.get('TMUX_PANE')
-  if (!pane) return
+  if (!pane) return { ran: undefined }
   const session = await $.session.id()
   const at = new Date().toISOString()
   const line = toEvent(name, e, { pane, session, at })
-  if (line === null) return
+  if (line === null) return { ran: undefined }
   const stdin = JSON.stringify(line) + '\n'
   const core = $.plugin.root + SCRIPTS + 'cockpit-event'
-  void $.process.run([core], { stdin, timeoutMs: 1500 }).catch(() => {})
+  runs = runs.then(() => $.process.run([core], { stdin, timeoutMs: 1500 })).then(
+    () => {},
+    () => {},
+  )
+  return { ran: runs }
 }
