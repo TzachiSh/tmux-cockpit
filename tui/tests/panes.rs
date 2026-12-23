@@ -24,6 +24,12 @@ fn run(tag: &str, args: &[&str], rows: &str, cuts: u32, glob: Option<&str>) -> (
 
 /// [`run`], its stdout going to `stdout`.
 fn run_to(tag: &str, args: &[&str], rows: &str, cuts: u32, glob: Option<&str>, stdout: Stdio) -> (Option<i32>, String, String) {
+    ran(tag, args, rows, cuts, glob, stdout).0
+}
+
+/// [`run_to`], with the lines the verb wrote to its log, `COCKPIT_LOG`, each without its stamp
+/// (#2699).
+fn ran(tag: &str, args: &[&str], rows: &str, cuts: u32, glob: Option<&str>, stdout: Stdio) -> ((Option<i32>, String, String), Vec<String>) {
     let t = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("panes-{tag}-{}", std::process::id())));
     std::fs::create_dir_all(t.join("bin")).unwrap();
     let s = t.display();
@@ -65,13 +71,15 @@ fn run_to(tag: &str, args: &[&str], rows: &str, cuts: u32, glob: Option<&str>, s
         .env("STUB_CUTN", format!("{s}/cutn"))
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
-        .env_remove("COCKPIT_LOG")
+        .env("COCKPIT_LOG", format!("{s}/tui.log"))
         .stdin(Stdio::null())
         .stdout(stdout)
         .output()
         .unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    (out.status.code(), text(&out.stdout), text(&out.stderr))
+    let log = std::fs::read_to_string(t.join("tui.log")).unwrap_or_default();
+    let log = log.lines().map(|l| l.split_once(' ').map_or(l, |(_, s)| s).to_string()).collect();
+    ((out.status.code(), text(&out.stdout), text(&out.stderr)), log)
 }
 
 fn two_rows() -> String {
@@ -93,17 +101,25 @@ fn a_listing_cut_twice_is_read_again_and_gives_every_pane() {
 }
 
 /// #2718: a listing tmux cut at each of its three reads is no listing: exit 1 with why, and no
-/// row, so tmux-jump says so and moves nothing.
+/// row, so tmux-jump says so and moves nothing. Each cut writes its line in the log, labelled
+/// `panes listing` (#2699).
 #[test]
 fn a_listing_cut_at_each_read_exits_1_and_says_why() {
+    let (said, log) = ran("cut3", &["id,state,review"], &two_rows(), 99, Some("|claude|"), Stdio::piped());
     assert_eq!(
-        run("cut3", &["id,state,review"], &two_rows(), 99, Some("|claude|")),
+        said,
         (
             Some(1),
             String::new(),
             "cockpit-tui: panes: tmux cut the pane listing three times\n".to_string()
         )
     );
+    let want = [
+        "tmux cut panes listing -, try 1 of 3",
+        "tmux cut panes listing -, try 2 of 3",
+        "tmux cut the panes listing - three times",
+    ];
+    assert_eq!(log, want);
 }
 
 /// #2718: with state asked, an empty agent list refuses, as every field would say no agent runs
@@ -181,7 +197,7 @@ fn panes_says_when_it_cannot_print() {
 }
 
 /// #2718: on a real tmux each name reads its own field: the state with its newline, tab and
-/// `\x1f` each as a space (the class of `data::clean_option`), so the value splits no row or
+/// `\x1f` each as a space (the class of `data::clean_option!`), so the value splits no row or
 /// field, and state and review only on the pane that runs an agent by the glob, so a mark left on
 /// a shell is not read.
 #[test]

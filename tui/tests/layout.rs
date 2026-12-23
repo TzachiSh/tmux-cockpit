@@ -1970,7 +1970,8 @@ fn a_save_whose_pane_listing_was_cut_at_each_read_writes_none_and_records_a_cut(
 }
 
 /// #2718: an automatic save cut at each read prints nothing, as run-shell -b would show a client
-/// what it prints, writes one line in the log, and records `cut:`.
+/// what it prints, writes one line in the log, and records `cut:`. Before that line the log holds
+/// the listing's three cut lines, each with the listing's label (#2699).
 #[test]
 fn an_automatic_save_cut_at_each_read_says_nothing_logs_one_line_and_records_a_cut() {
     let Some(r) = Rig::start("cutauto") else {
@@ -1987,6 +1988,11 @@ fn an_automatic_save_cut_at_each_read_says_nothing_logs_one_line_and_records_a_c
         .lines()
         .filter(|l| l.contains(&format!("layout save --auto event: {why}")))
         .count();
+    let cuts: Vec<&str> = logged
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
+        .filter(|t| t.starts_with("tmux cut "))
+        .collect();
     let last = r.tmux(&["show-option", "-gqv", "@cockpit_layout_last"]);
     assert_eq!(
         (
@@ -1995,9 +2001,22 @@ fn an_automatic_save_cut_at_each_read_says_nothing_logs_one_line_and_records_a_c
             err,
             r.saves().len(),
             last.split_once('\t').map(|(_, kept)| kept.to_string()),
-            lines
+            lines,
+            cuts
         ),
-        (Some(0), String::new(), String::new(), 0, Some(format!("event\tcut: {why}")), 1),
+        (
+            Some(0),
+            String::new(),
+            String::new(),
+            0,
+            Some(format!("event\tcut: {why}")),
+            1,
+            vec![
+                "tmux cut layout listing -, try 1 of 3",
+                "tmux cut layout listing -, try 2 of 3",
+                "tmux cut the layout listing - three times"
+            ]
+        ),
         "{logged}"
     );
 }

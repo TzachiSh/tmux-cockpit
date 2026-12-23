@@ -3271,8 +3271,9 @@ is "#2112: notify whose board has no notify verb says the hook ABI's fix, and wr
 lq_no=""; unset lq_abi
 # The hook refuses a TMUX_PANE that is no pane id with each control character of the value, a
 # newline too, a space (env::read), on the real board, and hook_run shows that one line on the
-# client, whole. The verb writes nothing in its state folder. account-auto's pane_refusal does the
-# same for its pane argument.
+# client, whole. The verb writes nothing in its state folder but its line in tui.log, which names
+# no pane for a value that is no pane id (#2699). account-auto's pane_refusal does the same for its
+# pane argument.
 lqp() {                       # <TMUX_PANE>: sub-start on the checkout and its board, its exit status
     : > "$LQLOG"
     feed '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'$'\n' \
@@ -3280,14 +3281,39 @@ lqp() {                       # <TMUX_PANE>: sub-start on the checkout and its b
         "$DIR/scripts/agent-state" sub-start > "$LQD/out" 2>/dev/null
 }
 LQH="display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1: cockpit-tui: hook:"
+lq_tl() { printf '%s|%s' "$(cd "$LQD/pw" 2>/dev/null && find . -type f)" \
+    "$(tail -n 1 "$LQD/pw/tmux-cockpit/tui.log" 2>&1 | sed 's/^[0-9]* //')"; }
 lqp $'%1\001x'; lqrc=$?
 is "a TMUX_PANE holding a control character is said on the client in one line, the control a space" \
-    "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
-    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|./tmux-cockpit/tui.log|hook sub-start -: failed" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(lq_tl)"
 lqp $'%1\nx'; lqrc=$?
 is "a TMUX_PANE holding a newline is said on the client in one whole line, the newline a space" \
-    "0|1|$LQH %1 x is no pane id, so it wrote nothing|" \
-    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(ls -A "$LQD/pw" 2>/dev/null)"
+    "0|1|$LQH %1 x is no pane id, so it wrote nothing|./tmux-cockpit/tui.log|hook sub-start -: failed" \
+    "$lqrc|$(wc -l < "$LQLOG" | tr -d ' ')|$(cat "$LQLOG")|$(lq_tl)"
+# #2699: a verb that fails writes one line in cockpit-tui's log, the tui.log lib/xdg.sh's tui_log
+# names in the state folder, which hook_run hands the board: the verb, the pane and the kind, here
+# no answer, from a tmux that answers no read within the board's wait. No path, and none of the
+# error's words. The state folder has no tmux-cockpit/ before the call. The killed call writes
+# its own line first, "tmux did not answer show-options in 2 s, killed" (tmux_said in
+# tui/src/data.rs, #2364), which any board call past its wait writes: the row reads the hook's.
+printf '#!/bin/sh\nexec sleep 5\n' > "$LQD/slow"; chmod +x "$LQD/slow"
+feed '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'$'\n' \
+    env -u COCKPIT_LOG PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$LQP" \
+    XDG_STATE_HOME="$LQD/fl" COCKPIT_TMUX="$LQD/slow" "$DIR/scripts/agent-state" sub-start \
+    > /dev/null 2>&1
+is "#2699: a verb that fails writes its line in tui.log with its pane and its kind, and no path" \
+    "hook sub-start $LQP: failed, no answer" \
+    "$(sed -n 's/^[0-9]* \(hook \)/\1/p' "$LQD/fl/tmux-cockpit/tui.log" 2>&1)"
+# #2699: a hook on a clean read writes no line and makes nothing under its state folder, which
+# is not there before or after: the log's path is spelt, never looked at, so a drive that does
+# not answer holds no hook that writes nothing there.
+: > "$LQLOG"
+feed '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Read"}'$'\n' \
+    env -u COCKPIT_LOG PATH="$LQD:$PATH" TMUX="$SOCKDIR/$LQ,0,0" TMUX_PANE="$LQP" \
+    XDG_STATE_HOME="$LQD/clean" "$DIR/scripts/agent-state" pre-tool > /dev/null 2>&1
+is "#2699: a hook on a clean read makes nothing under its state folder" "|absent" \
+    "$(cat "$LQLOG")|$([ -e "$LQD/clean" ] && echo made || echo absent)"
 lqs whole "" "" account-auto $'%1\nx'; lqrc=$?
 is "account-auto with a pane holding a newline says so on the client in one whole line" \
     "0|1|$LQM account-auto: %1 x is no pane id, so auto mode moved nothing" \
@@ -3318,7 +3344,7 @@ lqrc=$?
 is "#2053: without lib/fmt.sh a hook says nothing, on the client or on stdout, and exits 0" \
     "0||0" "$lqrc|$(cat "$LQLOG")|$(wc -c < "$LQD/out" | tr -d ' ')"
 "$TMUX_REAL" -L "$LQ" kill-server >/dev/null 2>&1
-unset -f lqs lqo lqp; unset LQ LQD LQLOG LQP LQM LQH lq_f lq_no lqrc
+unset -f lqs lqo lqp lq_tl; unset LQ LQD LQLOG LQP LQM LQH lq_f lq_no lqrc
 fi
 
 echo "== review-gate --concede and agent-context: a lib that cannot load is said, never on stdout (#2055) =="
@@ -4238,6 +4264,66 @@ else
 fi
 sct kill-server
 trap cleanup EXIT
+fi
+
+echo "== the gauge cells' focus hook, cut at each clock call, still writes the cells (#2479) =="
+# tmux expands the option name of the hook's set as a format (3.8 cmd-set-option.c:252). A cut at
+# its one time check reads it as "", the set fails, and the failure drops the rest of its list
+# (cmd-queue.c:756), the retest with it: @cockpit_ctx_all kept its old value. With -q the cut name
+# ends only that set (cmd-set-option.c:264), and the retest writes. The clock (#736) is armed at
+# each call J of one focus change, as the basket block's walk does. The cells format is a cheap
+# sum, so the walk is short; the walk reads its length at run time.
+if need_tmux "focus hook cut"; then :; else
+WQ="cockpit-focuscut-$$"; SOCKS="$SOCKS $WQ"; WQD=$(mktmpd); mkdir -p "$WQD/w"
+wqt() { "$TMUX_REAL" -L "$WQ" "$@" 2>/dev/null; }
+cut_server "$WQD" "$WQ" -d -s c -x 80 -y 24 -c "$WQD/w" 'exec sleep 300'; wqr=$?
+if [ "$wqr" = 2 ]; then skip_ "focus hook cut ($CUT_WHY)"
+elif [ "$wqr" != 0 ]; then
+    bad "the focus hook block's cut server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+WQA=$(wqt display -p -t c: '#{pane_id}')
+WQB=$(wqt split-window -d -P -F '#{pane_id}' -t c: -c "$WQD/w" 'exec sleep 300')
+wqt run-shell "$DIR/cockpit.tmux"
+# The load's background sweep writes every @cockpit_fmt_* and then @cockpit_fmt_v, its stamp, last
+# in the same list (defs in tui/src/panestate.rs): once the stamp is there, the cheap cells format
+# set below stays. The job (the sweep and tmux-where) also makes clock calls of its own: wait until
+# 0.2 s pass with none, so the walk counts only the focus change.
+until_out '[0-9]*' wqt show-options -gqv @cockpit_fmt_v ||
+    bad "the focus hook block's load writes the format stamp" "@cockpit_fmt_v set" \
+        "[$(wqt show-options -gqv @cockpit_fmt_v)]"
+wqq=0
+while [ $((wqq += 1)) -le 50 ]; do
+    : > "$WQD/log"; "$WQD/cutarm" 1000000; sleep 0.2; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+    [ -s "$WQD/log" ] || break
+done
+[ "$wqq" -le 50 ] || bad "the focus hook block's load goes quiet" "0.2 s with no clock call" \
+    "a call in each of 50 rounds"
+# Only the hook under test: the others may fork, and their calls are not this hook's.
+for j in $(wqt show-hooks -g window-pane-changed | sed -n 's/^window-pane-changed\[\([0-9]*\)\].*/\1/p'); do
+    [ "$j" = 8 ] || wqt set-hook -gu "window-pane-changed[$j]"
+done
+wqt set -g @cockpit_fmt_cells '#{e|+:3,4}'
+# [J]: B made active from A over a stale value, with the clock armed at J, then disarmed
+wq_focus() {
+    wqt select-pane -t "$WQA"; wqt set -t c: @cockpit_ctx_all stale
+    : > "$WQD/log"; "$WQD/cutarm" "${1:-0}"; wqt select-pane -t "$WQB"; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+}
+wq_focus
+is "an uncut focus change writes the gauge cells" "7" "$(wqt show-options -qv -t c: @cockpit_ctx_all)"
+wq_focus 1000000; WQN=$(wc -l < "$WQD/log" | tr -d ' ')
+[ "$WQN" -gt 0 ] || bad "the focus change makes clock calls to cut" "above 0" "$WQN"
+wqm=0 wq1=""
+for j in $(seq 1 $((WQN + 1))); do
+    wq_focus "$j"; g=$(wqt show-options -qv -t c: @cockpit_ctx_all)
+    [ "$g" = 7 ] || { wqm=$((wqm + 1)); [ -n "$wq1" ] || wq1="J=$j left [$g], the last message [$(
+        wqt show-messages | grep 'option: ' | tail -n 1)]"; }
+done
+is "#2479: a focus change cut at any clock call leaves no J with the gauge cells stale" \
+    "0" "$wqm${wq1:+, first $wq1 of $WQN calls}"
+fi
+wqt kill-server
 fi
 
 echo "== agent-state recount: ◆N counts panes with a pending review, off clears them =="
@@ -23727,6 +23813,12 @@ is "XDG_STATE_HOME=rel: the panel logs under HOME's .local/state" \
     "1" "$(grep -c XS-ERR "$XSH/tui.log" 2>/dev/null)"
 is "and reads its hidden panels there, nothing under its cwd" \
     "D=[%9999]|" "$(cat "$XD/ran" 2>/dev/null)|$(xs_cwd)"
+# #2699: with no tmux-cockpit/ under the state folder yet, the panel makes the log's folder
+# (log_dir) before its stderr goes there.
+xs_new
+xs_win "-u COCKPIT_LOG $XSREL" "$(tq "$DIR/scripts/cockpit-panel") -p $XSP -c xs-client"
+is "XDG_STATE_HOME=rel: a panel with no log folder yet makes it and logs there (#2699)" \
+    "1" "$(grep -c XS-ERR "$XSH/tui.log" 2>/dev/null)"
 xs_new
 (cd "$XD/cwd" && HOME="$XD/home" XDG_STATE_HOME=rel TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
     "$DIR/scripts/review-gate" --concede why >/dev/null 2>&1)
@@ -23795,8 +23887,20 @@ XSC=$(cd "$XD/cwd" && HOME="$XD/home" TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
 is "--concede with no lib/tui.sh says so and records nothing" \
     "review-gate --concede: lib/tui.sh cannot load; nothing recorded
 rc=1|" "$XSC|$(find "$XD/home" -mindepth 1 | head -n 1)"
+# #2699: tui_log spells the log's path and makes nothing: a hook runs it before every verb, and
+# cockpit-tui makes the folder when it has a line to write.
+xs_tl() { env -u COCKPIT_LOG XDG_STATE_HOME="$1" bash -c '. "$0/scripts/lib/xdg.sh" || exit 9
+    tui_log; printf "%s|%s" "$?" "$REPLY"' "$DIR"; }
+is "#2699: tui_log names tui.log in the state folder and makes nothing" \
+    "0|$XD/tl/tmux-cockpit/tui.log|absent" "$(xs_tl "$XD/tl")|$([ -e "$XD/tl" ] && echo made || echo absent)"
+# #2699: under the env scrub a hook that took no server folder, agent-context's, names no log
+# (lib/hook.sh's hook_log), and with the scrub off its log is tui_log's.
+xs_hl() { env -u COCKPIT_LOG -u SCRUB_TOOK XDG_STATE_HOME="$XD/tl" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="$1" \
+    bash -c '. "$0/scripts/lib/hook.sh" || exit 9; hook_log; printf "%s|%s" "$?" "$REPLY"' "$DIR"; }
+is "#2699: under the scrub a hook that took no server folder names no log" "1|" "$(xs_hl 1)"
+is "#2699: with the scrub off a hook's log is tui_log's" "0|$XD/tl/tmux-cockpit/tui.log" "$(xs_hl 0)"
 "$TMUX_REAL" -L "$XS" kill-server >/dev/null 2>&1
-unset -f xs_new xs_cwd xs_ran xs_win
+unset -f xs_new xs_cwd xs_ran xs_win xs_tl xs_hl
 fi
 
 echo "== under the env scrub a hook keeps its state in the tmux server's folder (#1622) =="
@@ -23866,7 +23970,10 @@ rc=0|" "$SSRC|$(ss_all)"
 # #2119: in a pane, a sub verb's cockpit-tui reads @cockpit_trace and each plugin's switch with
 # one tmux call of its own, after scrub_state's under the scrub. With @cockpit_trace on, each
 # call's line is in the folder the scrub picks. A server that does not answer that read gets no
-# write, the scrub off too (ruling 7).
+# write, the scrub off too (ruling 7), and no line in tui.log either: tmux says no server runs
+# on none-bin's socket, whose folder is there, "no server running on" (data::no_server), and the
+# hook that found no server logs nothing (#2699). no_server's other wording, for a socket whose
+# folder is gone, is data.rs's unit row's.
 SSU=aaaaaaaa-1111-4222-8333-444444444444
 SSUSUB='{"session_id":"'"$SSU"'","agent_id":"a1"}'
 ss_new
@@ -23898,7 +24005,8 @@ is "the scrub off and no server for the trace read: exit 0, nothing said, no log
     "rc=0|" "$SSRC|$(ss_all)"
 # #2119: subagent-log's switch, @cockpit_plugin_subagent-log, rides that one read. off runs no
 # plugin, observe drops its row and the default trace names the drop, and a value that names no
-# switch fails the hook, which agent-state still ends with 0.
+# switch fails the hook, which agent-state still ends with 0. The client shows that fault, and
+# tui.log keeps its one line, the hook's, as its record (#2699).
 "$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log off
 ss_new
 feed "$SSUSUB"$'\n' \
@@ -23918,8 +24026,15 @@ ss_new
 SSRC=$(feed "$SSUSUB"$'\n' \
     ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start 2>&1
     echo "rc=$?")
-is "a switch set to no switch's name: agent-state exits 0 and writes nothing (#2119)" \
-    "rc=0|" "$SSRC|$(ss_all)"
+is "a switch set to no switch's name: agent-state exits 0 and writes only the hook's line in tui.log (#2119, #2699)" \
+    "rc=0|own/tmux-cockpit/tui.log |hook sub-start $SSP: failed" \
+    "$SSRC|$(ss_all)|$(sed 's/^[0-9]* //' "$SSD/own/tmux-cockpit/tui.log" 2>&1)"
+# #2699: under the scrub that line goes in the server's folder, the one scrub_state took.
+ss_new
+feed "$SSUSUB"$'\n' ss_hook srv 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub on and a switch set to no switch's name: the hook's line is in the server's folder (#2699)" \
+    "srv/tmux-cockpit/tui.log |hook sub-start $SSP: failed" \
+    "$(ss_all)|$(sed 's/^[0-9]* //' "$SSD/srv/tmux-cockpit/tui.log" 2>&1)"
 "$TMUX_REAL" -L "$SS" set-option -gu @cockpit_plugin_subagent-log
 ss_new
 feed "$(printf '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write",%s}' \
@@ -24495,6 +24610,15 @@ is "--json carries the 16 frozen keys, in order" \
 is "--json exits 0 and says nothing about $TJSH" "0 no" \
    "$(COCKPIT_TMUX="tmux -L $TJ" "$COCKPIT_TUI_BIN" --json >/dev/null 2>&1; printf '%s ' "$?"; \
       case "$TJOUT" in *"\"$TJSH\""*) printf yes ;; *) printf no ;; esac)"
+# #2718: an option the board's pane read holds prints a newline, a tab and \x1f each as a space
+# (data::clean_option!): the @panestate_msg of a pane that needs input, read back as --json's msg.
+"$TMUX_REAL" -L "$TJ" set -p -t "$TJA" @panestate needs-input >/dev/null 2>&1
+"$TMUX_REAL" -L "$TJ" set -p -t "$TJA" @panestate_msg $'a\nb\tc\037d' >/dev/null 2>&1
+is "#2718: --json's msg reads a newline, a tab and \\x1f in @panestate_msg as spaces" "a b c d" \
+   "$(COCKPIT_TMUX="tmux -L $TJ" "$COCKPIT_TUI_BIN" --json |
+       jq -r --arg p "$TJA" '.[] | select(.id == $p).msg')"
+"$TMUX_REAL" -L "$TJ" set -p -t "$TJA" @panestate running >/dev/null 2>&1
+"$TMUX_REAL" -L "$TJ" set -pu -t "$TJA" @panestate_msg >/dev/null 2>&1
 
 # F1: a Bash tool_use whose command holds a TAB used to split --rows into 10
 # fields. HOME is redirected so the fixture transcript never touches the real
@@ -27767,7 +27891,8 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     until_out shut akshut
     "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
-    # #2017: tui_log makes the log's folder. A state folder with no tmux-cockpit/ before the key
+    # #2017: cockpit-tui's log writer makes the log's folder (data::log, #2699), as tui_log only
+    # spells the path. A state folder with no tmux-cockpit/ before the key
     # has the picker's line in tmux-cockpit/tui.log after it.
     mkdir -p "$akd/bare"
     akbare=present; [ -e "$akd/bare/tmux-cockpit" ] || akbare=absent
@@ -36950,6 +37075,30 @@ kp_pins() {                   # <option> -> the option on A's and B's panes
     printf '[%s|%s]' "$("$TMUX_REAL" -L "$KPS" show-option -pqv -t "$KPPA" "$1" 2>/dev/null)" \
         "$("$TMUX_REAL" -L "$KPS" show-option -pqv -t "$KPPB" "$1" 2>/dev/null)"
 }
+# #2765: run-shell -b shows a job that exits non-zero in the pressed pane's view mode, "returned
+# 1", and that mode takes the user's keys until q (#493). A refused press says its line and
+# leaves every pane out of view mode. kp_modes gives the modes of every pane and how many show
+# "returned"; kp_calm reads them for 3 s, as the job ends after its line. kp_msgs counts a line
+# in the server's messages, less the " command: " lines, as tmux logs each display-message twice.
+kp_modes() {
+    local p
+    printf '%s|%s' \
+        "$("$TMUX_REAL" -L "$KPS" list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)" "$(
+        for p in $("$TMUX_REAL" -L "$KPS" list-panes -a -F '#{pane_id}'); do
+            "$TMUX_REAL" -L "$KPS" capture-pane -p -M -t "$p"
+        done | grep -c returned)"
+}
+kp_calm() {
+    for _ in $(seq 1 30); do [ "$(kp_modes)" = "0|0" ] || break; sleep 0.1; done; kp_modes
+}
+kp_plain() {                  # leaves view mode on any pane an earlier press put in it
+    local p
+    for p in $("$TMUX_REAL" -L "$KPS" list-panes -a -F '#{pane_in_mode} #{pane_id}' | sed -n 's/^1 //p')
+    do "$TMUX_REAL" -L "$KPS" send-keys -t "$p" -X cancel >/dev/null 2>&1; done
+}
+kp_msgs() {                   # <text> -> how many messages hold it
+    "$TMUX_REAL" -L "$KPS" show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- "$1"
+}
 # K1: A presses, then B, and each popup's command names its own client and pane, and carries the
 # title and the panel's mode key-popup was handed. The shim logs "$*", so display-popup's
 # -T ' board ' reads with two blanks around the title. Nothing is stored for a popup to read
@@ -37013,7 +37162,7 @@ kp_cockpit() {                # <client>: the cockpit table's t, typed on that c
 # heights come from @cockpit_popup_height, and the panel's 94% by 90% and the agents list's 78%
 # by 40% are fixed, so their lines name the window. A gets its old size back after.
 loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for the popup keys" && {
-    : > "$KPD/calls"
+    : > "$KPD/calls"; kp_plain
     rc_size "$KPS" "$KPO" 0 40x3
     kp_press "$KPA" w; kp_press "$KPA" b; kp_press "$KPA" i; kp_press "$KPA" f
     until_file "$KPD/calls" "*36 by 2*"
@@ -37027,6 +37176,17 @@ loaded_on "$KPS" "#2627: a client under 3 cells is said on its status line for t
 -cxF -- "$kpl 28 by 2, so raise @cockpit_popup_height" "$KPD/calls")|$(grep -cxF -- \
 "$kpl 37 by 2, so make the window bigger" "$KPD/calls")|$(grep -cxF -- \
 "$kpl 31 by 1, so make the window bigger" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+    # The calls log is written before the real tmux runs, so each message is waited for in the
+    # server's messages, then the modes are read for 3 s, then the lines counted: a late second
+    # line is counted too.
+    kpl="cockpit: tmux opens no popup under 3 cells, and this one would be"
+    for kpn in "36 by 2" "28 by 2" "37 by 2" "31 by 1"; do
+        until_out '[1-9]*' kp_msgs "$kpl $kpn" >/dev/null
+    done
+    kpm=$(kp_calm)
+    is "#2765: a client under 3 cells gets each line once, and no pane goes to view mode" \
+       "1|2|1|1|0|0" "$(kp_msgs "$kpl 36 by 2")|$(kp_msgs "$kpl 28 by 2")|$(kp_msgs \
+"$kpl 37 by 2")|$(kp_msgs "$kpl 31 by 1")|$kpm"
     rc_size "$KPS" "$KPO" 0 80x24
 }
 # K9 (#2627): key-popup called with a client's size, as a key calls it. The hint names an option
@@ -37053,16 +37213,16 @@ kp_small() {                  # <client width> <client height> <from> [<width> <
 kpl="cockpit: tmux opens no popup under 3 cells, and this one would be"
 is "#2627: key-popup names the option of each side under 3 cells, and the window for a fixed size" \
    "$kpl 2 by 35, so raise @cockpit_popup_width
-rc=1|$kpl 2 by 1, so raise @cockpit_popup_width and make the window bigger
-rc=1|$kpl 2 by 35, so make the window bigger
-rc=1|0" "$(kp_small 4 50 wh)|$(kp_small 4 2 wh)|$(kp_small 4 50 -)|$(grep -c '^display-popup' "$KPD/calls")"
+rc=0|$kpl 2 by 1, so raise @cockpit_popup_width and make the window bigger
+rc=0|$kpl 2 by 35, so make the window bigger
+rc=0|0" "$(kp_small 4 50 wh)|$(kp_small 4 2 wh)|$(kp_small 4 50 -)|$(grep -c '^display-popup' "$KPD/calls")"
 # K11 (#2627): the board's width is a fixed 90%, so on a client 3 columns wide its short width
 # says to make the window bigger, beside the height option when the height is short too.
 : > "$KPD/calls"
 is "#2627: a fixed side under 3 cells says to make the window bigger, beside any option" \
    "$kpl 2 by 35, so make the window bigger
-rc=1|$kpl 2 by 2, so raise @cockpit_popup_height and make the window bigger
-rc=1|0" "$(kp_small 3 50 h 90% 70%)|$(kp_small 3 3 h 90% 70%)|$(grep -c '^display-popup' "$KPD/calls")"
+rc=0|$kpl 2 by 2, so raise @cockpit_popup_height and make the window bigger
+rc=0|0" "$(kp_small 3 50 h 90% 70%)|$(kp_small 3 3 h 90% 70%)|$(grep -c '^display-popup' "$KPD/calls")"
 # K3: run-shell -b drops the launcher's stderr, so a popup tmux refuses is said on the
 # pressing client's status line, with tmux's words.
 : > "$KPD/calls"
@@ -37070,13 +37230,26 @@ kperr=$(env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" KP_SAY="no popup for 
     "$DIR/scripts/key-popup" "$KPA" "$KPPA" 200 50 90% 70% h ' board ' "$DIR/scripts/cockpit-board" \
     2>"$KPD/err" </dev/null >/dev/null; echo "rc=$?")
 is "#2566: key-popup says a popup tmux refuses on the client's status line, with tmux's words, not on stderr" \
-   "|rc=1|1" \
+   "|rc=0|1" \
    "$(cat "$KPD/err")|$kperr|$(grep -cxF -- \
        "display-message -c $KPA -l cockpit: tmux opened no popup: no popup for you" "$KPD/calls")"
+# #2765: the same refusal from a press: the shim's display-popup reads KP_SAY from the server's
+# environment, which run-shell's job takes. The line comes once and no pane goes to view mode.
+loaded_on "$KPS" "#2765: a popup tmux refuses on a press says it once" && {
+    : > "$KPD/calls"; kp_plain
+    "$TMUX_REAL" -L "$KPS" set-environment -g KP_SAY "no popup on a press" >/dev/null 2>&1
+    kp_press "$KPA" w
+    kpl="cockpit: tmux opened no popup: no popup on a press"
+    until_out '[1-9]*' kp_msgs "$kpl" >/dev/null
+    kpm=$(kp_calm)
+    is "#2765: a popup tmux refuses on a press says it once, and no pane goes to view mode" \
+       "1|0|0" "$(kp_msgs "$kpl")|$kpm"
+    "$TMUX_REAL" -L "$KPS" set-environment -gu KP_SAY >/dev/null 2>&1
+}
 # K4: key-popup checks its words before it asks tmux: a pane that is no pane id (as tmux-jump
 # checks its own), no client, too few words, a script it does not build words for, a client
 # size that is no number, a FROM other than wh, h or -, or a size that is not N or N% (#2627).
-# Each is refused with exit 1, and no popup is asked for.
+# Each is refused with exit 0 after its line (#2765), and no popup is asked for.
 kp_refuse() {
     local n rc; n=$(wc -l < "$KPD/calls")
     env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$DIR/scripts/key-popup" "$@" \
@@ -37092,14 +37265,23 @@ kpr="$(kp_refuse "$KPA" @1 200 50 90% 70% h t "$kpb")|$(kp_refuse '' "$KPPA" 200
 "$KPA" "$KPPA" 200 50 90% 5%5 h t "$kpb")|$(grep -c '^display-popup' "$KPD/calls")"
 is "#2566: key-popup refuses a pane that is no pane id, no client, too few words, another script, or a size it cannot read" \
    "key-popup: @1 is no pane id, so no popup opened
-rc=1|cockpit: key-popup needs the client the key was pressed in, so no popup opened
-rc=1|cockpit: key-popup needs the client's size, a width, a height, their source, a title and a script
-rc=1|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info, cockpit-panel or cockpit-agents, not $DIR/scripts/tm
-rc=1|cockpit: key-popup needs the client's width and height, so no popup opened
-rc=1|cockpit: key-popup takes wh, h or - for the sides the size options set, not w
-rc=1|cockpit: the popup's width is 5%5, not N or N%, so no popup opened
-rc=1|cockpit: the popup's height is 5%5, not N or N%, so no popup opened
-rc=1|0" "$kpr"
+rc=0|cockpit: key-popup needs the client the key was pressed in, so no popup opened
+rc=0|cockpit: key-popup needs the client's size, a width, a height, their source, a title and a script
+rc=0|cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info, cockpit-panel or cockpit-agents, not $DIR/scripts/tm
+rc=0|cockpit: key-popup needs the client's width and height, so no popup opened
+rc=0|cockpit: key-popup takes wh, h or - for the sides the size options set, not w
+rc=0|cockpit: the popup's width is 5%5, not N or N%, so no popup opened
+rc=0|cockpit: the popup's height is 5%5, not N or N%, so no popup opened
+rc=0|0" "$kpr"
+# #2765: a copy with no lib/pane.sh says so on the client and exits 0: lib/fmt.sh, loaded
+# first, has say_to.
+mkdir "$KPD/np"; cp -R "$DIR/scripts" "$KPD/np/"; rm "$KPD/np/scripts/lib/pane.sh"
+: > "$KPD/calls"
+is "#2765: key-popup with no lib/pane.sh says so on the client and exits 0" \
+   "rc=0|1|0" "$(env TMUX="$SOCKDIR/$KPS,0,0" PATH="$KPD/bin:$PATH" "$KPD/np/scripts/key-popup" \
+       "$KPA" "$KPPA" 200 50 90% 70% h t "$kpb" 2>/dev/null </dev/null >/dev/null
+       echo "rc=$?")|$(grep -cxF -- "display-message -c $KPA -l cockpit: key-popup cannot load \
+lib/pane.sh, so no popup opened" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
 # #2567: with no -c the board knows no client, so its jump moves none, where a bare
 # switch-client moved the last active client before. The board comes back with need_client's
 # note. The stub board jumps once, then quits; it records each run's words and its note.
@@ -37127,13 +37309,18 @@ mkfifo "$KPD/c"
 KPPIDC=$!
 until_out 3 rc_count "$KPS"
 KPC=$("$TMUX_REAL" -L "$KPS" list-clients -F '#{client_name}' 2>/dev/null | grep -vxF -e "$KPA" -e "$KPB")
-: > "$KPD/calls"
+: > "$KPD/calls"; kp_plain
 "$TMUX_REAL" -L "$KPS" switch-client -c "$KPC" -T prefix \; send-keys -K -c "$KPC" w >/dev/null 2>&1
 kpl="display-message -c $KPC -l cockpit: key-popup has no client height: a control-mode client"
 kpl+=" gets no popup, so no popup opened"
 until_file "$KPD/calls" "*$kpl*"
 is "#2627: a control-mode client's press says it gets no popup" "1|0" \
    "$(grep -cxF -- "$kpl" "$KPD/calls")|$(grep -c '^display-popup' "$KPD/calls")"
+# tmux keeps no message a control-mode client is sent in show-messages: it goes out on the
+# client's stream alone. So the line is counted in the shim's calls log, after the 3 s of modes.
+kpm=$(kp_calm)
+is "#2765: a control-mode press, a size it cannot read, says it once, no pane in view mode" \
+   "1|0|0" "$(grep -cxF -- "$kpl" "$KPD/calls")|$kpm"
 # K12 (#2627): A presses t, then B. The agents list takes no pane and no client, so each popup's
 # command is the mark and the script alone, at the fixed 78% by 40%, on the client that pressed.
 # It runs last: a bound display-popup, as t was before, opens a real popup that waits for a key
@@ -37152,7 +37339,9 @@ loaded_on "$KPS" "#2627: the agents key opens each client's popup on its own cli
 "$TMUX_REAL" -L "$KPO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KPS" kill-server >/dev/null 2>&1
 wait "$KPPIDC" 2>/dev/null
-unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_said kp_small kp_cockpit
+unset -f kp_press kp_popups kp_src kp_pins kp_refuse kp_said kp_small kp_cockpit kp_modes kp_calm \
+    kp_plain kp_msgs
+unset kpm kpn
 rm -rf "$KPD"
 fi
 

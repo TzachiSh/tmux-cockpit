@@ -16,15 +16,15 @@ const FIELDS_N: usize = 5;
 
 /// One row per pane: its id, [`data::GLOB_FIELD`], `@panestate`, `@cockpit_review`, then its
 /// command last, the glob flag and the command for the board's agent rule. Each option goes
-/// through [`data::clean_option`], so no value splits a row or a field. tmux 3.8 keeps none in a
+/// through `data::clean_option!`, so no value splits a row or a field. tmux 3.8 keeps none in a
 /// command (`clean_name` in tmux.c).
 fn listing() -> String {
     [
-        "#{pane_id}".to_string(),
-        data::GLOB_FIELD.to_string(),
-        data::clean_option("@panestate"),
-        data::clean_option("@cockpit_review"),
-        "#{pane_current_command}".to_string(),
+        "#{pane_id}",
+        data::GLOB_FIELD,
+        data::clean_option!("@panestate"),
+        data::clean_option!("@cockpit_review"),
+        "#{pane_current_command}",
     ]
     .join("\u{1f}")
 }
@@ -77,7 +77,7 @@ fn listed(asked: &[usize]) -> Result<String, String> {
         data::agents_read()?;
         data::agents_named()?;
     }
-    let rows = data::pane_listing(&listing(), SEP).map_err(data::listing_why)?;
+    let rows = data::pane_listing("panes listing", &listing(), SEP).map_err(data::listing_why)?;
     let mut text = String::new();
     for row in &rows {
         text.push_str(&shaped(row, asked)?);
@@ -115,9 +115,8 @@ mod tests {
     #[test]
     fn the_listing_cleans_each_option_and_ends_with_the_command() {
         let l = listing();
-        for option in ["@panestate", "@cockpit_review"] {
-            let field = format!("\u{1f}{}\u{1f}", data::clean_option(option));
-            assert!(l.contains(&field), "{option} is not cleaned in {l:?}");
+        for clean in [data::clean_option!("@panestate"), data::clean_option!("@cockpit_review")] {
+            assert!(l.contains(&format!("\u{1f}{clean}\u{1f}")), "{clean} is not in {l:?}");
         }
         assert!(l.ends_with("\u{1f}#{pane_current_command}"), "{l:?}");
     }
