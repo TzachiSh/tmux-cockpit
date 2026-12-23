@@ -30159,8 +30159,10 @@ is "#2774: account-mod held whose write tmux swallows, or that keeps what the mo
     "$amxo"
 amxg=$("$TMUX_REAL" -L "$AMX" split-window -d -P -F '#{pane_id}' -t t: -c "$amxd" 'exec sleep 3600' 2>/dev/null)
 "$TMUX_REAL" -L "$AMX" kill-pane -t "$amxg" >/dev/null 2>&1
+# tmux's own line for the write to a pane it cannot find comes first, so the row reads the last line.
+amxt=$(AMX_PANE="$amxg" amx_run none)
 is "#2774: account-mod held on a pane that is gone says tmux lists no such pane and exits 1" \
-    "agent-state account-mod: tmux lists no pane $amxg, so held was not written|rc=1" "$(AMX_PANE="$amxg" amx_run none)"
+    "agent-state account-mod: tmux lists no pane $amxg, so held was not written|rc=1" "${amxt##*$'\n'}"
 # A board that passes the version check and refuses the bill names, as one built before them does,
 # and a plugin copy whose lib/tmpdir.sh or lib/tui.sh is gone: held is written, and the check
 # that cannot run exits 4. bash's own line for a missing file comes first, so the row reads the last

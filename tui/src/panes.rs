@@ -31,9 +31,9 @@ const FIELDS_N: usize = 11;
 /// One row per pane: its id, [`data::GLOB_FIELD`], `@panestate`, `@cockpit_review`,
 /// `@cockpit_session`, `@cockpit_made` (the token the board's resume sets on the pane it makes,
 /// #2746), the account mod's mark `@cockpit_bill_mod`, `@cockpit_bill`, `@cockpit_bill_file` and
-/// `@cockpit_bill_said` (#2774), then its command last, the glob flag and the command for the board's agent rule. Each
-/// option goes through `data::clean_option!`, so no value splits a row or a field. tmux 3.8 keeps
-/// none in a command (`clean_name` in tmux.c).
+/// `@cockpit_bill_said` (#2774), then its command last, the glob flag and the command for the
+/// board's agent rule. Each option goes through `data::clean_option!`, so no value splits a row or
+/// a field. tmux 3.8 keeps none in a command (`clean_name` in tmux.c).
 fn listing() -> String {
     [
         "#{pane_id}",
