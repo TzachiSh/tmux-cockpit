@@ -849,8 +849,9 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
 enum Added {
     Made,
     NotMade,
-    /// tmux refused the `new-session` or `new-window` that makes it, in these words. No pane of
-    /// `made`, the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
+    /// tmux refused the `new-session` or `new-window` that makes it, in these words, or did not
+    /// answer it in 2 s, which says it may still land ([`failed_line`], #2695). No pane of `made`,
+    /// the panes to make, has failed yet: the caller reads the server again ([`rematch`]).
     Refused {
         said: String,
         made: Vec<usize>,
@@ -995,8 +996,12 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
         let role = crate::branch::semi_esc(p.role.clone());
         if let Err(e) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
-            win.notes
-                .push(e.refused_as(|s| format!("role {} not set on {id}: tmux: {s}", quoted(&p.role))));
+            // the late line names the role and the pane too, as the refused one does
+            let role = quoted(&p.role);
+            win.notes.push(match e {
+                WriteError::Late(_) => format!("role {role} on {id}: {e}"),
+                e => format!("role {role} not set on {id}: tmux: {e}"),
+            });
         }
     }
     Added::Made
@@ -2666,8 +2671,23 @@ mod tests {
         w.late_on.borrow_mut().push("set -p".into());
         put(&w, one_window(vec![pane_json(0, Some(&a), "api", Value::Null)]));
         let (report, _) = restore(&w, "latest").unwrap();
-        let note = "s:0    tmux did not answer set in 2 s; it may still do it\n";
+        let note = "s:0    role \"api\" on %1: tmux did not answer set in 2 s; it may still do it\n";
         assert!(report.contains(note), "{report}");
+    }
+
+    /// #2695: a `new-session` tmux does not answer may still make its window: each pane's line says
+    /// that, not tmux's words of a refusal.
+    #[test]
+    fn a_new_session_tmux_does_not_answer_fails_its_panes_with_the_late_line() {
+        let (_t, w, r) = rig("latenewsession", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("new-session".into());
+        put(&w, one_window((0..2).map(|k| pane_json(k, Some(&a), "", Value::Null)).collect()));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let late = "failed: tmux did not answer new-session in 2 s; it may still do it";
+        for (k, line) in report.lines().take(2).enumerate() {
+            assert!(line.starts_with(&format!("s:0.{k}  {late}")), "{report}");
+        }
     }
 
     /// #2695: a split tmux does not answer may still make its pane: the pane's line says that, not

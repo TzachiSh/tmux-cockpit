@@ -972,7 +972,8 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   (the splits go on), `role "<name>" not set on %N: tmux: …`, and a new session whose saved
   layout gives no size is `made at tmux's default size`. When tmux does not answer a step in
   2 s, its note or its pane's line is `tmux did not answer <command> in 2 s; it may still do it`
-  in place of tmux's words, as tmux may still make it (#2695).
+  in place of tmux's words, as tmux may still make it (#2695). The role note keeps its role and
+  pane before it: `role "<name>" on %N: tmux did not answer set ...`.
 - **One Claude or ssh at a time.** Before each pane that resumes a conversation, a line on
   stderr, `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until
   that pane's SessionStart hook marks it with its session (`@cockpit_session`, cockpit-tui's
