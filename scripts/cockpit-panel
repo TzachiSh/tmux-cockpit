@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cockpit-panel — the shell half of the panel: it does the paste the binary prints.
-#   cockpit-panel -p <pane>     the pane the key was pressed in
-#   cockpit-panel -p <pane> --ask <file> <a> <b>
+#   cockpit-panel -p <pane> -c <client>     the pane and client the key was pressed in
+#   cockpit-panel -p <pane> -c <client> --ask <file> <a> <b>
 #                               the viewer's ? (#365): a question about lines a-b
 # ^Z in the panel hides it: the state is kept per pane and the next run on the
 # same pane brings it back (#278).
@@ -47,28 +47,31 @@ log() {
     printf '%s cockpit-panel: %s\n' "$ts" "$*" >> "$LOG"
 }
 
-PANE='' ask=()
-case "${1:-}" in
-    -p) PANE=${2:-} ;;
-    *)  printf 'usage: cockpit-panel -p <pane> [--ask <file> <a> <b>]\n' >&2; exit 2 ;;
-esac
+PANE='' CLIENT='' ask=()
+usage() {
+    printf 'usage: cockpit-panel -p <pane> [-c <client>] [--ask <file> <a> <b>]\n' >&2; exit 2
+}
+[ "${1:-}" = -p ] || usage
+PANE=${2:-}; shift; [ $# -eq 0 ] || shift
+# The client the key was pressed in, whose status line takes the outcome (say_to, #2619).
+# Required unless the board's note takes the outcome instead.
+if [ "${1:-}" = -c ]; then CLIENT=${2:-}; shift; [ $# -eq 0 ] || shift; fi
+[ -n "$CLIENT" ] || [ -n "${COCKPIT_PANEL_NOTE:-}" ] || usage
 # --ask (#365): the first run opens on the question; the binary checks the lines again
-if [ "${3:-}" = --ask ]; then
+if [ "${1:-}" = --ask ]; then
     # digits spelled out: in a UTF-8 locale [1-9] and [0-9] also match ² and ١ (#842)
     n='^[123456789][0123456789]{0,8}$'
-    if [ "$#" -ne 6 ] || [ -z "$4" ] || ! [[ $5 =~ $n && $6 =~ $n ]] || [ "$5" -gt "$6" ]; then
-        printf 'usage: cockpit-panel -p <pane> --ask <file> <a> <b>\n' >&2; exit 2
+    if [ "$#" -ne 4 ] || [ -z "$2" ] || ! [[ $3 =~ $n && $4 =~ $n ]] || [ "$3" -gt "$4" ]; then
+        usage
     fi
-    ask=(--ask "$4" "$5" "$6")
-elif [ "$#" -gt 2 ]; then
-    printf 'usage: cockpit-panel -p <pane> [--ask <file> <a> <b>]\n' >&2; exit 2
+    ask=(--ask "$2" "$3" "$4")
+elif [ "$#" -gt 0 ]; then
+    usage
 fi
-# In a popup a bare display-message picks the most recently active client.
-say_t=; is_pane "$PANE" && say_t=$PANE
 # Opened from the board, the outcome is the board's note on its return rather
 # than a status-line message; the board keeps a line starting with ✕ until a key.
-said() {                      # <ok|fail> <text> [dmsg flags...], default -t the pane
-    local how=$1 text=$2; shift 2
+said() {                      # <ok|fail> <text>
+    local how=$1 text=$2
     if [ -n "${COCKPIT_PANEL_NOTE:-}" ]; then
         [ "$how" = ok ] || text="✕ $text"
         # One line: a newline in, say, a pane's command would make the board refuse it.
@@ -76,8 +79,7 @@ said() {                      # <ok|fail> <text> [dmsg flags...], default -t the
         printf '%s\n' "$text" > "$COCKPIT_PANEL_NOTE" 2>/dev/null
     else
         # The pane's command, a path or a pane id, shown as written (#1096).
-        if [ $# -gt 0 ]; then dmsg "$@" "$text" 2>/dev/null
-        else dmsg ${say_t:+-t "$say_t"} "$text" 2>/dev/null; fi
+        say_to "$CLIENT" "$text"
     fi
 }
 # The messages outside a paste; under COCKPIT_READONLY they go to the log only.
@@ -170,8 +172,7 @@ act() {
     read -r want 2>/dev/null < "$f.cmd"
     now=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
     if [ -z "$want" ] || [ "$now" != "$want" ]; then
-        said fail "cockpit: the pane now runs ${now:-nothing}, not ${want:-?}; nothing sent" \
-            -t "$target"
+        said fail "cockpit: the pane now runs ${now:-nothing}, not ${want:-?}; nothing sent"
         log "$target now runs [$now], not [$want]; nothing sent"
         last="failed:the pane now runs ${now:-nothing}, not ${want:-?}"
         return 0
@@ -183,14 +184,13 @@ act() {
     nwd=$(pane_workdir "$target"); rc=$?
     if [ "$rc" -ne 0 ]; then
         why=$(pane_no_dir "$rc" "$target")
-        said fail "cockpit: $why; nothing sent" -t "$target"
+        said fail "cockpit: $why; nothing sent"
         log "$target: $why; nothing sent"
         last="failed:$why"
         return 0
     fi
     if [ "$nwd" != "$wd" ]; then
-        said fail "cockpit: the pane's folder is now ${nwd:-?}, not ${wd:-?}; nothing sent" \
-            -t "$target"
+        said fail "cockpit: the pane's folder is now ${nwd:-?}, not ${wd:-?}; nothing sent"
         log "$target folder is now [$nwd], not [$wd]; nothing sent"
         last="failed:the pane's folder is now ${nwd:-?}, not ${wd:-?}"
         return 0
