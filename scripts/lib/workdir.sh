@@ -62,8 +62,8 @@ workdir_ask() {               # <pane> -> its dir
 # no cwd, so one with no @cockpit_dir has none. 1 and nothing for a pane that is gone or an id
 # that is no pane, 2 and nothing when tmux fails the read (#1810), 3 and nothing for any
 # pane when tui_state refuses the board (#2146, #2168), and workdir_ask's 4 or 5 and nothing when
-# cockpit-tui workdir ran past its bound (#2640) or did not answer as the plugin needs (#2467). tmux's own words stay out: callers
-# run under run-shell, where any output shows.
+# cockpit-tui workdir ran past its bound (#2640) or did not answer as the plugin needs (#2467).
+# tmux's own words stay out: callers run under run-shell, where any output shows.
 pane_workdir() {              # <pane>
     local dir rc
     is_pane "${1-}" || return 1

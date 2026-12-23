@@ -114,13 +114,13 @@ fn usage() -> i32 {
 
 /// `cockpit-tui workdir [--source] %N` (#500): the pane's folder by [`crate::data::pane_work`]'s
 /// rule (#2467), alone on one line, for scripts, which the board's `dir` is for an agent's pane;
-/// with `--source`, `dir<TAB>source` (#1343). It answers every pane, from one `display-message` of
-/// the board's FIELDS ([`crate::data::workdir_read`]). Exit 4 and nothing on stdout when the pane is
-/// not there, an exit no board before #2467 gives, so lib/workdir.sh's pane_workdir tells a gone
-/// pane from an older board's exit 1; exit 3, one line on stderr and nothing on stdout when tmux
-/// does not answer that read, gives a row short of FIELDS or does not answer the read of the agent
-/// list, which pane_workdir gives as its status 2; exit 2 for a missing or malformed id. `workdir --set <dir> %N` makes `<dir>` the pane's folder set
-/// by hand ([`workdir_set`], #2118).
+/// with `--source`, `dir<TAB>source` (#1343). It answers every pane, from one `display-message`
+/// of the board's FIELDS ([`crate::data::workdir_read`]). Exit 4 and nothing on stdout when the
+/// pane is not there, an exit no board before #2467 gives, so lib/workdir.sh's pane_workdir tells
+/// a gone pane from an older board's exit 1; exit 3, one line on stderr and nothing on stdout when
+/// tmux does not answer that read, gives a row short of FIELDS or does not answer the read of the
+/// agent list, which pane_workdir gives as its status 2; exit 2 for a missing or malformed id.
+/// `workdir --set <dir> %N` makes `<dir>` the pane's folder set by hand ([`workdir_set`], #2118).
 pub fn workdir_main(args: &[String]) -> i32 {
     let (source, args) = match args {
         [flag, dir, pane] if flag == "--set" && crate::board::is_pane_id(pane) => return workdir_set(dir, pane),
