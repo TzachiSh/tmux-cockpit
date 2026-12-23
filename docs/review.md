@@ -98,9 +98,9 @@ pane's tree still differs from its review base, in the same tmux call as the tur
 16384 bytes tmux's client takes. A `Stop` that hands a queued review over flags nothing, and the
 pane ends `running`, as the review starts another turn. The same plugin drains the queue in the
 same process, before the `◆`: it knows a queued review by `@cockpit_review_queued` in its one
-read, and its one drain call decides inside tmux, so no other hook reads the option between the
-drain and the `◆`. A buffer gone while the option is still set is a lost hand-over: the plugin
-says so and flags the pane as for a `Stop` with nothing queued. The plugin's grant is the
+read, and the drain's first call decides inside tmux whether the option still names that
+review. A buffer gone while the option is still set is a lost hand-over: the plugin says so and
+flags the pane as for a `Stop` with nothing queued. The plugin's grant is the
 `Stop`'s, on the pane's options, the sums, the board's wake and `review/`. When tmux refuses
 the first call, the hook fails with tmux's words and sends no recount, which only reads what
 that call wrote. A `--delta` that cannot tell, or gives no answer within 4 s, leaves the mark
@@ -295,19 +295,26 @@ still reachable by a keypress instead of by memory. The mark clears the
 moment the agent starts working again (pressing Enter is what fires the
 prompt's hook, which writes `running`), so it never outlives the thing it describes.
 
-**A delivery into a busy pane is queued, not refused.** When the target is
-running or sitting on a permission prompt, nothing is pasted: the composed review waits in a tmux
-buffer, `cockpit-review-N` for pane `%N`, and the pane is armed with `@cockpit_review_queued`, which
-names it. The review-gate plugin under `agent-state sub-reconcile` hands that text to the agent at
-its next turn end as `hookSpecificOutput.additionalContext` on stdout, which the transcript shows as
-Stop hook feedback rather than a hook error, and the option is disarmed before the hook speaks, so a
+**A delivery into a busy pane is queued, not refused.** When the target is running or sitting on a
+permission prompt, nothing is pasted: the composed review waits in a tmux buffer, `cockpit-review-N`
+for pane `%N`, and the pane is armed with `@cockpit_review_queued`, which names it. The review-gate
+plugin under `agent-state sub-reconcile` hands that text to the agent at its next turn end as
+`hookSpecificOutput.additionalContext` on stdout, which the transcript shows as Stop hook feedback
+rather than a hook error. The hook hands it over only once tmux deleted the drain's copy of it, so a
 queued review is handed over once and never repeated. A review of over 2048 bytes is pasted as a
 pointer to a file, but the queued text is the whole review. It costs no keystrokes: no paste, no
 Enter, no focus change, and the turn boundary is the hook itself. A queued review whose buffer is
 gone by then, as a `delete-buffer` or a server's restart leaves it, is lost: the drain says so on
-the pane's client, by the pane's label, or its id and why tmux gave no label. The drain checks the
-option and takes the buffer in one tmux call, so a review that a paste or a newer queue takes
-meanwhile is neither said lost nor deleted.
+the pane's client, by the pane's label, or its id and why tmux gave no label. The drain takes the
+review in two tmux calls (#2817). The take checks the option and, in the same call, points it at a
+copy of the buffer named for this drain and prints it, so a review that a paste or a newer queue
+takes meanwhile is neither said lost nor deleted. The release deletes that copy, then unsets the
+option while it still names the copy, so a review queued since keeps its option. The text is handed
+over only when tmux answered the release. A take tmux does not answer within 2 s leaves the review
+for the next Stop, even when tmux runs it late. A release tmux does not answer hands nothing over,
+and the line names `delivered.md`, as tmux may still run it and delete the copy. When another Stop
+or a session's end took the copy first, the Stop says so and hands nothing over.
+[Troubleshooting](troubleshooting.md) lists each line.
 
 That drain is the hook's job and nothing else does it. An observed or `off` review-gate plugin,
 or `COCKPIT_READONLY`, drains nothing. Without `agent-state sub-reconcile` installed

@@ -263,14 +263,15 @@ the scrub's note. The review-gate plugin's ◆ (`plan` in `tui/src/hook/plugins/
 goes first in a Stop's one call, ahead of done: a plain set or unset of `@cockpit_review` on a cut
 name ended the call there, so done was never written and the pane read running while the agent
 waited. The ◆ now goes twice with `-q`, and one copy lands, and its reason
-`@cockpit_review_err` once with `-q`, which the next Stop writes again. The drain's take arm
-unsets `@cockpit_review_queued` twice with `-q`: a plain unset on a cut name dropped the
-rename and the show, and the hook said the review was lost with its option and buffer still
-there. The drain's else arm, run when its first test reads false, acts only on a test that reads
-1 only when whole and says the option names another buffer: a cut in that first test ran the
-else arm, which unset the option and said the review was lost with its buffer still there. A cut
-now leaves both, and the next Stop drains. A SessionEnd (`end_part` in
-`tui/src/panestate.rs`) unsets `@cockpit_dir` and `@cockpit_folder` twice with `-q` each,
+`@cockpit_review_err` once with `-q`, which the next Stop writes again. The drain's take arm sets
+`@cockpit_review_queued` to the drain's copy twice with `-q`, and its release unsets it twice, each
+copy in an `if-shell` of its own (#2817): a plain unset on a cut name dropped the rename and the
+show, and the hook said the review was lost with its option and buffer still there. The take has no
+else arm, so a cut in its test leaves the option and the buffer, and the next Stop drains. A value
+of another shape gets a call of its own, which acts only on a test that reads 1 only when whole and
+says the option holds such a value: a cut in the old else arm's test unset the option and said the
+review was lost with its buffer still there. A SessionEnd (`end_part` in `tui/src/panestate.rs`)
+unsets `@cockpit_dir` and `@cockpit_folder` twice with `-q` each,
 with a folder record, with a record of no folder, and in the `if-shell` body of no record, which
 any SessionEnd finds with `@cockpit_dir_before` unset, a second one too. A plain unset on a cut
 name kept the ended claude's folder name and failed the call. One `-q` unset kept the folder
@@ -333,6 +334,32 @@ Cockpit's popups are told apart by a field of the row, not by a `-f` filter: tmu
 apart from the row, and a cut filter drops the pane's row whole. A newline in a field would split
 its row, which reads as cut, so each field that can hold one, a pane option, turns it into a
 space.
+
+**A stalled tmux server runs a Stop's drain call late.**
+The hook kills a tmux call that takes over 2 s, and tmux may still run a command it read before
+the kill. So the review-gate plugin hands a queued review over in two calls (#2817). The take
+points `@cockpit_review_queued` at a copy of the buffer named for that Stop, `cockpit-review-N`
+then `-drain-` and the hook's pid, and prints it, and deletes nothing. The release deletes the
+copy, then unsets the option while it still names the copy. The hook hands the text over only
+when tmux answered the release, so a review is handed over once. Each outcome is one line on the
+pane's client:
+- `the review queued for <pane> waits for the next Stop: tmux did not answer in 2 s`: the take
+  got no answer. tmux kept the review, under its name or the copy's, and the next Stop hands it
+  over.
+- `the review queued for <pane> was not handed over, as tmux did not answer in 2 s: the next Stop
+  hands it over if tmux still holds it, and its comments are in delivered.md (prefix + i prints
+  the folder)`: the release got no answer. If tmux runs it late, the copy is gone, and the
+  review's comments are in `delivered.md` in the pane's review folder.
+- `the review queued for <pane> was not handed over by this Stop: another Stop or a session's
+  end took it (tmux: <words>)`: the copy was gone when the release came. Another Stop handed it
+  over, or the session's end deleted it.
+- `the review queued for <pane> cannot be handed over: <why>. Its comments are in delivered.md
+  (prefix + i prints the folder)`: no server runs, tmux could not be reached, or the release
+  failed in words other than `unknown buffer`.
+- `the review queued for <pane> waits: COCKPIT_READONLY is set`: no call was made.
+
+A SessionEnd and a SessionStart off delete the copy like the pane's own buffer. A claude that
+exits with no SessionEnd while a late take left a copy leaves that buffer until the server exits.
 
 ## Full screen
 

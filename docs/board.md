@@ -764,10 +764,13 @@ popup reads no transcript and starts no process. It is read-only: the footer say
 The top line lists each question's header, then `check`. The one on screen is marked by `▎`
 (`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
 "question k of N" when there are several, and its options as the panel draws them, each
-option's description wrapped in full under its label. Each option has a mark: `[ ]` on a
-multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is picked
-when it opens. The picks stay in the popup only and fill the check step, which lists every
-question by its digit with its picks, or `— not answered`.
+option's description wrapped in full under its label. The option under the cursor also shows
+the preview its agent gave it, if any, under its description after a `│` gutter (`|` in
+ascii): at most half the popup's rows, from 2 to 12, each line cut to the width by `…`, then
+`… N more lines` for the rest. A tab in it shows as one space. Each option has a mark: `[ ]`
+on a multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is
+picked when it opens. The picks stay in the popup only and fill the check step, which lists
+every question by its digit with its picks, or `— not answered`.
 
 | key | does |
 |-----|------|

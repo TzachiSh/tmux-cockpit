@@ -402,11 +402,13 @@ mod tests {
         for s in ["startup", "resume", "clear"] {
             assert_eq!(plan(&format!(r#","source":"{s}""#)), (Some(Req::Off(None)), None), "{s}");
         }
-        // #2112: off names the pane's queued review's buffer, and no other value
+        // #2112: off names the pane's queued review's buffer, or a drain's copy of it (#2817), and no
+        // other value
         let p = br#"{"session_id":"s1","hook_event_name":"SessionStart","source":"clear"}"#;
         let ev = event::read(Verb::Session, p).expect("the payload types");
         for (said, want) in [
             ("%1\u{1f}cockpit-review-1\u{1f}=/d\n", Some("cockpit-review-1")),
+            ("%1\u{1f}cockpit-review-1-drain-42\u{1f}\n", Some("cockpit-review-1-drain-42")),
             ("%1\u{1f}x\u{1f}\n", None),
         ] {
             let c = Ctx {

@@ -2190,7 +2190,7 @@ pub(crate) const SEP: char = '\u{1f}';
 /// (`panestate::poll_call`), @cockpit_session an id `board::is_session_id` checked
 /// (`hook::session::seen`), @cockpit_review a word (`plan` in hook/plugins/review_gate.rs and
 /// `deliver` in scripts/lib/review-deliver.sh) and @cockpit_review_queued a buffer name
-/// (`deliver`).
+/// (`deliver`, and review-gate's drain, which names its copy, `hook::review::queued_named`).
 const FIELDS: &str = concat!(
     "#{pane_id}\u{1f}#{session_name}:#{window_index}\u{1f}#{window_name}",
     // raw: tmux 3.8 cleans it (names.c:169-172, clean_name in tmux.c:303), cockpit.tmux:25 needs 3.8

@@ -23468,12 +23468,12 @@ printf 'OTHER PANE\n' | "$TMUX_REAL" -L "$RH" load-buffer -b cockpit-review-9999
 is "#2112: an option naming another pane's buffer is said lost, and that buffer is neither handed over nor deleted" \
     "||11|OTHER PANE" "$(rh_lost cockpit-review-999999)|$("$TMUX_REAL" -L "$RH" show-buffer -b cockpit-review-999999 2>&1)"
 "$TMUX_REAL" -L "$RH" delete-buffer -b cockpit-review-999999 >/dev/null 2>&1
-# #2112: the drain's unset, read and delete are one tmux call, so a delivery's queue arm cannot land
-# between them. A tmux on PATH queues a newer review, its buffer and its option, just before the
-# drain's call, the one that holds show-buffer. Split into calls, the drain handed the newer review
-# over, deleted it, and left its option set, which the next Stop read as lost. As one call, the
-# newer review lands before the unset: it is handed over, and neither its option nor its buffer is
-# left.
+# #2112, #2817: the drain's take, its compare of the option, its set, its rename and its show, is
+# one tmux call, so a delivery's queue arm cannot land between them. A tmux on PATH queues a newer
+# review, its buffer and its option, just before the take, the call that holds show-buffer. Split
+# into calls, the drain handed the newer review over, deleted it, and left its option set, which
+# the next Stop read as lost. As one call, the newer review lands before the take's compare: it is
+# handed over, and the release leaves neither its option nor its buffer.
 cat > "$RHL/tmux" <<RHLEOF
 #!/bin/sh
 case "\$*" in
@@ -42863,6 +42863,18 @@ if [ -e "$CQD/late" ] && [ "\$(wc -l < "$CQD/inv")" = "\$(head -n 1 "$CQD/late")
     [ "\$(sed -n 2p "$CQD/late")" != once ] || rm -f "$CQD/late"
     sleep 4
 fi
+# #2817: while a halt file names n, the run's n-th call says so in the file halted, then waits up
+# to 1 s for a go file before the server sees it, so a row can stop the server in that gap, and
+# makes the file nogo when none came. While a nest file names n, the n-th call runs the script
+# nestrun first. Each file goes once it fired.
+if [ -e "$CQD/halt" ] && [ "\$(wc -l < "$CQD/inv")" = "\$(cat "$CQD/halt")" ]; then
+    rm -f "$CQD/halt"; : > "$CQD/halted"; i=0
+    while [ ! -e "$CQD/go" ] && [ \$((i += 1)) -le 100 ]; do sleep 0.01; done
+    [ -e "$CQD/go" ] || : > "$CQD/nogo"
+fi
+if [ -e "$CQD/nest" ] && [ "\$(wc -l < "$CQD/inv")" = "\$(cat "$CQD/nest")" ]; then
+    rm -f "$CQD/nest"; "$CQD/nestrun"
+fi
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
     chmod +x "$CQD/bin/tmux"
@@ -43641,15 +43653,16 @@ is "#2774: an uncut Stop in a repo with a change sets the ◆ and writes done" "
 cqrvwalk "$CQD/rv" "" pending
 is "#2774: a Stop's ◆ set cut at any clock call of its call still writes done and sets the ◆" \
     "Js bad=0" "$(cqsumrv)"
-# #2774: review-gate's drain (drain in tui/src/hook/plugins/review_gate.rs), the Stop's one call
-# that hands a queued review over. A cut in its first test, the compare with the pane's own buffer
-# name, read empty, tmux ran the else arm, and its bare test of the option printed the option and
-# unset it: the hook said the review was lost with its buffer still there. The else arm now acts
-# only on a compare read whole that says the option holds another value, so a cut leaves both for
-# the next Stop. cqreset queues the review, its buffer holding x, and the pane's folder is one with
-# no repo. Each J of the drain's call is cut in turn, through cqstep from cqdrreset (#2755), and
-# each wants x handed over as the Stop's additionalContext, or the option and the buffer both kept,
-# and no lost review said.
+# #2774, #2817: review-gate's drain (drain in tui/src/hook/plugins/review_gate.rs), which hands a
+# queued review over in two calls: the take, an if-shell that compares the option with the pane's
+# buffer name and copies the review, then the release, which deletes that copy and unsets the
+# option. A cut in the compare of master's one call read empty, tmux ran its else arm, and its bare
+# test of the option printed the option and unset it: the hook said the review was lost with its
+# buffer still there. The take has no else arm, and its compare is whole only inside #{?...,1,0},
+# so a cut leaves both for the next Stop. cqreset queues the review, its buffer holding x, and the
+# pane's folder is one with no repo. Each J of the take and of the release is cut in turn, through
+# cqstep from cqdrreset (#2755), and each wants x handed over as the Stop's additionalContext, or
+# the option and the buffer both kept, and no lost review said.
 CQDRB="cockpit-review-${CQP#%}"
 cqK() {
     env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR="$CQD/cfg" \
@@ -43659,35 +43672,233 @@ cqK() {
 # [J]: one Stop from cqdrreset, cut at J through cqstep, or uncut. Prints cqstep's words for its
 # third run, or handed, kept, or what the pane holds or the check read's words, then lost=1 when
 # the hook said the review was lost, and its words.
-cqdrreset() {
+cqdrreset() {                 # and no drain's copy of the pane's buffer from a run before (#2817)
+    local b
+    for b in $(cqt list-buffers -F '#{buffer_name}' | grep -E "^$CQDRB-drain-[0-9]+\$"); do
+        cqt delete-buffer -b "$b"
+    done
     cqreset running =/b "" ""
     cqt set -p -t "$CQP" @cockpit_dir "$CQD/w" \; set -p -t "$CQP" @cockpit_cwd "$CQD/w"
 }
 cqdr() {
-    local g b said
+    local g b o said
     if [ -n "${1:-}" ]; then
         g=$(cqstep cqdrreset "$CQD/inv" cqat "$1" cqK) || { printf '%s' "$g"; return 0; }
     else cqdrreset; : > "$CQD/inv"; cqK; fi
     said=$(grep -F 'the review queued for ' "$CQD/inv" | sed 's/^[0-9]* //' | head -c 300 | tr '\n' '|')
-    if grep -qF '"additionalContext":"x"' "$CQD/dout"; then g=handed
+    if grep -qF '"additionalContext":"x"' "$CQD/dout"; then
+        # a hand-over leaves no option, and no buffer of the pane's or a drain's copy (#2817)
+        g=handed b=$(cq2817b)
+        o=$(cqread '#{@cockpit_review_queued}') || o="[$o]"
+        [ -z "$o$b" ] || g="handed, left [$o|$b]"
     elif g=$(cqread '#{@cockpit_review_queued}'); then
-        b=$(cqt show-buffer -b "$CQDRB")
-        if [ "$g|$b" = "$CQDRB|x" ]; then g=kept; else g="left [$g|$b]"; fi
+        # kept: the option names the pane's buffer, or a drain's copy of it (#2817), and that holds x
+        case $g in "$CQDRB" | "$CQDRB"-drain-*) b=$(cqt show-buffer -b "$g") ;; *) b="" ;; esac
+        if [ -n "$g" ] && [ "$b" = x ]; then g=kept; else g="left [$g|$b]"; fi
     fi
     printf '%s lost=%s said=[%s]' "$g" "$(case $said in *'is lost'*) echo 1 ;; *) echo 0 ;; esac)" "$said"
 }
+cq2817b() {                   # the pane's buffer and each drain's copy of it, by name
+    cqt list-buffers -F '#{buffer_name}' | grep -E "^$CQDRB(-drain-[0-9]+)?\$" | tr '\n' ' '
+}
 is "#2774: an uncut Stop hands the queued review over and says nothing lost" "handed lost=0 said=[]" "$(cqdr)"
 cqdrreset; : > "$CQD/inv"; CQN=$(cqcount cqK)
-cqdrm=0 cqdr1="" cqdrn=0
-for j in $(cqcalljs 'if-shell -F -t [^ ]* #[{]==:#[{]@cockpit_review_queued[}]' "$CQN"); do
-    cqdrn=$((cqdrn + 1))
-    CQDRS="J=$j $(cqdr "$j")"
-    case $CQDRS in "J=$j handed lost=0 "* | "J=$j kept lost=0 "*) ;;
-        *) cqdrm=$((cqdrm + 1)); [ -n "$cqdr1" ] || cqdr1=$CQDRS ;; esac
-done
+# The Js of the take, the call that compares the option, and of the release, which deletes the
+# drain's copy (#2817), each from its first clock call to the next call's start.
+CQDRT=$(cqcalljs '^[0-9]+ -u if-shell -F -t [^ ]* #[{][?]#[{]==:#[{]@cockpit_review_queued[}]' "$CQN")
+CQDRR=$(cqcalljs '^[0-9]+ -u delete-buffer -b [^ ]*-drain-[0-9]+ ' "$CQN")
+# <Js>: each J cut in turn through cqdr. Prints the walk's sum: the Js that left anything but the
+# review handed over or kept, or said it lost, with the first of them.
+cqdrwalk() {
+    local j s m=0 f="" n=0
+    for j in $1; do
+        n=$((n + 1)) s="J=$j $(cqdr "$j")"
+        case $s in "J=$j handed lost=0 "* | "J=$j kept lost=0 "*) ;;
+            *) m=$((m + 1)); [ -n "$f" ] || f=$s ;; esac
+    done
+    printf '%s bad=%s%s' "$([ "$n" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" "$m" "${f:+, first $f of the $n Js of $CQN}"
+}
 is "#2774: a Stop's drain cut at any clock call of its call hands the review over or keeps it, never says it lost" \
-    "Js bad=0" "$([ "$cqdrn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdrm${cqdr1:+, first $cqdr1 of the $cqdrn Js of $CQN}"
-unset CQDRB CQDRS; unset -f cqK cqdrreset cqdr
+    "Js bad=0" "$(cqdrwalk "$CQDRT")"
+is "#2817: a Stop's drain cut at any clock call of its release hands the review over, leaving nothing, or keeps it" \
+    "Js bad=0" "$(cqdrwalk "$CQDRR")"
+# #2817: a drain call tmux gets late. Past 2 s the hook kills its tmux client (data::tmux_ran), and
+# the server may still run a call it reads after that. So the take only copies the review: it sets the
+# option to the drain's own name and renames the buffer to it. The release after it deletes that
+# copy, then unsets the option, and the hook hands the review over only when tmux answered the
+# release, so a review is handed over once. Each row starts from cqdrreset, x queued, and runs its
+# Stops bare, not through cqstep, as it stalls a call on purpose: the shim's late file holds a call
+# past 2 s before the server sees it, and a halt stops the private server for 3 s from a call on,
+# as the #707 block stops its server, so tmux gets that call after the kill. Whether it runs it
+# then is tmux's own, so each halted row reads that from the buffers (cq2817ran) and wants what the
+# hook does either way. cq2817n finds the call's place in an uncut Stop.
+cq2817n() {                   # <ERE>: the place of the first call that matches, in an uncut Stop
+    cqdrreset; : > "$CQD/inv"; cqK
+    awk -v re="$1" '$0 ~ re { print NR; exit }' "$CQD/inv"
+}
+cq2817o() {                   # <stdout> <calls>: one Stop's hand-over, x, y or -, and its line's word
+    local o=- w=none
+    if grep -qsF '"additionalContext":"x"' "$1"; then o=x
+    elif grep -qsF '"additionalContext":"y"' "$1"; then o=y; fi
+    if ! grep -qsF 'the review queued for ' "$2"; then :
+    elif grep -qF 'waits for the next Stop: tmux did not answer in 2 s' "$2"; then w=waits
+    elif grep -qF 'was not handed over, as tmux did not answer in 2 s: the next Stop hands it over if tmux still holds it, and its comments are in delivered.md (prefix + i prints the folder)' "$2"
+    then w=unsure
+    elif grep -qF "was not handed over by this Stop: another Stop or a session's end took it" "$2"; then w=took
+    elif grep -qF 'is lost: tmux holds no buffer' "$2"; then w=lost
+    else w=other; fi
+    printf '%s %s' "$o" "$w"
+}
+# Only the private server's own pid is stopped, by pid_sig with the start read here (#1227), and
+# a run that dies inside a stop leaves it running (the #707 block's trap).
+CQSP=$(cqt display -p '#{pid}') CQSN=""
+CQSS=$(pid_start "$CQSP"); read -r CQSN 2>/dev/null < "/proc/$CQSP/comm"
+case $CQSN in
+    tmux*) trap 'trap "" HUP INT TERM; pid_sig CONT "$CQSP" "$CQSS" >/dev/null; cleanup' EXIT ;;
+    *) CQSP="" ;;
+esac
+cq2817no() { [ -n "$CQ17W" ] || CQ17W=$1; }   # <why>: the first reason a run's stage was not met
+CQ17B='did not answer( [^ ]+)? in 2 s'
+cqhalt() {                    # <n>: one Stop, the server stopped for 3 s from its n-th call on
+    local hp i=0
+    rm -f "$CQD/halted" "$CQD/go" "$CQD/nogo"; printf '%s\n' "$1" > "$CQD/halt"
+    cqK & hp=$!
+    while [ ! -e "$CQD/halted" ] && kill -0 "$hp" 2>/dev/null && [ $((i += 1)) -le 500 ]; do sleep 0.01; done
+    if [ ! -e "$CQD/halted" ]; then cq2817no "the held call never fired"
+    elif pid_sig STOP "$CQSP" "$CQSS" >/dev/null; then
+        : > "$CQD/go"; sleep 3; pid_sig CONT "$CQSP" "$CQSS" >/dev/null
+    else cq2817no "the server was not stopped"; fi
+    : > "$CQD/go"; wait "$hp"
+    [ ! -e "$CQD/nogo" ] || cq2817no "the shim passed the held call on with no go"
+    # a call the server read late runs, if at all, before this read is answered
+    sleep 0.5; cqt show-options -gqv @cq_none >/dev/null
+    rm -f "$CQD/halt" "$CQD/halted" "$CQD/go" "$CQD/nogo"
+}
+cq2817ran() {                 # <n>: ran when tmux ran the halted n-th call after the kill, else dropped
+    local c=0                 # 1 when a drain's copy is left: a take ran, or a release did not
+    case $(cq2817b) in *-drain-*) c=1 ;; esac
+    [ "$1" != "$cq2817r" ] || c=$((1 - c))
+    case $c in 1) echo ran ;; *) echo dropped ;; esac
+}
+cq2817w() {                   # <got> <want if ran> <want if dropped>: the want the got's word picks
+    case $1 in *" ran|"* | *" ran") printf '%s' "$2" ;; *) printf '%s' "$3" ;; esac
+}
+# <late|halt|nest> <n> <Stops> [after]: from cqdrreset, that many Stops, the first with its n-th
+# call held as the first word says (nest: the script nestrun runs before it), the rest bare, then
+# the function after, when named, with inv emptied. Prints each Stop's cq2817o, joined by |: a
+# halted Stop's with cq2817ran's word, the first's with a comma and the nested Stop's (nestrun's
+# dout2 and inv2) when there is one, and after's output behind a |. A run whose stage was not met
+# (cq2817go) runs again from cqdrreset, up to 3 runs, then the row gets why in place of the
+# Stops' words. A wrong hand-over never runs again.
+cq2817s() {
+    local k=0
+    while [ $((k += 1)) -le 3 ]; do
+        cq2817go "$@"
+        # a second hand-over, or one by a late call's Stop 1, is wrong: no run again
+        case "$1:|$CQ17R" in
+            *[\|\ ][xy]" "*[\|\ ][xy]" "* | "late:|"[xy]" "*) printf '%s' "$CQ17R"; return 0 ;;
+        esac
+        [ -n "$CQ17W" ] || { printf '%s' "$CQ17R"; return 0; }
+    done
+    printf 'no run of 3 met the stage: %s' "$CQ17W"
+}
+# One run of cq2817s: CQ17R gets its words, and CQ17W why the stage was not met, or nothing. Not
+# met: the held call never fired, or the shim passed a halted call on with no go; the first Stop
+# of a late or halted call handed nothing over and met no 2 s bound, or said the take waits when
+# the release was held; the first Stop of a nest, a later Stop, the nested Stop or after met one.
+cq2817go() {
+    local i=0 s
+    CQ17R="" CQ17W=""
+    cqdrreset; rm -f "$CQD/dout2" "$CQD/inv2"
+    while [ $((i += 1)) -le "$3" ]; do
+        : > "$CQD/inv"
+        if [ "$i" = 1 ] && [ -n "$2" ]; then
+            case $1 in
+                late) printf '%s\nonce\n' "$2" > "$CQD/late"; cqK
+                    [ ! -e "$CQD/late" ] || cq2817no "the held call never fired" ;;
+                halt) cqhalt "$2" ;;
+                *) printf '%s\n' "$2" > "$CQD/nest"; cqK
+                    [ ! -e "$CQD/nest" ] || cq2817no "the held call never fired" ;;
+            esac
+            rm -f "$CQD/late" "$CQD/nest"
+            s=$(cq2817o "$CQD/dout" "$CQD/inv")
+            case $1 in
+                late | halt)
+                    case $s in "- "*) grep -qF 'did not answer in 2 s' "$CQD/inv" || cq2817no "Stop 1 met no 2 s bound" ;; esac
+                    [ "$2" != "$cq2817r" ] || [ "$s" != "- waits" ] || cq2817no "Stop 1's take met the bound, not its release" ;;
+                *) ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "Stop 1 met the 2 s bound" ;;
+            esac
+            [ "$1" != halt ] || s="$s $(cq2817ran "$2")"
+            if [ -e "$CQD/dout2" ]; then
+                s="$s, $(cq2817o "$CQD/dout2" "$CQD/inv2")"
+                ! grep -qsE "$CQ17B" "$CQD/inv2" || cq2817no "the nested Stop met the 2 s bound"
+            fi
+        else
+            cqK; s=$(cq2817o "$CQD/dout" "$CQD/inv")
+            ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "Stop $i met the 2 s bound"
+        fi
+        CQ17R="$CQ17R${CQ17R:+|}$s"
+    done
+    if [ -n "${4:-}" ]; then
+        : > "$CQD/inv"; CQ17R="$CQ17R|$("$4")"
+        ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "the session's end met the 2 s bound"
+    fi
+}
+cq2817nest() {                # <line>: nestrun, the script that runs that line
+    printf '#!/bin/sh\n%s\n' "$1" > "$CQD/nestrun"; chmod +x "$CQD/nestrun"
+}
+cq2817t=$(cq2817n '^[0-9]+ -u if-shell -F -t [^ ]* #[{][?]#[{]==:#[{]@cockpit_review_queued[}]')
+cq2817r=$(cq2817n '^[0-9]+ -u delete-buffer -b [^ ]*-drain-[0-9]+ ')
+is "#2817: a take tmux never saw in 2 s says the review waits, and the next Stop hands it over once" \
+    "- waits|x none|- none" "$(cq2817s late "$cq2817t" 3)"
+is "#2817: a release tmux never saw in 2 s hands nothing over and names delivered.md, and the next Stop hands it over once" \
+    "- unsure|x none|- none" "$(cq2817s late "$cq2817r" 3)"
+if [ -n "$CQSP" ]; then
+    cq2817g=$(cq2817s halt "$cq2817t" 3)
+    is "#2817: a take the server got 3 s late says the review waits, and the next Stop hands it over once, whether tmux ran the take or not" \
+        "$(cq2817w "$cq2817g" "- waits ran|x none|- none" "- waits dropped|x none|- none")" "$cq2817g"
+    cq2817g=$(cq2817s halt "$cq2817r" 3)
+    is "#2817: a release the server got 3 s late hands nothing over and names delivered.md, and the next Stop hands the review over only if tmux dropped the release" \
+        "$(cq2817w "$cq2817g" "- unsure ran|- none|- none" "- unsure dropped|x none|- none")" "$cq2817g"
+    # A session's end after a take the server got late deletes the pane's buffer, or the drain's
+    # copy when tmux ran the take, and the option (#2817).
+    printf '%s\n' '{"hook_event_name":"SessionEnd","reason":"other"}' > "$CQD/end2817.json"
+    cq2817e() {               # a SessionEnd of the pane's claude, as cqK runs its Stop
+        env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR="$CQD/cfg" \
+            TMUX="$SOCKDIR/$CQ,0,0" TMUX_PANE="$CQP" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" \
+            sub-end < "$CQD/end2817.json" > /dev/null 2>&1
+    }
+    cq2817end() { cq2817e; printf '%s|%s' "$(cq2817b)" "$(cqread '#{@cockpit_review_queued}')"; }
+    cq2817g=$(cq2817s halt "$cq2817t" 1 cq2817end)
+    is "#2817: a session's end after a take the server got 3 s late leaves no buffer of the pane's and no option" \
+        "$(cq2817w "$cq2817g" "- waits ran||" "- waits dropped||")" "$cq2817g"
+    unset -f cq2817e cq2817end
+else
+    bad "#2817: the stopped server is the private one" "tmux*" "$CQSN"
+fi
+trap cleanup EXIT
+# Another Stop, B, runs whole between the take and the release of Stop A, through a shim of its own
+# that logs its calls in inv2: it takes A's copy, and its release claims it. A's release then finds
+# no copy to delete, hands nothing over and says another Stop took it.
+mkdir -p "$CQD/bin2"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexec %s -L %s "$@"\n' "$(tq "$CQD/inv2")" "$(tq "$TMUX_REAL")" \
+    "$(tq "$CQ")" > "$CQD/bin2/tmux"
+chmod +x "$CQD/bin2/tmux"
+cq2817nest "env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR=$(tq "$CQD/cfg") \
+TMUX=$(tq "$SOCKDIR/$CQ,0,0") TMUX_PANE=$(tq "$CQP") PATH=$(tq "$CQD/bin2"):\"\$PATH\" $(tq "$DIR/scripts/agent-state") \
+sub-reconcile < $(tq "$CQD/stop.json") > $(tq "$CQD/dout2") 2>/dev/null"
+is "#2817: a Stop that runs between another's take and release hands the review over, and the other says it took it" \
+    "- took, x none|- none" "$(cq2817s nest "$cq2817r" 2)"
+# A newer review, y, queued between the take and the release keeps its option and its buffer: the
+# release deletes only the drain's copy, and the next Stop hands y over.
+cq2817nest "printf y | $(tq "$TMUX_REAL") -L $(tq "$CQ") load-buffer -b $(tq "$CQDRB") - \\; \
+set-option -p -t $(tq "$CQP") @cockpit_review_queued $(tq "$CQDRB")"
+is "#2817: a review queued between a take and its release is handed over at the next Stop, each once" \
+    "x none|y none|- none" "$(cq2817s nest "$cq2817r" 3)"
+rm -rf -- "$CQD/bin2" "$CQD/nestrun"
+unset CQDRT CQDRR CQSP CQSS CQSN cq2817t cq2817r cq2817g CQ17R CQ17W CQ17B
+unset -f cq2817b cq2817n cq2817o cqhalt cq2817s cq2817go cq2817no cq2817ran cq2817w cq2817nest cqdrwalk
+unset CQDRB; unset -f cqK cqdrreset cqdr
 unset -f cqcalljs cqrvreset cqrvwalk cqsumrv
 fi
 end_block "$CQD" -L "$CQ"
