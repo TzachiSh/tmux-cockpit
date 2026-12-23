@@ -39328,9 +39328,12 @@ case $1 in
     dr) env -u CLAUDE_PID "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.bad"
         echo "$?" > "$NS_MARK.badrc"
         CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.own"
-        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -d ;;
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -d
+        tmux show-options -pqv -t "$TMUX_PANE" @cockpit_draft > "$NS_MARK.kept"
+        CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft - 2>> "$NS_MARK.own"
+        echo "$?" > "$NS_MARK.unrc"; echo ok > "$NS_MARK" ;;
     -d) CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 0 2> "$NS_MARK.err"
-        echo "$?" > "$NS_MARK.rc"; echo ok > "$NS_MARK"; exit 0 ;;
+        echo "$?" > "$NS_MARK.rc"; exit 0 ;;
 esac
 exec sleep 600
 EOF_NS
@@ -39395,15 +39398,18 @@ is "a nested claude -p's account-mod words leave the marks of the pane's own cla
 # claude first writes it with no CLAUDE_PID, which names no claude: exit 1 and why. Then it writes
 # 1 for itself, and a claude -p it runs, which inherited TMUX_PANE, writes 0 for its own pid: the
 # pane keeps the 1 that names its own claude, and the claude -p's word exits 3 with its line.
+# Last the pane's own claude writes -, which unsets the mark.
 NSP9=$(ns_pane "$NSD/m9" - dr)
 until_file "$NSD/m9" ok
-ns_m9=$(tmux show-option -pqv -t "$NSP9" @cockpit_draft)
+ns_m9=$(cat "$NSD/m9.kept")
 ns_c9=$(tmux display -p -t "$NSP9" '#{pane_pid}')
 is "#2673: account-mod draft with no CLAUDE_PID writes nothing, exits 1 and says why" \
     "rc 1:1" "rc $(cat "$NSD/m9.badrc"):$(grep -c 'CLAUDE_PID is not set, so draft was not written' "$NSD/m9.bad")"
 is "#2673: a nested claude -p's draft mark leaves the 1 of the pane's own claude" \
     "1 $ns_c9:rc 3:empty own:a nested claude marks nothing" \
     "${ns_m9%%:*}:rc $(cat "$NSD/m9.rc"):empty own$(cat "$NSD/m9.own"):$(grep -o 'a nested claude marks nothing' "$NSD/m9.err")"
+is "#2673: account-mod draft - unsets the draft mark" "rc 0:" \
+    "rc $(cat "$NSD/m9.unrc"):$(tmux show-option -pqv -t "$NSP9" @cockpit_draft)"
 for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8" "$NSP9"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
