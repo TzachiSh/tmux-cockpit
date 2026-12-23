@@ -121,7 +121,7 @@ are, since the next event puts each one right:
 The same cut can land on an option's name. tmux expands every `set-option` and
 `show-options` name as a format (3.8 `cmd-set-option.c:252`, `cmd-show-options.c:123`), so
 a cut reads it as "" and the command fails. The error says "ambiguous option" or
-"invalid option" at random, since tmux reads an int it never set (`cmd-set-option.c:237`).
+"invalid option" at random, since tmux reads an int it never set (3.8 `cmd-set-option.c:238`).
 A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tmux a \; b`
 call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
 line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call
@@ -134,16 +134,17 @@ sets `@panestate` is checked by the mark it prints right after the set, and one 
 unwritten is sent again, up to three calls in all. Two cuts in one call, on the set and on its
 mark, are not healed, and the hook fails with `tmux cut the state write of %N and its report`
 (#2719). The unsets of `@panestate` carry no `-q`, so a cut there fails
-the call and the hook says so. The board's resume (`scripts/cockpit-board`) sets the new pane's
+the call and the hook says so. The `window-pane-changed[8]` hook in `cockpit.tmux` carries `-q`
+on its set of `@cockpit_ctx_all`, so a cut name ends only that set and the retest writes the
+gauge cells (#2479). The board's resume (`scripts/cockpit-board`) sets the new pane's
 `remain-on-exit` and `@cockpit_made` twice each with `-q`: a cut name drops one copy, and the
 other lands (#2746). Two stalls in one call that cut both `@cockpit_made` names leave the pane
 made with no mark, and the board's note then says the resume closed its pane at once. These stay
 as they are:
-- `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
-  the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
-  `scripts/agent-context`: a cut name drops that put's retest, so a session's or the
-  fleet's sum waits for the next event. A window's set sits in an `if` body of its own, so
-  its retest still runs.
+- `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`, the
+  cells clause (`ct` and `cs`) in `scripts/agent-context`: a cut name drops that put's retest,
+  so a session's or the fleet's sum waits for the next event. A window's set sits in an `if`
+  body of its own, so its retest still runs.
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
