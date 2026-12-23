@@ -1204,7 +1204,7 @@ and a pane needs 0.8.4 or newer. `TUI_MIN` requires both. `panes id,made` comes 
 release moves `TUI_MIN` past it (`docs/releasing.md`, step 5), a fetched 0.8.4 board has no
 `made`, and `o` refuses with the listing's line before it splits.
 The wrapper's own glob test
-and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
+and version-title test are gone. Two things differ from that
 test:
 - An agent-list entry matches literally, as the board matches (#880), where tmux's `m/i`
   read a `*` in a command as a pattern.

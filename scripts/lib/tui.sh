@@ -283,12 +283,12 @@ tui_stale() {
 # board older than the plugin, one with no panes, else the verb's own words, such as an empty agent
 # list or a listing tmux cut at each read, from the verb's stderr. Either way it returns 1 and the
 # caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads
-# with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms
-# cleanup_traps with tui_panes_rm before it takes the file, as tmux-branch and tmux-open-path do,
-# so a signal in between leaves nothing (#2209): that sets the caller's EXIT, HUP, INT and TERM
-# traps.
+# with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms no
+# trap: each caller arms cleanup_traps before the call, with a function that runs tui_panes_rm,
+# so a signal during the call leaves nothing (#2209). tmux-jump and writes_elsewhere arm it with
+# tui_panes_rm, and the board with board_rm.
 # Call it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on
-# its client, and cockpit-board's resume in its note.
+# its client, writes_elsewhere on its stderr, the board's kill in its log and its resume in its note.
 tui_panes_err=''
 # tui_panes' one remover: the file tui_panes_err names, from tui_panes and from the EXIT trap.
 tui_panes_rm() { [ -z "$tui_panes_err" ] || rm -f -- "$tui_panes_err"; tui_panes_err=''; }
@@ -298,7 +298,6 @@ tui_panes() {
         tui_refusal "$TUI_RC" "$TUI_VER"
         return 1
     fi
-    cleanup_traps tui_panes_rm
     if ! own_tmpfile tui_panes_err; then
         # shellcheck disable=SC2154  # set by own_tmpfile, which the caller loads
         REPLY="no temp file for cockpit-tui panes' errors (own_tmpfile: $own_tmpfile_why)"
@@ -312,7 +311,7 @@ tui_panes() {
         return 1
     fi
     tui_panes_rm
-    # shellcheck disable=SC2034  # read by tmux-jump and cockpit-board
+    # shellcheck disable=SC2034  # read by tmux-jump, writes_elsewhere and the board's kill and resume
     PANE_ROWS=$out
 }
 # tui_failed RC VERB ERR: the words for a board whose VERB (its words after the path) exited RC
