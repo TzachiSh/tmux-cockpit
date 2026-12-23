@@ -2832,7 +2832,7 @@ fn gated(lines: &str) -> String {
     lines.trim_end_matches('\n').split('\n').map(word).collect::<Vec<_>>().join(" ") + "\n"
 }
 
-/// #2673: auto mode restarts no pane whose draft mark reads `1`, a prompt being typed, none, a
+/// #2673: auto mode restarts no pane whose draft mark reads `1`, text typed or queued, none, a
 /// claude without the mod's mark, or `0` of another claude, one the pane no longer runs, read in
 /// the restart's own tmux call, and logs why with the rule. A pane the stub's mark gives `0` moves
 /// ([`accounts_auto_moves_a_pane_whose_account_is_closed`]).
@@ -2840,16 +2840,19 @@ fn gated(lines: &str) -> String {
 fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
     let f = fixture("acct-auto-draft");
     let (env, _) = auto_rig(&f, Some("auto"), true);
-    let rule = "; auto mode restarts no pane someone may be typing in, and m restarts it by hand";
+    let rule = "; auto mode restarts no pane that may hold text a restart would lose, and m restarts it by hand";
     for (mark, why) in [
-        ("1 4:5", "a prompt is being typed in it"),
+        (
+            "1 4:5",
+            "it holds text a restart would lose, typed in its prompt box or queued behind its turn",
+        ),
         (
             "",
-            "its claude has no draft mark from the account mod, so nobody can tell whether someone types in it",
+            "its claude has no draft mark from the account mod, so nobody can tell whether it holds text a restart would lose",
         ),
         (
             "0 4:6",
-            "its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it",
+            "its draft mark is from another claude than the one it runs, so nobody can tell whether it holds text a restart would lose",
         ),
     ] {
         std::fs::write(f.0.join("draft"), mark).unwrap();

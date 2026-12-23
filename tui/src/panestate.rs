@@ -605,7 +605,7 @@ pub fn ended_unset(pane: &str) -> String {
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod. Its draft
 /// mark goes too (#2673): a `0` left behind would let auto mode restart a new claude without the
-/// mod while someone types in it.
+/// mod while it holds text a restart would lose.
 fn end_part(pane: &str, end: &End) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
     let mut c = match end {

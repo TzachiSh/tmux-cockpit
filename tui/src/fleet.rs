@@ -1159,7 +1159,7 @@ fn launch(args: &[String]) -> Result<String, crate::data::WriteError> {
 
 /// #2673: why auto mode's restart left a pane, from its draft mark ([`DRAFT`](crate::data::DRAFT)),
 /// its `@cockpit_claude_pid` and its `@panestate`, `read` as tmux gave them joined by `\x1f` after
-/// the restart's call printed [`LEFT`](crate::data::LEFT): a `1` is a prompt being typed; none is
+/// the restart's call printed [`LEFT`](crate::data::LEFT): a `1` is text typed or queued; none is
 /// a claude without the account mod's draft mark, where nobody can tell (the owner's call on that
 /// pane is open, so it is its own arm); a `0` of another claude is a mark its claude outlived; a
 /// `0` of its claude on a pane whose turn is not over is a prompt sent since the switch read it; a
@@ -1169,9 +1169,13 @@ fn draft_left(read: Option<&str>) -> String {
     let mut f = read.unwrap_or_default().trim_end_matches('\n').split('\u{1f}');
     let (mark, claude, state) = (f.next(), f.next(), f.next());
     let why = match (read.and(mark), claude, state) {
-        (None, ..) | (_, None, _) | (_, _, None) => "tmux did not say whether a prompt is typed in it".to_string(),
-        (Some(""), ..) => "its claude has no draft mark from the account mod, so nobody can tell whether someone types in it".to_string(),
-        (Some(m), ..) if m.starts_with("1 ") => "a prompt is being typed in it".to_string(),
+        (None, ..) | (_, None, _) | (_, _, None) => "tmux did not say whether it holds text a restart would lose".to_string(),
+        (Some(""), ..) => {
+            "its claude has no draft mark from the account mod, so nobody can tell whether it holds text a restart would lose".to_string()
+        }
+        (Some(m), ..) if m.starts_with("1 ") => {
+            "it holds text a restart would lose, typed in its prompt box or queued behind its turn".to_string()
+        }
         (Some(m), Some(c), Some(s)) if m.strip_prefix("0 ") == Some(c) && !c.is_empty() => {
             if s == "done" || s == "error" {
                 "its draft mark did not read 0 for its claude when tmux was to restart it".to_string()
@@ -1180,11 +1184,12 @@ fn draft_left(read: Option<&str>) -> String {
             }
         }
         (Some(m), ..) if m.starts_with("0 ") => {
-            "its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it".to_string()
+            "its draft mark is from another claude than the one it runs, so nobody can tell whether it holds text a restart would lose"
+                .to_string()
         }
         (Some(m), ..) => format!("its draft mark reads {m:?}, not 0 or 1 and a claude"),
     };
-    format!("{why}; auto mode restarts no pane someone may be typing in, and m restarts it by hand")
+    format!("{why}; auto mode restarts no pane that may hold text a restart would lose, and m restarts it by hand")
 }
 
 /// #1604: a note an `accounts` verb run by hand says on stderr, as [`accounts_main`] says its
@@ -1932,10 +1937,13 @@ mod tests {
     /// ends with the rule and the way by hand.
     #[test]
     fn a_left_restart_says_why_by_the_draft_mark() {
-        let tail = "; auto mode restarts no pane someone may be typing in, and m restarts it by hand";
-        let nobody = "nobody can tell whether someone types in it";
+        let tail = "; auto mode restarts no pane that may hold text a restart would lose, and m restarts it by hand";
+        let nobody = "nobody can tell whether it holds text a restart would lose";
         for (read, why) in [
-            (Some("1 4:5\u{1f}4:5\u{1f}done\n"), "a prompt is being typed in it".to_string()),
+            (
+                Some("1 4:5\u{1f}4:5\u{1f}done\n"),
+                "it holds text a restart would lose, typed in its prompt box or queued behind its turn".to_string(),
+            ),
             (
                 Some("\u{1f}4:5\u{1f}done\n"),
                 format!("its claude has no draft mark from the account mod, so {nobody}"),
@@ -1960,8 +1968,11 @@ mod tests {
                 Some("x\u{1f}4:5\u{1f}done\n"),
                 "its draft mark reads \"x\", not 0 or 1 and a claude".into(),
             ),
-            (Some("1 4:5\n"), "tmux did not say whether a prompt is typed in it".into()),
-            (None, "tmux did not say whether a prompt is typed in it".into()),
+            (
+                Some("1 4:5\n"),
+                "tmux did not say whether it holds text a restart would lose".into(),
+            ),
+            (None, "tmux did not say whether it holds text a restart would lose".into()),
         ] {
             assert_eq!(draft_left(read), format!("{why}{tail}"), "{read:?}");
         }

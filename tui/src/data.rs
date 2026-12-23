@@ -3397,13 +3397,14 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + MOD_RECORD.len()] = 
 /// start, and a drop at the hook's SessionStart could come after it.
 pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 
-/// #2673: the account mod's draft mark (mods/cockpit-events/hooks/draft.js): `0 <pid>:<start>`
-/// while the person's prompt box is empty, `1 <pid>:<start>` while it holds text, each naming the
-/// claude the mod runs in as [`@cockpit_claude_pid`](CLAUDE_RECORD) does. The mod writes it
+/// #2673: the account mod's draft mark (mods/cockpit-events/hooks/draft.js): `1 <pid>:<start>`
+/// while the pane holds text of the person's that a restart would lose, typed in the prompt box or
+/// queued behind a turn (#2806), `0 <pid>:<start>` while it holds none, each naming the claude the
+/// mod runs in as [`@cockpit_claude_pid`](CLAUDE_RECORD) does. The mod writes it
 /// through agent-state's `account-mod <pane> draft`, whose launch gate lets no nested claude
 /// write it (#2797).
-/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether someone types
-/// there. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
+/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether it holds such
+/// text. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
 /// ([`when_no_draft`]).
 pub(crate) const DRAFT: &str = "@cockpit_draft";
 

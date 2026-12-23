@@ -29888,17 +29888,19 @@ asw_draft() {
     fi
     tail -n 1 "$aswd/log" 2>/dev/null | cut -d' ' -f2- | sed 's/stays, 3 closed [^:]*:/stays, 3 closed <d>:/'
 }
-aswrule="; auto mode restarts no pane someone may be typing in, and m restarts it by hand"
+aswrule="; auto mode restarts no pane that may hold text a restart would lose, and m restarts it by hand"
 aswleft="accounts auto $aswp: stays, 3 closed <d>: $aswp was not restarted under main:"
-is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that a prompt is typed" \
-    "kept|$aswleft a prompt is being typed in it$aswrule" "$(asw_draft '1 7:7')"
+is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that it holds text" \
+    "kept|$aswleft it holds text a restart would lose, typed in its prompt box or queued behind its turn$aswrule" \
+    "$(asw_draft '1 7:7')"
 is "#2673: auto mode restarts no pane with no draft mark, and logs that nobody can tell" \
-    "kept|$aswleft its claude has no draft mark from the account mod, so nobody can tell whether someone types in it$aswrule" \
+    "kept|$aswleft its claude has no draft mark from the account mod, so nobody can tell whether it holds text a restart would lose$aswrule" \
     "$(asw_draft -)"
 is "#2673: a draft mark that turns 1 before the restart's own tmux call leaves the pane" \
-    "kept|$aswleft a prompt is being typed in it$aswrule" "$(asw_draft '0 7:7' @cockpit_draft '1 7:7')"
+    "kept|$aswleft it holds text a restart would lose, typed in its prompt box or queued behind its turn$aswrule" \
+    "$(asw_draft '0 7:7' @cockpit_draft '1 7:7')"
 is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane no longer runs" \
-    "kept|$aswleft its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it$aswrule" \
+    "kept|$aswleft its draft mark is from another claude than the one it runs, so nobody can tell whether it holds text a restart would lose$aswrule" \
     "$(asw_draft '0 7:8')"
 is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
