@@ -171,7 +171,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// then skips the state's check (`panestate::send_with`) and the hook fails, which tui.log says.
 /// Doubled, the folder goes in eight times and the transcript twice, so a folder, the old folder
 /// and the transcript of up to 512 bytes each fit tmux's 16384-byte command with the state write
-/// that rides it ([`tests::the_longest_start_fits_one_tmux_command`]); a longer call fails the
+/// that rides it (`tests::the_longest_start_fits_one_tmux_command`); a longer call fails the
 /// hook loudly with tmux's `command too long`.
 ///
 /// No read back follows, as accounts switch's does: it would add a tmux call to every hook that
