@@ -40265,6 +40265,13 @@ if [ -e "$CQD/between" ]; then
         fi ;;
     esac
 fi
+# #2755: while a late file names n, the run's n-th call, inv's n-th line, sleeps past the hook's
+# 2 s bound before the server sees it, as on a busy machine: in every run, or in the first alone
+# with once on the file's second line.
+if [ -e "$CQD/late" ] && [ "\$(wc -l < "$CQD/inv")" = "\$(head -n 1 "$CQD/late")" ]; then
+    [ "\$(sed -n 2p "$CQD/late")" != once ] || rm -f "$CQD/late"
+    sleep 4
+fi
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
 chmod +x "$CQD/bin/tmux"
@@ -40646,7 +40653,7 @@ cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
 for cqj in $(cqjs "$CQN"); do
-    cqg=$(cqstep cqevery "$cqj" cqE running =/b "" "" 1000) || { cqon+=" J=$cqj [$cqg]"; break; }
+    cqg=$(cqstep cqevery "$cqj" cqE running =/b "" "" 1000) || { cqon+=" [$cqg]"; break; }
     cqg=$(cqread '#{@panestate}|#{@cockpit_win_state}') || { cqon+=" J=$cqj [$cqg]"; continue; }
     cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
     if [ "$cqg" = "running|running" ] && ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then :
@@ -40760,6 +40767,24 @@ is "#2489: a walk's check read whose call always fails ends the walk in its own 
     "the walk's read of %P failed, 3 reads|3" \
     "${CQNOREAD:-no such words}|$(wc -l < "$CQD/checks" | tr -d ' ')"
 rm -f "$CQD/fail" "$CQD/checks"; unset CQSTAND
+# #2755: cqstep's own rows. The shim's late file stalls one call of an idle Notification's hook
+# past its 2 s bound, found by its place in an uncut run's inv: the hook's read of the global
+# options, or its write, whose words name the call (tmux did not answer <word> in 2 s). cqlate is
+# the run, and counts the runs cqstep makes.
+cqlate() { echo run >> "$CQD/runs"; cqF; }
+cqreset running =/b ask ""; : > "$CQD/inv"; cqat 1000000 cqF
+cqrn=$(awk '$2 == "-u" && $3 == "show-options" { print NR; exit }' "$CQD/inv")
+cqwn=$(awk -v w="set-option -pu -t $CQP @panestate" '$2 == "-u" && index($0, w) { print NR; exit }' "$CQD/inv")
+printf '%s\nonce\n' "$cqwn" > "$CQD/late"; : > "$CQD/runs"
+cqg=$(cqstep cqat 1000000 cqlate running =/b ask ""); cqsr=$?
+is "#2755: a hook run whose write tmux did not answer in 2 s once, the call's word said, is run again" \
+    "0|2 runs|" "$cqsr|$(grep -c . "$CQD/runs") runs|$cqg"
+printf '%s\n' "$cqrn" > "$CQD/late"; : > "$CQD/runs"
+cqg=$(cqstep cqat 1000000 cqlate running =/b ask ""); cqsr=$?
+is "#2755: a hook run whose read tmux never answers in 2 s ends the step in its own words, at three runs" \
+    "1|3 runs|the walk's run of cqlate at J=1000000: tmux did not answer in 2 s, 3 runs" \
+    "$cqsr|$(grep -c . "$CQD/runs") runs|$cqg"
+rm -f "$CQD/late" "$CQD/runs"; unset -f cqlate; unset cqrn cqwn cqg cqsr
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
