@@ -169,16 +169,22 @@ pub struct Row {
     pub mark: String,
 }
 
+/// What comes before a [`tile`]'s text: the cursor, the number and `mark`. A text under the
+/// first line starts at its width.
+pub fn lead(th: &Theme, sel: bool, n: usize, mark: &str) -> String {
+    let cur = if sel { th.g.active } else { " " };
+    format!("{cur}{n} {mark}")
+}
+
 /// A picker entry: the cursor, the number, the text wrapped under itself, and
 /// a description only where it fits whole or ends in an ellipsis.
 pub fn tile(th: &Theme, sel: bool, n: usize, mark: &str, text: &str, extra: &str, w: usize) -> Vec<Line<'static>> {
-    let cur = if sel { th.g.active } else { " " };
     let st = if sel {
         Style::new().fg(th.accent).add_modifier(Modifier::BOLD)
     } else {
         Style::new().fg(th.value)
     };
-    let lead = format!("{cur}{n} {mark}");
+    let lead = lead(th, sel, n, mark);
     let pad = " ".repeat(lead.width());
     // the description is a gloss on the name: under 50 columns it would be cut to nothing useful
     let show = !extra.is_empty() && w >= 50;
@@ -227,8 +233,7 @@ pub fn question(
             let mark = format!("{} ", r.mark);
             let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
             if !r.note.is_empty() {
-                let cur = if i == sel { th.g.active } else { " " };
-                let pad = " ".repeat(format!("{cur}{} {mark}", i + 1).width());
+                let pad = " ".repeat(lead(th, i == sel, i + 1, &mark).width());
                 out.extend(many(&r.note, tw, &pad, Style::new().fg(th.meta)));
             }
             out
