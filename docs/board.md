@@ -942,41 +942,45 @@ whole: neither the repo nor the branch is cut to fit, past a cap of 16 cells
 each. With the detail panel open the list is narrow, so most rows show
 `⑂branch` alone. `--rows` and `--json` carry the same string as `loc`:
 `repo⑂branch`, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
-the branch when HEAD is detached.
+the branch when HEAD is detached. The branch, the sha and the worktree come from
+the HEAD and `commondir` files of the git dir `rev-parse` finds (#2467): an
+unborn HEAD names its branch, a detached one its sha cut to 7 characters, and a
+reftable repo, whose HEAD file names `refs/heads/.invalid`, asks git instead.
 
 A folder in a repo whose git dir or common dir, as `rev-parse` printed them, does
 not resolve reads `unresolved` (#2094), as after a worktree removed between the
-two reads. So does a folder whose `rev-parse` answer is not one of the two
-shapes the board can read, as when a printed path holds a newline (#2328).
+two reads. So does a folder whose `rev-parse` answer is not the three lines the
+board can read, as when a printed path holds a newline (#2328), and one whose
+HEAD file cannot be read or holds neither a ref nor a sha (#2467).
 Which repo it is in, and whether it is a linked worktree, are then not known, so
 the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
 diff scan runs for it. The next read of the folder, within 10 s, or later for a
 slow repo (below), looks again.
 
 One slow repo holds up no read (#2363). A folder's scan has two steps: one
-`git rev-parse`, which finds its repo and branch, then the diff scan, which
-counts. Each read runs the rev-parse of every folder it scans before any diff
-scan, so a slow count holds up no other folder's repo and branch. The board's
-reads wait for no scan, so its first paint does not wait on git. A new folder's
-counts reach the board one tick after they land. A one-shot read (`--json`,
-`--rows`, `info`) waits up to 1 s (`GIT_WAIT`) for the scans it starts, as its
-output is final, with no next read to fill in counts. A folder whose scan is
-still running then keeps the facts it had. One with no counts yet has a blank
-diff while its scan is under 1 s old, and reads `git slow` past it. Either
-way it shows its repo and branch, `loc` and the branch cell, once its
-rev-parse answered, and an empty `loc` and no branch cell while that has not
-answered either. A one-shot read waits that 1 s, so it never shows the blank.
-The read does not kill the scan: its facts land at a later read, and no second
-scan of that folder starts while it runs.
+`git rev-parse`, which finds its repo, with a read of its HEAD for the branch,
+then the diff scan, which counts. Each read runs the rev-parse of every folder
+it scans before any diff scan, so a slow count holds up no other folder's repo
+and branch. The board's reads wait for no scan, so its first paint does not wait
+on git. A new folder's counts reach the board one tick after they land. A
+one-shot read (`--json`, `--rows`, `info`) waits up to 1 s (`GIT_WAIT`) for the
+scans it starts, as its output is final, with no next read to fill in counts. A
+folder whose scan is still running then keeps the facts it had. One with no
+counts yet has a blank diff while its scan is under 1 s old, and reads
+`git slow` past it. Either way it shows its repo and branch, `loc` and the
+branch cell, once its rev-parse answered, and an empty `loc` and no branch cell
+while that has not answered either. A one-shot read waits that 1 s, so it never
+shows the blank. The read does not kill the scan: its facts land at a later
+read, and no second scan of that folder starts while it runs.
 
-Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`
-(`PROBE_WAIT`), and 20 s for all of the diff scan's git together
-(`SCAN_WAIT`). A git past it is killed with its process group, and the folder
-reads `git timed out` in place of its facts, with no `loc` when the `rev-parse`
-timed out, until its next scan. A git whose exit cannot be waited for reads
-`git wait failed` the same way. A git that writes, such as the branch picker's
-switch, has no limit: a kill in the middle of a write can leave `index.lock` or
-a half-written index.
+Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`, and a
+reftable repo's reads of HEAD after it, together (`PROBE_WAIT`), and 20 s for
+all of the diff scan's git together (`SCAN_WAIT`). A git past it is killed with
+its process group, and the folder reads `git timed out` in place of its facts,
+with no `loc` when the `rev-parse` or a reftable read timed out, until its next
+scan. A git whose exit cannot be waited for reads `git wait failed` the same
+way. A git that writes, such as the branch picker's switch, has no limit: a kill
+in the middle of a write can leave `index.lock` or a half-written index.
 
 A diff scan works on a copy of the repo's index in a private folder under
 `TMPDIR`, `cockpit-tui-idx.<pid>.<hex>`, and removes it when the scan ends. An

@@ -8,12 +8,14 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made\n";
+const USAGE: &str =
+    "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made bill_mod bill bill_file bill_said\n";
 
 /// One stand-in row: id, the glob flag, state, review, session, made, command, as the verb's
-/// listing orders them.
+/// listing orders them, with the four bill fields empty before the command.
 fn row(f: [&str; 7]) -> String {
-    f.join("\u{1f}")
+    let [id, glob, state, review, session, made, command] = f;
+    [id, glob, state, review, session, made, "", "", "", "", command].join("\u{1f}")
 }
 
 /// `cockpit-tui panes <args>` with list-panes answering `rows`, each cut in the first `cuts`
@@ -257,19 +259,39 @@ fn each_name_reads_its_field_on_a_real_tmux() {
         tmux(&["set-option", "-p", "-t", p, "@cockpit_session", session]);
     }
     tmux(&["set-option", "-p", "-t", &shell, "@cockpit_made", "m\n1"]);
-    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-        .args(["panes", "id,state,review,session,agent,made"])
-        .env("COCKPIT_TMUX", format!("tmux -L {sock}"))
-        .env_remove("TMUX")
-        .output()
-        .unwrap();
+    // #2774: the bill's fields are the pane's on a shell too
+    for (opt, value) in [
+        ("@cockpit_bill_mod", "held"),
+        ("@cockpit_bill", "2"),
+        ("@cockpit_bill_file", "/t/2"),
+        ("@cockpit_bill_said", "on\n2"),
+    ] {
+        tmux(&["set-option", "-p", "-t", &shell, opt, value]);
+    }
+    let panes = |names: &str| {
+        Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .args(["panes", names])
+            .env("COCKPIT_TMUX", format!("tmux -L {sock}"))
+            .env_remove("TMUX")
+            .output()
+            .unwrap()
+    };
+    let (out, bill) = (
+        panes("id,state,review,session,agent,made"),
+        panes("id,bill_mod,bill,bill_file,bill_said"),
+    );
     server.stop();
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let line = |p: &str| text.lines().find(|l| l.starts_with(&format!("{p}\u{1f}"))).map(String::from);
+    let line = |out: &std::process::Output, p: &str| {
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines().find(|l| l.starts_with(&format!("{p}\u{1f}"))).map(String::from)
+    };
     assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(
-        line(&claude),
+        line(&out, &claude),
         Some(format!("{claude}\u{1f}a b c d\u{1f}sent\u{1f}u v\u{1f}1\u{1f}"))
     );
-    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}\u{1f}\u{1f}w\u{1f}0\u{1f}m 1")));
+    assert_eq!(line(&out, &shell), Some(format!("{shell}\u{1f}\u{1f}\u{1f}w\u{1f}0\u{1f}m 1")));
+    assert_eq!(bill.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&bill.stderr));
+    assert_eq!(line(&bill, &shell), Some(format!("{shell}\u{1f}held\u{1f}2\u{1f}/t/2\u{1f}on 2")));
+    assert_eq!(line(&bill, &claude), Some(format!("{claude}\u{1f}\u{1f}\u{1f}\u{1f}")));
 }
