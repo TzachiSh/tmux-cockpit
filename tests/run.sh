@@ -19583,7 +19583,7 @@ echo "== review-store and --deliver write, move or remove no file mktemp did not
 # mktemp and says why, and the canary and the store stay as they were. The store rows load the
 # lib in a bash of their own, so own_tmpfile is there only if the lib loads tmpdir.sh. --deliver
 # reaches no server: TMUX is unset, and a stub tmux first on PATH says the pane is an agent's,
-# takes the paste, and keeps each message it is asked to show.
+# takes the paste, and keeps each message it is asked to show. Two more stubs fail a load-buffer.
 RW=$(mktmpd); mkdir -p "$RW/mb" "$RW/tb" "$RW/real"
 rw_mk=$(PATH=/usr/bin:/bin command -v mktemp)
 printf '#!/bin/sh\ncase $1 in -d) exec %s "$@" ;; esac\nprintf "%%s\\n" %s\n' \
@@ -19652,6 +19652,19 @@ is "--deliver through a linked runtime folder keeps the two newest older spills 
    "gone kept kept|1|0" "$(for rw_t in 1 2 3; do
        [ -e "$RW/real/tmux-cockpit-review-1-old00$rw_t" ] && printf 'kept ' || printf 'gone '
    done | sed 's/ $//')|$rw_n|$rw_rc"
+# Staging fails on two paths, each with its own refusal: tl fails the paste's load-buffer, and tq
+# only the second one, the Stop hook's whole text in a buffer ending -q, past 2048 bytes.
+mkdir -p "$RW/tl" "$RW/tq"
+sed 's|load-buffer\*) cat > /dev/null ;;|load-buffer*) cat > /dev/null; exit 1 ;;|' "$RW/tb/tmux" \
+    > "$RW/tl/tmux"
+sed 's|    load-buffer\*)|    load-buffer*-q\\ -) cat > /dev/null; exit 1 ;;\n    load-buffer*)|' \
+    "$RW/tb/tmux" > "$RW/tq/tmux"; chmod +x "$RW/tl/tmux" "$RW/tq/tmux"
+rw_w="cockpit: could not stage the review, refusing to deliver; comments kept at $RW/big — deliver"
+for rw_t in tl tq; do
+    rw_rc=$(rw_deliver "$RW/$rw_t" "$RW/real")
+    is "--deliver: a review tmux will not stage ($rw_t) is refused, exit 1, the message names the store" \
+       "1|1" "$rw_rc|$(grep -cF "$rw_w" "$RW/said")"
+done
 rm -rf "$RW"; unset -f rw_was rw_lib rw_deliver
 unset RW rw_mk rw_i rw_rc rw_w rw_t rw_f rw_n
 
@@ -41416,11 +41429,12 @@ is "tmux-review -p with no -c refuses, exit 2, and says it needs the client" \
         </dev/null 2>"$STATE/rv2630.err" >/dev/null; printf '%s|%s' "$?" "$(head -1 "$STATE/rv2630.err")")"
 rm -f "$STATE/rv2630.err"
 # Every line the review entry and its loop say goes through lib/fmt.sh's say_to (#2630): no bare
-# dmsg, and no display-message but a -p read, in review-fleet.sh or review-revdiff.sh. Comment
-# lines aside. A bare one posts on the most recently active client, which may be another device.
+# dmsg, and no display-message but a -p read, in review-fleet.sh, review-revdiff.sh or
+# review-deliver.sh. Comment lines aside. A bare one posts on the most recently active client,
+# which may be another device.
 is "the review libs say no line with a bare dmsg or display-message" "" \
    "$(cd "$DIR" && grep -nE -e '(^|[^_[:alnum:]-])dmsg( |$)' -e 'display-message' \
-        scripts/lib/review-fleet.sh scripts/lib/review-revdiff.sh |
+        scripts/lib/review-fleet.sh scripts/lib/review-revdiff.sh scripts/lib/review-deliver.sh |
       grep -v -e 'display-message -p' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')"
 # Two real clients from rc_host on one session, C0 and C1. C0 presses the board key; the
 # stand-in board waits on a file, then writes "review <pane>". Meanwhile C1 takes a key, which

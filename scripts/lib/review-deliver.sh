@@ -149,7 +149,7 @@ deliver() {                   # <client> <pane> <store> [root]
     bufname="$queued-$$"
     if ! printf '%s' "$payload" | tmux load-buffer -b "$bufname" -; then
         say_to "$client" \
-            "cockpit: could not stage the review, refusing to deliver"
+            "cockpit: could not stage the review, refusing to deliver$(keep_hint "$pane" "$store")"
         return 1
     fi
     if [ "$bytes" -gt 2048 ]; then
@@ -157,7 +157,7 @@ deliver() {                   # <client> <pane> <store> [root]
         if ! printf '%s' "$whole" | tmux load-buffer -b "$qbuf" -; then
             tmux delete-buffer -b "$bufname" 2>/dev/null
             say_to "$client" \
-                "cockpit: could not stage the review, refusing to deliver"
+                "cockpit: could not stage the review, refusing to deliver$(keep_hint "$pane" "$store")"
             return 1
         fi
     fi
