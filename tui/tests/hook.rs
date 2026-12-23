@@ -4320,7 +4320,8 @@ fn stated_with(
 /// `fail` exits 1 as for a buffer that is gone, `hang` waits past the 2 s tmux gets, `foreign`
 /// prints the drain's mark then another value, and anything else is printed. Under `STUB_ROWS`
 /// the panes' listing is the file `rows` in the fixture's folder, as [`fake::LISTED`] gives it,
-/// and the agent list is `claude` (#2672).
+/// and the agent list is `claude` (#2672). `STUB_SESSION`, unset when empty, is the session plugin's
+/// switch (#2672).
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn stated_out(
     name: &str,
@@ -4344,6 +4345,7 @@ fn stated_out(
          printf 'status\\037on\\0371\\n'\n\
          [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\0371\\n' \"$STUB_TRACE\"\n\
          [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_pane-state\\037%s\\0371\\n' \"$STUB_SWITCH\"\n\
+         [ -z \"${{STUB_SESSION-}}\" ] || printf '@cockpit_plugin_session\\037%s\\0371\\n' \"$STUB_SESSION\"\n\
          [ -z \"${{STUB_RG-}}\" ] || printf '@cockpit_plugin_review-gate\\037%s\\0371\\n' \"$STUB_RG\"\n\
          [ -z \"${{STUB_CAP-}}\" ] || printf '@cockpit_rewake_cap\\037%s\\0371\\n' \"$STUB_CAP\"\n\
          {READS} ;;\n\
@@ -4888,6 +4890,30 @@ fn a_note_with_no_launcher_fails_the_verb() {
     let (code, out, err) = started_note("note-launcher", "resume", ROUTED, &rows, false, |_| ());
     let want = "cockpit-tui: hook: COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg\n";
     assert_eq!((code, out.as_str(), err.as_str()), (Some(1), "", want));
+}
+
+/// #2672: the note follows the session plugin's switch as its stdout line does. Observed, the plugin
+/// plans it and the dispatcher drops it; off, the plugin plans none. Mail waits, and nothing is
+/// printed.
+#[test]
+fn an_observed_or_off_session_plugin_prints_no_note() {
+    let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"resume"}}"#);
+    let read = format!("%5\u{1f}\u{1f}\u{1f}{ROUTED}\u{1f}\u{1f}\u{1f}0");
+    let listing = [listed_row("%5", ROUTED, "t:5", "me"), listed_row("%1", UA, "t:1", "aa")].concat();
+    for switch in ["observe", "off"] {
+        let more = [
+            ("STUB_ROWS", "1"),
+            ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui")),
+            ("STUB_SESSION", switch),
+        ];
+        let at = |d: &Path| {
+            std::fs::write(d.join("rows"), &listing).unwrap();
+            mailed(d, ME, 1, HA, 1);
+        };
+        let name = format!("note-{switch}");
+        let (code, out, err, _, _, _, _) = stated_out(&name, "session", &p, Some("%5"), "", "", &read, false, &more, at);
+        assert_eq!((code, out.as_str(), err.as_str()), (Some(0), "", ""), "{switch}");
+    }
 }
 
 /// #2672: an old shell's call, on the ABI before this one, is refused with 3 and nothing on
