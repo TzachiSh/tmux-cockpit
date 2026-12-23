@@ -28788,7 +28788,8 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     until_out '?*' "$TMUX_REAL" -L "$AK" list-clients -F '#{client_name}'
     : > "$akd/slow.on"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*3     5h *'
+    # #2810: row 3 and the footer under it, as a draw lands top to bottom
+    until_cap "$AKO" o '*3     5h *a add*'
     akm=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
     case $akm in
         *"main  no reading"*"2     no reading"*"3     5h "*"   0% "*)
