@@ -1950,20 +1950,18 @@ echo "== prefix i, f and w open on the pane they were pressed in (#494) =="
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP"; SPD=$(mktmpd)
 # The board passes no client to the binary, so for it the stub logs its caller's -c. It answers
-# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
-# and the load's `layout pinned` with no save, unlogged: the rows read the log by line. So is
-# the load's `accounts dirs`, with no account (#2062), the poke tmux's [11] hooks run on a new
-# window (#2255), and the sweeps' state verb (#2112).
+# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620).
+# The rows read the log by line, so it logs only info, panel and board, and every other verb exits
+# 0 unlogged: the load's `layout pinned` with no save and its `accounts dirs` with no account
+# (#2062), the poke tmux's [11] hooks run on a new window (#2255), the sweeps' state verb (#2112),
+# and bar-branch, which the load and its window and pane hooks run in the background (#2467).
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
-[ "\$1" = layout ] && exit 0
-[ "\$1" = accounts ] && exit 0
-[ "\$1" = poke ] && exit 0
-[ "\$1" = state ] && exit 0
+case \$1 in info|panel|board) ;; *) exit 0 ;; esac
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-c [^ ]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
