@@ -10,19 +10,21 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// `cockpit-tui <args>` with list-panes answering `rows`, each cut in the first `cuts`
-/// listings: its exit, stdout and stderr.
-fn run(tag: &str, args: &[&str], rows: &str, cuts: u32) -> (Option<i32>, String, String) {
+/// listings, or failing with `fail` on its stderr when `fail` is not empty: its exit, stdout and
+/// stderr.
+fn run(tag: &str, args: &[&str], rows: &str, cuts: u32, fail: &str) -> (Option<i32>, String, String) {
     let t = fake::Scratch::fresh(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("list-cut-{tag}-{}", std::process::id())));
     std::fs::create_dir_all(t.join("bin")).unwrap();
     let s = t.display();
     std::fs::write(t.join("rows"), rows).unwrap();
+    std::fs::write(t.join("fail"), fail).unwrap();
     // not named tmux, as the test guard (data::refuses) refuses a plain `tmux` that would reach a
     // caller's server
     fake::stub_tmux(
         &t.join("bin/cut-tmux"),
         &format!(
             "{listed}case \"$1\" in\n\
-             list-panes) listed \"$@\" < '{s}/rows' ;;\n\
+             list-panes) [ ! -s '{s}/fail' ] || {{ cat '{s}/fail' >&2; exit 1; }}; listed \"$@\" < '{s}/rows' ;;\n\
              show-option) printf '|claude|codex|' ;;\n\
              esac\n",
             listed = fake::LISTED
@@ -78,7 +80,7 @@ fn json_with_the_listing_cut_at_each_read_exits_1_and_says_why() {
     ]);
     let why = "cockpit-tui: tmux cut the pane listing three times\n";
     assert_eq!(
-        run("json", &["--json"], &(row + "\n"), 99),
+        run("json", &["--json"], &(row + "\n"), 99, ""),
         (Some(1), String::new(), why.to_string())
     );
 }
@@ -90,7 +92,19 @@ fn sessions_with_the_listing_cut_at_each_read_exits_2_and_says_why() {
     let rec = ["$1", "1", "100", "0", "1", "%1", "1", "running", "", "", "win", "s"].join("\u{1f}");
     let why = "cockpit-tui: sessions: tmux cut the pane listing three times\n";
     assert_eq!(
-        run("sessions", &["sessions"], &(rec + "\n"), 99),
+        run("sessions", &["sessions"], &(rec + "\n"), 99, ""),
+        (Some(2), String::new(), why.to_string())
+    );
+}
+
+/// #2718: the sessions popup on a list-panes call that fails exits 2 with tmux's own words, as
+/// `data::listing_why` gives a failed call, where it said "tmux is not reachable" before
+/// `sessions::fetch` read through the one pane listing.
+#[test]
+fn sessions_on_a_failed_call_exits_2_with_tmuxs_words() {
+    let why = "cockpit-tui: sessions: no server running on /t/s\n";
+    assert_eq!(
+        run("sessions-fail", &["sessions"], "", 0, "no server running on /t/s"),
         (Some(2), String::new(), why.to_string())
     );
 }
