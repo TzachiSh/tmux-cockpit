@@ -29478,7 +29478,8 @@ echo "== accounts switch, cut at each clock call of its bill write and read back
 # or the read back, and disarms it after: at every J of either, the switch bills the pane and says
 # so, and tmux holds that bill. The stand-in can also swallow the write (exit 0, nothing set), put
 # an old file back after it, or answer every read back cut: the switch then says what tmux holds,
-# or that it could not read it, and exits 1. The pane's claude, its token and its login are those of
+# or that it could not read it, and exits 1. Each cut answer of the read back writes its line in
+# the log, labelled bill read (#2699). The pane's claude, its token and its login are those of
 # the account mod block above.
 if need_tmux "accounts switch cut"; then :; else
 ACX="cockpit-acx-$$"; SOCKS="$SOCKS $ACX"
@@ -29543,6 +29544,7 @@ acx_run() {
     rm -f "$acxd/once"
     out=$(ACX_MODE=$1 CUT_ON=${2:-} CUT_J=${3:-0} HOME="$acxh" XDG_STATE_HOME="$acxd/state" \
         XDG_CONFIG_HOME="$acxd/cfg" COCKPIT_CLAUDE="$acxd/zzclaude" COCKPIT_TMUX="$acxd/tm" \
+        COCKPIT_LOG="$acxd/tui.log" \
         TMUX="$SOCKDIR/$ACX,0,0" "$COCKPIT_TUI_BIN" accounts switch "$acxp" 2>&1)
     rc=$?
     printf '%s|rc=%s' "${out##*$'\n'}" "$rc"
@@ -29565,13 +29567,17 @@ acx_walk() {
 acxsaid="cockpit-tui: accounts: $acxp is billed to 2 through the account mod"
 acxback="cockpit-tui: accounts: $acxp is billed to its login account main again"
 acx_walk "" "" "" "main 2 3" "2|$acxtok|" "$acxsaid" 'set-option -pq'; acxw="$ACXBAD $ACXN $ACX1"
+: > "$acxd/tui.log"
 acx_walk "" "" "" "main 2 3" "2|$acxtok|" "$acxsaid" '#{@cockpit_bill_file}'; acxb="$ACXBAD $ACXN $ACX1"
+acxl=$(grep -c " tmux cut bill read $acxp, try 1 of 3$" "$acxd/tui.log")
 acx_got() { g="${acxw%% *} ${acxb%% *}"; [ "$g" = "0 0" ] || g="$g: write [$acxw], read back [$acxb]"; printf '%s' "$g"; }
 is "#2774: a switch through the mod cut at any clock call of its bill write or read back bills the pane and says so" \
     "0 0" "$(acx_got)"
 acx_calls() { [ "$(echo "$1" | cut -d' ' -f2)" -gt 0 ] && [ "$(echo "$2" | cut -d' ' -f2)" -gt 0 ]; }
 acx_calls "$acxw" "$acxb" ||
     bad "the mod switch's write and read back make clock calls to cut" "above 0, above 0" "[$acxw] [$acxb]"
+is "#2774: a bill read back tmux cuts writes its line in the log, labelled bill read and the pane" \
+    "yes" "$([ "$acxl" -gt 0 ] && echo yes || echo "no line in [$(tr '\n' '|' < "$acxd/tui.log")]")"
 acx_walk 2 "$acxtok" "on 2" "main 2 3" "||" "$acxback" 'set-option -pq'; acxw="$ACXBAD $ACXN $ACX1"
 acx_walk 2 "$acxtok" "on 2" "main 2 3" "||" "$acxback" '#{@cockpit_bill_file}'; acxb="$ACXBAD $ACXN $ACX1"
 is "#2774: a switch back to the login account cut at any clock call of its write or read back drops the bill and says so" \
@@ -29590,7 +29596,7 @@ acxo="$(acx_run keepfile) $(acx_bill)"
 acx_set "" "" "" "main 2 3"
 acxo="$acxo;$(acx_run cutread) $(acx_bill)"
 is "#2774: a read back that finds the old file, or that tmux cuts each time, is said and exits 1" \
-    "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"2\", file \"/zz/old\", said \"\"; switch again|rc=1 2|/zz/old|;cockpit-tui: accounts: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of $acxp's options three times|rc=1 2|$acxtok|" \
+    "cockpit-tui: accounts: $acxp is not billed to 2: tmux holds bill \"2\", file \"/zz/old\", said \"\"; switch again|rc=1 2|/zz/old|;cockpit-tui: accounts: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of pane $acxp three times|rc=1 2|$acxtok|" \
     "$acxo"
 fi
 "$TMUX_REAL" -L "$ACX" kill-server >/dev/null 2>&1

@@ -717,24 +717,30 @@ fn accounts_switch(
 }
 
 /// #2774: pane `pane`'s bill, its file and what the mod said, read back after the switch wrote
-/// them ([`crate::data::pane_options`]): `Ok` when they are `want`, else why, naming what tmux
-/// holds. A pane that is gone, and a read cut three times or failed, are errors too: the write's
-/// `-q` ([`crate::data::twice_q`]) hides whether it landed. `is` names what the pane should be.
+/// them in one read labelled `bill read` ([`crate::layout::pane_read`]): `Ok` when they are
+/// `want`, else why, naming what tmux holds. A pane that is gone, and a read cut three times or
+/// failed, are errors too: the write's `-q` ([`crate::data::twice_q`]) hides whether it landed.
+/// `is` names what the pane should be.
 fn bill_held(pane: &str, want: [&str; 3], is: &str) -> Result<(), Unswitched> {
     let fields = [
         crate::data::clean_option!("@cockpit_bill"),
         crate::data::clean_option!("@cockpit_bill_file"),
         crate::data::clean_option!("@cockpit_bill_said"),
-    ];
-    match crate::data::pane_options(pane, &fields) {
-        Ok(Some(held)) if held == want => Ok(()),
-        Ok(Some(held)) => Err(format!(
-            "{pane} is not {is}: tmux holds bill {:?}, file {:?}, said {:?}; switch again",
-            held.first().map_or("", String::as_str),
-            held.get(1).map_or("", String::as_str),
-            held.get(2).map_or("", String::as_str),
-        )
-        .into()),
+    ]
+    .join("\u{1f}");
+    match crate::layout::pane_read("bill read", pane, &fields) {
+        Ok(Some(held)) if held.split('\u{1f}').eq(want) => Ok(()),
+        Ok(Some(held)) => {
+            let mut held = held.split('\u{1f}');
+            let mut next = || held.next().unwrap_or("");
+            Err(format!(
+                "{pane} is not {is}: tmux holds bill {:?}, file {:?}, said {:?}; switch again",
+                next(),
+                next(),
+                next()
+            )
+            .into())
+        }
         Ok(None) => Err(format!("{pane} is gone, so whether it is {is} could not be read").into()),
         Err(why) => Err(format!("{pane} may be {is} or not: its bill could not be read back: {why}").into()),
     }

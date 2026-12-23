@@ -98,7 +98,8 @@ reads. The lines:
   msg's list), `account panes` (the panes of one account), `fleet listing`
   (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
   which tmux-jump reads), `sessions listing` (the sessions picker's),
-  `restore read %5` (a restore's read of one pane), `server read` (a
+  `restore read %5` (a restore's read of one pane), `bill read %5` (accounts
+  switch's read back of the bill it wrote, #2774), `server read` (a
   save's read of the server's start and kept count), `last read` (`layout
   last`'s read of the last save's record), `session listing` (a restore's list
   of sessions) and `restore panes` (a restore's list of the panes of the session

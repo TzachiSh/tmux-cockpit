@@ -768,7 +768,7 @@ pub fn tmux_write(args: &[&str]) -> Option<String> {
 /// the failure drops the rest of the call (cmd-queue.c, `cmdq_remove_sequence`). One call takes
 /// at most one cut, so one copy of each lands. The rule: every set in the call goes through this,
 /// as a plain set after a doubled one could still be cut and drop the rest. `-q` also hides a
-/// pane that is gone, so the caller reads the options back ([`pane_options`]).
+/// pane that is gone, so the caller reads the options back (`layout::pane_read`).
 pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) -> Vec<&'a str> {
     let mut args = Vec::new();
     for &(opt, value) in sets {
@@ -783,20 +783,6 @@ pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) ->
         }
     }
     args
-}
-
-/// #2774: pane `pane`'s values of `fields`, each a field format such as [`clean_option!`] gives, in
-/// the order asked: one `display-message` that ends in [`READ_END`], read again while tmux cuts it
-/// ([`reread`]), as a write's `-q` hides whether it landed. `None` when the pane is not there
-/// ([`pane_answer`]). A third cut is the last cut's words, and a failed call is tmux's.
-pub(crate) fn pane_options(pane: &str, fields: &[&str]) -> Result<Option<Vec<String>>, String> {
-    let format = format!("#{{pane_id}}{SEP}{}{READ_END}", fields.join(&SEP.to_string()));
-    let parse = |out: &str| read_whole(out).ok_or_else(|| Parsed::Cut(format!("tmux cut the read of {pane}'s options three times")));
-    let (body, _) = reread(&["display-message", "-p", "-t", pane, &format], "bill read", Some(pane), parse).map_err(|e| match e {
-        Reread::Tmux(e) => e.to_string(),
-        Reread::Cut(why) | Reread::Bad(why) => why,
-    })?;
-    Ok(pane_answer(pane, &body).map(|rest| rest.split(SEP).map(String::from).collect()))
 }
 
 /// [`TMUX_WAIT`], else [`WriteError::Refused`] with tmux's own words ([`tmux_said`]), or
