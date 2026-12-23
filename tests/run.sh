@@ -43087,8 +43087,10 @@ cqt set -gu @cockpit_plugin_review-gate
 # while the agent waited. Through twice_q each goes twice with -q, and one copy lands. With the
 # plugin on and no review queued, the Stop runs tmux-review --delta on the pane's folder: a folder
 # with no repo says 1 and the plugin takes the ◆ off, a repo with a change says 0 and it sets the
-# ◆. Each J of the call that writes @cockpit_review is cut in turn, and each wants done and the
-# new ◆.
+# ◆. The walk cuts the Js cqjs picks in the call that writes @cockpit_review: every J of its first
+# and last 40 clock calls, which hold the ◆'s two sets at its head, and every 10th J between, as
+# a walk over each J of done's write after them took about 400 hook runs a walk. Each wants done
+# and the new ◆.
 (
   cd "$CQD/rv" || exit
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -43108,7 +43110,7 @@ cqrvwalk() {
     local j g
     CQRVM=0 CQRV1="" CQRVN=0
     cqrvreset "$1" "$2"; : > "$CQD/inv"; CQN=$(cqcount cqE)
-    for j in $(cqcalljs 'set-option -pq?u? -t [^ ]* @cockpit_review( |$)' "$CQN"); do
+    for j in $(cqcalljs 'set-option -pq?u? -t [^ ]* @cockpit_review( |$)' "$CQN" | grep -Fxf <(cqjs "$CQN")); do
         CQRVN=$((CQRVN + 1))
         g=$(cqstep -r cqrvreset cqat "$j" cqE "$1" "$2") ||
             { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1=$g; break; }
