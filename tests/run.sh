@@ -756,10 +756,11 @@ until_cap() {                 # <socket> <pane> <pattern>
 optui_setup() {
     [ -n "${OPTUI:-}" ] && [ -x "$OPTUI" ] && return 0
     OPTUI=$(mktmpd)/cockpit-tui
-    # `workdir` has no answer (exit 1), so the pane's cwd stands, whatever PICK_RC is (#2640)
-    printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
-'[ "$1" != workdir ] || exit 1\n'\
-'while read -r _; do :; done\nprintf "%%s\\n" "${PICK_KEY-0}"\nexit "${PICK_RC:-0}"\n' > "$OPTUI"
+    # `workdir` is the board's own answer (#2467), whatever PICK_RC is (#2640)
+    { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+      printf '[ "$1" != workdir ] || exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
+      printf 'while read -r _; do :; done\nprintf "%%s\\n" "${PICK_KEY-0}"\nexit "${PICK_RC:-0}"\n'
+    } > "$OPTUI"
     chmod +x "$OPTUI"
 }
 # <socket> <ctl-pane>  tmux-review -p opens the pane's review loop at once
@@ -1786,7 +1787,7 @@ SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP"; SPD=$(mktmpd)
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
-[ "\$1" = workdir ] && exit 1
+[ "\$1" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
 [ "\$1" = layout ] && exit 0
@@ -1873,7 +1874,7 @@ FW="cockpit-fw-$$"; FWO="cockpit-fwo-$$"; SOCKS="$SOCKS $FW $FWO"
 fw_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$FWD/cockpit-tui" <<STUB
 #!/bin/sh
-[ "\$1" = workdir ] && exit 1
+[ "\$1" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$fw_abi"; exit 0; }
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-c [^ ]*')"
@@ -27115,7 +27116,7 @@ cat > "$PND/p/bin/cockpit-tui" <<PNSTUB
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 # label (#1407): a fixed lbl<N>, the pane the wrapper asked about
 [ "\$1" = label ] && { printf 'lbl%s\n' "\${2#%}"; exit 0; }
-[ "\$1" = workdir ] && exit 1
+[ "\$1" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"
 dir=\${COCKPIT_ACTION%/*}
 stat -c %a "\$dir" > "$PND/dmode"
 printf evil > "\$COCKPIT_ACTION.clean"
@@ -27466,8 +27467,9 @@ done
 # #1121: the binary is told that key too, as COCKPIT_PANEL_KEY, for its ^Z help. None noted
 # passes none, and a value from the caller's environment does not reach it. A stub binary
 # records what it got.
-{ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
-'[ "$1" = workdir ] && exit 1\n'
+{ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+  # the pane's folder is the board's own answer (#2467)
+  printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
   printf 'printf "[%%s]" "${COCKPIT_PANEL_KEY-unset}" > %s\n' "$(tq "$PHD/pkey")"
 } > "$PHD/keytui"; chmod +x "$PHD/keytui"
 ph_pkey() {                   # [env words] -> [the COCKPIT_PANEL_KEY the binary got]
@@ -35881,8 +35883,10 @@ echo "== cockpit-panel: @cockpit_glyphs reaches the binary as COCKPIT_GLYPHS (#2
 if need_tmux "the panel's glyphs"; then :; else
 GP="cockpit-gp-$$"; SOCKS="$SOCKS $GP"; GPD=$(mktmpd)
 # The sweep asks `label` whether the hide's pane is there (#1769): 9999 is gone.
-{ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
-'[ "$1" = workdir ] && exit 1\n[ "$1" = label ] && exit 1\n'
+{ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+  # the pane's folder is the board's own answer (#2467)
+  printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '[ "$1" = label ] && exit 1\n'
   printf 'printf "[%%s] D=[%%s]" "${COCKPIT_GLYPHS:-}" "${COCKPIT_PANEL_DROPPED:-}" > %s\n' \
     "$(tq "$GPD/g")"; } > "$GPD/bin"; chmod +x "$GPD/bin"
 "$TMUX_REAL" -L "$GP" -f /dev/null new-session -d -s t -x 100 -y 30 \
@@ -35975,7 +35979,8 @@ QBV="CLAUDECODE|$(IFS='|'; printf '%s' "${QB6[*]}")|CLAUDE_CONFIG_DIR"
   printf '    --version) echo "cockpit-tui %s"; exit 0 ;;\n' "${qbv% *}"
   printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
   printf '    layout) exit 0 ;;\n'
-  printf '    workdir) exit 1 ;;\nesac\n'
+  # the pane's folder is the board's own answer (#2467)
+  printf '    workdir) exec %s workdir "$2" ;;\nesac\n' "$(tq "$COCKPIT_TUI_BIN")"
   printf 'env | cut -d= -f1 | grep -xE %s | LC_ALL=C sort | paste -sd" " - > %s."$1".env\n' \
       "'$QBV'" "$(tq "$QBD/ran")"
   printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
@@ -36054,8 +36059,9 @@ echo "== cockpit-panel: @cockpit_panel_effort reaches the binary as COCKPIT_PANE
 # only the CLI's words, so the wrapper passes the value as it is, as one word.
 if need_tmux "the panel's effort"; then :; else
 GE="cockpit-ge-$$"; SOCKS="$SOCKS $GE"; GED=$(mktmpd)
-{ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
-'[ "$1" = workdir ] && exit 1\n'
+{ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+  # the pane's folder is the board's own answer (#2467)
+  printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
   printf 'printf "[%%s]" "${COCKPIT_PANEL_EFFORT-unset}" > %s\n' "$(tq "$GED/e")"; } > "$GED/bin"
 chmod +x "$GED/bin"
 "$TMUX_REAL" -L "$GE" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$GED" 'exec sleep 3600' \
@@ -40543,8 +40549,8 @@ ok_old() {                    # ok_old <version>: a cockpit-tui at <version> tha
     {   # each --version logged to ovcalls (#2155)
         printf '#!/bin/sh\n[ "$1" != --version ] || { echo x >> %s\n' "$(tq "$OKT/ovcalls")"
         printf '    echo "cockpit-tui %s"; exit 0; }\n' "$1"
-        # `workdir` has no answer (exit 1), so the pane's cwd stands (#2640)
-        printf '[ "$1" != workdir ] || exit 1\n'
+        # `workdir` is the board's own answer (#2640, #2467)
+        printf '[ "$1" != workdir ] || exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
         printf 'while read -r _; do :; done\n'
         printf 'echo "cockpit-tui: pick: unknown argument --copy" >&2\nexit 2\n'
     } > "$OKT/old-tui-v"; chmod +x "$OKT/old-tui-v"
@@ -42252,14 +42258,15 @@ sleep 0.5
 is "and nothing in the name ran" "" "$("$TMUX_REAL" -L "$MDI" show -gqv @pwned 2>/dev/null)"
 # A viewer that draws its footer a second after its body (#1243): read once when the body
 # shows, the footer is not there yet; mv_footer has to wait for it.
-cat > "$MVD/tui-late" <<'STUB'
-#!/bin/sh
-[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }
-# #2168: the pane's folder is asked of the board, for a shell pane too: the real one exits 1
-[ "$1" != workdir ] || exit 1
+{ printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+  # #2168: the pane's folder is asked of the board, for a shell pane too: the real one answers
+  # (#2467)
+  printf '[ "$1" != workdir ] || exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
+  cat <<'STUB'
 { printf '# Heading\n\np0\n\np1\n'; sleep 1; printf 'q close\n'; } > /dev/tty
 read -r _ < /dev/tty
 STUB
+} > "$MVD/tui-late"
 chmod +x "$MVD/tui-late"
 "$TMUX_REAL" -L "$MDI" set -gu @cockpit_md_view >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" set-environment -g COCKPIT_TUI_BIN "$MVD/tui-late" >/dev/null 2>&1
@@ -42606,8 +42613,9 @@ cat > "$FB/bin/cockpit-tui" <<STUB
 #!/bin/sh
 # #1987: --version answers what "ver" holds (FBVER, else 9.9.9)
 [ "\$1" != --version ] || { printf 'cockpit-tui %s\n' "\$(cat "$FB/ver")"; exit 0; }
-# #2168: the pane's folder is asked of the board, for a shell pane too: the real one exits 1
-[ "\$1" != workdir ] || exit 1
+# #2168: the pane's folder is asked of the board, for a shell pane too: the real one answers
+# (#2467)
+[ "\$1" != workdir ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"
 printf '%s\n' "\$*" > "$FB/tui.args"
 printf '%s\n' "\$*" >> "$FB/tui.calls"
 cat "$FB/errtext" >&2
@@ -47695,13 +47703,14 @@ WR=$(cd "$(mktmpd)" && pwd -P); WRS="cockpit-wr-$$"; SOCKS="$SOCKS $WRS"
 WRA="$WR/launch a"; WRB="$WR/work b"; mkdir -p "$WR/bin" "$WRA" "$WRB"
 git init -q "$WRA" >/dev/null 2>&1; git init -q "$WRB" >/dev/null 2>&1
 : > "$WRB/x.txt"; : > "$WRB/y.txt"     # in the work folder only: the click line's names
-# `workdir <pane>` answers what $WR/wd.<pane> holds, nothing for a pane without one, and exits
-# 124, as past its bound, for a pane with a $WR/x124.<pane>
+# `workdir <pane>` answers what $WR/wd.<pane> holds, the board's own answer for a pane without
+# one (#2467), and exits 124, as past its bound, for a pane with a $WR/x124.<pane>
 cat > "$WR/bin/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" != workdir ] || [ ! -e "$WR/x124.\$2" ] || exit 124
-[ "\$1" != workdir ] || { cat "$WR/wd.\$2" 2>/dev/null; exit 0; }
+[ "\$1" != workdir ] || [ -e "$WR/wd.\$2" ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"
+[ "\$1" != workdir ] || { cat "$WR/wd.\$2"; exit 0; }
 printf '%s\n' "\$*" > "$WR/tui.args"
 exit 1
 STUB
@@ -48026,7 +48035,7 @@ cat > "$PGD/tui" <<PGSTUB
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 case \$1 in
-workdir) [ -e "$PGD/wd" ] || exit 1; cat "$PGD/wd"; exit 0 ;;
+workdir) [ -e "$PGD/wd" ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"; cat "$PGD/wd"; exit 0 ;;
 panel) printf '%s\n' "\$*" >> "$PGD/bargv" ;;
 *) exit 2 ;;
 esac
@@ -48092,11 +48101,12 @@ printf '%s' "$PGD/a" > "$PGD/wd"; pg_run "$pgt" >/dev/null
 is "a resumed panel in the folder it was opened on pastes" \
    "cockpit: inserted 14 chars into the pane" "$(pg_run "$pgt")"
 rm -f "$PGD/hide"
-# No answer from `workdir`: the pane's cwd is the folder, and a cd in the pane is caught.
+# No answer from the stub's file: the board's own workdir answers, the pane's cwd, and a cd in
+# the pane is caught.
 rm -f "$PGD/wd"; touch "$PGD/cdto"
 pgc=$(pg_pane 'exec sh' "$PGD/a")
 pga=$(cd -P "$PGD/a" && pwd) pgb=$(cd -P "$PGD/b" && pwd)
-is "with no answer from workdir, a cd in the pane is caught by its cwd" \
+is "with the board's own answer, a cd in the pane is caught by its cwd" \
    "✕ cockpit: the pane's folder is now $pgb, not $pga; nothing sent" "$(pg_run "$pgc")"
 rm -f "$PGD/cdto"
 # A gone pane's hide goes with its folder.
@@ -48106,8 +48116,8 @@ cp "$PGD/cmd-cat" "$PGD/cmd"
 printf '%s' "$PGD/a" > "$PGD/wd"; pg_run "$pgt" >/dev/null
 is "a gone pane's hidden state and its folder are both swept" "" \
    "$(ls "$PGD/state/tmux-cockpit/panel" | grep '9999')"
-# #2247: the folder is the pane's work folder, the one the board shows (pane_workdir). The board
-# answers none for a shell pane (exit 1), so its @cockpit_dir is the folder, not its cwd.
+# #2247: the folder is the pane's work folder, the one the board shows (pane_workdir). The board's
+# own workdir answers a shell pane's @cockpit_dir, not its cwd (#2467).
 rm -f "$PGD/wd"; touch "$PGD/hide"
 pgd=$(pg_pane 'exec cat' "$PGD")
 "$TMUX_REAL" -L "$PG" set-option -p -t "$pgd" @cockpit_dir "$PGD/a" >/dev/null 2>&1
