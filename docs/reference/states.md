@@ -50,8 +50,8 @@ any other text writes nothing. A needs-input's text is the message's raw JSON te
 first quote, cleaned and capped as an ask's text is, and an empty one unsets the old text.
 
 **The pane's own part.** The hook's state call for its own pane carries the pane's own part: the
-agent view's mark unset, `@cockpit_fg` set when unset (the job marks unset) and refreshed with
-each state change, the config dir from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with
+agent view's mark unset, `@cockpit_fg` set when unset (after the job marks' unsets, and only
+once they read empty) and refreshed with each state change, the config dir from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with
 `@cockpit_cfg_any`, the scrub's note in `@cockpit_poll_err`, and `@cockpit_cfg_unseen`. For a
 dir with a control character, or one that is not UTF-8, `@cockpit_cfg` is unset and
 `@cockpit_poll_err` says `a config dir with a control character is not used: its pane is polled

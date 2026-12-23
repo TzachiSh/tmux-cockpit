@@ -316,7 +316,9 @@ fn mark_clause(pane: &str, mark: Option<Mark>) -> String {
 /// write of the same state the mark showed, as done over running and running again, is covered,
 /// and the next hook puts that right. The resend carries no `@cockpit_fg` refresh, as the first
 /// call's body, where only the set was cut, already wrote it: a cut on `@cockpit_fg`'s own name
-/// in that body is left to the next hook, as the ask text's is.
+/// in that body ends only that set, which carries -q, and is left to the next hook, as the ask
+/// text's is. The own part's set of `@cockpit_fg` carries -q too ([`own_part`]): without it a cut
+/// there would exit the client 1 and leave the mark unread, so no resend could follow.
 fn resend(pane: &str, when: &str, held: &str, body: &str) -> Vec<String> {
     let held_test = format!("#{{==:#{{@panestate}},{held}}}");
     let held_test = if held == "needs-input" {
@@ -717,20 +719,27 @@ impl Own {
 /// session, written outside the guard, so a pane already in the state gets it too. Each clause ends
 /// with tmux's `;`:
 /// - the agent view's mark unset when set, as the pane runs a plain session again;
-/// - `@cockpit_fg` set to `now` when unset, with the job marks unset, so the poller binds the pane to
-///   no background job of the same name;
+/// - when `@cockpit_fg` is unset, the job marks unset, then `@cockpit_fg` set to `now` last, only
+///   when all four read empty, so the poller binds the pane to no background job of the same name.
+///   Each carries -q: tmux expands an option name as a format, a cut reads it as "", and without -q
+///   that set would fail, drop the rest of its body and exit the client 1, the state's mark unread
+///   (#810). A cut name, or a cut test, leaves `@cockpit_fg` unset, so the next hook does it all
+///   again. The agent view's unset carries -q too, and its own test retests it at the next hook.
+///   The scrub's note has a retest of its own too, but its write and take-back, the poller's own
+///   ([`crate::poll`]), carry no -q yet (#2774). The config dir's clauses and
+///   `@cockpit_cfg_unseen` have no test of their own: each sets or unsets with -q at every hook;
 /// - the config dir recorded with tmux's `;` rule ([`semi_esc`]) and `@cockpit_cfg_any` set, or unset
 ///   with none, and [`CFG_BAD`] said for a dir that cannot be one;
 /// - the scrub's note: [`SCRUB_MSG`] into an empty `@cockpit_poll_err` with the scrub on and no dir,
 ///   else that message taken back, by the poller's own rules ([`crate::poll`]);
 /// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, else unset.
 pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<String> {
-    let jobs = ["", "_name", "_state", "_session"]
-        .map(|o| format!(" ; set-option -pu -t {pane} @cockpit_job{o}"))
-        .concat();
+    let jobs = ["", "_name", "_state", "_session"].map(|o| format!("@cockpit_job{o}"));
+    let unset: String = jobs.iter().map(|j| format!("set-option -pqu -t {pane} {j} ; ")).collect();
+    let none: String = jobs.iter().map(|j| format!("#{{{j}}}")).collect();
     let fg = [
         "#{?#{@cockpit_fg},0,1}".to_string(),
-        format!("set-option -p -t {pane} @cockpit_fg {now}{jobs}"),
+        format!("{unset}if -F -t {pane} '#{{?#{{==:{none},}},1,0}}' {{ set-option -pq -t {pane} @cockpit_fg {now} }}"),
     ];
     own_part_with(pane, config, scrub, &unview(pane), &fg)
 }
@@ -739,7 +748,7 @@ pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<Strin
 fn unview(pane: &str) -> [String; 2] {
     [
         "#{@cockpit_agentview}".to_string(),
-        format!("set-option -pu -t {pane} @cockpit_agentview"),
+        format!("set-option -pqu -t {pane} @cockpit_agentview"),
     ]
 }
 
@@ -1838,21 +1847,25 @@ mod tests {
     }
 
     /// #2112, #323, #448, #1817: a SessionEnd's call is its own part with `@cockpit_fg` unset when
-    /// set, then its folder clauses, then off's call with no refresh. clear and resume keep the
-    /// folder, the record and the bill. A record drops the folder and its name, no record drops them
-    /// only when the folder is the hooks' own, and either then drops the hooks' folder, the record
-    /// and the bill.
+    /// set, then its folder clauses, then off's call with no refresh. The live session's own part
+    /// unsets the job marks with -q and sets `@cockpit_fg` last, with -q, only when they read empty
+    /// (#810). clear and resume keep the folder, the record and the bill. A record drops the folder
+    /// and its name, no record drops them only when the folder is the hooks' own, and either then
+    /// drops the hooks' folder, the record and the bill.
     #[test]
     fn a_session_ends_call_is_its_own_part_its_folder_and_offs_call() {
         let own = Own::default();
         let call = |e: End| own_call("%3", Req::Ended(e, None), 7, &own, None).join(" ");
-        let jobs = ["", "_name", "_state", "_session"]
-            .map(|o| format!(" ; set-option -pu -t %3 @cockpit_job{o}"))
-            .concat();
-        let refresh = format!("#{{?#{{@cockpit_fg}},0,1}} set-option -p -t %3 @cockpit_fg 7{jobs}");
+        let refresh = concat!(
+            "#{?#{@cockpit_fg},0,1} set-option -pqu -t %3 @cockpit_job ; ",
+            "set-option -pqu -t %3 @cockpit_job_name ; set-option -pqu -t %3 @cockpit_job_state ; ",
+            "set-option -pqu -t %3 @cockpit_job_session ; if -F -t %3 ",
+            "'#{?#{==:#{@cockpit_job}#{@cockpit_job_name}#{@cockpit_job_state}#{@cockpit_job_session},},1,0}' ",
+            "{ set-option -pq -t %3 @cockpit_fg 7 } ;"
+        );
         let part = own_part("%3", &own.config, own.scrub, 7).join(" ");
-        assert!(part.contains(&refresh), "{part}");
-        let part = part.replace(&refresh, "#{@cockpit_fg} set-option -pu -t %3 @cockpit_fg");
+        assert!(part.contains(refresh), "{part}");
+        let part = part.replace(refresh, "#{@cockpit_fg} set-option -pu -t %3 @cockpit_fg ;");
         let off = request_call("%3", Req::Off(None), Some(7), None).join(" ");
         let tail = [
             "@cockpit_cwd",
@@ -1977,7 +1990,8 @@ mod tests {
             "set-option -pqu -t %3 @cockpit_cfg ;",
             "set-option -pqu -t %3 @cockpit_cfg_unseen ;",
             "#{==:#{@cockpit_poll_err},with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
-            "set-option -p -t %3 @cockpit_fg 7 ; set-option -pu -t %3 @cockpit_job ;",
+            "if-shell -F -t %3 #{@cockpit_agentview} set-option -pqu -t %3 @cockpit_agentview ;",
+            "set-option -pqu -t %3 @cockpit_job_session ; if -F -t %3 '#{?#{==:#{@cockpit_job}",
         ] {
             assert!(joined.contains(w), "{w}: {joined}");
         }
