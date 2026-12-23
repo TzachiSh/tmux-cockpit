@@ -280,7 +280,9 @@ tree_diff() {
     gd=${rp[0]-}; head=${rp[1]-}; br=${rp[2]-}
     [ -n "$gd" ] || return 1
     local -a from=()
-    scratch_index "$dir" "$gd" || return 1
+    # Its own words stay out, mktemp's or cockpit-tui nested-repos': --delta's stderr is the
+    # reason review-gate gives for its 2, and a failed diff says that the diff cannot be read.
+    scratch_index "$dir" "$gd" 2>/dev/null || return 1
     # --sparse, as approve's add (#2442): an untracked file outside a sparse checkout's cone is
     # in the diff the user approves, as it is in the checkpoint (#2636). An add that fails runs no
     # diff: what it left out would read as approved. The callers say the diff could not be read.
@@ -497,7 +499,8 @@ git_entry_above() {           # <dir>
 # session's (lib/writes.sh, #1658), and 2 when that cannot be told: a tree_diff that fails
 # prints nothing too, and is no clean tree (#944), nor is a pane with no work dir (#959), its
 # cockpit-tui workdir timed out or failed too (#2640), nor a repo git refuses or cannot read
-# (#1286), nor a git read that failed (#2572).
+# (#1286), nor a git read that failed (#2572), nor a pane list writes_elsewhere cannot read
+# (#2718).
 # Reads the mode the pane's own review chose with b, if any.
 delta_mode() {                # <pane>
     local pane=$1 dir root sess mode
@@ -512,7 +515,13 @@ delta_mode() {                # <pane>
     export COCKPIT_REVIEW_BASE=${mode:-auto}
     local out
     out=$(tree_diff "$root" --numstat) || return 2
-    [ -n "$out" ] && ! writes_elsewhere "$pane" "$root" "$out"
+    [ -n "$out" ] || return 1
+    writes_elsewhere "$pane" "$root" "$out"
+    case $? in
+        0) return 1 ;;
+        1) return 0 ;;
+        *) return 2 ;;
+    esac
 }
 
 # --- approve -------------------------------------------------------------------

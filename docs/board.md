@@ -599,7 +599,11 @@ none. `i` never leaves the board: it draws the info card in-process. A line that
 `✕` reports a failure or a refusal and stays until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
-`✓ cockpit: killed <label>`, the label read before the kill. An extra-action key
+`✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
+after the kill fails (#2718), the note is
+`✕ cockpit: could not tell if <label> closed: look for it on the board`, and the board's log
+line has the listing's words, or `cockpit-tui is older than the plugin: run make tui` for a
+board with no listing. An extra-action key
 pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 
@@ -900,8 +904,9 @@ past its bound. A board `tui_state` refuses is not asked, and a caller that says
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
-**`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the
-sessions that can receive one. A send runs only as `scripts/cockpit-msg send`, which names
+**`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
+session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
+receive one. A send runs only as `scripts/cockpit-msg send`, which names
 cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.

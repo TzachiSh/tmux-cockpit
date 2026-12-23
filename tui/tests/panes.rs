@@ -8,10 +8,11 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review\n";
+const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made\n";
 
-/// One stand-in row: id, the glob flag, state, review, command, as the verb's listing orders them.
-fn row(f: [&str; 5]) -> String {
+/// One stand-in row: id, the glob flag, state, review, session, made, command, as the verb's
+/// listing orders them.
+fn row(f: [&str; 7]) -> String {
     f.join("\u{1f}")
 }
 
@@ -83,8 +84,8 @@ fn ran(tag: &str, args: &[&str], rows: &str, cuts: u32, glob: Option<&str>, stdo
 }
 
 fn two_rows() -> String {
-    let claude = row(["%1", "1", "needs-input", "sent", "claude"]);
-    let shell = row(["%2", "0", "needs-input", "pending", "bash"]);
+    let claude = row(["%1", "1", "needs-input", "sent", "s1", "", "claude"]);
+    let shell = row(["%2", "0", "needs-input", "pending", "s2", "", "bash"]);
     format!("{claude}\n{shell}\n")
 }
 
@@ -122,18 +123,37 @@ fn a_listing_cut_at_each_read_exits_1_and_says_why() {
     assert_eq!(log, want);
 }
 
-/// #2718: with state asked, an empty agent list refuses, as every field would say no agent runs
-/// and tmux-jump would say no agent needs you. id alone needs no list.
+/// #2718: with state or agent asked, an empty agent list refuses, as every field would say no
+/// agent runs: tmux-jump would say no agent needs you, and writes_elsewhere would read no session
+/// as live. id and session need no list.
 #[test]
 fn an_empty_agent_list_refuses_the_agent_fields_alone() {
     let why =
         "cockpit-tui: panes: the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config\n";
+    for (tag, names) in [("empty", "id,state"), ("empty-agent", "id,agent")] {
+        assert_eq!(
+            run(tag, &[names], &two_rows(), 0, Some("")),
+            (Some(1), String::new(), why.to_string()),
+            "{names}"
+        );
+    }
+    let want = "%1\u{1f}s1\n%2\u{1f}s2\n".to_string();
     assert_eq!(
-        run("empty", &["id,state"], &two_rows(), 0, Some("")),
-        (Some(1), String::new(), why.to_string())
+        run("empty-id", &["id,session"], &two_rows(), 0, Some("")),
+        (Some(0), want, String::new())
     );
-    let want = "%1\n%2\n".to_string();
-    assert_eq!(run("empty-id", &["id"], &two_rows(), 0, Some("")), (Some(0), want, String::new()));
+}
+
+/// #2718: session is every pane's and agent the board's rule, 1 or 0, as writes_elsewhere asks
+/// them. Before, writes_elsewhere read tmux's list itself and took a cut row as no live session.
+#[test]
+fn session_and_agent_read_every_pane_by_the_boards_rule() {
+    let rows = two_rows() + &row(["%3", "0", "", "", "s3", "", "2.1.3"]) + "\n";
+    let want = "%1\u{1f}s1\u{1f}1\n%2\u{1f}s2\u{1f}0\n%3\u{1f}s3\u{1f}1\n".to_string();
+    assert_eq!(
+        run("session-agent", &["id,session,agent"], &rows, 0, Some("|claude|")),
+        (Some(0), want, String::new())
+    );
 }
 
 /// #2718: with review asked, an agent list tmux did not answer refuses, as an empty one does.
@@ -152,7 +172,7 @@ fn an_unread_agent_list_refuses_the_agent_fields() {
 /// never jumped to.
 #[test]
 fn a_version_shaped_command_runs_an_agent_without_the_glob() {
-    let rows = row(["%3", "0", "needs-input", "sent", "2.1.3"]) + "\n";
+    let rows = row(["%3", "0", "needs-input", "sent", "s3", "", "2.1.3"]) + "\n";
     assert_eq!(
         run("version", &["id,state,review"], &rows, 0, Some("|claude|")),
         (Some(0), "%3\u{1f}needs-input\u{1f}sent\n".to_string(), String::new())
@@ -160,15 +180,14 @@ fn a_version_shaped_command_runs_an_agent_without_the_glob() {
 }
 
 /// #2718: no names, a name the verb does not know, one asked twice, or two arguments is usage.
-/// session, agent and command are not known: no caller asks them yet.
+/// command and glob are not known: no caller asks them.
 #[test]
 fn a_name_unknown_repeated_or_missing_is_usage() {
     for (tag, args) in [
         ("none", &[][..]),
         ("blank", &[""][..]),
         ("unknown", &["id,pane_pid"][..]),
-        ("session", &["id,session"][..]),
-        ("agent", &["agent"][..]),
+        ("glob", &["id,glob"][..]),
         ("command", &["id,command"][..]),
         ("twice", &["id,id"][..]),
         ("two", &["id", "state"][..]),
@@ -196,10 +215,11 @@ fn panes_says_when_it_cannot_print() {
     );
 }
 
-/// #2718: on a real tmux each name reads its own field: the state with its newline, tab and
-/// `\x1f` each as a space (the class of `data::clean_option!`), so the value splits no row or
-/// field, and state and review only on the pane that runs an agent by the glob, so a mark left on
-/// a shell is not read.
+/// #2718: on a real tmux each name reads its own field: the state and the session with each
+/// newline, tab and `\x1f` as a space (the class of `data::clean_option!`), so the value splits
+/// no row or field, state and review only on the pane that runs an agent by the glob, so a mark
+/// left on a shell is not read, and agent 1 there and 0 on the shell. made, the board's resume
+/// token (#2746), is read on every pane, cleaned the same way.
 #[test]
 fn each_name_reads_its_field_on_a_real_tmux() {
     fake::fixed_env();
@@ -231,12 +251,14 @@ fn each_name_reads_its_field_on_a_real_tmux() {
     };
     let claude = pane("claude");
     let shell = pane("shellx");
-    for (p, state, review) in [(&claude, "a\nb\tc\u{1f}d", "sent"), (&shell, "needs-input", "pending")] {
+    for (p, state, review, session) in [(&claude, "a\nb\tc\u{1f}d", "sent", "u\tv"), (&shell, "needs-input", "pending", "w")] {
         tmux(&["set-option", "-p", "-t", p, "@panestate", state]);
         tmux(&["set-option", "-p", "-t", p, "@cockpit_review", review]);
+        tmux(&["set-option", "-p", "-t", p, "@cockpit_session", session]);
     }
+    tmux(&["set-option", "-p", "-t", &shell, "@cockpit_made", "m\n1"]);
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-        .args(["panes", "id,state,review"])
+        .args(["panes", "id,state,review,session,agent,made"])
         .env("COCKPIT_TMUX", format!("tmux -L {sock}"))
         .env_remove("TMUX")
         .output()
@@ -245,6 +267,9 @@ fn each_name_reads_its_field_on_a_real_tmux() {
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let line = |p: &str| text.lines().find(|l| l.starts_with(&format!("{p}\u{1f}"))).map(String::from);
     assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(line(&claude), Some(format!("{claude}\u{1f}a b c d\u{1f}sent")));
-    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}\u{1f}")));
+    assert_eq!(
+        line(&claude),
+        Some(format!("{claude}\u{1f}a b c d\u{1f}sent\u{1f}u v\u{1f}1\u{1f}"))
+    );
+    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}\u{1f}\u{1f}w\u{1f}0\u{1f}m 1")));
 }
