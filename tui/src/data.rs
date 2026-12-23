@@ -935,8 +935,8 @@ thread_local! {
 /// [`KeptOption`] that got no answer in it asks tmux no more until the next pass, so a read pays
 /// at most one call per option however many rows test it. [`list_fleet`], [`pane_dirs`],
 /// [`one_row`], [`workdir_read`], [`label_of`], [`set_workdir`], [`pane_work`], the info screen's
-/// gather, the panel's capture and the panel's open hold one. A guard begun while a pass is open joins that pass, and only the guard
-/// that opened it ends it: one pass per outermost guard (#2518).
+/// gather, the panel's capture and the panel's open hold one. A guard begun while a pass is open
+/// joins that pass, and only the guard that opened it ends it: one pass per outermost guard (#2518).
 pub(crate) struct ReadPass {
     /// this guard opened the pass, as none was open at its begin, so its drop ends the pass
     owner: bool,
