@@ -1067,7 +1067,7 @@ fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
 /// the one the bar and every shell reader name for the pane, not in its cwd.
 #[test]
 fn accounts_start_from_a_shell_pane_opens_in_its_cockpit_dir() {
-    let f = fixture("acct-start-dir");
+    let f = fixture("acct-start-shell-dir");
     let env = start_rig(&f);
     let dir = format!("{}/w/hand", f.0.display());
     std::fs::create_dir_all(&dir).unwrap();
