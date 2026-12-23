@@ -361,7 +361,8 @@ pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
 /// read, `layout last` and the restore's start read of one pane (`pane_read`, #2701), of each row
 /// of a listing read through [`rows_by`] (the restore's sessions, #2746), and of each row of the
 /// pane listing ([`pane_listing_by`]: the poller's, #2700, and the restore's of its session around
-/// each window or pane it makes, #2746): `\x1f` and the server's pid, a global format
+/// each window or pane it makes, #2746), and of each row of the login window's buffer listing
+/// (`fleet::drop_token_buffers`, #2785): `\x1f` and the server's pid, a global format
 /// (`format_cb_pid` in tmux's format.c) that tmux fills for any target, a pane that is gone too, as
 /// display-message takes `-t` with CMD_FIND_CANFAIL. Once tmux's format time limit
 /// (FORMAT_TIME_LIMIT, 100 ms, `format_check_time`) trips, the rest of the read is lost: the
@@ -431,7 +432,9 @@ pub(crate) fn rows_by(
 }
 
 /// Each row of `out`, a listing whose rows end in [`READ_END`], without its end ([`unended`]):
-/// the one place that tells a listing's row whole. A row without its end is `cut()`.
+/// the one place that tells a listing's row whole but the login window's buffer listing, which
+/// keeps the whole rows of a cut answer and so calls [`unended`] itself (#2785). A row without its
+/// end is `cut()`.
 fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> {
     out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
 }
