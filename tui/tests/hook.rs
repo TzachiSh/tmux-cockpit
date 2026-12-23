@@ -2574,7 +2574,7 @@ fn accounts_auto_all_logs_why_when_tmux_cuts_the_pane_list_at_each_read() {
     let want = [
         "tmux cut account panes -, try 1 of 3".to_string(),
         "tmux cut account panes -, try 2 of 3".to_string(),
-        "tmux cut account panes -, gave up after 3".to_string(),
+        "tmux cut the account panes - three times".to_string(),
         format!("accounts auto-all main: {why}"),
     ];
     assert_eq!(auto_log(&f), want);

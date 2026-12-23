@@ -86,7 +86,7 @@ microseconds since 1970, which `date -d @$((<stamp> / 1000000))` reads. The line
 - `tmux cut hook read %5, try 1 of 3`, and `try 2 of 3`: tmux's 100 ms format
   limit cut the hook's read, and the hook read it again
   ([A busy tmux server](#a-busy-tmux-server)).
-- `tmux cut hook read %5, gave up after 3`: the third read was cut too, and the
+- `tmux cut the hook read %5 three times`: the third read was cut too, and the
   hook failed.
 - The same two lines for cockpit-tui's other reads, each named by its own words:
   `option read`, `poll scan`, `poll dirs`, `layout listing` (a save's, a

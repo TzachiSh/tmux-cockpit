@@ -1996,7 +1996,7 @@ mod tests {
         let want = [
             "tmux cut last read -, try 1 of 3",
             "tmux cut last read -, try 2 of 3",
-            "tmux cut last read -, gave up after 3",
+            "tmux cut the last read - three times",
         ];
         assert_eq!(child_log("last"), want);
     }
@@ -2789,7 +2789,7 @@ mod tests {
         let want = [
             "tmux cut server read -, try 1 of 3",
             "tmux cut server read -, try 2 of 3",
-            "tmux cut server read -, gave up after 3",
+            "tmux cut the server read - three times",
             "layout save --auto timer: failed: tmux cut the server read three times",
         ];
         assert_eq!(child_log("save"), want);
@@ -3797,7 +3797,7 @@ mod tests {
         let want = [
             "tmux cut restore read %1, try 1 of 3",
             "tmux cut restore read %1, try 2 of 3",
-            "tmux cut restore read %1, gave up after 3",
+            "tmux cut the restore read %1 three times",
         ];
         assert_eq!(log, want);
     }

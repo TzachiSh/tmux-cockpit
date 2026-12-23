@@ -1892,7 +1892,7 @@ fn an_automatic_save_cut_at_each_read_says_nothing_logs_one_line_and_records_a_c
             vec![
                 "tmux cut layout listing -, try 1 of 3",
                 "tmux cut layout listing -, try 2 of 3",
-                "tmux cut layout listing -, gave up after 3"
+                "tmux cut the layout listing - three times"
             ]
         ),
         "{logged}"
