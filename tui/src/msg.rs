@@ -2001,6 +2001,243 @@ mod tests {
         }
     }
 
+    /// #2676: the sessions a /clear made of B's pane, D and then E.
+    const UD: &str = "9b8c7d6e-5f40-4132-a4b5-c6d7e8f90a1b";
+    const HD: &str = "9b8c7d6e5f404132a4b5c6d7e8f90a1b";
+    const UE: &str = "c1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f";
+    const HE: &str = "c1d2e3f4a5b64c7d8e9f0a1b2c3d4e5f";
+
+    /// A message from A to the session `to`, by its hex, as [`sent_at`] sends one to B, from a
+    /// list that holds B in %3 and D in %2 too.
+    fn sent_to(t: &Path, to: &str, secs: u64, r: [u8; 16], summary: &str) {
+        let mut w = world(t);
+        w.panes = Ok(vec![listed("%1", UA, ""), listed("%2", UD, ""), listed("%3", UB, "")]);
+        (w.random, w.now) = (Some(r), UNIX_EPOCH + Duration::from_secs(NOW + secs));
+        std::fs::write(t.join("sum"), summary).unwrap();
+        std::fs::write(t.join("body"), "b\n").unwrap();
+        let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
+        assert_eq!(go(&w, &["send", "--launcher", LAUNCHER, "--session", HA, to, &s, &b]).0, Ok(()));
+    }
+
+    /// A run from pane %2 after a /clear made its session `sid`: the list holds %1 publishing A and
+    /// %2 publishing `sid`.
+    fn cleared(t: &Path, sid: &str) -> Fake {
+        let mut w = world(t);
+        w.vars[1].1 = "%2".into();
+        w.pane = Some(format!("%2\u{1f}{sid}\n"));
+        w.panes = Ok(vec![listed("%1", UA, ""), listed("%2", sid, "")]);
+        w
+    }
+
+    /// The link a /clear leaves: msg/<new>.prev holding `text`, in a private msg/.
+    fn linked(t: &Tmp, new: &str, text: &str) {
+        let msg = t.root().join("msg");
+        std::fs::create_dir_all(&msg).unwrap();
+        std::fs::set_permissions(&msg, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = msg.join(format!("{new}.prev"));
+        let _ = std::fs::remove_file(&link);
+        std::fs::write(link, text).unwrap();
+    }
+
+    fn list_as(w: &Fake, me: &str) -> (Result<(), Fail>, String) {
+        go(w, &["list", "--launcher", LAUNCHER, "--session", me])
+    }
+
+    fn read_as(w: &Fake, me: &str, id: &str) -> (Result<(), Fail>, String) {
+        go(w, &["read", "--session", me, id])
+    }
+
+    /// The line list prints to the session `me` for message `id` from A.
+    fn line_to(me: &str, id: &str, summary: &str) -> String {
+        format!("{id}\t{HA}\t{summary}\t'{LAUNCHER}' read --session {me} {id}\n")
+    }
+
+    /// #2676: after B's /clear, its pane's new session D lists B's unread messages with its own,
+    /// oldest first, each with D's fetch line, and reads one of B's. The read mark goes in B's
+    /// folder, which holds the message, and a list after it leaves the message out.
+    #[test]
+    fn a_clear_s_new_session_lists_and_reads_the_old_sessions_unread_mail() {
+        let t = Tmp::new("clearlist");
+        let (old, new) = ("ab".repeat(16), "cd".repeat(16));
+        sent_to(&t, HB, 0, [0xab; 16], "to b\n");
+        sent_to(&t, HB, 1, RAND, "read by b\n");
+        assert_eq!(read_b(&t), (Ok(()), "b\n".into()));
+        linked(&t, HD, &format!("{UB}\n"));
+        sent_to(&t, HD, 2, [0xcd; 16], "to d\n");
+        let w = cleared(&t, UD);
+        let both = [line_to(HD, &old, "to b"), line_to(HD, &new, "to d")].concat();
+        assert_eq!(list_as(&w, HD), (Ok(()), both));
+        assert_eq!(read_as(&w, HD, &old), (Ok(()), "b\n".into()));
+        assert!(t.root().join(format!("msg/{HB}/read/{old}")).exists(), "marked where it is held");
+        assert!(!t.root().join(format!("msg/{HD}/read/{old}")).exists());
+        assert_eq!(list_as(&w, HD), (Ok(()), line_to(HD, &new, "to d")));
+    }
+
+    /// #2676: a send that took B off the list before the /clear and stored after it lands in B's
+    /// folder. D still lists and reads it, as each list and read follows the link.
+    #[test]
+    fn a_send_stored_in_the_old_folder_after_the_clear_is_still_listed() {
+        let t = Tmp::new("clearlate");
+        linked(&t, HD, &format!("{UB}\n"));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), String::new()));
+        sent_to(&t, HB, 0, RAND, "late\n");
+        assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), line_to(HD, ID, "late")));
+        assert_eq!(read_as(&cleared(&t, UD), HD, ID), (Ok(()), "b\n".into()));
+    }
+
+    /// #2676: B resumed in pane %3 publishes B again, so B's folder is B's: D neither lists nor
+    /// reads its messages, and B in %3 lists them.
+    #[test]
+    fn a_resumed_old_session_owns_its_folder_and_the_new_one_stops_listing_it() {
+        let t = Tmp::new("clearresume");
+        sent_to(&t, HB, 0, RAND, "to b\n");
+        linked(&t, HD, &format!("{UB}\n"));
+        let mut w = cleared(&t, UD);
+        w.panes = Ok(vec![listed("%1", UA, ""), listed("%2", UD, ""), listed("%3", UB, "")]);
+        assert_eq!(list_as(&w, HD), (Ok(()), String::new()));
+        let none = no(&format!("no message {ID} for session {HD}"));
+        assert_eq!(read_as(&w, HD, ID), (none, String::new()));
+        w.vars[1].1 = "%3".into();
+        w.pane = Some(format!("%3\u{1f}{UB}\n"));
+        assert_eq!(list_as(&w, HB), (Ok(()), line_b(ID, "to b")));
+    }
+
+    /// #2676: two /clears, B to D to E: E lists the unread mail of both, oldest first, and a read
+    /// of B's marks it in B's folder.
+    #[test]
+    fn two_clears_chain_each_old_sessions_mail_to_the_newest() {
+        let t = Tmp::new("cleartwice");
+        let (b, d) = ("ab".repeat(16), "cd".repeat(16));
+        sent_to(&t, HD, 0, [0xcd; 16], "to d\n");
+        sent_to(&t, HB, 1, [0xab; 16], "to b\n");
+        linked(&t, HD, &format!("{UB}\n"));
+        linked(&t, HE, &format!("{UD}\n"));
+        let w = cleared(&t, UE);
+        let both = [line_to(HE, &d, "to d"), line_to(HE, &b, "to b")].concat();
+        assert_eq!(list_as(&w, HE), (Ok(()), both));
+        assert_eq!(read_as(&w, HE, &b), (Ok(()), "b\n".into()));
+        assert!(t.root().join(format!("msg/{HB}/read/{b}")).exists());
+    }
+
+    /// #2676: a link's text names a folder, so it must be one session id, as the hooks save one
+    /// ([`sid_hex`]), and a newline. Anything else is a refusal that names the link, and nothing
+    /// is printed.
+    #[test]
+    fn a_link_that_holds_no_session_id_is_refused_and_named() {
+        let t = Tmp::new("clearbadlink");
+        sent_to(&t, HB, 0, RAND, "to b\n");
+        let link = t.root().join(format!("msg/{HD}.prev"));
+        let why = || no(&format!("{} holds no session id", link.display()));
+        let bads = [
+            UB.to_string(),
+            format!("{HB}\n"),
+            format!("{UB}\n{UA}\n"),
+            "../x\n".into(),
+            format!("{}\n", UB.to_uppercase()),
+            String::new(),
+        ];
+        for text in bads {
+            linked(&t, HD, &text);
+            assert_eq!(list_as(&cleared(&t, UD), HD), (why(), String::new()), "{text:?}");
+            assert_eq!(read_as(&cleared(&t, UD), HD, ID), (why(), String::new()), "{text:?}");
+        }
+    }
+
+    /// The envelope of message `id` to the session `to`, by its hex, written by hand with its
+    /// summary and body.
+    fn stored_to(t: &Tmp, to: &str, id: &str) {
+        let (inbox, refs) = (t.root().join("msg").join(to), t.root().join("refs"));
+        for d in [&inbox, &refs] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for d in [inbox.parent().unwrap(), inbox.as_path(), refs.as_path()] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let env = ENVELOPE.replace(ID, id).replace(HB, to);
+        std::fs::write(inbox.join(format!("{id}.json")), env).unwrap();
+        std::fs::write(refs.join(format!("{id}.txt")), "hi\n").unwrap();
+        std::fs::write(refs.join(format!("{id}.md")), "b\n").unwrap();
+    }
+
+    /// #2676: the walk follows 16 links at the most, and stops at an id it has seen, so a loop or
+    /// a long chain cannot hold list up. Each message is listed once.
+    #[test]
+    fn the_walk_stops_at_an_id_seen_before_and_after_16_links() {
+        let t = Tmp::new("clearloop");
+        stored_to(&t, HB, ID);
+        linked(&t, HD, &format!("{UB}\n"));
+        linked(&t, HB, &format!("{UD}\n"));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), line_to(HD, ID, "hi")), "a loop");
+        let t = Tmp::new("clearlong");
+        let old = |i: u32| format!("{i:08x}-0000-4000-8000-{i:012x}");
+        let mut new = UD.to_string();
+        for i in 1..=17 {
+            linked(&t, &hex_of(&new), &format!("{}\n", old(i)));
+            new = old(i);
+        }
+        let (at16, at17) = ("16".repeat(16), "17".repeat(16));
+        stored_to(&t, &hex_of(&old(16)), &at16);
+        stored_to(&t, &hex_of(&old(17)), &at17);
+        assert_eq!(list_as(&cleared(&t, UD), HD), (Ok(()), line_to(HD, &at16, "hi")), "16 links");
+    }
+
+    /// #2676: no link ends the chain, but a link that cannot be read is a refusal that names it.
+    #[test]
+    fn a_link_that_cannot_be_read_is_refused_and_named() {
+        let t = Tmp::new("clearlinkio");
+        sent_to(&t, HB, 0, RAND, "to b\n");
+        linked(&t, HD, &format!("{UB}\n"));
+        let link = t.root().join(format!("msg/{HD}.prev"));
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(t.join("held"), format!("{UB}\n")).unwrap();
+        symlink(t.join("held"), &link).unwrap();
+        let why = no(&format!(
+            "{} is a symbolic link; a link to an older session is read only as a file",
+            link.display()
+        ));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (why, String::new()));
+        std::fs::remove_file(&link).unwrap();
+        std::fs::create_dir(&link).unwrap();
+        let why = no(&format!("{} is not a regular file", link.display()));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (why, String::new()));
+    }
+
+    /// #2676: a read whose message is not in its own folder needs the whole pane list to know
+    /// which older folders are still its own. With none it says so and reads its own folder
+    /// alone, so it never shows another session's mail. A list with none refuses, as before.
+    #[test]
+    fn a_read_with_no_pane_list_reads_its_own_folder_alone_and_says_so() {
+        let t = Tmp::new("clearnolist");
+        let own = "cd".repeat(16);
+        sent_to(&t, HB, 0, RAND, "to b\n");
+        linked(&t, HD, &format!("{UB}\n"));
+        sent_to(&t, HD, 1, [0xcd; 16], "to d\n");
+        let mut w = cleared(&t, UD);
+        w.panes = Err("tmux failed".into());
+        assert_eq!(read_as(&w, HD, &own), (Ok(()), "b\n".into()));
+        let why = format!(
+            "no message {ID} in the folder of session {HD}, and the folders of its sessions before a /clear went unread: cannot list the panes of this tmux server: tmux failed"
+        );
+        assert_eq!(read_as(&w, HD, ID), (no(&why), String::new()));
+        let why = no("cannot list the panes of this tmux server: tmux failed");
+        assert_eq!(list_as(&w, HD), (why, String::new()));
+    }
+
+    /// #2676: a message in an older folder is held to that folder's session: one addressed to D
+    /// but kept in B's folder is refused.
+    #[test]
+    fn a_message_in_an_old_folder_must_be_addressed_to_that_folders_session() {
+        let t = Tmp::new("clearto");
+        stored_to(&t, HB, ID);
+        let env = t.root().join(format!("msg/{HB}/{ID}.json"));
+        let to_d = text(&env).replacen(&format!(r#""to":"{HB}""#), &format!(r#""to":"{HD}""#), 1);
+        std::fs::write(&env, to_d).unwrap();
+        linked(&t, HD, &format!("{UB}\n"));
+        let why = || no(&format!("message {ID} is not addressed to session {HB}"));
+        assert_eq!(list_as(&cleared(&t, UD), HD), (why(), String::new()));
+        assert_eq!(read_as(&cleared(&t, UD), HD, ID), (why(), String::new()));
+    }
+
     /// A pane of pane_dirs' list that publishes `session` and works in `dir`.
     fn listed(id: &str, session: &str, dir: &str) -> PaneDir {
         PaneDir {

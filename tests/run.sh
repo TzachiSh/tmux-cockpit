@@ -2143,8 +2143,8 @@ echo "== cockpit-tui msg send between the sessions of a private server (#1575) =
 # check through @cockpit_session, the receiver check over who's list, a read of a sent message from
 # the receiver's pane and from the sender's, the fetch command a send prints, cockpit-msg's read,
 # run by a shell from the receiver's pane (#1583, #1751), a send the board itself refuses (#1751),
-# list's unread messages and its refusal of a popup's session (#2670), and who's list over
-# list-panes.
+# list's unread messages and its refusal of a popup's session (#2670), who's list over
+# list-panes, and a /clear's link from the new session's folder to the old one's (#2676).
 if need_tmux "cockpit-tui msg"; then :; else
 MS=$(cd "$(mktmpd)" && pwd -P); MSS="cockpit-ms-$$"; SOCKS="$SOCKS $MSS"
 fresh_server -L "$MSS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$MS" 'exec sleep 300'
@@ -2313,6 +2313,24 @@ smid=$(sed -n 1p "$MS/o"); smfetch=$(sed -n 3p "$MS/o")
 sm2=$(sm own "$MSB" sh -c "$smfetch")
 is "a message sent under the env scrub is read without it, both in the server's state folder" \
     "0||0||$smbody|er" "$sm1|$sm2|$(cat "$MS/o"; printf .)|$(smkept "$smid")"
+# #2676: B's /clear under the env scrub. Its SessionStart, run through agent-state session in B's
+# pane, saves the new session D on the pane and links D's folder to B's in the server's state
+# folder, the one send and list take under the scrub, so D's list shows B's unread message.
+smu=9b8c7d6e-5f40-4132-a4b5-c6d7e8f90a1b smh=9b8c7d6e5f404132a4b5c6d7e8f90a1b
+sm1=$(sm own "$MSA" "$DIR/scripts/cockpit-msg" send --session "$MSHA" "$MSHB" sum body)
+smid=$(sed -n 1p "$MS/o")
+feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart","source":"clear","cwd":"%s"}' \
+    "$smu" "$MS")"$'\n' env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$MS/home" \
+    PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" "$DIR/scripts/agent-state" session \
+    >/dev/null 2>&1
+sm2=$(sm scrub "$MSB" "$DIR/scripts/cockpit-msg" list --session "$smh")
+smline=$(printf '%s\t%s\thello from A\t%s read --session %s %s' "$smid" "$MSHA" "$(tq "$MSSELF")" \
+    "$smh" "$smid")
+is "a /clear under the env scrub links the new session's folder to B's in the server's state folder" \
+    "0||$smu|7a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9|0||$smline"$'\n.|' \
+    "$sm1|$("$TMUX_REAL" -L "$MSS" show-options -pqv -t "$MSB" @cockpit_session)|$(
+        cat "$MS/srv/tmux-cockpit/msg/$smh.prev" 2>/dev/null)|$sm2|$(cat "$MS/o"; printf .)|$(
+        [ -e "$MS/home/.local/state/tmux-cockpit" ] && echo h)"
 "$TMUX_REAL" -L "$MSS" kill-server >/dev/null 2>&1
 unset -f ms ms_pane msenvs sm smkept
 fi

@@ -144,4 +144,76 @@ mod tests {
         );
         assert!(last(&mark, Some(me.as_str())).is_empty(), "the same claude");
     }
+
+    /// #2676: the old id of the hook test's pane, which a /clear's SessionStart replaces with ID.
+    const OLD: &str = "66666666-7777-4888-9999-aaaaaaaaaaaa";
+
+    /// What the plugin plans for a SessionStart of `source` on a pane whose @cockpit_session is
+    /// `cur`, under the hook's root `root`.
+    fn started(source: &str, cur: &str, root: &std::path::Path) -> Effects {
+        let p = format!(r#"{{"session_id":"{ID}","cwd":"/w","hook_event_name":"SessionStart","source":"{source}"}}"#);
+        let ev = event::read(Verb::Session, p.as_bytes()).expect("the payload types");
+        let said = format!("%1\u{1f}1:1\u{1f}\u{1f}{cur}\u{1f}/w\u{1f}/w\u{1f}1\n");
+        let cx = Ctx {
+            now: 0,
+            us: 0,
+            pane: Some("%1"),
+            config: None,
+            said: Some(said.as_str()),
+            tmux_review: None,
+            root: Some(root),
+            tmux: None,
+            rewake_cap: "",
+            sets: true,
+            faulted: false,
+            claude_pid: None,
+        };
+        Session.on(&ev, &cx).expect("a whole read")
+    }
+
+    /// #2676: a /clear's SessionStart, on a pane whose @cockpit_session is the old id, links the
+    /// new session's inbox to the old one's: msg/<new hex>.prev holds the old id and a newline,
+    /// 0600 in a 0700 msg/. It is made once, so a link there already stays, and a link at its name
+    /// is not followed.
+    #[test]
+    fn a_clear_links_the_new_sessions_inbox_to_the_old_ones() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = crate::hook::apply::tests::fixture("clearlink");
+        let root = f.0.join("tmux-cockpit");
+        let mode = |p: &std::path::Path| std::fs::symlink_metadata(p).map(|m| m.permissions().mode() & 0o777).ok();
+        crate::hook::apply::apply(&root, &started("clear", OLD, &root).files);
+        let link = root.join(format!("msg/{}.prev", ID.replace('-', "")));
+        assert_eq!(std::fs::read_to_string(&link).ok(), Some(format!("{OLD}\n")));
+        assert_eq!((mode(&root.join("msg")), mode(&link)), (Some(0o700), Some(0o600)));
+        let other = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
+        crate::hook::apply::apply(&root, &started("clear", other, &root).files);
+        assert_eq!(std::fs::read_to_string(&link).ok(), Some(format!("{OLD}\n")), "made once");
+        std::fs::remove_file(&link).unwrap();
+        std::fs::write(f.0.join("victim"), "keep").unwrap();
+        std::os::unix::fs::symlink(f.0.join("victim"), &link).unwrap();
+        crate::hook::apply::apply(&root, &started("clear", OLD, &root).files);
+        assert_eq!(std::fs::read_to_string(f.0.join("victim")).ok().as_deref(), Some("keep"));
+        let names: Vec<_> = std::fs::read_dir(root.join("msg"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "no temp is left: {names:?}");
+    }
+
+    /// #2676: only a /clear links, and only from an old session id the pane holds that is not the
+    /// new one: startup, resume, compact and fork plan no link, nor does a clear on a pane with no
+    /// session, one that is no session id, or the same id.
+    #[test]
+    fn no_link_but_a_clears_from_another_session_id() {
+        let f = crate::hook::apply::tests::fixture("nolink");
+        let root = f.0.join("tmux-cockpit");
+        for source in ["startup", "resume", "compact", "fork"] {
+            assert!(started(source, OLD, &root).files.is_empty(), "{source}");
+        }
+        let upper = OLD.to_uppercase();
+        for cur in ["", "old", ID, upper.as_str()] {
+            assert!(started("clear", cur, &root).files.is_empty(), "{cur:?}");
+        }
+    }
 }
