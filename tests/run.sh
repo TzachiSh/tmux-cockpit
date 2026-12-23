@@ -22715,10 +22715,11 @@ else
     gt_run gate-end.sh "$GT/none.conf" - TERM; is "nor a TERM" "2||-|-|-|up up" "$gt_out"
     # kill-server returns before its server has ended (#2319). This tmux widens that gap to a
     # second: its kill-server moves the socket aside, so the trap's rm leaves it, and returns.
-    gt_tl=$(tq "$TMUX_REAL")
+    # The socket is the suite's folder and the name, as gt_out's own test reads it: a stalled
+    # tmux could answer a question with nothing.
+    gt_tl=$(tq "$TMUX_REAL") gt_sd=$(tq "$SOCKDIR")
     printf '%s\n' '#!/bin/sh' 'case "$*" in *kill-server*)' \
-        "    s=\$($gt_tl -L \"\$2\" display -p '#{socket_path}') || exit 1" \
-        "    mv \"\$s\" \"\$s.late\" || exit 1" \
+        "    s=$gt_sd/\"\$2\"; mv \"\$s\" \"\$s.late\" || exit 1" \
         "    (sleep 1; $gt_tl -S \"\$s.late\" kill-server; rm -f \"\$s.late\") >/dev/null 2>&1 &" \
         '    exit 0 ;;' 'esac' "exec $gt_tl \"\$@\"" > "$GT/bin/tmux"
     chmod +x "$GT/bin/tmux"; gt_run gate-end.sh "$GT/none.conf" -; rm -f "$GT/bin/tmux"
@@ -22729,7 +22730,7 @@ else
     is "no hold is left running" "" "$(until_out '' gt_alive; gt_alive)"
 fi
 for gt_s in $SOCKS; do case $gt_s in cockpit-gate-*) kill_sock "$gt_s" ;; esac; done
-unset -f gt_up gt_run gt_alive; unset GT gt_p gt_out gt_sk gt_s gt_tl
+unset -f gt_up gt_run gt_alive; unset GT gt_p gt_out gt_sk gt_s gt_tl gt_sd
 
 echo "== tests/only.sh, tests/changed.sh: no HUP, INT or TERM cuts an exit trap short (#1171) =="
 # Both set an EXIT trap and nothing on HUP, INT or TERM, the shape par.sh had (#1127): bash then
