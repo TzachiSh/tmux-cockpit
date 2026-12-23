@@ -5852,36 +5852,6 @@ unset -f ow ow_tool ow_stop ow_has ow_cmd ow_cut
 "$TMUX_REAL" -L "$OW" kill-server >/dev/null 2>&1
 fi
 
-echo "== worktree in the branch label =="
-wtroot=$(mktmpd)
-# Build a throwaway repo instead of borrowing a real one. Pointing this at
-# "$HOME/Henosis" made the block skip on every machine without that path, and
-# on the one machine that had it the test created a branch and a worktree
-# inside live work. Everything here lives under $wtroot and dies with it.
-wtrepo="$wtroot/repo"
-if git init -q "$wtrepo" >/dev/null 2>&1 &&
-   git -C "$wtrepo" -c user.email=test@example.invalid -c user.name=cockpit \
-       commit -q --allow-empty -m init >/dev/null 2>&1 &&
-   git -C "$wtrepo" worktree add -q "$wtroot/wt" -b cockpit-test-wt >/dev/null 2>&1; then
-    b=$("$DIR/scripts/tmux-where" branch 1 "$wtrepo" claude 2>/dev/null | plain)
-    case "$b" in *"⑂"*) bad "normal repo shows no worktree mark" "no mark" "$b" ;;
-        *) ok "normal repo shows no worktree mark" ;;
-    esac
-    w=$("$DIR/scripts/tmux-where" branch 1 "$wtroot/wt" claude 2>/dev/null | plain)
-    case "$w" in *"⑂wt"*) ok "linked worktree is named" ;;
-        *) bad "linked worktree is named" "⑂wt" "$w" ;;
-    esac
-    case "$w" in *cockpit-test-wt*) ok "and its branch still shows" ;;
-        *) bad "and its branch still shows" "cockpit-test-wt" "$w" ;;
-    esac
-else
-    skip_ "no worktree mark on a normal repo"; skip_ "linked worktree is named"
-    skip_ "worktree branch shows"
-fi
-is "non-repo path stays empty" "" \
-    "$("$DIR/scripts/tmux-where" branch 1 /tmp claude 2>/dev/null | plain)"
-rm -rf "$wtroot"
-
 echo "== ssh destination parsing =="
 # Drive ssh_target with a real argv ARRAY. The previous tests faked a process
 # with `exec -a "ssh -p 2222 host"`, which puts the WHOLE string in argv[0] --
@@ -5916,8 +5886,11 @@ is "local path is ~-shortened" " ~"      "$("$DIR/scripts/tmux-where" path 1 "$H
 # or there may be no /proc at all. Fail closed instead.
 is "an ssh pane whose walk fails says ssh, not a local path" " 󰢹 ssh" \
    "$("$DIR/scripts/tmux-where" path 999999 /tmp/x ssh 2>&1 | plain)"
-is "and reports no branch for it"      "" \
-   "$("$DIR/scripts/tmux-where" branch 999999 "$DIR" ssh 2>&1 | plain)"
+# #2467: the branch has one way in, --set: the bar's format blanks it for an ssh pane, and the
+# direct "branch <pid> <path>" form is gone. It says the usage on stderr and exits 2.
+is "#2467: tmux-where branch with no --set says the usage and exits 2" \
+   "usage: tmux-where path <pane_pid> <pane_id> | path <pane_pid> <path> <command> | branch --set <pane_id>|2" \
+   "$(tw_e=$("$DIR/scripts/tmux-where" branch 999999 "$DIR" claude 2>&1 >/dev/null); echo "$tw_e|$?")"
 # The ordinary case is untouched: a non-ssh command never reaches the walk.
 is "a normal pane still shows its path" " /tmp/x" \
    "$("$DIR/scripts/tmux-where" path 999999 /tmp/x bash 2>&1 | plain)"
@@ -6143,7 +6116,6 @@ if [ -d "/proc/$$" ]; then
         sleep 0.1
     done
     is "an ssh pane is recognised from /proc" " 󰢹 30" "$(twh path "$WPID" "$WP" | plain)"
-    is "and has no branch" "" "$(twh branch "$WPID" "$WP" | plain)"
     tmux kill-window -t wherepane
     # pid_max+1 cannot be alive; 999999 can, and would read a stranger's /proc.
     DEADPID=$(( $(cat /proc/sys/kernel/pid_max) + 1 ))
@@ -8176,6 +8148,20 @@ tmux -L "$INNER3" kill-server >/dev/null 2>&1
 fi
 
 echo "== tmux-where: detached HEAD and odd repos =="
+# The rules of the branch label that only the direct "tmux-where branch <pid> <path>" form had
+# rows for, read through branch --set, the bar's one way in (#2467): a pane whose @cockpit_dir
+# names each repo, its label read back from @cockpit_branch, its stderr beside it.
+if need_tmux "tmux-where odd repos"; then :; else
+OR="cockpit-or-$$"; SOCKS="$SOCKS $OR"; ORD=$(mktmpd); mkdir -p "$ORD/start"
+"$TMUX_REAL" -L "$OR" -f /dev/null new-session -d -s s -c "$ORD/start" >/dev/null 2>&1
+ORP=$("$TMUX_REAL" -L "$OR" display-message -p -t s: '#{pane_id}')
+or_set() {                    # <dir> [NAME=value...]: branch --set with @cockpit_dir <dir>: "stderr|label"
+    local d=$1 e
+    shift
+    "$TMUX_REAL" -L "$OR" set-option -p -t "$ORP" @cockpit_dir "$d" >/dev/null 2>&1
+    e=$(env "$@" TMUX="$SOCKDIR/$OR,0,0" "$DIR/scripts/tmux-where" branch --set "$ORP" 2>&1 >/dev/null)
+    printf '%s|%s' "$e" "$("$TMUX_REAL" -L "$OR" show-option -pqv -t "$ORP" @cockpit_branch)"
+}
 DH=$(mktmpd)
 (
   cd "$DH" || exit
@@ -8184,48 +8170,22 @@ DH=$(mktmpd)
   c=$(git commit-tree "$(git write-tree)" -m init); git update-ref refs/heads/main "$c"
   git symbolic-ref HEAD refs/heads/main; git reset -q --hard
 ) >/dev/null 2>&1
-sha=$(git -C "$DH" rev-parse HEAD)
-is "on a branch, the branch is shown" " main" \
-   "$("$DIR/scripts/tmux-where" branch 1 "$DH" claude 2>/dev/null | plain)"
-git -C "$DH" checkout -q --detach "$sha" 2>/dev/null
-# --abbrev-ref prints the literal word "HEAD" when detached, which reads as a
-# branch of that name; the label has to be the hash instead.
-d=$("$DIR/scripts/tmux-where" branch 1 "$DH" claude 2>/dev/null | plain)
-case "$d" in
-    *HEAD*) bad "detached HEAD shows a hash, not the word HEAD" "@${sha:0:7}" "$d" ;;
-    *"@${sha:0:7}"*) ok "detached HEAD shows a hash, not the word HEAD" ;;
-    *) bad "detached HEAD shows a hash, not the word HEAD" "@${sha:0:7}" "$d" ;;
-esac
+git -C "$DH" checkout -q --detach "$(git -C "$DH" rev-parse HEAD)" 2>/dev/null
+# --abbrev-ref prints the literal word "HEAD" when detached, which reads as a branch of that
+# name; the label has to be the hash instead.
+is "a detached HEAD gives branch --set its short hash, not the word HEAD" \
+   "|@$(git -C "$DH" rev-parse --short HEAD)" "$(or_set "$DH")"
 # A redirect's error goes to stderr unless 2>/dev/null comes before it.
 mkdir -p "$DH/locked"; echo "gitdir: x" > "$DH/locked/.git"; chmod 000 "$DH/locked/.git"
-is "an unreadable .git file is quiet, not a bash error" "" \
-   "$("$DIR/scripts/tmux-where" branch 1 "$DH/locked" claude 2>&1 >/dev/null)"
+is "an unreadable .git file gives branch --set no branch and says nothing" "|" "$(or_set "$DH/locked")"
 chmod 600 "$DH/locked/.git"
-# A path with no slash (#488): ${d%/*} leaves it as it is, so the walk up never ended. Each
-# call under timeout, from a dir with no repo, so a walk that spins fails its row (124).
-if command -v timeout >/dev/null 2>&1; then
-    DHN=$(mktmpd)
-    is "a relative path with no repo above it ends, its label empty" "x:0: .:0: ..:0: x/y:0:" \
-       "$(cd "$DHN" && for p in x . .. x/y; do
-            o=$(timeout 5 "$DIR/scripts/tmux-where" branch 1 "$p" claude 2>/dev/null); rc=$?
-            printf '%s:%s:%s ' "$p" "$rc" "$(printf '%s' "$o" | plain)"; done | sed 's/ $//')"
-    is "and . at a repo's root reads what its absolute path reads" \
-       "$("$DIR/scripts/tmux-where" branch 1 "$DH" claude 2>/dev/null | plain)" \
-       "$(cd "$DH" && timeout 5 "$DIR/scripts/tmux-where" branch 1 . claude 2>/dev/null | plain)"
-    rm -rf "$DHN"; unset DHN
-else
-    skip_ "a relative path with no repo above it ends, its label empty (no timeout)"
-    skip_ "and . at a repo's root reads what its absolute path reads (no timeout)"
-fi
 rm -rf "$DH"
-
-echo "== tmux-where: an inherited GIT_DIR or its kin never moves the detached hash (#522) =="
-# A dotfiles setup can export GIT_DIR into tmux's environment, which the status job
-# inherits. The label reads the pane's own .git, but a detached HEAD's hash comes from
-# git. Probed with plain git over git-env.sh's 12 names, three move what it prints:
-# GIT_DIR names another HEAD; GIT_COMMON_DIR brings that repo's config (core.abbrev)
-# and object store, which set the width; GIT_OBJECT_DIRECTORY brings the store alone.
-# So the other repo has core.abbrev 12 and 20000 more objects (width 8 at default).
+# #522: a dotfiles setup can export GIT_DIR into tmux's environment, which the hooks inherit.
+# The label reads the pane's own .git, but a detached HEAD's hash comes from git. Probed with
+# plain git over git-env.sh's 12 names, three move what it prints: GIT_DIR names another HEAD;
+# GIT_COMMON_DIR brings that repo's config (core.abbrev) and object store, which set the width;
+# GIT_OBJECT_DIRECTORY brings the store alone. So the other repo has core.abbrev 12 and 20000 more
+# objects (width 8 at default).
 WGE=$(mktmpd)
 (
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -8242,14 +8202,34 @@ for wge_var in GIT_DIR GIT_COMMON_DIR GIT_OBJECT_DIRECTORY; do
     wge_was="$(git -C "$WGE/other" rev-parse HEAD) $(cksum < "$WGE/other/.git/index")"
     case $wge_var in GIT_OBJECT_DIRECTORY) wge_val=$WGE/other/.git/objects ;;
         *) wge_val=$WGE/other/.git ;; esac
-    wge_got=$(env "$wge_var=$wge_val" "$DIR/scripts/tmux-where" branch 1 "$WGE/pane" claude \
-        2>/dev/null | plain)
-    is "$wge_var inherited: the detached hash is the pane's, the other repo untouched" \
-       " @$(git -C "$WGE/pane" rev-parse --short HEAD) $wge_was 0" \
+    "$TMUX_REAL" -L "$OR" set-option -pu -t "$ORP" @cockpit_branch >/dev/null 2>&1
+    wge_got=$(or_set "$WGE/pane" "$wge_var=$wge_val")
+    is "#522: $wge_var inherited: branch --set's detached hash is the pane's, the other repo untouched" \
+       "|@$(git -C "$WGE/pane" rev-parse --short HEAD) $wge_was 0" \
        "$wge_got $(git -C "$WGE/other" rev-parse HEAD) $(cksum < "$WGE/other/.git/index") \
 $(git -C "$WGE/other" --no-optional-locks status --porcelain | grep -c .)"
 done
 rm -rf "$WGE"; unset wge_var wge_val wge_was wge_got
+# read strips spaces and tabs but never \r, so a repo checked out on Windows put a raw carriage
+# return into the status line. git rev-parse never did.
+CR=$(mktmpd); git init -q "$CR" >/dev/null 2>&1
+printf 'ref: refs/heads/main\r\n' > "$CR/.git/HEAD"
+is "a CRLF .git/HEAD gives branch --set no carriage return" "|main" "$(or_set "$CR")"
+rm -rf "$CR"
+# The label cuts a branch at 24 characters, not bytes: printf '%.24s' cut a non-ASCII name
+# mid-codepoint, and invalid UTF-8 reached the status bar.
+U8=$(mktmpd); git init -q "$U8" >/dev/null 2>&1
+git -C "$U8" -c user.email=t@e -c user.name=t commit -q --allow-empty -m i >/dev/null 2>&1
+if git -C "$U8" checkout -q -b "feature/日本語のブランチ名ですとても長いです" 2>/dev/null; then
+    is "a long unicode branch reaches branch --set cut at 24 characters" \
+       "|feature/日本語のブランチ名ですとても長い" "$(or_set "$U8")"
+else
+    skip_ "a long unicode branch reaches branch --set cut at 24 characters"
+fi
+rm -rf "$U8"
+unset -f or_set
+"$TMUX_REAL" -L "$OR" kill-server >/dev/null 2>&1
+fi
 
 echo "== a script reached through a relative link or a chain of links finds its lib/ (#1283) =="
 # readlink prints a link's target as written. Each script read a relative target from the
@@ -8279,12 +8259,11 @@ is "a relative link: tm's lookup, cut by its own case, loads its lib before -h" 
 (
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
   git init -q -b main "$RLK/g" && : > "$RLK/g/a" && git -C "$RLK/g" add a &&
-      git -C "$RLK/g" commit -q -m g && git -C "$RLK/g" checkout -q --detach
+      git -C "$RLK/g" commit -q -m g
 ) >/dev/null 2>&1
-is "a relative link: a lookup inside a function loads its lib (the detached hash)" \
-    " @$(git -C "$RLK/g" rev-parse --short HEAD)" \
-    "$(cd "$RLK/u/v/w/x" && "$RLK/a/b/bin/tmux-where" branch 1 "$RLK/g" claude 2>/dev/null |
-        plain)"
+is "a relative link: tmux-where's lookup loads its lib (pane.sh's refusal of %1x)" \
+    "tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged" \
+    "$(cd "$RLK/u/v/w/x" && "$RLK/a/b/bin/tmux-where" branch --set %1x 2>&1 >/dev/null)"
 # agent-state and tmux-review hand on sibling scripts, which sit beside the real file. A copy of
 # each beside stub siblings shows the folder they were looked for in. tmux is a stub here. Its
 # popup leaves 21, approved, in the review's rc, whatever the popup's command says (#1441).
@@ -8330,9 +8309,9 @@ cp "$DIR/scripts/tmux-open-path" "$DIR/scripts/tmux-where" "$RLK/z/scripts/"
 is "a bare name, no link: a lookup at the top of the script loads its lib" "$RLK/o/README.md::" \
     "$(cd "$RLK/z/scripts" &&
         bash tmux-open-path --dry-run "$RLK/o" 'see README.md ok' 2>/dev/null)"
-is "a bare name, no link: a lookup inside a function loads its lib (the detached hash)" \
-    " @$(git -C "$RLK/g" rev-parse --short HEAD)" \
-    "$(cd "$RLK/z/scripts" && bash tmux-where branch 1 "$RLK/g" claude 2>/dev/null | plain)"
+is "a bare name, no link: tmux-where's lookup loads its lib (pane.sh's refusal of %1x)" \
+    "tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged" \
+    "$(cd "$RLK/z/scripts" && bash tmux-where branch --set %1x 2>&1 >/dev/null)"
 # cockpit-board, cockpit-panel and tui-fetch take the plugin root as the parent of their own
 # folder (#1290), and cockpit-info finds lib/ beside its real file (#2107). Through a link that
 # was the link's folder, and their first lib failed to load (exit 1). An unknown option is
@@ -13127,28 +13106,6 @@ is "and the real single-line payload still matches" "needs-input" "$(sv)"
 st request off "$PANE"
 fi
 
-# `read` strips spaces and tabs but never \r, so a repo checked out on Windows
-# put a raw carriage return into the status line. git rev-parse never did.
-CR=$(mktmpd); git init -q "$CR" >/dev/null 2>&1
-printf 'ref: refs/heads/main\r\n' > "$CR/.git/HEAD"
-is "a CRLF .git/HEAD does not leak a carriage return" " main" \
-   "$("$DIR/scripts/tmux-where" branch 1 "$CR" claude)"
-rm -rf "$CR"
-
-# printf '%.24s' counts BYTES, so a non-ASCII branch name was cut mid-codepoint
-# and invalid UTF-8 reached the status bar.
-U8=$(mktmpd); git init -q "$U8" >/dev/null 2>&1
-git -C "$U8" -c user.email=t@e -c user.name=t commit -q --allow-empty -m i >/dev/null 2>&1
-if git -C "$U8" checkout -q -b "feature/日本語のブランチ名ですとても長い" 2>/dev/null; then
-    u=$("$DIR/scripts/tmux-where" branch 1 "$U8" claude)
-    if printf '%s' "$u" | iconv -f utf-8 -t utf-8 >/dev/null 2>&1
-    then ok "a long unicode branch stays valid UTF-8"
-    else bad "a long unicode branch stays valid UTF-8" "valid UTF-8" "$u"; fi
-else
-    skip_ "a long unicode branch stays valid UTF-8"
-fi
-rm -rf "$U8"
-
 # tmux-where and tmux-open-path were guarded; tmux-branch was the last one left
 # dereferencing a bare $HOME under set -u.
 HB=$(mktmpd); git init -q "$HB" >/dev/null 2>&1
@@ -13184,7 +13141,7 @@ is "an unknown option is rejected" "2" "$?"
 # silently, on every redraw, forever.
 SPC=$(mktmpd)/"my plugins"; mkdir -p "$SPC"
 cp -r "$DIR/scripts" "$SPC/" 2>/dev/null
-sh -c "'$SPC/scripts/tmux-where' branch 1 '$DIR' claude" >/dev/null 2>&1
+sh -c "'$SPC/scripts/tmux-where' path 1 '$DIR' claude" >/dev/null 2>&1
 is "a spaced plugin path still runs the status script" "0" "$?"
 rm -rf "$(dirname "$SPC")"
 
