@@ -630,14 +630,17 @@ tq() {
 # "cockpit-tui: panes: <why>" on stderr, when agent is asked with no agent list, and when
 # <mode-file> holds cut, for a listing tmux cut three times: those words hold a tab, which the
 # reader's cleaning must blank. With stale it answers as a board older than the plugin does, exit
-# 2 and "cockpit-tui: unknown screen panes". A name it does not know, one asked twice, or none is
-# exit 2. Any other call goes to <binary>, and with none it fails.
+# 2 and "cockpit-tui: unknown screen panes". With term it sends TERM to the pid in
+# <mode-file>.pid, then answers, so the caller takes the signal while it waits on the call. A name
+# it does not know, one asked twice, or none is exit 2. Any other call goes to <binary>, and with
+# none it fails.
 panes_stand() {
     { printf '#!/bin/sh\nif [ "$1" != panes ]; then\n'
       if [ -n "${3:-}" ]; then printf '    exec %s "$@"\n' "$(tq "$3")"; else printf '    exit 127\n'; fi
       printf 'fi\ncase "$(cat %s 2>/dev/null)" in\n' "$(tq "$2")"
       printf '    cut) printf "cockpit-tui: panes: tmux cut the pane listing\\tthree times\\n" >&2; exit 1 ;;\n'
-      printf '    stale) echo "cockpit-tui: unknown screen panes" >&2; exit 2 ;;\nesac\n'
+      printf '    stale) echo "cockpit-tui: unknown screen panes" >&2; exit 2 ;;\n'
+      printf '    term) kill -TERM "$(cat %s)" ;;\nesac\n' "$(tq "$2.pid")"
       cat <<'PANESEOF'
 case ",$2," in ,,|*,,*) echo "cockpit-tui: panes: no name" >&2; exit 2 ;; esac
 seen=,
@@ -5593,17 +5596,27 @@ is "#1658: a PostToolUse Edit records its file_path" "$OWDIR/f" \
 # The mark: f is now B's alone.
 is "#1658: a pane's ◆ leaves out a file only another live session wrote" "" \
     "$(ow_stop "$OWA" "$OWU1")"
+# #2718: a TERM to tmux-review --delta while writes_elsewhere's pane listing runs: it ends by that
+# signal, and the listing's temp file goes with it. The stand-in sends it from inside the call.
+OWT=$(mktmpd); echo term > "$OWST/pmode"
+owterm=$(TMUX="$OWSP,0,0" TMUX_PANE=$OWA XDG_STATE_HOME="$OWST" COCKPIT_TUI_BIN="$OWBIN" TMPDIR="$OWT" \
+    bash -c 'echo $$ > "$1"; shift; exec "$@"' _ "$OWST/pmode.pid" "$DIR/scripts/tmux-review" --delta "$OWA" \
+    </dev/null >/dev/null 2>&1; echo "rc=$?")
+rm -f "$OWST/pmode" "$OWST/pmode.pid"
+is "#2718: a TERM during --delta's pane listing ends it by that signal and leaves no temp file" \
+    "rc=143 files=0" "$owterm files=$(ls -A "$OWT" | wc -l | tr -d ' ')"
 is "#2718: B's row cut in the pane list keeps A's mark as it was and says why" \
-    "|the pane list cannot be read: tmux cut the pane listing three times" "$(ow_cut "$OWB")"
+    "|cockpit-tui panes id,session,agent exited 1: cockpit-tui: panes: tmux cut the pane listing three times" \
+    "$(ow_cut "$OWB")"
 "$TMUX_REAL" -L "$OW" set -gu @cockpit_agents_glob
 is "#2718: with no agent list the pane list cannot be read: A's mark stays as it was and says why" \
-    "|the pane list cannot be read: the agent list is empty" \
+    "|cockpit-tui panes id,session,agent exited 1: cockpit-tui: panes: the agent list is empty" \
     "$(ow_stop "$OWA" "$OWU1")|$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
 "$TMUX_REAL" -L "$OW" set -g @cockpit_agents_glob \
     '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
 echo stale > "$OWST/pmode"
 is "#2718: a board with no pane listing keeps A's mark as it was, and the reason names the fix" \
-    "|the pane list cannot be read: cockpit-tui is older than the plugin: run make tui" \
+    "|cockpit-tui is older than the plugin: run make tui" \
     "$(ow_stop "$OWA" "$OWU1")|$("$TMUX_REAL" -L "$OW" show-option -pqv -t "$OWA" @cockpit_review_err)"
 rm -f "$OWST/pmode"
 is "#1658: the pane of the session that wrote it gets the ◆" "pending" "$(ow_stop "$OWB" "$OWU2")"
@@ -5627,7 +5640,8 @@ is "#1658: a file both sessions wrote flags both panes, the earlier writer's too
 # is cut, which would make the file B's alone.
 ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
 is "#2718: A's own row cut in the pane list keeps A's mark as it was and says why" \
-    "pending|the pane list cannot be read: tmux cut the pane listing three times" "$(ow_cut "$OWA")"
+    "pending|cockpit-tui panes id,session,agent exited 1: cockpit-tui: panes: tmux cut the pane listing three times" \
+    "$(ow_cut "$OWA")"
 rm -f -- "$OWL/$OWU1"
 printf 'e\n' > "$OWDIR/f"
 ow_tool PostToolUse "$OWU2" Write file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" post-tool
@@ -16042,7 +16056,7 @@ is "#2718: tui_panes keeps the board's stderr out of the rows" "rows[%5"$'\037'"
 is "#2718: tui_panes gives a failed call's stderr to its line" \
    "rc=1[cockpit-tui panes id,state exited 1: boom]" "$(jq_lib "$JQD/boom")"
 # #2718: tui_panes removes its stderr file before it returns, after rows and after a failed call:
-# TMPDIR, empty before, is empty again. Read inside the call's shell, before its EXIT trap runs.
+# TMPDIR, empty before, is empty again, read inside the call's shell: tui_panes arms no trap.
 jq_tmp() {                    # jq_tmp <board>: rc=<tui_panes' return> files=<left in TMPDIR>
     rm -rf "$JQD/t"; mkdir "$JQD/t"
     ( unset TUI_RC TUI_VER TUI_SHELL
@@ -16057,6 +16071,17 @@ is "#2718: tui_panes leaves no file in TMPDIR after a call that gives rows" "rc=
    "$(jq_tmp "$JQD/warn")"
 is "#2718: tui_panes leaves no file in TMPDIR after a failed call" "rc=1 files=0" \
    "$(jq_tmp "$JQD/boom")"
+# #2718: a TERM to tmux-jump while its pane listing runs: it ends by that signal, and the
+# listing's temp file goes with it. The board sends it from inside the call, then answers.
+{ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\n' "$jqv"
+  printf 'kill -TERM "$(cat %s)"\n' "$(tq "$JQD/jpid")"
+  printf '%s\n' "printf '%%5\\037\\037\\n'" 'exit 0'; } > "$JQD/term"
+chmod +x "$JQD/term"; rm -rf "$JQD/t"; mkdir "$JQD/t"
+jqt=$(env TMPDIR="$JQD/t" TMUX="$SOCKDIR/$JJ,0,0" COCKPIT_TUI_BIN="$JQD/term" \
+    bash -c 'echo $$ > "$1"; shift; exec "$@"' _ "$JQD/jpid" "$DIR/scripts/tmux-jump" "$JP1" jj-client \
+    </dev/null >/dev/null 2>&1; echo "rc=$?")
+is "#2718: a TERM during tmux-jump's pane listing ends it by that signal and leaves no temp file" \
+   "rc=143 files=0" "$jqt files=$(ls -A "$JQD/t" | wc -l | tr -d ' ')"
 # #2718: with no temp file of its own tui_panes runs no verb and says why. A mktemp first on PATH
 # answers, for a file, a file of the user's with a line in it, as #1322's block does: own_tmpfile
 # refuses it, and the file stays as it was. The board logs its argv: --version alone.
@@ -34156,7 +34181,8 @@ kv_run() {
     [ $# -lt 2 ] || printf '%s\n' "$2" > "$KD/expect"
     [ "${KV_LINK:-}" != 1 ] || : > "$KD/link"
     "$TMUX_REAL" -L "$KV" new-window -d -t t: \
-        "${KV_SHIM:+export PATH=\"$KV_SHIM:\$PATH\"; }env COCKPIT_TUI_BIN=$(tq "$KD/bin") \
+        "${KV_SHIM:+export PATH=\"$KV_SHIM:\$PATH\"; }${KV_TERM:+$(tq "$KD/pidrun") }env \
+${KV_TERM:+TMPDIR=$(tq "$KD/tmp") }COCKPIT_TUI_BIN=$(tq "$KD/bin") \
 XDG_STATE_HOME=$(tq "$KD/state") COCKPIT_LOG=$(tq "$KD/tui.log") \
 $(tq "$KD/p/scripts/cockpit-board"); echo x > $(tq "$KD/done")"
     until_file "$KD/done" 'x'
@@ -34227,7 +34253,7 @@ is "#2718: a pane listing cut after the kill says it cannot tell, the pane by it
 KV_SHIM=; rm -f "$KD/pmode" "$KD/nokill"
 is "#2718: and the pane is still there" "alive" "$(kv_alive "$P")"
 is "#2718: and the log names no kill of it, and has the listing's words" "0 1" \
-    "$(grep -c -F "killed pane $P " "$KD/tui.log") $(grep -c -F 'cockpit-tui: panes: tmux cut the pane listing' "$KD/tui.log")"
+    "$(grep -c -F "killed pane $P " "$KD/tui.log") $(grep -c -F "could not tell if pane $P in window $PW (lbl${P#%}) closed: cockpit-tui panes id exited 1: cockpit-tui: panes: tmux cut the pane listing three times" "$KD/tui.log")"
 # #2718: a board older than the plugin has no pane listing: the kill lands, but the note cannot
 # tell, and the log line has stale_fix's fix.
 P2=$(kv_win vic-old); P2W=$(kv_id "$P2"); echo stale > "$KD/pmode"
@@ -34237,6 +34263,16 @@ is "#2718: after a kill, a board with no pane listing says it cannot tell, the p
 rm -f "$KD/pmode"
 is "#2718: and the log line has the fix for a board older than the plugin" "1" \
     "$(grep -c -F "could not tell if pane $P2 in window $P2W (lbl${P2#%}) closed: cockpit-tui is older than the plugin: run make tui" "$KD/tui.log")"
+# #2718: a TERM to the board while its kill's pane listing runs: it ends by that signal, and its
+# folder and the listing's temp file go with it. The stand-in sends it from inside the call.
+printf '#!/usr/bin/env bash\n( echo "$BASHPID" > %s; exec "$@" ); echo "$?" > %s\n' \
+    "$(tq "$KD/pmode.pid")" "$(tq "$KD/rc")" > "$KD/pidrun"
+chmod +x "$KD/pidrun"; mkdir -p "$KD/tmp"; rm -f "$KD/rc"
+P3=$(kv_win vic-term); P3W=$(kv_id "$P3"); echo term > "$KD/pmode"; KV_TERM=1
+kv_run "kill $P3" "$P3 $P3W" >/dev/null
+KV_TERM=; rm -f "$KD/pmode" "$KD/pmode.pid"
+is "#2718: a TERM during the kill's pane listing ends the board by it and leaves no temp file" \
+    "rc=143 files=0" "rc=$(cat "$KD/rc" 2>/dev/null) files=$(ls -A "$KD/tmp" | wc -l | tr -d ' ')"
 
 V=$(kv_win vic-two)
 case "$(kv_run "kill $V" "$V $BW")" in
