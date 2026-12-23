@@ -245,7 +245,12 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
             match v {
                 Ok(v) => match gate(v, crate::data::launch) {
                     Ok(true) => ends(verb, edge(v, None, out)),
-                    Ok(false) => Exit::Nested,
+                    Ok(false) => {
+                        if matches!(v, Call::Launch) {
+                            nested_launch();
+                        }
+                        Exit::Nested
+                    }
                     Err(why) => ends(verb, edge(v, Some(why), out)),
                 },
                 Err(why) => refuse(&why),
@@ -253,6 +258,19 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
         }
         _ => refuse("use hook --abi, or hook --abi <N> <verb>"),
     }
+}
+
+/// #2797: `launch`'s answer for a nested claude, one line in the log, so a person can see that its
+/// caller wrote nothing on the pane: agent-state's account-mod asks it before each word of the
+/// account mod, and agent-context before its status line. The pane is TMUX_PANE when [`env::pane`]
+/// takes it, `-` when it does not. A nested claude's hook verbs log nothing, as each of its events
+/// would add a line.
+fn nested_launch() {
+    let pane = env::pane(std::env::var_os("TMUX_PANE").as_deref()).ok().flatten();
+    crate::data::log(&format!(
+        "hook launch {}: a nested claude, so the caller writes nothing on the pane",
+        pane.as_deref().unwrap_or("-")
+    ));
 }
 
 fn refuse(why: &str) -> Exit {

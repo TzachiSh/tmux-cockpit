@@ -521,9 +521,14 @@ runs inherits the pane's `TMUX_PANE` and loads the mod too, so without the
 gate its `loaded` would name itself on the pane and its `held` would drop
 the pane's bill. Under such a claude each word writes nothing, prints
 `agent-state account-mod: a nested claude marks nothing on the pane it
-inherited, so <word> was not written` and exits 0. A gate that fails, as a
-walk that cannot read a process does, writes nothing: `account-mod` prints
-why and exits 2.
+inherited, so <word> was not written` and exits 3, and the gate puts
+`hook launch %N: a nested claude, so the caller writes nothing on the pane`
+in the cockpit's log. The mod in that claude keeps the word as told and says
+nothing: its `loaded` is not tried again, and its `held` reads the pane's
+bill again, finds it, and says no bill dropped. Its requests still go on the
+account the pane is billed to, as the pane's own do, and a token it refuses
+is still refused to that claude. A gate that fails, as a walk that cannot
+read a process does, writes nothing: `account-mod` prints why and exits 2.
 
 agent-state writes `loaded` as `loaded <pid>:<start>`: the claude process the
 mod runs in, and that process's start time (#2290, #2646). The mod names its claude

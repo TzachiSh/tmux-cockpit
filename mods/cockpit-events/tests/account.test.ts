@@ -27,6 +27,8 @@ const KEEP_644 = { exitCode: 1, stdout: 'file mode 644, not 600\n' }
 const NO_KEEP = 'world has no keep for token-kept'
 // what agent-state account-mod held says on exit 4, a write it could not check (#2774)
 const UNSURE = 'agent-state account-mod: tmux cut the pane listing three times, so held could not be checked'
+// what agent-state account-mod says under a nested claude (#2797)
+const NESTED_SAID = 'agent-state account-mod: a nested claude marks nothing on the pane it inherited, so held was not written'
 // what agent-state token-kept answers for a board older than the plugin (lib/tui.sh, TUI_BUILD_MSG)
 const STALE = 'agent-state token-kept: cockpit-tui is older than the plugin: run make tui'
 
@@ -45,9 +47,9 @@ type World = {
   read?: 'throw' // the token file cannot be read
   store?: 'get' | 'set' // the store rejects a read, or a write
   nopane?: boolean // TMUX_PANE unset
-  // agent-state cannot be run, exits 1, exits 1 once gate opens, or exits 4, a held it wrote and could
-  // not check (#2774)
-  state?: 'throw' | 'fail' | 'hang' | 'unsure'
+  // agent-state cannot be run, exits 1, exits 1 once gate opens, exits 4, a held it wrote and could
+  // not check (#2774), or exits 3, a nested claude's, which marks nothing (#2797)
+  state?: 'throw' | 'fail' | 'hang' | 'unsure' | 'nested'
   gate?: Promise<void> // what a hanging agent-state waits for
   redact?: 'throw' // session.redact rejects
   // #2646: what $.process.hookEnv() gives as CLAUDE_PID ('4242' when unset), none at all, or a
@@ -115,6 +117,7 @@ function world($: Engine, on: On, w: World = {}) {
       if (w.state === 'hang') return w.gate!.then(() => failed)
       if (w.state === 'fail') return failed
       if (w.state === 'unsure') return { ...RUN, exitCode: 4, stderr: `${UNSURE}\nmore\n` }
+      if (w.state === 'nested') return { ...RUN, exitCode: 3, stderr: `${NESTED_SAID}\n` }
       return RUN
     }
     throw new Error(`no such command here: ${cmd}`)
@@ -291,6 +294,26 @@ test('a held mark that drops a bill says so on the transcript, once', async ($, 
     `cockpit: ${w.pane}'s bill to 2 was dropped: Claude Code's built-in guard keeps the account ` +
     "mod off this pane's model requests, so they go on its login."
   expect(w.logs).toEqual([{ text, to: 'transcript' }])
+})
+
+// #2797: under a nested claude agent-state writes no mark and exits 3. The mod says nothing of it,
+// and its held, which wrote nothing, says no bill dropped while the pane's bill stays named.
+test("a nested claude's held, which agent-state does not write, says nothing and runs once", async ($, on) => {
+  const w = world($, on, { state: 'nested', bills: ['2', '2', '2'] })
+  await w.turn()
+  await w.turn()
+  expect(w.told).toEqual([w.mark('held')])
+  expect(w.logs).toEqual([])
+})
+
+// #2797: a nested claude's loaded, which agent-state does not write, is not tried again at the
+// turn end, and no restart is said.
+test("a nested claude's loaded is not tried again and says nothing", async ($, on) => {
+  const w = world($, on, { state: 'nested', bill: '' })
+  expect(await w.ask()).toEqual({ status: 200 })
+  await w.turn()
+  expect(w.told).toEqual([w.mark('loaded')])
+  expect(w.logs).toEqual([])
 })
 
 // #2774: agent-state's exit 4 is a held it wrote and could not check, said as such, and a bill

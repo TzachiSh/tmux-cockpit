@@ -27,6 +27,8 @@ const ACCOUNT = /^[A-Za-z0-9_-]+$/
 const US = String.fromCharCode(31)
 const STATE = '/../../scripts/agent-state'
 const RUN_MS = 1500
+// agent-state account-mod's exit under a nested claude, which marks nothing (#2797).
+const NESTED = 3
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
 const NO_PANE = 'cockpit: the account mod writes no mark: TMUX_PANE is not set'
@@ -91,8 +93,9 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // first word and its option, never the account or the why, and ends with how.then when there is
 // one. Exit 4 is held's write that agent-state could not check (#2774), so its line says the mark
 // could not be checked, and a held run that rejects says it may not have been written, as a run
-// still going at RUN_MS may have written it. Every other failure says it was not written. True
-// when this call wrote the word.
+// still going at RUN_MS may have written it. Exit 3 is a nested claude's, which writes nothing on
+// the pane it inherited (#2797): kept as told and said nowhere, as the cockpit's log says it.
+// Every other failure says it was not written. True when this call wrote the word.
 async function tell($, pane, option, words, how = {}) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
@@ -121,6 +124,14 @@ async function tell($, pane, option, words, how = {}) {
         failing.delete(key)
         told.set(at, word)
         return true
+      }
+      // #2797: this claude is a nested one, a claude -p that a turn's Bash runs: agent-state wrote
+      // nothing on the pane it inherited, which the cockpit's log says. The word is kept as told,
+      // so it is not run again, and the call says nothing and wrote nothing: held then reads the
+      // pane's bill again and finds it there, and loaded is not tried again.
+      if (r.exitCode === NESTED) {
+        told.set(at, word)
+        return false
       }
       if (r.exitCode === 4) done = 'could not be checked'
       why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
@@ -220,10 +231,10 @@ export async function accountTurn($, e) {
 
 // loaded: at a main turn's end, the loaded write the session's first engine request started
 // (engine), awaited, and tried once more when it did not write the mark: here alone, never in a
-// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0. A
-// retry that fails too is said once per pane, with the restart that a pane with no loaded mark gets
-// at its next switch (fleet::switch_way). Once a session: the write is forgotten after its turn
-// end.
+// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0,
+// or 3 under a nested claude, which writes nothing and is not tried again (#2797). A retry that
+// fails too is said once per pane, with the restart that a pane with no loaded mark gets at its
+// next switch (fleet::switch_way). Once a session: the write is forgotten after its turn end.
 async function loaded($, pane) {
   const started = loading.get(pane)
   if (started === undefined) return

@@ -30286,7 +30286,7 @@ is "account-mod loaded whose accounts claude exits otherwise, or whose lib/tui.s
     "agent-state account-mod: cockpit-tui accounts claude exited 3: it broke, so loaded was not written|rc=2;agent-state account-mod: lib/tui.sh did not load, so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo;$ammt $(amm_opts)"
 # #2797: each word asks cockpit-tui's launch gate before it writes. A board whose gate answers 4,
-# a nested claude's, writes nothing and exits 0; one whose gate fails, as a walk that cannot read
+# a nested claude's, writes nothing and exits 3; one whose gate fails, as a walk that cannot read
 # a process does, writes nothing and exits 2 with its words.
 printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }' 'exit 4' \
     > "$ammd/nest"
@@ -30296,7 +30296,7 @@ chmod +x "$ammd/nest" "$ammd/unread"
 ammo="$(AMM_BIN="$ammd/nest" amm_run "$amma" refused 2 'it was answered 401')"
 ammo="$ammo;$(AMM_BIN="$ammd/unread" amm_run "$amma" on 2)"
 is "#2797: account-mod writes nothing where the launch gate says nested or fails, and says which" \
-    "agent-state account-mod: a nested claude marks nothing on the pane it inherited, so refused was not written|rc=0;agent-state account-mod: cockpit-tui hook launch exited 1: cockpit-tui: hook: cannot read the parent of process 9, so on was not written|rc=2 $amma=/ $ammb=/" \
+    "agent-state account-mod: a nested claude marks nothing on the pane it inherited, so refused was not written|rc=3;agent-state account-mod: cockpit-tui hook launch exited 1: cockpit-tui: hook: cannot read the parent of process 9, so on was not written|rc=2 $amma=/ $ammb=/" \
     "$ammo $(amm_opts)"
 unset -f ammg
 ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
@@ -39243,7 +39243,8 @@ case $1 in
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -a ;;
     -a) for w in loaded 'refused 3 it-was-answered-401' held; do
             # shellcheck disable=SC2086  # the word and its arguments, split
-            CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" $w 2>> "$NS_MARK.err"
+            CLAUDE_PID=$$ COCKPIT_LOG="$NS_MARK.log" "$NS_DIR/scripts/agent-state" account-mod \
+                "$TMUX_PANE" $w 2>> "$NS_MARK.err"
             printf '%s ' "$?" >> "$NS_MARK.rc"
         done
         echo ok > "$NS_MARK"; exit 0 ;;
@@ -39298,15 +39299,15 @@ is "a nested claude -p's request for another pane sets it running (#2112)" "runn
     "$(tmux show-option -pqv -t "$NSP1" @panestate)"
 # #2797: the account mod's marks. The pane's own claude writes loaded, naming itself, and on 2;
 # then a claude -p it runs, which inherited TMUX_PANE and loads the mod too, writes loaded for its
-# own pid, refused and held. Each of its words exits 0 and says it marked nothing, and the pane
-# keeps its own claude's loaded and on 2.
+# own pid, refused and held. Each of its words exits 3, says it marked nothing and leaves one line
+# in the log, and the pane keeps its own claude's loaded and on 2.
 NSP8=$(ns_pane "$NSD/m8" - am)
 until_file "$NSD/m8" ok
 ns_c8=$(tmux display -p -t "$NSP8" '#{pane_pid}')
 ns_b8=$(tmux display -p -t "$NSP8" '#{@cockpit_bill_mod}|#{@cockpit_bill_said}')
 is "a nested claude -p's account-mod words leave the marks of the pane's own claude (#2797)" \
-    "loaded $ns_c8|on 2|rc 0 0 0 |3|own" \
-    "${ns_b8%%:*}|${ns_b8#*|}|rc $(cat "$NSD/m8.rc")|$(grep -c 'a nested claude marks nothing' "$NSD/m8.err")|own$(cat "$NSD/m8.own")"
+    "loaded $ns_c8|on 2|rc 3 3 3 |3|3|own" \
+    "${ns_b8%%:*}|${ns_b8#*|}|rc $(cat "$NSD/m8.rc")|$(grep -c 'a nested claude marks nothing' "$NSD/m8.err")|$(grep -c "hook launch $NSP8: a nested claude, so the caller writes nothing on the pane" "$NSD/m8.log")|own$(cat "$NSD/m8.own")"
 for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
