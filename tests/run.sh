@@ -24295,10 +24295,11 @@ is "#1803: the Release workflow runs on release tags only, never on a pull reque
             END { print n + 0 }' "$DIR/.github/workflows/cockpit-tui-release.yml")|$(
        grep -c '^pr-run-mode = "skip"$' "$DIR/dist-workspace.toml")"
 
-echo "== fetch_url: a download makes 3 requests at most, whatever the error (#1836) =="
+echo "== fetch_url: 3 requests with no pauses given, one more for each pause (#1836, #1803) =="
 # bootstrap.sh, tui-fetch and CI's download.sh download through scripts/lib/download.sh's
-# fetch_url. A stand-in that answers every request with 618 gets 3 of them, 2 s apart, and
-# fetch_url returns curl's 22. No network: the proxies are unset.
+# fetch_url. With no pauses given, a stand-in that answers every request with 618 gets 3 of them,
+# 2 s apart, and fetch_url returns curl's 22. Each pause given makes one more try, and CI's
+# download.sh passes its own pauses. No network: the proxies are unset.
 if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
     skip_ "fetch_url and an HTTP 618 to every request (needs python3 and curl)"
 else
@@ -24310,8 +24311,30 @@ fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
 standin_stop
 is "#1836: a 618 to every request: fetch_url makes 3 requests at most, then returns 22" \
     "22|3" "$fu_rc|$(grep -c . "$FU/si/served")"
+# #1803: each pause after the url makes one more try, and curl says why each one failed. A pause
+# that is not digits, or is empty, is refused before any request. Pauses of 0 here: CI's own are
+# below.
+standin_start "$FU/s6" "$FU" always
+fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
+        . "$DIR/scripts/lib/download.sh" || exit
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" 1 x >/dev/null 2>"$FU/errx"
+        echo "$?|$(grep -c . "$FU/s6/served")"
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" '' 1 >/dev/null 2>"$FU/erre"
+        echo "$?|$(grep -c . "$FU/s6/served")"
+        : > "$FU/s6/served"
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" 0 0 0 0 0 >/dev/null 2>"$FU/err6"
+        echo "$?|$(grep -c . "$FU/s6/served")")
+standin_stop
+is "#1803: a pause that is not digits, or empty: fetch_url returns 2 with no request, and says so" \
+    "2|0|fetch_url: a pause is whole seconds, not [x]|2|0|fetch_url: a pause is whole seconds, not []" \
+    "$(sed -n 1p <<<"$fu_rc")|$(cat "$FU/errx")|$(sed -n 2p <<<"$fu_rc")|$(cat "$FU/erre")"
+is "#1803: five pauses of 0 after the url: 6 requests, curl's reason for each, then 22" \
+    "22|6|6" "$(sed -n 3p <<<"$fu_rc")|$(grep -c 'returned error: 618' "$FU/err6")"
 unset FU fu_rc
 fi
+# shellcheck disable=SC2016  # download.sh's own line, read as written, not expanded here
+is "#1803: CI's download.sh makes 6 tries, 5, 10, 20, 40 and 60 s apart" "1" \
+    "$(grep -cxF 'fetch_url 120 "$1" "$2" 5 10 20 40 60' "$DIR/.github/download.sh")"
 # Every download in these three files runs fetch_url, and none runs curl itself. bootstrap.sh's
 # fetch_src, the tmux build's download, meets a 618 in no other row: the build's rows stub curl.
 fu_n() { grep -cE '^[^#]*fetch_url [0-9]+ ' "$1"; }
