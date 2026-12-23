@@ -134,11 +134,14 @@ fn defs() -> String {
 /// One sum's clause on target `t`: `opt` in scope `scope` becomes the expansion of the format
 /// `name`, written only when it differs. `num` compares as numbers, so an unset sum reads 0. A
 /// window's sum that expands empty is unset. The write is tested again and made once more if that
-/// fails, so a cut costs one more write.
+/// fails, so a cut costs one more write. A session's and the fleet's set carry -q: tmux expands the
+/// option name as a format, a cut reads it as "", and without -q that set would fail and drop the
+/// retest after it (#810). A window's set sits in an if body of its own, so its retest still runs.
 fn put(t: &str, scope: &str, opt: &str, name: &str, num: bool) -> String {
     let e = if num { "e|" } else { "" };
+    let q = if matches!(scope, "-" | "-g") { "q" } else { "" };
     let test = format!("#{{?#{{{e}==:#{{E:@cockpit_fmt_{name}}},#{{{opt}}}}},1,0}}");
-    let mut set = format!("set {scope}F -t {t} {opt} '#{{E:@cockpit_fmt_{name}}}'");
+    let mut set = format!("set {scope}{q}F -t {t} {opt} '#{{E:@cockpit_fmt_{name}}}'");
     if scope == "-w" {
         set = format!("if -F -t {t} '#{{E:@cockpit_fmt_{name}}}' {{ {set} }} {{ set -wu -t {t} {opt} }}");
     }
@@ -1509,7 +1512,7 @@ mod tests {
     fn a_sum_tests_again_after_its_write() {
         let c = put("%1", "-g", "@cockpit_fleet_nb", "nb", false);
         let test = "'#{?#{==:#{E:@cockpit_fmt_nb},#{@cockpit_fleet_nb}},1,0}'";
-        let set = "set -gF -t %1 @cockpit_fleet_nb '#{E:@cockpit_fmt_nb}'";
+        let set = "set -gqF -t %1 @cockpit_fleet_nb '#{E:@cockpit_fmt_nb}'";
         assert_eq!(
             c,
             format!(" ; if -F -t %1 {test} {{}} {{ {set} ; if -F -t %1 {test} {{}} {{ {set} }} }}")

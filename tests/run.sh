@@ -40832,6 +40832,44 @@ is "a failed tool's running with a config dir, in the hook's write: a cut on @pa
 is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+# #810: put's sets of the session's and the fleet's sums (tail in tui/src/panestate.rs). A cut
+# name failed master's bare set and dropped the retest after it, so that sum kept its old value
+# until the next event. With -q the cut name ends only that set, and the retest writes. The failed
+# tool's run above, with cheap formats of its own and every value put writes at 9 first, which no
+# format expands to, is cut at each clock call J of its write and of the calls after it, from CQW
+# on (a J before it cuts a read, and the hook writes nothing, as the rows above say). The read
+# takes every value put writes: the session's ▲ ✕ and cells, the fleet's ▲ ✕ and string, and the
+# window's state and ◆.
+cq810() {                     # the run's start: cqreset, the cheap formats, each value at 9
+    cqreset needs-input = ask ""
+    cqt set -g @cockpit_fmt_snb 1 \; set -g @cockpit_fmt_sne 2 \; set -g @cockpit_fmt_cells 7 \
+        \; set -g @cockpit_fmt_nb 3 \; set -g @cockpit_fmt_ne 4 \; set -g @cockpit_fmt_fleet f \
+        \; set -g @cockpit_fmt_review r \; set -t t: @cockpit_sess_nb 9 \; set -t t: @cockpit_sess_ne 9 \
+        \; set -t t: @cockpit_ctx_all 9 \; set -g @cockpit_fleet_nb 9 \; set -g @cockpit_fleet_ne 9 \
+        \; set -g @cockpit_fleet 9 \; set -w -t "$CQP" @cockpit_win_state 9 \
+        \; set -w -t "$CQP" @cockpit_win_review 9
+    : > "$CQD/inv"
+}
+CQ8F='#{@cockpit_sess_nb}|#{@cockpit_sess_ne}|#{@cockpit_ctx_all}|#{@cockpit_fleet_nb}'
+CQ8F="$CQ8F|#{@cockpit_fleet_ne}|#{@cockpit_fleet}|#{@cockpit_win_state}|#{@cockpit_win_review}"
+cq810; CQN=$(cqcount cqA)
+CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
+is "an uncut failed tool's write sets every value put writes" "1|2|7|3|4|f|running|r" \
+    "$(cqread "$CQ8F")"
+case $CQW in
+    ''|*[!0-9]*) bad "the failed tool's run has a write to cut" "its first clock call" "[$CQW]"
+        CQW=$((CQN + 2)) ;;
+    *) [ "$CQN" -ge "$CQW" ] || bad "the failed tool's write makes clock calls to cut" \
+        "J $CQW to $CQN" "$CQN calls in all" ;;
+esac
+cq8m=0 cq81=""
+for j in $(seq "$CQW" "$((CQN + 1))"); do
+    cq810; cqat "$j" cqA
+    g=$(cqread "$CQ8F") || { cq8m=$((cq8m + 1)); cq81="J=$j: $g"; break; }
+    case "|$g|" in *"|9|"*) cq8m=$((cq8m + 1)); [ -n "$cq81" ] || cq81="J=$j left [$g]" ;; esac
+done
+is "#810: a state write cut at any clock call leaves no session, fleet or window value stale" \
+    "0" "$cq8m${cq81:+, first $cq81 of J $CQW to $((CQN + 1))}"
 cqwalk_hook cqD needs-input running "" needs-input since
 is "a PermissionRequest's write: a cut on @panestate's own name is written again (#2719), and only a cut on the ask key's own name loses the key" \
     "bad=0 own=0 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
