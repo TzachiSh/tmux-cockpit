@@ -398,30 +398,27 @@ fn delta(review: &str, tool: Option<&Path>, pane: &str) -> (String, String) {
 
 /// The mark and its reason for `--delta`'s exit `rc` and its stderr `err`, from `review`, the mark
 /// now, by review-gate's table (#944, #959, #960, #1286, #2146): 0 pending, 1 none, and the rest keep
-/// the mark: 2 the diff cannot be read, 3 tmux-review cannot load, and any other cannot run, with
-/// the exit, then the first line of what tmux-review said, as for 5 its refusal of the board.
+/// the mark: 2 the first line of what tmux-review said, as the words of a pane list it could not
+/// read (#2718), and with none the diff cannot be read, 3 tmux-review cannot load, and any other
+/// cannot run, with the exit, then that first line, as for 5 its refusal of the board.
 fn of_exit(review: &str, rc: i32, err: &[u8]) -> (String, String) {
+    let said = String::from_utf8_lossy(err);
+    let line: String = said
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let line = line.trim();
     let why = match rc {
         0 => return ("pending".into(), String::new()),
         1 => return (String::new(), String::new()),
-        2 => "the diff cannot be read".into(),
+        2 if line.is_empty() => "the diff cannot be read".into(),
+        2 => line.to_string(),
         3 => "tmux-review cannot load".into(),
-        _ => {
-            let said = String::from_utf8_lossy(err);
-            let line: String = said
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            let line = line.trim();
-            if line.is_empty() {
-                format!("tmux-review cannot run (exit {rc})")
-            } else {
-                format!("tmux-review cannot run (exit {rc}): {line}")
-            }
-        }
+        _ if line.is_empty() => format!("tmux-review cannot run (exit {rc})"),
+        _ => format!("tmux-review cannot run (exit {rc}): {line}"),
     };
     (review.to_string(), why)
 }
@@ -492,12 +489,19 @@ mod tests {
 
     /// #944, #959, #960, #2146: --delta's exit decides the mark. 0 sets it, 1 clears it, and every
     /// other exit keeps it and says why, a signal as bash numbers it, with tmux-review's first line.
+    /// 2 says that line alone, as a pane list it could not read gives one (#2718), and with none
+    /// that the diff cannot be read.
     #[test]
     fn the_deltas_exit_sets_clears_or_keeps_the_mark_and_says_why() {
         let k = |w: &str| ("pending".to_string(), w.to_string());
         assert_eq!(of_exit("pending", 0, b""), k(""));
         assert_eq!(of_exit("pending", 1, b""), (String::new(), String::new()));
-        assert_eq!(of_exit("pending", 2, b"x"), k("the diff cannot be read"));
+        assert_eq!(
+            of_exit("pending", 2, b"tmux cut the pane listing three times\tnow\nmore"),
+            k("tmux cut the pane listing three times now")
+        );
+        assert_eq!(of_exit("pending", 2, b""), k("the diff cannot be read"));
+        assert_eq!(of_exit("pending", 2, b"\n"), k("the diff cannot be read"));
         assert_eq!(of_exit("pending", 3, b""), k("tmux-review cannot load"));
         assert_eq!(
             of_exit("pending", 5, b"cockpit: no board\tthere\nmore"),
