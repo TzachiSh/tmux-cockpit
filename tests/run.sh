@@ -1781,13 +1781,14 @@ sp0=$("$TMUX_REAL" -L "$SP" display-message -p -t t:0 '#{pane_id}')
 sp1=$("$TMUX_REAL" -L "$SP" display-message -p -t t:1 '#{pane_id}')
 rc_host "$SP" "$SPO" 120x32 t || bad "a real client attaches to the #494 server" "1 client" \
     "$(rc_count "$SP") clients"
-# <window> <key> <log line it must add>: press it there, wait for the popup to close
+# <window> <key> <log line it must add>: press it there, wait for the popup to close. The board's
+# title is waited out too: its popup takes every key, and #2765's prefix s comes after w.
 spkey() {
     "$TMUX_REAL" -L "$SP" select-window -t "t:$1" >/dev/null 2>&1
     rc_keys "$SPO" 0 C-b "$2"
     until_file "$SPD/log" "*$3"
     until_out 'closed' sh \
-        -c "\"$TMUX_REAL\" -L $SPO capture-pane -p -t rc:0 | grep -q -e ' info ' -e ' panel ' || echo closed"
+        -c "\"$TMUX_REAL\" -L $SPO capture-pane -p -t rc:0 | grep -q -e ' info ' -e ' panel ' -e ' board ' || echo closed"
 }
 spkey 0 i "info $sp0"
 spkey 1 f "panel $sp1"
