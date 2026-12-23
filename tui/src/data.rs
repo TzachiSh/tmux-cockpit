@@ -2676,10 +2676,11 @@ pub struct AgentFacts {
 }
 
 /// The folder a pane works in (#2467): [`workdir_agent`]'s for an agent's pane whose folder is on
-/// disk (#507), else [`plain_work`]. The info screen, the panel's capture, the window `accounts
-/// start` opens (#1724) and the pane `accounts switch` restarts (#1725) take it so.
-/// `cockpit-tui workdir` (#500) takes the same rule off one read ([`workdir_read`]), and
-/// lib/workdir.sh's pane_workdir asks `workdir` for every shell reader.
+/// disk (#507), else [`plain_work`]. The panel's capture, the window `accounts start` opens
+/// (#1724) and the pane `accounts switch` restarts (#1725) take it so. `cockpit-tui workdir` (#500)
+/// takes the same rule off one read ([`workdir_read`]), and so does the info screen off the row it
+/// reads for its agent test ([`agent_work`]). lib/workdir.sh's pane_workdir asks `workdir` for every
+/// shell reader.
 pub fn pane_work(pane: &str, cwd: &str, dir: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
     let (work, agent) = workdir_agent(pane).unzip();
     (work.unwrap_or_else(|| plain_work(dir, cwd)), agent)

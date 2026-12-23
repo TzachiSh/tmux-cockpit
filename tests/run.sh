@@ -42432,7 +42432,8 @@ echo "== tmux-open-path: a key's and a click's popups open on the client that pr
 # recently active one, so another device's input in the meantime takes the popup there. A shim
 # first on the server's PATH logs every tmux call, an argument per bracket, and runs the real one,
 # except display-popup, which it only logs: the rows read the argv it logged. The stand-in board
-# answers --version, and hands workdir to the built board, so the pane's own folder stands (#2467).
+# answers --version, and hands workdir to the built board, so the pane's own folder stands
+# (#2467).
 if need_tmux "open-path popups on the pressing client"; then :; else
 OCS="cockpit-oc2630-$$"; OCO="cockpit-oc2630o-$$"; SOCKS="$SOCKS $OCS"; OCD=$(mktmpd)
 mkdir "$OCD/bin" "$OCD/w"; : > "$OCD/w/a.txt"; : > "$OCD/w/b.txt"; : > "$OCD/calls"
@@ -42539,8 +42540,8 @@ fi
 echo "== the board's and the panel's outcome line goes to the client that pressed (#2619, #2667) =="
 # Two real clients from rc_host on one session, C0 and C1. C0 presses the board key, then the
 # panel key, and key-popup opens each popup on C0 with C0's name. The stand-in board answers
-# --version, hands workdir to the built board (#2467), and waits on a file in board and panel. Meanwhile C1 takes a
-# key, which makes it the most recently active client, where a display-message with no -c posts.
+# --version, hands workdir to the built board (#2467), and waits on a file in board and panel.
+# Meanwhile C1 takes a key, which makes it the most recently active client, where a display-message with no -c posts.
 # Then the stand-in exits 3, and the script's line must reach C0's status line and not C1's.
 # display-time 0 keeps a line until a key.
 if need_tmux "the outcome line on the pressing client"; then :; else
