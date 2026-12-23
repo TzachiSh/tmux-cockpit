@@ -3089,7 +3089,7 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
 /// reasons).
 pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
     let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS])?;
-    pane_answer(pane, &out).ok_or_else(|| format!("tmux has no pane {pane}"))?;
+    pane_answer(pane, &out).ok_or_else(|| no_pane(pane))?;
     let mut f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     if let Some(d) = f.get_mut(Field::Dir.i()) {
         *d = dir;
@@ -3132,6 +3132,12 @@ pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
     let said = said.strip_suffix('\n').unwrap_or(said);
     let (id, rest) = said.split_once(SEP).unwrap_or((said, ""));
     (id == pane).then(|| rest.to_string())
+}
+
+/// What is said of `pane` when tmux's answer for it, whole, has another pane id ([`pane_answer`]):
+/// the empty one a format prints for a pane that is gone.
+pub(crate) fn no_pane(pane: &str) -> String {
+    format!("tmux has no pane {pane}")
 }
 
 /// One pane's FIELDS row, read with one `display-message`, through the fetch's

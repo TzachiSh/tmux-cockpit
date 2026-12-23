@@ -136,10 +136,11 @@ mark, are not healed, and the hook fails with `tmux cut the state write of %N an
 (#2719). The unsets of `@panestate` carry no `-q`, so a cut there fails
 the call and the hook says so. The `window-pane-changed[8]` hook in `cockpit.tmux` carries `-q`
 on its set of `@cockpit_ctx_all`, so a cut name ends only that set and the retest writes the
-gauge cells (#2479). `put` in `tui/src/panestate.rs` carries `-q` on the sets of a session's
-sums and of the fleet's, so a cut name ends only that set and its retest writes the sum. A
-window's set sits in an `if` body of its own, so its retest still runs (#810). These stay as
-they are:
+gauge cells (#2479). `put` in `tui/src/panestate.rs` carries `-q` on every set and unset of a
+window's, a session's and the fleet's sums, so a cut name ends only that set and its retest
+writes the sum. The `-q` also hides a pane gone before the call: the state's mark, which
+holds plain keys only, prints that pane's id empty, and the hook says `tmux has no pane %N`
+(#810). These stay as they are:
 - `put`'s copy for `@cockpit_ctx_all`, the cells clause (`ct` and `cs`) in
   `scripts/agent-context`: a cut name drops its retest, so the session's gauge cells wait for
   the next event.

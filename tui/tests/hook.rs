@@ -3739,7 +3739,7 @@ fn routed_with(
          esac\n\
          [ -z \"$STUB_MARK\" ] || for a; do case $a in *cockpit-mark:*)\n\
          n=$(($(cat '{d}/marks' 2>/dev/null || echo 0) + 1)); echo $n > '{d}/marks'\n\
-         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:42; fi\n\
+         if [ \"$STUB_MARK\" = empty ]; then echo; elif [ \"$STUB_MARK\" = bogus ]; then echo cockpit-mark:0:bogus:%5:42; elif [ $n -lt 5 ]; then echo cockpit-mark:0:running:; else echo cockpit-mark:0:running:%5:42; fi\n\
          break ;; esac; done\n"
     );
     // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
