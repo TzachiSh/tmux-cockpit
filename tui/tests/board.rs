@@ -2435,7 +2435,7 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
         let p = pane("%5", "api:0", "server", state);
         assert!(!(e.offered)(&p) && !listed(&p), "{state:?}");
     }
-    // #2671: with no state from its hooks, a claude its hooks saw start is between turns
+    // #2671: with no state from its hooks, a claude `@cockpit_fresh` names is between turns
     let mut fresh = pane("%5", "api:0", "server", "");
     fresh.claude = Mark::Own;
     assert!((e.offered)(&fresh) && listed(&fresh), "a claude that has not had a turn");
