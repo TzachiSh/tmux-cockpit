@@ -880,7 +880,7 @@ cut_server() {
     CUT_WHY="the server $pid runs without cutclock.so in its maps"
     return 2
 }
-# -r <reset> <inv> <arm> <J> <run> <reset's args>: one J of a cut walk (cut_server's clock), from
+# <reset> <inv> <arm> <J> <run> <reset's args>: one J of a cut walk (cut_server's clock), from
 # the walk's reset, by each block's own helpers, so every caller names all of them. Each run calls
 # <reset> with the reset's args, which puts the pane back as the walk starts each run, empties
 # <inv>, then calls <arm> <J> <run>, the run's function, which arms the clock at J and runs <run>,
@@ -895,8 +895,8 @@ cut_server() {
 # three runs in all. With exit 1 it prints the row's words for the third. It is defined here, above
 # every block that walks, as the review delivery block runs before the #1450 block.
 cqstep() {
-    local reset=$2 inv=$3 arm=$4 j=$5 run=$6
-    shift 6
+    local reset=$1 inv=$2 arm=$3 j=$4 run=$5
+    shift 5
     CQRUN=0
     while [ $((CQRUN += 1)) -le 3 ]; do
         "$reset" "$@"; : > "$inv"
@@ -4856,7 +4856,7 @@ dqjudge() {
     DQKEPT="$opt|$(dqt show-buffer -b "$DQQ" | grep -cxF "DQ-$t-Z")"
     env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$DQ,0,0" \
         TMUX_PANE="$DQP" PATH="$DQD/bin:$PATH" XDG_STATE_HOME="$DQD/state" timeout 30 \
-        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2> "$DQD/serr"
+        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2>/dev/null
     src=$?
     out=$(cat "$DQD/out")
     new=0 old=0
@@ -4878,29 +4878,34 @@ dqjudge() {
     else DQV=""; fi
     case $DQK in none*) DQV="exit $dqrc, $DQK" ;; esac
 }
-# <@panestate> <J>: dqsreset and dqsrun are the reset and the run of one J of the walk through
-# cqstep, dqreset, then dqwalk and dqjudge, so a J whose Stop says tmux did not answer in 2 s is
-# made again from the reset (#2755): the hook gives up at 2 s and tmux may still run the call, so
-# the queued review may go to no one. Each run's tag is the state and J, with r and cqstep's CQRUN
-# after it for a run made again, so a paste of an earlier run is not counted as its own. dqsrun
-# puts the Stop's stderr and what the delivery and the Stop said (the hook's fault among it) in
-# inv, where cqstep reads those words.
-dqtag() { DQT=$1$2; [ "$CQRUN" = 1 ] || DQT=$1$2r$CQRUN; }
-dqsreset() { dqtag "$1" "$2"; dqreset "$1" "$DQT"; }
-dqsrun() {                    # <J> <@panestate>
-    dqtag "$2" "$1"; dqwalk "$1" "$DQT"; dqjudge "$DQT"; cat "$DQD/serr" "$DQD/said" >> "$DQD/inv"
+# <J> <run> <@panestate> <tag>: dqstep is one delivery and the next Stop through cqstep, from
+# dqreset <@panestate> <tag>, so a run whose Stop says tmux did not answer in 2 s is made again
+# from the reset (#2755): the hook gives up at 2 s and tmux may still run the call, so the queued
+# review may go to no one. <run> (dqgo, dqwalk or dqgoev) gets <J> and the run's tag, and dqjudge
+# reads that tag. A run made again has r and cqstep's CQRUN after its tag, so a paste of an earlier
+# run is not counted as its own. dqsrun puts what the delivery and the Stop said in inv, where
+# cqstep reads it: the Stop's fault is hook_fault's display-message, which the stub keeps in said.
+# Exit 1 after three such runs, cqstep's words in DQV.
+dqsreset() { DQT=$2; [ "$CQRUN" = 1 ] || DQT=$2r$CQRUN; dqreset "$1" "$DQT"; }
+dqsrun() { "$2" "$1" "$DQT"; dqjudge "$DQT"; cat "$DQD/said" >> "$DQD/inv"; }   # <J> <run>
+dqstep() {
+    cqstep dqsreset "$DQD/inv" dqsrun "$@" > "$DQD/step" && return 0
+    DQV=$(cat "$DQD/step"); return 1
+}
+dqgoev() {                    # <J> <tag>: dqgo uncut, with each check read cut at J
+    printf '%s\n' "$1" > "$DQD/every"; dqgo 0 "$2"; rm -f "$DQD/every"
 }
 # What a delivery that cannot tell says, as where to look first
 dqtell='may already be in the pane or queued for it: look there before sending it again'
 dqreset done u; dqgo 0 u; dqjudge u
 is "an uncut delivery into an idle agent pane pastes the review once and drops the older one" \
     "pasted|" "$DQK|$DQV"
-dqreset running v; dqgo 0 v; dqjudge v
+dqstep 0 dqgo running v
 is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
     "queued|" "$DQK|$DQV"
 dqcan=0
 for dqs in done running; do
-    dqreset "$dqs" "c$dqs"; dqwalk 1000000 "c$dqs"; dqn=$DQW; dqjudge "c$dqs"
+    dqstep 1000000 dqwalk "$dqs" "c$dqs"; dqn=$DQW
     [ "$dqn" -gt 0 ] ||
         bad "a delivery into a $dqs pane makes clock calls in its loads, arms and check" "above 0" "$dqn"
     dqw=pasted; [ "$dqs" = done ] || dqw=queued
@@ -4909,10 +4914,10 @@ for dqs in done running; do
         "$(awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl")|$DQK|$DQV"
     dqm=0 dq1=""
     for j in $(seq 1 $((dqn + 1))); do
-        cqstep -r dqsreset "$DQD/inv" dqsrun "$j" "$dqs" "$dqs" "$j" > "$DQD/step" ||
-            DQV=$(cat "$DQD/step")
+        dqstep "$j" dqwalk "$dqs" "$dqs$j"; dqst=$?
         [ "$DQK" != cannot ] || dqcan=$((dqcan + 1))
         [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+        [ "$dqst" = 0 ] || break
     done
     is "#2774: a delivery into a $dqs agent pane cut at any clock call of its loads, its arms and its check delivers once or refuses, never pasted with the review lost or handed over twice" \
         "0" "$dqm${dq1:+, first $dq1 of $dqn calls}"
@@ -4927,8 +4932,7 @@ case $dqk in ''|*[!0-9]*|0) bad "the check's read makes clock calls to cut" "abo
     dqk=0 ;; esac
 dqm=0 dq1="" dqcan=0
 for j in $(seq 1 "$dqk"); do
-    printf '%s\n' "$j" > "$DQD/every"; dqreset running "e$j"; dqgo 0 "e$j"; rm -f "$DQD/every"
-    dqjudge "e$j"
+    dqstep "$j" dqgoev running "e$j"; dqst=$?
     case $DQK in
         cannot) dqcan=$((dqcan + 1))
             [ "$DQKEPT" = "$DQQ|1" ] || DQV="${DQV:-cannot tell, but kept [$DQKEPT]}" ;;
@@ -4936,6 +4940,7 @@ for j in $(seq 1 "$dqk"); do
         *) DQV="${DQV:-$DQK said}" ;;
     esac
     [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+    [ "$dqst" = 0 ] || break
 done
 is "#2774: a check cut at each of its three reads says it cannot tell and keeps the queued review's mark and buffer" \
     "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
@@ -42872,7 +42877,7 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
         arm=cqat; [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || arm=cqevery
         # a run that meets tmux's own bound three times, or a check read that never comes whole,
         # ends the walk, its words in the rows
-        g=$(cqstep -r cqreset "$CQD/inv" "$arm" "$j" "$run" "$s0" "$rec" "$m0" "$k0" "$t0") ||
+        g=$(cqstep cqreset "$CQD/inv" "$arm" "$j" "$run" "$s0" "$rec" "$m0" "$k0" "$t0") ||
             { CQNOREAD=$g; echo "$g" >> "$CQD/reasons"; break; }
         g=$(cqread "$CQF") || { CQNOREAD=$g; echo "$g at J=$j" >> "$CQD/reasons"; break; }
         IFS='|' read -r st win msg since ask <<<"$g"
@@ -42988,7 +42993,7 @@ esac
 # 2 s is made again, and a J that meets that bound three times ends the walk in its words.
 cq8m=0 cq81="" cq8r=0 cq8r1=""
 for j in $CQ8J; do
-    g=$(cqstep -r cq810 "$CQD/inv" cqat "$j" cqA) ||
+    g=$(cqstep cq810 "$CQD/inv" cqat "$j" cqA) ||
         { cq8m=$((cq8m + 1)); [ -n "$cq81" ] || cq81=$g; break; }
     if grep -q 'tmux refused the call' "$CQD/inv"; then
         cq8r=$((cq8r + 1))
@@ -43056,7 +43061,7 @@ cqwalk_count() {
     cq2774 "$s0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     for j in $(cqcalljs 'set-option -p[qu]* -t [^ ]* @cockpit_subs' "$CQN"); do
         CQ27N=$((CQ27N + 1))
-        g=$(cqstep -r cq2774 "$CQD/inv" cqat "$j" "$run" "$s0") ||
+        g=$(cqstep cq2774 "$CQD/inv" cqat "$j" "$run" "$s0") ||
             { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271=$g; break; }
         g=$(cqread "$CQ27F") || { CQ27M=$((CQ27M + 1)); CQ271="J=$j: $g"; break; }
         IFS='|' read -r subs bg nb ne fl <<<"$g"
@@ -43094,7 +43099,7 @@ cqdirreset; : > "$CQD/inv"; CQN=$(cqcount cqJ)
 cqdm=0 cqd1="" cqdn=0
 for j in $(cqcalljs 'set-option -pq* -t [^ ]* @cockpit_folder' "$CQN"); do
     cqdn=$((cqdn + 1))
-    g=$(cqstep -r cqdirreset "$CQD/inv" cqat "$j" cqJ) ||
+    g=$(cqstep cqdirreset "$CQD/inv" cqat "$j" cqJ) ||
         { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1=$g; break; }
     g=$(cqread '#{@cockpit_dir}|#{@cockpit_folder}') || { cqdm=$((cqdm + 1)); cqd1="J=$j: $g"; break; }
     [ "$g" = "$CQD/wd|wd" ] || { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1="J=$j left [$g]"; }
@@ -43133,7 +43138,7 @@ cqfired=0 cqlost=0 cqlost1="" cqfj=()
 cqrun2() { echo 0 > "$CQD/between"; cqH; }
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqg=$(cqstep -r cqreset "$CQD/inv" cqat "$j" cqrun2 done =/b "" "") ||
+    cqg=$(cqstep cqreset "$CQD/inv" cqat "$j" cqrun2 done =/b "" "") ||
         { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1=$cqg; break; }
     [ "$(cat "$CQD/between")" -ge 2 ] || continue
     cqfired=$((cqfired + 1))
@@ -43154,7 +43159,7 @@ cqlost=0 cqlost1="" cqk=0
 cqrun3() { echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"; cqH; }
 for j in "${cqfj[@]}"; do
     for k in 1 2 3 4 5 6; do
-        cqg=$(cqstep -r cqreset "$CQD/inv" cqat "$j" cqrun3 done =/b "" "") ||
+        cqg=$(cqstep cqreset "$CQD/inv" cqat "$j" cqrun3 done =/b "" "") ||
             { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="K=$k [$cqg]"; break 2; }
         [ "$(cat "$CQD/between")" -ge 2 ] || continue
         cqk=$((cqk + 1))
@@ -43175,7 +43180,7 @@ cqlost=0 cqlost1="" cqk=0 cqthird=0
 : > "$CQD/quiet"
 for j in "${cqfj[@]}"; do
     for k in 1 2 3 4 5 6; do
-        cqg=$(cqstep -r cqreset "$CQD/inv" cqat "$j" cqrun3 done =/b "" "") ||
+        cqg=$(cqstep cqreset "$CQD/inv" cqat "$j" cqrun3 done =/b "" "") ||
             { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="K=$k [$cqg]"; break 2; }
         [ "$(cat "$CQD/between")" -ge 2 ] || continue
         cqk=$((cqk + 1))
@@ -43200,7 +43205,7 @@ cqfired=0 cqlost=0 cqlost1=""
 : > "$CQD/ask"
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqg=$(cqstep -r cqreset "$CQD/inv" cqat "$j" cqrun2 needs-input =/b ask a1/Bash) ||
+    cqg=$(cqstep cqreset "$CQD/inv" cqat "$j" cqrun2 needs-input =/b ask a1/Bash) ||
         { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1=$cqg; break; }
     [ "$(cat "$CQD/between")" -ge 2 ] || continue
     cqfired=$((cqfired + 1))
@@ -43249,7 +43254,7 @@ cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
 for cqj in $(cqjs "$CQN"); do
-    cqg=$(cqstep -r cqreset "$CQD/inv" cqevery "$cqj" cqE running =/b "" "" 1000) ||
+    cqg=$(cqstep cqreset "$CQD/inv" cqevery "$cqj" cqE running =/b "" "" 1000) ||
         { cqon+=" [$cqg]"; break; }
     cqg=$(cqread '#{@panestate}|#{@cockpit_win_state}') || { cqon+=" J=$cqj [$cqg]"; continue; }
     cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
@@ -43274,7 +43279,7 @@ CQW=$(awk -v w="set-option -pu -t $CQP @panestate" 'index($0, w) { print $1 + 1;
 cqrr=0 cqr1=""
 for cqj in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$cqj" -lt "${CQW:-$((CQN + 1))}" ] || continue
-    cqg=$(cqstep -r cqreset "$CQD/inv" cqat "$cqj" cqF running =/b ask "") ||
+    cqg=$(cqstep cqreset "$CQD/inv" cqat "$cqj" cqF running =/b ask "") ||
         { cqrr=$((cqrr + 1)); [ -n "$cqr1" ] || cqr1=$cqg; break; }
     cqg=$(cqread "$CQF") || { cqrr=$((cqrr + 1)); [ -n "$cqr1" ] || cqr1="J=$cqj [$cqg]"; continue; }
     if [ "$cqg" != "|idle|||" ] || grep -q 'tmux-cockpit: ' "$CQD/inv"; then
@@ -43373,11 +43378,11 @@ cqreset running =/b ask ""; : > "$CQD/inv"; cqat 1000000 cqF
 cqrn=$(awk '$2 == "-u" && $3 == "show-options" { print NR; exit }' "$CQD/inv")
 cqwn=$(awk -v w="set-option -pu -t $CQP @panestate" '$2 == "-u" && index($0, w) { print NR; exit }' "$CQD/inv")
 printf '%s\nonce\n' "$cqwn" > "$CQD/late"; : > "$CQD/runs"
-cqg=$(cqstep -r cqreset "$CQD/inv" cqat 1000000 cqlate running =/b ask ""); cqsr=$?
+cqg=$(cqstep cqreset "$CQD/inv" cqat 1000000 cqlate running =/b ask ""); cqsr=$?
 is "#2755: a hook run whose write tmux did not answer in 2 s once, the call's word said, is run again" \
     "0|2 runs|" "$cqsr|$(grep -c . "$CQD/runs") runs|$cqg"
 printf '%s\n' "$cqrn" > "$CQD/late"; : > "$CQD/runs"
-cqg=$(cqstep -r cqreset "$CQD/inv" cqat 1000000 cqlate running =/b ask ""); cqsr=$?
+cqg=$(cqstep cqreset "$CQD/inv" cqat 1000000 cqlate running =/b ask ""); cqsr=$?
 is "#2755: a hook run whose read tmux never answers in 2 s ends the step in its own words, at three runs" \
     "1|3 runs|the walk's run of cqlate at J=1000000: tmux did not answer in 2 s, 3 runs" \
     "$cqsr|$(grep -c . "$CQD/runs") runs|$cqg"
@@ -43443,7 +43448,7 @@ cqrvwalk() {
     cqrvreset "$1" "$2"; : > "$CQD/inv"; CQN=$(cqcount cqE)
     for j in $(cqcalljs 'set-option -pq?u? -t [^ ]* @cockpit_review( |$)' "$CQN" | grep -Fxf <(cqjs "$CQN")); do
         CQRVN=$((CQRVN + 1))
-        g=$(cqstep -r cqrvreset "$CQD/inv" cqat "$j" cqE "$1" "$2") ||
+        g=$(cqstep cqrvreset "$CQD/inv" cqat "$j" cqE "$1" "$2") ||
             { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1=$g; break; }
         g=$(cqread '#{@panestate}|#{@cockpit_review}') || { CQRVM=$((CQRVM + 1)); CQRV1="J=$j: $g"; break; }
         [ "$g" = "done|$3" ] || { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1="J=$j left [$g]"; }
@@ -43491,7 +43496,7 @@ cqdrreset() {
 cqdr() {
     local g b said
     if [ -n "${1:-}" ]; then
-        g=$(cqstep -r cqdrreset "$CQD/inv" cqat "$1" cqK) || { printf '%s' "$g"; return 0; }
+        g=$(cqstep cqdrreset "$CQD/inv" cqat "$1" cqK) || { printf '%s' "$g"; return 0; }
     else cqdrreset; : > "$CQD/inv"; cqK; fi
     said=$(grep -F 'the review queued for ' "$CQD/inv" | sed 's/^[0-9]* //' | head -c 300 | tr '\n' '|')
     if grep -qF '"additionalContext":"x"' "$CQD/dout"; then g=handed
