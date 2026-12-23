@@ -16,9 +16,9 @@
 //!
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
-//! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's, shows its
-//! stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and returns 0 on an exit 0
-//! alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
+//! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's and session's
+//! (#2672), shows its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
+//! returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
 //! to stdout but `--abi`'s number and the line a plugin plans ([`dispatch::sub`]).
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds, [`mod@env`] reads the
@@ -61,10 +61,12 @@ pub(crate) use review::queued;
 /// whose plugin faults or drops a write appending a line to the hook's `trace/` folder (#2119). It
 /// was 7 from Stop's session id moving from review-gate's `session-id`, gone, into the session
 /// plugin under `sub-reconcile` (#2112). It is 8 since `sub-idle` writes TeammateIdle's wake on
-/// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112). It is 9
-/// since a dispatched verb prints on stdout the one line of hook JSON a plugin plans
-/// ([`plugin::Effects`]), which `hook_run` hands to Claude Code for `sub-reconcile` alone (#2112).
-pub const ABI: u32 = 9;
+/// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112). It was 9
+/// from a dispatched verb printing on stdout the one line of hook JSON a plugin plans
+/// ([`plugin::Effects`]), which `hook_run` handed to Claude Code for `sub-reconcile` (#2112). It
+/// is 10 since `hook_run` hands it on for `session` too, the start note of a resume or a /clear
+/// (#2672).
+pub const ABI: u32 = 10;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
