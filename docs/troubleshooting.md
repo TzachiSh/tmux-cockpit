@@ -33,7 +33,9 @@ the command exits, so a panic disappears with it. The log is at
 `scripts/cockpit-board` and `scripts/cockpit-panel` name it to the binary by `tui_log`
 (`scripts/lib/xdg.sh`) and append its stderr to it, and `scripts/tm` names it to the accounts
 picker by `tui_log` too. The poller's start (`start_cmd` in `tui/src/poll.rs`, #2544) runs
-`tui_log` and names the log to the poller it starts. `tui_log` also makes the log's folder. Past 1 MiB the binary
+`tui_log` and names the log to the poller it starts. `tui_log` only spells the path: the binary
+makes the log's folder when it has a line to write, and the board's and the panel's scripts make
+it first with `log_dir`, as they append to it (#2699). Past 1 MiB the binary
 moves it to `tui.log.1` and starts a new one. The board logs a tick only when the fetch
 took over 500 ms or the read started or stopped failing.
 
@@ -74,6 +76,67 @@ its place. In split-pane team mode that hook lands on the teammate's own pane
 whether the lead's wake fires any hook there is not known: if none does, the
 lead's pane keeps its last state, `done` or idle, until its first tool call.
 No other turn that starts with no hook is known.
+
+**A pane's state looks stale.**
+A hook that fails, and each labelled read below that tmux cut, leaves one line
+in cockpit-tui's log: `tui.log` in the state folder's `tmux-cockpit/`
+(`$XDG_STATE_HOME`, else `~/.local/state`), or `COCKPIT_LOG` when it is set,
+by `tui_log` in `scripts/lib/xdg.sh` (#2699). Under Claude Code's env scrub a
+hook names it only once `scrub_state` took the tmux server's folder
+(`hook_log` in `scripts/lib/hook.sh`): agent-context's hooks take none, so they
+log only to a `COCKPIT_LOG` already in their environment. Each line starts with
+the time in microseconds since 1970, which `date -d @$((<stamp> / 1000000))`
+reads. The lines:
+- `tmux cut hook read %5, try 1 of 3`, and `try 2 of 3`: tmux's 100 ms format
+  limit cut the hook's read, and the hook read it again
+  ([A busy tmux server](#a-busy-tmux-server)).
+- `tmux cut the hook read %5 three times`: the third read was cut too, and the
+  hook failed.
+- The same two lines for cockpit-tui's other reads, each named by its own words:
+  `option read`, `poll scan`, `poll dirs`, `layout listing` (a save's, a
+  plan's or a restore's pane listing), `resume check`, `pane dirs` (goto's and
+  msg's list), `account panes` (the panes of one account), `fleet listing`
+  (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
+  which tmux-jump reads), `sessions listing` (the sessions picker's),
+  `restore read %5` (a restore's read of one pane), `server read` (a
+  save's read of the server's start and kept count), `last read` (`layout
+  last`'s read of the last save's record), `session listing` (a restore's list
+  of sessions) and `restore panes` (a restore's list of the panes of the session
+  it writes to). Other reads leave no line when cut:
+  the heal's list of gone panes and the folder read at a session's end among
+  them.
+- `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
+  mark came back cut, and the hook sent the write again (#2719). `tmux cut the
+  state write %5 three times`: the third call's was cut too, and the hook sends
+  it no more.
+- `tmux did not answer <command> in 2 s, killed`: a tmux call ran past its
+  wait and was killed. Its command word and no more.
+- `hook session %5: failed, <kind>`: the verb failed. The kind is `cut` or
+  `refused` (tmux's answer held a record no cut prints) for the hook's read,
+  and `no answer` when that read got no answer within 2 s. Any other fault
+  gives `hook session %5: failed` alone, a state write that got no answer, was
+  cut on its last call, or whose mark came back cut whole or with its set (`tmux
+  cut the state write of %5 and its report`, no cut line) among them. `-`
+  stands for no pane. The reason itself is shown on the tmux client and never
+  written in the log, as it can name a folder.
+
+Grep the log for `tmux cut` and `: failed` near the time the state stopped
+changing. A hook whose cockpit-tui never ran writes no line: a binary that is
+missing, older than the plugin or on another hook ABI is said on the tmux
+client alone. A hook that Claude Code's timeout killed writes none either
+(#2711), and neither does a session or sub verb that found no tmux server, as
+it had no work. acct-note's read of the account options keeps no kind, so it
+still writes `failed` there. A state write that a cut leaves unknown after
+three calls, each checked by its mark
+([A busy tmux server](#a-busy-tmux-server), below), fails the verb, which
+writes its `failed` line (#2719).
+
+A hook on a clean read touches no file for the log. A hook that fails, or
+whose read tmux cut, writes its line, so while the state folder's drive is
+stuck that hook waits for the drive, up to Claude Code's own hook timeout
+(#2711). No such hook has written under the state folder before its line, and
+the binary cannot write the line after the client's message, which `hook_run`
+shows once the binary has ended.
 
 ## A busy tmux server
 
@@ -121,7 +184,7 @@ are, since the next event puts each one right:
 The same cut can land on an option's name. tmux expands every `set-option` and
 `show-options` name as a format (3.8 `cmd-set-option.c:252`, `cmd-show-options.c:123`), so
 a cut reads it as "" and the command fails. The error says "ambiguous option" or
-"invalid option" at random, since tmux reads an int it never set (`cmd-set-option.c:237`).
+"invalid option" at random, since tmux reads an int it never set (3.8 `cmd-set-option.c:238`).
 A failed command drops the rest of its command list (`cmd-queue.c:756`): one `tmux a \; b`
 call, one hook, one binding or one `if-shell` body. A `source-file` block is one list per
 line. With `-q` a cut name ends only its own set (`cmd-set-option.c:264`). So the state call
@@ -134,12 +197,13 @@ sets `@panestate` is checked by the mark it prints right after the set, and one 
 unwritten is sent again, up to three calls in all. Two cuts in one call, on the set and on its
 mark, are not healed, and the hook fails with `tmux cut the state write of %N and its report`
 (#2719). The unsets of `@panestate` carry no `-q`, so a cut there fails
-the call and the hook says so. These stay as they are:
-- `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
-  the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
-  `scripts/agent-context`: a cut name drops that put's retest, so a session's or the
-  fleet's sum waits for the next event. A window's set sits in an `if` body of its own, so
-  its retest still runs.
+the call and the hook says so. The `window-pane-changed[8]` hook in `cockpit.tmux` carries `-q`
+on its set of `@cockpit_ctx_all`, so a cut name ends only that set and the retest writes the
+gauge cells (#2479). These stay as they are:
+- `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`, the
+  cells clause (`ct` and `cs`) in `scripts/agent-context`: a cut name drops that put's retest,
+  so a session's or the fleet's sum waits for the next event. A window's set sits in an `if`
+  body of its own, so its retest still runs.
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
@@ -186,7 +250,7 @@ refused with the pane and its claude named first. A sweep whose list of dirs is 
 starts no poller and takes back no slot, and a poller that runs goes on.
 Goto's, msg's and the accounts' lists of the panes read the same listing. Cut at each read, goto
 writes nothing and shows `cockpit: cannot list the panes: tmux cut the pane listing three times,
-press the key again`. `msg who` and `send` refuse with `cockpit-tui: msg: cannot list the panes
+press the key again`. `msg who`, `send` and `list` refuse with `cockpit-tui: msg: cannot list the panes
 of this tmux server: tmux cut the pane listing three times`. `accounts login`, `start`, `add`
 and `switch` copy no trust and say `the board cannot tell whether a claude runs on account
 <name>, so no trust was copied: tmux cut the pane listing three times`, and `accounts auto-all`
