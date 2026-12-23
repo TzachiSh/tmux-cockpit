@@ -1045,26 +1045,21 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 }
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for each state of `rs` on
-/// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent as
-/// [`send`] sends a request, then each state sent alone as a tmux call of its own, in order. With
+/// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), or as more
+/// when the list would pass the client's limit ([`first_calls`], #2774), sent as [`send`] sends a
+/// request, then each state sent alone as a tmux call of its own, in order. With
 /// `own`, the hook's pane is its own, with the dispatch's second, and a state that [`owns`] the
 /// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. The session
 /// plugin's writes go with `-q` (#2774), so a pane gone since the event fails at the first state
 /// after them, said once with no state written, and a call with no state, as a CwdChanged's, says
-/// nothing. Nothing to send makes no call. When the first call
-/// fails, its words are the error, and no state sent alone is sent. Each state that sets
+/// nothing. Nothing to send makes no call. When a call of the first part fails, its words are the
+/// error, and no call after it is sent. Each state that sets
 /// `@panestate` ([`sets`]) carries a mark, its place in the call, which [`settle`] reads (#2719).
 /// A write the marks say may not have landed ends nothing: the states sent alone still go, and the
 /// first such [`Report`] comes back once they are sent.
 pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u64>, own: Option<(&Own, u64)>) -> Result<Report, String> {
     let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(alone);
-    let mut argv: Vec<String> = Vec::new();
-    for w in writes {
-        if !argv.is_empty() {
-            argv.push(";".into());
-        }
-        argv.extend(w.iter().cloned());
-    }
+    let mut state: Vec<String> = Vec::new();
     let mut marked: Vec<Req> = Vec::new();
     for r in rs {
         let mark = sets(&r).map(|_| marked.len());
@@ -1075,14 +1070,18 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
             Some((o, at)) => own_call(pane, r, at, o, mark),
             None => request_call(pane, r, now, mark),
         };
-        if !argv.is_empty() && !call.is_empty() {
-            argv.push(";".into());
+        if !state.is_empty() && !call.is_empty() {
+            state.push(";".into());
         }
-        argv.extend(call);
+        state.extend(call);
     }
     let mut report: Report = None;
-    if !argv.is_empty() {
-        let said = sent(&argv)?;
+    let calls = first_calls(writes, state);
+    if let Some((last, before)) = calls.split_last() {
+        for c in before {
+            sent(c)?;
+        }
+        let said = sent(last)?;
         for (at, r) in marked.iter().enumerate() {
             if let Some(why) = settle(pane, r, now, &said, at) {
                 report.get_or_insert(why);
@@ -1097,6 +1096,32 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
         }
     }
     Ok(report)
+}
+
+/// The tmux calls of [`send_with`]'s first part (#2774): `writes`, each a tmux command, then
+/// `state`, the states' clauses, joined with `;` in [`batches`] by their words' bytes. A hook's list
+/// is one call. One that would pass the client's limit, as a SessionStart with a folder, an old
+/// folder and a transcript near PATH_MAX does, splits between two commands, never inside one, and
+/// the states, whose marks [`settle`] reads, go with the last call. Each call takes its own cut,
+/// so a doubled set in it still lands once.
+pub(crate) fn first_calls(writes: &[Vec<String>], state: Vec<String>) -> Vec<Vec<String>> {
+    let mut parts: Vec<Vec<String>> = writes.to_vec();
+    if !state.is_empty() {
+        parts.push(state);
+    }
+    batches(&parts, |w| w.iter().map(|s| s.len() + 1).sum::<usize>() + ";".len() + 1)
+        .into_iter()
+        .map(|b| {
+            let mut argv: Vec<String> = Vec::new();
+            for w in b {
+                if !argv.is_empty() {
+                    argv.push(";".into());
+                }
+                argv.extend(w.iter().cloned());
+            }
+            argv
+        })
+        .collect()
 }
 
 /// The state word `r`'s guarded call sets on `@panestate`, which its mark is read against (#2719):
@@ -1224,27 +1249,30 @@ fn exit_of(r: &Result<Sent, String>) -> i32 {
     }
 }
 
-/// The most bytes one batch of a sweep holds: a clause that would bring it to this starts the next.
-/// tmux's client refuses a command whose words pass 16384 bytes (`MAX_IMSGSIZE`), and the
-/// formats' write alone takes about 2.5 KB of a batch (#222).
+/// The most bytes one batch of a sweep, or one of the hook's first calls, holds: a clause that would
+/// bring it to this starts the next. tmux's client refuses a command whose words pass 16384 bytes
+/// (`MAX_IMSGSIZE`), and the formats' write alone takes about 2.5 KB of a batch (#222).
 const BATCH_MAX: usize = 12_000;
 
 /// How long a sweep with a seq waits before it reads whether a newer event superseded it (#258).
 const SWEEP_PAUSE: Duration = Duration::from_millis(200);
 
-/// `clauses` joined into batches of fewer than [`BATCH_MAX`] bytes, in order. A clause longer than
-/// that goes alone.
-fn batches(clauses: &[String]) -> Vec<String> {
+/// `items` in batches of fewer than [`BATCH_MAX`] bytes by `size`, in order: an item that would
+/// bring a batch to the limit starts the next, and one longer than that goes alone. The sweep's
+/// clauses ([`sweep`]) and the hook's first calls ([`first_calls`]) are cut by it.
+fn batches<T>(items: &[T], size: impl Fn(&T) -> usize) -> Vec<&[T]> {
     let mut out = Vec::new();
-    let mut b = String::new();
-    for c in clauses {
-        if !b.is_empty() && b.len() + c.len() >= BATCH_MAX {
-            out.push(std::mem::take(&mut b));
+    let (mut start, mut len) = (0, 0);
+    for (i, it) in items.iter().enumerate() {
+        let n = size(it);
+        if i > start && len + n >= BATCH_MAX {
+            out.push(&items[start..i]);
+            (start, len) = (i, 0);
         }
-        b += c;
+        len += n;
     }
-    if !b.is_empty() {
-        out.push(b);
+    if start < items.len() {
+        out.push(&items[start..]);
     }
     out
 }
@@ -1346,7 +1374,8 @@ pub fn sweep(seq: Option<&str>) -> Swept {
         Err(e) => refused.push(format!("tmux refused a call: list-sessions: {e}")),
     }
     clauses.push(fleet_sums(last));
-    for b in batches(&clauses) {
+    for b in batches(&clauses, String::len) {
+        let b = b.concat();
         if let Err(e) = tmux_write_said(&["if-shell", "-F", "1", &b[" ; ".len()..]]) {
             refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
@@ -2032,11 +2061,11 @@ mod tests {
     fn a_batch_stays_under_the_limit_in_bytes() {
         let c: Vec<String> = (0..30).map(|i| format!(" ; {i:02}{}", "▲".repeat(332))).collect();
         assert_eq!(c[0].len(), 1001);
-        let b = batches(&c);
+        let b: Vec<String> = batches(&c, String::len).into_iter().map(|b| b.concat()).collect();
         assert!(b.iter().all(|b| b.len() < BATCH_MAX));
         assert_eq!(b.iter().map(String::len).collect::<Vec<_>>(), [11011, 11011, 8008]);
         assert_eq!(b.concat(), c.concat());
-        assert_eq!(batches(&[]), Vec::<String>::new());
+        assert!(batches(&[], String::len).is_empty());
     }
 
     /// The seq test rides in the window list's format, and only for a seq of digits.

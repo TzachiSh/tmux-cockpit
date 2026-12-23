@@ -162,17 +162,17 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// ([`crate::branch::semi_esc`]).
 ///
 /// #2774: every set and unset goes twice with `-q` ([`crate::data::twice_q`]). The dispatcher
-/// sends all of them in one tmux call with the state write, and tmux expands each option's name as
+/// sends all of them in one tmux call with the state write (more only past the client's limit,
+/// [`crate::panestate::first_calls`]), and tmux expands each option's name as
 /// a format whose time limit can cut it: a plain set then fails and drops the rest of the call, so
 /// a cut on the id could leave a new claude the bill of the one before. One call takes one cut, and
 /// the other copy lands. The bump's run-shell stays single in its place: a second copy would bump
 /// twice, and a cut on it loses only its own bump, never what follows (tmux 3.8, probed). A cut
 /// on the bump's own command fails the call with exit 1 though the sets landed: the dispatcher
 /// then skips the state's check (`panestate::send_with`) and the hook fails, which tui.log says.
-/// Doubled, the folder goes in eight times and the transcript twice, so a folder, the old folder
-/// and the transcript of up to 512 bytes each fit tmux's 16384-byte command with the state write
-/// that rides it (`tests::the_longest_start_fits_one_tmux_command`); a longer call fails the
-/// hook loudly with tmux's `command too long`.
+/// Doubled, the folder goes in eight times and the transcript twice, so a folder, an old folder
+/// and a transcript near PATH_MAX pass tmux's 16384-byte command: the dispatcher then splits the
+/// list between two commands (`tests::the_longest_legal_start_splits_between_commands`).
 ///
 /// No read back follows, as accounts switch's does: it would add a tmux call to every hook that
 /// writes. What is left is two stalls in one call that cut both copies of one set: an unset of the
@@ -631,19 +631,10 @@ mod tests {
         assert_eq!(got(Some(None), "loaded 4242:987654"), none, "no claude named");
     }
 
-    /// #2774: tmux's client refuses a command whose words, each with its end byte, pass 16384 bytes
-    /// less its 4-byte header (MAX_IMSGSIZE in tmux's compat/imsg.h, client_main in client.c). The
-    /// longest start the docs promise is a new id with a folder, an old folder and a transcript of 512
-    /// bytes each, the folder's last part 255 bytes, a claude that drops the bill, and every set
-    /// doubled. It rides one call with the state write the dispatcher sends after it
-    /// (panestate::send_with): a SessionStart's off with its buffer and a config dir, or a prompt's
-    /// running with its mark, measured whole. That fits, and the same start with 1 KB each does not.
-    #[test]
-    fn the_longest_start_fits_one_tmux_command() {
-        use crate::panestate::{Config, Own, Req, own_call};
-        const MAX: usize = 16384 - 4;
-        // a path of n bytes under root, its last part 255 bytes
-        let path = |root: &str, n: usize| {
+    /// The start the tests below measure: a new id, a claude that drops the bill, and a folder, an
+    /// old folder and a transcript of `n` bytes each, the folder's last part 255 bytes.
+    fn start_of(n: usize) -> Vec<Vec<String>> {
+        let path = |root: &str| {
             let mut p = root.to_string();
             while p.len() + 1 + 255 < n {
                 p.push_str(&format!("/{}", "d".repeat((n - p.len() - 1 - 255 - 1).clamp(1, 200))));
@@ -652,44 +643,80 @@ mod tests {
             p.push_str(&"e".repeat(n - p.len()));
             p
         };
+        let (dir, was, tp) = (path("/w"), path("/v"), path("/p"));
+        assert_eq!((dir.len(), was.len(), tp.len()), (n, n, n));
+        assert_eq!(dir.rsplit('/').next().map(str::len), Some(255));
+        let s = Seen {
+            sid: Some(ID.into()),
+            dir: Some(dir),
+            tp: Some(tp),
+            launch: false,
+            claude: Some(Some("4242:987654".into())),
+        };
+        let h = Had {
+            pid: "4343:987654".into(),
+            mark: String::new(),
+            cur: "old".into(),
+            seen: "/v".into(),
+            was,
+            rec: false,
+        };
+        calls("%123", &s, &h, true, &name)
+    }
+
+    /// The state writes that ride a start's call (panestate::send_with): a SessionStart's off with
+    /// its buffer and a config dir, and a prompt's running with its mark.
+    fn states() -> [Vec<String>; 2] {
+        use crate::panestate::{Config, Own, Req, own_call};
         let own = Own {
             config: Config::Dir("/home/someone/.claude-account".into()),
             scrub: false,
         };
-        let states = [
+        [
             own_call("%123", Req::Off(Some("cockpit-review-123".into())), 7, &own, None),
             own_call("%123", Req::Prompt, 7, &own, Some(0)),
-        ];
-        // the words of the one call send_with makes: the writes, then the state, joined with ";"
-        let sent = |n: usize| {
-            let (dir, was, tp) = (path("/w", n), path("/v", n), path("/p", n));
-            assert_eq!((dir.len(), was.len(), tp.len()), (n, n, n));
-            assert_eq!(dir.rsplit('/').next().map(str::len), Some(255));
-            let s = Seen {
-                sid: Some(ID.into()),
-                dir: Some(dir),
-                tp: Some(tp),
-                launch: false,
-                claude: Some(Some("4242:987654".into())),
-            };
-            let h = Had {
-                pid: "4343:987654".into(),
-                mark: String::new(),
-                cur: "old".into(),
-                seen: "/v".into(),
-                was,
-                rec: false,
-            };
-            let c = calls("%123", &s, &h, true, &name);
-            let words = |c: &[Vec<String>]| c.iter().flatten().map(|w| w.len() + 1).sum::<usize>() + 2 * c.len();
-            states
-                .iter()
-                .map(|st| words(&c) + st.iter().map(|w| w.len() + 1).sum::<usize>())
-                .max()
-                .unwrap_or(0)
-        };
-        assert!(sent(512) <= MAX, "512 bytes each: {} bytes", sent(512));
-        assert!(sent(1024) > MAX, "1 KB each would fit: {} bytes", sent(1024));
+        ]
+    }
+
+    /// A call's words as tmux's client counts them, each with its end byte.
+    fn bytes(c: &[String]) -> usize {
+        c.iter().map(|w| w.len() + 1).sum()
+    }
+
+    /// #2774: tmux's client refuses a command whose words pass 16384 bytes less its 4-byte header
+    /// (MAX_IMSGSIZE in tmux's compat/imsg.h, client_main in client.c). A folder, an old folder and
+    /// a transcript of 4095 bytes each, the most a path holds, with every set doubled and the state
+    /// write, pass it, so the dispatcher splits the list between two commands: each call fits, the
+    /// states go whole with the last one, and the words keep their order.
+    #[test]
+    fn the_longest_legal_start_splits_between_commands() {
+        let c = start_of(4095);
+        for st in states() {
+            let sep = [";".to_string()];
+            let one: Vec<String> = [c.join(&sep[..]), st.clone()].join(&sep[..]);
+            assert!(bytes(&one) > 16384 - 4, "{} bytes fit one call", bytes(&one));
+            let calls = crate::panestate::first_calls(&c, st.clone());
+            assert!(calls.len() > 1, "one call");
+            for k in &calls {
+                assert!(bytes(k) <= 16384 - 4, "a call of {} bytes", bytes(k));
+                assert_ne!(k.first().map(String::as_str), Some(";"));
+                assert_ne!(k.last().map(String::as_str), Some(";"));
+            }
+            assert!(
+                calls.last().is_some_and(|l| l.ends_with(&st)),
+                "the states are not whole in the last call"
+            );
+            assert_eq!(calls.join(&sep[..]), one);
+        }
+    }
+
+    /// #2774: a start with folders of a usual length stays one tmux call with its state write.
+    #[test]
+    fn a_usual_start_makes_one_call() {
+        let c = start_of(300);
+        for st in states() {
+            assert_eq!(crate::panestate::first_calls(&c, st).len(), 1);
+        }
     }
 
     /// #2290: the kernel hands a pid on to a later process, so the same pid with another start
