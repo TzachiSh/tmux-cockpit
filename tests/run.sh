@@ -40577,13 +40577,17 @@ is "#2719: a resend whose test the clock cuts writes nothing" "cut lost=0" \
 # #2719: with no newer write, a resend whose test the clock cuts shows a mark with no pid from its
 # else body, which writes nothing, so the state write is sent a third time and lands. Each J that
 # sent again above, with the resend's first clock calls cut in turn, K, and nothing written between
-# (the shim's quiet file), ends running, and some K makes the third call.
+# (the shim's quiet file), ends running, and some K makes the third call. Each step goes through
+# cqstep (#2755): a resend tmux did not answer in 2 s leaves the between count at 2 and sends no
+# third call, so that run is made again. cqrun3 is the run, which writes the between count and K
+# afresh, so a run made again starts as the first did.
 cqlost=0 cqlost1="" cqk=0 cqthird=0
 : > "$CQD/quiet"
+cqrun3() { echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"; cqH; }
 for j in "${cqfj[@]}"; do
     for k in 1 2 3 4 5 6; do
-        cqreset done =/b "" ""; echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"
-        cqat "$j" cqH
+        cqg=$(cqstep cqat "$j" cqrun3 done =/b "" "") ||
+            { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="K=$k [$cqg]"; continue; }
         [ "$(cat "$CQD/between")" -ge 2 ] || continue
         cqk=$((cqk + 1))
         [ "$(cat "$CQD/between")" -lt 3 ] || cqthird=$((cqthird + 1))
@@ -40591,7 +40595,7 @@ for j in "${cqfj[@]}"; do
         [ "$st" = running ] || { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j K=$k [$st]"; }
     done
 done
-rm -f "$CQD/between" "$CQD/second" "$CQD/quiet"
+rm -f "$CQD/between" "$CQD/second" "$CQD/quiet"; unset -f cqrun3; unset cqg
 is "#2719: a resend whose test the clock cuts, with no newer write, is sent a third time and lands" \
     "third lost=0" \
     "$([ "$cqthird" -gt 0 ] && echo third || echo "no third call in $cqk resends") lost=$cqlost${cqlost1:+, first $cqlost1}"
