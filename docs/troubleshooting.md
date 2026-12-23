@@ -250,7 +250,7 @@ refused with the pane and its claude named first. A sweep whose list of dirs is 
 starts no poller and takes back no slot, and a poller that runs goes on.
 Goto's, msg's and the accounts' lists of the panes read the same listing. Cut at each read, goto
 writes nothing and shows `cockpit: cannot list the panes: tmux cut the pane listing three times,
-press the key again`. `msg who` and `send` refuse with `cockpit-tui: msg: cannot list the panes
+press the key again`. `msg who`, `send` and `list` refuse with `cockpit-tui: msg: cannot list the panes
 of this tmux server: tmux cut the pane listing three times`. `accounts login`, `start`, `add`
 and `switch` copy no trust and say `the board cannot tell whether a claude runs on account
 <name>, so no trust was copied: tmux cut the pane listing three times`, and `accounts auto-all`
