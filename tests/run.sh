@@ -43442,9 +43442,9 @@ fi
 
 echo "== review-gate (#2774): a cut option name in the ◆'s set or the drain's test still ends the Stop right =="
 # The #1450 block's walks of review-gate's ◆ and drain, on a cut server of their own, so that
-# par.sh runs them on a shard of their own beside that block's three. cqserver
-# and the walk helpers (cqreset, cqjs, cqcalljs, cqread) are that block's, and cqstep is defined
-# above every block: par.sh puts every top-level function in each shard.
+# par.sh runs them on a shard of their own beside that block's three. cqserver and the walk
+# helpers (cqreset, cqjs, cqcalljs, cqread) are that block's, and cqstep is defined above every
+# block: par.sh puts every top-level function in each shard.
 if need_tmux "review-gate cut name"; then :; else
 cqserver "cockpit-cutrv-$$"; cqr=$?
 if [ "$cqr" = 2 ]; then skip_ "review-gate cut name ($CUT_WHY)"
