@@ -209,13 +209,21 @@ so the switch reads the bill back and says what tmux holds (#2774). The board's 
 (`scripts/cockpit-board`) sets the new pane's `remain-on-exit` and `@cockpit_made` twice each
 with `-q` the same way: a cut name drops one copy, and the other lands (#2746). Two stalls in one
 call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
-then says the resume closed its pane at once. `scripts/agent-context` carries `-q` on each set of
+then says the resume closed its pane at once. The load hint's one-shot in `cockpit.tmux` sets
+`@cockpit_restore_decided` twice with `-q` the same way: one plain set failed on a cut, dropped
+the rest of the hook and left the restore undecided, so every automatic save skipped until the
+next session change (#2774). `scripts/agent-context` carries `-q` on each set of
 `@cockpit_ctx_all`, `@panestate_ctx` and `@panestate_rl`, and tests each value again after its
 set, so a cut name ends only that set and the retest writes (#747). The sweep hooks' bump of
 `@cockpit_sweep_seq` and the layout bumps' of `@cockpit_layout_seq` (`ls_bump`) in
 `cockpit.tmux` carry `-q`: a cut name leaves the seq as it was, and the sweep or the delayed
 save after it still runs, as its test reads that seq as its own (#2774). An older sweep or save
-that holds the same seq runs too, which walks or saves once more. These stay as they are:
+that holds the same seq runs too, which walks or saves once more. An older save keeps its own
+trigger, so after a cut exit bump the layout that lost a pane can be saved as an event save,
+which `layout pinned` may offer after a crash. Before the `-q` the cut dropped the exit save,
+with the same result. A cut in the hook's `run-shell -C '#{@cockpit_layout_bump}'`, in the
+bump's delayed `run-shell`, or in its `if -F` a second later loses that save, as a cut in the
+sweep's `run-shell` loses its sweep. These stay as they are:
 - `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`: a cut
   name drops that put's retest, so a session's or the fleet's sum waits for the next event. A
   window's set sits in an `if` body of its own, so its retest still runs.
@@ -244,8 +252,9 @@ that holds the same seq runs too, which walks or saves once more. These stay as 
   the next load.
 - In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
-  `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or shows
-  the hint once more.
+  `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or leaves
+  the load hint's one-shot armed, which shows a hint with no save to offer once more at the next
+  session change.
 - `register_args` and `cleanup` in `tui/src/push.rs`, a board's wake listing: a cut leaves that
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the

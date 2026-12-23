@@ -4482,9 +4482,13 @@ wqt run-shell "$DIR/cockpit.tmux"
 HQB=$(wqt show-options -gqv @cockpit_layout_bump)
 [ -n "$HQB" ] || bad "the load sets the layout bump" "a bump" "[$HQB]"
 # Only the hook under test: the others fork or bump, and their calls are not its own.
-for h in $({ wqt show-hooks -g; wqt show-hooks -gw; } | sed -n 's/^\([a-z-]*\[[0-9]*\]\) .*/\1/p'); do
-    [ "$h" = 'after-kill-pane[9]' ] || wqt set-hook -gu "$h"
-done
+hq_only() {                   # <hook[i]>: every global hook but that one unset
+    local h
+    for h in $({ wqt show-hooks -g; wqt show-hooks -gw; } | sed -n 's/^\([a-z-]*\[[0-9]*\]\) .*/\1/p'); do
+        [ "$h" = "$1" ] || wqt set-hook -gu "$h"
+    done
+}
+hq_only 'after-kill-pane[9]'
 wq_quiet "sweep and layout hooks"
 : > "$WQD/runs"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$WQD/runs")" > "$WQD/stub"
@@ -4495,7 +4499,8 @@ hq_runs() { wc -l < "$WQD/runs" | tr -d ' '; }
 hq_more() { [ "$(hq_runs)" -gt "$1" ] && echo y; }   # <count>: y once a run came after it
 # hq_event <seq option> <polls> <J> <tmux command...>: the command with the clock armed at J (0:
 # not armed). Sets HQ0 and HQ1, the seq before and after, and HQL, the words of the last run that
-# came within POLLS x 0.1 s when the seq stayed, or polls x 0.1 s when it moved, else "".
+# came within POLLS x 0.1 s when the seq stayed, or <polls> x 0.1 s when it moved, else "". A J
+# that moved the seq is not read, so its wait is kept short.
 hq_event() {
     local o=$1 p=$2 j=$3 n; shift 3
     HQ0=$(wqt show-options -gqv "$o"); n=$(hq_runs)
@@ -4537,11 +4542,12 @@ is "#2774: a pane kill cut at any clock call that leaves the sweep seq as it was
     "0" "$HQM${HQF:+, first $HQF of $HQN calls}"
 # The bump's list itself is the hook's list here. The load's hook runs it through run-shell -C
 # '#{@cockpit_layout_bump}', and a cut of that expansion runs nothing with the seq as it was, -q or
-# not. The save comes a second after the split, so each J waits for it.
+# not. The save comes a second after the split: a J that kept the seq waits up to POLLS for it, and
+# one that moved it 3 s.
 wqt set-hook -gu 'after-kill-pane[9]'
 wqt set-hook -g 'after-split-window[10]' "$HQB"
 hq_split() {                  # [J]: a split with the clock armed at J, its pane killed after
-    hq_event @cockpit_layout_seq "$POLLS" "${1:-0}" split-window -d -t c: -c "$WQD/w" 'exec sleep 300'
+    hq_event @cockpit_layout_seq 30 "${1:-0}" split-window -d -t c: -c "$WQD/w" 'exec sleep 300'
     wqt kill-pane -a -t "$WQA"
 }
 hq_split
@@ -4549,6 +4555,71 @@ is "an uncut split bumps the layout seq and makes a save" "moved|layout save --a
     "$(hq_moved)|$HQL"
 hq_walk "layout save --auto event" hq_split
 is "#2774: a split cut at any clock call that leaves the layout seq as it was still makes its save" \
+    "0" "$HQM${HQF:+, first $HQF of $HQN calls}"
+# The first-start hint's one-shot (lh_show in cockpit.tmux) sets @cockpit_restore_decided, which
+# the automatic saves wait for. A plain set failed on a cut name and dropped the rest of the hook:
+# the restore stayed undecided, and every save skipped until the next session change. A load with
+# no client, and a board whose layout pinned names a save, arms it on client-session-changed[10].
+# A control client's attach runs it, and then its switches between two sessions do, each over an
+# undecided restore with the hook armed again from its print. The walk wants the restore decided
+# at every J.
+wqt new-session -d -s d -c "$WQD/w" 'exec sleep 300'
+{ printf '#!/bin/sh\ncase "$1" in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '  hook) echo %s ;;\n' "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")"
+  cat <<'HQSTUB'
+  layout)
+    [ "$2" = pinned ] || exit 9
+    printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
+esac
+exit 0
+HQSTUB
+} > "$WQD/ct"
+chmod +x "$WQD/ct"
+wqt set-hook -gu 'after-split-window[10]'
+wqt set-environment -g COCKPIT_TUI_BIN "$WQD/ct"
+wqt set-environment -g COCKPIT_NO_AUTOSTART 1
+wqt run-shell "$DIR/cockpit.tmux"
+HQH=$(wqt show-hooks -g client-session-changed | sed -n 's/^client-session-changed\[10\] //p')
+case $HQH in *@cockpit_restore_decided*) ;;
+    *) bad "a load with a save to offer and no client arms the hint's one-shot" \
+           "a hook that decides the restore" "[$HQH]" ;;
+esac
+hq_only 'client-session-changed[10]'
+wq_quiet "sweep and layout hooks"
+hq_dec() { wqt show-options -gqv @cockpit_restore_decided; }
+hq_armed() { wqt show-hooks -g client-session-changed | grep -c '^client-session-changed\[10\]'; }
+wqt set-option -gu @cockpit_restore_decided
+mkfifo "$WQD/cc"
+"$TMUX_REAL" -L "$WQ" -C attach -t c <> "$WQD/cc" >/dev/null 2>&1 &
+until_out '?*' wqt list-clients -F '#{client_name}'
+until_out 0 hq_armed
+is "a control client's attach runs the hint's one-shot: the restore is decided, the one-shot gone" \
+    "1|0" "$(hq_dec)|$(hq_armed)"
+HQC=$(wqt list-clients -F '#{client_name}'); HQS=c
+# hq_switch [J]: the one-shot armed again over an undecided restore, and the client moved to the
+# other session with the clock armed at J
+hq_switch() {
+    wqt set-option -gu @cockpit_restore_decided
+    wqt set-hook -g 'client-session-changed[10]' "$HQH"
+    if [ "$HQS" = c ]; then HQS=d; else HQS=c; fi
+    : > "$WQD/log"; "$WQD/cutarm" "${1:-0}"; wqt switch-client -c "$HQC" -t "$HQS"; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+}
+wqt set-hook -g 'client-session-changed[10]' "$HQH"
+HQ2=$(wqt show-hooks -g client-session-changed | sed -n 's/^client-session-changed\[10\] //p')
+[ "$HQ2" = "$HQH" ] || bad "the one-shot set again from its print prints the same" "[$HQH]" "[$HQ2]"
+hq_switch
+is "the one-shot armed again from its print runs on a switch and decides the restore" \
+    "1|0" "$(hq_dec)|$(hq_armed)"
+hq_switch 1000000; HQN=$(wc -l < "$WQD/log" | tr -d ' ')
+[ "$HQN" -gt 0 ] || bad "the switch makes clock calls to cut" "above 0" "$HQN"
+HQM=0 HQF=""
+for j in $(seq 1 $((HQN + 1))); do
+    hq_switch "$j"; g=$(hq_dec)
+    [ "$g" = 1 ] || { HQM=$((HQM + 1)); [ -n "$HQF" ] || HQF="J=$j left [$g], the last message [$(
+        wqt show-messages | grep 'option: ' | tail -n 1)]"; }
+done
+is "#2774: the first-start hint's one-shot cut at any clock call still decides the restore" \
     "0" "$HQM${HQF:+, first $HQF of $HQN calls}"
 fi
 wqt kill-server

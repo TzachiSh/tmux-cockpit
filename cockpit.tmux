@@ -615,8 +615,11 @@ fi
 # Its one-shot shows it only while @cockpit_restore_decided is unset: tm sets that once it has
 # restored or its offer was declined, and the client it attaches is not told again. On the paths
 # that skip the offer, the first client being shown this line is the restore decision: the one-shot
-# sets the option once it has shown it. Every board that meets TUI_MIN has the verb (#1898): an
-# older one set the stale line above, and does not get here.
+# sets the option once it has shown it. It sets it twice with -q: a cut on the name ends only that
+# copy, and the other lands (docs/troubleshooting.md). One plain set failed on a cut and dropped
+# the rest of the hook, so the restore stayed undecided and every automatic save skipped until the
+# next session change (#2774). Every board that meets TUI_MIN has the verb (#1898): an older one
+# set the stale line above, and does not get here.
 # The line does not say the save is from before the start: on a server with no session
 # `layout pinned` counts the server's own saves too (#1891), and the newest may be one of them.
 # An answer that is not a save line is refused by pinned_fields' words, as a refused one is by
@@ -638,7 +641,8 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            elif pinned_fields "$lh_pin"; then
                lh_line="tmux-cockpit: $PIN_SAVE holds the layout to restore: $PIN_WHAT"
                lhint "$lh_line$(cockpit_saves_key)"
-               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; set-option -g @cockpit_restore_decided 1"
+               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; \
+set-option -gq @cockpit_restore_decided 1 ; set-option -gq @cockpit_restore_decided 1"
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
