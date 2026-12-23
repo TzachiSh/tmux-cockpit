@@ -21116,7 +21116,6 @@ echo "== tmux-review: a delivered review's comment store does not outlive the po
 if need_tmux "tmux-review -p deliver store cleanup"; then :; else
 FD="cockpit-fd-$$"; SOCKS="$SOCKS $FD"
 FDTMPDIR=$(mktmpd)
-mkdir -p "$FDTMPDIR"
 FDB=$(mktmpd); FDW=$(mktmpd); fake_revdiff "$FDB"
 printf '## src.go:3 (+)\nfix this\n' > "$FDW/out.1"; echo 10 > "$FDW/rc.1"
 "$TMUX_REAL" -L "$FD" -f /dev/null new-session -d -s t -x 100 -y 30 'exec bash' >/dev/null 2>&1
@@ -21223,7 +21222,6 @@ echo "== tmux-review: a delivery into a busy pane is queued — the store is arc
 if need_tmux "tmux-review busy-delivery queue"; then :; else
 RK="cockpit-rk-$$"; SOCKS="$SOCKS $RK"
 RKTMPDIR=$(mktmpd)
-mkdir -p "$RKTMPDIR"
 RKB=$(mktmpd); RKW=$(mktmpd); fake_revdiff "$RKB"
 printf '## src.go:3 (+)\nkeep me\n' > "$RKW/out.1"; echo 10 > "$RKW/rc.1"
 "$TMUX_REAL" -L "$RK" -f /dev/null new-session -d -s t -x 100 -y 30 'exec bash' >/dev/null 2>&1
@@ -31012,7 +31010,8 @@ fi
 
 echo "== end_block waits for what a block's servers started before it removes the folder (#2443) =="
 # Two stand-in writers, each held open at teardown and found one way only. Each waits for its
-# server to go and for a go file the row makes, 30 s at most, then 2 s more, so the wait is
+# server to go and for a go file the row makes, 30 s at most (then it exits with no write), then
+# 2 s more, so the wait is
 # needed even when the go file comes first, then makes its folder again and writes late in it,
 # and last a done file outside it.
 # - home: HOME is the folder's h, and the writer a background subshell of a run-shell -b whose
@@ -31035,7 +31034,7 @@ zeb_late() {                  # <folder> <name> home|kid: a server and its write
     printf '%s\n' "$d" > "$ZEBD/where-$n"
     body="d=\$(cat $(tq "$ZEBD/where-$n")); echo up > $(tq "$ZEBD/up-$n"); i=0; \
 while { $(tq "$TMUX_REAL") -L $ZEBS has-session 2>/dev/null || [ ! -e $(tq "$ZEBD/go-$n") ]; } \
-&& [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done; sleep 2; mkdir -p \"\$d/h\" && \
+&& [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done; [ \$i -lt 300 ] || exit 0; sleep 2; mkdir -p \"\$d/h\" && \
 : > \"\$d/h/late\"; echo done > $(tq "$ZEBD/done-$n")"
     case $3 in
         home) cmd="( $body ) >/dev/null 2>&1 &"
@@ -31107,6 +31106,38 @@ zebp=$(cat "$ZEBD/hold"); zebs=$(pid_start "$zebp")
 is "held_by gives nothing for an empty folder or one mktmpd did not make" "|" \
    "$(held_by "")|$(held_by "$ZEBD/decoy")"
 pid_sig TERM "$zebp" "$zebs" >/dev/null
+# srv_pid reads a cut #{pid} again: a stand-in tmux that answers two empty lines, then a pid, and
+# one that answers empty lines only, where end_block writes its row and takes no snapshot.
+zebn=$(tq "$ZEBD/n")
+printf '%s\n' '#!/bin/sh' "n=\$(cat $zebn 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > $zebn" \
+    '[ "$n" -lt 3 ] && echo || echo 4242' > "$ZEBD/cut3"
+printf '%s\n' '#!/bin/sh' 'echo' > "$ZEBD/cutall"
+chmod +x "$ZEBD/cut3" "$ZEBD/cutall"
+is "srv_pid reads a cut #{pid} again until it gets digits" "4242" \
+   "$(TMUX_REAL="$ZEBD/cut3" srv_pid -L zeb-none 2>&1)"
+zebf=$(mktmpd)
+zebo=$(TMUX_REAL="$ZEBD/cutall" end_block "$zebf" -L zeb-none 2>&1)
+is "a #{pid} cut on every read is end_block's bad row" "row" \
+   "$(case $zebo in *"end_block: the server on -L zeb-none gives its pid"*) echo row ;; *) echo none ;; esac)"
+# A zombie: sleep 0's parent becomes sleep 5 by its exec, which never reaps it. tree_of leaves
+# the zombie out, and held_wait counts a snapshot's zombie as gone at once.
+( sleep 0 & exec sleep 5 ) &
+zebp=$!; zebs=$(pid_start "$zebp")
+zebz=
+for _ in $(seq 1 "$POLLS"); do
+    for zebt in /proc/[0-9]*/stat; do
+        { read -r zebo < "$zebt"; } 2>/dev/null || continue
+        zebo=${zebo##*) }
+        case $zebo in "Z $zebp "*) zebz=${zebt#/proc/}; zebz=${zebz%/stat}; break ;; esac
+    done
+    [ -z "$zebz" ] || break
+    sleep 0.1
+done
+is "tree_of leaves a zombie out of the tree" "1" "$(tree_of "$zebp" | wc -l)"
+is "held_wait counts a snapshot's zombie as gone at once" "" \
+   "$(held_wait 5 "$zebz $(pid_start "$zebz")" 2>&1)"
+pid_sig TERM "$zebp" "$zebs" >/dev/null
+wait "$zebp" 2>/dev/null
 # mktmpd's second line: under a TMPDIR that is a link, the folder's cd -P form is a line of $TMPS
 # too, as the blocks that keep that form give it to end_block.
 mkdir -p "$ZEBD/real"; ln -s "$ZEBD/real" "$ZEBD/link"
@@ -31149,7 +31180,7 @@ pid_sig TERM "$(cat "$ZEBD/out/sleep" 2>&1)" "$(cat "$ZEBD/out/sleep-start" 2>&1
 unset -f zeb_late zeb_tree
 end_block "$ZEBR"
 end_block "$ZEBD"
-unset ZEBS ZEBD ZEBR zeba zebf zebh zebm zebn zebo zebp zebq zebr zebs zebt
+unset ZEBS ZEBD ZEBR zeba zebf zebh zebm zebn zebo zebp zebq zebr zebs zebt zebz
 fi
 
 echo "== prefix e reads the state the config starts in (#99) =="
