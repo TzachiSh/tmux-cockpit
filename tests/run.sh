@@ -5015,7 +5015,39 @@ PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2799: a turn-start request to a board from before it gets make tui's fix, and exits 0" \
     "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
     "$rcrc|$(cat "$RCB/said4")"
-unset rcrc rqp rqv
+# #2806: a board from before the auto request, whose usage line names turn-start last, answers
+# state auto %N with it, exit 2. agent-state says make tui's fix for it too.
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }
+[ "$1" = state ] && { echo "usage: cockpit-tui state recount %%N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start %%N" >&2; exit 2; }
+exit 1
+' \
+    "$rqv" > "$RCB/board6"
+chmod +x "$RCB/board6"
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board6" st request auto "$PANE"; rcrc=$?
+is "#2806: an auto request to a board from before it gets make tui's fix, and exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
+    "$rcrc|$(cat "$RCB/said4")"
+# #2806: auto is the Stop's account-auto alone, run only while the pane reads done or error in its
+# one tmux call. @cockpit_state_cmd names a stand-in that logs its words for each run. A request
+# on a running pane runs none, and one on a done pane, the control, runs one: tmux decides each in
+# its call, so once the control's line is there, the first one's would be too.
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$RCB/auto")" > "$RCB/autocmd"
+chmod +x "$RCB/autocmd"; : > "$RCB/auto"
+rqst=$(tmux display -p -t "$PANE" '#{@panestate}')
+tmux set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$RCB/autocmd")" \; \
+    set-option -p -t "$PANE" @panestate running >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request auto "$PANE"
+tmux set-option -p -t "$PANE" @panestate done >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request auto "$PANE"
+until_file "$RCB/auto" '?*'
+tmux set -gu @cockpit_switch \; set -gu @cockpit_state_cmd \; \
+    set-option -p -t "$PANE" @panestate "$rqst" >/dev/null 2>&1
+is "#2806: an auto request runs account-auto on a done pane, and none on a running one" \
+    "account-auto $PANE" "$(cat "$RCB/auto")"
+unset rcrc rqp rqv rqst
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
