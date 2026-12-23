@@ -8,9 +8,10 @@
 //! `@cockpit_rewake_cap` ([`cap`], 10 by default, 0 off), and any other Stop drops the count. A
 //! turn ended either way prints `{"continue":false}` with its reason on stdout and hands nothing
 //! over, so a queued review stays for the Stop after the next prompt. Then the drain: a review
-//! queued while the agent was busy waits in a tmux buffer, and one tmux call takes it and prints it
-//! ([`drain`]). Its text is the Stop's `additionalContext` on stdout, which starts another turn, so
-//! the plugin plans running for the pane and no ◆. A review whose buffer is gone is said lost, and
+//! queued while the agent was busy waits in a tmux buffer, one tmux call takes a copy of it and
+//! prints it, and a second deletes that copy, which claims it ([`drain`], #2817). Its text is the
+//! Stop's `additionalContext` on stdout, which starts another turn, so the plugin plans running
+//! for the pane and no ◆. A review whose buffer is gone is said lost, and
 //! the ◆ runs. The drain is the one write a plugin makes itself ([`crate::hook::plugin::Plugin`]),
 //! and an observed plugin or COCKPIT_READONLY makes none. Last the ◆: a Stop paused on a task that
 //! holds the pane ([`subs::held`]) keeps the mark and its reason, and any other runs `tmux-review
@@ -236,80 +237,150 @@ fn guard(sets: bool, readonly: bool) -> Option<&'static str> {
 enum Drain {
     /// The option is empty: nothing is queued, and no call is made.
     Nothing,
-    /// The review's text, taken out of tmux: it is handed over.
+    /// The review's text, taken out of tmux and claimed by the release: it is handed over.
     Handed(String),
-    /// The call printed nothing: no option was left by it, as a paste that took the review
-    /// leaves, or a cut test ran the else arm, which then does nothing, and the option and the
-    /// buffer stay for the next Stop (#2774).
+    /// The take printed nothing: the option named another value by then, as a paste, another
+    /// Stop's take or a session's end that took the review leaves, or a cut test, which keeps the
+    /// option and the buffer for the next Stop (#2774). No other call is made.
     Taken,
     /// The buffer of that name is gone: the review is lost, and the option is unset.
     Lost(String),
-    /// No call was made, or tmux did not answer it: why. The option stays for the next Stop.
-    Unchecked(String),
+    /// No call was made, as the plugin is observed or COCKPIT_READONLY is set: why. The option
+    /// stays for a Stop that may write.
+    Guarded(String),
+    /// tmux did not answer the take: why. tmux never ran it, which leaves the option and the buffer
+    /// as they were, or ran it late, which leaves both named the drain's copy: either way the next
+    /// Stop takes the review (#2817).
+    Waits(String),
+    /// tmux answered the take and not the release: why. The text is not handed over, as tmux may
+    /// never run the release, which leaves the copy for the next Stop, or run it late, which
+    /// deletes the copy (#2817).
+    Unsure(String),
+    /// The release's delete found no copy, in tmux's words, which start `unknown buffer`: another
+    /// Stop's take or a session's end took the drain's copy (#2817).
+    Claimed(String),
+    /// A call could not reach tmux, tmux said no server runs ([`crate::data::no_server`]), or the
+    /// release failed in any other words: why.
+    Unreachable(String),
 }
 
 /// The drain of the review queued for `pane`, the option's value `value` as the dispatch's read saw
-/// it, and the tmux calls it made. An empty one is [`Drain::Nothing`], and `guard`, why no write
-/// may be made, is [`Drain::Unchecked`], each with no call. Else one call, `ask`, decides inside
-/// tmux, as a delivery may queue or paste between two calls (#2112). tmux runs one client's
-/// commands in order until one waits, and an if-shell -F runs its arm right after itself (tmux 3.8
-/// cmd-queue.c cmdq_next, cmd-if-shell.c). show-buffer does wait, for this client to take the text
-/// (cmd-save-buffer.c), and other clients run meanwhile. So the arm tests the option, unsets it and
-/// renames the buffer to a name of this drain's own, from `pid`, before that wait: a queue arm
-/// landing in it renames its buffer onto the pane's name, which is free again (paste.c
-/// paste_rename), and the drain's show and delete touch only its own copy. The option's value never
-/// enters the command: tmux compares it with the pane's name ([`review::queued`]). Its answer: the
-/// text, trailing newlines trimmed as bash's `$(...)` trims them, is handed over. Nothing: no
-/// option by then, as a paste that took the review leaves, or a cut, which keeps the option and
-/// the buffer for the next Stop. A failed exit: the pane's buffer is gone. The mark then another
-/// value: the option named another buffer, a hand-set value, and is unset. A call tmux did not
-/// answer or could not run is unchecked. The take arm unsets the option twice with -q (#2774):
-/// tmux expands its name as a format, and a plain unset on a cut name failed and dropped the rename
-/// and the show, so the drain said the review was lost with its option and buffer both still there.
-/// One -q alone would let the rename go on with the option still set.
-/// The else arm acts only on a test that reads 1 only when whole and says the option holds another
-/// value (#2774): a cut test read empty, tmux ran the else arm, and its bare test of the option
-/// printed the mark and unset it, so the drain said the review was lost with its buffer still
-/// there. A cut now does nothing, and the next Stop drains. tmux reads every expansion after a cut
-/// as empty (format.c, format_check_time), and the 1 is read last, so any cut drops it.
+/// it, and the tmux calls it made (#2112, #2817). An empty value is [`Drain::Nothing`], and
+/// `guard`, why no write may be made, is [`Drain::Guarded`], each with no call. A value that names
+/// the pane's buffer or a drain's copy of it ([`review::queued_named`]) is the source, and the drain
+/// takes it, then releases it, in two calls. Any other value never enters a command: it gets
+/// [`foreign`]'s one call.
+///
+/// The take is an if-shell -F that compares the option with the source inside tmux, as a delivery
+/// may queue or paste between the read and the call. The compare is whole only inside
+/// `#{?...,1,0}`: a bare `#{==:...}` cut before its left side reads both sides empty and gives 1,
+/// while tmux reads every expansion after a cut as empty (format.c, format_check_time) and the 1
+/// is read last. It has no else arm, so a compare that reads false, cut or not, prints nothing
+/// ([`Drain::Taken`]). Its arm sets the option to the drain's own
+/// copy, the pane's buffer name, `-drain-` and `pid`, twice with -q ([`crate::data::twice_q`],
+/// #2774), renames the source to the copy and shows it. tmux runs one client's commands in order
+/// until one waits, and an if-shell -F runs its arm right after itself (tmux 3.8 cmd-queue.c
+/// cmdq_next, cmd-if-shell.c), so the arm runs whole up to show-buffer, which waits for this
+/// client to take the text (cmd-save-buffer.c). A queue arm landing in that wait renames its buffer
+/// onto the pane's name, free again (paste.c paste_rename). The take deletes nothing, so a take
+/// tmux runs after the hook killed its client past 2 s leaves the option and the buffer both
+/// naming the copy, which the next Stop takes (#2817).
+///
+/// The release goes once the take printed text: delete-buffer of the copy, then [`unsets`]. The
+/// delete is the claim: the text, its trailing newlines trimmed as bash's `$(...)` trims them, is
+/// handed over only when tmux answered the release with exit 0, so a review is handed over once. A
+/// failed delete ends the call before the unsets (cmd-queue.c, cmdq_remove_group). tmux's words
+/// that start `unknown buffer` say another Stop or a session's end took the copy
+/// ([`Drain::Claimed`]), and any other words are unreachable. A release tmux did not answer hands
+/// nothing over ([`Drain::Unsure`]).
+///
+/// A take that fails says the source's buffer is gone, and the option may name the copy by then, so
+/// the drain sends [`unsets`] alone, and the review is lost. A take tmux did not answer waits for
+/// the next Stop, and a call that cannot reach tmux or finds no server is unreachable.
 fn drain(pane: &str, value: &str, guard: Option<&str>, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxError>) -> (Drain, u32) {
     if value.is_empty() {
         return (Drain::Nothing, 0);
     }
     if let Some(why) = guard {
-        return (Drain::Unchecked(why.into()), 0);
+        return (Drain::Guarded(why.into()), 0);
     }
-    let own = review::queued(pane);
-    let (mine, mark) = (format!("{own}-drain-{pid}"), format!("cockpit-drain-{pid}:"));
-    let test = format!("#{{==:#{{@cockpit_review_queued}},{own}}}");
-    let unset = crate::data::twice_q(pane, &[("@cockpit_review_queued", None)]).join(" ");
-    let take = format!("{unset} ; set-buffer -b {own} -n {mine} ; show-buffer -b {mine} ; delete-buffer -b {mine}");
-    let other = format!(
-        "if-shell -F -t {pane} '#{{?#{{&&:#{{@cockpit_review_queued}},#{{!=:#{{@cockpit_review_queued}},{own}}}}},1,0}}' \
-         {{ display-message -p -t {pane} '{mark}#{{@cockpit_review_queued}}' ; set-option -pu -t {pane} \
-         @cockpit_review_queued }}"
-    );
-    let d = match ask(&["if-shell", "-F", "-t", pane, &test, &take, &other]) {
-        Err(TmuxError::Failed(_)) => Drain::Lost(own),
-        Err(e) => Drain::Unchecked(e.to_string()),
-        Ok(out) => {
-            let out = out.trim_end_matches('\n');
-            match out.strip_prefix(&mark) {
-                Some(name) => Drain::Lost(name.to_string()),
-                None if out.is_empty() => Drain::Taken,
-                None => Drain::Handed(out.to_string()),
-            }
-        }
+    let Some(src) = review::queued_named(pane, value) else {
+        return (foreign(pane, pid, ask), 1);
     };
-    (d, 1)
+    let mine = format!("{}-drain-{pid}", review::queued(pane));
+    let test = format!("#{{?#{{==:#{{@cockpit_review_queued}},{src}}},1,0}}");
+    let set = crate::data::twice_q(pane, &[("@cockpit_review_queued", Some(mine.as_str()))]).join(" ");
+    let take = format!("{set} ; set-buffer -b {src} -n {mine} ; show-buffer -b {mine}");
+    let text = match ask(&["if-shell", "-F", "-t", pane, &test, &take]) {
+        Ok(out) if out.is_empty() => return (Drain::Taken, 1),
+        Ok(out) => out,
+        Err(TmuxError::NoAnswer) => return (Drain::Waits(TmuxError::NoAnswer.to_string()), 1),
+        Err(TmuxError::Failed(said)) if !crate::data::no_server(&said) => {
+            let _ = ask(&unsets(pane, &mine).iter().map(String::as_str).collect::<Vec<_>>());
+            return (Drain::Lost(src), 2);
+        }
+        Err(e) => return (Drain::Unreachable(e.to_string()), 1),
+    };
+    let release = [
+        vec!["delete-buffer".into(), "-b".into(), mine.clone(), ";".into()],
+        unsets(pane, &mine),
+    ]
+    .concat();
+    let d = match ask(&release.iter().map(String::as_str).collect::<Vec<_>>()) {
+        Ok(_) => Drain::Handed(text.trim_end_matches('\n').to_string()),
+        Err(TmuxError::NoAnswer) => Drain::Unsure(TmuxError::NoAnswer.to_string()),
+        Err(TmuxError::Failed(said)) if said.starts_with("unknown buffer") => Drain::Claimed(said),
+        Err(e) => Drain::Unreachable(e.to_string()),
+    };
+    (d, 2)
 }
+
+/// The option of `pane` unset twice, each copy in an if-shell -F that compares it with `mine`, the
+/// drain's copy, so a newer review queued since keeps its option (#2817). The compare sits in
+/// `#{?...,1,0}`, as the take's does ([`drain`]), so a cut reads false. tmux expands the test and
+/// the option's name each as a format, and one call takes at most one cut (#2774), so one copy
+/// lands.
+fn unsets(pane: &str, mine: &str) -> Vec<String> {
+    let test = format!("#{{?#{{==:#{{@cockpit_review_queued}},{mine}}},1,0}}");
+    let unset = format!("set-option -pqu -t {pane} @cockpit_review_queued");
+    let one: [&str; 6] = ["if-shell", "-F", "-t", pane, &test, &unset];
+    one.iter().chain(&[";"]).chain(one.iter()).map(|s| s.to_string()).collect()
+}
+
+/// The drain's one call for a value that names neither the pane's buffer nor a drain's copy of it,
+/// as a hand-set value does (#2112, #2774). An if-shell -F whose test reads 1 only when whole and
+/// says the option still holds a value of neither shape runs an arm that prints a mark with the
+/// option's value, then unsets it, so the value never enters the command. tmux reads every
+/// expansion after a cut as empty (format.c, format_check_time), and the 1 is read last, so a cut
+/// does nothing and the next Stop reads the option again. The mark then a value: the option named
+/// another buffer, and the review is lost. Anything else: the option changed since the read, as a
+/// delivery leaves it, and nothing is said.
+fn foreign(pane: &str, pid: u32, ask: &dyn Fn(&[&str]) -> Result<String, TmuxError>) -> Drain {
+    let own = review::queued(pane);
+    let mark = format!("cockpit-drain-{pid}:");
+    let test = format!("#{{?#{{m/r:^{own}(-drain-[0-9]+)?$,#{{@cockpit_review_queued}}}},0,#{{?#{{@cockpit_review_queued}},1,0}}}}");
+    let arm = format!("display-message -p -t {pane} '{mark}#{{@cockpit_review_queued}}' ; set-option -pu -t {pane} @cockpit_review_queued");
+    match ask(&["if-shell", "-F", "-t", pane, &test, &arm]) {
+        Ok(out) => match out.trim_end_matches('\n').strip_prefix(&mark) {
+            Some(name) => Drain::Lost(name.to_string()),
+            None => Drain::Taken,
+        },
+        Err(TmuxError::NoAnswer) => Drain::Waits(TmuxError::NoAnswer.to_string()),
+        Err(e) => Drain::Unreachable(e.to_string()),
+    }
+}
+
+/// Where a review not handed over stays readable: the review's folder, which `prefix + i` prints,
+/// keeps each batch delivered in `delivered.md` (#2817).
+const DELIVERED: &str = "delivered.md (prefix + i prints the folder)";
 
 /// A Stop's work on `pane` after its concession and cap, from `read` and `drained`, the drain and
 /// its calls, none when the turn ended. A review handed over is the Stop's `additionalContext` on
-/// stdout and running for the pane, as it starts another turn, with no ◆. One lost is said, and
-/// one unchecked is said with nothing written. Else a `held` Stop keeps the mark and its reason,
-/// and any other takes them from `delta` ([`plan`]), a lost line and a new reason said in one,
-/// joined by "; ". `label` names the pane on a line said.
+/// stdout and running for the pane, as it starts another turn, with no ◆. One lost is said. One
+/// guarded, waiting, unsure, claimed or unreachable is said with nothing written, in one line each
+/// (#2817). Else a `held` Stop keeps the mark and its reason, and any other takes them from `delta`
+/// ([`plan`]), a lost line and a new reason said in one, joined by "; ". `label` names the pane on a
+/// line said.
 fn stop(
     pane: &str,
     held: bool,
@@ -319,6 +390,11 @@ fn stop(
     label: &dyn Fn() -> String,
 ) -> Effects {
     let (drained, calls) = drained.unwrap_or((Drain::Nothing, 0));
+    let said = |line: String| Effects {
+        say: Some(format!("the review queued for {} {line}", label())),
+        calls,
+        ..Effects::default()
+    };
     let lost = match drained {
         Drain::Handed(text) => {
             return Effects {
@@ -328,13 +404,19 @@ fn stop(
                 ..Effects::default()
             };
         }
-        Drain::Unchecked(why) => {
-            return Effects {
-                say: Some(format!("the review queued for {} cannot be handed over: {why}", label())),
-                calls,
-                ..Effects::default()
-            };
+        Drain::Guarded(why) => return said(format!("waits: {why}")),
+        Drain::Waits(why) => return said(format!("waits for the next Stop: {why}")),
+        Drain::Unsure(why) => {
+            return said(format!(
+                "was not handed over, as {why}: the next Stop hands it over if tmux still holds it, and its comments are in {DELIVERED}"
+            ));
         }
+        Drain::Claimed(why) => {
+            return said(format!(
+                "was not handed over by this Stop: another Stop or a session's end took it (tmux: {why})"
+            ));
+        }
+        Drain::Unreachable(why) => return said(format!("cannot be handed over: {why}. Its comments are in {DELIVERED}")),
         Drain::Lost(name) => Some(format!(
             "the review queued for {} is lost: tmux holds no buffer {name} for this pane",
             label()
@@ -609,55 +691,150 @@ mod tests {
         assert_eq!(calls(&fx), [PENDING], "nothing queued runs the delta");
     }
 
-    /// The drain's call on %5 for the pid 42, as review-gate made it (PR 2 of #2112).
-    const CALL: [&str; 7] = [
-        "if-shell",
-        "-F",
-        "-t",
-        "%5",
-        "#{==:#{@cockpit_review_queued},cockpit-review-5}",
-        "set-option -pqu -t %5 @cockpit_review_queued ; set-option -pqu -t %5 @cockpit_review_queued ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-42 ; show-buffer -b cockpit-review-5-drain-42 ; delete-buffer -b cockpit-review-5-drain-42",
-        "if-shell -F -t %5 '#{?#{&&:#{@cockpit_review_queued},#{!=:#{@cockpit_review_queued},cockpit-review-5}},1,0}' { display-message -p -t %5 'cockpit-drain-42:#{@cockpit_review_queued}' ; set-option -pu -t %5 @cockpit_review_queued }",
-    ];
-
-    /// #2112: the drain is one call, and its answer names what it did: text handed over, its
-    /// trailing newlines trimmed, nothing a review a paste took, the mark another buffer's name
-    /// lost, a failed exit the pane's own buffer lost, and a call tmux did not answer or could not
-    /// run unchecked. An empty option and a guard make no call, and a hand-set value never enters
-    /// the command.
+    /// #2112, #2817: the drain's answers name what it did. A take that printed text, then a release
+    /// tmux answered, hands the text over, its trailing newlines trimmed. A take that printed
+    /// nothing is taken, with no other call. A failed take is lost, after the unsets. A take or a
+    /// release tmux did not answer waits for the next Stop or is unsure, a release whose words start
+    /// `unknown buffer` is claimed, and one failed in other words, no server or no tmux is
+    /// unreachable. A foreign value printed after the mark is lost, and
+    /// nothing after it is taken. An empty option and a guard make no call.
     #[test]
-    fn the_drain_is_one_call_and_its_answer_names_what_it_did() {
-        let asked = std::cell::RefCell::new(Vec::<String>::new());
-        let run = |value: &str, guard: Option<&str>, said: Result<&str, TmuxError>| {
-            let said = said.map(String::from);
-            let ask = |a: &[&str]| {
-                asked.borrow_mut().push(a.join("\u{1e}"));
-                said.clone()
+    fn the_drains_answers_name_what_it_did() {
+        let asked = std::cell::Cell::new(0);
+        let run = |value: &str, guard: Option<&str>, said: &[Result<&str, TmuxError>]| {
+            let said: std::cell::RefCell<Vec<Result<String, TmuxError>>> =
+                std::cell::RefCell::new(said.iter().rev().map(|r| r.clone().map(String::from)).collect());
+            let ask = |_: &[&str]| {
+                asked.set(asked.get() + 1);
+                said.borrow_mut().pop().expect("an answer for each call")
             };
             drain("%5", value, guard, 42, &ask)
         };
         let q = "cockpit-review-5";
-        assert_eq!(
-            run(q, None, Ok("look at x\nand y\n\n")),
-            (Drain::Handed("look at x\nand y".into()), 1)
-        );
-        assert_eq!(asked.borrow().as_slice(), [CALL.join("\u{1e}")]);
-        assert_eq!(run(q, None, Ok("")), (Drain::Taken, 1));
-        let foreign = run("x ; kill-server", None, Ok("cockpit-drain-42:x ; kill-server\n"));
+        let gone = || TmuxError::Failed("no buffer cockpit-review-5".into());
+        let none = || TmuxError::Failed("no server running on /tmp/tmux-1000/default".into());
+        let wait = TmuxError::NoAnswer.to_string();
+        let handed = run(q, None, &[Ok("look at x\nand y\n\n"), Ok("")]);
+        assert_eq!(handed, (Drain::Handed("look at x\nand y".into()), 2));
+        assert_eq!(run(q, None, &[Ok("")]), (Drain::Taken, 1));
+        assert_eq!(run(q, None, &[Err(gone()), Ok("")]), (Drain::Lost(q.into()), 2));
+        assert_eq!(run(q, None, &[Err(TmuxError::NoAnswer)]), (Drain::Waits(wait.clone()), 1));
+        assert_eq!(run(q, None, &[Err(none())]), (Drain::Unreachable(none().to_string()), 1));
+        let unreachable = TmuxError::Unreachable.to_string();
+        assert_eq!(run(q, None, &[Err(TmuxError::Unreachable)]), (Drain::Unreachable(unreachable), 1));
+        assert_eq!(run(q, None, &[Ok("x"), Err(TmuxError::NoAnswer)]), (Drain::Unsure(wait.clone()), 2));
+        let claimed = run(q, None, &[Ok("x"), Err(TmuxError::Failed("unknown buffer: x".into()))]);
+        assert_eq!(claimed, (Drain::Claimed("unknown buffer: x".into()), 2));
+        let other = run(q, None, &[Ok("x"), Err(TmuxError::Failed("refused here".into()))]);
+        assert_eq!(other, (Drain::Unreachable("refused here".into()), 2));
+        assert_eq!(run(q, None, &[Ok("x"), Err(none())]), (Drain::Unreachable(none().to_string()), 2));
+        let foreign = run("x ; kill-server", None, &[Ok("cockpit-drain-42:x ; kill-server\n")]);
         assert_eq!(foreign, (Drain::Lost("x ; kill-server".into()), 1));
-        assert!(
-            asked.borrow().iter().all(|c| *c == CALL.join("\u{1e}")),
-            "the value is in no command"
-        );
-        assert_eq!(run(q, None, Err(TmuxError::Failed("no buffer".into()))), (Drain::Lost(q.into()), 1));
-        for e in [TmuxError::Unreachable, TmuxError::NoAnswer] {
-            assert_eq!(run(q, None, Err(e.clone())), (Drain::Unchecked(e.to_string()), 1), "{e:?}");
-        }
-        let before = asked.borrow().len();
-        assert_eq!(run("", None, Ok("x")), (Drain::Nothing, 0));
+        assert_eq!(run("x", None, &[Ok("")]), (Drain::Taken, 1));
+        assert_eq!(run("x", None, &[Err(TmuxError::NoAnswer)]), (Drain::Waits(wait), 1));
+        let before = asked.get();
+        assert_eq!(run("", None, &[]), (Drain::Nothing, 0));
         let ro = "COCKPIT_READONLY is set";
-        assert_eq!(run(q, Some(ro), Ok("x")), (Drain::Unchecked(ro.into()), 0));
-        assert_eq!(asked.borrow().len(), before, "no call for an empty option or under a guard");
+        assert_eq!(run(q, Some(ro), &[]), (Drain::Guarded(ro.into()), 0));
+        assert_eq!(asked.get(), before, "no call for an empty option or under a guard");
+    }
+
+    /// The drain's take on %5 of the pane's buffer for the pid 42 (#2817): the option set to the
+    /// drain's own name twice with -q, the buffer renamed to it and shown, with no else arm.
+    const TAKE: [&str; 6] = [
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{?#{==:#{@cockpit_review_queued},cockpit-review-5},1,0}",
+        "set-option -pq -t %5 @cockpit_review_queued cockpit-review-5-drain-42 ; set-option -pq -t %5 @cockpit_review_queued cockpit-review-5-drain-42 ; set-buffer -b cockpit-review-5 -n cockpit-review-5-drain-42 ; show-buffer -b cockpit-review-5-drain-42",
+    ];
+
+    /// The drain's two unsets of the option on %5 for the pid 42 (#2817), each copy in an if-shell
+    /// that compares the option with the drain's own name.
+    const UNSETS: [&str; 13] = [
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{?#{==:#{@cockpit_review_queued},cockpit-review-5-drain-42},1,0}",
+        "set-option -pqu -t %5 @cockpit_review_queued",
+        ";",
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{?#{==:#{@cockpit_review_queued},cockpit-review-5-drain-42},1,0}",
+        "set-option -pqu -t %5 @cockpit_review_queued",
+    ];
+
+    /// The drain's one call on %5 for the pid 42 for a value of another shape (#2774, #2817).
+    const FOREIGN: [&str; 6] = [
+        "if-shell",
+        "-F",
+        "-t",
+        "%5",
+        "#{?#{m/r:^cockpit-review-5(-drain-[0-9]+)?$,#{@cockpit_review_queued}},0,#{?#{@cockpit_review_queued},1,0}}",
+        "display-message -p -t %5 'cockpit-drain-42:#{@cockpit_review_queued}' ; set-option -pu -t %5 @cockpit_review_queued",
+    ];
+
+    /// #2817: the drain takes a copy, then releases it. The take sets the option to the drain's own
+    /// name, renames the buffer to it and shows it, and consumes nothing. The release deletes that
+    /// copy first, then unsets the option twice, each copy only while it names the copy: the delete
+    /// is the claim, and a failed delete drops the unsets.
+    #[test]
+    fn the_drain_takes_a_copy_then_releases_it_with_the_delete_first() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let ask = |a: &[&str]| -> Result<String, TmuxError> {
+            asked.borrow_mut().push(a.join("\u{1e}"));
+            Ok(if a[0] == "if-shell" { "look at x\n".into() } else { String::new() })
+        };
+        let (_, calls) = drain("%5", "cockpit-review-5", None, 42, &ask);
+        let release = [&["delete-buffer", "-b", "cockpit-review-5-drain-42", ";"][..], &UNSETS[..]].concat();
+        assert_eq!(asked.borrow().as_slice(), [TAKE.join("\u{1e}"), release.join("\u{1e}")]);
+        assert_eq!(calls, 2);
+    }
+
+    /// #2817: a drain's copy, the pane's name, -drain- and digits, is a source the take names, as a
+    /// take tmux ran late leaves the option naming it. A take that prints nothing makes no other
+    /// call. Any other shape gets the foreign call alone, with the value in no command.
+    #[test]
+    fn a_drains_copy_is_taken_and_any_other_shape_gets_the_foreign_call() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let ask = |a: &[&str]| -> Result<String, TmuxError> {
+            asked.borrow_mut().push(a.join("\u{1e}"));
+            Ok(String::new())
+        };
+        drain("%5", "cockpit-review-5-drain-7", None, 42, &ask);
+        let copy = TAKE.map(|a| {
+            a.replace("},cockpit-review-5}", "},cockpit-review-5-drain-7}")
+                .replace("-b cockpit-review-5 ", "-b cockpit-review-5-drain-7 ")
+        });
+        assert_eq!(asked.borrow().as_slice(), [copy.join("\u{1e}")]);
+        for v in [
+            "cockpit-review-5-drain-4a",
+            "cockpit-review-5-drain-",
+            "cockpit-review-50",
+            "x ; kill-server",
+        ] {
+            asked.borrow_mut().clear();
+            drain("%5", v, None, 42, &ask);
+            assert_eq!(asked.borrow().as_slice(), [FOREIGN.join("\u{1e}")], "{v}");
+        }
+    }
+
+    /// #2817: a take that fails, its buffer gone, sends the two unsets alone, as the take may have
+    /// set the option to the drain's name before its rename failed.
+    #[test]
+    fn a_failed_take_sends_the_unsets_alone() {
+        let asked = std::cell::RefCell::new(Vec::<String>::new());
+        let ask = |a: &[&str]| -> Result<String, TmuxError> {
+            asked.borrow_mut().push(a.join("\u{1e}"));
+            Err(TmuxError::Failed("no buffer cockpit-review-5".into()))
+        };
+        let (_, calls) = drain("%5", "cockpit-review-5", None, 42, &ask);
+        assert_eq!(asked.borrow().as_slice(), [TAKE.join("\u{1e}"), UNSETS.join("\u{1e}")]);
+        assert_eq!(calls, 2);
     }
 
     /// #2112: an observed plugin and COCKPIT_READONLY each guard the drain, so it makes no call.
@@ -670,8 +847,9 @@ mod tests {
 
     /// #2112: what a Stop does after its drain. A review handed over is the line on stdout and
     /// running, with no delta and no ◆. One a paste took runs the ◆ and says nothing. One lost is
-    /// said and the ◆ runs, and a new reason joins the line. One unchecked is said with nothing
-    /// written and no delta. A turn ended, so no drain, runs the ◆.
+    /// said and the ◆ runs, and a new reason joins the line. One guarded, waiting, unsure, claimed
+    /// or unreachable is said in its own words with nothing written and no delta (#2817). A turn
+    /// ended, so no drain, runs the ◆.
     #[test]
     fn a_stop_hands_a_review_over_or_says_it_lost_and_runs_the_diamond() {
         let ran = std::cell::Cell::new(0);
@@ -703,10 +881,35 @@ mod tests {
         let both = format!("{lost}; the ◆ of s:1 · t cannot be updated: the diff cannot be read");
         assert_eq!(fx.say, Some(both));
         let before = ran.get();
-        let fx = go(Some((Drain::Unchecked("no server running".into()), 1)));
-        assert!(fx.tmux.is_empty() && fx.state.is_none() && fx.out.is_none(), "nothing written");
-        let unchecked = "the review queued for s:1 · t cannot be handed over: no server running";
-        assert_eq!((fx.say.as_deref(), ran.get()), (Some(unchecked), before));
+        let wait = "tmux did not answer in 2 s";
+        let kept = "its comments are in delivered.md (prefix + i prints the folder)";
+        for (d, line) in [
+            (
+                Drain::Guarded("COCKPIT_READONLY is set".into()),
+                "waits: COCKPIT_READONLY is set".to_string(),
+            ),
+            (Drain::Waits(wait.into()), format!("waits for the next Stop: {wait}")),
+            (
+                Drain::Unsure(wait.into()),
+                format!("was not handed over, as {wait}: the next Stop hands it over if tmux still holds it, and {kept}"),
+            ),
+            (
+                Drain::Claimed("unknown buffer: x".into()),
+                "was not handed over by this Stop: another Stop or a session's end took it (tmux: unknown buffer: x)".to_string(),
+            ),
+            (
+                Drain::Unreachable("tmux is not reachable".into()),
+                "cannot be handed over: tmux is not reachable. Its comments are in delivered.md (prefix + i prints the folder)".to_string(),
+            ),
+        ] {
+            let fx = go(Some((d, 2)));
+            assert!(
+                fx.tmux.is_empty() && fx.state.is_none() && fx.out.is_none(),
+                "nothing written: {line}"
+            );
+            let said = format!("the review queued for s:1 · t {line}");
+            assert_eq!((fx.say, fx.calls, ran.get()), (Some(said), 2, before));
+        }
         *answer.borrow_mut() = ("pending".into(), String::new());
         let fx = go(None);
         assert_eq!((calls(&fx), fx.calls), (mark, 0));
