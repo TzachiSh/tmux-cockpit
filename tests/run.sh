@@ -8028,8 +8028,8 @@ cat > "$RLK/tb/tmux" <<'STUB'
 #!/bin/sh
 for a; do l=$a; done
 case $1 in
-    display-message) case $l in *session_attached*) echo 1 ;;
-        *pane_current_path*) printf '%%1\037\037%s\n' "$RLK_REPO" ;; esac ;;
+    list-clients) echo '0 c1' ;;
+    display-message) case $l in *pane_current_path*) printf '%%1\037\037%s\n' "$RLK_REPO" ;; esac ;;
     display-popup) for r in "$XDG_STATE_HOME"/tmux-cockpit/review/*/; do echo 21 > "${r}rc"; done ;;
 esac
 exit 0
@@ -16454,7 +16454,7 @@ cat > "$RQESHIM/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
     display-popup) for a; do :; done; printf '%s' "\$a" > "$RQES/cmd"; exit 0 ;;
-    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac ;;
+    list-clients) echo '0 c1'; exit 0 ;;
 esac
 exec "$TMUX_REAL" -L "$RQE" "\$@"
 SHIMEOF
@@ -16510,6 +16510,115 @@ is "and stderr names the option it refused" "1" "$(grep -c -- '--lines' "$TDL.er
 is "and the usage no longer names it" "0" \
    "$("$DIR/scripts/tmux-review" -h 2>&1 | grep -c -- '--lines')"
 rm -rf "$TDL" "$TDL.out" "$TDL.err"
+
+echo "== tmux-review --request opens its popup on the pane's most recent client (#2630) =="
+# Three real clients from rc_host, C0 and C1 on session s and C2 on session t, and later a
+# control-mode client on s. The pane of s sits in a git repo, and session u has no client. tmux
+# is a shim that logs each display-popup and runs nothing, so --request returns at once and the
+# log names the client (-c) the popup was for. Every other call goes to the block's server. A key
+# typed on a client makes it the most recent: each row waits until tmux's best client, which
+# compares the same activity time, names it.
+if need_tmux "--request's popup client"; then :; else
+PCS="cockpit-pc2630-$$"; PCO="cockpit-pc2630o-$$"; SOCKS="$SOCKS $PCS"; PCD=$(mktmpd)
+mkdir -p "$PCD/bin" "$PCD/st" "$PCD/r"
+( cd "$PCD/r" && git init -q -b main . && printf 'a\n' > f && git add f &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+for s in s t u; do
+    "$TMUX_REAL" -L "$PCS" -f /dev/null new-session -d -s "$s" -x 80 -y 24 -c "$PCD/r" \
+        'exec sleep 300' >/dev/null 2>&1
+done
+# Every target names its session exactly (=s:, =s). A bare s is read first as a window name, a
+# prefix one too, in tmux's current session (cmd-find.c:341-354, 483-495), which from a shell is
+# the newest, u; automatic-rename names each window sleep within 500 ms (tmux.h:119, names.c:48-50),
+# so s then matched u's window. The block waits for the rename, so a bare target would fail here
+# every run, not only when it lands first.
+pc_names() { "$TMUX_REAL" -L "$PCS" list-windows -a -F '#{window_name}' 2>/dev/null | sort -u; }
+until_out sleep pc_names
+PCP=$("$TMUX_REAL" -L "$PCS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+PCU=$("$TMUX_REAL" -L "$PCS" list-panes -t =u: -F '#{pane_id}' 2>/dev/null)
+is "the block's pane is session s's, named by an exact target" "s" \
+    "$("$TMUX_REAL" -L "$PCS" display-message -p -t "$PCP" '#{session_name}' 2>/dev/null)"
+cat > "$PCD/bin/tmux" <<PCEOF
+#!/bin/sh
+case "\$1" in
+    display-popup) printf '%s\n' "\$*" >> $(tq "$PCD/popups"); exit 0 ;;
+    list-clients) [ -z "\$PC_LCFAIL" ] || { echo "stand-in: list-clients failed" >&2; exit 1; } ;;
+esac
+exec $(tq "$TMUX_REAL") -L $(tq "$PCS") "\$@"
+PCEOF
+chmod +x "$PCD/bin/tmux"
+rc_host "$PCS" "$PCO" 80x24 s s t || bad "three real clients attach to the #2630 request server" \
+    "3 clients" "$(rc_count "$PCS") clients"
+PC0=${RC_CLIENTS[0]:-}; PC1=${RC_CLIENTS[1]:-}; PC2=${RC_CLIENTS[2]:-}
+pc_best() { "$TMUX_REAL" -L "$PCS" display-message -p '#{client_name}' 2>/dev/null; }
+pc_key() { rc_keys "$PCO" "$1" z; until_out "$2" pc_best; }   # <N> <its client name>
+# <pane> -> --request's exit|its last stderr line|the -c of each popup it opened, space-joined
+pc_req() {
+    local rc
+    : > "$PCD/popups"
+    env -u TMUX -u TMUX_PANE PATH="$PCD/bin:$PATH" XDG_STATE_HOME="$PCD/st" \
+        "$DIR/scripts/tmux-review" --request "$1" </dev/null >/dev/null 2>"$PCD/err"; rc=$?
+    printf '%s|%s|%s' "$rc" "$(tail -n 1 "$PCD/err")" \
+        "$(sed -n 's/^display-popup .*-c \([^ ]*\) -t .*/\1/p' "$PCD/popups" | paste -sd' ')"
+}
+pc_key 1 "$PC1"
+is "#2630: --request opens its popup on the session's most recent client, C1 after its key" \
+    "0||$PC1" "$(pc_req "$PCP")"
+pc_key 0 "$PC0"
+is "and on C0 once C0 takes a key after it" "0||$PC0" "$(pc_req "$PCP")"
+# client_activity prints whole seconds (format.c:4644), so a rule on it would tie here; -O
+# activity compares the microseconds (sort.c:130-135). Up to five tries for both keys in one
+# second; the got says when they never were.
+for _ in 1 2 3 4 5; do
+    pc_key 0 "$PC0"; pc_key 1 "$PC1"
+    pc_secs=$("$TMUX_REAL" -L "$PCS" list-clients -t =s -F '#{client_activity}' 2>/dev/null |
+        sort -u | grep -c .)
+    [ "$pc_secs" != 1 ] || break
+done
+# Each list is read whole, then its first line taken from a here-string: a head reading a pipe
+# could exit while tmux still writes, and an EPIPE error would be a stray line.
+pc_first=$("$TMUX_REAL" -L "$PCS" list-clients -t =s -O activity -F '#{client_name}' 2>/dev/null)
+is "tmux 3.8: list-clients -O activity lists the client keyed later first, in the same second" \
+    "1 $PC1" "$pc_secs $(head -n 1 <<< "$pc_first")"
+is "#2630: a client keyed in the same second as the other, later, gets the popup" "0||$PC1" \
+    "$(pc_req "$PCP")"
+pc_key 2 "$PC2"
+is "tmux 3.8: list-clients -t with a pane id lists that pane's session's clients alone" \
+    "$(printf '%s\n' "$PC0" "$PC1" | sort | paste -sd' ')" \
+    "$("$TMUX_REAL" -L "$PCS" list-clients -t "$PCP" -F '#{client_name}' 2>/dev/null | sort |
+        paste -sd' ')"
+is "#2630: another session's client, keyed last, never gets the popup" "0||$PC1" \
+    "$(pc_req "$PCP")"
+# A new client's activity is its creation (server-client.c:289), so the control-mode client
+# attached now is the most recent of s; the got's first word says so.
+"$TMUX_REAL" -L "$PCO" new-window -d -t rc: \
+    "exec env -u TMUX -u TMUX_PANE TMUX_TMPDIR=$(tq "$TMUX_TMPDIR") $(tq "$TMUX_REAL") -L $(tq "$PCS") -C attach -t =s" \
+    >/dev/null 2>&1
+until_out 4 rc_count "$PCS"
+pc_first=$("$TMUX_REAL" -L "$PCS" list-clients -t =s -O activity -F '#{client_control_mode}' \
+    2>/dev/null)
+is "#2630: a control-mode client, attached last, never gets the popup" "1 0||$PC1" \
+    "$(head -n 1 <<< "$pc_first") $(pc_req "$PCP")"
+pc_o=$(pc_req "$PCU")
+case $pc_o in
+    "1|tmux-review: no client that can show a popup is attached to "*"'s session — nowhere to open the review|")
+        ok "#2630: with no client on the pane's session --request says so and opens nothing" ;;
+    *) bad "#2630: with no client on the pane's session --request says so and opens nothing" \
+           "1|tmux-review: no client that can show a popup is attached to ...'s session — nowhere to open the review|" \
+           "$pc_o" ;;
+esac
+pc_o=$(PC_LCFAIL=1 pc_req "$PCP")
+case $pc_o in
+    "1|tmux-review: tmux could not list the clients of "*"'s session|")
+        ok "#2630: when tmux cannot list the clients --request says so and opens nothing" ;;
+    *) bad "#2630: when tmux cannot list the clients --request says so and opens nothing" \
+           "1|tmux-review: tmux could not list the clients of ...'s session|" "$pc_o" ;;
+esac
+"$TMUX_REAL" -L "$PCO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$PCS" kill-server >/dev/null 2>&1
+rm -rf "$PCD"; unset -f pc_best pc_key pc_req pc_names
+unset PCS PCO PCD PCP PCU PC0 PC1 PC2 pc_secs pc_o pc_first
+fi
 
 echo "== tmux-review --request: its usage and the skill list the exit codes it returns (#1760) =="
 # The codes are the "N when" of --request's entry in the usage, from its line to the next mode's.
@@ -17499,7 +17608,7 @@ cat > "$RQSHIM/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
     display-popup) [ -n "\${RQ_NO_RC:-}" ] || printf '%s\n' "\${RQ_RC:-20}" > "$RQSESS/rc"; exit 0 ;;
-    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac ;;
+    list-clients) echo '0 c1'; exit 0 ;;
 esac
 exec "$TMUX_REAL" -L "$RQ" "\$@"
 SHIMEOF
@@ -17564,7 +17673,7 @@ cat > "$RQSHIM/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
     display-popup) for a; do :; done; printf d | sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
-    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac ;;
+    list-clients) echo '0 c1'; exit 0 ;;
 esac
 exec "$TMUX_REAL" -L "$RQ" "\$@"
 SHIMEOF
@@ -17594,7 +17703,7 @@ cat > "$RQNS/tmux" <<SHIMEOF
 case "\$1" in
     display-popup) for a; do :; done; printf d | "$RQNS/zzstub-words" -c "\$a" >/dev/null 2>&1
                    exit 0 ;;
-    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac ;;
+    list-clients) echo '0 c1'; exit 0 ;;
 esac
 exec "$TMUX_REAL" -L "$RQ" "\$@"
 SHIMEOF
@@ -18182,7 +18291,7 @@ is "#2572: approve, a big_list that fails writes no ref" "rc=1|" \
 # git_root, tmux-review's own, through --request and the bare entry (the board's r) on a pane of
 # a private server: its rev-parse --show-toplevel fails in a repo, where the pane's folder is no
 # root to review. The stand-in tmux records the popup, logs each dmsg's text (display-message -l)
-# and answers session_attached; the board's own git, whose parent is cockpit-tui, is the real
+# and answers list-clients with one client; the board's own git, whose parent is cockpit-tui, is the real
 # one. revdiff is a stand-in that exits 0.
 if need_tmux "#2572: git_root under --request"; then :; else
     RGQ="cockpit-rgq-$$"; SOCKS="$SOCKS $RGQ"; mkdir -p "$RGF/q" "$RGF/repo/sub"
@@ -18193,7 +18302,8 @@ if need_tmux "#2572: git_root under --request"; then :; else
 #!/bin/sh
 case "\$1" in
     display-popup) : > "$RGF/q/popup"; exit 0 ;;
-    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac
+    list-clients) echo '0 c1'; exit 0 ;;
+    display-message) for a; do :; done
         case " \$* " in *" -l "*) printf '%s\n' "\$a" >> "$RGF/q/dmsg"; exit 0 ;; esac ;;
 esac
 exec "$TMUX_REAL" -L "$RGQ" "\$@"
@@ -33720,7 +33830,7 @@ is "a refused delivery names the pane by its label, its command keeps the id" "1
    "$(grep -cF "cockpit: $LBL is not an agent pane, refusing to deliver" "$LBD/said")|$(
       grep -cF -- "--deliver $LBP " "$LBD/said")|$(grep -cF "cockpit: $LBP " "$LBD/said")"
 is "--request with no client attached names the pane by its label" \
-   "tmux-review: no client is attached to $LBL's session — nowhere to open the review" \
+   "tmux-review: no client that can show a popup is attached to $LBL's session — nowhere to open the review" \
    "$(lb "$DIR/scripts/tmux-review" --request "$LBP" 2>&1 >/dev/null)"
 is "--request on a pane that is gone says the pane is gone" "tmux-review: the pane is gone" \
    "$(lb "$DIR/scripts/tmux-review" --request %99999 2>&1 >/dev/null)"
@@ -38564,7 +38674,8 @@ cat > "$GD/bin/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
-    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac; printf '%s\\n' "\$a" >> "$GD/msgs" ;;
+    list-clients) echo '0 c1'; exit 0 ;;
+    display-message) for a; do :; done; printf '%s\\n' "\$a" >> "$GD/msgs" ;;
 esac
 exec "$TMUX_REAL" -L "$RF" "\$@"
 SHIMEOF
@@ -38617,8 +38728,8 @@ cat > "$UDD/bin/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
     display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
+    list-clients) echo '0 c1'; exit 0 ;;
     display-message) for a; do :; done
-        case "\$a" in *session_attached*) echo 1; exit 0 ;; esac
         printf '%s\\n' "\$a" >> $(printf %q "$UDD/msgs") ;;
 esac
 exec $(printf %q "$TMUX_REAL") -L $(printf %q "$UD") "\$@"
@@ -42929,7 +43040,7 @@ cat > "$RT9SHIM/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
     display-popup) p=; for a; do [ "\$p" = -T ] && printf '%s' "\$a" > "$RT9S/title"; p=\$a; done; exit 0 ;;
-    display-message) for a; do :; done; case "\$a" in *session_attached*) echo 1; exit 0 ;; esac ;;
+    list-clients) echo '0 c1'; exit 0 ;;
 esac
 exec "$TMUX_REAL" -L "$RT9" "\$@"
 SHIMEOF
