@@ -75,7 +75,8 @@ fi
 # trap removes it: a refusal ends the board as a failed mktemp does (#947), and says which
 # check refused.
 d=''
-board_rm() { rm -rf "$d"; }
+# tui_panes_rm too: the kill's pane listing takes a temp file of its own (#2718).
+board_rm() { rm -rf "$d"; tui_panes_rm; }
 cleanup_traps board_rm
 own_tmpdir d || {
     say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)"; exit 1; }
@@ -189,7 +190,15 @@ while :; do
                 # pane that had moved. A cut now kills nothing, and the note says so.
                 tmux if-shell -F -t "$target" "#{?#{==:#{window_id},$want},1,0}" \
                     "kill-pane -t $target" 2>/dev/null
-                if tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$target"; then
+                # What is left is read through tui_panes, the one pane listing, which gives tmux's
+                # list whole or fails (#2718): a row tmux cut read as a pane gone, and the note
+                # said killed. A listing that fails cannot tell, and the log line has its REPLY
+                # whole.
+                if ! tui_panes id; then
+                    printf '✕ cockpit: could not tell if %s closed: look for it on the board\n' "$lbl" \
+                        > "$note"
+                    log "could not tell if pane $target in window $want ($lbl) closed: $REPLY"
+                elif grep -qx -- "$target" <<< "$PANE_ROWS"; then
                     printf '✕ cockpit: not killed: %s left the window you confirmed or would not close\n' \
                         "$lbl" > "$note"
                 else
@@ -297,9 +306,10 @@ while :; do
         # said is logged. Its lines name the pane by its id, and the note puts the label in for it
         # (#1407). What it prints on stdout goes to this popup as it runs: before it asks claude
         # whether an account is logged in, which can take a while, it says so there (#2696). Its
-        # exit 4 is a write tmux did not answer, which may still move the pane: that note has no
-        # "not switched" (#2695). $f.expect is the account the tile showed, passed as --seen: a
-        # pane that has moved off it since, as after a switch tmux answered late, is left alone.
+        # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
+        # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
+        # the account the tile showed, passed as --seen: a pane that has moved off it since, as
+        # after a switch tmux answered late, is left alone.
         # An account name is letters, digits, - and _; any other value, or none, is refused.
         switch)
             lbl=$(label_ask "$target")
@@ -324,7 +334,8 @@ while :; do
                 why=${why##*$'\n'}
                 why=${why//"$target"/"$lbl"}
                 why=${why#cockpit-tui: accounts: }
-                # #2695: exit 4 is a write tmux did not answer, which may still move the pane
+                # #2695, #2774: exit 4 is a write tmux did not answer or a bill it could not read
+                # back, which may still move the pane
                 if [ "$swrc" = 4 ]; then
                     printf '✕ cockpit: %s\n' "$why" > "$note"
                 else
