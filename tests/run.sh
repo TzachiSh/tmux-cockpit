@@ -24003,8 +24003,25 @@ fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
 standin_stop
 is "#1836: a 618 to every request: fetch_url makes 3 requests at most, then returns 22" \
     "22|3" "$fu_rc|$(grep -c . "$FU/si/served")"
+# #1803: each pause after the url makes one more try, and curl says why each one failed. A pause
+# that is not digits is refused before any request. Pauses of 0 here: CI's own are below.
+standin_start "$FU/s6" "$FU" always
+fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
+        . "$DIR/scripts/lib/download.sh" || exit
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" 1 x >/dev/null 2>"$FU/errx"
+        echo "$?|$(grep -c . "$FU/s6/served")"
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" 0 0 0 0 0 >/dev/null 2>"$FU/err6"
+        echo "$?|$(grep -c . "$FU/s6/served")")
+standin_stop
+is "#1803: a pause that is not digits: fetch_url returns 2 with no request, and says so" \
+    "2|0|fetch_url: a pause is whole seconds, not [x]" "$(sed -n 1p <<<"$fu_rc")|$(cat "$FU/errx")"
+is "#1803: five pauses of 0 after the url: 6 requests, curl's reason for each, then 22" \
+    "22|6|6" "$(sed -n 2p <<<"$fu_rc")|$(grep -c 'returned error: 618' "$FU/err6")"
 unset FU fu_rc
 fi
+# shellcheck disable=SC2016  # download.sh's own line, read as written, not expanded here
+is "#1803: CI's download.sh makes 6 tries, 5, 10, 20, 40 and 60 s apart" "1" \
+    "$(grep -cxF 'fetch_url 120 "$1" "$2" 5 10 20 40 60' "$DIR/.github/download.sh")"
 # Every download in these three files runs fetch_url, and none runs curl itself. bootstrap.sh's
 # fetch_src, the tmux build's download, meets a 618 in no other row: the build's rows stub curl.
 fu_n() { grep -cE '^[^#]*fetch_url [0-9]+ ' "$1"; }
