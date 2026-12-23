@@ -291,17 +291,25 @@ while :; do
                 keep+=" #{?pane_dead_signal,signal #{pane_dead_signal},status #{pane_dead_status}}."
                 # #2746: the split prints nothing. tmux's format time limit could cut a -P -F answer
                 # while the pane was made, and the board said not resumed while claude ran. The
-                # second set-option marks the new pane with @cockpit_made, a token of the board's
-                # pid and a count of its splits, and the pane is the one that holds it in cockpit-tui
-                # panes. The listing is read whatever the split's exit: tmux exits non-zero for a
-                # failed after-split-window hook of the user's while the pane runs. A grouped or
-                # linked window lists its pane once per session, the same id each time.
+                # set-options after the split mark the new pane with @cockpit_made, a token of the
+                # board's pid and a count of its splits, and the pane is the one that holds it in
+                # cockpit-tui panes. The listing is read whatever the split's exit: tmux exits
+                # non-zero for a failed after-split-window hook of the user's while the pane runs. A
+                # grouped or linked window lists its pane once per session, the same id each time.
+                # Each set stands twice on purpose: set-option expands its option name as a format,
+                # and a cut there gives an empty name, so that set lands nothing (cmd-set-option.c,
+                # format_check_time). Without -q its error would also end the rest of the sequence;
+                # -q hides only a cut or unknown name, so the sequence goes on. One call jumps the
+                # clock once, so one cut takes one command's name and its copy lands. Do not merge
+                # the copies or drop the -q.
                 made_n=$((${made_n:-0} + 1))
                 tok="b$$n$made_n"
                 tmux split-window -t "$target" -c "$(fesc "$dir")" \
                     -m "$keep A key closes this pane." "$run" \; \
-                    set-option -p remain-on-exit failed-key \; \
-                    set-option -p @cockpit_made "$tok" 2>/dev/null
+                    set-option -pq remain-on-exit failed-key \; \
+                    set-option -pq remain-on-exit failed-key \; \
+                    set-option -pq @cockpit_made "$tok" \; \
+                    set-option -pq @cockpit_made "$tok" 2>/dev/null
                 split=$?
                 new=''
                 if ! tui_panes id,made; then

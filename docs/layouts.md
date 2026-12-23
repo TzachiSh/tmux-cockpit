@@ -1192,10 +1192,13 @@ ends in that turn keeps `key` whatever its status, and closes on a key: tmux 3.8
 that acts on a dead pane when `remain-on-exit` changes.
 
 The split prints nothing (#2746): tmux's format time limit could cut a `-P -F` answer while the
-pane was made, and the board said not resumed while claude ran. A second `set-option -p` in the
-same command sequence sets the new pane's `@cockpit_made` to a token of the board's pid and a
-count of its splits, and the board takes the pane from `cockpit-tui panes id,made`: the pane
-that holds the token. A grouped or linked window lists that pane once per session, under one id.
+pane was made, and the board said not resumed while claude ran. A `set-option -pq` in the same
+command sequence sets the new pane's `@cockpit_made` to a token of the board's pid and a count
+of its splits, and the board takes the pane from `cockpit-tui panes id,made`: the pane that
+holds the token. That set and the one of `remain-on-exit` are each written twice with `-q`: tmux
+expands an option's name as a format, and a cut name lands nothing, so one cut takes one copy,
+`-q` keeps the sequence going and the other copy lands. A grouped or linked window lists that
+pane once per session, under one id.
 Before the split the board asks the same listing once, and when it fails the note is
 `✕ cockpit: not resumed: <why>` and nothing is split. After the split it lists whatever the
 split's exit: tmux exits non-zero when a user's `after-split-window` hook fails while the pane

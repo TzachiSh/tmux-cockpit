@@ -34517,6 +34517,7 @@ is "#2746: no pane of the resume keeps @cockpit_made once the board found its pa
 # new pane from split-window -P -F, and tmux's format time limit cut that answer while the pane was
 # made: the board said not resumed while claude ran, and a second resume ran it twice. stubc's tmux
 # arms the clock at J for the split alone and counts its calls in rscl; J walks every one of them.
+# The new pane's remain-on-exit is read too: a cut on its set's name drops it, so it is set twice.
 if [ "$rscut" = 2 ]; then skip_ "#2746: the board's resume with a cut split ($CUT_WHY)"
 elif [ "$rscut" != 0 ]; then
     bad "#2746: the resume block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
@@ -34535,17 +34536,19 @@ esac
 exec $(tq "$TMUX_REAL") "\$@"
 RSCUT
 chmod +x "$RSD/stubc/tmux"
-rs_cut() {                    # <J>: one resume, its split's clock cut at J: "<boards>|<panes>"
+rs_cut() {                    # <J>: one resume, its split cut at J: "<boards>|<panes>|<remain>"
     local r; r=$(rs_agent "$SID"); printf '%s\n' "$1" > "$RSD/j"
     RS_STUB="$RSD/stubc" rs_run "resume $r" "$SID" >/dev/null; rm -f "$RSD/j"
-    printf '%s|%s' "$(grep -c '^board' "$RSD/bargv")" "$(rs_panes "$r")"
+    local n v=''; n=$("$TMUX_REAL" -L "$RS" list-panes -t "$r" -F '#{pane_id}' | grep -vx -- "$r")
+    [ -z "$n" ] || v=$("$TMUX_REAL" -L "$RS" show-options -pv -t "$n" remain-on-exit 2>/dev/null)
+    printf '%s|%s|%s' "$(grep -c '^board' "$RSD/bargv")" "$(rs_panes "$r")" "$v"
     "$TMUX_REAL" -L "$RS" kill-window -t "$r" 2>/dev/null
 }
 rs_cut 1000000 >/dev/null; RSCN=$(cat "$RSD/rscl" 2>/dev/null)
 rsb=0 rs1=""
 for rsj in $(seq 1 "${RSCN:-0}"); do
     rsg=$(rs_cut "$rsj")
-    [ "$rsg" = "1|2" ] || { rsb=$((rsb + 1))
+    [ "$rsg" = "1|2|failed-key" ] || { rsb=$((rsb + 1))
         [ -n "$rs1" ] || rs1="J=$rsj [$rsg] $(sed -n '3p' "$RSD/bargv")"; }
 done
 rsg="bad=$rsb${rs1:+, first $rs1}"

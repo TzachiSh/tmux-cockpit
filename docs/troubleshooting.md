@@ -134,7 +134,9 @@ sets `@panestate` is checked by the mark it prints right after the set, and one 
 unwritten is sent again, up to three calls in all. Two cuts in one call, on the set and on its
 mark, are not healed, and the hook fails with `tmux cut the state write of %N and its report`
 (#2719). The unsets of `@panestate` carry no `-q`, so a cut there fails
-the call and the hook says so. These stay as they are:
+the call and the hook says so. The board's resume (`scripts/cockpit-board`) sets the new pane's
+`remain-on-exit` and `@cockpit_made` twice each with `-q`: a cut name drops one copy, and the
+other lands (#2746). These stay as they are:
 - `put` in `tui/src/panestate.rs`, a sum's set, and its two copies for `@cockpit_ctx_all`,
   the `window-pane-changed[8]` hook in `cockpit.tmux` and the cells clause (`ct` and `cs`) in
   `scripts/agent-context`: a cut name drops that put's retest, so a session's or the
