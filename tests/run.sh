@@ -29069,9 +29069,15 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
     # A home with no account reaches the user: the picker's reason, which the popup keeps until a
-    # key, and q closes it.
+    # key, and q closes it. That tm ends a second after the key: an rm first on its PATH sleeps
+    # before it removes, so the popup is still open as q is sent (#2315).
+    akpath=$("$TMUX_REAL" -L "$AK" show-environment -g PATH 2>/dev/null)
+    mkdir -p "$akd/slow"
+    printf '#!/bin/sh\nsleep 1\nexec %s "$@"\n' "$(tq "$(command -v rm)")" > "$akd/slow/rm"
+    chmod +x "$akd/slow/rm"
     "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_TUI_BIN \; \
-        set-environment -g HOME "$akd/empty" >/dev/null 2>&1
+        set-environment -g HOME "$akd/empty" \; \
+        set-environment -g PATH "$akd/slow:${akpath#PATH=}" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*no account*any key*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
@@ -29084,7 +29090,8 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # A row whose start fails says why: 2's folder goes while the picker is open, so tm's
     # `accounts start 2` finds no such account, and the popup keeps that reason until a key.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" \; \
+        set-environment -g PATH "${akpath#PATH=}" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*3     5h *'
     mv "$akh/.claude-2" "$akd/gone-2"
