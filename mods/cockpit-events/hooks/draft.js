@@ -24,11 +24,12 @@
 // Code's queue: it goes into the running turn, or starts a turn of its own once that one ends,
 // a moment after the turn's Stop wrote done (#2806). The mark counts such prompts and reads 1
 // while one is counted, whatever the box holds. A main turn's start takes one off. A main
-// turn's end with one counted waits SETTLE_MS for the turn it starts, and with no main turn
-// started by then the count goes: one that went into the turn starts no turn, and no row of the
-// mods API tells it from a notification that went in (the API types, PromptAttachmentOrigin, name
-// both the engine's). A prompt sent with no turn running empties it, as the queue goes out by
-// itself.
+// turn's end with one counted waits SETTLE_MS for the turn it starts. With no main turn started
+// by then the count goes, as one that went into the turn starts no turn and no row of the mods
+// API tells it from a notification that went in (the API types, PromptAttachmentOrigin, name both
+// the engine's). Once that 0 is written, the Stop's auto run, which found the 1 and left the pane,
+// is asked for (letGo). A prompt sent with no turn running empties the count, as the queue goes
+// out by itself.
 
 // The cockpit's state verbs, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const STATE = '/../../scripts/agent-state'
@@ -38,7 +39,7 @@ const RUN_MS = 1500
 const NESTED = 3
 // How long a main turn's end waits for the turn a counted prompt starts: in Claude Code's logs a
 // queued prompt's turn started 0.04 to 2.82 s after the Stop before it (#2806).
-const SETTLE_MS = 10000
+const SETTLE_MS = 5000
 
 // What the pane's mark was last written as: true for 1, false for 0, undefined before a write or
 // after one that failed twice and was the last asked for, so the next edit writes again.
@@ -104,18 +105,18 @@ export async function draftStart($) {
 }
 
 // recount: the count set to n and the box read again for the mark, through markRead, so a read
-// already running, which saw the count before, writes nothing.
+// already running, which saw the count before, writes nothing. Resolves once that write ran.
 function recount($, n) {
-  if (n === waiting) return
+  if (n === waiting) return Promise.resolve()
   waiting = n
   edits += 1
-  void markRead($)
+  return markRead($)
 }
 
 // draftTurn: a main turn's start, from register.js's turn.start hook: one counted prompt fewer.
 export function draftTurn($) {
   starts += 1
-  if (waiting > 0) recount($, waiting - 1)
+  if (waiting > 0) void recount($, waiting - 1)
 }
 
 // draftDone: a main turn's end, from register.js's turn.complete hook: with a prompt counted, the
@@ -126,8 +127,23 @@ export function draftDone($) {
   const seen = starts
   try {
     $.clock.after(SETTLE_MS, () => {
-      if (starts === seen) recount($, 0)
+      if (starts === seen && waiting > 0) void letGo($)
     })
+  } catch {}
+}
+
+// letGo: the count let go at a turn end's wait. The Stop's auto run found the mark at 1 and left
+// the pane, and nothing runs auto mode again until the next turn ends, so once the 0 is written,
+// and only if the mark is 0, it asks for that run: agent-state's request auto, the Stop's own
+// account-auto behind the pane's done or error in its one tmux call (tui/src/panestate.rs,
+// auto_part), from a run-shell of tmux's, outside this claude, which the restart ends.
+async function letGo($) {
+  await recount($, 0)
+  if (nested || typed !== false) return
+  try {
+    const pane = await $.env.get('TMUX_PANE')
+    if (!pane) return
+    await $.process.run([$.plugin.root + STATE, 'request', 'auto', pane], { timeoutMs: RUN_MS })
   } catch {}
 }
 
@@ -166,7 +182,7 @@ export function draft(on) {
     if (queued) waiting += 1
     const r = await next(e)
     if (r.drop !== undefined) {
-      if (queued) recount($, Math.max(waiting - 1, 0))
+      if (queued) void recount($, Math.max(waiting - 1, 0))
       return r
     }
     if (queued || waiting > 0) {
