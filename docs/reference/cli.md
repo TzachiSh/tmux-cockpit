@@ -56,8 +56,8 @@ hook ABI N: run make tui", and `install.sh --check` fails its cockpit-tui row wi
 that message as the fix. Unpinned, tui-fetch keeps such a binary, so the fix is a
 build from the tree. A binary that gives no answer within the bound gets
 `cockpit-tui at <path> did not answer hook --abi within 2 s` instead, with the plugin's
-folder and `TUI_FIX` at the load (#2666). On ABI 9, a hook verb may print one line of Claude Code's hook
-JSON on stdout, which `hook_run` hands on for `sub-reconcile` alone.
+folder and `TUI_FIX` at the load (#2666). On ABI 10, a hook verb may print one line of Claude Code's hook
+JSON on stdout, which `hook_run` hands on for `sub-reconcile` and `session` (#2672).
 
 `tui_refusal` (`scripts/lib/tui.sh`) gives the one line for a binary the plugin
 refuses, the reason and then the fix. The fix is `TUI_FIX`, "run make tui, or
