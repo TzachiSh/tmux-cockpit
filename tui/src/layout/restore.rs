@@ -3,7 +3,7 @@
 //! it. docs/layouts.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::accounts::MAIN;
-use crate::data::{LayoutPane, Unlisted, cut_words};
+use crate::data::{LayoutPane, Unlisted, WriteError, cut_words};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -926,7 +926,12 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         announce(w, win, first, starts);
         let made_window = match write(w, &args) {
             Ok(out) => out,
-            Err(said) => return Added::Refused { said, made },
+            Err(e) => {
+                return Added::Refused {
+                    said: failed_line(e),
+                    made,
+                };
+            }
         };
         let ids: Vec<&str> = made_window.split_whitespace().collect();
         // the window and pane tmux names, each tested by its own rule: a reply with either one bad
@@ -946,8 +951,8 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             return Added::Made;
         };
         if let Some(at) = ids.get(2).filter(|i| new_session && **i != index.to_string()) {
-            if let Err(said) = write(w, &["move-window", "-s", wid, "-t", &target].map(String::from)) {
-                win.notes.push(format!("left at {at}: {said}"));
+            if let Err(e) = write(w, &["move-window", "-s", wid, "-t", &target].map(String::from)) {
+                win.notes.push(e.refused_as(|s| format!("left at {at}: tmux: {s}")));
             }
         }
         if await_start(w, win, first, pid) {
@@ -968,18 +973,19 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                     panes.push((k, id.trim().to_string()));
                     // each split halves the pane made last: tiled gives the next one room (#2406),
                     // and the saved layout below still gives the window its shape and size
-                    if let Err(said) = write(w, &["select-layout", "-t", &wid, "tiled"].map(String::from)) {
+                    if let Err(e) = write(w, &["select-layout", "-t", &wid, "tiled"].map(String::from)) {
                         let at = place(&win.session, win.saved_index, win.panes[k].saved_index);
-                        win.notes.push(format!("not rebalanced after pane {at}: {said}"));
+                        win.notes
+                            .push(e.refused_as(|s| format!("not rebalanced after pane {at}: tmux: {s}")));
                     }
                 }
             }
             Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {}", quoted(&id))),
-            Err(said) => win.panes[k].fate = PaneFate::Fail(said),
+            Err(e) => win.panes[k].fate = PaneFate::Fail(failed_line(e)),
         }
     }
-    if let Err(said) = write(w, &["select-layout", "-t", &wid, &win.layout].map(String::from)) {
-        win.notes.push(format!("layout not applied: {said}"));
+    if let Err(e) = write(w, &["select-layout", "-t", &wid, &win.layout].map(String::from)) {
+        win.notes.push(e.refused_as(|s| format!("layout not applied: tmux: {s}")));
     }
     for (k, id) in panes {
         let p = &win.panes[k];
@@ -988,17 +994,24 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         }
         // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
         let role = crate::branch::semi_esc(p.role.clone());
-        if let Err(said) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
-            win.notes.push(format!("role {} not set on {id}: {said}", quoted(&p.role)));
+        if let Err(e) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
+            win.notes
+                .push(e.refused_as(|s| format!("role {} not set on {id}: tmux: {s}", quoted(&p.role))));
         }
     }
     Added::Made
 }
 
-/// One tmux write; a failure is tmux's words.
-fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
+/// One tmux write, and why it failed ([`WriteError`]).
+fn write(w: &dyn super::World, args: &[String]) -> Result<String, WriteError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    w.write(&args).map_err(|said| format!("tmux: {said}"))
+    w.write(&args)
+}
+
+/// A failed write's line: tmux's words after `tmux: `, or, when tmux did not answer, that it may
+/// still land (#2695).
+fn failed_line(e: WriteError) -> String {
+    e.refused_as(|s| format!("tmux: {s}"))
 }
 
 /// What a pane the restore makes runs: the resume of its conversation under its account
@@ -2602,6 +2615,19 @@ mod tests {
             )
         );
         assert_eq!(code, 0);
+    }
+
+    /// #2695: a layout tmux does not answer may still be applied: the note says that, not that it
+    /// was not applied.
+    #[test]
+    fn a_layout_tmux_does_not_answer_is_a_note_that_it_may_still_land() {
+        let (_t, w, r) = rig("latelayout", &[]);
+        let a = format!("{r}/a");
+        w.late_on.borrow_mut().push("select-layout".into());
+        put(&w, one_window(vec![pane_json(0, Some(&a), "", Value::Null)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let note = "s:0    tmux did not answer select-layout in 2 s; it may still do it\n";
+        assert!(report.contains(note), "{report}");
     }
 
     /// With no ids in tmux's answer the window is made, but no further pane can be split into it.
