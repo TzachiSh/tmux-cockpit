@@ -112,8 +112,8 @@ calls' loads, unsaid while agent-state's running wrote their state (#2051), are 
 state agent-state writes on its own pane, such as `off`, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `sub-reconcile` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
-In a pane, `agent-context` (the status line) and `tmux-where branch --set` say a lib that fails
-to load the same way (#2055, #2530). `agent-context` says it for `lib/hook.sh`, `lib/tui.sh` and
+In a pane, `agent-context` (the status line) says a lib that fails to load the same way (#2055,
+#2530). `agent-context` says it for `lib/hook.sh`, `lib/tui.sh` and
 `lib/pane.sh`, and then draws no status line. The text goes to the client, never to stdout,
 which is the status line. Until the install is fixed, each fault comes back on each render. The
 fault loads `lib/fmt.sh` itself, so a fault without it stays unsaid.

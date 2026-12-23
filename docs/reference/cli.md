@@ -14,7 +14,9 @@ cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
 as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints the folder of any
 pane, and exits 4 for a pane that is gone and 3 when tmux fails the read, and `label %N` how a
-message names it. `trace` prints one session's hook trace: by session id,
+message names it. `bar-branch %N` writes the pane's branch label into `@cockpit_branch`, which
+the status bar reads ([Status bar](../status-bar.md)): the hooks run it, exit 0 whatever came of
+it, and 2 with its usage for a missing or malformed id. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
 `--json` as the lines themselves, or with `--otlp` ([Hook trace](options.md#hook-trace)).
 There is no `fleet` or `ask` verb: an unknown word, or none, exits 2 with
