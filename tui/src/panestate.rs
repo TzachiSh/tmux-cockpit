@@ -1091,10 +1091,12 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent as
 /// [`send`] sends a request, then each state sent alone as a tmux call of its own, in order. With
 /// `own`, the hook's pane is its own, with the dispatch's second, and a state that [`owns`] the
-/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. Each set of a state
-/// call carries -q, so tmux refuses none of them for a pane gone since the event: a state that sets
-/// `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with no mark (off,
-/// interrupted, input-ended, idle, a held Stop) writes nothing and says nothing. Nothing to send
+/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. Each set and unset
+/// of the sums ([`put`]) carries -q, so tmux refuses none of them for a pane gone since the event: a
+/// state that sets `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with
+/// no mark (off, interrupted, input-ended, idle, a held Stop) writes nothing and usually says
+/// nothing. Its plain -pu ([`off_unset`], [`count`]) carries no -q, and with a client on another
+/// pane tmux can still say "no such pane" there. Nothing to send
 /// makes no call. When the first call fails, its words are the error, and no state sent alone is
 /// sent. Each state that sets
 /// `@panestate` ([`sets`]) carries a mark, its place in the call, which [`settle`] reads (#2719).

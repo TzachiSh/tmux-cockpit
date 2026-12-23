@@ -153,9 +153,10 @@ holds plain keys only, prints that pane's id empty, and the hook says `tmux has 
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
   after it until the pane's next Stop.
-- `own_part_with` in `tui/src/panestate.rs`, the own part's and the view part's list: a cut
-  after the mark keeps the pane's job bind. A foreground session's screen shows no job marker,
-  so the poller's next tick takes the bind off.
+- `own_part_with` in `tui/src/panestate.rs`, the relay's view part: the agent view's set and
+  the `@cockpit_fg` unset carry no `-q`. A cut name there fails the call ahead of the relay's
+  needs-input write, so the hook reads the call as refused. Each has a test of its own, so the
+  next relay writes it again.
 - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the
   slot's release and a job's bind: the next claim clears a dead pid, and the next tick compares
   the bind and sets it again.
