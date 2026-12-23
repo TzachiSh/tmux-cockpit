@@ -168,6 +168,9 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     # sub-reconcile's Stop runs the tmux-review beside this script's real file, links followed
     # (#1283), for the pane's ◆ (tui/src/hook/plugins/review_gate.rs, #2112).
     export COCKPIT_TMUX_REVIEW="${d%/*}/tmux-review"
+    # session's start note names the cockpit-msg beside it, whose list shows the mail it counts
+    # (tui/src/msg.rs, start_note, #2672).
+    export COCKPIT_MSG="${d%/*}/cockpit-msg"
     # Under the env scrub with no server answering there is no state folder: the verb runs no hook
     # and says so on stderr with lib/hook.sh's SCRUB_NO_STATE, as cockpit-msg, review-gate
     # --concede and tmux-review do, then exits 0 as every hook arm does (#2358).
@@ -175,10 +178,11 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
         printf 'agent-state %s: %s, so %s\n' "$1" "$SCRUB_NO_STATE" "$lost" >&2
         exit 0
     }
-    # sub-reconcile's stdout is Claude Code's: hook_run hands on the one line of hook JSON a plugin
-    # plans (tui/src/hook/dispatch.rs), and nothing else in this arm writes stdout. The arm exits 0
-    # whatever hook_run returns, the code Claude Code documents for JSON on stdout, also when the
-    # verb failed after printing its line (#2112; code.claude.com/docs/en/hooks, "Exit code output").
+    # sub-reconcile's and session's stdout is Claude Code's: hook_run hands on the one line of hook
+    # JSON a plugin plans (tui/src/hook/dispatch.rs, #2672), and nothing else in this arm writes
+    # stdout. The arm exits 0 whatever hook_run returns, the code Claude Code documents for JSON on
+    # stdout, also when the verb failed after printing its line (#2112;
+    # code.claude.com/docs/en/hooks, "Exit code output").
     TMUX_PANE=$hp hook_run "$1"
     exit 0
     ;;
