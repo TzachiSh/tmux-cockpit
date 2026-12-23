@@ -2,7 +2,8 @@
 // Pure: no `$`, no clock, no state. register.js reads the pane, the session and
 // the time and passes them in `ctx`.
 //
-// Lines come only from the main loop's turn.complete (docs/mod.md):
+// Lines come only from the main loop's turn.start and turn.complete (docs/mod.md):
+//   turn.start     -> turn.start: a queued prompt's turn has no settings hook of its own (#2799)
 //   reason aborted -> turn.end outcome aborted
 //   reason error   -> turn.end outcome error
 //   reason answer  -> input.ended: the core ends the main thread's ask, if one still waits
@@ -19,7 +20,9 @@ const UTC = new RegExp(
 // Claude's session id is a UUID; the schema takes lowercase hex with no separator.
 export const sessionHex = id => String(id ?? '').replace(/-/g, '').toLowerCase()
 
-const kindOf = e => {
+const kindOf = (name, e) => {
+  if (name === 'turn.start') return { kind: 'turn.start' }
+  if (name !== 'turn.complete') return null
   if (e.reason === 'aborted') return { kind: 'turn.end', outcome: 'aborted' }
   if (e.reason === 'error') return { kind: 'turn.end', outcome: 'error' }
   if (e.reason === 'answer') return { kind: 'input.ended' }
@@ -30,11 +33,11 @@ const kindOf = e => {
 // Only the fields named here are read from `e`, so no answer, prompt or tool text
 // can reach the line.
 export const toEvent = (name, e, ctx) => {
-  if (name !== 'turn.complete' || !e || e.agentId !== undefined) return null
+  if (!e || e.agentId !== undefined) return null
   if (!ctx || !PANE.test(String(ctx.pane)) || !UTC.test(String(ctx.at))) return null
   const session = sessionHex(ctx.session)
   if (!SESSION.test(session)) return null
-  const k = kindOf(e)
+  const k = kindOf(name, e)
   if (k === null) return null
   return { schema_version: 2, agent: 'claude', pane: ctx.pane, session, at: ctx.at, ...k }
 }

@@ -16,7 +16,9 @@ import { countAtStart, wakes } from './wakes.js'
 const SCRIPTS = '/../../scripts/'
 const MSG = SCRIPTS + 'cockpit-msg'
 
-// turn.complete keeps no state of its own: the line depends only on the event itself. The account
+// turn.start and turn.complete keep no state of their own: the line depends only on the event
+// itself. A main turn's start lifts a done pane to running: a prompt queued while the last turn
+// ran had its UserPromptSubmit at Enter, before that turn's Stop wrote done (#2799). The account
 // mod's mark for a main turn's end lands before the end goes on (account.js, accountTurn), which
 // says its own failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send
 // tool's tool.run hook is send.js's.
@@ -24,8 +26,12 @@ export const register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) {
       await accountTurn($, e)
-      await push($, e).catch(() => {})
+      await push($, 'turn.complete', e).catch(() => {})
     }
+    return next(e)
+  })
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) await push($, 'turn.start', e).catch(() => {})
     return next(e)
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
@@ -48,12 +54,12 @@ export const register = on => {
 }
 
 // Nothing runs outside tmux. The pane is read per event: no session.start follows /clear.
-async function push($, e) {
+async function push($, name, e) {
   const pane = await $.env.get('TMUX_PANE')
   if (!pane) return
   const session = await $.session.id()
   const at = new Date().toISOString()
-  const line = toEvent('turn.complete', e, { pane, session, at })
+  const line = toEvent(name, e, { pane, session, at })
   if (line === null) return
   const stdin = JSON.stringify(line) + '\n'
   const core = $.plugin.root + SCRIPTS + 'cockpit-event'
