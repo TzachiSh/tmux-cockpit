@@ -160,11 +160,11 @@ impl World for Os {
     }
 
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String> {
-        pane_read(pane, "#{@cockpit_session}")
+        pane_read("restore read", pane, "#{@cockpit_session}")
     }
 
     fn pane_command(&self, pane: &str) -> Result<Option<String>, String> {
-        pane_read(pane, "#{pane_current_command}")
+        pane_read("restore read", pane, "#{pane_current_command}")
     }
 
     fn sleep(&self, d: Duration) {
@@ -194,12 +194,14 @@ fn ended_read(w: &dyn World, label: &str, pane: Option<&str>, fmt: &str, what: &
 
 /// Pane `pane`'s `field`, one [`ended_read`] of the pane's own id and the field (#2701): `None`
 /// when the pane is not there ([`pane_answer`]). A third cut is the error `tmux cut the read of
-/// pane <pane> three times`, and a failed call is tmux's words.
-fn pane_read(pane: &str, field: &str) -> Result<Option<String>, String> {
+/// pane <pane> three times`, and a failed call is tmux's words. `label` names the read in the log's
+/// line for each cut answer: a restore's is `restore read`, and the bill accounts switch reads back
+/// is `bill read` (#2774).
+pub(crate) fn pane_read(label: &str, pane: &str, field: &str) -> Result<Option<String>, String> {
     // tmux 3.8, display-message on a pane that is gone: exit 0, empty fields, end mark present. So a gone
     // pane's answer is whole with an empty id, and reads as gone at once, never as a cut.
     let (fmt, what) = (format!("#{{pane_id}}\u{1f}{field}"), format!("read of pane {pane}"));
-    let body = ended_read(&Os, "restore read", Some(pane), &fmt, &what).map_err(|e| match e {
+    let body = ended_read(&Os, label, Some(pane), &fmt, &what).map_err(|e| match e {
         Reread::Tmux(e) => String::from(e),
         Reread::Cut(why) | Reread::Bad(why) => why,
     })?;
