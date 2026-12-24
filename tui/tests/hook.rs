@@ -2179,7 +2179,11 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// `auth-<folder>`: `out` not logged in, `slow` nothing for 60 s, `garbled` an exit 1 with words
 /// that are no JSON, and logged in with no such file.
 /// A file `flip` takes the place of the row first ([`flip_at_check`]), and a file `flip-pool`
-/// then becomes `poolfail`, under which each show-options fails (#2714).
+/// then becomes `poolfail`, under which each show-options fails (#2714). #2673: an `if-shell`, auto
+/// mode's restart behind the draft mark, writes its branch to the file `respawn-pane` while the
+/// file `draft` holds `0 4:5` or is not there, a done pane whose claude 4:5 the mod wrote `0` for,
+/// and else prints what the branch tmux would take prints; a read of `#{@cockpit_draft}` gives
+/// that file, then the pane's claude 4:5 and its state done, as the gate's reasons read them.
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
     claude_dir(&f.0, "3");
@@ -2190,6 +2194,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          display-message) case \"$*\" in\n\
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
+           *'#{{@cockpit_draft}}'*) printf '%s\\0374:5\\037done\\n' \"$(cat '{d}/draft' 2>/dev/null)\" ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
               if [ -f '{d}/row-'\"$t\" ]; then cat '{d}/row-'\"$t\"; else cat '{d}/row'; fi ;;\n\
@@ -2205,6 +2210,9 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            {{ cat '{d}/rows' 2>/dev/null || :; }} | listed \"$@\" ;;\n\
          respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
+           [ -z \"$STUB_FAIL\" ] ;;\n\
+         if-shell) [ \"$(cat '{d}/draft' 2>/dev/null || echo '0 4:5')\" = '0 4:5' ] || {{ echo cockpit-draft-left; exit 0; }}\n\
+           printf '%s\\n' \"$6\" > '{d}/respawn-pane'; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
            [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n",
         listed = fake::LISTED
@@ -2577,7 +2585,7 @@ fn accounts_auto_all_moves_the_idle_panes_on_the_account_and_logs_the_busy_one()
     let env = auto_all_rig(&f, Some("auto"));
     assert_eq!(accounts_on(&["auto-all", "main"], &env), (Some(0), String::new()));
     let moved = text_of(&f.0.join("respawn-pane")).unwrap_or_default();
-    assert!(moved.starts_with("respawn-pane\n-k\n-t\n%5\n"), "{moved:?}");
+    assert!(moved.starts_with("'respawn-pane' '-k' '-t' '%5' "), "{moved:?}");
     let log = auto_log(&f);
     let busy = "%6 is running a turn: switch it once it is done";
     let moves = "accounts auto %5: cockpit: t:1 · l#[i]ne moved from main to 2: main closed ";
@@ -2795,6 +2803,7 @@ fn forgot(pane: &str) -> String {
         "@cockpit_bill_file",
         "@cockpit_bill_mod",
         "@cockpit_bill_said",
+        "@cockpit_draft",
     ]
     .iter()
     .map(|o| format!(";\nset-option\n-pqu\n-t\n{pane}\n{o}\n"))
@@ -2884,7 +2893,7 @@ fn accounts_auto_moves_a_pane_whose_account_is_closed() {
         entered(&cwd, &why, &set),
         forgot("%5")
     );
-    assert_eq!(text_of(&f.0.join("respawn-pane")), Some(want));
+    assert_eq!(text_of(&f.0.join("respawn-pane")), Some(gated(&want)));
     let said = "cockpit: t:1 · l#[i]ne moved from main to 2: main closed ";
     let shown = text_of(&f.0.join("message")).unwrap_or_default();
     let doubled = said.replace('#', "##");
@@ -2896,6 +2905,65 @@ fn accounts_auto_moves_a_pane_whose_account_is_closed() {
             && log[0].ends_with(", restarted: its claude has not loaded the account mod"),
         "{log:?}"
     );
+}
+
+/// #2673: `lines`, one argument a line as the stub writes an argv, as auto mode's draft gate puts
+/// them in its if-shell's branch, and the stub writes that branch: a `;` bare, each other
+/// argument in single quotes with its `'` as `'\''`, then a newline.
+fn gated(lines: &str) -> String {
+    let word = |a: &str| {
+        if a == ";" {
+            a.to_string()
+        } else {
+            format!("'{}'", a.replace('\'', "'\\''"))
+        }
+    };
+    lines.trim_end_matches('\n').split('\n').map(word).collect::<Vec<_>>().join(" ") + "\n"
+}
+
+/// #2673: auto mode restarts no pane whose draft mark reads `1`, a prompt being typed, none, a
+/// claude without the mod's mark, or `0` of another claude, one the pane no longer runs, read in
+/// the restart's own tmux call, and logs why with the rule. A pane the stub's mark gives `0` moves
+/// ([`accounts_auto_moves_a_pane_whose_account_is_closed`]).
+#[test]
+fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
+    let f = fixture("acct-auto-draft");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    let rule = "; auto mode restarts no pane someone may be typing in, and m restarts it by hand";
+    for (mark, why) in [
+        ("1 4:5", "a prompt is being typed in it"),
+        (
+            "",
+            "its claude has no draft mark from the account mod, so nobody can tell whether someone types in it",
+        ),
+        (
+            "0 4:6",
+            "its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it",
+        ),
+    ] {
+        std::fs::write(f.0.join("draft"), mark).unwrap();
+        let _ = std::fs::remove_file(f.0.join("tui.log"));
+        assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "{mark:?}");
+        assert!(!f.0.join("respawn-pane").exists(), "{mark:?}: nothing restarts");
+        let log = auto_log(&f);
+        assert!(
+            log.len() == 1
+                && log[0].starts_with("accounts auto %5: stays, main closed ")
+                && log[0].ends_with(&format!(": %5 was not restarted under 2: {why}{rule}")),
+            "{mark:?}: {log:?}"
+        );
+    }
+}
+
+/// #2673: the switch by hand restarts a pane whatever its draft mark reads, with no if-shell.
+#[test]
+fn accounts_switch_by_hand_restarts_whatever_the_draft_mark_reads() {
+    let f = fixture("acct-switch-draft");
+    let (env, _) = switch_rig(&f);
+    std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), checked(&["2"]) + &restarts("2")));
+    let moved = text_of(&f.0.join("respawn-pane")).unwrap_or_default();
+    assert!(moved.starts_with("respawn-pane\n-k\n-t\n%5\n"), "{moved:?}");
 }
 
 /// #2116: the move's message names an agent with no session name by its folder's name,

@@ -1,0 +1,511 @@
+// The draft mark's contract (draft.js, #2673): what the mod has agent-state's account-mod draft
+// write into its pane's @cockpit_draft as the person's prompt box fills and empties, for auto mode's switch,
+// which restarts a pane only while the mark reads 0 for the claude the pane runs. Each test drives
+// the module through a stand-in for the mods API: the pane's TMUX_PANE, the claude's CLAUDE_PID,
+// the box at the start, and the verb's runs, which it keeps. No tmux and no verb run.
+import { expect, test } from 'claude-code/testing'
+
+import { draft, draftStart, mark } from '../hooks/draft.js'
+
+const OK = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+const VERB = ['/mod/../../scripts/agent-state', 'account-mod', '%3', 'draft']
+// Lets every promise that can settle settle: the stand-in's $ is promises alone, and a hook module
+// has no timers.
+const settle = async () => {
+  for (let i = 0; i < 1000; i++) await Promise.resolve()
+}
+
+type Hook = (...args: unknown[]) => unknown
+type Init = { env?: Record<string, string>; timeoutMs?: number }
+const US = String.fromCharCode(31)
+
+// A pane %3 whose verb keeps each run's argv and init and answers with `answer` (OK when it gives
+// none), a box that holds `box` at the start, in `state` so a test can change it, the hooks
+// draft() registers, by event, with the matcher each was given, and each line the mod says with
+// $.ui.log in `logs`, redacted by $.session.redact, which masks "sk-zz". tmux itself answers the
+// mod's own calls from `tm`: @cockpit_switch as `tm.sw`, and the removal of the mark (`tm.unset`)
+// as tmux that removes it, keeps it, exits 1 or rejects, held until `tm.hold` settles when set.
+// `seq` lists the verb's values and tmux's calls, `unset` or `read`, in the order they started.
+// An empty `pane` is no tmux.
+function world(answer: (n: number) => unknown = () => OK, pane = '%3', box = '') {
+  const runs: { argv: readonly string[]; init: Init }[] = []
+  const logs: { text: string; to: string }[] = []
+  const seq: string[] = []
+  const tm: { sw: string; unset: 'gone' | 'kept' | 'fail' | 'throw'; hold?: Promise<void> } = { sw: 'auto', unset: 'gone' }
+  const tmux = async (argv: readonly string[]) => {
+    if (argv[1] === 'set-option') {
+      seq.push('unset')
+      expect(argv).toEqual([
+        'tmux', 'set-option', '-pqu', '-t', '%3', '@cockpit_draft', ';', 'set-option', '-pqu', '-t', '%3', '@cockpit_draft',
+        ';', 'display-message', '-p', '-t', '%3', `#{@cockpit_draft}${US}#{@cockpit_switch}`,
+      ])
+      await tm.hold
+      if (tm.unset === 'throw') throw new Error('no tmux here')
+      if (tm.unset === 'fail') return { ...OK, exitCode: 1 }
+      return { ...OK, stdout: `${tm.unset === 'kept' ? '0 42:1' : ''}${US}${tm.sw}\n` }
+    }
+    seq.push('read')
+    expect(argv).toEqual(['tmux', 'display-message', '-p', '-t', '%3', '#{@cockpit_switch}'])
+    return { ...OK, stdout: `${tm.sw}\n` }
+  }
+  const env = { CLAUDE_PID: '42' }
+  // `read`, when set, holds each box read until it settles
+  const state: { box: string; read?: Promise<void> } = { box }
+  const $ = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => (name === 'TMUX_PANE' ? pane : undefined) },
+    ui: { log: (text: string, o: { to: string }) => void logs.push({ text, to: o.to }) },
+    session: { redact: async (text: string) => text.replaceAll('sk-zz', '[masked]') },
+    prompt: {
+      read: async () => {
+        const text = state.box
+        await state.read
+        return { text, cursor: text.length }
+      },
+    },
+    process: {
+      hookEnv: async () => env,
+      run: async (argv: readonly string[], init: Init) => {
+        if (argv[0] === 'tmux') return tmux(argv)
+        runs.push({ argv, init })
+        seq.push(argv[4] ?? '')
+        return answer(runs.length)
+      },
+    },
+  }
+  const hooks: Record<string, Hook> = {}
+  const matchers: Record<string, unknown> = {}
+  draft((name: string, ...rest: unknown[]) => {
+    hooks[name] = rest[rest.length - 1] as Hook
+    if (rest.length > 1) matchers[name] = rest[0]
+  })
+  // each run's value, each checked to be the verb for %3 with this claude's CLAUDE_PID, bounded
+  const marks = () =>
+    runs.map(({ argv, init }) => {
+      expect(argv.slice(0, 4)).toEqual(VERB)
+      expect(argv).toHaveLength(5)
+      expect(init).toEqual({ env: { CLAUDE_PID: '42' }, timeoutMs: 1500 })
+      return argv[4]
+    })
+  return { $, runs, hooks, matchers, marks, env, state, logs, seq, tm }
+}
+
+test('a session start writes the box as it stands: 0 when empty, 1 when it holds text', async () => {
+  const empty = world()
+  await draftStart(empty.$)
+  expect(empty.marks()).toEqual(['0'])
+  // a start also comes at an enable or a reload, with the person's text in the box
+  const typed = world(undefined, '%3', 'half a prompt')
+  await draftStart(typed.$)
+  expect(typed.marks()).toEqual(['1'])
+})
+
+test('the mark is written only when the box goes from empty to text or back', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await mark(w.$, true)
+  await mark(w.$, false)
+  await mark(w.$, false)
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '0', '1'])
+})
+
+test('each edit marks the box it leaves, and a change but a clear marks the box as it stands', async () => {
+  const w = world()
+  await draftStart(w.$)
+  const edit = (text: string) => w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text, cursor: text.length }))
+  const change = (text: string, kind: string) =>
+    w.hooks['prompt.change'](w.$, { text, cursor: 0, origin: { kind } }, async (e: unknown) => e)
+  expect(await edit('h')).toEqual({ text: 'h', cursor: 1 })
+  await mark(w.$, true)
+  await change('', 'clear')
+  await mark(w.$, true)
+  await edit('')
+  await mark(w.$, false)
+  await change('up', 'history')
+  await mark(w.$, true)
+  await change('', 'undo')
+  await mark(w.$, false)
+  expect(w.marks()).toEqual(['0', '1', '0', '1', '0'])
+})
+
+test('a clear keeps the 1, and the prompt the person sends writes the box once the hooks beneath ran', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await w.hooks['prompt.change'](w.$, { text: '', cursor: 0, origin: { kind: 'clear' } }, async (e: unknown) => e)
+  expect(w.matchers['prompt.submit']).toEqual({ origin: { kind: 'composer' } })
+  let entered = () => {}
+  const beneath = new Promise<void>(r => (entered = r))
+  const sent = w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => {
+    await beneath
+    return { text: e.text }
+  })
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  entered()
+  expect(await sent).toEqual({ text: 'go' })
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test("text typed while the submit's hooks run keeps the 1 the submit would have cleared", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  let entered = () => {}
+  const beneath = new Promise<void>(r => (entered = r))
+  const sent = w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => {
+    await beneath
+    return { text: e.text }
+  })
+  await settle()
+  w.state.box = 'x'
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'x', cursor: 1 }))
+  entered()
+  await sent
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+// The ruling on the read and the mark: an edit that comes while a box read runs marks a newer box,
+// and the read, which saw the box before it, writes nothing over it.
+test("an edit while the submit's box read runs is not written over by that read", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.state.box = ''
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'x', cursor: 1 }))
+  done()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test("an edit while the session start's box read runs is not written over by that read", async () => {
+  const w = world()
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  const started = draftStart(w.$)
+  await settle()
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'x', cursor: 1 }))
+  done()
+  await started
+  await settle()
+  expect(w.marks()).toEqual(['1'])
+})
+
+test("a history change while the submit's box read runs is not written over by that read", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.state.box = ''
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  await w.hooks['prompt.change'](w.$, { text: 'up', cursor: 2, origin: { kind: 'history' } }, async (e: unknown) => e)
+  done()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test("a clear while the submit's box read runs marks nothing, and the read still writes the 0", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.state.box = ''
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  await w.hooks['prompt.change'](w.$, { text: '', cursor: 0, origin: { kind: 'clear' } }, async (e: unknown) => e)
+  expect(w.marks()).toEqual(['0', '1'])
+  done()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test("an unload while the submit's box read runs leaves the unset last", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.state.box = ''
+  let done = () => {}
+  w.state.read = new Promise<void>(r => (done = r))
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  done()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '-'])
+})
+
+test('a box read that rejects writes no 0, leaves the 1, and says so in the debug log alone', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  w.$.prompt.read = async () => {
+    throw new Error('no box here')
+  }
+  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  expect(w.logs).toEqual([
+    { text: 'cockpit: the draft mark was left as it was, as the prompt box could not be read: no box here', to: 'debug' },
+  ])
+})
+
+// The lines a write that fails says, by the mark it could not write (draft.js), before its why.
+const SAID_1 =
+  'cockpit: the draft mark could not say you are typing, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude with your unsent text'
+const REMOVED = 'cockpit: the draft mark could not say you are typing, so the mark was removed and auto mode leaves this Claude'
+const KEPT =
+  'cockpit: the draft mark could not say you are typing, and removing it failed too, so auto mode may restart this Claude with your unsent text'
+const SAID_0 = 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude'
+const SAID_UNSET = 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it'
+const UNSET_GONE = 'cockpit: the draft mark could not be removed through agent-state as the plugin unloads, so tmux removed it itself'
+const FAIL = { ...OK, exitCode: 1 }
+// what a FAIL says as its why
+const WHY = 'agent-state account-mod exited 1: nothing on stderr'
+
+test('a 1 that fails twice after a landed write removes the mark, says why, and the next edit writes again', async () => {
+  const w = world(n => (n === 2 || n === 3 ? { ...OK, exitCode: 2, stderr: 'board for sk-zz is too old\nmore\n' } : OK))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.seq).toEqual(['0', '1', '1', 'unset'])
+  expect(w.logs).toEqual([
+    { text: `${REMOVED}: agent-state account-mod exited 2: board for [masked] is too old`, to: 'transcript' },
+  ])
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1', '1'])
+})
+
+test('a 1 that fails twice before a 0 or 1 of this claude landed removes nothing', async () => {
+  const w = world(n => (n <= 4 ? FAIL : OK))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.seq).toEqual(['0', '0', 'read', '1', '1', 'read'])
+  expect(w.logs.map(l => l.text)).toEqual([`${SAID_0}: ${WHY}`, `${SAID_1}: ${WHY}`])
+})
+
+test('a removal that fails, or that tmux does not keep, is said', async () => {
+  for (const how of ['fail', 'kept', 'throw'] as const) {
+    const w = world(n => (n === 1 ? OK : FAIL))
+    w.tm.unset = how
+    await draftStart(w.$)
+    await mark(w.$, true)
+    expect(w.seq).toEqual(['0', '1', '1', 'unset', ...(how === 'kept' ? [] : ['read'])])
+    expect(w.logs).toEqual([{ text: `${KEPT}: ${WHY}`, to: 'transcript' }])
+    const u = world(n => (n === 1 ? OK : FAIL))
+    u.tm.unset = how
+    await draftStart(u.$)
+    await u.hooks['session.end'](u.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+    expect(u.seq).toEqual(['0', '-', '-', 'unset', ...(how === 'kept' ? [] : ['read'])])
+    expect(u.logs).toEqual([{ text: `${SAID_UNSET}: ${WHY}`, to: 'transcript' }])
+  }
+})
+
+test('an unset that fails twice at an unload after a landed write removes the mark with tmux', async () => {
+  const w = world(n => (n === 1 ? OK : FAIL))
+  await draftStart(w.$)
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  expect(w.seq).toEqual(['0', '-', '-', 'unset'])
+  expect(w.logs).toEqual([{ text: `${UNSET_GONE}: ${WHY}`, to: 'transcript' }])
+})
+
+test('a 0 asked while the removal runs lands after it', async () => {
+  let release = () => {}
+  const w = world(n => (n === 2 || n === 3 ? FAIL : OK))
+  w.tm.hold = new Promise<void>(r => (release = r))
+  await draftStart(w.$)
+  void mark(w.$, true)
+  await settle()
+  void mark(w.$, false)
+  await settle()
+  expect(w.seq).toEqual(['0', '1', '1', 'unset'])
+  release()
+  await mark(w.$, false)
+  await settle()
+  expect(w.seq).toEqual(['0', '1', '1', 'unset', '0'])
+})
+
+test('an unload while the removal runs leaves no mark', async () => {
+  let release = () => {}
+  const w = world(n => (n === 2 || n === 3 ? FAIL : OK))
+  w.tm.hold = new Promise<void>(r => (release = r))
+  await draftStart(w.$)
+  void mark(w.$, true)
+  await settle()
+  const end = w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  await settle()
+  expect(w.seq).toEqual(['0', '1', '1', 'unset'])
+  release()
+  await end
+  expect(w.seq).toEqual(['0', '1', '1', 'unset', '-'])
+})
+
+test('while @cockpit_switch is not auto a failed write goes to the debug log alone', async () => {
+  const w = world(n => (n === 1 || n === 4 ? OK : FAIL), '%3', 'half')
+  w.tm.sw = 'key'
+  await draftStart(w.$)
+  await mark(w.$, false)
+  w.tm.sw = 'auto'
+  await mark(w.$, true)
+  await mark(w.$, false)
+  w.tm.sw = 'key'
+  await mark(w.$, true)
+  expect(w.seq).toEqual(['1', '0', '0', 'read', '1', '0', '0', 'read', '1', '1', 'unset'])
+  expect(w.logs).toEqual([
+    { text: `${SAID_0}: ${WHY}`, to: 'debug' },
+    { text: `${SAID_0}: ${WHY}`, to: 'transcript' },
+    { text: `${REMOVED}: ${WHY}`, to: 'debug' },
+  ])
+})
+
+test('a new session removes nothing until a write of its own lands', async () => {
+  const w = world(n => (n === 1 ? OK : FAIL))
+  await draftStart(w.$)
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.seq).toEqual(['0', '0', '0', 'read', '1', '1', 'read'])
+})
+
+test('a 1 that fails twice with no edit after says so on the transcript, then in the debug log until a 1 lands', async () => {
+  const fails = new Set([2, 3, 4, 5, 8, 9])
+  const w = world(n => (fails.has(n) ? FAIL : OK))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await mark(w.$, true)
+  await mark(w.$, true)
+  await mark(w.$, false)
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1', '1', '1', '1', '0', '1', '1'])
+  expect(w.logs).toEqual([
+    { text: `${REMOVED}: ${WHY}`, to: 'transcript' },
+    { text: `${REMOVED}: ${WHY}`, to: 'debug' },
+    { text: `${REMOVED}: ${WHY}`, to: 'transcript' },
+  ])
+})
+
+test('a new session says a failed write on the transcript again', async () => {
+  const w = world(n => (n === 1 || n === 4 ? OK : FAIL))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1', '0', '1', '1'])
+  expect(w.logs).toEqual([
+    { text: `${REMOVED}: ${WHY}`, to: 'transcript' },
+    { text: `${REMOVED}: ${WHY}`, to: 'transcript' },
+  ])
+})
+
+test('a 0 and an unset that fail twice each say what they leave', async () => {
+  const w = world(n => (n === 1 ? OK : FAIL))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await mark(w.$, false)
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  expect(w.marks()).toEqual(['0', '1', '1', '0', '0', '-', '-'])
+  expect(w.logs.map(l => l.text)).toEqual([`${REMOVED}: ${WHY}`, `${SAID_0}: ${WHY}`, `${UNSET_GONE}: ${WHY}`])
+})
+
+test('a nested claude, whose write agent-state answers 3, writes no more marks', async () => {
+  const w = world(n => (n === 2 ? { ...OK, exitCode: 3 } : OK))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await mark(w.$, false)
+  await mark(w.$, true)
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test('a prompt a hook beneath dropped writes nothing', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(await w.hooks['prompt.submit'](w.$, { text: 'go' }, async () => ({ drop: 'no' }))).toEqual({ drop: 'no' })
+  await mark(w.$, true)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test('a write the verb refuses is tried once more at once, and not again', async () => {
+  const w = world(n => (n === 2 ? { ...OK, exitCode: 1 } : OK))
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1'])
+  await mark(w.$, true)
+  expect(w.marks()).toEqual(['0', '1', '1'])
+})
+
+test('a 0 that fails twice, refused or rejected, is written again at the next edit', async () => {
+  const w = world(n => {
+    if (n === 2) return { ...OK, exitCode: 4 }
+    if (n === 3) throw new Error('no verb here')
+    return OK
+  }, '%3', 'half')
+  await draftStart(w.$)
+  await mark(w.$, false)
+  expect(w.marks()).toEqual(['1', '0', '0'])
+  await mark(w.$, false)
+  expect(w.marks()).toEqual(['1', '0', '0', '0'])
+  await mark(w.$, false)
+  expect(w.marks()).toEqual(['1', '0', '0', '0'])
+})
+
+test('a hookEnv that rejects runs no verb, removes the mark, says why, and the next edit tries again', async () => {
+  const w = world()
+  await draftStart(w.$)
+  w.$.process.hookEnv = async () => {
+    throw new Error('hookEnv refused')
+  }
+  await mark(w.$, true)
+  w.$.process.hookEnv = async () => w.env
+  await mark(w.$, true)
+  expect(w.seq).toEqual(['0', 'unset', '1'])
+  expect(w.logs.map(l => l.text)).toEqual([
+    `${REMOVED}: Claude Code's hookEnv was refused or failed, so no CLAUDE_PID names this claude`,
+  ])
+})
+
+test('a 1 still running holds the 0 after it until it ends', async () => {
+  let release = () => {}
+  const gate = new Promise<void>(r => (release = r))
+  const w = world(n => (n === 2 ? gate.then(() => OK) : OK))
+  await draftStart(w.$)
+  const one = mark(w.$, true)
+  const zero = mark(w.$, false)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  release()
+  await one
+  await zero
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test('an unload of the plugin unsets the mark before the end goes on', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.matchers['session.end']).toEqual({ reason: 'unload' })
+  let seen: string[] = []
+  const r = await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => {
+    seen = w.marks()
+    return { sessionId: 's' }
+  })
+  expect(r).toEqual({ sessionId: 's' })
+  expect(seen).toEqual(['0', '1', '-'])
+})
+
+test('outside tmux no verb runs', async () => {
+  const w = world(undefined, '')
+  await draftStart(w.$)
+  await mark(w.$, true)
+  expect(w.runs).toEqual([])
+})
