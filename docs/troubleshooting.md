@@ -97,15 +97,15 @@ reads. The lines:
   plan's or a restore's pane listing), `resume check`, `pane dirs` (goto's and
   msg's list), `account panes` (the panes of one account), `fleet listing`
   (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
-  which tmux-jump reads), `sessions listing` (the sessions picker's),
-  `restore read %5` (a restore's read of one pane), `bill read %5` (accounts
-  switch's read back of the bill it wrote, #2774), `server read` (a
-  save's read of the server's start and kept count), `last read` (`layout
-  last`'s read of the last save's record), `session listing` (a restore's list
-  of sessions) and `restore panes` (a restore's list of the panes of the session
-  it writes to). Other reads leave no line when cut:
-  the heal's list of gone panes and the folder read at a session's end among
-  them.
+  which tmux-jump and agent-state's account-mod held read), `sessions listing`
+  (the sessions picker's), `restore read %5` (a restore's read of one pane),
+  `bill read %5` (accounts switch's read back of the bill it wrote, #2774),
+  `server read` (a save's read of the server's start and kept count), `last
+  read` (`layout last`'s read of the last save's record), `session listing` (a
+  restore's list of sessions), `restore panes` (a restore's list of the panes of
+  the session it writes to) and `buffer listing` (the login window's check of
+  tmux's paste buffers, #2785). A read not named here leaves no line when cut,
+  as the heal's list of gone panes and the folder read at a session's end do.
 - `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
   mark came back cut, and the hook sent the write again (#2719). `tmux cut the
   state write %5 three times`: the third call's was cut too, and the hook sends
@@ -120,6 +120,14 @@ reads. The lines:
   cut the state write of %5 and its report`, no cut line) among them. `-`
   stands for no pane. The reason itself is shown on the tmux client and never
   written in the log, as it can name a folder.
+- After a SessionStart, `hook session %5: failed` can be a cut on one of the
+  session plugin's folder writes (#2774). The session id, the claude and the
+  drop of the old bill go first in the hook's write, each twice, so they landed.
+  The folder writes go once, after them. When the folder or `@cockpit_cwd` was
+  lost, the next prompt writes both again. The start folder a resume uses
+  (`@cockpit_resume_dir`) is written again only by the next new session or
+  launch, and the folder's name (`@cockpit_folder`), when only it was cut, by
+  the next move to another folder or new session.
 
 Grep the log for `tmux cut` and `: failed` near the time the state stopped
 changing. A hook whose cockpit-tui never ran writes no line: a binary that is
@@ -144,15 +152,18 @@ shows once the binary has ended.
 **A busy or paused tmux server misreads a test or a value.**
 tmux 3.7 and later cut a format that runs past 100 ms of wall time, and every expansion
 after that point reads as empty. A busy or paused server can cut an `if -F` test,
-and a bare `==` then reads its two cut sides as equal. The two tests whose cut lasted read
-1 only for a compare read whole: basket_clear's and the board's kill. A
+and a bare `==` then reads its two cut sides as equal. The tests whose cut lasted read
+1 only for a compare read whole: basket_clear's, the board's kill and each Stop count's
+(`count()` in `tui/src/panestate.rs`, #2774). A
 cut option name is a class of its own (the next entry). These tests stay as they
 are, since the next event puts each one right:
-- `count()` in `tui/src/panestate.rs`, the test of each Stop count: a cut skips the
-  count, and for `@cockpit_subs` the fleet sums with it. The pane's next Stop writes them,
-  or its session's end clears the counts (`ended_unset()`).
 - `own_part()` in `tui/src/panestate.rs`, the unmark guards: a cut leaves the agent view
-  mark, or `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd it keeps
+  mark, or `@cockpit_fg` unwritten, until the pane's next hook. `@cockpit_fg` is set last,
+  only when the four job marks read empty after their unsets, and each of these sets carries
+  `-q`, so a cut test or a cut name (the next entry) leaves it unset. The refresh with each
+  state change makes the same test, so the next hook does them all again. Without `-q` a cut
+  name there would exit the call 1, so the hook would read the state write as refused, its mark
+  unread (#810). At SessionEnd it keeps
   `@cockpit_fg`, which the poller reads only as set or unset (`pane_fmt` in
   `tui/src/poll/tick.rs`). The poller drops it once the pane runs no agent (`Tick::scan`), and
   the next session's start writes a new one.
@@ -176,10 +187,11 @@ are, since the next event puts each one right:
   the bump's value writes an empty value or 0, or leaves the number as it was. That event's sweep
   still walks (`sweep()` in `tui/src/panestate.rs`), older sweeps skip, and the next event counts
   on from there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5
-  at each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
-  option name, or in the `run-shell` command's own expansion, can lose that event's sweep instead,
-  and the counts wait for the next event. The per window test of a sweep (`window_format()` in
-  `tui/src/panestate.rs`) can drop one window from the newest walk, until the next event.
+  at each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut in the
+  `run-shell` command's own expansion can lose that event's sweep instead, and the counts wait
+  for the next event. A cut on the bump's option name does not (the next entry). The per window
+  test of a sweep (`window_format()` in `tui/src/panestate.rs`) can drop one window from the
+  newest walk, until the next event.
 
 **A busy or paused tmux server drops a read or a set.**
 The same cut can land on an option's name. tmux expands every `set-option` and
@@ -204,38 +216,92 @@ gauge cells (#2479). `accounts switch` (`Go::Mod` and `Go::Clear` in `tui/src/fl
 each set of a pane's bill twice with `-q` through `twice_q` in `tui/src/data.rs`: one call takes
 at most one cut, so one copy lands, and every set in that call goes through it, as a plain set
 after a doubled one could still be cut and drop the rest. `-q` hides a pane that is gone as well,
-so the switch reads the bill back and says what tmux holds (#2774). These stay as they are:
-- `put` in `tui/src/panestate.rs`, a sum's set, and its copy for `@cockpit_ctx_all`, the
-  cells clause (`ct` and `cs`) in `scripts/agent-context`: a cut name drops that put's retest,
-  so a session's or the fleet's sum waits for the next event. A window's set sits in an `if`
-  body of its own, so its retest still runs.
+so the switch reads the bill back and says what tmux holds (#2774). `workdir --set`
+(`set_workdir` in `tui/src/data.rs`) writes `@cockpit_dir` and `@cockpit_folder` through
+`twice_q` the same way, so a cut name no longer leaves the old folder's name. A pane gone
+between its read and its write has no name to keep (#2774). Each Stop count (`count()` in
+`tui/src/panestate.rs`) carries `-q` on its set or unset and tests the count again after it, so a
+cut name ends only that set, the retest writes, and the stored formats and the fleet's sums after
+it still run. A pane gone before the call has no count to keep (#2774). The board's resume
+(`scripts/cockpit-board`) sets the new pane's `remain-on-exit` and `@cockpit_made` twice each
+with `-q` the same way: a cut name drops one copy, and the other lands (#2746). Two stalls in one
+call that cut both `@cockpit_made` names leave the pane made with no mark, and the board's note
+then says the resume closed its pane at once. The load hint's one-shot in `cockpit.tmux` sets
+`@cockpit_restore_decided` twice with `-q` the same way: one plain set failed on a cut, dropped
+the rest of the hook and left the restore undecided, so every automatic save skipped until the
+next session change (#2774). A cut in the one-shot's `if-shell -F` test shows no line, but
+both sets land and the one-shot goes, so the user is not told of the save, which the saves
+picker still lists. `scripts/agent-context` carries `-q` on each set of
+`@cockpit_ctx_all`, `@panestate_ctx` and `@panestate_rl`, and tests each value again after its
+set, so a cut name ends only that set and the retest writes (#747). `put` in
+`tui/src/panestate.rs` carries `-q` on every set and unset of a window's, a session's and the
+fleet's sums, so a cut name ends only that set and its retest writes the sum. The `-q` also hides
+a pane gone before the call: the state's mark, which holds plain keys only, prints that pane's id
+empty, and the hook says `tmux has no pane %N` (#810). The sweep hooks' bump of
+`@cockpit_sweep_seq` and the layout bumps' of `@cockpit_layout_seq` (`ls_bump`) in
+`cockpit.tmux` carry `-q`: a cut name leaves the seq as it was, and the sweep or the delayed
+save after it still runs, as its test reads that seq as its own (#2774). An older sweep or save
+that holds the same seq runs too, which walks or saves once more. An older save keeps its own
+trigger, so after a cut exit bump the layout that lost a pane can be saved as an event save,
+which `layout pinned` may offer after a crash. Before the `-q` the cut dropped the exit save,
+with the same result. A cut in the hook's `run-shell -C '#{@cockpit_layout_bump}'`, in the
+bump's delayed `run-shell`, or in its `if -F` a second later loses that save, as a cut in the
+sweep's `run-shell` loses its sweep. The `NO_COLOR` block in `cockpit.tmux` sets each theme slot
+twice with `-q`, as the load hint's one-shot sets its mark: a cut name drops one copy and the
+other lands, where a plain set left that slot and every later one in colour until the next load
+(#2774). The full screen key's two `#{W:...}` run-shells set each window's `pane-border-status`
+twice with `-q` too: a plain set on a cut name dropped the later windows' sets, whose borders
+stayed until two more presses. The hook's own part (`own_part_with` in `tui/src/panestate.rs`)
+carries `-q` on the relay's agent view mark, on the `@cockpit_fg` unset of a SessionEnd and of a
+relay, and on the scrub's note and its take-back (`err_write` and `ERR_UNSET` in
+`tui/src/poll.rs`). A cut name there failed the whole call with exit 1: the hook said tmux
+refused the call, which it had not, and skipped the states sent on their own. With `-q` a cut
+loses that one value, and the next event writes it: the next relay sets the mark or unsets its
+`@cockpit_fg` again, the poller's scan drops a SessionEnd's `@cockpit_fg` once the pane runs no
+agent (`Tick::scan` in `tui/src/poll/tick.rs`), and the next hook of a pane writes or takes back
+the scrub's note. The review-gate plugin's ◆ (`plan` in `tui/src/hook/plugins/review_gate.rs`)
+goes first in a Stop's one call, ahead of done: a plain set or unset of `@cockpit_review` on a cut
+name ended the call there, so done was never written and the pane read running while the agent
+waited. The ◆ now goes twice with `-q`, and one copy lands, and its reason
+`@cockpit_review_err` once with `-q`, which the next Stop writes again. The drain's take arm sets
+`@cockpit_review_queued` to the drain's copy twice with `-q`, and its release unsets it twice, each
+copy in an `if-shell` of its own (#2817): a plain unset on a cut name dropped the rename and the
+show, and the hook said the review was lost with its option and buffer still there. The take has no
+else arm, so a cut in its test leaves the option and the buffer, and the next Stop drains. A value
+of another shape gets a call of its own, which acts only on a test that reads 1 only when whole and
+says the option holds such a value: a cut in the old else arm's test unset the option and said the
+review was lost with its buffer still there. A SessionEnd (`end_part` in `tui/src/panestate.rs`)
+unsets `@cockpit_dir` and `@cockpit_folder` twice with `-q` each,
+with a folder record, with a record of no folder, and in the `if-shell` body of no record, which
+any SessionEnd finds with `@cockpit_dir_before` unset, a second one too. A plain unset on a cut
+name kept the ended claude's folder name and failed the call. One `-q` unset kept the folder
+while `@cockpit_cwd` went, so the pane read it as set by hand and the next claude restored it.
+`deliver` in `scripts/lib/review-deliver.sh` loads each staged buffer again when the load fails, up
+to three loads, as `load-buffer` expands its path `-` as a format and a cut path loads nothing. It
+unsets a queued review's option twice with `-q` before it deletes that buffer in a paste, and its
+check after the paste ends each row and its option line in the server's pid and reads again while
+one comes cut, up to three reads. A third cut ends as a check that cannot tell: the message, on the
+client whose key ran the review, says the review may already be in the pane or queued for it, to
+look there before sending it again, the store keeps the comments, a queued review stays in place,
+and the notice says "pasted" only after a whole read. A mark left with no buffer and no staged
+buffer, as after cuts on both unsets, cannot be told either (#2774). These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
-- `counts()` in `tui/src/panestate.rs`, the `@cockpit_subs` set: a cut drops the fleet sums
-  after it until the pane's next Stop.
-- `own_part_with` in `tui/src/panestate.rs`, the own part's and the view part's list: a cut
-  after the mark keeps the pane's job bind. A foreground session's screen shows no job marker,
-  so the poller's next tick takes the bind off.
 - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the
   slot's release and a job's bind: the next claim clears a dead pid, and the next tick compares
   the bind and sets it again.
 - `ensure_dirs` in `tui/src/poll.rs`, the stale dir slots' take-back: the next sweep runs it
   again.
 - `basket_clear` in `scripts/lib/basket.sh`: a cut keeps the basket, as a cut compare does.
-- `deliver` in `scripts/lib/review-deliver.sh`, the paste: a cut on the `sent` mark's name, or
-  on the queued review's option name, delivers nothing and leaves the staged buffers, which
-  `--deliver` deletes. It returns 1 with no notice, and the store keeps the comments
-  (`review_pane` in `scripts/lib/review-fleet.sh` runs `--done` only on 0).
 - The move key's block in `cockpit.tmux`, which sets `@cockpit_move_src` and
   `@cockpit_move_pane`: it runs each line alone, so a cut set keeps the last move's value, the
   menu still opens, and a pick moves that older window, or starts its new session in that older
   pane's folder. A fix would need a client in its test, and the cut is rare.
-- The `NO_COLOR` block in `cockpit.tmux`, at load: a cut leaves the later slots in colour until
-  the next load.
 - In `cockpit.tmux`, the keys, the prompts and the load hint: the move menu, the full
   screen key's `@cockpit_fs`, the rename prompts' `@cockpit_rename_to`, the load hint's
-  `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or shows
-  the hint once more.
+  `$lh_hook` and the click's `@cockpit_click_line`. A cut loses one press or prompt, or leaves
+  the load hint's one-shot armed, which shows a hint with no save to offer once more at the next
+  session change.
 - `register_args` and `cleanup` in `tui/src/push.rs`, a board's wake listing: a cut leaves that
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
@@ -268,6 +334,32 @@ Cockpit's popups are told apart by a field of the row, not by a `-f` filter: tmu
 apart from the row, and a cut filter drops the pane's row whole. A newline in a field would split
 its row, which reads as cut, so each field that can hold one, a pane option, turns it into a
 space.
+
+**A stalled tmux server runs a Stop's drain call late.**
+The hook kills a tmux call that takes over 2 s, and tmux may still run a command it read before
+the kill. So the review-gate plugin hands a queued review over in two calls (#2817). The take
+points `@cockpit_review_queued` at a copy of the buffer named for that Stop, `cockpit-review-N`
+then `-drain-` and the hook's pid, and prints it, and deletes nothing. The release deletes the
+copy, then unsets the option while it still names the copy. The hook hands the text over only
+when tmux answered the release, so a review is handed over once. Each outcome is one line on the
+pane's client:
+- `the review queued for <pane> waits for the next Stop: tmux did not answer in 2 s`: the take
+  got no answer. tmux kept the review, under its name or the copy's, and the next Stop hands it
+  over.
+- `the review queued for <pane> was not handed over, as tmux did not answer in 2 s: the next Stop
+  hands it over if tmux still holds it, and its comments are in delivered.md (prefix + i prints
+  the folder)`: the release got no answer. If tmux runs it late, the copy is gone, and the
+  review's comments are in `delivered.md` in the pane's review folder.
+- `the review queued for <pane> was not handed over by this Stop: another Stop or a session's
+  end took it (tmux: <words>)`: the copy was gone when the release came. Another Stop handed it
+  over, or the session's end deleted it.
+- `the review queued for <pane> cannot be handed over: <why>. Its comments are in delivered.md
+  (prefix + i prints the folder)`: no server runs, tmux could not be reached, or the release
+  failed in words other than `unknown buffer`.
+- `the review queued for <pane> waits: COCKPIT_READONLY is set`: no call was made.
+
+A SessionEnd and a SessionStart off delete the copy like the pane's own buffer. A claude that
+exits with no SessionEnd while a late take left a copy leaves that buffer until the server exits.
 
 ## Full screen
 

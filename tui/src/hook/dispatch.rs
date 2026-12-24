@@ -23,7 +23,8 @@ use std::time::Instant;
 /// their grants, in plugin order, whether a grant kept a wake, the states the grants kept, each
 /// plugin's in plugin order, what the plugins granted the pane's options say and the line each of
 /// them plans for stdout, with its plugin's name, in plugin order (an observed plugin's are
-/// dropped), the tmux calls the plugins made themselves ([`super::plugin::Effects::calls`]), and
+/// dropped), and so the start note each of them plans (#2672), the tmux calls the plugins made
+/// themselves ([`super::plugin::Effects::calls`]), and
 /// one record for each plugin that holds a grant for the event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
@@ -33,6 +34,7 @@ pub struct Run {
     pub state: Vec<crate::panestate::Req>,
     pub said: Vec<String>,
     pub out: Vec<(&'static str, serde_json::Value)>,
+    pub notes: Vec<(&'static str, crate::msg::Note)>,
     pub calls: u32,
     pub ran: Vec<Ran>,
 }
@@ -71,7 +73,7 @@ pub enum Fault {
 /// when the grant holds it ([`Grant::states`]) and the call has a pane, after the states plugins
 /// before it kept. Any other state is dropped whole and named `pane`, `fleet` and `board`. What a
 /// plugin says is kept when its grant holds the pane's options, whether it planned pane writes or
-/// none (#2112). Its stdout line follows what it says.
+/// none (#2112). Its stdout line and its start note follow what it says.
 fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], said: &mut dyn FnMut(&str, &str) -> Option<String>) -> Run {
     let mut run = Run::default();
     for (p, s) in plugins.iter().zip(switches) {
@@ -126,6 +128,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                 if g.sets() {
                     run.said.extend(fx.say);
                     run.out.extend(fx.out.map(|o| (p.name(), o)));
+                    run.notes.extend(fx.note.map(|n| (p.name(), n)));
                 }
                 run.wake |= woke;
                 run.state.extend(stated);
@@ -201,8 +204,10 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// no poke, no state folder or no wake kept, there is no heal. Last, what a plugin granted the
 /// pane's options and not observed says is the verb's error, once the writes are made (#2112). Before that, the one line such a plugin planned for
 /// stdout is written to `out`, once the writes, the states and the poke are done, whatever they
-/// returned. A write that fails, or lines from two plugins, is the verb's error, and then nothing
-/// is printed. `start` is
+/// returned. A start note such a plugin planned is made then, after the heal, as its line
+/// ([`crate::msg::start_note`], #2672), and mail it cannot list is the verb's error, though the note's
+/// process sentences still print. A write
+/// that fails, or lines from two plugins, is the verb's error, and then nothing is printed. `start` is
 /// when the call began, before its payload read, and `cut` is whether that read stopped at its
 /// bound. `faulted` is whether the walk to the claude above the hook faulted, which the plugins'
 /// [`Ctx`] carries (#1992, #2112). The one read also gives `@cockpit_rewake_cap`'s global value
@@ -214,8 +219,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// nor the heal's, made after the line,
 /// and neither are a plugin's own reads, as review-gate's label for a line it says
 /// ([`crate::data::label_of`]): a display-message, and the first time in a process the agent
-/// list's show-option. The line is written before the states are sent, so a state write sent
-/// again after a cut (#2719, [`crate::panestate::send_with`]) is not counted either.
+/// list's show-option, nor a start note's pane list. The line is written before the states are
+/// sent, so a state write sent again after a cut (#2719, [`crate::panestate::send_with`]) is not counted either.
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn sub(
     env: &Env,
@@ -283,7 +288,7 @@ pub fn sub(
         use crate::panestate::Req;
         matches!(s, Req::Prompt | Req::Stopped | Req::Held(..) | Req::Off(_))
     });
-    let mut wake = None;
+    let (mut wake, mut unmade) = (None, Vec::new());
     if let Some(root) = &root {
         // the states sent each in a call of its own, after the first (crate::panestate::send_with)
         let lone = cx.pane.map_or(0, |_| r.state.iter().filter(|s| alone(s)).count());
@@ -302,7 +307,7 @@ pub fn sub(
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
         r.ops.extend(trace::sweep(ev, now));
-        super::apply::apply(root, &r.ops);
+        unmade = super::apply::apply(root, &r.ops);
         wake = r.wake.then(|| root.join("wake"));
     }
     // a state write that may not have landed (#2719) is said after the put back and the start
@@ -321,6 +326,16 @@ pub fn sub(
         _ => Vec::new(),
     };
     let healed = if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) };
+    // #2672: a start note lists the mail once the writes, a /clear's link among them, and the
+    // pane's new id are in, and is its plugin's line
+    let mut noted = Ok(());
+    for (name, note) in &r.notes {
+        let (line, listed) = crate::msg::start_note(note, now, env.msg());
+        r.out.extend(line.map(|o| (*name, o)));
+        if let Err(why) = listed {
+            noted = Err(why);
+        }
+    }
     let printed = match r.out.as_slice() {
         [] => Ok(()),
         [(_, line)] => writeln!(out, "{line}")
@@ -332,8 +347,12 @@ pub fn sub(
         )),
     };
     let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
-    sent.and(poked.map_or(Ok(()), |p| p.map(|_| ())))
+    // a /clear's link no later event makes (#2676), said after the pane writes that save the new id
+    let made = if unmade.is_empty() { Ok(()) } else { Err(unmade.join("; ")) };
+    sent.and(made)
+        .and(poked.map_or(Ok(()), |p| p.map(|_| ())))
         .and(healed)
+        .and(noted)
         .and(printed)
         .and(said)
         .map_err(crate::data::Fault::from)
@@ -342,19 +361,21 @@ pub fn sub(
 /// The agent view's poller start after a relay (#174, #2112): the hook's config dir's, or the
 /// default dir's for none and for one the own part cannot record, as that pane is polled on the
 /// default dir (#685). A read of its slot or its dir option that fails, or no board to run, is the
-/// verb's error, and the state written before it stays.
+/// verb's error, and the state written before it stays. Its words are the start's, after the
+/// poller's name: a run-shell tmux did not answer may still start it (#2695).
 fn start_poller(config: &crate::panestate::Config) -> Result<(), String> {
     let dir = match config {
         crate::panestate::Config::Dir(d) => Some(d.as_str()),
         _ => None,
     };
-    crate::poll::ensure_one(dir).map_err(|e| format!("the agent view's poller did not start: {e}"))
+    crate::poll::ensure_one(dir).map_err(|e| format!("the agent view's poller: {e}"))
 }
 
 /// A SessionEnd's folder put back (#323, #2118), after the call that dropped the session's: `dir`,
 /// the record's, taken by the writers' folder rule ([`crate::data::workdir::settable`]), through
 /// [`crate::data::set_workdir`], its read and its write. A folder the rule refuses, or a read or a
-/// write that fails, is the verb's error, and the folder stays unset.
+/// write tmux refuses, is the verb's error, and the folder stays unset. A write tmux did not answer
+/// is the verb's error too, said as the pane's folder's, as it may still land (#2695).
 fn put_back(pane: &str, dir: &str) -> Result<(), String> {
     let not = "so the folder set before the session is not back";
     if !crate::data::workdir::settable(dir) {
@@ -362,7 +383,10 @@ fn put_back(pane: &str, dir: &str) -> Result<(), String> {
             "{dir:?} is not an absolute path to a folder, or holds a control character, {not}"
         ));
     }
-    crate::data::set_workdir(pane, dir).map_err(|e| format!("{e}, {not}"))
+    crate::data::set_workdir(pane, dir).map_err(|e| match e {
+        crate::data::WriteError::Late(_) => format!("the pane's folder: {e}"),
+        e => format!("{e}, {not}"),
+    })
 }
 
 /// What the one read gives ([`settings`]): the trace's mode, each plugin's switch, in plugin

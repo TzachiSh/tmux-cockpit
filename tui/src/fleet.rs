@@ -112,11 +112,15 @@ fn usage() -> i32 {
     2
 }
 
-/// `cockpit-tui workdir [--source] %N` (#500): the board's `dir` for that pane, alone on
-/// one line, for scripts; with `--source`, `dir<TAB>source` (#1343). Exit 1 and nothing on
-/// stdout when the pane is not there, is not an agent's or its dir is not on disk; exit 2
-/// for a missing or malformed id. `workdir --set <dir> %N` makes `<dir>` the pane's folder set
-/// by hand ([`workdir_set`], #2118).
+/// `cockpit-tui workdir [--source] %N` (#500): the pane's folder by [`crate::data::pane_work`]'s
+/// rule (#2467), alone on one line, for scripts, which the board's `dir` is for an agent's pane;
+/// with `--source`, `dir<TAB>source` (#1343). It answers every pane, from one `display-message`
+/// of the board's FIELDS ([`crate::data::workdir_read`]). Exit 4 and nothing on stdout when the
+/// pane is not there, an exit no board before #2467 gives, so lib/workdir.sh's pane_workdir tells
+/// a gone pane from an older board's exit 1; exit 3, one line on stderr and nothing on stdout when
+/// tmux does not answer that read, gives a row short of FIELDS or does not answer the read of the
+/// agent list, which pane_workdir gives as its status 2; exit 2 for a missing or malformed id.
+/// `workdir --set <dir> %N` makes `<dir>` the pane's folder set by hand ([`workdir_set`], #2118).
 pub fn workdir_main(args: &[String]) -> i32 {
     let (source, args) = match args {
         [flag, dir, pane] if flag == "--set" && crate::board::is_pane_id(pane) => return workdir_set(dir, pane),
@@ -127,12 +131,77 @@ pub fn workdir_main(args: &[String]) -> i32 {
     if !crate::board::is_pane_id(pane) {
         return usage();
     }
-    match crate::data::workdir(pane) {
-        Some(w) if source => crate::out::line(format_args!("{}\t{}", w.dir, w.source.as_str())),
-        Some(w) => crate::out::line(&w.dir),
-        None => return 1,
+    let w = match crate::data::workdir_read(pane) {
+        Ok(w) => w,
+        Err(crate::data::NoWorkdir::Gone) => return 4,
+        Err(crate::data::NoWorkdir::Unread) => {
+            crate::out::err_line(format_args!("cockpit-tui: workdir: tmux could not read the pane {pane}"));
+            return 3;
+        }
+    };
+    if source {
+        crate::out::line(format_args!("{}\t{}", w.dir, w.source.as_str()));
+    } else {
+        crate::out::line(&w.dir);
     }
     0
+}
+
+/// `cockpit-tui bar-branch %N` (#2467): the status bar's branch label for the pane, in
+/// `@cockpit_branch`, which the bar reads, so no redraw runs a shell. The hooks run it on each
+/// focus change and prompt. The folder is [`crate::data::workdir_read`]'s, the one `workdir`
+/// answers, and the label [`crate::data::fleet::bar_label`]'s. The write is compare-then-set,
+/// since every set-option redraws, and a label that ends in `;` keeps it
+/// ([`crate::branch::semi_esc`], #1908). No label unsets the option. A pane that is gone, or
+/// whose folder is empty, gets no write. A read or a write tmux failed, and an agent list it did
+/// not answer, get no write either, and are said on stderr and in the log: the hooks drop stderr.
+/// Exit 0 for all of these, and 2 with a usage line for a missing or malformed id.
+pub fn bar_branch_main(args: &[String]) -> i32 {
+    let [pane] = args else { return bar_usage() };
+    if !crate::board::is_pane_id(pane) {
+        return bar_usage();
+    }
+    let fault = |why: &str| {
+        let line = format!("cockpit-tui bar-branch {pane}: {why}");
+        crate::out::err_line(&line);
+        crate::data::log(&line);
+    };
+    let dir = match crate::data::workdir_read(pane) {
+        Ok(w) => w.dir,
+        Err(crate::data::NoWorkdir::Gone) => return 0,
+        Err(crate::data::NoWorkdir::Unread) => {
+            fault("tmux could not read the pane, so @cockpit_branch is unchanged");
+            return 0;
+        }
+    };
+    if dir.is_empty() {
+        return 0;
+    }
+    let Some(cur) = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{@cockpit_branch}"]) else {
+        fault("tmux could not read @cockpit_branch, so it is unchanged");
+        return 0;
+    };
+    let cur = cur.strip_suffix('\n').unwrap_or(&cur);
+    let label = crate::data::fleet::bar_label(&dir, std::time::Instant::now() + crate::data::gitsafe::PROBE_WAIT);
+    if label.as_deref().unwrap_or("") == cur {
+        return 0;
+    }
+    let wrote = match label {
+        Some(l) => {
+            let l = crate::branch::semi_esc(l);
+            crate::data::tmux_write_said(&["set-option", "-p", "-t", pane, "@cockpit_branch", &l])
+        }
+        None => crate::data::tmux_write_said(&["set-option", "-pu", "-t", pane, "@cockpit_branch"]),
+    };
+    if let Err(e) = wrote {
+        fault(&format!("@cockpit_branch was not written: {e}"));
+    }
+    0
+}
+
+fn bar_usage() -> i32 {
+    crate::out::err_line("cockpit-tui: bar-branch needs one pane id like %3");
+    2
 }
 
 /// `workdir --set <dir> %N` (#2118): `<dir>` as the pane's @cockpit_dir, with its name published
@@ -483,15 +552,18 @@ fn picker(managed: &Path) -> i32 {
 /// itself (#1796). [`account_run`] gives the dir it runs under, and
 /// [`run_under`](crate::data::accounts::run_under) builds the command and says which claude paths
 /// it refuses. An account whose settings set an `apiKeyHelper`
-/// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606) and a folder tmux could not
+/// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606), a pane whose folder is not
+/// known, as `pane_work` says while the agent list is unread (#2467), and a folder tmux could not
 /// enter ([`folder_refused`], #1796) are refused. [`launch`] opens the window.
 fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> {
     let found = crate::data::accounts::read()?;
     let (dir, set) = account_run(&found, name)?;
     crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let none = profiles_none().map_err(|why| format!("no window opened for {name}: {why}"))?;
-    let (win, cwd) = pane_at(pane)?;
-    let work = crate::data::pane_work(pane, &cwd).0;
+    let (win, cwd, at) = pane_at(pane)?;
+    let work = crate::data::pane_work(pane, &cwd, &at)
+        .map_err(|why| format!("no window opened for {name}: {why}"))?
+        .0;
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("no window opened for {name}: {why}"));
     }
@@ -557,7 +629,7 @@ fn accounts_switch(
     checking: &dyn Fn(&str),
 ) -> Result<Moved, Unswitched> {
     use crate::data::accounts;
-    let (_, cwd) = pane_at(pane)?;
+    let (_, cwd, at) = pane_at(pane)?;
     let found = accounts::read()?;
     let listed = &found.accounts;
     let root = kept_root(listed)?;
@@ -650,7 +722,7 @@ fn accounts_switch(
         let (dir, set) = account_run(&found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
         let none = profiles_none().map_err(|why| refused(&why))?;
-        let path = crate::data::pane_work(pane, &cwd).0.dir;
+        let path = crate::data::pane_work(pane, &cwd, &at).map_err(refused)?.0.dir;
         if let Some(why) = folder_refused(&path) {
             return Err(refused(&why).into());
         }
@@ -1126,11 +1198,14 @@ fn stderr_note(e: &str) {
     crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
 }
 
-/// #1724: the window `pane` is in and tmux's folder for it, or that it is not there. A window
-/// field that is no window id ([`crate::board::is_window_id`]) is refused with what it held (#2537).
-fn pane_at(pane: &str) -> Result<(String, String), String> {
-    let at = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{window_id}\u{1f}#{pane_current_path}"]).unwrap_or_default();
-    let (w, c) = at
+/// #1724: the window `pane` is in, tmux's folder for it and its `@cockpit_dir`, which
+/// [`crate::data::pane_work`] takes for a pane that is no agent's (#2467), or that it is not there.
+/// A window field that is no window id ([`crate::board::is_window_id`]) is refused with what it held
+/// (#2537). `@cockpit_dir` comes last: a value set by hand may hold anything.
+fn pane_at(pane: &str) -> Result<(String, String, String), String> {
+    let fmt = "#{window_id}\u{1f}#{pane_current_path}\u{1f}#{@cockpit_dir}";
+    let at = crate::data::tmux(&["display-message", "-p", "-t", pane, fmt]).unwrap_or_default();
+    let (w, rest) = at
         .trim_end_matches('\n')
         .split_once('\u{1f}')
         .filter(|(w, _)| !w.is_empty())
@@ -1138,7 +1213,8 @@ fn pane_at(pane: &str) -> Result<(String, String), String> {
     if !crate::board::is_window_id(w) {
         return Err(format!("tmux named no window for {pane}: {w:?}"));
     }
-    Ok((w.to_string(), c.to_string()))
+    let (c, d) = rest.split_once('\u{1f}').unwrap_or((rest, ""));
+    Ok((w.to_string(), c.to_string(), d.to_string()))
 }
 
 /// #1815: a new account. The next `~/.claude-<N>` is made
@@ -1150,7 +1226,7 @@ fn pane_at(pane: &str) -> Result<(String, String), String> {
 /// log in under the folder, so it stays and the error names it (#2695).
 fn accounts_add(pane: &str) -> Result<(), String> {
     let home = crate::data::accounts::home()?;
-    let (win, _) = pane_at(pane)?;
+    let (win, _, _) = pane_at(pane)?;
     let cmd = crate::data::global_option("@cockpit_tui_cmd")?;
     if cmd.is_empty() {
         return Err("@cockpit_tui_cmd is not set, which the plugin sets as it loads".into());
@@ -1577,10 +1653,15 @@ fn paste(name: &str, path: &std::path::Path, go: impl Fn() -> bool) -> (Vec<Stri
         match accounts_token::keep(name, path, &go) {
             Ok(token) => {
                 let mut said = vec![format!("account {name}'s setup-token is kept in {}", crate::store::shown(path))];
-                match drop_token_buffers(&token) {
-                    Ok(0) => {}
-                    Ok(n) => said.push(format!("removed {n} tmux buffers that held the token")),
-                    Err(why) => said.push(format!("the tmux buffers could not be checked for the token: {why}")),
+                let dropped = drop_token_buffers(&token);
+                if dropped.gone > 0 {
+                    said.push(format!("removed {} tmux buffers that held the token", dropped.gone));
+                }
+                if let Some(e) = dropped.late {
+                    said.push(format!("a tmux buffer that holds the token: {e}"));
+                }
+                if let Some(why) = dropped.stopped {
+                    said.push(format!("the tmux buffers could not be checked for the token: {why}"));
                 }
                 return (said, true);
             }
@@ -1615,20 +1696,83 @@ fn clear_window() -> Result<(), String> {
         .map_err(|e| e.refused_as(|why| format!("the setup-token's screen could not be cleared: {why}")))
 }
 
+/// What [`drop_token_buffers`] did: how many buffers it deleted, the first delete tmux did not
+/// answer, which may still land (#2695), and why it could not check every buffer, in tmux's words
+/// or, for a listing tmux cut three times, in fixed ones (#2785).
+struct Dropped {
+    gone: usize,
+    late: Option<crate::data::WriteError>,
+    stopped: Option<String>,
+}
+
 /// #1817: deletes each tmux paste buffer whose text is exactly `token`, as a copy in tmux's copy
-/// mode leaves it; how many. Each buffer is read into this process and compared here: no text of
-/// one is printed, logged or kept. A buffer that holds the token among other text stays.
-fn drop_token_buffers(token: &str) -> Result<usize, String> {
-    let names = crate::data::tmux_said(&["list-buffers", "-F", "#{buffer_name}"]).map_err(String::from)?;
-    let mut gone = 0;
-    for b in names.lines().filter(|b| !b.is_empty()) {
-        let text = crate::data::tmux_said(&["show-buffer", "-b", b]).map_err(String::from)?;
-        if text == token {
-            crate::data::tmux_write_said(&["delete-buffer", "-b", b])?;
-            gone += 1;
+/// mode leaves it. Each buffer is read into this process and compared here: no text of one is
+/// printed, logged or kept. A buffer that holds the token among other text stays. A delete tmux did
+/// not answer may still land, and the other buffers are still checked (#2695). A read that fails, or
+/// a delete tmux refuses, stops it, with tmux's words: the buffers not checked may still hold the
+/// token.
+///
+/// #2785: tmux expands each buffer's row once, and its 100 ms format time limit can cut one to an
+/// empty line (cmd-list-buffers.c, format.c's `format_expand1`). So each row ends in
+/// [`READ_END`](crate::data::READ_END), and a listing with a row cut is read again
+/// ([`reread`](crate::data::reread)). After a third cut the buffers named whole in the last
+/// listing are still checked, as a token found is a token removed, and `stopped` gives the cut's
+/// words ([`cut_words`](crate::data::cut_words)).
+fn drop_token_buffers(token: &str) -> Dropped {
+    use crate::data::{Parsed, Reread, WriteError};
+    let mut d = Dropped {
+        gone: 0,
+        late: None,
+        stopped: None,
+    };
+    let fmt = format!("#{{buffer_name}}{}", crate::data::READ_END);
+    // each answer's whole rows, so the last one's are there after a third cut
+    let whole = std::cell::RefCell::new(Vec::new());
+    let parse = |out: &str| {
+        let rows: Vec<Option<&str>> = out.lines().map(crate::data::unended).collect();
+        *whole.borrow_mut() = rows.iter().flatten().map(|b| b.to_string()).collect();
+        if rows.iter().all(Option::is_some) {
+            Ok(())
+        } else {
+            Err(Parsed::Cut(crate::data::cut_words("buffer listing")))
+        }
+    };
+    match crate::data::reread(&["list-buffers", "-F", &fmt], "buffer listing", None, parse) {
+        Ok(_) => {}
+        Err(Reread::Cut(why)) => d.stopped = Some(why),
+        Err(Reread::Tmux(e)) => {
+            d.stopped = Some(e.to_string());
+            return d;
+        }
+        Err(Reread::Bad(why)) => {
+            d.stopped = Some(why);
+            return d;
         }
     }
-    Ok(gone)
+    let names = whole.into_inner();
+    for b in names.iter().map(String::as_str) {
+        let text = match crate::data::tmux_said(&["show-buffer", "-b", b]) {
+            Ok(text) => text,
+            Err(e) => {
+                d.stopped = Some(e.to_string());
+                return d;
+            }
+        };
+        if text != token {
+            continue;
+        }
+        match crate::data::tmux_write_said(&["delete-buffer", "-b", b]) {
+            Ok(_) => d.gone += 1,
+            Err(e @ WriteError::Late(_)) => {
+                d.late.get_or_insert(e);
+            }
+            Err(e) => {
+                d.stopped = Some(e.to_string());
+                return d;
+            }
+        }
+    }
+    d
 }
 
 /// #1817: another account as [`same_login`] found it: its name, and whether its login is the same,

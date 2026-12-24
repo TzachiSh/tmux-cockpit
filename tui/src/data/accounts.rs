@@ -929,14 +929,29 @@ mod tests {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
+    /// A new home for the tag, its own each call: the lib's tests run side by side, so the
+    /// folder's name holds a per-process count too, and two calls with one tag never share, or
+    /// wipe, one home (#2716).
     fn home(tag: &str) -> Home {
-        let h = std::env::temp_dir().join(format!("cockpit-accounts-{tag}-{}", std::process::id()));
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let h = std::env::temp_dir().join(format!("cockpit-accounts-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&h);
         std::fs::create_dir_all(h.join(".claude")).unwrap();
         for n in ["2", "10", "b/projects"] {
             claude_dir(&h, n);
         }
         Home(std::fs::canonicalize(&h).unwrap())
+    }
+    /// #2716: two homes with one tag are two folders, and the second leaves the first's files.
+    #[test]
+    fn one_home_tag_twice_gives_two_homes_and_neither_wipes_the_other() {
+        let a = home("home-tag-twice");
+        std::fs::write(a.0.join("mark"), "a").unwrap();
+        let b = home("home-tag-twice");
+        assert_ne!(a.0, b.0, "two homes with one tag share one folder");
+        assert!(a.0.join("mark").exists(), "the second home with a tag wiped the first's folder");
     }
     /// A pool for [`find`] that fails the test when read: each folder here has another way in.
     fn unread() -> Result<String, String> {

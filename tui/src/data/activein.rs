@@ -8,7 +8,7 @@ use super::workdir::Recent;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How many distinct folders one transcript's fold keeps, the newest of each.
@@ -218,17 +218,26 @@ fn bash_dir(cmd: &str, cwd: &str, home: &str) -> Option<String> {
 /// The longest `.git` file read: one `gitdir:` line.
 const DOTGIT_MAX: u64 = 4096;
 
-/// Whether `dotgit` makes its folder a work tree's top: a `.git` directory holding `HEAD`,
-/// or a `.git` file (a linked worktree, a submodule) whose `gitdir:` names a directory.
-fn is_repo(dotgit: &Path) -> bool {
-    if dotgit.is_dir() {
-        return dotgit.join("HEAD").is_file();
+/// What `dotgit` says of its folder, as git's discovery reads it (setup.c,
+/// setup_git_directory_gently_1): None when there is no `.git` there, or a `.git` directory
+/// with no `HEAD`, so the walk goes on up; else the folder's git dir, a `.git` directory or
+/// the directory a `.git` file's `gitdir:` names (a linked worktree, a submodule), read
+/// relative to the file's folder, a CR at its end dropped. A `.git` file that cannot be read or
+/// names no directory is `Some(None)`: the walk stops there, as git's does.
+fn git_dir(dotgit: &Path) -> Option<Option<PathBuf>> {
+    if dotgit.metadata().ok()?.is_dir() {
+        return dotgit.join("HEAD").is_file().then(|| Some(dotgit.to_path_buf()));
     }
-    let Some(s) = small_file(dotgit) else { return false };
-    let Some(g) = s.lines().next().and_then(|l| l.strip_prefix("gitdir:")) else {
-        return false;
-    };
-    dotgit.parent().is_some_and(|d| d.join(g.trim()).is_dir())
+    Some(gitfile(dotgit))
+}
+
+/// The directory a `.git` file's first line, `gitdir: <path>`, names, read relative to the
+/// file's folder, or None. The line ends at its LF or CRLF, as `lines` cuts it, so a CR is no
+/// part of the path, and only the blank after `gitdir:` is dropped.
+fn gitfile(dotgit: &Path) -> Option<PathBuf> {
+    let s = small_file(dotgit)?;
+    let g = s.lines().next()?.strip_prefix("gitdir:")?;
+    Some(dotgit.parent()?.join(g.trim_start())).filter(|d| d.is_dir())
 }
 
 /// `p` when it is a regular file of at most [`DOTGIT_MAX`] bytes, symlinks followed, read
@@ -248,9 +257,11 @@ fn small_file(p: &Path) -> Option<String> {
     Some(s)
 }
 
-/// The git toplevel holding `dir`, symlinks resolved, found by walking up to a `.git`.
-/// `dir` itself need not exist (a removed subfolder of a tree that still does).
-fn toplevel(dir: &str) -> Option<String> {
+/// The git toplevel holding `dir`, symlinks resolved, found by walking up to a `.git`, and the
+/// git dir that `.git` names ([`git_dir`]), as it names it (#2467). `dir` itself need not
+/// exist (a removed subfolder of a tree that still does). A relative `dir` has none, and so does
+/// one whose walk meets a `.git` file that names no repo.
+pub(crate) fn repo_at(dir: &str) -> Option<(String, PathBuf)> {
     let mut p = Path::new(dir);
     if !p.is_absolute() {
         return None;
@@ -258,11 +269,17 @@ fn toplevel(dir: &str) -> Option<String> {
     #[cfg(test)]
     WALKS.with(|n| n.set(n.get() + 1));
     loop {
-        if is_repo(&p.join(".git")) {
-            return std::fs::canonicalize(p).ok().map(|p| p.display().to_string());
+        if let Some(found) = git_dir(&p.join(".git")) {
+            let g = found?;
+            return std::fs::canonicalize(p).ok().map(|p| (p.display().to_string(), g));
         }
         p = p.parent()?;
     }
+}
+
+/// [`repo_at`]'s toplevel alone.
+fn toplevel(dir: &str) -> Option<String> {
+    repo_at(dir).map(|(top, _)| top)
 }
 
 thread_local! {
@@ -524,5 +541,33 @@ mod tests {
             std::thread::spawn(move || tx.send(toplevel(&dir)));
             assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(None), "{row}");
         }
+    }
+    /// #2467: repo_at's top and git dir, the git dir as the `.git` names it. Rows: a `.git`
+    /// directory; a `.git` file with a relative `gitdir:`, joined to its folder; one with an
+    /// absolute `gitdir:` and CRLF, whose CR is no part of it; a `.git` file that names no
+    /// directory, inside a repo, where the walk stops as git's does; a `.git` with no HEAD, which
+    /// the walk passes. A relative path names nothing, even one that leads to a repo from here.
+    #[test]
+    fn repo_at_names_each_dot_gits_git_dir_and_stops_at_a_broken_one() {
+        let (_t, d) = trees("gitdir");
+        std::fs::create_dir_all(format!("{d}/c/x")).unwrap();
+        std::fs::write(format!("{d}/c/.git"), format!("gitdir: {d}/r/.git/worktrees/w\r\n")).unwrap();
+        std::fs::create_dir_all(format!("{d}/r/k/x")).unwrap();
+        std::fs::write(format!("{d}/r/k/.git"), "gitdir: no-such\n").unwrap();
+        let rows = [
+            ("r/sub", Some(("r", format!("{d}/r/.git")))),
+            ("w/src", Some(("w", format!("{d}/w/../r/.git/worktrees/w")))),
+            ("c/x", Some(("c", format!("{d}/r/.git/worktrees/w")))),
+            ("r/k/x", None),
+            ("e", None),
+        ];
+        for (dir, want) in rows {
+            let want = want.map(|(t, g)| (format!("{d}/{t}"), PathBuf::from(g)));
+            assert_eq!(repo_at(&format!("{d}/{dir}")), want, "{dir}");
+        }
+        let up = std::env::current_dir().unwrap().components().count() - 1;
+        let rel = format!("{}{}/r/sub", "../".repeat(up), d.trim_start_matches('/'));
+        assert!(std::path::Path::new(&rel).join("../.git/HEAD").is_file(), "{rel} leads to r");
+        assert_eq!(repo_at(&rel), None, "a relative path");
     }
 }

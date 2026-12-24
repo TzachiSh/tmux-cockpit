@@ -80,12 +80,13 @@ tui_state() {
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 9 since hook_run hands sub-reconcile's
-# stdout on to its caller, the one line of hook JSON a plugin plans (#2112), 8 before it since
-# sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of agent-state's
-# wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's session-id,
-# gone, into the session plugin under sub-reconcile (#2112).
-HOOK_ABI=9
+# number, refuses every hook verb the scripts move to it. 10 since hook_run hands session's stdout
+# on too, the start note of a resume or a /clear (#2672), 9 before it since hook_run hands
+# sub-reconcile's stdout on to its caller, the one line of hook JSON a plugin plans (#2112), 8
+# before it since sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of
+# agent-state's wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's
+# session-id, gone, into the session plugin under sub-reconcile (#2112).
+HOOK_ABI=10
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
 # for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
 # 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.
@@ -129,10 +130,10 @@ pinned_fields() {
 }
 
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
-# entry: never an exec, the binary's stdout dropped, but sub-reconcile's, which goes on to the
-# caller's stdout through fd 3 as the one line of Claude Code's hook JSON a plugin planned
-# (tui/src/hook/dispatch.rs), and its stderr read into a variable. The rule of which verb's stdout
-# passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb did its work,
+# entry: never an exec, the binary's stdout dropped, but sub-reconcile's and session's, which go on
+# to the caller's stdout through fd 3 as the one line of Claude Code's hook JSON a plugin planned
+# (tui/src/hook/dispatch.rs, #2112, #2672), and its stderr read into a variable. The rule of which
+# verb's stdout passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb did its work,
 # 4 when the claude above the hook is nested, a claude -p that the pane's claude runs, and 1 on any
 # fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
 # hook's exit 2 as a block. Any other exit but 0 is shown on the client on each call in tmux: until
@@ -145,7 +146,7 @@ pinned_fields() {
 # that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
 # err_line makes that line's control characters spaces, so it stays one line. Every exit from a
 # binary tui_state refuses gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
-# TUI_MIN (0.6.0 to 0.8.3 on ABI 9), which tui-fetch replaces, for one that is missing or whose
+# TUI_MIN (0.6.0 to 0.8.3 on ABI 10), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
 # otherwise. The verb runs with COCKPIT_LOG set to the log lib/hook.sh's hook_log names, so its
@@ -155,7 +156,7 @@ hook_run() {
     local rc said err msg sig
     if hook_log; then local -x COCKPIT_LOG=$REPLY; fi
     case $1 in
-        sub-reconcile) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
+        sub-reconcile|session) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
         *) said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) ;;
     esac && return 0
     rc=$?
@@ -288,10 +289,11 @@ tui_stale() {
 # caller says REPLY. stderr goes to a temp file of its own (own_tmpfile, which the caller loads
 # with lib/tmpdir.sh), removed before it returns, so no line on it becomes a row. It arms no
 # trap: each caller arms cleanup_traps before the call, with a function that runs tui_panes_rm,
-# so a signal during the call leaves nothing (#2209). tmux-jump and writes_elsewhere arm it with
-# tui_panes_rm, and the board with board_rm.
+# so a signal during the call leaves nothing (#2209). tmux-jump, writes_elsewhere and
+# agent-state's account-mod held arm it with tui_panes_rm, and the board with board_rm.
 # Call it plainly: inside $( ) both variables are lost with the subshell. tmux-jump says REPLY on
-# its client, writes_elsewhere on its stderr and the board's kill in its log.
+# its client, writes_elsewhere and account-mod held on their stderr, the board's kill in its log
+# and its resume in its note.
 tui_panes_err=''
 # tui_panes' one remover: the file tui_panes_err names, from tui_panes and from the EXIT trap.
 tui_panes_rm() { [ -z "$tui_panes_err" ] || rm -f -- "$tui_panes_err"; tui_panes_err=''; }
@@ -314,7 +316,7 @@ tui_panes() {
         return 1
     fi
     tui_panes_rm
-    # shellcheck disable=SC2034  # read by tmux-jump, writes_elsewhere and the board's kill
+    # shellcheck disable=SC2034  # read by tmux-jump, writes_elsewhere, account-mod held and the board's kill and resume
     PANE_ROWS=$out
 }
 # tui_failed RC VERB ERR: the words for a board whose VERB (its words after the path) exited RC

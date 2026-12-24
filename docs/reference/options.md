@@ -46,6 +46,8 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
 `@cockpit_resume_dir` (the folder the session started in, which a layout save keeps),
 `@cockpit_claude_pid` (the claude process the session hook named at its `SessionStart`),
+`@cockpit_made` (the mark the board's resume sets on the pane it splits, and unsets once
+`cockpit-tui panes` finds it, #2746),
 `@thm_*`.
 
 Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and
@@ -69,6 +71,7 @@ describes.
 | `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
 | `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b`, the one goto's `switch-client -c` moves. Empty, or holding a control character, is none, and then a goto to a pane in another worktree moves nothing and says so in the popup (#2590) |
 | `COCKPIT_TMUX_REVIEW` | set by `scripts/agent-state` for its hook verbs: the `tmux-review` beside the script's real file, which the review-gate plugin runs at a `Stop` for the ◆. Unset or empty, the plugin keeps the mark, and its reason reads `tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set` |
+| `COCKPIT_MSG` | set by `scripts/agent-state` for its hook verbs: the `cockpit-msg` beside the script's file, which the start note of a resumed or cleared session names as the command that lists its mail (#2672). Unset or empty, the session verb fails with `COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg`, and the note keeps only its process sentences, when it has them |
 | `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier. The panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers, `prefix i`'s `scripts/cockpit-info` among them, set it from `@cockpit_glyphs`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it |
 | `COCKPIT_CLAUDE` | the panel's `claude` binary. Unset is `claude` on `PATH` |
 | `COCKPIT_PANEL_TIMEOUT` | seconds before the panel kills its `claude -p` call. Default 120 |
@@ -236,7 +239,7 @@ its time, switch, folders and fault. `--json` prints the lines as the file holds
 session id, a pane id, whose `@cockpit_session` names the session, or nothing for the pane it runs
 in. It reads its own environment's `XDG_STATE_HOME`. A hook under the env scrub writes to the tmux
 server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that is no trace line
-of this version (`schema_version` 4) is skipped and counted on stderr.
+of this version (`schema_version` 5) is skipped and counted on stderr.
 A session with no trace file prints nothing and
 says so on stderr. It writes nothing.
 
@@ -278,7 +281,8 @@ in its session's list (#1658, the same section).
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
   session's end it deletes nothing either: the session's log stays, and so do the logs and lists
   nobody wrote for 7 days, as that sweep is the plugin's. The trace's own sweep still runs.
-  `session` off saves no session id, folder or transcript on the pane. `pane-state` off leaves a
+  `session` off saves no session id, folder or transcript on the pane, and makes no /clear link in
+  `msg/` (#2676). `pane-state` off leaves a
   finished lead on done when a teammate idles, and a pane's state as it is at a prompt, a
   subagent's start or a tool call's start or end. `review-gate` off leaves the ◆ and its reason
   as they are at each `Stop`, keeps no rewake count, ends no turn and hands over no queued review,

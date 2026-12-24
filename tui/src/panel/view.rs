@@ -1327,9 +1327,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let mut lines = b.head;
     lines.extend(b.lines.into_iter().skip(top).take(last - top));
     if cut {
-        let n = total - last;
-        let s = if n == 1 { "" } else { "s" };
-        lines.push(styled(format!("{} {n} more line{s}", th.g.ellipsis), Style::new().fg(th.meta)));
+        lines.push(crate::chrome::more(th, total - last));
     }
     let (pads, pad_hits) = btn;
     let low = Rect {

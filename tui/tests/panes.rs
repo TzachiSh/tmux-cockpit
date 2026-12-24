@@ -8,12 +8,14 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const USAGE: &str = "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent\n";
+const USAGE: &str =
+    "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made bill_mod bill bill_file bill_said\n";
 
-/// One stand-in row: id, the glob flag, state, review, session, command, as the verb's listing
-/// orders them.
-fn row(f: [&str; 6]) -> String {
-    f.join("\u{1f}")
+/// One stand-in row: id, the glob flag, state, review, session, made, command, as the verb's
+/// listing orders them, with the four bill fields empty before the command.
+fn row(f: [&str; 7]) -> String {
+    let [id, glob, state, review, session, made, command] = f;
+    [id, glob, state, review, session, made, "", "", "", "", command].join("\u{1f}")
 }
 
 /// `cockpit-tui panes <args>` with list-panes answering `rows`, each cut in the first `cuts`
@@ -84,8 +86,8 @@ fn ran(tag: &str, args: &[&str], rows: &str, cuts: u32, glob: Option<&str>, stdo
 }
 
 fn two_rows() -> String {
-    let claude = row(["%1", "1", "needs-input", "sent", "s1", "claude"]);
-    let shell = row(["%2", "0", "needs-input", "pending", "s2", "bash"]);
+    let claude = row(["%1", "1", "needs-input", "sent", "s1", "", "claude"]);
+    let shell = row(["%2", "0", "needs-input", "pending", "s2", "", "bash"]);
     format!("{claude}\n{shell}\n")
 }
 
@@ -148,7 +150,7 @@ fn an_empty_agent_list_refuses_the_agent_fields_alone() {
 /// them. Before, writes_elsewhere read tmux's list itself and took a cut row as no live session.
 #[test]
 fn session_and_agent_read_every_pane_by_the_boards_rule() {
-    let rows = two_rows() + &row(["%3", "0", "", "", "s3", "2.1.3"]) + "\n";
+    let rows = two_rows() + &row(["%3", "0", "", "", "s3", "", "2.1.3"]) + "\n";
     let want = "%1\u{1f}s1\u{1f}1\n%2\u{1f}s2\u{1f}0\n%3\u{1f}s3\u{1f}1\n".to_string();
     assert_eq!(
         run("session-agent", &["id,session,agent"], &rows, 0, Some("|claude|")),
@@ -172,7 +174,7 @@ fn an_unread_agent_list_refuses_the_agent_fields() {
 /// never jumped to.
 #[test]
 fn a_version_shaped_command_runs_an_agent_without_the_glob() {
-    let rows = row(["%3", "0", "needs-input", "sent", "s3", "2.1.3"]) + "\n";
+    let rows = row(["%3", "0", "needs-input", "sent", "s3", "", "2.1.3"]) + "\n";
     assert_eq!(
         run("version", &["id,state,review"], &rows, 0, Some("|claude|")),
         (Some(0), "%3\u{1f}needs-input\u{1f}sent\n".to_string(), String::new())
@@ -218,7 +220,8 @@ fn panes_says_when_it_cannot_print() {
 /// #2718: on a real tmux each name reads its own field: the state and the session with each
 /// newline, tab and `\x1f` as a space (the class of `data::clean_option!`), so the value splits
 /// no row or field, state and review only on the pane that runs an agent by the glob, so a mark
-/// left on a shell is not read, and agent 1 there and 0 on the shell.
+/// left on a shell is not read, and agent 1 there and 0 on the shell. made, the board's resume
+/// token (#2746), is read on every pane, cleaned the same way.
 #[test]
 fn each_name_reads_its_field_on_a_real_tmux() {
     fake::fixed_env();
@@ -255,16 +258,40 @@ fn each_name_reads_its_field_on_a_real_tmux() {
         tmux(&["set-option", "-p", "-t", p, "@cockpit_review", review]);
         tmux(&["set-option", "-p", "-t", p, "@cockpit_session", session]);
     }
-    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-        .args(["panes", "id,state,review,session,agent"])
-        .env("COCKPIT_TMUX", format!("tmux -L {sock}"))
-        .env_remove("TMUX")
-        .output()
-        .unwrap();
+    tmux(&["set-option", "-p", "-t", &shell, "@cockpit_made", "m\n1"]);
+    // #2774: the bill's fields are the pane's on a shell too
+    for (opt, value) in [
+        ("@cockpit_bill_mod", "held"),
+        ("@cockpit_bill", "2"),
+        ("@cockpit_bill_file", "/t/2"),
+        ("@cockpit_bill_said", "on\n2"),
+    ] {
+        tmux(&["set-option", "-p", "-t", &shell, opt, value]);
+    }
+    let panes = |names: &str| {
+        Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .args(["panes", names])
+            .env("COCKPIT_TMUX", format!("tmux -L {sock}"))
+            .env_remove("TMUX")
+            .output()
+            .unwrap()
+    };
+    let (out, bill) = (
+        panes("id,state,review,session,agent,made"),
+        panes("id,bill_mod,bill,bill_file,bill_said"),
+    );
     server.stop();
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let line = |p: &str| text.lines().find(|l| l.starts_with(&format!("{p}\u{1f}"))).map(String::from);
+    let line = |out: &std::process::Output, p: &str| {
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines().find(|l| l.starts_with(&format!("{p}\u{1f}"))).map(String::from)
+    };
     assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(line(&claude), Some(format!("{claude}\u{1f}a b c d\u{1f}sent\u{1f}u v\u{1f}1")));
-    assert_eq!(line(&shell), Some(format!("{shell}\u{1f}\u{1f}\u{1f}w\u{1f}0")));
+    assert_eq!(
+        line(&out, &claude),
+        Some(format!("{claude}\u{1f}a b c d\u{1f}sent\u{1f}u v\u{1f}1\u{1f}"))
+    );
+    assert_eq!(line(&out, &shell), Some(format!("{shell}\u{1f}\u{1f}\u{1f}w\u{1f}0\u{1f}m 1")));
+    assert_eq!(bill.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&bill.stderr));
+    assert_eq!(line(&bill, &shell), Some(format!("{shell}\u{1f}held\u{1f}2\u{1f}/t/2\u{1f}on 2")));
+    assert_eq!(line(&bill, &claude), Some(format!("{claude}\u{1f}\u{1f}\u{1f}\u{1f}")));
 }
