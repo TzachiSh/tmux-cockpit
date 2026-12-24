@@ -4792,13 +4792,25 @@ fi
 # While a walk file names a J, the clock is armed only inside each staging load, the if-shell that
 # runs either arm and each check read, with J less the calls they made before it. Each adds its
 # calls and its kind (load-buffer, if-shell or check) to wcl. The file goes once the cut fired: a
-# call count of J means the J-th call was cut.
+# call count of J means the J-th call was cut. Each answer goes through ans: while an lbonce file
+# is there too, the next check read's o: line loses its end, as tmux's own format limit may cut
+# it, and the file goes. A call deliver makes again is left out of wcl, though the walk counts its
+# calls: a load that exits non-zero, or a check that exits 0 with a line deliver_whole refuses,
+# written here as the test's own rule: each line is b:<name>, o:n or o:q<value>, then \037 and
+# digits.
 if [ -e "$DQD/walk" ] &&
     { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
     w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
-    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    "$TMUX_REAL" -L "$DQ" "\$@" > "$DQD/ans"; rc=\$?
     "$DQD/cutarm" 0; c=\$(wc -l < "$DQD/log" | tr -d ' ')
-    k=\$1; [ -z "\$lb" ] || k=check; echo "\$c \$k" >> "$DQD/wcl"
+    [ -z "\$lb" ] || [ ! -e "$DQD/lbonce" ] ||
+        { rm -f "$DQD/lbonce"; sed -i 's/^o:.*/o:/' "$DQD/ans"; }
+    cat "$DQD/ans"
+    k=\$1; [ -z "\$lb" ] || k=check; u=\$(printf '\037')
+    if [ "\$k" = load-buffer ] && [ "\$rc" != 0 ]; then :
+    elif [ "\$k" = check ] && [ "\$rc" = 0 ] &&
+        grep -qvxE "(b:.+|o:n|o:q.+)\$u[0-9]+" "$DQD/ans"; then :
+    else echo "\$c \$k" >> "$DQD/wcl"; fi
     if [ "\$c" -lt "\$w" ]; then echo \$((w - c)) > "$DQD/walk"; else rm -f "$DQD/walk"; fi
     exit \$rc
 fi
@@ -4832,6 +4844,8 @@ dqwalk() {                    # <J> <tag>: dqgo, J counting only the walked call
     : > "$DQD/wcl"; printf '%s\n' "$1" > "$DQD/walk"; dqgo 0 "$2"; rm -f "$DQD/walk"
     DQW=$(awk '{ n += $1 } END { print n + 0 }' "$DQD/wcl")
 }
+# The kinds in wcl in order, each with =<calls> when it made none
+dqseq() { awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl"; }
 # <tag>: what the delivery left and what the next Stop hands over. DQK: pasted, queued, cannot
 # (a check that cannot tell) or refused. DQKEPT: the queued option and whether its buffer holds
 # this review. DQV: empty, or the first thing wrong. Exit 0 delivers once, by the paste or the
@@ -4905,6 +4919,12 @@ is "an uncut delivery into an idle agent pane pastes the review once and drops t
 dqstep 0 dqgo running v
 is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
     "queued|" "$DQK|$DQV"
+# A check read tmux cut is read again, and only the whole read is counted
+: > "$DQD/lbonce"; dqstep 1000000 dqwalk done ca
+is "#2822: an uncut walk whose first check read was cut counts its load, its if-shell and its check once each, in that order, and says pasted" \
+    "load-buffer if-shell check|pasted||lbonce gone" \
+    "$(dqseq)|$DQK|$DQV|lbonce $([ -e "$DQD/lbonce" ] && echo left || echo gone)"
+rm -f "$DQD/lbonce"
 dqcan=0
 for dqs in done running; do
     dqstep 1000000 dqwalk "$dqs" "c$dqs"; dqn=$DQW
@@ -4912,8 +4932,7 @@ for dqs in done running; do
         bad "a delivery into a $dqs pane makes clock calls in its loads, arms and check" "above 0" "$dqn"
     dqw=pasted; [ "$dqs" = done ] || dqw=queued
     is "#2774: the uncut walk of a delivery into a $dqs agent pane counts clock calls in its load, its if-shell and its check, in that order, and says $dqw" \
-        "load-buffer if-shell check|$dqw|" \
-        "$(awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl")|$DQK|$DQV"
+        "load-buffer if-shell check|$dqw|" "$(dqseq)|$DQK|$DQV"
     dqm=0 dq1=""
     for j in $(seq 1 $((dqn + 1))); do
         dqstep "$j" dqwalk "$dqs" "$dqs$j"; dqst=$?
