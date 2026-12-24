@@ -481,14 +481,14 @@ fn current(pid: &str) -> bool {
     alive(pid) && !board().is_ok_and(|b| replaced(&exe, Path::new(&b), Path::new("/proc/self/exe")))
 }
 
-/// Whether a poller whose /proc/<pid>/exe is `exe` runs a board an install replaced: its file has
+/// Whether a poller whose `/proc/<pid>/exe` is `exe` runs a board an install replaced: its file has
 /// no name left, as install unlinks the old file or renames the new one over it, and the file at
 /// `board` (COCKPIT_TUI_BIN) is `me`, the file this process runs. A file with no name is never the
 /// one at `board`, so no compare of the two is needed. No name left keeps two checkouts' boards,
-/// both on disk, from taking the slot in turn. The second clause stands in for a run of the
-/// board's --version: a file at `board` still being written, or any other, is not the file this
-/// start runs, so it replaces nothing, and no run of an unknown file needs a time bound. A stat
-/// that fails, as of a path that names no file, replaces nothing.
+/// both on disk, from taking the slot in turn. The second clause stands in for a run of the board's
+/// --version: a file at `board` still being written, or any other, is not the file this start runs,
+/// so it replaces nothing, and no run of an unknown file needs a time bound. A stat that fails, as
+/// of a path that names no file, replaces nothing.
 fn replaced(exe: &Path, board: &Path, me: &Path) -> bool {
     let Ok(e) = fs::metadata(exe) else { return false };
     let Ok(b) = fs::metadata(board) else { return false };
