@@ -4,8 +4,10 @@
 // scripts/cockpit-event and never waits for it. It also holds the receiving half of the wake
 // limit (wakes.js, #1583) and the send tool, which wakes another session (send.js, #1583). The
 // account mod sends the pane's model requests on the account the cockpit bills it to (account.js,
-// #1817).
+// #1817), and the draft mark tells auto mode whether the person has text in the prompt box
+// (draft.js, #2673).
 import { account, accountStart, accountTurn } from './account.js'
+import { draft, draftStart } from './draft.js'
 import { toEvent } from './map.js'
 import { send, sendTool } from './send.js'
 import { countAtStart, wakes } from './wakes.js'
@@ -30,14 +32,18 @@ export const register = on => {
   // throws" (API types, On). The session's wake count starts in the queue and nothing waits for it
   // (wakes.js). The send tool is registered before the start goes on, as the API types'
   // example does, so it is listed by turn one (send.js). The account mod forgets the pane's engine
-  // requests and marks nothing (account.js).
+  // requests and marks nothing (account.js). The draft mark starts as the box stands, and nothing
+  // waits for it, as its write may take up to a run's bound; it never rejects, and says its own
+  // failures (draft.js).
   on('session.start', async ($, e, next) => {
     void countAtStart($)
+    void draftStart($)
     await sendTool($, MSG)
     await accountStart($)
     return next(e)
   })
   account(on)
+  draft(on)
   wakes(on)
   send(on, MSG)
 }

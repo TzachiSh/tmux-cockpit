@@ -229,8 +229,9 @@ test('a main turn the model answered tells the account mod held, and a subagent 
   })
 
 // register.js's session.start hook, called by hand: register() with an on of the test's own keeps
-// that hook, as account.test.ts keeps account()'s. Its $ holds only what the start's three parts
-// read (wakes.js countAtStart, send.js sendTool, account.js accountStart). A failure of the
+// that hook, as account.test.ts keeps account()'s. Its $ holds only what the start's four parts
+// read (wakes.js countAtStart, send.js sendTool, account.js accountStart, draft.js draftStart,
+// whose write fails on the same read and says so through $.ui.log). A failure of the
 // account mod's start is not caught there, so the hook rejects and Claude Code reports it by name
 // (API types, "the failure is reported by name").
 test('a session start whose TMUX_PANE read rejects makes the start hook reject, uncaught', async () => {
@@ -255,8 +256,54 @@ test('a session start whose TMUX_PANE read rejects makes the start hook reject, 
       set: async (key: string, value: unknown) => void (store[key] = value),
     },
     tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    prompt: { read: async () => ({ text: '', cursor: 0 }) },
+    ui: { log: () => {} },
   }
   const e = { cwd: '/' }
   expect(start).toBeDefined()
   await expect(start!(mod, e, async (x: unknown) => x)).rejects.toThrow('env.get refused TMUX_PANE')
+})
+
+// #2673: register.js's two draft lines, through register() with an on of the test's own: its one
+// session.start hook writes the draft mark for the box as it stands, and draft(on) registers the
+// edit hook, whose edit then marks the box it leaves. The start's $ holds what its four parts
+// read (wakes.js countAtStart, send.js sendTool, account.js accountStart, draft.js draftStart).
+test('register() starts the draft mark at the session start and hooks the edits', async () => {
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register((event: string, ...rest: unknown[]) => {
+    if (event === 'session.start' || event === 'prompt.edit') hooks[event] = rest[rest.length - 1] as Hook
+    return { catch: () => undefined }
+  })
+  const store: Record<string, unknown> = {}
+  const runs: (readonly string[])[] = []
+  const mod = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => (name === 'TMUX_PANE' ? '%9' : undefined) },
+    session: { id: async () => SID },
+    store: {
+      get: async (key: string) => store[key],
+      set: async (key: string, value: unknown) => void (store[key] = value),
+    },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    prompt: { read: async () => ({ text: 'half', cursor: 4 }) },
+    process: {
+      hookEnv: async () => ({ CLAUDE_PID: '42' }),
+      run: async (argv: readonly string[]) => {
+        runs.push(argv)
+        return { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+      },
+    },
+  }
+  const drafts = () => runs.filter(a => a[1] === 'account-mod' && a[3] === 'draft').map(a => a.slice(2).join(' '))
+  expect(hooks['session.start']).toBeDefined()
+  await hooks['session.start']!(mod, { cwd: '/' }, async (x: unknown) => x)
+  // the start waits for none of the draft write, which settles through promises alone
+  for (let i = 0; i < 1000 && drafts().length < 1; i++) await Promise.resolve()
+  expect(drafts()).toEqual(['%9 draft 1'])
+  expect(hooks['prompt.edit']).toBeDefined()
+  await hooks['prompt.edit']!(mod, { text: 'half' }, async () => ({ text: '', cursor: 0 }))
+  // a hook module has no timers: the write settles through promises alone
+  for (let i = 0; i < 1000 && drafts().length < 2; i++) await Promise.resolve()
+  expect(drafts()).toEqual(['%9 draft 1', '%9 draft 0'])
 })

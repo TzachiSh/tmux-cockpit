@@ -359,7 +359,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
 /// [`accounts_main`] says its error. `extra` is what the caller saw: `--seen`'s account, the one
 /// the board showed when `m` was pressed (#2695).
 fn switch_main(pane: &str, extra: &[crate::data::Seen], managed: &Path) -> i32 {
-    match accounts_switch(pane, &stderr_note, managed, &mut Logins::new(), extra, &checking_line) {
+    match accounts_switch(pane, &stderr_note, managed, &mut Logins::new(), extra, &checking_line, false) {
         Ok(m) => {
             stderr_note(&m.said);
             0
@@ -571,7 +571,9 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
     if set.is_some() {
         trust_said(name, dir, &stderr_note);
     }
-    launch(&args).map_err(|e| e.refused_as(|_| format!("tmux opened no window for {name}")))
+    launch(&args)
+        .map(drop)
+        .map_err(|e| e.refused_as(|_| format!("tmux opened no window for {name}")))
 }
 
 /// #1725: `pane`'s claude moved to the next open account of `@cockpit_pool`
@@ -620,6 +622,13 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// is the one this read saw, its turn is still over and its account the same, in that order, and
 /// so is each of `extra`, what the caller saw. Else nothing is written, and the error says the
 /// first that changed.
+///
+/// #2673: with `auto`, auto mode's switch, the restart runs only while the pane's draft mark reads
+/// `0` ([`when_no_draft`](crate::data::when_no_draft)), read in the restart's own tmux call: the
+/// owner's rule that auto mode never restarts a pane someone is typing in. A mark that reads `1`,
+/// none, or another value leaves the pane, and the error says which ([`draft_left`]). The switch by
+/// hand, `m`, restarts whatever the mark reads. The ways through the account mod restart
+/// nothing and read no mark.
 fn accounts_switch(
     pane: &str,
     note: &dyn Fn(&str),
@@ -627,6 +636,7 @@ fn accounts_switch(
     asked: &mut Logins,
     extra: &[crate::data::Seen],
     checking: &dyn Fn(&str),
+    auto: bool,
 ) -> Result<Moved, Unswitched> {
     use crate::data::accounts;
     let (_, cwd, at) = pane_at(pane)?;
@@ -782,7 +792,22 @@ fn accounts_switch(
         Go::Restart { why, set, none, path, .. } => {
             let mut args = switch_args(pane, &next, &path, set, &crate::panel::request::claude_path(), &none)?;
             args.extend(crate::data::forget_claude(pane));
-            launch(&args).map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane} under {next}"))))?;
+            if auto {
+                args = crate::data::when_no_draft(pane, &args);
+            }
+            // #2673: the gate's call is an if-shell, and what tmux may still make of it is the restart
+            let said = launch(&args).map_err(|e| {
+                let e = match e {
+                    crate::data::WriteError::Late(_) if auto => crate::data::WriteError::Late("respawn-pane".into()),
+                    e => e,
+                };
+                Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane} under {next}")))
+            })?;
+            if auto && said.trim_end() == crate::data::LEFT {
+                let read = format!("#{{{}}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{@panestate}}", crate::data::DRAFT);
+                let mark = crate::data::tmux(&["display-message", "-p", "-t", pane, read.as_str()]);
+                return Err(format!("{pane} was not restarted under {next}: {}", draft_left(mark.as_deref())).into());
+            }
             Ok(Moved {
                 said: format!("{pane} restarts under {next}, not through the account mod: {why}{also}"),
                 to: next,
@@ -1122,7 +1147,7 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
     };
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
-    match accounts_switch(pane, &note, managed, asked, &[], &|_| {}) {
+    match accounts_switch(pane, &note, managed, asked, &[], &|_| {}, true) {
         Ok(Moved {
             to,
             label,
@@ -1185,11 +1210,41 @@ fn trust_said(name: &str, dir: &std::path::Path, note: &dyn Fn(&str)) {
 }
 
 /// #1724, #1725: tmux runs `args`, which start claude for an account ([`start_args`],
-/// [`switch_args`]). `Err` when tmux refuses `args` or does not answer
+/// [`switch_args`]), and what it printed. `Err` when tmux refuses `args` or does not answer
 /// ([`tmux_write_said`](crate::data::tmux_write_said)).
-fn launch(args: &[String]) -> Result<(), crate::data::WriteError> {
+fn launch(args: &[String]) -> Result<String, crate::data::WriteError> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    crate::data::tmux_write_said(&args).map(drop)
+    crate::data::tmux_write_said(&args)
+}
+
+/// #2673: why auto mode's restart left a pane, from its draft mark ([`DRAFT`](crate::data::DRAFT)),
+/// its `@cockpit_claude_pid` and its `@panestate`, `read` as tmux gave them joined by `\x1f` after
+/// the restart's call printed [`LEFT`](crate::data::LEFT): a `1` is a prompt being typed; none is
+/// a claude without the account mod's draft mark, where nobody can tell (its own arm: the owner
+/// ruled on 2026-12-24 that auto mode leaves such a pane); a `0` of another claude is a mark its claude outlived; a
+/// `0` of its claude on a pane whose turn is not over is a prompt sent since the switch read it; a
+/// `0` of its claude on a pane whose turn is over is a mark that changed back, or a test tmux's
+/// format time limit cut, in that call. Anything else, or no answer, is a mark tmux did not give.
+fn draft_left(read: Option<&str>) -> String {
+    let mut f = read.unwrap_or_default().trim_end_matches('\n').split('\u{1f}');
+    let (mark, claude, state) = (f.next(), f.next(), f.next());
+    let why = match (read.and(mark), claude, state) {
+        (None, ..) | (_, None, _) | (_, _, None) => "tmux did not say whether a prompt is typed in it".to_string(),
+        (Some(""), ..) => "its claude has no draft mark from the account mod, so nobody can tell whether someone types in it".to_string(),
+        (Some(m), ..) if m.starts_with("1 ") => "a prompt is being typed in it".to_string(),
+        (Some(m), Some(c), Some(s)) if m.strip_prefix("0 ") == Some(c) && !c.is_empty() => {
+            if s == "done" || s == "error" {
+                "its draft mark did not read 0 for its claude when tmux was to restart it".to_string()
+            } else {
+                "its turn started when tmux was to restart it".to_string()
+            }
+        }
+        (Some(m), ..) if m.starts_with("0 ") => {
+            "its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it".to_string()
+        }
+        (Some(m), ..) => format!("its draft mark reads {m:?}, not 0 or 1 and a claude"),
+    };
+    format!("{why}; auto mode restarts no pane someone may be typing in, and m restarts it by hand")
 }
 
 /// #1604: a note an `accounts` verb run by hand says on stderr, as [`accounts_main`] says its
@@ -1927,11 +1982,50 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 
 #[cfg(test)]
 mod tests {
-    use super::{Way, account_lines, add_args, claude_mark, end_of, start_args, switch_args, switch_way};
+    use super::{Way, account_lines, add_args, claude_mark, draft_left, end_of, start_args, switch_args, switch_way};
     use crate::data::accounts::STRIPPED;
     use std::path::Path;
 
     const T: u64 = 1_793_700_000;
+
+    /// #2673: each draft mark auto mode's restart left a pane for says its own reason, and each
+    /// ends with the rule and the way by hand.
+    #[test]
+    fn a_left_restart_says_why_by_the_draft_mark() {
+        let tail = "; auto mode restarts no pane someone may be typing in, and m restarts it by hand";
+        let nobody = "nobody can tell whether someone types in it";
+        for (read, why) in [
+            (Some("1 4:5\u{1f}4:5\u{1f}done\n"), "a prompt is being typed in it".to_string()),
+            (
+                Some("\u{1f}4:5\u{1f}done\n"),
+                format!("its claude has no draft mark from the account mod, so {nobody}"),
+            ),
+            (
+                Some("0 4:5\u{1f}4:5\u{1f}done\n"),
+                "its draft mark did not read 0 for its claude when tmux was to restart it".into(),
+            ),
+            (
+                Some("0 4:5\u{1f}4:5\u{1f}running\n"),
+                "its turn started when tmux was to restart it".into(),
+            ),
+            (
+                Some("0 4:6\u{1f}4:5\u{1f}done\n"),
+                format!("its draft mark is from another claude than the one it runs, so {nobody}"),
+            ),
+            (
+                Some("0 \u{1f}\u{1f}done\n"),
+                format!("its draft mark is from another claude than the one it runs, so {nobody}"),
+            ),
+            (
+                Some("x\u{1f}4:5\u{1f}done\n"),
+                "its draft mark reads \"x\", not 0 or 1 and a claude".into(),
+            ),
+            (Some("1 4:5\n"), "tmux did not say whether a prompt is typed in it".into()),
+            (None, "tmux did not say whether a prompt is typed in it".into()),
+        ] {
+            assert_eq!(draft_left(read), format!("{why}{tail}"), "{read:?}");
+        }
+    }
 
     /// The live read of the pane's claude, for a mark that is no loaded one: never made.
     fn unread() -> Result<String, String> {
