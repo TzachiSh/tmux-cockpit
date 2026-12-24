@@ -51,7 +51,7 @@ LOG=''
 BIN=$COCKPIT_TUI_BIN
 # The outcome line goes to the client the key was pressed in, or to stderr with none (say_to).
 say() { say_to "$CLIENT" "$1"; }
-# jump, layouts and resume tell or move the client, and each calls this first. CLIENT is empty
+# jump, layouts, resume and review tell or move the client, and each calls this first. CLIENT is empty
 # when no -c was given, as in a run by hand, and then the verb runs nothing: a ✕ note on the
 # board says so, and no client is guessed (#2552, #2567).
 need_client() {               # <what> -> 1, with the ✕ note, when CLIENT is empty
@@ -139,7 +139,7 @@ while :; do
         # These draw in the board's popup: tmux allows one popup per client.
         # Its status is not a verdict: leaving the queue with esc is non-zero too.
         review)
-            "$DIR/scripts/tmux-review" -p "$target"
+            need_client review && "$DIR/scripts/tmux-review" -p "$target" -c "$CLIENT"
             ;;
         panel)
             COCKPIT_PANEL_NOTE="$note" "$DIR/scripts/cockpit-panel" -p "$target"

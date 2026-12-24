@@ -34,21 +34,26 @@ pub struct Capture {
     pub label: Option<crate::data::Label>,
 }
 
-/// `None` when tmux cannot answer for the pane.
-pub fn capture(pane: &str) -> Option<Capture> {
+/// What [`capture`] says when tmux cannot answer for the pane. Named with no id (#1407).
+pub const GONE: &str = "tmux cannot read the pane: it may be gone";
+
+/// `Err` says why there is no capture: tmux cannot answer for the pane ([`GONE`]), or the pane's
+/// folder is not known, as [`crate::data::pane_work`] says (#2467).
+pub fn capture(pane: &str) -> Result<Capture, String> {
     capture_within(pane, REPO_BUDGET)
 }
 
 /// [`capture`] with the repo block under `budget`: a test checking the block's
 /// parts waits longer than the panel would.
-pub fn capture_within(pane: &str, budget: Duration) -> Option<Capture> {
+pub fn capture_within(pane: &str, budget: Duration) -> Result<Capture, String> {
     let info = tmux(&[
         "display",
         "-p",
         "-t",
         pane,
         "#{window_name}\t#{pane_current_command}\t#{pane_current_path}\u{1f}#{@cockpit_dir}",
-    ])?;
+    ])
+    .ok_or(GONE)?;
     // Only the newline goes: a trim would eat the tab of an empty window name.
     let mut f = info.trim_end_matches(['\n', '\r']).splitn(3, '\t').map(String::from);
     let (name, cmd, last) = (
@@ -64,10 +69,10 @@ pub fn capture_within(pane: &str, budget: Duration) -> Option<Capture> {
     // panel's open holds a pass around this one, which joins it; a refresh's is its own.
     let _pass = crate::data::ReadPass::begin();
     // The board's facts come first: the depth asks the shared rule, which needs them (#1359).
-    let (work, agent) = crate::data::pane_work(pane, &path, at);
+    let (work, agent) = crate::data::pane_work(pane, &path, at)?;
     // A session's last answer and plan sit further back than a shell's last command.
     let depth = if is_claude(&cmd, agent.is_some()) { "-200" } else { "-80" };
-    let out = tmux(&["capture-pane", "-p", "-J", "-t", pane, "-S", depth])?;
+    let out = tmux(&["capture-pane", "-p", "-J", "-t", pane, "-S", depth]).ok_or(GONE)?;
     let mut lines: Vec<&str> = out.trim_end_matches('\n').split('\n').collect();
     while lines.last().is_some_and(|l| l.trim().is_empty()) {
         lines.pop();
@@ -80,7 +85,7 @@ pub fn capture_within(pane: &str, budget: Duration) -> Option<Capture> {
     } else {
         Some(screen.clone())
     };
-    Some(Capture {
+    Ok(Capture {
         name,
         cmd,
         path,
@@ -96,17 +101,14 @@ impl Capture {
     /// `pane` read again (#1352): its screen, path, work folder, the board's agent
     /// facts (#1353) and a new repo block under [`REPO_BUDGET`], so a later model
     /// call sees the pane as it is now. Name and cmd stay: the panel set its flags
-    /// from them. False for a pane tmux cannot answer for: the capture is left as it
-    /// was, and the caller must not send it as the pane now (#1376). It keeps no
-    /// global state, so it may run off the UI thread.
-    #[must_use]
-    pub fn refresh(&mut self, pane: &str) -> bool {
-        let Some(c) = capture(pane) else {
-            return false;
-        };
+    /// from them. `Err` is [`capture`]'s why: the capture is left as it was, and the
+    /// caller must not send it as the pane now (#1376). It keeps no global state, so it
+    /// may run off the UI thread.
+    pub fn refresh(&mut self, pane: &str) -> Result<(), String> {
+        let c = capture(pane)?;
         (self.path, self.screen, self.repo, self.work) = (c.path, c.screen, c.repo, c.work);
         self.agent = c.agent;
-        true
+        Ok(())
     }
 }
 
