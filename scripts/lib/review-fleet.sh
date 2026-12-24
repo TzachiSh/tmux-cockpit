@@ -69,9 +69,10 @@ request() {                   # <pane>
            exit 1 ;;
     esac
     sess=$(session_dir "$pane" "$root"); store="$sess/comments.md"
-    # A store already there may be a review still open in a popup whose launcher died, which the
-    # agent asks for again: a call that opens no popup removes only what it made (#2768).
-    [ ! -e "$store" ] || had=1
+    # A folder already there may be a review still open in a popup whose launcher died, which the
+    # agent asks for again, with or without a store (after "unpin? y" it has none): a call that
+    # opens no popup removes only what it made (#2768).
+    [ ! -e "$sess" ] || had=1
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
         printf 'tmux-review: could not create %s\n' "$sess" >&2; exit 1; }
     pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
@@ -99,8 +100,8 @@ is already open where it would show. Ask the human to close it, or to finish it 
 review, and run this again only when they say so"
     [ -z "$why" ] || {
         printf 'tmux-review: %s\n' "$why" >&2
-        # the store made above, when nothing is pinned in it, and then its folder; a store
-        # that was already there stays, with its folder
+        # the store made above, when nothing is pinned in it, and then its folder; a folder
+        # that was already there stays, with what it holds
         [ -n "$had" ] || { [ -s "$store" ] || rm -f -- "$store"; rmdir -- "$sess" 2>/dev/null; }
         exit 1; }
     rc=$(cat -- "$sess/rc" 2>/dev/null); rm -f -- "$sess/rc"

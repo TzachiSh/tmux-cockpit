@@ -416,8 +416,8 @@ the client, with tmux's words (#2629), and when no review popup ran, most
 likely because a popup is already open where it would show, which tmux turns
 down with no words (#2768). Then the agent asks the human to close that popup,
 or to finish it if it is this review, and runs `--request` again only when
-they say so. A call that opens no popup leaves a store that was already there,
-as a review still open whose launcher died. `a` there approves as anywhere
+they say so. A call that opens no popup leaves a review folder that was already
+there, and what it holds, as a review still open whose launcher died. `a` there approves as anywhere
 else. `tmux-review -h` lists each exit code of `--request`, and the skill
 says what the agent does on each.
 
