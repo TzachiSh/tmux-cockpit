@@ -75,7 +75,9 @@ fn line<'a>(block: &'a str, key: &str) -> Option<&'a str> {
 
 /// Rows: an agent pane in repo y whose dir names repo x; a shell pane in y, which the
 /// resolver does not count, so pane_current_path is the fallback; an agent pane whose
-/// command is not local, which gets no block (#429's rule, kept).
+/// command is not local, which gets no block (#429's rule, kept). tmux reads a new pane's folder
+/// empty until its process has taken the pane's terminal (#2690), so the rows start once every
+/// pane of session w has one.
 #[test]
 fn the_repo_block_is_the_work_folders() {
     let sock = format!("cockpit-caprepo-{}", std::process::id());
@@ -95,7 +97,7 @@ fn the_repo_block_is_the_work_folders() {
     r.repo("y", "main");
     let first = r.at("y");
     if !r.server.start(|c| {
-        c.args(["new-session", "-d", "-c", &first, "sleep 300"]);
+        c.args(["new-session", "-d", "-s", "w", "-c", &first, "sleep 300"]);
     }) {
         eprintln!("SKIP: no tmux");
         return;
@@ -103,10 +105,12 @@ fn the_repo_block_is_the_work_folders() {
     // SAFETY: the one test of this binary, so no other thread reads the env.
     unsafe { fake::set_var(&fake::env_lock(), "COCKPIT_TMUX", format!("tmux -L {}", r.sock)) };
     let (x, y) = (r.at("x"), r.at("y"));
+    let (agent, shell, remote) = (r.pane("sh", true), r.pane("sh", false), r.pane("sleep 300", true));
+    fake::folders(&r.sock, "=w");
     let rows = [
-        ("an agent's dir", r.pane("sh", true), Some((x.as_str(), "lane"))),
-        ("a shell pane", r.pane("sh", false), Some((y.as_str(), "main"))),
-        ("an agent's non-local command", r.pane("sleep 300", true), None),
+        ("an agent's dir", agent, Some((x.as_str(), "lane"))),
+        ("a shell pane", shell, Some((y.as_str(), "main"))),
+        ("an agent's non-local command", remote, None),
     ];
     for (name, id, want) in rows {
         let c = capture_within(&id, Duration::from_secs(10)).unwrap_or_else(|why| panic!("{name}: no capture: {why}"));
