@@ -841,6 +841,21 @@ test('a box read that rejects at the let-go asks for no auto run, and says so in
   expect(w.logs[0]!.text).toContain('the prompt box could not be read')
 })
 
+test('a TMUX_PANE read that rejects at the let-go asks for no auto run, and says so', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.$.env.get = async () => {
+    throw new Error('env refused')
+  }
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.logs.map(s => s.to)).toEqual(['transcript'])
+  expect(w.logs[0]!.text).toContain('auto mode was not asked to move the pane')
+})
+
 test('a reload during the wait ends the count, and the wait asks for no auto run', async () => {
   const w = world()
   await draftStart(w.$)
