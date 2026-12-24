@@ -3088,6 +3088,11 @@ fn accounts_switch_leaves_a_turn_that_may_run() {
     }
 }
 
+/// #2671: the session id of a claude with no state from its hooks, as its SessionStart wrote it:
+/// with @panestate unset, the account read names the pane's account only for a claude whose
+/// session runs (`data::session_runs`).
+const SESSION: &str = "11111111-2222-4333-8444-555555555555";
+
 /// #2671: by hand, a claude the switch doubts, with no state from its hooks, as before its first
 /// prompt or after Esc, or with the hooks' error, is restarted only with `--yes`: without it the
 /// switch says why and how, exits 1, asks no login and writes nothing.
@@ -3095,6 +3100,9 @@ fn accounts_switch_leaves_a_turn_that_may_run() {
 fn accounts_switch_restarts_a_claude_it_doubts_only_with_yes() {
     let f = fixture("acct-switch-ask");
     let (env, mut row) = switch_rig(&f);
+    // a claude with no state has had its SessionStart, which names its session: the account read
+    // needs it with @panestate unset (data::session_runs)
+    row[Field::Sess.i()] = SESSION.into();
     let tail = "so a background command may still be running, and claude would lose track of it: pass --yes to restart it anyway";
     for (state, why) in [
         ("-", "has no state from its hooks, as before its first prompt or after Esc"),
@@ -3164,7 +3172,7 @@ fn accounts_switch_takes_a_refused_token_file_as_a_restart_it_asks_about() {
     std::fs::write(pid.join("stat"), stat).unwrap();
     env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
     std::fs::write(f.0.join("marks"), "4242\u{1f}loaded 4242:987654\u{1f}\n").unwrap();
-    row[Field::State.i()] = "-".into();
+    (row[Field::State.i()], row[Field::Sess.i()]) = ("-".into(), SESSION.into());
     put_row(&f, &row);
     let why = "%5 was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes to restart it anyway";
     switch_refused(&f, &env, why);
@@ -3240,7 +3248,7 @@ fn accounts_switch_leaves_a_claude_that_turned_doubtful_during_the_login_check()
 fn accounts_auto_leaves_a_claude_that_has_not_had_a_turn() {
     let f = fixture("acct-auto-fresh");
     let (env, mut row) = auto_rig(&f, Some("auto"), true);
-    row[Field::State.i()] = "-".into();
+    (row[Field::State.i()], row[Field::Sess.i()]) = ("-".into(), SESSION.into());
     put_row(&f, &row);
     assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
     let log = auto_log(&f);
