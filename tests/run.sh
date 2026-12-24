@@ -525,6 +525,10 @@ if "$TMUX_REAL" -V >/dev/null 2>&1; then HAVE_TMUX=1; else HAVE_TMUX=0; fi
 # "26 passed, 0 failed" while ~30 state-machine assertions never executed.
 skip_() { skipped=$((skipped+1)); printf '  \033[33mSKIP\033[0m %s\n' "$1"; }
 need_tmux() { [ "$HAVE_TMUX" = 1 ] && return 1; skip_ "$1 (no tmux server)"; return 0; }
+# A tmux whose display-popup is an overlay on the client (3.8 and older), sized against the
+# client (cmd-display-menu.c:602, :612 in 3.8). tmux next-3.9, master, makes it a floating modal
+# pane, sized against the window (cmd-display-menu.c:492, :502 at a73616d7, #1248).
+popup_overlay() { case $("$TMUX_REAL" -V) in 'tmux '[12].*|'tmux 3.'[0-8]*) return 0 ;; esac; return 1; }
 st()    { "$DIR/scripts/agent-state" "$@"; }
 # A Notification on the suite's pane as its own hook: cockpit-tui's hook writes it, in a tmux pane
 # alone (#2069, #2112).
@@ -2058,14 +2062,10 @@ echo "== cockpit.tmux's popups open under a default-shell that reads plain words
 # popup.c:649-651, job.c:96-106 and :182-185), and fish refuses a whole line that holds sh syntax
 # it lacks. Each popup held some: the stored pane's ${TMUX##*,} (b, i, f, w and r), the info
 # popup's g=$(...) and ${g:+...}, and the agents popup's read -r. The keys' popups now open through
-# key-popup's popup_open and popup_cmd, and lib/fmt.sh's popup_sh is left to the review popup. It
-# gives that shell the mark and shq'd words only, and /bin/sh runs the script: each word arrives
-# whole.
+# key-popup's popup_open and popup_cmd, and so does the review popup, whose words run its script
+# under /bin/sh (#2629). That shell gets the mark and shq'd words only. The #1441 rows run the
+# review popup's command under the same stand-in.
 FWD=$(mktmpd); words_shell "$FWD"
-is "popup_sh: a ', a \\, a blank and a #{} reach the script whole under the stand-in (#1456)" \
-   "[a'b][c\\d][e f][#{x}]" \
-   "$("$FWD/zzstub-words" -c "$(. "$DIR/scripts/lib/fmt.sh" &&
-       popup_sh 'printf "[%s]" "$@"' "a'b" 'c\d' 'e f' '#{x}' 2>/dev/null)" 2>&1)"
 # A server whose default-shell is the stand-in, a client on it, and a stub cockpit-tui that logs
 # each call (the board's -c is its caller's, as in #494's block). A key's popup must reach it.
 if need_tmux "popups under a plain-words default-shell"; then :; else
@@ -42451,7 +42451,7 @@ mvrun() {                     # mvrun <click line> <args...> -- the log after on
 # here; the argv logged by the stubs carries it raw (#990)
 MVQA=$(tq "$MV/w/a.md")
 is "a lone .md opens a popup the pane's size over it, which re-enters with --view" \
-   "POPUP [-c] [c1] [-t] [%1] [-E] [-x] [P] [-y] [P] [-w] [90] [-h] [30] [-d] [$MV/w] [-T] [ a.md ] $(
+   "POPUP [-c] [c1] [-t] [%1] [-w] [90] [-h] [30] [-T] [ a.md ] [-x] [P] [-y] [P] [-d] [$MV/w] [-E] $(
    )[COCKPIT_POPUP=1 $(tq "$DIR/scripts/tmux-open-path") '--view' 'c1' '%1' $MVQA '']" \
    "$(mvrun 'see a.md' c1 %1)"
 for f in B.MD c.markdown e.mdown g.mkd 'a.md:12'; do
@@ -42488,8 +42488,9 @@ mv_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
 is "no cockpit-tui: a click on a .md opens nothing and says tui_refusal's line (#2146)" \
     "MSG cockpit: no cockpit-tui runs at $MV/none: $mv_fix" "$(MV_BIN="$MV/none" mvrun a.md c1 %1)"
 unset mv_fix
-is "the popup's title and directory spell each # as ##" "[-d] [$MV/w] [-T] [ h##(x)##{y}.md ]" \
-   "$(mvrun 'h#(x)#{y}.md' c1 %1 | grep -o '\[-d\] \[[^]]*\] \[-T\] \[[^]]*\]')"
+is "the popup's title and directory spell each # as ##" \
+   "[-T] [ h##(x)##{y}.md ] [-x] [P] [-y] [P] [-d] [$MV/w]" \
+   "$(mvrun 'h#(x)#{y}.md' c1 %1 | grep -o '\[-T\] \[[^]]*\] \[-x\] \[P\] \[-y\] \[P\] \[-d\] \[[^]]*\]')"
 is "the popup's title drops a bidi override and control characters" "[-T] [ bq[2Jz.md ]" \
    "$(mvrun "$MVB" c1 %1 | grep -o '\[-T\] \[[^]]*\]')"
 # --view is the popup's re-entry: the viewer runs in it, and e comes back here.
@@ -44768,6 +44769,85 @@ rm -rf "$DCD" "$DCSHIM" "$DCB" "$DCW"; unset -f dc dc_log dc_new dc_said dc_row
 unset DCS DCO DCN DCA DC0 DC1 DCSHIM DCB DCW dc_n0
 fi
 unset DCD
+
+echo "== a popup tmux refuses is said, never dropped (#2629) =="
+# tmux-open-path's files browser, click picker and markdown viewer ran display-popup and dropped
+# what tmux said, under run-shell -b, whose stderr goes nowhere (tmux 3.8 job.c). --request
+# sent it to /dev/null, and the empty rc then exited 0. Each now opens through lib/fmt.sh's
+# popup_open. Here one real client, 80x24, is attached, and @cockpit_popup_width is 500: tmux
+# refuses a width over the client in words, "width too large" (cmd-display-menu.c:612,
+# arguments.c:1094). A status-line message is logged as "CLIENT message: TEXT" (status.c:361-362)
+# after its time, newest first, so each row counts the log before the run and reads only the
+# lines after it.
+if need_tmux "popups tmux refuses"; then :; else
+PRS="cockpit-pr2629-$$"; PRO="cockpit-pr2629o-$$"; SOCKS="$SOCKS $PRS"; PRD=$(mktmpd)
+mkdir -p "$PRD/bin" "$PRD/st" "$PRD/r"
+( cd "$PRD/r" && git init -q -b main . && printf 'a\n' > f && printf 'b\n' > g && git add f g &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$PRD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" set -g @cockpit_popup_width 500 >/dev/null 2>&1
+PRP=$("$TMUX_REAL" -L "$PRS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+# The click line names two files of the repo, so the click opens the picker.
+"$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see f and g' >/dev/null 2>&1
+printf '#!/bin/sh\nexec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$PRS")" > "$PRD/bin/tmux"
+# A board that runs. Each script asks it --version (tui_ready), then workdir for the pane's
+# folder before any popup, and nothing else. workdir goes to the real board, as the outcome-line
+# block's stand-in does: since #2793 an exit other than the board's 4 (a pane gone) reads as an
+# older board's answer, status 5, "did not answer as the plugin needs", and no popup is asked for.
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n[ "$1" = workdir ] && exec %s "$@"\nexit 1\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$PRD/bin/cockpit-tui"
+chmod +x "$PRD/bin/tmux" "$PRD/bin/cockpit-tui"
+rc_host "$PRS" "$PRO" 80x24 s || bad "a real client attaches to the #2629 server" "1 client" \
+    "$(rc_count "$PRS") clients"
+PRC=${RC_CLIENTS[0]:-}
+pr_log() { "$TMUX_REAL" -L "$PRS" show-messages 2>/dev/null; }
+# <script> <arg>... -> its exit|how many lines tmux logged on PRC since the run began that are
+# tmux's refusal, said by cockpit. Its stderr is kept in err. timeout 20, as mpx_rc's: a popup
+# that opens where the row wants a refusal waits on its command, and 124 is then the got.
+pr_run() {
+    local s=$1 n0 rc l n
+    shift
+    l=$(pr_log); n0=$(grep -c '' <<< "$l")
+    env -u TMUX -u TMUX_PANE PATH="$PRD/bin:$PATH" COCKPIT_TUI_BIN="$PRD/bin/cockpit-tui" \
+        XDG_STATE_HOME="$PRD/st" timeout 20 "$DIR/scripts/$s" "$@" </dev/null >/dev/null 2>"$PRD/err"
+    rc=$?
+    l=$(pr_log); n=$(grep -c '' <<< "$l")
+    l=$(head -n "$((n - n0))" <<< "$l")
+    printf '%s|%s' "$rc" \
+        "$(grep -cF -- "$PRC message: cockpit: tmux opened no popup: width too large" <<< "$l")"
+}
+is "#2629: the files browser's popup tmux refuses is said on the client that asked, with tmux's words" \
+   "0|1" "$(pr_run tmux-open-path --folder "$PRC" "$PRP")"
+is "#2629: the click picker's popup tmux refuses is said on the client that clicked, with tmux's words" \
+   "0|1" "$(pr_run tmux-open-path "$PRC" "$PRP")"
+# The empty store --request made for the review goes with its folder.
+pr_o=$(pr_run tmux-review --request "$PRP")
+is "#2629: --request's popup tmux refuses exits 1 with tmux's words as its last stderr line" \
+   "1|0|tmux-review: tmux opened no popup: width too large|0" \
+   "$pr_o|$(tail -n 1 "$PRD/err")|$(find "$PRD/st" -name comments.md | grep -c .)"
+# The viewer a lone markdown file opens in is a popup the size of the pane, at the pane. With
+# window-size manual the window is 200 wide on the 80-column client. 3.8 sizes a popup against
+# the client (cmd-display-menu.c:602, :612) and refuses that width. tmux master sizes it against
+# the window (cmd-display-menu.c:492, :502 at a73616d7), which a pane always fits, so there no
+# such popup is refused and the row is skipped. The three rows above ask for 500 columns on the
+# 80-wide window, which both refuse with the same words (3.8 :612, master :504).
+if popup_overlay; then
+    printf '# n\n' > "$PRD/r/n.md"
+    "$TMUX_REAL" -L "$PRS" set -g window-size manual >/dev/null 2>&1
+    "$TMUX_REAL" -L "$PRS" resize-window -t =s: -x 200 -y 10 >/dev/null 2>&1
+    "$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see n.md' >/dev/null 2>&1
+    is "#2629: the markdown viewer's popup tmux refuses is said on the client that clicked, with tmux's words" \
+       "200|0|1" "$("$TMUX_REAL" -L "$PRS" display-message -p -t "$PRP" '#{pane_width}' 2>/dev/null)|$(
+           pr_run tmux-open-path "$PRC" "$PRP")"
+else
+    skip_ "#2629: the markdown viewer's popup is never refused on $("$TMUX_REAL" -V): a pane, sized against the window"
+fi
+unset -f pr_log pr_run
+"$TMUX_REAL" -L "$PRO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" kill-server >/dev/null 2>&1
+rm -rf "$PRD"; unset PRS PRO PRD PRP PRC pr_o
+fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
 # The tap on the pane path and the menu's Browse folder row reach --folder. It
@@ -49431,12 +49511,12 @@ mpx_open() {                  # mpx_open <command>: a popup on the client, nothi
         >/dev/null 2>&1
 }
 mpx_close() { "$TMUX_REAL" -L "$MPX" display-popup -C -c "$MPXC" >/dev/null 2>&1; }
-MPXV=$("$TMUX_REAL" -V); MPXB=$(mpx_n)
-case $MPXV in 'tmux '[12].*|'tmux 3.'[0-8]*) MPXP="" ;; *)
+MPXV=$("$TMUX_REAL" -V); MPXB=$(mpx_n); MPXP=""
+if ! popup_overlay; then
     mpx_open "${COCKPIT_POPUP_MARK-}exec -a claude sleep 300"
     until_out "$((MPXB + 1))" mpx_n
-    MPXP=$("$TMUX_REAL" -L "$MPX" list-panes -a -f '#{pane_modal_flag}' -F '#{pane_id}') ;;
-esac
+    MPXP=$("$TMUX_REAL" -L "$MPX" list-panes -a -f '#{pane_modal_flag}' -F '#{pane_id}')
+fi
 if [ -z "$MPXP" ]; then
     skip_ "a cockpit display-popup is no pane to the scans: no popup pane on $MPXV (an overlay)"
 else

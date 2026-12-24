@@ -47,7 +47,7 @@ $(shq "$pane") $(shq "$store") $(shq "$dir"); then $(shq "$SELF") --done $(shq "
 # reads. A timed-out launcher leaves the popup running; running it again resumes
 # the pinned comments.
 request() {                   # <pane>
-    local pane=$1 dir root sess store pw ph rc t cmd client
+    local pane=$1 dir root sess store pw ph rc t client
     is_pane "$pane" || { usage; exit 2; }
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
@@ -77,14 +77,18 @@ request() {                   # <pane>
     # the rc read below is this popup's.
     rm -f -- "$sess/rc"
     # -T is a tmux format, so a # in the path would expand: fesc. The command is
-    # not a format (measured on 3.8). popup_sh builds it, so a fish default-shell runs
-    # the loop and gets its status too (#1441). The loop gets the popup's client, so its lines
-    # are said there (say_to, #2630).
+    # not a format (measured on 3.8). /bin/sh runs the loop's script, with the values as $1 on,
+    # so a fish default-shell runs the loop and gets its status too (#1441, #1456). The loop gets
+    # the popup's client, so its lines are said there (say_to, #2630). popup_open judges the popup
+    # by tmux's words: a refusal is said on stderr, which the agent reads, and exits 1 (#2629).
     t=${root/#"$HOME/"/\~/}
-    cmd=$(popup_sh 'REVIEW_PANE_ID=$1 REVIEW_CLIENT=$6 "$2" --loop "$3" "$4"; echo $? > "$5"' \
-        "$pane" "$SELF" "$root" "$store" "$sess/rc" "$client")
-    tmux display-popup -E -c "$client" -t "$pane" -w "$pw" -h "$ph" \
-        -T "$(fesc " review · requested · $t ")" "$cmd" 2>/dev/null
+    popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " review · requested · $t ")" -- \
+        /bin/sh -c 'REVIEW_PANE_ID=$1 REVIEW_CLIENT=$6 "$2" --loop "$3" "$4"; echo $? > "$5"' sh \
+        "$pane" "$SELF" "$root" "$store" "$sess/rc" "$client" ||
+        { printf 'tmux-review: %s\n' "$REPLY" >&2
+          # the store made above, when nothing is pinned in it, and then its folder
+          [ -s "$store" ] || rm -f -- "$store"
+          rmdir -- "$sess" 2>/dev/null; exit 1; }
     rc=$(cat -- "$sess/rc" 2>/dev/null); rm -f -- "$sess/rc"
     case "$rc" in
         126) printf 'tmux-review: revdiff failed\n' >&2
