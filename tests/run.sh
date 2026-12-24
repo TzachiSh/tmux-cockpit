@@ -4835,7 +4835,7 @@ dqgo() {                      # <J> <tag>: one delivery of a review holding DQ-<
     : > "$DQD/said"
     "$DQD/cutarm" "$1"
     env "${e[@]}" PATH="$DQD/bin:$PATH" timeout 30 \
-        "$DIR/scripts/tmux-review" --deliver "$DQP" "$DQD/store" </dev/null >/dev/null 2>&1
+        "$DIR/scripts/tmux-review" --deliver dq-client "$DQP" "$DQD/store" </dev/null >/dev/null 2>&1
     dqrc=$?
     "$DQD/cutarm" 0
     dqt show-options -gqv @dq_none >/dev/null       # its first call reads the disarm
@@ -13348,6 +13348,7 @@ dm_up 3 'exec -a claude bash'
 "$TMUX_REAL" -L "cockpit-dm-$$-3" set -g @cockpit_statusbar off \; \
     source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 dm_p=$("$TMUX_REAL" -L "cockpit-dm-$$-3" display-message -p -t t: '#{pane_id}')
+dm_c=$("$TMUX_REAL" -L "cockpit-dm-$$-3" list-clients -F '#{client_name}' | head -1)
 dm_k=0
 for dm_f in "${dm_names[@]}"; do
     dm_k=$((dm_k + 1))
@@ -13356,7 +13357,7 @@ for dm_f in "${dm_names[@]}"; do
     is "the agent's session name is [$dm_f]" "$dm_f" \
        "$("$TMUX_REAL" -L "cockpit-dm-$$-3" display-message -p -t "$dm_p" '#{@cockpit_title}')"
     printf '## src.go:%s (+)\n> foo\nDM fix\n\n' "$dm_k" > "$DM/store$dm_k"
-    dm_tmux 3 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/store$dm_k"
+    dm_tmux 3 "$DIR/scripts/tmux-review" --deliver "$dm_c" "$dm_p" "$DM/store$dm_k"
     is "the delivery notice draws the session name [$dm_f] as written" "1" \
        "$(dm_drawn 3 "cockpit: review pasted into t:0 · $dm_f ")"
 done
@@ -13460,10 +13461,11 @@ until_out '*@cockpit_click_line*' "$TMUX_REAL" -L "$dm_s" list-keys -T root C-Mo
     switch-client -c "$("$TMUX_REAL" -L "$dm_s" list-clients -F '#{client_name}')" -t B \
     >/dev/null 2>&1
 dm_p=$("$TMUX_REAL" -L "$dm_s" display-message -p -t t: '#{pane_id}')
+dm_c=$("$TMUX_REAL" -L "$dm_s" list-clients -F '#{client_name}')
 dm_note() {                   # <n> <case> <want>: name the agent w<n>, deliver, read the line
     "$TMUX_REAL" -L "$dm_s" set-option -p -t "$dm_p" @cockpit_title "w$1" >/dev/null 2>&1
     printf '## src.go:%s (+)\n> foo\nDM fix\n\n' "$1" > "$DM/jstore$1"
-    dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore$1"
+    dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_c" "$dm_p" "$DM/jstore$1"
     local want="cockpit: review pasted into t:0 · w$1 · ↵ sends it$3" got
     dm_line 6 "$want" >/dev/null
     got=$("$TMUX_REAL" -L "cockpit-dmo-$$-6" capture-pane -p -t o | tail -1)
@@ -13520,7 +13522,7 @@ done
 # by its folder's name, here wd (#2116).
 "$TMUX_REAL" -L "$dm_s" set-option -pu -t "$dm_p" @cockpit_title >/dev/null 2>&1
 printf '## src.go:19 (+)\n> foo\nDM fix\n\n' > "$DM/jstore-wd"
-dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore-wd"
+dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_c" "$dm_p" "$DM/jstore-wd"
 dm_f="cockpit: review pasted into t:0 · wd · ↵ sends it · prefix x jumps"
 dm_line 6 "$dm_f" >/dev/null
 dm_d=$("$TMUX_REAL" -L "cockpit-dmo-$$-6" capture-pane -p -t o | tail -1)
@@ -13531,7 +13533,7 @@ is "the notice names an agent with no session name by its folder, wd" "$dm_f" \
 "$TMUX_REAL" -L "$dm_s" rename-session -t t work \; move-window -s work:0 -t work:2 \; \
     set-option -p -t "$dm_p" @cockpit_title api >/dev/null 2>&1
 printf '## src.go:20 (+)\n> foo\nDM fix\n\n' > "$DM/jstore-fit"
-dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore-fit"
+dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_c" "$dm_p" "$DM/jstore-fit"
 dm_f="cockpit: review pasted into work:2 · api · ↵ sends it · prefix x jumps"
 dm_line 6 "$dm_f" >/dev/null
 dm_d=$("$TMUX_REAL" -L "cockpit-dmo-$$-6" capture-pane -p -t o | tail -1)
@@ -19148,10 +19150,13 @@ cat > "$PWD_SHIM/tmux" <<'STUB'
 printf '%s\n' "$@" >> "$TMUX_LOG"; exit 0
 STUB
 chmod +x "$PWD_SHIM/tmux"; printf '## a:1 (+)\nx\n\n' > "$PWD_SHIM/store"
+# The stub's log exists from the start, so the count below is 0 when no call carries the id, and
+# also when no tmux call runs at all, as when every entry point refuses before its first call.
+: > "$PWD_SHIM/log"
 pwrun() { PATH="$PWD_SHIM:$PATH" TMUX_LOG="$PWD_SHIM/log" "$DIR/scripts/tmux-review" "$@" \
         >/dev/null 2>&1; printf '%s ' "$?"
 }
-pwrcs=$(pwrun --deliver "$PWN" "$PWD_SHIM/store" "$PWD_SHIM"; pwrun --request "$PWN"; \
+pwrcs=$(pwrun --deliver '' "$PWN" "$PWD_SHIM/store" "$PWD_SHIM"; pwrun --request "$PWN"; \
     pwrun --delta "$PWN"; pwrun -p "$PWN")
 # --delta's 2: no work dir for it, so it cannot tell (#959).
 is "deliver, request, delta and -p all refuse it" "1 2 2 2 " "$pwrcs"
@@ -19292,7 +19297,8 @@ else
     skip_ "a binary that hangs is cut off (no timeout)"
 fi
 # #2146: a board tui_state refuses is not asked for a folder. tmux-review says tui_refusal's line
-# and exits 5 in each mode that reads a pane: on stderr, and in a message for --deliver.
+# and exits 5 in each mode that reads a pane, on stderr. --deliver says it to its client, and with
+# none, as here, on stderr too.
 wd_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
 wd_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 is "with the stub its dir, and with no binary at all no dir: exit 5 and tui_refusal's line" \
@@ -19326,8 +19332,8 @@ is "a relative @cockpit_dir does not hold, so the binary is asked" "1 $WD/other"
    "$(wd_ct ok "$WDP")"
 # #2146: each mode that reads a pane refuses a board that prints no version, and one below
 # TUI_MIN, before it asks for a folder or a label: --version is the only call the board sees.
-# --deliver says it in a message, as its other refusals do, so its stderr stays empty: the
-# #1407 block reads that message.
+# --deliver, given no client, says it on stderr after its own lead-in; the #1407 block reads the
+# message it says to a client.
 : > "$WD/st"
 for wd_v in '' 0.8.3; do
     printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo %s\n' \
@@ -19338,7 +19344,8 @@ for wd_v in '' 0.8.3; do
     for wd_m in --dir --delta --request --deliver -p; do
         : > "$WD/vt.log"; wd_e="cockpit: $wd_w: $wd_fix"
         case $wd_m in
-            --deliver) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 --deliver "$WDP" "$WD/st"); wd_e='' ;;
+            --deliver) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 --deliver '' "$WDP" "$WD/st")
+                wd_e="cockpit: refusing to deliver: $wd_w: $wd_fix" ;;
             -p) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 -p "$WDP" -c wdc) ;;
             *) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 "$wd_m" "$WDP") ;;
         esac
@@ -20893,7 +20900,7 @@ echo "== review-store and --deliver write, move or remove no file mktemp did not
 # lib in a bash of their own, so own_tmpfile is there only if the lib loads tmpdir.sh. --deliver
 # reaches no server: TMUX is unset, and a stub tmux first on PATH says the pane is an agent's,
 # takes the paste, answers the check after it whole with no buffer and no queue mark, and keeps
-# each message it is asked to show.
+# each message it is asked to show. Two more stubs fail a load-buffer.
 RW=$(mktmpd); mkdir -p "$RW/mb" "$RW/tb" "$RW/real"
 rw_mk=$(PATH=/usr/bin:/bin command -v mktemp)
 printf '#!/bin/sh\ncase $1 in -d) exec %s "$@" ;; esac\nprintf "%%s\\n" %s\n' \
@@ -20932,7 +20939,7 @@ rw_deliver() {                # <PATH dirs> <XDG_RUNTIME_DIR> -> --deliver's sta
     : > "$RW/said"
     (cd "$RW" && env -u TMUX -u TMUX_PANE PATH="$1:$PATH" RW_SAID="$RW/said" \
         COCKPIT_TUI_BIN="$RW/tui" XDG_RUNTIME_DIR="$2" timeout 30 \
-        "$DIR/scripts/tmux-review" --deliver %1 "$RW/big" </dev/null >/dev/null 2>&1)
+        "$DIR/scripts/tmux-review" --deliver rwc %1 "$RW/big" </dev/null >/dev/null 2>&1)
     printf '%s' "$?"
 }
 is "parse_store: a mktemp answering a file of the user's leaves it and the store, and says why" \
@@ -20963,6 +20970,19 @@ is "--deliver through a linked runtime folder keeps the two newest older spills 
    "gone kept kept|1|0" "$(for rw_t in 1 2 3; do
        [ -e "$RW/real/tmux-cockpit-review-1-old00$rw_t" ] && printf 'kept ' || printf 'gone '
    done | sed 's/ $//')|$rw_n|$rw_rc"
+# Staging fails on two paths, each with its own refusal: tl fails the paste's load-buffer, and tq
+# only the second one, the Stop hook's whole text in a buffer ending -q, past 2048 bytes.
+mkdir -p "$RW/tl" "$RW/tq"
+sed 's|load-buffer\*) cat > /dev/null ;;|load-buffer*) cat > /dev/null; exit 1 ;;|' "$RW/tb/tmux" \
+    > "$RW/tl/tmux"
+sed 's|    load-buffer\*)|    load-buffer*-q\\ -) cat > /dev/null; exit 1 ;;\n    load-buffer*)|' \
+    "$RW/tb/tmux" > "$RW/tq/tmux"; chmod +x "$RW/tl/tmux" "$RW/tq/tmux"
+rw_w="cockpit: could not stage the review, refusing to deliver; comments kept at $RW/big — deliver"
+for rw_t in tl tq; do
+    rw_rc=$(rw_deliver "$RW/$rw_t" "$RW/real")
+    is "--deliver: a review tmux will not stage ($rw_t) is refused, exit 1, the message names the store" \
+       "1|1" "$rw_rc|$(grep -cF "$rw_w" "$RW/said")"
+done
 rm -rf "$RW"; unset -f rw_was rw_lib rw_deliver
 unset RW rw_mk rw_i rw_rc rw_w rw_t rw_f rw_n
 
@@ -21002,7 +21022,7 @@ rundeliver() {
     # followed by a digit or "-" -- the ones a finished command printed.
     local n0 i; n0=$(npcap | grep -c 'RC=[0-9-]')
     "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-        "$(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$1") $(shq_test "$2"); echo RC=\$?" Enter
+        "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$1") $(shq_test "$2"); echo RC=\$?" Enter
     for i in $(seq 1 "$POLLS"); do
         [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$n0" ] && return 0
         sleep 0.1
@@ -21164,7 +21184,7 @@ chmod +x "$RDF/tmux"
 printf '## src.go:1 (+)\n> foo\nARM-STOPS fix\n\n' > "$RDSTORE"
 rdf_n=$(npcap | grep -c 'RC=[0-9-]')
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
 for i in $(seq 1 "$POLLS"); do
     [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
     sleep 0.1
@@ -21184,7 +21204,7 @@ chmod +x "$RDF/tmux"
 printf '## src.go:1 (+)\n> foo\nCHECK-FAILS fix\n\n' > "$RDSTORE"
 rdf_n=$(npcap | grep -c 'RC=[0-9-]')
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
 for i in $(seq 1 "$POLLS"); do
     [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
     sleep 0.1
@@ -21207,7 +21227,7 @@ RDFEOF
 chmod +x "$RDF/tmux"
 printf '## src.go:1 (+)\n> foo\nNO-ARM fix\n\n' > "$RDSTORE"
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$? > $(shq_test "$RDF/rc")" Enter
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$? > $(shq_test "$RDF/rc")" Enter
 for i in $(seq 1 "$POLLS"); do
     [ -s "$RDF/rc" ] && break
     sleep 0.1
@@ -21243,9 +21263,9 @@ printf '## a.go:1 (+)\n> a\nALPHA-MARKER-CONTENT\n\n' > "$ASTORE"
 printf '## b.go:2 (+)\n> b\nBETA-MARKER-CONTENT\n\n' > "$BSTORE"
 
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "$(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$ASTORE")" Enter
+    "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$ASTORE")" Enter
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP2" \
-    "$(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP2") $(shq_test "$BSTORE")" \
+    "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP2") $(shq_test "$BSTORE")" \
         Enter
 # Polled: NP2 is a fresh shell still sourcing its rc files, and a fixed 0.8 s
 # read pane B before its delivery had run under a J=12 run (issue #44).
@@ -21445,7 +21465,8 @@ for i in $(seq 1 30); do
 done
 FISTORE="$STATE/deliver-fi-$$"
 printf '## src.go:1 (+)\n> foo\nFI-MARKER fix\n\n' > "$FISTORE"
-TMUX="$SOCKDIR/$FI_IN,0,0" "$DIR/scripts/tmux-review" --deliver "$FIP" "$FISTORE" \
+FIC=$("$TMUX_REAL" -L "$FI_IN" list-clients -t t: -F '#{client_name}' 2>/dev/null | head -1)
+TMUX="$SOCKDIR/$FI_IN,0,0" "$DIR/scripts/tmux-review" --deliver "$FIC" "$FIP" "$FISTORE" \
     >/dev/null 2>&1
 for i in $(seq 1 30); do
     "$TMUX_REAL" -L "$FI_OUT" capture-pane -p -t o: | grep -q 'review pasted into' && break
@@ -36008,10 +36029,11 @@ is "label_ask with a board tui_state refuses: the pane, nothing on stderr, and n
    "the pane||--version;" "$lb_o|$(cat "$LBD/vt.err")|$(tr '\n' ';' < "$LBD/vt.log")"
 # A refused delivery names the pane by its label; the command it offers keeps the id.
 printf '## a.go:1 (+)\n> x\nfix this\n\n' > "$LBD/store"; : > "$LBD/said"
-lb "$DIR/scripts/tmux-review" --deliver "$LBP" "$LBD/store" >/dev/null 2>&1
+lb "$DIR/scripts/tmux-review" --deliver lbc "$LBP" "$LBD/store" >/dev/null 2>&1
 is "a refused delivery names the pane by its label, its command keeps the id" "1|1|0" \
-   "$(grep -cF "cockpit: $LBL is not an agent pane, refusing to deliver" "$LBD/said")|$(
-      grep -cF -- "--deliver $LBP " "$LBD/said")|$(grep -cF "cockpit: $LBP " "$LBD/said")"
+   "$(grep -cF "display-message -c lbc -l cockpit: $LBL is not an agent pane, refusing to deliver" \
+      "$LBD/said")|$(grep -cF -- "--deliver '' $LBP " "$LBD/said")|$(
+      grep -cF "cockpit: $LBP " "$LBD/said")"
 is "--request with no client attached names the pane by its label" \
    "tmux-review: no client that can show a popup is attached to $LBL's session — nowhere to open the review" \
    "$(lb "$DIR/scripts/tmux-review" --request "$LBP" 2>&1 >/dev/null)"
@@ -36059,13 +36081,13 @@ is "a name that cannot be cleared, with a refused board: one message, with tui_r
 # --deliver runs from run-shell -b, whose if reads only its status: a refused board is said in
 # its one message, which keeps the comments as its other refusals do, and it exits 5 (#2146).
 printf '## a.go:1 (+)\n> x\nfix this\n\n' > "$LBD/store"; : > "$LBD/said"; : > "$LBD/vt.log"
-COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-review" --deliver "$LBP" "$LBD/store" \
+COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-review" --deliver lbc "$LBP" "$LBD/store" \
     >/dev/null 2>"$LBD/vt.err"
 lb_rc=$?
 is "a delivery with a refused board: exit 5, one message with tui_refusal's line, comments kept" \
    "5|1|1|1||--version;" "$lb_rc|$(grep -c . "$LBD/said")|$(
       grep -cF "cockpit: refusing to deliver: $lb_w; comments kept at $LBD/store" "$LBD/said")|$(
-      grep -cF -- "--deliver $LBP " "$LBD/said")|$(cat "$LBD/vt.err")|$(
+      grep -cF -- "--deliver '' $LBP " "$LBD/said")|$(cat "$LBD/vt.err")|$(
       tr '\n' ';' < "$LBD/vt.log")"
 unset lb_fix lb_o lb_w lb_rc lb_h
 unset -f lb lb_ask
@@ -44476,11 +44498,12 @@ is "tmux-review -p with no -c refuses, exit 2, and says it needs the client" \
         </dev/null 2>"$STATE/rv2630.err" >/dev/null; printf '%s|%s' "$?" "$(head -1 "$STATE/rv2630.err")")"
 rm -f "$STATE/rv2630.err"
 # Every line the review entry and its loop say goes through lib/fmt.sh's say_to (#2630): no bare
-# dmsg, and no display-message but a -p read, in review-fleet.sh or review-revdiff.sh. Comment
-# lines aside. A bare one posts on the most recently active client, which may be another device.
+# dmsg, and no display-message but a -p read, in review-fleet.sh, review-revdiff.sh or
+# review-deliver.sh. Comment lines aside. A bare one posts on the most recently active client,
+# which may be another device.
 is "the review libs say no line with a bare dmsg or display-message" "" \
    "$(cd "$DIR" && grep -nE -e '(^|[^_[:alnum:]-])dmsg( |$)' -e 'display-message' \
-        scripts/lib/review-fleet.sh scripts/lib/review-revdiff.sh |
+        scripts/lib/review-fleet.sh scripts/lib/review-revdiff.sh scripts/lib/review-deliver.sh |
       grep -v -e 'display-message -p' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')"
 # Two real clients from rc_host on one session, C0 and C1. C0 presses the board key; the
 # stand-in board waits on a file, then writes "review <pane>". Meanwhile C1 takes a key, which
@@ -44566,6 +44589,117 @@ is "#2630: --request's loop says its line on the client its popup opened on" "C0
 "$TMUX_REAL" -L "$CRS" kill-server >/dev/null 2>&1
 rm -rf "$CRD"; unset -f cr_log cr_new cr_said; unset CRS CRO CRD CRP CR0 CR1 cr_want cr0 cr1 cr_got cr_l cr_n0
 fi
+
+echo "== the delivery's lines go to the client that pressed (#2630) =="
+# say_to -d N holds the line N ms, and passes the flag to display-message before -c; with no
+# -d it passes none. A logging tmux first on PATH reads what it ran.
+DCD=$(mktmpd); mkdir -p "$DCD/log" "$DCD/state" "$DCD/r"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$DCD/log/said")" > "$DCD/log/tmux"
+chmod +x "$DCD/log/tmux"
+PATH="$DCD/log:$PATH" bash -c '. "$1/scripts/lib/fmt.sh" && say_to -d 0 c1 x && say_to c1 y' \
+    _ "$DIR" >/dev/null 2>&1
+is "say_to -d 0 passes -d 0 before -c, and say_to with no -d passes none" \
+   "display-message -d 0 -c c1 -l x;display-message -c c1 -l y;" \
+   "$(tr '\n' ';' < "$DCD/log/said")"
+# --deliver runs from review_pane's run-shell -b, which drops its stderr and names no client, so
+# review_pane hands it the client whose key ran the review, and each of its lines goes to that
+# client by name. Two real clients from rc_host on one session, C0 and C1. Before each delivery C1
+# takes a key, which makes it the most recently active client, where a display-message with no -c
+# posts. Window 0 is the sleep pane the keys land in, which is no agent; window 1 is the agent.
+# Each row reads tmux's message log, as the review's block above does: only the lines logged
+# after its delivery, and the delivery's own lines by the client name tmux logs them under.
+if need_tmux "the delivery's lines on the pressing client"; then rm -rf "$DCD"; else
+DCS="cockpit-dc2630-$$"; DCO="cockpit-dc2630o-$$"; SOCKS="$SOCKS $DCS"
+( cd "$DCD/r" && git init -q -b main . && printf 'a\n' > f && git add f &&
+    git -c user.name=t -c user.email=t@e commit -q -m i && printf 'a\nb\n' > f ) >/dev/null 2>&1
+"$TMUX_REAL" -L "$DCS" -f /dev/null new-session -d -s s -x 200 -y 24 -c "$DCD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$DCS" set -g message-limit 100000 \; \
+    set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+DCN=$("$TMUX_REAL" -L "$DCS" list-panes -t =s:0 -F '#{pane_id}' 2>/dev/null)
+DCA=$("$TMUX_REAL" -L "$DCS" new-window -d -t =s:1 -c "$DCD/r" -P -F '#{pane_id}' \
+    'exec -a claude bash' 2>/dev/null)
+pane_runs "$DCS" "$DCA" bash claude
+until_cap "$DCS" "$DCA" '*[$#]*'
+rc_host "$DCS" "$DCO" 200x24 s s || bad "two real clients attach to the #2630 delivery server" \
+    "2 clients" "$(rc_count "$DCS") clients"
+DC0=${RC_CLIENTS[0]:-}; DC1=${RC_CLIENTS[1]:-}
+DCSHIM=$(mktmpd)
+printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$DCS" > "$DCSHIM/tmux"
+chmod +x "$DCSHIM/tmux"
+dc() { env -u TMUX -u TMUX_PANE PATH="$DCSHIM:$PATH" XDG_STATE_HOME="$DCD/state" "$@"; }
+dc_log() { "$TMUX_REAL" -L "$DCS" show-messages 2>/dev/null; }
+# Each reads what it was handed from a here-string, not a pipe: a writer upstream of a head or
+# grep -q that exits early gets EPIPE, and its "write error: Broken pipe" is a stray line.
+dc_new() {                    # <n0> -> the log lines after the first <n0>, newest first
+    local l n; l=$(dc_log); n=$(grep -c '' <<< "$l")
+    head -n "$((n - $1))" <<< "$l"
+}
+dc_said() {                   # <n0> <text> -> 1 once a new cockpit line holds <text>
+    local l
+    l=$(dc_new "$1"); l=$(grep -F -- " message: cockpit: " <<< "$l")
+    grep -qF -- "$2" <<< "$l" && echo 1
+}
+# dc_row <text> <command...>: C1 takes a key, the command runs, and once a cockpit line holding
+# <text> is logged for any client, the new lines are read once and each client's count comes
+# from that read. The command's stderr is kept in err. On red the got carries the new lines and
+# the client tmux names as the most recent.
+dc_row() {
+    local n0 l c0 c1
+    n0=$(dc_log | grep -c '')
+    rc_keys "$DCO" 1 z
+    until_out "$DC1" "$TMUX_REAL" -L "$DCS" display-message -p '#{client_name}' >/dev/null
+    "${@:2}" </dev/null >/dev/null 2>"$DCD/err"
+    until_out 1 dc_said "$n0" "$1" >/dev/null
+    l=$(dc_new "$n0")
+    c0=$(printf '%s\n' "$l" | grep -F -- "$DC0 message: cockpit: " | grep -cF -- "$1")
+    c1=$(printf '%s\n' "$l" | grep -F -- "$DC1 message: cockpit: " | grep -cF -- "$1")
+    if [ "$c0$c1" = 10 ]; then echo "C0:1 C1:0"; return; fi
+    printf 'C0:%s C1:%s|recent: %s|log: %s' "$c0" "$c1" \
+        "$("$TMUX_REAL" -L "$DCS" display-message -p '#{client_name}' 2>/dev/null)" \
+        "$(printf '%s' "$l" | tr '\n' ';')"
+}
+printf '## f:2 (+)\n> b\nDC1-MARKER fix\n\n' > "$DCD/s1"
+is "#2630: a delivery says it pasted on the client it names, not the most recent one" \
+    "C0:1 C1:0" "$(dc_row 'review pasted into' dc "$DIR/scripts/tmux-review" --deliver "$DC0" \
+        "$DCA" "$DCD/s1")"
+is "and a delivery to a named client prints nothing on stderr" "" "$(cat "$DCD/err")"
+printf '## f:2 (+)\n> b\nDC2-MARKER fix\n\n' > "$DCD/s2"
+is "#2630: a refusal is said on the client the delivery names, not the most recent one" \
+    "C0:1 C1:0" "$(dc_row 'is not an agent pane, refusing to deliver' \
+        dc "$DIR/scripts/tmux-review" --deliver "$DC0" "$DCN" "$DCD/s2")"
+"$TMUX_REAL" -L "$DCS" send-keys -t "$DCA" C-u \; \
+    set-option -p -t "$DCA" @panestate running >/dev/null 2>&1
+printf '## f:2 (+)\n> b\nDC3-MARKER fix\n\n' > "$DCD/s3"
+is "#2630: a review queued for a busy agent is said on the named client, not the most recent one" \
+    "C0:1 C1:0" "$(dc_row 'review queued for' dc "$DIR/scripts/tmux-review" --deliver "$DC0" \
+        "$DCA" "$DCD/s3")"
+"$TMUX_REAL" -L "$DCS" set-option -pu -t "$DCA" @panestate \; \
+    set-option -pu -t "$DCA" @cockpit_review_queued \; \
+    delete-buffer -b "cockpit-review-${DCA#%}" >/dev/null 2>&1
+# No client, as in a run by hand and in the command a refusal offers: the line goes to stderr
+# alone, posted on no client, and the command it offers names no client either: '' first.
+dc_n0=$(dc_log | grep -c '')
+dc "$DIR/scripts/tmux-review" --deliver '' "$DCN" "$DCD/s2" </dev/null >/dev/null 2>"$DCD/err"
+is "with no client a refusal is one line on stderr, posted on no client, offering --deliver ''" \
+   "1|1|1|0" "$(grep -c '' "$DCD/err")|$(
+      grep -cF 'is not an agent pane, refusing to deliver' "$DCD/err")|$(
+      grep -cF -- "--deliver '' $DCN " "$DCD/err")|$(
+      dc_new "$dc_n0" | grep -cF ' message: cockpit: ')"
+# review_pane's run-shell -b hands --deliver the client of tmux-review -c: the review's d, past a
+# stand-in revdiff that leaves one comment, is said pasted on C0.
+DCB=$(mktmpd); DCW=$(mktmpd); fake_revdiff "$DCB"
+printf '## f:2 (+)\nDC6-MARKER\n' > "$DCW/out.1"; echo 10 > "$DCW/rc.1"
+"$TMUX_REAL" -L "$DCS" send-keys -t "$DCA" C-u >/dev/null 2>&1
+is "#2630: the review's d says the delivery on the client of -c, not the most recent one" \
+    "C0:1 C1:0" "$(dc_row 'review pasted into' feed d dc env PATH="$DCSHIM:$DCB:$PATH" \
+        FAKE_RD_DIR="$DCW" "$DIR/scripts/tmux-review" -p "$DCA" -c "$DC0")"
+"$TMUX_REAL" -L "$DCO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$DCS" kill-server >/dev/null 2>&1
+rm -rf "$DCD" "$DCSHIM" "$DCB" "$DCW"; unset -f dc dc_log dc_new dc_said dc_row
+unset DCS DCO DCN DCA DC0 DC1 DCSHIM DCB DCW dc_n0
+fi
+unset DCD
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
 # The tap on the pane path and the menu's Browse folder row reach --folder. It
@@ -46962,7 +47096,7 @@ ac set -pu -t "$ACS" @cockpit_review; ac set -pu -t "$ACO" @cockpit_review
 printf '## a.go:1 (+)\nfix this\n\n' > "$ACD/store"
 ac_deliver() {                # ac_deliver <pane>: one delivery; the store is copied each time
     cp "$ACD/store" "$ACD/store.$1"
-    TMUX="$ACSP,0,0" "$DIR/scripts/tmux-review" --deliver "$1" "$ACD/store.$1" \
+    TMUX="$ACSP,0,0" "$DIR/scripts/tmux-review" --deliver ac-client "$1" "$ACD/store.$1" \
         </dev/null >/dev/null 2>&1
 }
 for p in "$ACU" "$ACL"; do
