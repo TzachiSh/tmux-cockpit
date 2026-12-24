@@ -63,7 +63,8 @@ spaces:
   text: the name, a bar in the accent colour, and the number and unit as written, as in
   `size ███▊ 3mb`. The largest bar is 10 cells and the others scale to it in eighths of a cell.
   The ascii tier draws a `#` per whole cell. Under `NO_COLOR` no colour escape is written. A
-  `qty` that does not compare is shown nowhere.
+  `qty` that does not compare stays in the text as the agent wrote it, moved after the rest with
+  one space before it, and one whose bar is drawn leaves the text.
 
 **The action tag** goes at the end of the question's text: `[cockpit: <action> <key>=<value>
 ...]`, with `<action>` one of `merge`, `cleanup-lane` and `continue-queue`, `<key>`

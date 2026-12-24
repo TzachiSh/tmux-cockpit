@@ -758,16 +758,17 @@ fn tagged() -> Ask {
     }
 }
 
-/// #1505: a tagged option shows its text without the tags, then under the text, at its column,
+/// #1505: a tagged option shows its text without the tags but its `qty`, then under the text, at its column,
 /// the risk and the undo on one line and the agent's reason on the next. The option tagged
 /// `risk: high` and `undo: no` takes no star, though the agent recommends it. One line under the
 /// question says the tags are the agent's own. An untagged option shows none of it.
 #[test]
 fn a_tagged_option_shows_its_lines_under_it() {
     let s = draw(80, 24, &Theme::fixed(), &Popup::open(tagged()));
-    for tag in ["[rec", "[risk", "[undo", "[qty", "files 3"] {
+    for tag in ["[rec", "[risk", "[undo"] {
         assert!(!s.contains(tag), "{tag:?} is drawn:\n{s}");
     }
+    assert!(s.contains("squash-merge it at the head [qty: files 3]"), "{s}");
     assert!(line_of(&s, "( ) Merge").trim_end_matches(['"', ' ', '│']).ends_with("Merge"), "{s}");
     assert!(!s.contains("recommended"), "{s}");
     let (risk, why) = ("risk: high · can't be undone", "agent suggests: CI green at the head");
@@ -785,14 +786,13 @@ fn a_tagged_option_shows_its_lines_under_it() {
     );
 }
 
-/// #1505: each tag alone shows only its own lines, and a `qty` alone draws the option exactly as
-/// an untagged one. A recommendation alone takes the star, says no risk was given and gives the
-/// agent's reason.
+/// #1505: each tag alone shows only its own lines. A recommendation alone takes the star, says no
+/// risk was given and gives the agent's reason.
 #[test]
 fn each_tag_alone_shows_only_its_part() {
     let th = Theme::fixed();
     let plain = draw(80, 24, &th, &single("Go", "go on"));
-    let rows: [(&str, Option<&str>, &[&str]); 8] = [
+    let rows: [(&str, Option<&str>, &[&str]); 7] = [
         (
             "[rec: the safe one]",
             Some("★ recommended"),
@@ -803,7 +803,6 @@ fn each_tag_alone_shows_only_its_part() {
         ("[risk: high]", None, &["risk: high"]),
         ("[undo: yes]", None, &["can be undone"]),
         ("[undo: no]", None, &["can't be undone"]),
-        ("[qty: files 3]", None, &[]),
         ("", None, &[]),
     ];
     for (tag, badge, meta) in rows {
@@ -839,18 +838,17 @@ fn a_risky_or_final_option_takes_no_star() {
     }
 }
 
-/// #1505: a `qty` that does not compare is shown nowhere, before, between or after the other
-/// tags, which are still read.
+/// #1505 review: a `qty` is shown in the text as the agent wrote it until the bars read it,
+/// before, between or after the other tags, which are still read.
 #[test]
-fn a_lone_qty_is_not_shown_and_the_other_tags_are_read() {
+fn a_qty_stays_in_the_text_and_the_other_tags_are_read() {
     for d in [
         "go on [qty: files 3] [risk: high]",
         "go on [risk: high] [qty: files 3]",
         "go on [undo: no] [qty: files 3] [risk: high]",
     ] {
         let s = draw(80, 24, &Theme::fixed(), &single("Go", d));
-        assert!(!s.contains("[qty") && !s.contains("files 3"), "{d}:\n{s}");
-        assert!(s.contains("risk: high"), "{d}:\n{s}");
+        assert!(s.contains("go on [qty: files 3]") && s.contains("risk: high"), "{d}:\n{s}");
         assert!(!s.contains("[risk") && !s.contains("[undo"), "{d}:\n{s}");
     }
 }
@@ -1027,8 +1025,9 @@ fn matching_qtys_draw_bars_in_proportion() {
     assert_eq!(s.matches("size").count(), 3, "{s}");
 }
 
-/// #1505: no bar line is drawn, and the options look as untagged ones, when the names differ,
-/// the units differ, the unit is empty, an option has no qty, there is one option, or all are 0.
+/// #1505: no bar line is drawn, and each qty stays in its option's text as written, when the
+/// names differ, the units differ, the unit is empty, an option has no qty, there is one option,
+/// or all are 0.
 #[test]
 fn qtys_that_do_not_compare_draw_no_bars() {
     let th = Theme::fixed();
@@ -1042,7 +1041,10 @@ fn qtys_that_do_not_compare_draw_no_bars() {
     ];
     for tags in rows {
         let s = draw(80, 24, &th, &sized(tags));
-        assert_eq!(s, draw(80, 24, &th, &sized(&vec![""; tags.len()])), "{tags:?} drew a qty");
+        assert!(!s.contains(['█', '▊']), "{tags:?} drew a bar:\n{s}");
+        for t in tags.iter().filter(|t| !t.is_empty()) {
+            assert!(s.contains(&format!("go {t}")), "{t} left the text:\n{s}");
+        }
     }
 }
 

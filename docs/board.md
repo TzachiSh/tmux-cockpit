@@ -782,8 +782,8 @@ follows the label of a `rec` option (`*` in ascii), but not of one tagged `risk:
 starred option with no `risk` tag reads `risk not given`. `risk: high` takes the warning colour.
 A question whose options carry any of these has one line under its text, `tags are the agent's
 own, not checked`. When the options' quantities compare, each option has a bar line under
-those, as `size ███▊ 3mb` ([ask.md, "Tags"](ask.md#tags)). A tag that is not well formed stays
-in the text as written.
+those, as `size ███▊ 3mb` ([ask.md, "Tags"](ask.md#tags)), and the qty leaves the text. A tag
+that is not well formed, and a qty that does not compare, stay in the text.
 
 | key | does |
 |-----|------|

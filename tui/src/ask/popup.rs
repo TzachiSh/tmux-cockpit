@@ -83,6 +83,15 @@ fn mark(multi: bool, picked: bool) -> &'static str {
     }
 }
 
+/// `text` without its last copy of `group`, a qty group `tags::option_tags` left after the rest
+/// of the text, and the spaces before it.
+fn without(text: &str, group: &str) -> String {
+    match text.rfind(group) {
+        Some(at) => format!("{}{}", text[..at].trim_end_matches(' '), &text[at + group.len()..]),
+        None => text.to_string(),
+    }
+}
+
 /// What [`tag_words`] gives a row: its badge, its sets of meta parts and its bar line's parts.
 type Words = (Option<String>, Vec<Vec<Span<'static>>>, Vec<Span<'static>>);
 
@@ -346,10 +355,16 @@ impl Popup {
             .zip(&parsed)
             .enumerate()
             .map(|(i, (o, (text, t)))| {
-                let (badge, meta, bar) = tag_words(th, t, text, bars.as_ref().map(|b| b[i]));
+                let drawn = bars.as_ref().map(|b| b[i]);
+                let (badge, meta, bar) = tag_words(th, t, text, drawn);
+                // a qty leaves the text only where its bar takes its place
+                let note = match (&t.qty, drawn) {
+                    (Some(q), Some(_)) => without(text, &q.group),
+                    _ => text.clone(),
+                };
                 chrome::Row {
                     label: clean(&o.label),
-                    note: clean_lines(text),
+                    note: clean_lines(&note),
                     mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
                     badge,
                     meta,
