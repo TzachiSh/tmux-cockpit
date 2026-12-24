@@ -18,7 +18,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Duration;
@@ -163,8 +163,9 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
 
 /// The name the poller runs under, the `/proc/<pid>/comm` that prctl(2)'s PR_SET_NAME sets: every
 /// board is a cockpit-tui too, so a pid in the slot is a live poller only under this name.
-/// [`alive`] is the one check, for the claim and for the start ([`ensure`]): a reader of the slot
-/// calls it rather than write a copy (AGENTS.md's pid rule).
+/// [`alive`] is the one liveness check, and [`current`] adds the replaced board's for the claim and
+/// the start ([`ensure`]): a reader of the slot calls them rather than write a copy (AGENTS.md's pid
+/// rule).
 const NAME: &std::ffi::CStr = c"cockpit-poll";
 
 /// The slot, and a dir poller's `<SLOT>_<key>` beside `<DIR_OPT>_<key>`, the dir it is for. The
@@ -470,12 +471,36 @@ fn alive(pid: &str) -> bool {
     all_digits(pid) && fs::read(comm).is_ok_and(|c| c.trim_ascii_end() == NAME.to_bytes())
 }
 
+/// Whether `pid` is a live poller a start leaves alone: [`alive`], and not one that runs a board
+/// an install replaced since it started ([`replaced`], #2844). A start replaces such a poller with
+/// no signal: the new one's claim takes the slot, and the old one sees another pid there at its
+/// next tick and leaves. COCKPIT_TUI_BIN unset replaces nothing: [`start`] says that error.
+fn current(pid: &str) -> bool {
+    let exe = Path::new("/proc").join(pid).join("exe");
+    alive(pid) && !board().is_ok_and(|b| replaced(&exe, Path::new(&b), Path::new("/proc/self/exe")))
+}
+
+/// Whether a poller whose /proc/<pid>/exe is `exe` runs a board an install replaced: its file has
+/// no name left, as install unlinks the old file or renames the new one over it, and the file at
+/// `board` (COCKPIT_TUI_BIN) is `me`, the file this process runs. A file with no name is never the
+/// one at `board`, so no compare of the two is needed. No name left keeps two checkouts' boards,
+/// both on disk, from taking the slot in turn. The second clause stands in for a run of the
+/// board's --version: a file at `board` still being written, or any other, is not the file this
+/// start runs, so it replaces nothing, and no run of an unknown file needs a time bound. A stat
+/// that fails, as of a path that names no file, replaces nothing.
+fn replaced(exe: &Path, board: &Path, me: &Path) -> bool {
+    let Ok(e) = fs::metadata(exe) else { return false };
+    let Ok(b) = fs::metadata(board) else { return false };
+    let Ok(m) = fs::metadata(me) else { return false };
+    e.nlink() == 0 && (b.dev(), b.ino()) == (m.dev(), m.ino())
+}
+
 /// The claim: whether `slot` is `pid`'s, or why a tmux read failed. A compare-and-set inside
 /// the tmux server, which runs one command at a time: taken only if it still holds what was read,
-/// nothing or a dead poller's pid, so two pollers racing for it cannot both win. Each tick
-/// rechecks it (the scan's tick), so a wrong answer from [`alive`] costs one tick. A dir
-/// poller's slot is its dir's alone: while `dir option` names another dir, the claim writes
-/// `clash message` to @cockpit_poll_err and is refused (#194).
+/// nothing, a dead poller's pid or a replaced board's ([`current`]), so two pollers racing for it
+/// cannot both win. Each tick rechecks it (the scan's tick), so a wrong answer from [`current`]
+/// costs one tick. A dir poller's slot is its dir's alone: while `dir option` names another dir,
+/// the claim writes `clash message` to @cockpit_poll_err and is refused (#194).
 fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool, String> {
     if let Some((opt, mine, clash)) = dir
         && global_option(opt)? != mine
@@ -484,7 +509,7 @@ fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool,
         return Ok(false);
     }
     let mut cur = global_option(slot)?;
-    if !cur.is_empty() && cur != pid && alive(&cur) {
+    if !cur.is_empty() && cur != pid && current(&cur) {
         return Ok(false);
     }
     // Not a pid: clear it, then compete for the empty slot like everyone else.
@@ -532,7 +557,8 @@ fn unmarked(mark: &str) -> String {
 /// One poller runs on this server for each config dir in use (#448, #194), for `cockpit-tui state
 /// sweep` after a walk: the load and every window or pane change. It binds a pane that shows a
 /// background job to that job, and a background job's hooks never touch tmux (#174), so nothing
-/// from a job can start it later. One tmux read and, with the poller alive, one /proc read. A
+/// from a job can start it later. One tmux read and, with the poller alive, the /proc reads of
+/// [`current`]. A
 /// server where a hook has seen a config dir (@cockpit_cfg_any) pays a list-panes for the dirs
 /// ([`ensure_dirs`]).
 ///
@@ -565,7 +591,7 @@ pub fn ensure() {
     if every == "off" {
         return;
     }
-    if !alive(pid)
+    if !current(pid)
         && let Err(e) = start(None)
     {
         said(e);
@@ -619,8 +645,8 @@ fn ensure_dirs() {
     }
 }
 
-/// The poller of `dir`, the default dir's for None, started unless its slot holds a live one
-/// ([`alive`]): for each dir a sweep finds ([`ensure_dirs`]), and for the hook's dispatcher after
+/// The poller of `dir`, the default dir's for None, started unless its slot holds a live one that
+/// runs no replaced board ([`current`]): for each dir a sweep finds ([`ensure_dirs`]), and for the hook's dispatcher after
 /// the agent view's relay (#174, #2112). A slot tmux does not give, or a start that cannot run
 /// ([`start`]: no board, or a failed read), is Err with why, and nothing starts: the sweep says it
 /// on stderr and goes on, and the hook fails its verb with it.
@@ -630,7 +656,7 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
     }
     let slot = slot_of(&dir.map(key_of).unwrap_or_default());
     match global_option(&slot) {
-        Ok(pid) if alive(&pid) => Ok(()),
+        Ok(pid) if current(&pid) => Ok(()),
         Ok(_) => start(dir),
         Err(e) => Err(format!("cannot read {slot}: {e}")),
     }
@@ -956,9 +982,9 @@ impl Poller {
 
 #[cfg(test)]
 mod tests {
-    use super::{File, STOP, Woke, alive, equals, jobs, key_of, pause, read_interval, slot_of, start_cmd, unmarked};
+    use super::{File, STOP, Woke, alive, equals, jobs, key_of, pause, read_interval, replaced, slot_of, start_cmd, unmarked};
     use std::io::{BufRead, BufReader, Write};
-    use std::os::fd::OwnedFd;
+    use std::os::fd::{AsRawFd, OwnedFd};
     use std::process::Stdio;
     use std::sync::atomic::Ordering;
     use std::sync::mpsc;
@@ -1154,6 +1180,38 @@ mod tests {
         );
         assert!(live);
         assert!(!alive(&pid));
+    }
+
+    #[test]
+    fn a_board_is_replaced_when_the_pollers_file_has_no_name_and_the_board_is_this_processs() {
+        // A file this test holds open stands for the poller's /proc/<pid>/exe: /proc/self/fd/<n>
+        // stats the file it names, as exe does, which has no name left once a rename replaced it.
+        let d = std::env::temp_dir().join(format!("cockpit-replaced-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (board, other, gone) = (d.join("cockpit-tui"), d.join("other"), d.join("gone"));
+        std::fs::write(&board, "old").unwrap();
+        std::fs::write(&other, "other").unwrap();
+        let old = File::open(&board).unwrap();
+        let exe = std::path::PathBuf::from(format!("/proc/self/fd/{}", old.as_raw_fd()));
+        let held = replaced(&exe, &board, &board);
+        std::fs::write(d.join("new"), "new").unwrap();
+        std::fs::rename(d.join("new"), &board).unwrap();
+        let (now, not_me, named, no_board, no_exe) = (
+            replaced(&exe, &board, &board),
+            replaced(&exe, &board, &other),
+            replaced(&other, &board, &board),
+            replaced(&exe, &gone, &gone),
+            replaced(&gone, &board, &board),
+        );
+        drop(old);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(!held, "the file still at the board path is no replaced board");
+        assert!(now, "a new board renamed over the poller's file replaces it");
+        assert!(!not_me, "a board path that holds another file than this process's replaces nothing");
+        assert!(!named, "a poller's file with a name left, as another checkout's, is not replaced");
+        assert!(!no_board, "a board path that names no file replaces nothing");
+        assert!(!no_exe, "an exe that cannot be read replaces nothing");
     }
 
     #[test]
