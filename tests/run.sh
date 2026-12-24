@@ -3052,10 +3052,12 @@ BGF="$(mktmpd)/hold"; mkfifo "$BGF"; BGIN="${BGF%/*}/in"; mkfifo "$BGIN"
 # The writer's stderr goes to held.err: a hook that closes the fifo before it reads all of the
 # payload leaves the writer's EPIPE there, not a stray line on par.sh's shard (#2562). The
 # writer opens the release fifo before its stdin, so a release sent before it reaches its read,
-# as after a write that failed at once, waits in the fifo and is not lost.
+# as after a write that failed at once, waits in the fifo and is not lost. A release lost says
+# "no release" there, 30 s later.
 bgread() { TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile; }
 bgheld() {                    # <payload> <end>: the Stop's hook (bgread) on a held pipe
-    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <&3; } 3<> "$BGF" > "$BGIN" 2> "${BGF%/*}/held.err" &   # pipe kept: held stdin
+    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <&3 || echo 'no release' >&2; } 3<> "$BGF" \
+        > "$BGIN" 2> "${BGF%/*}/held.err" &   # pipe kept: held stdin
     local w=$!
     bgread < "$BGIN" >/dev/null 2>&1
     printf 'x\n' 1<> "$BGF"; wait "$w"; }
@@ -3069,10 +3071,11 @@ is "a Stop with no newline and stdin held open is read to its close and holds" "
     "$(bgo @panestate)|$(bgo @cockpit_bg)"
 # A hook that closes the fifo unread, with SIGPIPE ignored as on GitHub's runners: the 1 MB
 # writer, past the pipe's buffer, gets its EPIPE, and the error goes to held.err, not to the row.
+# The release, sent once the hook is done and before the failed writer reads it, still reaches it.
 rm -f "${BGF%/*}/held.err"
-is "#2562: a held writer the hook cuts off prints nothing, its broken pipe in held.err" "|1" \
+is "#2562: a held writer the hook cuts off prints nothing, its broken pipe in held.err" "|1|0" \
    "$( trap '' PIPE; bgread() { :; }; bgheld "$BGBIG" "" 2>&1 )|$(grep -c 'write error: Broken pipe' \
-       "${BGF%/*}/held.err" 2>/dev/null)"
+       "${BGF%/*}/held.err" 2>/dev/null)|$(grep -c 'no release' "${BGF%/*}/held.err" 2>/dev/null)"
 # A slow pipe is not a stuck one (#743): a writer that pauses 3 s mid-payload, past the other
 # verbs' 2 s, is read whole within a Stop's 10 s and still holds.
 BGPL=$(bgstop "$BGT")
