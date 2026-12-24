@@ -1652,10 +1652,10 @@ mod tests {
     }
 
     /// #2719: the mark adds under 100 bytes to a state call, and the largest marked call a hook
-    /// sends for its own pane stays under 12400 bytes. A Stop's is the largest, 12301 bytes with
-    /// each Stop count's retest (#2774), each sum's -q (#810) and the held ids' unset, 188 bytes
-    /// (#1565). The pane writes before it keep about 4060 bytes under the 16364 argv bytes tmux
-    /// 3.8's client takes: `MAX_IMSGSIZE`, 16384, less the 16-byte imsg header and the 4-byte
+    /// sends for its own pane stays under 12400 bytes. A Stop's is the largest, with each Stop
+    /// count's retest (#2774), each sum's -q (#810) and the held ids' unset (#1565). The bound
+    /// leaves room for the pane writes before it under the 16364 argv bytes tmux 3.8's client
+    /// takes: `MAX_IMSGSIZE`, 16384, less the 16-byte imsg header and the 4-byte
     /// msg_command, each word counted with its NUL. A held Stop with the most ids, 16 of 81 bytes,
     /// and the poller's done over them stay under it too (#1565).
     #[test]
