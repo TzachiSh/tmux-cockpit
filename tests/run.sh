@@ -24677,7 +24677,16 @@ is "tui-fetch: a board silent on --version for 2 s is not current, and is not wa
    "$(tb_o=$(PATH="$TB/stub:$PATH" COCKPIT_TUI_BOUND=2 COCKPIT_TUI_BIN="$TB/hang" \
         COCKPIT_TUI_OFFLINE=1 \
         timeout 8 "$DIR/scripts/tui-fetch" 2>&1); printf '%s|%s' "$?" "$tb_o")"
-rm -rf "$TB"; unset TB tb_fix tb_b tb_t
+# #2804: COCKPIT_TUI_BOUND, the suite's seam, set to anything but a whole number above 0 stops the
+# load with a line that names it: 0 would lift the bound, and a word would make timeout fail, which
+# reads as a board that will not run.
+for tb_v in 0 two; do
+    is "COCKPIT_TUI_BOUND=$tb_v stops lib/tui.sh's load with a line that names it" \
+       "cockpit: COCKPIT_TUI_BOUND is \"$tb_v\", not a whole number of seconds above 0|rc=1" \
+       "$(COCKPIT_TUI_BOUND=$tb_v bash -c '. "$1/scripts/lib/tui.sh"; echo "rc=$?"' _ "$DIR" 2>&1 |
+          paste -sd'|')"
+done
+rm -rf "$TB"; unset TB tb_fix tb_b tb_t tb_v
 
 echo "== tui-fetch: an inherited GIT_DIR or GIT_COMMON_DIR never names the repo gh asks (#522) =="
 # The background fetch inherits tmux's environment, where a dotfiles setup's GIT_DIR
