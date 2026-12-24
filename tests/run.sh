@@ -28986,12 +28986,23 @@ printf '%s\n' made-up > "$akd/profile/active_config"
 "$TMUX_REAL" -L "$AK" set-environment -g ANTHROPIC_CONFIG_DIR "$akd/profile" >/dev/null 2>&1
 aknone="$akd/state/tmux-cockpit/anthropic-none"
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+# #2810: the first picker comes from a stand-in board that prints three plain rows like the
+# picker's main, 2 and 3, waits 1 s, then runs the real picker with the same words. A wait that
+# matches row 3 alone takes its capture from those rows, with no footer: only the real picker
+# draws "a add". Every other call runs the real board at once.
+printf '#!/bin/sh\n[ "$*" = "accounts pick" ] || exec %s "$@"\n%s\nsleep 1\nexec %s "$@"\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" \
+    "printf '%s\\n' 'main  no reading' '2     no reading' '3     5h    0% stand-in'" \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$akd/rowsfirst"
+chmod +x "$akd/rowsfirst"
 if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814)"; then
     "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
         "TERM=xterm-256color exec $TMUX_REAL -L $AK attach -t t" >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$AK" list-clients -F '#{client_name}'
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/rowsfirst" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*3     5h *'
+    # #2810: row 3 and the footer under it, which the real picker alone draws
+    until_cap "$AKO" o '*3     5h *a add*'
     akm=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
     case $akm in
         *"main  no reading"*"2     no reading"*"3     5h "*"   0% "*)
@@ -29003,6 +29014,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         *"a add"*) ok "the picker's a adds an account (#1815)" ;;
         *) bad "the picker's a adds an account (#1815)" "a add in its footer" "$akm" ;;
     esac
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" >/dev/null 2>&1
     # #1846: rows fill in as the answers come. 5's claude says it is not logged in, and 6's says
     # nothing the picker can read. Every folder is asked, main with no CLAUDE_CONFIG_DIR.
     until_cap "$AKO" o '*5     not logged in*6     login unknown*'
