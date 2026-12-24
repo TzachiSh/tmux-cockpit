@@ -1061,14 +1061,17 @@ fn the_ascii_tier_draws_whole_cells_of_hashes() {
     assert!(!s.contains(['█', '▊']), "{s}");
 }
 
-/// #1505: the bar takes the accent colour, and under NO_COLOR no colour escape is written.
+/// #1505 review: every bar takes the text's own colour, one for all, the high-risk option's
+/// longest bar too, never the accent that marks advice; under NO_COLOR no colour escape is
+/// written.
 #[test]
-fn the_bar_takes_the_accent_and_no_color_none() {
+fn the_bar_takes_the_text_colour_and_no_color_none() {
     let th = Theme::fixed();
-    let p = sized(&["[qty: size 8s]", "[qty: size 3s]"]);
+    let p = sized(&["[qty: size 8s] [risk: high]", "[qty: size 3s]"]);
     let buf = buffer(80, 24, &th, &p);
     let fg: HashSet<Color> = buf.content.iter().filter(|c| c.symbol() == "█").map(|c| c.fg).collect();
-    assert_eq!(fg, HashSet::from([th.accent]));
+    assert_eq!(fg, HashSet::from([th.value]));
+    assert_ne!(th.value, th.accent);
     let buf = buffer(80, 24, &Theme::no_color(), &p);
     for c in &buf.content {
         assert_eq!((c.fg, c.bg), (Color::Reset, Color::Reset), "{:?} is coloured", c.symbol());
@@ -1078,6 +1081,51 @@ fn the_bar_takes_the_accent_and_no_color_none() {
     let cells = buf.content.iter().enumerate().map(|(i, c)| ((i % w) as u16, (i / w) as u16, c));
     WideCellBackend::new(&mut bytes).draw(cells).unwrap();
     assert_eq!(colour_sets(&bytes), Vec::<String>::new());
+}
+
+/// #1505 review: at 40 columns the name, the bar and the number fit on one line, and every
+/// option's bar starts at one column.
+#[test]
+fn bars_line_up_at_40_columns() {
+    let s = draw(40, 24, &Theme::fixed(), &sized(&["[qty: size 12.5mb]", "[qty: size 3.25mb]"]));
+    let full = format!("size {} 12.5mb", "█".repeat(10));
+    assert!(s.contains(&full), "{s}");
+    assert_eq!(column(&s, &full), column(&s, "size ██"), "{s}");
+    let bar_col = |n: &str| {
+        let l = line_of(&s, n);
+        l[..l.find('█').unwrap()].chars().count()
+    };
+    assert_eq!(bar_col("12.5mb"), bar_col("3.25mb"), "{s}");
+}
+
+/// #1505 review: a name too long for the name and the largest bar on one line puts every
+/// option's bar on the next line, at the text's column, so the bars still start at one column.
+#[test]
+fn a_long_name_puts_every_bar_on_its_own_line() {
+    let name = "a_quantity_name_this_long";
+    let p = sized(&[&format!("[qty: {name} 8s]"), &format!("[qty: {name} 3s]")]);
+    let s = draw(40, 24, &Theme::fixed(), &p);
+    for l in s.lines().filter(|l| l.contains(name)) {
+        assert!(!l.contains('█'), "{s}");
+    }
+    let starts: Vec<usize> = s.lines().filter_map(|l| l.find('█').map(|at| l[..at].chars().count())).collect();
+    assert_eq!(starts.len(), 2, "{s}");
+    assert_eq!(starts[0], starts[1], "{s}");
+    assert_eq!(starts[0], column(&s, "go"), "{s}");
+}
+
+/// #1505 review: where the text holds the qty's group twice, the bar takes the place of the copy
+/// the parse read, the last, and the earlier copy stays.
+#[test]
+fn a_bar_takes_the_place_of_the_last_copy_of_its_group() {
+    let s = draw(
+        80,
+        24,
+        &Theme::fixed(),
+        &sized(&["[qty: size 3s] then [qty: size 3s]", "[qty: size 6s]"]),
+    );
+    assert!(s.contains("go [qty: size 3s] then"), "{s}");
+    assert!(!s.contains("then [qty"), "{s}");
 }
 
 /// #1505: a question whose only tags are qtys drawn as bars has the line about tags too.

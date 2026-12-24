@@ -164,8 +164,11 @@ pub fn more(th: &Theme, n: usize) -> Line<'static> {
 /// One option as [`question`] draws it: the label, the note wrapped in full
 /// under it, and the mark before it (the panel's ★, or a blank). The badge goes
 /// after the label, and each set of meta parts on its own dim lines under the
-/// note, its parts joined by a dot. The bar parts go on lines of their own under
-/// those, joined by a space. The panel passes none of the three.
+/// note, its parts joined by a dot. The bar parts (a name, the bar, a number) go
+/// on lines of their own under those, joined by a space; the bar follows the name
+/// when `bar_full`, the width of the question's largest bar, fits after it, and
+/// starts the next line otherwise, so every option's bar starts at one column.
+/// The panel passes none of the three.
 pub struct Row {
     pub label: String,
     pub note: String,
@@ -173,6 +176,7 @@ pub struct Row {
     pub badge: Option<String>,
     pub meta: Vec<Vec<Span<'static>>>,
     pub bar: Vec<Span<'static>>,
+    pub bar_full: usize,
 }
 
 /// What comes before a [`tile`]'s text: the cursor, the number and `mark`. A text under the
@@ -206,6 +210,37 @@ pub fn tile(th: &Theme, sel: bool, n: usize, mark: &str, text: &str, extra: &str
             .spans
             .push(Span::styled(format!("  {}", th.g.trunc(extra, room)), Style::new().fg(th.meta)));
     }
+    out
+}
+
+/// A row's bar line (see [`Row`]): the name, then the bar after it when `full` fits there and
+/// on the next line otherwise, then the number, each after a space while it fits in `room`.
+fn bar_lines(bar: &[Span<'static>], full: usize, room: usize, pad: &str, dim: Style) -> Vec<Line<'static>> {
+    let Some((name, rest)) = bar.split_first() else {
+        return vec![];
+    };
+    let mut out = vec![];
+    let (mut line, mut used) = (vec![Span::raw(pad.to_string()), name.clone()], name.width());
+    if used + 1 + full > room {
+        out.push(Line::from(std::mem::take(&mut line)));
+        used = 0;
+    }
+    for part in rest {
+        let pw = part.width();
+        if used > 0 && used + 1 + pw > room {
+            out.push(Line::from(std::mem::take(&mut line)));
+            used = 0;
+        }
+        if used == 0 {
+            line = vec![Span::raw(pad.to_string())];
+        } else {
+            line.push(Span::styled(" ", dim));
+            used += 1;
+        }
+        line.push(part.clone());
+        used += pw;
+    }
+    out.push(Line::from(line));
     out
 }
 
@@ -252,14 +287,14 @@ pub fn question(
             if !r.note.is_empty() {
                 out.extend(many(&r.note, tw, &pad, dim));
             }
-            // each set starts a line, the bar's parts last; its parts fill a line each in turn,
-            // and a part wider than a line wraps alone
+            // each set starts a line; its parts fill a line each in turn, and a part wider than a
+            // line wraps alone
             let room = tw.saturating_sub(pad.width());
-            for (set, gap) in r.meta.iter().map(|s| (s, sep.as_str())).chain([(&r.bar, " ")]) {
+            for set in &r.meta {
                 let (mut line, mut used): (Vec<Span<'static>>, usize) = (vec![], 0);
                 for part in set {
                     let pw = part.width();
-                    if !line.is_empty() && used + gap.width() + pw > room {
+                    if !line.is_empty() && used + sep.width() + pw > room {
                         out.push(Line::from(std::mem::take(&mut line)));
                         used = 0;
                     }
@@ -270,8 +305,8 @@ pub fn question(
                     if line.is_empty() {
                         line.push(Span::raw(pad.clone()));
                     } else {
-                        line.push(Span::styled(gap.to_string(), dim));
-                        used += gap.width();
+                        line.push(Span::styled(sep.clone(), dim));
+                        used += sep.width();
                     }
                     used += pw;
                     line.push(part.clone());
@@ -280,6 +315,7 @@ pub fn question(
                     out.push(Line::from(line));
                 }
             }
+            out.extend(bar_lines(&r.bar, r.bar_full, room, &pad, dim));
             out
         })
         .collect();

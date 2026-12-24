@@ -101,8 +101,9 @@ type Words = (Option<String>, Vec<Vec<Span<'static>>>, Vec<Span<'static>>);
 /// tag `risk: high` or `undo: no`, and whose `text` holds no `[risk:` or `[undo:`, in any
 /// case, the parse left there; a starred option with no risk tag says so. `risk: high` takes the
 /// warning colour. When the question's quantities compare (`eighths` is this option's bar from
-/// [`tags::bars`]), the bar line's parts follow: the qty's name, the bar in the accent colour,
-/// and the number and unit as the tag wrote them. Every word the popup shows for a tag is here.
+/// [`tags::bars`]), the bar line's parts follow: the qty's name, the bar in the text's own colour,
+/// one for every option, and the number and unit as the tag wrote them. The bar takes no accent,
+/// since the accent marks the agent's advice and the longest bar may be on the riskiest option. Every word the popup shows for a tag is here.
 fn tag_words(th: &Theme, t: &Tags, text: &str, eighths: Option<u16>) -> Words {
     let dim = Style::new().fg(th.meta);
     let low = text.to_ascii_lowercase();
@@ -140,7 +141,7 @@ fn tag_words(th: &Theme, t: &Tags, text: &str, eighths: Option<u16>) -> Words {
         let cells = format!("{}{}", e[8].repeat(n / 8), e[n % 8]);
         // a 0, or under a whole cell in the ascii tier, draws no bar, and the number follows the name
         if !cells.is_empty() {
-            bar.push(Span::styled(cells, Style::new().fg(th.accent)));
+            bar.push(Span::styled(cells, Style::new().fg(th.value)));
         }
         bar.push(Span::styled(format!("{}{}", q.text, q.unit), dim));
     }
@@ -349,6 +350,8 @@ impl Popup {
         let parsed: Vec<(String, Tags)> = q.options.iter().map(|o| tags::option_tags(&o.description)).collect();
         let qtys: Vec<Option<&tags::Qty>> = parsed.iter().map(|(_, t)| t.qty.as_ref()).collect();
         let bars = tags::bars(&qtys);
+        // the largest bar's width, so every option's bar starts at one column
+        let full = th.g.eighths[8].width() * usize::from(tags::BAR_MAX / 8);
         let rows: Vec<chrome::Row> = q
             .options
             .iter()
@@ -369,6 +372,7 @@ impl Popup {
                     badge,
                     meta,
                     bar,
+                    bar_full: if drawn.is_some() { full } else { 0 },
                 }
             })
             .collect();

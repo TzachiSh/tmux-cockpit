@@ -156,7 +156,7 @@ fn qty(v: &str, group: &str) -> Option<Qty> {
 /// One bar per option, in eighths of a cell, or `None` unless there are two options or
 /// more, each with a qty, all of one name and one non-empty unit, and not all 0. The
 /// largest value gets `BAR_MAX` and each other `value * BAR_MAX / largest`, rounded half
-/// up; 0 gets 0 and any other value at least 1.
+/// up; 0 gets 0 and any other value at least 1 and at most `BAR_MAX`.
 pub fn bars(qtys: &[Option<&Qty>]) -> Option<Vec<u16>> {
     let qtys: Vec<&Qty> = qtys.iter().copied().collect::<Option<_>>()?;
     let first = qtys.first()?;
@@ -171,7 +171,8 @@ pub fn bars(qtys: &[Option<&Qty>]) -> Option<Vec<u16>> {
         if v == 0.0 {
             0
         } else {
-            ((v * f64::from(BAR_MAX) / max).round() as u16).max(1)
+            // a value past f64's range scales to infinity, which `as` saturates: clamp it
+            ((v * f64::from(BAR_MAX) / max).round() as u16).clamp(1, BAR_MAX)
         }
     };
     Some(qtys.iter().map(|q| eighths(q.value)).collect())
@@ -378,6 +379,7 @@ mod tests {
             "[qty: size  5s]",
             "[qty:  size 5s]",
             "[qty: size]",
+            "[qty: size -5s]",
         ]
         .map(String::from)
         .to_vec();
@@ -648,6 +650,14 @@ mod tests {
     fn a_tiny_value_gets_one_eighth() {
         let (big, tiny) = (q("cost", "1000", "usd"), q("cost", "0.01", "usd"));
         assert_eq!(bars(&[Some(&big), Some(&tiny)]), Some(vec![BAR_MAX, 1]));
+    }
+
+    /// #1505 review: a value whose scaled length passes f64's range still gets `BAR_MAX`, not a
+    /// saturated `u16`.
+    #[test]
+    fn a_huge_value_gets_bar_max() {
+        let (huge, small) = (q("size", &"9".repeat(307), "kb"), q("size", "3", "kb"));
+        assert_eq!(bars(&[Some(&huge), Some(&small)]), Some(vec![BAR_MAX, 1]));
     }
 
     /// #1505: quantities of two names give no bars.
