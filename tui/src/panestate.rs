@@ -2284,6 +2284,8 @@ mod tests {
         );
         let off = request_call("%3", Req::Off(None), None, None);
         assert!(off[6].contains(&ended_unset("%3")), "off drops the marks and counts");
+        let ids = " ; set-option -pqu -t %3 @cockpit_bg_ids";
+        assert!(ended_unset("%3").ends_with(ids), "and the held ids (#1565)");
         assert_eq!(off.len(), 7, "a request's off deletes no buffer");
         // #2112: the plugin's off deletes the queued review's buffer, last in the call
         let gone = request_call("%3", Req::Off(Some("cockpit-review-3".into())), None, None);

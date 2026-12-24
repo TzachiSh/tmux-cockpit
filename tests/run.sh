@@ -33124,6 +33124,9 @@ av_tm set-option -pu -t "$AVP" @cockpit_bg_ids
 avk_is "#1565: no ids, as a workflow or a subagent among the held tasks leaves, stays running" \
     "running|2|"
 avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @panestate
+avk_is "#1565: a pane with no state is left with none" "|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
 av_tm set-option -pu -t "$AVP" @cockpit_transcript
 avk_is "#1565: no transcript recorded: the pane stays running" "running|2|b1.m1"
 unset -f avk_note avk_held avk_is
