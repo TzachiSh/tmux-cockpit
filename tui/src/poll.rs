@@ -151,11 +151,11 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
 // the global @cockpit_poll_pid, or @cockpit_poll_pid_<key> for a dir's (COCKPIT_POLL_KEY, the
 // dir's cksum). [`ensure`] starts it after the load's and the window events' sweeps
 // (`cockpit-tui state sweep`), and the hook's dispatcher after a relayed agent notification
-// ([`ensure_one`], #2112). It stays for the life of the server: nothing a background
-// job does may touch tmux (#174), so no hook could start it when a job appears. A tick whose
-// list-panes gets no answer in `TMUX_WAIT` (data.rs), or comes back cut at all three reads
-// (#2700), keeps it, and one where tmux answers with no pane ends it (E_PANES), as the server is
-// going (#2372). It ticks every
+// ([`ensure_one`], #2112). It stays for the life of the server, unless a start replaces it as
+// its board was replaced ([`current`], #2844): nothing a background job does may touch tmux
+// (#174), so no hook could start it when a job appears. A tick whose list-panes gets no answer
+// in `TMUX_WAIT` (data.rs), or comes back cut at all three reads (#2700), keeps it, and one
+// where tmux answers with no pane ends it (E_PANES), as the server is going (#2372). It ticks every
 // @cockpit_bg_poll seconds ("off" ends it), and 250 ms after a poke on its wake FIFO, which
 // tmux's hooks send (push::poke). Each tick ([`tick`]) reads and writes the panes and keeps what
 // the next tick needs. The slot, the messages of its start and end and the timed layout save are
@@ -474,7 +474,8 @@ fn alive(pid: &str) -> bool {
 /// Whether `pid` is a live poller a start leaves alone: [`alive`], and not one that runs a board
 /// an install replaced since it started ([`replaced`], #2844). A start replaces such a poller with
 /// no signal: the new one's claim takes the slot, and the old one sees another pid there at its
-/// next tick and leaves. COCKPIT_TUI_BIN unset replaces nothing: [`start`] says that error.
+/// next tick and leaves. With COCKPIT_TUI_BIN unset or empty there is no board to compare, so a
+/// live poller is current.
 fn current(pid: &str) -> bool {
     let exe = Path::new("/proc").join(pid).join("exe");
     alive(pid) && !board().is_ok_and(|b| replaced(&exe, Path::new(&b), Path::new("/proc/self/exe")))
@@ -558,9 +559,8 @@ fn unmarked(mark: &str) -> String {
 /// sweep` after a walk: the load and every window or pane change. It binds a pane that shows a
 /// background job to that job, and a background job's hooks never touch tmux (#174), so nothing
 /// from a job can start it later. One tmux read and, with the poller alive, the /proc reads of
-/// [`current`]. A
-/// server where a hook has seen a config dir (@cockpit_cfg_any) pays a list-panes for the dirs
-/// ([`ensure_dirs`]).
+/// [`current`]. A server where a hook has seen a config dir (@cockpit_cfg_any) pays a list-panes
+/// for the dirs ([`ensure_dirs`]).
 ///
 /// The same read gives @cockpit_poll_err. A hook's message for a pane whose dir is not known, the
 /// control character's ([`CFG_BAD`]) or the scrub's ([`SCRUB_MSG`]), is taken back once no pane
@@ -646,10 +646,10 @@ fn ensure_dirs() {
 }
 
 /// The poller of `dir`, the default dir's for None, started unless its slot holds a live one that
-/// runs no replaced board ([`current`]): for each dir a sweep finds ([`ensure_dirs`]), and for the hook's dispatcher after
-/// the agent view's relay (#174, #2112). A slot tmux does not give, or a start that cannot run
-/// ([`start`]: no board, or a failed read), is Err with why, and nothing starts: the sweep says it
-/// on stderr and goes on, and the hook fails its verb with it.
+/// runs no replaced board ([`current`]): for each dir a sweep finds ([`ensure_dirs`]), and for
+/// the hook's dispatcher after the agent view's relay (#174, #2112). A slot tmux does not give, or
+/// a start that cannot run ([`start`]: no board, or a failed read), is Err with why, and nothing
+/// starts: the sweep says it on stderr and goes on, and the hook fails its verb with it.
 pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
     if no_autostart() {
         return Ok(());
@@ -947,8 +947,10 @@ impl Poller {
     /// this one's: a poller that took the slot over makes its own under the same name. A dir
     /// refused for sharing this key (the claim, [`start`]) may take the slot now, so that
     /// message goes, but a poller refused at its claim keeps the one it wrote (#1978). The last
-    /// tick's read error (READ_ERRS) goes on the same terms (#2009): another poller that fails the
-    /// same way puts it back at its next failing tick (#1997). Its E_PANES stays for the next
+    /// tick's read error (READ_ERRS) goes while the option still holds that text, the slot its own
+    /// or not (#2009): a poller a start replaced finds the slot another's at a tick that may have
+    /// written one, and the new poller never wrote it (#2844). Another poller that fails the same
+    /// way puts it back at its next failing tick (#1997). Its E_PANES stays for the next
     /// poller to take back, as a start's fault does (#2356). Both first, as the drop empties the
     /// slot. A drop tmux refused leaves our pid in the slot, which [`alive`] reads as no poller
     /// once we are gone. HUP, INT and TERM are ignored from here, so a signal cannot cut it short
@@ -964,7 +966,7 @@ impl Poller {
         }
         // A poller that failed before any tick keeps the message it took on.
         if self.tick.ticked && READ_ERRS.contains(&self.tick.lasterr.as_str()) {
-            take_back(&self.tick.lasterr, Some(&mine));
+            take_back(&self.tick.lasterr, None);
         }
         let drop = match &self.dir {
             Some((opt, _, _)) => format!("set-option -gu {} ; set-option -gu {opt}", self.slot),
