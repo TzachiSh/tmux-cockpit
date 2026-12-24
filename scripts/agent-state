@@ -268,8 +268,9 @@ account-auto|account-auto-all)
 # among them. on and refused are @cockpit_bill_said: a request went out on the account's token, or
 # the mod refused that token and why. draft 0 and draft 1 are @cockpit_draft (#2673), the mod's
 # draft mark: the prompt box empty or holding text, as "<0|1> <pid>:<start>" for the claude the
-# CLAUDE_PID names, as loaded names it and with its exits; draft - unsets it. Its sets go twice
-# with -q, unchecked.
+# CLAUDE_PID names, as loaded names it, with loaded's exits 1 and 2; draft - unsets it. Its sets
+# go twice with -q in one call that reads the mark back: a tmux that fails, or a mark that is not
+# the one written, says what it reads and exits 4.
 # Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
 # then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
 # TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing
@@ -346,14 +347,26 @@ account-mod)
         esac
     fi
     # #2673: the draft mark, each set twice with -q in one call, as tmux's format time limit can cut
-    # an option's name and lose that set while one call takes one cut (#2774). - unsets it.
+    # an option's name and lose that set while one call takes one cut (#2774). - unsets it. -q also
+    # hides a set that both cuts lost, so the same call reads the mark back, and a mark that is not
+    # the one written exits 4: the mod then takes it as not written.
     if [ "$3" = draft ]; then
+        am_want=$am_val
         if [ "$am_val" = - ]; then
-            tmux set-option -pqu -t "$pane" "$am_opt" \; set-option -pqu -t "$pane" "$am_opt"
+            am_want=
+            am_got=$(tmux set-option -pqu -t "$pane" "$am_opt" \; set-option -pqu -t "$pane" "$am_opt" \; \
+                display-message -p -t "$pane" "#{$am_opt}")
         else
-            tmux set-option -pq -t "$pane" "$am_opt" "$am_val" \; set-option -pq -t "$pane" "$am_opt" "$am_val"
+            am_got=$(tmux set-option -pq -t "$pane" "$am_opt" "$am_val" \; \
+                set-option -pq -t "$pane" "$am_opt" "$am_val" \; display-message -p -t "$pane" "#{$am_opt}")
         fi
-        exit
+        am_rc=$?
+        if [ "$am_rc" != 0 ] || [ "$am_got" != "$am_want" ]; then
+            printf 'agent-state account-mod: tmux exited %s and reads [%s] on %s, so draft %s was not written\n' \
+                "$am_rc" "$am_got" "$pane" "$4" >&2
+            exit 4
+        fi
+        exit 0
     fi
     if [ "$am_val" = held ]; then
         # #2774: tmux expands an option's name as a format, and its format time limit can cut it,

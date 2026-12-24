@@ -1220,8 +1220,8 @@ fn launch(args: &[String]) -> Result<String, crate::data::WriteError> {
 /// #2673: why auto mode's restart left a pane, from its draft mark ([`DRAFT`](crate::data::DRAFT)),
 /// its `@cockpit_claude_pid` and its `@panestate`, `read` as tmux gave them joined by `\x1f` after
 /// the restart's call printed [`LEFT`](crate::data::LEFT): a `1` is a prompt being typed; none is
-/// a claude without the account mod's draft mark, where nobody can tell (the owner's call on that
-/// pane is open, so it is its own arm); a `0` of another claude is a mark its claude outlived; a
+/// a claude without the account mod's draft mark, where nobody can tell (its own arm: the owner
+/// ruled on 2026-12-24 that auto mode leaves such a pane); a `0` of another claude is a mark its claude outlived; a
 /// `0` of its claude on a pane whose turn is not over is a prompt sent since the switch read it; a
 /// `0` of its claude on a pane whose turn is over is a mark that changed back, or a test tmux's
 /// format time limit cut, in that call. Anything else, or no answer, is a mark tmux did not give.

@@ -41,10 +41,11 @@ export const register = on => {
   // (wakes.js). The send tool is registered before the start goes on, as the API types'
   // example does, so it is listed by turn one (send.js). The account mod forgets the pane's engine
   // requests and marks nothing (account.js). The draft mark starts as the box stands, and nothing
-  // waits for it, as its write may take up to a run's bound; it says no failure (draft.js).
+  // waits for it, as its write may take up to a run's bound; it never rejects, and says its own
+  // failures (draft.js).
   on('session.start', async ($, e, next) => {
     void countAtStart($)
-    void draftStart($).catch(() => {})
+    void draftStart($)
     await sendTool($, MSG)
     await accountStart($)
     return next(e)

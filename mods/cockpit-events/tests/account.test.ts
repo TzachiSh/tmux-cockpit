@@ -138,7 +138,9 @@ function world($: Engine, on: On, w: World = {}) {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  // What the start hook's other parts need (send.js, wakes.js), which these tests leave alone.
+  // What the start hook's other parts need (send.js, wakes.js, the draft mark's box read in
+  // draft.js), which these tests leave alone.
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
   on('session.id', () => ({ value: `sid${pane}` }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
   const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })

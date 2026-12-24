@@ -774,6 +774,16 @@ on a multi-select question, `( )` on another, and `[x]` or `(x)` once picked. No
 picked when it opens. The picks stay in the popup only and fill the check step, which lists
 every question by its digit with its picks, or `— not answered`.
 
+An option's tags ([ask.md, "Tags"](ask.md#tags)) are not shown as text. Under its description
+a dim line reads `risk: <level> · can't be undone` (or `can be undone`), each part only when its
+tag is there, and the next reads `agent suggests: <reason>` for a `rec` tag. `★ recommended`
+follows the label of a `rec` option (`*` in ascii), but not of one tagged `risk: high` or
+`undo: no`, nor of one whose text keeps a `[risk:` or `[undo:` that is not well formed. A
+starred option with no `risk` tag reads `risk not given`. `risk: high` takes the warning colour.
+A question whose options carry any of these has one line under its text, `tags are the agent's
+own, not checked`. A tag that is not well formed stays in the text as written. A `qty` tag stays
+in it too, moved after the rest of the text.
+
 | key | does |
 |-----|------|
 | `↑` `↓` `j` `k` | move between the options. An option taller than the popup scrolls a line at a time before the cursor leaves it, and `↑` on the first option scrolls up to the question. On the check step they scroll it |
