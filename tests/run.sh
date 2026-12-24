@@ -31332,8 +31332,9 @@ ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
 ammo="$ammo $(amm_run "$amma" on) $(amm_run "$amma" refused 2)"
 ammo="$ammo $(amm_run "$amma" draft 2) $(amm_run "$amma" draft) $(amm_opts)"
+ammo="$ammo $("$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_draft}' 2>/dev/null | paste -sd' ')"
 is "account-mod refuses a word it does not know and writes nothing (#1817, #2673)" \
-    "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/" "$ammo"
+    "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/ $amma= $ammb=" "$ammo"
 # The second pane's bill stays: held unsets the first pane's alone.
 "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_bill 2 \; set -p -t "$amma" @cockpit_bill_file "$ammd/t" \; \
     set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$ammb" @cockpit_bill 3 >/dev/null 2>&1
