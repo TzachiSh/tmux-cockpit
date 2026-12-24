@@ -33587,9 +33587,20 @@ echo "== pid_sig: a signal goes only to the process whose start time was read (#
 if [ ! -d /proc/self ]; then skip_ "pid_sig (no /proc to read a pending signal from)"
 else
 SQD=$(mktmpd); mkfifo "$SQD/r" "$SQD/p"; exec 7<>"$SQD/r" 8<>"$SQD/p"
-sq_pend() {                   # <pid> -> 1 if a TERM (bit 14, 0x4000) is pending for it, else 0
-    awk '/^(ShdPnd|SigPnd):/ { c = substr($2, 13, 1); if (c != "" && index("4567cdef", c)) t = 1 }
+# <pid> <status fields, an ERE> -> 1 if TERM (bit 14, 0x4000) shows in one of them, else 0
+sq_tbit() {
+    awk -v f="^($2):" '$0 ~ f { c = substr($2, 13, 1); if (c != "" && index("4567cdef", c)) t = 1 }
          END { print t + 0 }' "/proc/$1/status" 2>/dev/null
+}
+sq_pend() { sq_tbit "$1" 'ShdPnd|SigPnd'; }   # <pid> -> 1 if a TERM is pending for it, else 0
+# <pid>, a stopped decoy: TERM's bit in its SigBlk, SigCgt and SigIgn, and whether it has exec'd
+# its own script, for a red row's got. A TERM blocked before the exec is bash's own (make_child)
+# and no fault by itself; blocked and ignored too, it is dropped at the unblock (exit 0).
+sq_at() {
+    local x="not exec'd"
+    case $(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline") in *"read -r _ <"*) x="exec'd" ;; esac
+    printf 'TERM blocked %s, caught %s, ignored %s, %s' "$(sq_tbit "$1" SigBlk)" \
+        "$(sq_tbit "$1" SigCgt)" "$(sq_tbit "$1" SigIgn)" "$x"
 }
 sq_st() { awk '{sub(/.*\) /, ""); print $1}' "/proc/$1/stat" 2>/dev/null; }
 sq_c() {                      # <pid> -> its comm, or nothing
@@ -33625,16 +33636,20 @@ is "a pid that is no number: no signal, and said" "no signal: pid [1x]" "$(pid_s
 is "another start time under its number: no TERM, the one read said" \
    "no signal: start [$SQPS]|0" "$(pid_sig TERM "$SQP" 1)|$(sq_pend "$SQP")"
 is "its own start time: the TERM goes" "|1" "$(pid_sig TERM "$SQP" "$SQPS")|$(sq_pend "$SQP")"
-# its line waits in the fifo: without the TERM it reads it and exits 0
-printf '\n' >&8; [ "$(sq_c "$SQP")" = bash ] && kill -CONT "$SQP"; wait "$SQP" 2>/dev/null
-is "...and ends it once it runs on" "143" "$?"
+# its line waits in the fifo: without the TERM it reads it and exits 0. The row holds pid_sig's
+# answer to the CONT, and a red one also says what the decoy was at the CONT (#1726). A refused
+# CONT leaves the decoy stopped and the wait does not return, as before.
+sq_ctx=$(sq_at "$SQP")
+printf '\n' >&8; sq_k=$(pid_sig CONT "$SQP" "$SQPS"); wait "$SQP" 2>/dev/null; sq_got="$sq_k|$?"
+[ "$sq_got" = "|143" ] || sq_got="$sq_got ($sq_ctx)"
+is "...and ends it once it runs on" "|143" "$sq_got"
 # A pid that is not this shell's child: pid_kid reads its start only under the parent named,
 # and cw_close, whose client's $(...) has ended, signals it only under the start cw_open
 # printed. A third decoy, stopped, stands for a number handed on.
 mkfifo "$SQD/k"; exec 9<>"$SQD/k"
 bash -c 'read -r _ < "$1"' _ "$SQD/k" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & SQK=$!
 SQKS=$(pid_start "$SQK") SQME=$BASHPID
-pid_sig STOP "$SQK" "$SQKS" >/dev/null; until_out T sq_st "$SQK" >/dev/null
+sq_s=$(pid_sig STOP "$SQK" "$SQKS"); until_out T sq_st "$SQK" >/dev/null
 is "pid_kid gives the start of a child of the parent named" "[$SQKS]" \
    "[$(pid_kid "$SQK" "$SQME")]"
 is "...and nothing under another parent" "[]" "[$(pid_kid "$SQK" 1)]"
@@ -33642,8 +33657,13 @@ is "cw_close: another start time under the client's number gets no TERM" "0" \
    "$(cw_close "$SQK" "" 1; sq_pend "$SQK")"
 is "cw_close: the start cw_open printed lets the TERM go" "1" \
    "$(cw_close "$SQK" "" "$SQKS"; sq_pend "$SQK")"
-printf '\n' >&9; pid_sig CONT "$SQK" "$SQKS" >/dev/null; wait "$SQK" 2>/dev/null
-is "...and the third decoy ends on it once it runs on" "143" "$?"
+# the row holds pid_sig's answers to the STOP and the CONT, and a red one the decoy's state
+# (#1726). A refused CONT leaves the decoy stopped and the wait does not return, as before.
+sq_ctx=$(sq_at "$SQK")
+printf '\n' >&9; sq_k=$(pid_sig CONT "$SQK" "$SQKS"); wait "$SQK" 2>/dev/null
+sq_got="$sq_s|$sq_k|$?"
+[ "$sq_got" = "||143" ] || sq_got="$sq_got ($sq_ctx)"
+is "...and the third decoy ends on it once it runs on" "||143" "$sq_got"
 exec 7>&- 8>&- 9>&-
 fi
 # Text only, a revert guard: no line sends a bare kill to a pid variable that #1227 put behind
