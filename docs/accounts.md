@@ -282,11 +282,11 @@ option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@p
 `@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
 `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
 `@cockpit_title`, `@cockpit_claude_pid`, `@cockpit_bill`, `@cockpit_bill_file`,
-`@cockpit_bill_mod` and `@cockpit_bill_said`. tmux stops a command list at a command that fails,
-so a respawn it refuses unsets nothing. The folder's options, `@cockpit_dir`, `@cockpit_cwd`,
-`@cockpit_folder` and `@cockpit_dir_before`, stay, and the new claude starts in that folder. Until
-the new claude's hooks run, the tile shows no state and names no account, and a layout save records
-no config dir for the pane.
+`@cockpit_bill_mod`, `@cockpit_bill_said` and the account mod's draft mark `@cockpit_draft`.
+tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
+folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, stay,
+and the new claude starts in that folder. Until the new claude's hooks run, the tile shows no state
+and names no account, and a layout save records no config dir for the pane.
 
 It moves only a claude between turns, and none of whose background subagents still runs, since
 a restart would lose a turn still running and end those subagents, and through the account mod
@@ -426,15 +426,15 @@ set -g @cockpit_switch auto
 ```
 
 At each turn end of a pane's own claude, done or stopped on an error, its hook has tmux run
-`cockpit-tui accounts auto %N`. That moves the pane as `m` would, with the same refusals, but only
-when the pane's account is closed by its kept reading. A pane whose account is open, or that the
-board names no account for, stays, and nothing is said. A reading that cannot be read, or that is
-no reading, leaves auto mode unable to tell, so the pane stays and the log says why. A move shows
-`cockpit: <pane> moved from <a> to <b>: <a> closed <time>`, with `, restarted: <why>` after it
-when the move took the restart, and `; passed over <b>, not logged in: …` after that when the
-switch passed over an account that is not logged in. It goes to the log, as does each refusal and
-why the move copied no trust. Any other value of `@cockpit_switch` is an error in the
-log, and nothing moves.
+`cockpit-tui accounts auto %N`. That moves the pane as `m` would, with the same refusals and the
+draft mark's below, but only when the pane's account is closed by its kept reading. A pane whose
+account is open, or that the board names no account for, stays, and nothing is said. A reading that
+cannot be read, or that is no reading, leaves auto mode unable to tell, so the pane stays and the
+log says why. A move shows `cockpit: <pane> moved from <a> to <b>: <a> closed <time>`, with `,
+restarted: <why>` after it when the move took the restart, and `; passed over <b>, not logged in: …`
+after that when the switch passed over an account that is not logged in. It goes to the log, as does
+each refusal and why the move copied no trust. Any other value of `@cockpit_switch` is an error in
+the log, and nothing moves.
 
 A pane that is already idle when its account closes has no turn end to wait for. Auto mode moves
 it at the closing edge: when a pane's status line passes a reading that closes its account, and
@@ -450,6 +450,48 @@ reaches 100% before a turn fails on its limit. If it does not, the turn stops on
 the reading does not close the account, and auto mode leaves the pane: the log then says that the
 turn failed on `rate_limit` and what the reading said.
 
+Auto mode restarts no pane someone may be typing in (#2673). The account mod writes `@cockpit_draft`
+on its pane, never the text: `0 <pid>:<start>` while the prompt box is empty and `1 <pid>:<start>`
+while it holds text, each naming the claude the mod runs in as `@cockpit_claude_pid` does. Auto mode
+restarts a pane only while the mark reads `0` for the claude in `@cockpit_claude_pid` and
+`@panestate` reads `done` or `error`, all read in the same tmux call as the restart. Anything else
+leaves the pane, and the log says why: `... was not restarted under <b>: a prompt is being typed in
+it; auto mode restarts no pane someone may be typing in, and m restarts it by hand`. The other
+reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
+ended with no `SessionEnd` leaves, and a turn that started. Its next turn end, or the next closing
+edge, tries again. A move through the account mod restarts nothing and reads no mark, and `m`
+restarts whatever it reads. A claude -p that a turn's Bash runs inherits the pane's `TMUX_PANE` and
+loads the mod too, and writes no mark there: the mod writes through `agent-state account-mod <pane>
+draft`, behind the launch gate the hooks ask (#2797).
+
+Some gaps stay. A key pressed after the call reads the mark and before tmux restarts the pane is not
+seen, as the mark's write comes one call of the mod's after the key. Claude Code gives a submit, a
+clear and a stash one kind, `clear` (API types, `PromptChangeOrigin`), so a clear keeps a `1`, and
+the prompt the person sends writes the box as it stands at `prompt.submit`, once its
+`UserPromptSubmit` hooks have set the pane `running`. A box cleared or stashed and never sent reads
+`1` until the next edit, and its pane stays. So does a box a built-in command that asks no model,
+such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the external editor
+opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
+and a restart then ends the editor with that text. A prompt sent while a turn runs writes its `0` at
+once, so from that turn's end to the start of the prompt's own turn the pane reads `done` with a `0`
+(#2799). A write is tried twice. One that tmux's format time limit cuts on both of its copies reads
+back wrong in the same call, so agent-state exits 4 and the mod counts it as failed. A `1` that
+fails twice would leave the older `0`, and so would the unset an unload of the mod writes, for a
+next load whose own writes may fail too. So once a `0` or `1` of that claude has landed, the mod
+removes the pane's mark with tmux itself after either: no mark is one auto mode cannot tell, and
+it leaves the pane. A `0` that fails leaves the `1`, and the pane stays. A claude none of whose
+writes has landed removes nothing, so a mark from before a reload of the mod can still stand.
+The mod says each failed write with its reason, `cockpit: the draft mark could not say you are
+typing, so the mark was removed and auto mode leaves this Claude: ...`, once on the transcript
+and then in the debug log alone until a write of that mark lands, and the next edit writes the
+mark again. While `@cockpit_switch` is not `auto` it goes to the debug log alone. Two gaps
+remain. Between the first failed try and the removal the older `0` still stands, and a restart
+then loses the text. A tmux that answers nothing at all can neither take the mark nor remove it,
+and the line says the removal failed too. A box read that fails, which Claude Code's API types
+say never happens, writes nothing, leaves the mark as it was and says so in the debug log. A
+restart and a `SessionEnd` unset the mark, but for a `/clear` or a resume, after which the same
+claude goes on and its mark stays right, and so does an unload of the mod.
+
 A claude with background subagents moves only once they are done. At the turn end, the hook that
 writes which subagents are still in flight runs beside the one that runs auto mode, so a subagent
 that has just ended can still read as running. The switch then refuses, the log says why, and the
@@ -461,8 +503,9 @@ tried again at the turn end after the task's end wakes the session.
 
 The closing edge comes once, when the account closes. An idle pane the switch refuses then stays
 until its next turn end. Two panes on one account can pass the closing reading at the same moment,
-and auto mode then runs twice. A pane that both runs move is restarted twice and ends on the same
-account with no turn lost, as the second restart ends a claude that has only just started. A
+and auto mode then runs twice. A pane that both runs move is restarted once: the first restart's
+tmux call unsets its `@cockpit_claude_pid`, draft mark and `@panestate`, so the second run's
+restart finds no `0` for a named claude, leaves the pane, and the log says it was not restarted. A
 move through the account mod restarts nothing, so a second one only bills the pane again.
 
 Auto mode needs a board with `accounts auto` and `accounts auto-all`. A board below `TUI_MIN`

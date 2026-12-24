@@ -149,6 +149,10 @@ function world($: Engine, on: On, start?: unknown) {
     logs.push(e)
     return { value: undefined }
   })
+  // What register()'s draft mark reads at a start and after a typed prompt (draft.js): an empty
+  // box, outside tmux, so it runs no verb and says nothing.
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('env.get', () => ({ value: undefined }))
   const wake = (more: Partial<SessionReceiveInput> = {}) =>
     $.session.receive({ origin: CLAIM, text: LINE, ...more })
   const typed = (origin: PromptOrigin = { kind: 'composer' }) =>

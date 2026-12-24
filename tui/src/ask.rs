@@ -3,3 +3,4 @@
 pub mod model;
 pub mod popup;
 pub mod rules;
+pub mod tags;

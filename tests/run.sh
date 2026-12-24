@@ -30517,6 +30517,7 @@ printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 
     set -p -t "$aswp" @cockpit_bill_mod loaded \; \
     set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' \; \
     set -p -t "$aswp" @cockpit_title 'a#[reverse]b' \; set -g @cockpit_switch auto \; \
+    set -p -t "$aswp" @cockpit_claude_pid 7:7 \; set -p -t "$aswp" @cockpit_draft '0 7:7' \; \
     set -g display-time 0 >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
     >/dev/null
@@ -30543,8 +30544,63 @@ case "$aswcap" in
     *) bad "$aswrow" "... 3 closed <d>$aswm" \
             "$(printf '%s\n' "$aswcap" | grep -F 'moved from' | tail -n 1)" ;;
 esac
+# #2673: auto mode restarts a pane only while its draft mark, which the account mod writes, reads
+# 0 for the claude the pane runs, its @cockpit_claude_pid 7:7, and its turn is over, all read in the
+# restart's own tmux call. The pane is the done claude on 3 as above, its mark 1 (a prompt being
+# typed), unset (a claude without the mod's mark), 0 for another claude (one the pane no longer
+# runs), or 0 with a tmux on COCKPIT_TMUX that writes ASW_FO as ASW_FV right before the call that
+# would restart it: a mark of 1, as a key pressed after a check made before that call, or a
+# @panestate running, as a prompt sent then. Each pane keeps its process, and the log's last line
+# says why.
+cat > "$aswd/flip-tmux" <<ASWEOF
+#!/bin/sh
+[ "\$1 \$2" != "-u if-shell" ] || $(tq "$TMUX_REAL") -L $(tq "$ASW") set -p -t $(tq "$aswp") "\$ASW_FO" "\$ASW_FV"
+exec $(tq "$TMUX_REAL") "\$@"
+ASWEOF
+chmod +x "$aswd/flip-tmux"
+# <mark|-> [option value]: the pane done on 3 with that mark, or none for -, then accounts auto on
+# it, through flip-tmux writing that option as that value when given: its pid kept or not, then
+# the log's last line after its time
+asw_draft() {
+    local was
+    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
+        set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
+        set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
+        set -p -t "$aswp" @cockpit_bill_mod loaded \; \
+        set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' >/dev/null 2>&1
+    if [ "$1" = - ]; then "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_draft >/dev/null 2>&1
+    else "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_draft "$1" >/dev/null 2>&1; fi
+    until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
+        >/dev/null
+    was=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" COCKPIT_LOG="$aswd/log" \
+        ${2:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$2" ASW_FV="$3"} TMUX="$SOCKDIR/$ASW,0,0" \
+        "$COCKPIT_TUI_BIN" accounts auto "$aswp" \
+        >/dev/null 2>&1
+    if [ "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)" = "$was" ]; then
+        printf 'kept|'
+    else
+        printf 'restarted|'
+    fi
+    tail -n 1 "$aswd/log" 2>/dev/null | cut -d' ' -f2- | sed 's/stays, 3 closed [^:]*:/stays, 3 closed <d>:/'
+}
+aswrule="; auto mode restarts no pane someone may be typing in, and m restarts it by hand"
+aswleft="accounts auto $aswp: stays, 3 closed <d>: $aswp was not restarted under main:"
+is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that a prompt is typed" \
+    "kept|$aswleft a prompt is being typed in it$aswrule" "$(asw_draft '1 7:7')"
+is "#2673: auto mode restarts no pane with no draft mark, and logs that nobody can tell" \
+    "kept|$aswleft its claude has no draft mark from the account mod, so nobody can tell whether someone types in it$aswrule" \
+    "$(asw_draft -)"
+is "#2673: a draft mark that turns 1 before the restart's own tmux call leaves the pane" \
+    "kept|$aswleft a prompt is being typed in it$aswrule" "$(asw_draft '0 7:7' @cockpit_draft '1 7:7')"
+is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane no longer runs" \
+    "kept|$aswleft its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it$aswrule" \
+    "$(asw_draft '0 7:8')"
+is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
+    "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
+    "$(asw_draft '0 7:7' @panestate running)"
 end_block "$aswd" -L "$ASWO" -L "$ASW"
-unset -f asw_run
+unset -f asw_run asw_draft
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
@@ -31350,6 +31406,8 @@ chmod +x "$ammd/low"
 is "#2797: account-mod on a board below TUI_MIN writes nothing, its gate unasked, and exits 2 with the fix" \
     "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$(AMM_PID="$ammpid" AMM_BIN="$ammd/low" amm_run "$amma" loaded) $(amm_opts)"
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
+    set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 # #2797: a board whose hook knows no launch, as an older board's, and one on another hook ABI,
 # which refuses every hook verb with 3, write no word and exit 2 with the fix. The ABI and its fix
 # come from scripts/lib/tui.sh, so a bump of HOOK_ABI needs no edit here (#2672).
@@ -31369,12 +31427,14 @@ unset amm_ha amm_am
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 unset -f ammg
-ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
+ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|draft 0|1|-|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
-ammo="$ammo $(amm_run "$amma" on) $(amm_run "$amma" refused 2) $(amm_opts)"
-is "account-mod refuses a word it does not know and writes nothing (#1817)" \
-    "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/" "$ammo"
+ammo="$ammo $(amm_run "$amma" on) $(amm_run "$amma" refused 2)"
+ammo="$ammo $(amm_run "$amma" draft 2) $(amm_run "$amma" draft) $(amm_opts)"
+ammo="$ammo $("$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_draft}' 2>/dev/null | paste -sd' ')"
+is "account-mod refuses a word it does not know and writes nothing (#1817, #2673)" \
+    "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/ $amma= $ammb=" "$ammo"
 # The second pane's bill stays: held unsets the first pane's alone.
 "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_bill 2 \; set -p -t "$amma" @cockpit_bill_file "$ammd/t" \; \
     set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$ammb" @cockpit_bill 3 >/dev/null 2>&1
@@ -40494,8 +40554,20 @@ echo "== agent-state session: a nested claude -p leaves the pane's session id (#
 # Since #1992 a nested claude -p's hooks stop at the launch gate, before session or Stop's
 # sub-reconcile runs a plugin: the Rust gate inside those verbs is hook::tests' unit test.
 if need_tmux "agent-state session under a nested claude -p"; then :; else
-NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h"
+NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h" "$NSD/cut"
 cp "$(command -v bash)" "$NSD/bin/claude"
+# #2673: a tmux first on PATH under which a call that writes @cockpit_draft loses its sets, as when
+# tmux's format time limit cuts both copies, which -q hides: the call runs on from its
+# display-message, or does nothing when it has none.
+cat > "$NSD/cut/tmux" <<'EOF_CUT'
+#!/bin/sh
+case " $* " in
+    *" @cockpit_draft "*) while [ $# -gt 0 ] && [ "$1" != display-message ]; do shift; done
+        [ $# -gt 0 ] || exit 0 ;;
+esac
+exec "$NS_TMUX" "$@"
+EOF_CUT
+chmod +x "$NSD/cut/tmux"
 cat > "$NSD/ns.sh" <<'EOF_NS'
 # This runs in a bash of its own, with no feed: <<< hands the payload over whole before the
 # hook starts, so a hook that stops at the launch gate cuts no writer off (#1861).
@@ -40530,6 +40602,18 @@ case $1 in
             printf '%s ' "$?" >> "$NS_MARK.rc"
         done
         echo ok > "$NS_MARK"; exit 0 ;;
+    dr) env -u CLAUDE_PID "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.bad"
+        echo "$?" > "$NS_MARK.badrc"
+        CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.own"
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -d
+        tmux show-options -pqv -t "$TMUX_PANE" @cockpit_draft > "$NS_MARK.kept"
+        CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft - 2>> "$NS_MARK.own"
+        echo "$?" > "$NS_MARK.unrc"; echo ok > "$NS_MARK" ;;
+    -d) CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 0 2> "$NS_MARK.err"
+        echo "$?" > "$NS_MARK.rc"; exit 0 ;;
+    dk) NS_TMUX=$(command -v tmux) PATH="${NS_SH%/*}/cut:$PATH" CLAUDE_PID=$$ \
+            "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.err"
+        echo "$?" > "$NS_MARK.rc"; echo ok > "$NS_MARK" ;;
 esac
 exec sleep 600
 EOF_NS
@@ -40590,7 +40674,30 @@ ns_b8=$(tmux display -p -t "$NSP8" '#{@cockpit_bill_mod}|#{@cockpit_bill_said}')
 is "a nested claude -p's account-mod words leave the marks of the pane's own claude (#2797)" \
     "loaded $ns_c8|on 2|rc 3 3 3 |3|own" \
     "${ns_b8%%:*}|${ns_b8#*|}|rc $(cat "$NSD/m8.rc")|$(grep -c 'a nested claude marks nothing' "$NSD/m8.err")|own$(cat "$NSD/m8.own")"
-for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8"; do tmux kill-window -t "$ns_p"; done
+# #2673: the draft mark is one more account-mod word, behind the same launch gate. The pane's own
+# claude first writes it with no CLAUDE_PID, which names no claude: exit 1 and why. Then it writes
+# 1 for itself, and a claude -p it runs, which inherited TMUX_PANE, writes 0 for its own pid: the
+# pane keeps the 1 that names its own claude, and the claude -p's word exits 3 with its line.
+# Last the pane's own claude writes -, which unsets the mark.
+NSP9=$(ns_pane "$NSD/m9" - dr)
+until_file "$NSD/m9" ok
+ns_m9=$(cat "$NSD/m9.kept")
+ns_c9=$(tmux display -p -t "$NSP9" '#{pane_pid}')
+is "#2673: account-mod draft with no CLAUDE_PID writes nothing, exits 1 and says why" \
+    "rc 1:1" "rc $(cat "$NSD/m9.badrc"):$(grep -c 'CLAUDE_PID is not set, so draft was not written' "$NSD/m9.bad")"
+is "#2673: a nested claude -p's draft mark leaves the 1 of the pane's own claude" \
+    "1 $ns_c9:rc 3:empty own:a nested claude marks nothing" \
+    "${ns_m9%%:*}:rc $(cat "$NSD/m9.rc"):empty own$(cat "$NSD/m9.own"):$(grep -o 'a nested claude marks nothing' "$NSD/m9.err")"
+is "#2673: account-mod draft - unsets the draft mark" "rc 0:" \
+    "rc $(cat "$NSD/m9.unrc"):$(tmux show-option -pqv -t "$NSP9" @cockpit_draft)"
+# #2673: the pane's own claude writes 1 under the cutting tmux: the call reads the mark back, finds
+# none, exits 4 and says what it read, and the pane keeps no mark.
+NSP10=$(ns_pane "$NSD/m10" - dk)
+until_file "$NSD/m10" ok
+is "#2673: account-mod draft whose sets tmux lost exits 4 and says what the mark reads" \
+    "rc 4:1:" \
+    "rc $(cat "$NSD/m10.rc"):$(grep -cF "reads [] on $NSP10, so draft 1 was not written" "$NSD/m10.err"):$(tmux show-option -pqv -t "$NSP10" @cockpit_draft)"
+for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8" "$NSP9" "$NSP10"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
