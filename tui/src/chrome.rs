@@ -162,14 +162,14 @@ pub fn more(th: &Theme, n: usize) -> Line<'static> {
 }
 
 /// One option as [`question`] draws it: the label, the note wrapped in full
-/// under it, and the mark before it (the panel's ★, or a blank). The badges go
-/// after the label, joined by a dot, and each set of meta parts on its own dim
-/// lines under the note, its parts joined by a dot; the panel passes none of either.
+/// under it, and the mark before it (the panel's ★, or a blank). The badge goes
+/// after the label, and each set of meta parts on its own dim lines under the
+/// note, its parts joined by a dot; the panel passes neither.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
-    pub badges: Vec<String>,
+    pub badge: Option<String>,
     pub meta: Vec<Vec<Span<'static>>>,
 }
 
@@ -238,14 +238,13 @@ pub fn question(
             let mark = format!("{} ", r.mark);
             let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
             let pad = " ".repeat(lead(th, i == sel, i + 1, &mark).width());
-            if !r.badges.is_empty() {
+            if let Some(badge) = &r.badge {
                 // after the label's last line while it fits, else wrapped under the label
-                let badge = r.badges.join(&sep);
                 let last = out.len() - 1;
                 if out[last].width() + 2 + badge.width() <= tw {
                     out[last].spans.push(Span::styled(format!("  {badge}"), Style::new().fg(th.accent)));
                 } else {
-                    out.extend(many(&badge, tw, &pad, Style::new().fg(th.accent)));
+                    out.extend(many(badge, tw, &pad, Style::new().fg(th.accent)));
                 }
             }
             if !r.note.is_empty() {

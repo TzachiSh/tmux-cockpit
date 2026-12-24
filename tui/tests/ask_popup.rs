@@ -758,16 +758,17 @@ fn tagged() -> Ask {
     }
 }
 
-/// #1505: a tagged option shows its text without the tags, then under the text, at its column,
+/// #1505: a tagged option shows its text without the tags but its `qty`, then under the text, at its column,
 /// the risk and the undo on one line and the agent's reason on the next. The option tagged
 /// `risk: high` and `undo: no` takes no star, though the agent recommends it. One line under the
 /// question says the tags are the agent's own. An untagged option shows none of it.
 #[test]
 fn a_tagged_option_shows_its_lines_under_it() {
     let s = draw(80, 24, &Theme::fixed(), &Popup::open(tagged()));
-    for tag in ["[rec", "[risk", "[undo", "[qty", "files 3"] {
+    for tag in ["[rec", "[risk", "[undo"] {
         assert!(!s.contains(tag), "{tag:?} is drawn:\n{s}");
     }
+    assert!(s.contains("squash-merge it at the head [qty: files 3]"), "{s}");
     assert!(line_of(&s, "( ) Merge").trim_end_matches(['"', ' ', '│']).ends_with("Merge"), "{s}");
     assert!(!s.contains("recommended"), "{s}");
     let (risk, why) = ("risk: high · can't be undone", "agent suggests: CI green at the head");
@@ -785,14 +786,13 @@ fn a_tagged_option_shows_its_lines_under_it() {
     );
 }
 
-/// #1505: each tag alone shows only its own lines, and a `qty` alone draws the option exactly as
-/// an untagged one. A recommendation alone takes the star, says no risk was given and gives the
-/// agent's reason.
+/// #1505: each tag alone shows only its own lines. A recommendation alone takes the star, says no
+/// risk was given and gives the agent's reason.
 #[test]
 fn each_tag_alone_shows_only_its_part() {
     let th = Theme::fixed();
     let plain = draw(80, 24, &th, &single("Go", "go on"));
-    let rows: [(&str, Option<&str>, &[&str]); 8] = [
+    let rows: [(&str, Option<&str>, &[&str]); 7] = [
         (
             "[rec: the safe one]",
             Some("★ recommended"),
@@ -803,7 +803,6 @@ fn each_tag_alone_shows_only_its_part() {
         ("[risk: high]", None, &["risk: high"]),
         ("[undo: yes]", None, &["can be undone"]),
         ("[undo: no]", None, &["can't be undone"]),
-        ("[qty: files 3]", None, &[]),
         ("", None, &[]),
     ];
     for (tag, badge, meta) in rows {
@@ -837,6 +836,60 @@ fn a_risky_or_final_option_takes_no_star() {
         assert!(!s.contains("recommended") && !s.contains("risk not given"), "{tags}:\n{s}");
         assert!(s.contains("agent suggests: x"), "{tags}:\n{s}");
     }
+}
+
+/// #1505 review: a `qty` is shown in the text as the agent wrote it until the bars read it,
+/// before, between or after the other tags, which are still read.
+#[test]
+fn a_qty_stays_in_the_text_and_the_other_tags_are_read() {
+    for d in [
+        "go on [qty: files 3] [risk: high]",
+        "go on [risk: high] [qty: files 3]",
+        "go on [undo: no] [qty: files 3] [risk: high]",
+    ] {
+        let s = draw(80, 24, &Theme::fixed(), &single("Go", d));
+        assert!(s.contains("go on [qty: files 3]") && s.contains("risk: high"), "{d}:\n{s}");
+        assert!(!s.contains("[risk") && !s.contains("[undo"), "{d}:\n{s}");
+    }
+}
+
+/// #1505 review: tags on the line under the text are read: the risky option takes no star,
+/// shows its risk and its reason, and keeps no tag in its text.
+#[test]
+fn tags_after_a_line_break_are_read() {
+    let d = "squash-merge it at the head\n[risk: high] [rec: CI green]";
+    let s = draw(80, 24, &Theme::fixed(), &single("Go", d));
+    assert!(!s.contains("[risk") && !s.contains("[rec"), "{s}");
+    assert!(!s.contains("recommended") && !s.contains("risk not given"), "{s}");
+    assert!(s.contains("risk: high") && s.contains("agent suggests: CI green"), "{s}");
+}
+
+/// #1505 review: a `[risk:` or `[undo:` the parse left in the text takes the star away, and the
+/// popup does not say no risk was given.
+#[test]
+fn an_unread_risk_or_undo_takes_the_star_away() {
+    for d in ["go on [risk: hgh] [rec: fast]", "go on [undo: nah] [rec: fast]"] {
+        let s = draw(80, 24, &Theme::fixed(), &single("Go", d));
+        assert!(!s.contains("recommended") && !s.contains("risk not given"), "{d}:\n{s}");
+        assert!(s.contains("agent suggests: fast"), "{d}:\n{s}");
+    }
+}
+
+/// #1505 review: a line break in the agent's reason is a space between its words.
+#[test]
+fn a_line_break_in_a_reason_is_a_space() {
+    let s = draw(80, 24, &Theme::fixed(), &single("Go", "go on [rec: CI\ngreen]"));
+    assert!(s.contains("agent suggests: CI green"), "{s}");
+}
+
+/// #1505 review: at 40 columns, the phone layout, a badge that does not fit after its label goes
+/// under it, at the label's column.
+#[test]
+fn a_badge_that_does_not_fit_goes_under_the_label() {
+    let label = "rebase onto master";
+    let s = draw(40, 24, &Theme::fixed(), &single(label, "go on [rec: fast]"));
+    assert!(!line_of(&s, label).contains("recommended"), "{s}");
+    assert_eq!(column(&s, "★ recommended"), column(&s, label), "{s}");
 }
 
 /// #1505: a question with no tag the popup shows has no line about tags.
@@ -900,7 +953,7 @@ fn the_ascii_tier_shows_the_ascii_star() {
 /// text's column; the reason starts its own line under the risk and the undo, and a reason wider
 /// than the line wraps whole.
 #[test]
-fn badges_and_parts_wrap_at_45_columns() {
+fn a_badge_and_parts_wrap_at_45_columns() {
     let th = Theme::fixed();
     let label = "a label long enough to fill most";
     let s = draw(45, 24, &th, &single(label, "go on [rec: CI green] [risk: low] [undo: yes]"));
@@ -915,12 +968,12 @@ fn badges_and_parts_wrap_at_45_columns() {
     assert!(!line_of(&s, "word12").contains("can be undone"), "{s}");
 }
 
-/// #1505: the tagged question at 80 and 45 columns and in the ascii tier, the cursor on the
+/// #1505: the tagged question at 80, 45 and 40 columns and in the ascii tier, the cursor on the
 /// option with every tag.
 #[test]
 fn tag_goldens() {
     let p = Popup::open(tagged());
-    for w in [80, 45] {
+    for w in [80, 45, 40] {
         golden(&format!("ask-popup-tags-{w}"), &draw(w, 20, &Theme::fixed(), &p));
     }
     let ascii = Theme {
@@ -1002,8 +1055,7 @@ fn shows_cursor(p: &Popup, s: usize, scr: &str) -> bool {
 /// the head's first and last line, and on the check every row, are on screen at some point. R2:
 /// moving one way the top never goes back, and a move onto or off an option with a preview moves
 /// the cursor the key's way. R3: after every key, and R4 after the resize, the cursor's option, or
-/// for the first option the head,
-/// has a line on screen.
+/// for the first option the head, has a line on screen.
 #[test]
 fn walking_every_shape_keeps_the_scroll_rules() {
     const SHAPES: usize = 18;

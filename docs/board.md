@@ -778,10 +778,10 @@ An option's tags ([ask.md, "Tags"](ask.md#tags)) are not shown as text. Under it
 a dim line reads `risk: <level> · can't be undone` (or `can be undone`), each part only when its
 tag is there, and the next reads `agent suggests: <reason>` for a `rec` tag. `★ recommended`
 follows the label of a `rec` option (`*` in ascii), but not of one tagged `risk: high` or
-`undo: no`, and a starred option with no `risk` tag reads `risk not given`. `risk: high` takes
-the warning colour. A question whose options carry any of these has one line under its text,
-`tags are the agent's own, not checked`. A tag that is not well formed stays in the text as
-written.
+`undo: no`, nor of one whose text keeps a `[risk:` or `[undo:` that is not well formed. A
+starred option with no `risk` tag reads `risk not given`. `risk: high` takes the warning colour.
+A question whose options carry any of these has one line under its text, `tags are the agent's
+own, not checked`. A `qty` tag, and a tag that is not well formed, stay in the text as written.
 
 | key | does |
 |-----|------|

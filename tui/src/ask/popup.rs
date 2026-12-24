@@ -83,19 +83,17 @@ fn mark(multi: bool, picked: bool) -> &'static str {
     }
 }
 
-/// An option's tags as the popup shows them (#1505): the badges after its label, then the sets of
+/// An option's tags as the popup shows them (#1505): the badge after its label, then the sets of
 /// parts under its description, each on lines of its own: the risk and the undo first, then the
-/// agent's reason. The star goes only on an option the agent did not tag `risk: high` or
-/// `undo: no`, and a starred option with no risk tag says so. `risk: high` takes the warning
-/// colour. Every word the popup shows for a tag is here; a `qty` is not shown.
-fn tag_words(th: &Theme, t: &Tags) -> (Vec<String>, Vec<Vec<Span<'static>>>) {
+/// agent's reason, a line break in it a space. The star goes only on an option the agent did not
+/// tag `risk: high` or `undo: no`, and whose `text` holds no `[risk:` or `[undo:` the parse
+/// left there; a starred option with no risk tag says so. `risk: high` takes the warning colour.
+/// Every word the popup shows for a tag is here; a `qty` stays in the text.
+fn tag_words(th: &Theme, t: &Tags, text: &str) -> (Option<String>, Vec<Vec<Span<'static>>>) {
     let dim = Style::new().fg(th.meta);
-    let starred = t.rec.is_some() && t.risk != Some(Risk::High) && t.undo != Some(false);
-    let badges = if starred {
-        vec![format!("{} recommended", th.g.star)]
-    } else {
-        vec![]
-    };
+    let unread = text.contains("[risk:") || text.contains("[undo:");
+    let starred = t.rec.is_some() && !unread && t.risk != Some(Risk::High) && t.undo != Some(false);
+    let badge = starred.then(|| format!("{} recommended", th.g.star));
     let mut risk = vec![];
     match t.risk {
         Some(r) => {
@@ -117,9 +115,10 @@ fn tag_words(th: &Theme, t: &Tags) -> (Vec<String>, Vec<Vec<Span<'static>>>) {
         meta.push(risk);
     }
     if let Some(why) = &t.rec {
-        meta.push(vec![Span::styled(format!("agent suggests: {}", clean(why)), dim)]);
+        let why = clean(&why.replace('\n', " "));
+        meta.push(vec![Span::styled(format!("agent suggests: {why}"), dim)]);
     }
-    (badges, meta)
+    (badge, meta)
 }
 
 /// The line under a question whose options carry tags the popup shows (#1505): the agent wrote
@@ -327,12 +326,12 @@ impl Popup {
             .enumerate()
             .map(|(i, o)| {
                 let (text, t) = tags::option_tags(&o.description);
-                let (badges, meta) = tag_words(th, &t);
+                let (badge, meta) = tag_words(th, &t, &text);
                 chrome::Row {
                     label: clean(&o.label),
                     note: clean_lines(&text),
                     mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
-                    badges,
+                    badge,
                     meta,
                 }
             })

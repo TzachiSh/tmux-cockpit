@@ -1,14 +1,15 @@
 //! The option tags (#1505, D2 in docs/ask.md "Tags"): read off the end of an option's
-//! description, so the popup can show the text apart from the agent's recommendation, risk,
-//! undo and quantity.
+//! description, so the popup can show the text apart from the agent's recommendation, risk
+//! and undo.
 //!
 //! The parse is strict and guesses nothing. Each tag has the one form the doc's table gives:
-//! the lower-case name, a colon, exactly one space and the value, as in `[risk: low]`. So `[Risk: low]`, `[risk:low]`, `[risk:  low]`, `[ risk: low]` and an
-//! unknown name are not tags. Only `rec`'s reason is trimmed, and it must not be empty after
-//! that. No tag value holds `[` or `]`, since a group runs from its last `[` to the closing `]`.
-//! A `qty` is a name, one space, then the number and the unit with nothing between them.
-//! A group follows one or more spaces (not a tab), or starts the description, and the spaces
-//! between groups and after the last one are not text.
+//! the lower-case name, a colon, exactly one space and the value, as in `[risk: low]`. So
+//! `[Risk: low]`, `[risk:low]`, `[risk:  low]`, `[ risk: low]` and an unknown name are not
+//! tags. Only `rec`'s reason is trimmed, and it must not be empty after that. No tag value
+//! holds `[` or `]`, since a group runs from its last `[` to the closing `]`. A group follows
+//! spaces or line breaks (not a tab), or starts the description, and the spaces and line breaks
+//! between groups and after the last one are not text. A `[qty: ...]` group is passed over and
+//! stays in the text as written, until the bars read it.
 
 /// An option's tags. A tag the agent did not give is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -16,7 +17,6 @@ pub struct Tags {
     pub rec: Option<String>,
     pub risk: Option<Risk>,
     pub undo: Option<bool>,
-    pub qty: Option<Qty>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,31 +26,37 @@ pub enum Risk {
     High,
 }
 
-/// `[qty: <name> <number><unit>]`: `<name>` is `[a-z][a-z0-9_-]*`, `<number>`
-/// `[0-9]+(\.[0-9]+)?` and finite, `<unit>` `[a-z%]*`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Qty {
-    pub name: String,
-    pub value: f64,
-    pub unit: String,
-}
+/// Spaces and line breaks: what may come before a group, between groups and after the last.
+const GAP: [char; 2] = [' ', '\n'];
 
-/// The description's text before its tags, trimmed of trailing spaces, and the tags. The
-/// groups are read from the end; the first that is not a well-formed tag, or repeats one
-/// already read, stops the parse, and it stays text with everything before it.
+/// The description's text before its tags, trimmed of trailing spaces and line breaks, and the
+/// tags. The groups are read from the end; the first that is not a well-formed tag, or repeats
+/// one already read, stops the parse, and it stays text with everything before it. A `qty`
+/// group is passed over and stays in the text, after the rest, a space before each.
 pub fn option_tags(description: &str) -> (String, Tags) {
     let mut tags = Tags::default();
-    let mut rest = description.trim_end_matches(' ');
+    let mut kept = vec![];
+    let mut rest = description.trim_end_matches(GAP);
     while let Some(open) = rest.rfind('[') {
-        if !rest.ends_with(']') || (open > 0 && !rest[..open].ends_with(' ')) {
+        if !rest.ends_with(']') || (open > 0 && !rest[..open].ends_with(GAP)) {
             break;
         }
-        if !take(&mut tags, &rest[open + 1..rest.len() - 1]) {
+        let inner = &rest[open + 1..rest.len() - 1];
+        if inner.starts_with("qty: ") {
+            kept.push(&rest[open..]);
+        } else if !take(&mut tags, inner) {
             break;
         }
-        rest = rest[..open].trim_end_matches(' ');
+        rest = rest[..open].trim_end_matches(GAP);
     }
-    (rest.to_string(), tags)
+    let mut text = rest.to_string();
+    for g in kept.iter().rev() {
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(g);
+    }
+    (text, tags)
 }
 
 /// Reads one group's inside into `t`: false when it is not a tag or `t` already holds it.
@@ -62,7 +68,6 @@ fn take(t: &mut Tags, inner: &str) -> bool {
         "rec" => set(&mut t.rec, rec(value)),
         "risk" => set(&mut t.risk, risk(value)),
         "undo" => set(&mut t.undo, undo(value)),
-        "qty" => set(&mut t.qty, qty(value)),
         _ => false,
     }
 }
@@ -100,40 +105,9 @@ fn undo(v: &str) -> Option<bool> {
     }
 }
 
-fn qty(v: &str) -> Option<Qty> {
-    let (name, amount) = v.split_once(' ')?;
-    let mut chars = name.chars();
-    let named = chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
-    let end = amount.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(amount.len());
-    let (number, unit) = amount.split_at(end);
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let numeric = match number.split_once('.') {
-        Some((whole, frac)) => digits(whole) && digits(frac),
-        None => digits(number),
-    };
-    if !(named && numeric && unit.chars().all(|c| c.is_ascii_lowercase() || c == '%')) {
-        return None;
-    }
-    let value = number.parse::<f64>().ok().filter(|v| v.is_finite())?;
-    Some(Qty {
-        name: name.to_string(),
-        value,
-        unit: unit.to_string(),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn q(name: &str, value: f64, unit: &str) -> Qty {
-        Qty {
-            name: name.into(),
-            value,
-            unit: unit.into(),
-        }
-    }
 
     /// A fixed-seed xorshift, as tui/tests/ask_popup.rs's.
     struct Rng(u64);
@@ -210,44 +184,22 @@ mod tests {
                     ..Tags::default()
                 },
             ),
-            (
-                "[qty: p-95_ms 12.5ms]",
-                Tags {
-                    qty: Some(q("p-95_ms", 12.5, "ms")),
-                    ..Tags::default()
-                },
-            ),
-            (
-                "[qty: files 3]",
-                Tags {
-                    qty: Some(q("files", 3.0, "")),
-                    ..Tags::default()
-                },
-            ),
-            (
-                "[qty: cpu 40%]",
-                Tags {
-                    qty: Some(q("cpu", 40.0, "%")),
-                    ..Tags::default()
-                },
-            ),
         ];
         for (tag, want) in rows {
             assert_eq!(option_tags(&format!("Merge it {tag}")), ("Merge it".to_string(), want), "{tag}");
         }
     }
 
-    /// #1505: the four tags together are read in each of their 24 orders.
+    /// #1505: the three tags together are read in each of their 6 orders.
     #[test]
-    fn all_four_tags_read_in_any_order() {
-        const TAGS: [&str; 4] = ["[rec: the safe one]", "[risk: medium]", "[undo: no]", "[qty: lines 120]"];
+    fn all_three_tags_read_in_any_order() {
+        const TAGS: [&str; 3] = ["[rec: the safe one]", "[risk: medium]", "[undo: no]"];
         let want = Tags {
             rec: Some("the safe one".into()),
             risk: Some(Risk::Medium),
             undo: Some(false),
-            qty: Some(q("lines", 120.0, "")),
         };
-        for n in 0..24 {
+        for n in 0..6 {
             let (mut pool, mut k, mut order) = (TAGS.to_vec(), n, Vec::new());
             while !pool.is_empty() {
                 let len = pool.len();
@@ -256,6 +208,52 @@ mod tests {
             }
             let d = format!("Keep the lane {}", order.join(" "));
             assert_eq!(option_tags(&d), ("Keep the lane".to_string(), want.clone()), "{d}");
+        }
+    }
+
+    /// #1505 review: a `qty` group before, between or after the others is passed over and stays
+    /// in the text, after the rest, and the tags around it are read. A malformed one is passed
+    /// over too, and one after a group that stops the parse stays after it.
+    #[test]
+    fn a_qty_group_stays_text_and_the_parse_goes_on() {
+        let high = Tags {
+            risk: Some(Risk::High),
+            ..Tags::default()
+        };
+        let both = Tags {
+            undo: Some(false),
+            risk: Some(Risk::High),
+            ..Tags::default()
+        };
+        let rows = [
+            ("Go [qty: files 3] [risk: high]", "Go [qty: files 3]", high.clone()),
+            ("Go [risk: high] [qty: files 3]", "Go [qty: files 3]", high.clone()),
+            ("Go [undo: no] [qty: files 3] [risk: high]", "Go [qty: files 3]", both),
+            ("Go [qty: a 1] [risk: high] [qty: b 2]", "Go [qty: a 1] [qty: b 2]", high.clone()),
+            ("Go [qty: Size 5 s] [risk: high]", "Go [qty: Size 5 s]", high),
+            ("Go [note] [qty: a 1]", "Go [note] [qty: a 1]", Tags::default()),
+            ("[qty: files 3]", "[qty: files 3]", Tags::default()),
+        ];
+        for (d, text, want) in rows {
+            assert_eq!(option_tags(d), (text.to_string(), want), "{d}");
+        }
+    }
+
+    /// #1505 review: a line break before, between or after the groups is as a space, so a group
+    /// on the line under the text is read.
+    #[test]
+    fn a_line_break_before_a_group_is_a_space() {
+        let want = Tags {
+            rec: Some("CI green".into()),
+            risk: Some(Risk::High),
+            ..Tags::default()
+        };
+        for d in [
+            "squash-merge it at the head\n[risk: high] [rec: CI green]",
+            "squash-merge it at the head [risk: high]\n[rec: CI green]",
+            "squash-merge it at the head\n[risk: high]\n[rec: CI green]\n",
+        ] {
+            assert_eq!(option_tags(d), ("squash-merge it at the head".to_string(), want.clone()), "{d:?}");
         }
     }
 
@@ -279,7 +277,11 @@ mod tests {
     /// still read.
     #[test]
     fn a_malformed_tag_stops_the_parse_and_stays_text() {
-        let mut rows: Vec<String> = [
+        let want = Tags {
+            undo: Some(true),
+            ..Tags::default()
+        };
+        for bad in [
             "[risk: huge]",
             "[risk: Low]",
             "[risk:  low]",
@@ -289,27 +291,8 @@ mod tests {
             "[rec:    ]",
             "[rec: a]b]",
             "[rec: see [1]]",
-            "[qty: 9x 5s]",
-            "[qty: Size 5s]",
-            "[qty: a.b 5s]",
-            "[qty: size .5s]",
-            "[qty: size 5.s]",
-            "[qty: size 5.5.5s]",
-            "[qty: size s]",
-            "[qty: size 5S]",
-            "[qty: size 5 s]",
-            "[qty: size  5s]",
             "[qty:  size 5s]",
-            "[qty: size]",
-        ]
-        .map(String::from)
-        .to_vec();
-        rows.push(format!("[qty: size {}]", "9".repeat(400)));
-        let want = Tags {
-            undo: Some(true),
-            ..Tags::default()
-        };
-        for bad in rows {
+        ] {
             let d = format!("Go {bad} [undo: yes]");
             assert_eq!(option_tags(&d), (format!("Go {bad}"), want.clone()), "{d}");
         }
@@ -380,14 +363,6 @@ mod tests {
                     ..Tags::default()
                 },
             ),
-            (
-                "[qty: a 1s]",
-                "[qty: a 2s]",
-                Tags {
-                    qty: Some(q("a", 2.0, "s")),
-                    ..Tags::default()
-                },
-            ),
         ];
         for (first, second, want) in rows {
             let d = format!("Go {first} {second}");
@@ -453,8 +428,8 @@ mod tests {
     }
 
     /// #1505: generated text, with each tag present or not, in any order, one or two spaces
-    /// apart and up to two after, comes back as the text and the tags. The words hold
-    /// brackets but no colon, so the text never ends in a tag.
+    /// apart and up to two after, comes back as the text and the tags, a `qty` after the text.
+    /// The words hold brackets but no colon, so the text never ends in a tag.
     #[test]
     fn generated_text_and_tags_round_trip() {
         const WORDS: [&str; 8] = ["go", "merge", "中文", "😀", "a[b", "c]", "[risk", "low"];
@@ -464,6 +439,7 @@ mod tests {
             let text = (0..n).map(|_| r.pick(&WORDS)).collect::<Vec<_>>().join(" ");
             let mut want = Tags::default();
             let mut groups = Vec::new();
+            let mut shown = text.clone();
             if r.range(0, 1) == 1 {
                 let why = r.pick(&["CI green", "the 中文 path", "x"]);
                 want.rec = Some(why.to_string());
@@ -482,10 +458,11 @@ mod tests {
             if r.range(0, 1) == 1 {
                 let name = r.pick(&["size", "p-95", "cost_usd"]);
                 let whole = r.range(0, 999);
-                let (frac, part) = [("", 0.0), (".5", 0.5), (".25", 0.25), (".75", 0.75)][r.range(0, 3)];
+                let frac = r.pick(&["", ".5", ".25", ".75"]);
                 let unit = r.pick(&["", "s", "%", "kb"]);
-                want.qty = Some(q(name, whole as f64 + part, unit));
-                groups.push(format!("[qty: {name} {whole}{frac}{unit}]"));
+                let g = format!("[qty: {name} {whole}{frac}{unit}]");
+                shown = format!("{text} {g}");
+                groups.push(g);
             }
             for i in (1..groups.len()).rev() {
                 let j = r.range(0, i);
@@ -497,7 +474,7 @@ mod tests {
                 d.push_str(g);
             }
             d.push_str(&" ".repeat(r.range(0, 2)));
-            assert_eq!(option_tags(&d), (text, want), "{d}");
+            assert_eq!(option_tags(&d), (shown, want), "{d}");
         }
     }
 }
