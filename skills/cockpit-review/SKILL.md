@@ -27,8 +27,8 @@ Read the exit code:
   comments stay pinned, and running this again resumes them), discarded, or
   approved. Say so in one line and continue with what you were doing.
 - **1**: the popup could not open (no client that can show a popup is attached
-  to the pane's session, tmux refuses the popup, the pane is gone, no session
-  dir could be made),
+  to the pane's session, tmux refuses the popup, a popup is already open where
+  the review would show, the pane is gone, no session dir could be made),
   revdiff is not installed or failed, git refuses the repo, or no review could
   be opened (the reason is on stderr).
   Report stderr verbatim. Do not retry.
