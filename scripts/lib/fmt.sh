@@ -279,7 +279,8 @@ popup_cells() {               # <var> <value> <whole>
 #   popup is up, its popup_key_cb takes every key and mouse event (popup.c:392-401, :430-456),
 #   and server_client_handle_key0 returns before the key tables (server-client.c:1792-1799).
 #   tmux-review --request is no key press: run from an agent while a popup is up on the
-#   client, it gets 0 here and no popup.
+#   client, it gets 0 here and no popup, and request() tells that by the rc file its popup
+#   never made (#2768).
 # - Another overlay (cmd-display-menu.c:596). In 3.8 the popup is the only one: popup.c:658 is
 #   the one caller of server_client_set_overlay.
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and

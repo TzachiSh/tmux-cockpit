@@ -977,16 +977,20 @@ until_out() {                 # <pattern> <cmd...>
     done
     return 1
 }
-# accounts_shut <socket> <outer target>: prints shut once tm's accounts popup is gone from the
-# outer pane that shows the client: its border, titled " accounts " (scripts/tm), has left the
-# screen. A key the closing popup takes is lost (#2776), and the picker's own rows are no sign:
-# it leaves its alternate screen as it exits, and the popup stays open until tm's last line ran.
-accounts_shut() {
-    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null) in
-        *" accounts "*) ;;
+# popup_shut <socket> <outer target> <title>: prints shut once the popup with that border title is
+# gone from the outer pane that shows the client. A key the closing popup takes is lost (#2776),
+# and what the popup's command drew is no sign: a picker leaves its alternate screen as it exits,
+# and the popup stays open until the command's last line ran. Lines that hold "cockpit: " are left
+# out: a status-line message says that and can hold the title's word, as "the board exited" holds
+# board, and no border line does. accounts_shut is tm's accounts popup, titled " accounts "
+# (scripts/tm).
+popup_shut() {
+    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null | grep -vF 'cockpit: ') in
+        *"$3"*) ;;
         *) echo shut ;;
     esac
 }
+accounts_shut() { popup_shut "$1" "$2" ' accounts '; }   # <socket> <outer target>
 # Real tmux clients for a block's own server (#2627). rc_host <inner> <outer> <WxH> <session>...
 # attaches one real client to each <session> of the caller's server <inner>: client N runs in
 # window N of session rc on <outer>, a private server started here (-f /dev/null) and added to
@@ -2198,6 +2202,9 @@ until_cap "$MO" o '*New window*'
 # ##{pane_current_path} still reaches new-window as the pane's path: the new
 # window opens in the hostile directory itself.
 until_out '2' "$TMUX_REAL" -L "$MI" display-message -p -t t: '#{session_windows}' >/dev/null
+# tmux reads a new pane's folder only once it can read the pane's process: wait for it (#2690).
+until_out "$(printf '%q' "$MIHOSTILE")" "$TMUX_REAL" -L "$MI" display-message -p -t t: \
+    '#{pane_current_path}'
 is "and New window still opens in the pane's own directory" "$MIHOSTILE" \
    "$("$TMUX_REAL" -L "$MI" display-message -p -t t: '#{pane_current_path}')"
 # The sleep stays -- the assertion is that nothing ran, and an absence has no
@@ -3049,11 +3056,17 @@ is "an empty array after a 1 MB message is done" done "$(bgo @panestate)"
 # agent-state exits (opened read-write, so a writer gone at its guard cannot block the
 # release). The hook's read ends at the close of the payload's JSON value.
 BGF="$(mktmpd)/hold"; mkfifo "$BGF"; BGIN="${BGF%/*}/in"; mkfifo "$BGIN"
-bgheld() {                    # <payload> <end>: the Stop's hook on a held pipe
-    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <> "$BGF"; } > "$BGIN" &   # pipe kept: held stdin
+# The writer's stderr goes to held.err: a hook that closes the fifo before it reads all of the
+# payload leaves the writer's EPIPE there, not a stray line on par.sh's shard (#2562). The
+# writer opens the release fifo before its stdin, so a release sent before it reaches its read,
+# as after a write that failed at once, waits in the fifo and is not lost. A release lost says
+# "no release" there, 30 s later.
+bgread() { TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile; }
+bgheld() {                    # <payload> <end>: the Stop's hook (bgread) on a held pipe
+    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <&3 || echo 'no release' >&2; } 3<> "$BGF" \
+        > "$BGIN" 2> "${BGF%/*}/held.err" &   # pipe kept: held stdin
     local w=$!
-    TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
-        < "$BGIN" >/dev/null 2>&1
+    bgread < "$BGIN" >/dev/null 2>&1
     printf 'x\n' 1<> "$BGF"; wait "$w"; }
 bgst session "$BGU"; bgheld "$(bgstop "$BGT")" $'\n'
 is "a Stop with stdin held open past its newline still holds" "running|1" \
@@ -3063,6 +3076,13 @@ is "a Stop with stdin held open past its newline still holds" "running|1" \
 bgst session "$BGU"; bgheld "$(bgstop "$BGT")" ""
 is "a Stop with no newline and stdin held open is read to its close and holds" "running|1" \
     "$(bgo @panestate)|$(bgo @cockpit_bg)"
+# A hook that closes the fifo unread, with SIGPIPE ignored as on GitHub's runners: the 1 MB
+# writer, past the pipe's buffer, gets its EPIPE, and the error goes to held.err, not to the row.
+# The release, sent once the hook is done and before the failed writer reads it, still reaches it.
+rm -f "${BGF%/*}/held.err"
+is "#2562: a held writer the hook cuts off prints nothing, its broken pipe in held.err" "|1|0" \
+   "$( trap '' PIPE; bgread() { :; }; bgheld "$BGBIG" "" 2>&1 )|$(grep -c 'write error: Broken pipe' \
+       "${BGF%/*}/held.err" 2>/dev/null)|$(grep -c 'no release' "${BGF%/*}/held.err" 2>/dev/null)"
 # A slow pipe is not a stuck one (#743): a writer that pauses 3 s mid-payload, past the other
 # verbs' 2 s, is read whole within a Stop's 10 s and still holds.
 BGPL=$(bgstop "$BGT")
@@ -3115,7 +3135,7 @@ else
     skip_ "the feeder ends when its reader is gone, with SIGPIPE ignored (no timeout)"
     skip_ "a line sent while the feeder is blocked on a full pipe still ends it (no timeout)"
 fi
-unset -f bgfeed
+unset -f bgfeed bgread
 
 # Sticky states stay sticky: a subagent's PermissionRequest lands on the main pane.
 bgst session "$BGU"
@@ -17804,9 +17824,10 @@ echo "== tmux-review --request opens its popup on the pane's most recent client 
 # Three real clients from rc_host, C0 and C1 on session s and C2 on session t, and later a
 # control-mode client on s. The pane of s sits in a git repo, and session u has no client. tmux
 # is a shim that logs each display-popup and runs nothing, so --request returns at once and the
-# log names the client (-c) the popup was for. Every other call goes to the block's server. A key
-# typed on a client makes it the most recent: each row waits until tmux's best client, which
-# compares the same activity time, names it.
+# log names the client (-c) the popup was for. It leaves the review's rc empty, as a popup that
+# ran and was closed early does: no rc is a popup that never ran (#2768). Every other call goes
+# to the block's server. A key typed on a client makes it the most recent: each row waits until
+# tmux's best client, which compares the same activity time, names it.
 if need_tmux "--request's popup client"; then :; else
 PCS="cockpit-pc2630-$$"; PCO="cockpit-pc2630o-$$"; SOCKS="$SOCKS $PCS"; PCD=$(mktmpd)
 mkdir -p "$PCD/bin" "$PCD/st" "$PCD/r"
@@ -17830,7 +17851,8 @@ is "the block's pane is session s's, named by an exact target" "s" \
 cat > "$PCD/bin/tmux" <<PCEOF
 #!/bin/sh
 case "\$1" in
-    display-popup) printf '%s\n' "\$*" >> $(tq "$PCD/popups"); exit 0 ;;
+    display-popup) printf '%s\n' "\$*" >> $(tq "$PCD/popups")
+        for r in $(tq "$PCD/st")/tmux-cockpit/review/*/; do : > "\${r}rc"; done; exit 0 ;;
     list-clients) [ -z "\$PC_LCFAIL" ] || { echo "stand-in: list-clients failed" >&2; exit 1; } ;;
 esac
 exec $(tq "$TMUX_REAL") -L $(tq "$PCS") "\$@"
@@ -18888,14 +18910,15 @@ esac
 # (the suite's own shim technique) that answers `display-popup` by writing the
 # exit code the loop would have left behind -- 20 is ^S deliver -- and doing
 # nothing else. The human's whole review is then whatever the store already
-# holds when the popup "closes"; RQ_NO_RC=1 writes no rc at all, which is esc's
-# `leave` and a dropped popup alike.
+# holds when the popup "closes"; RQ_NO_RC=1 leaves rc empty, as the popup's script makes it
+# before the loop runs: a dropped popup.
 RQSESS="$RQSTATE/tmux-cockpit/review/${RQAP#%}-$(printf '%s' "$RQDIR" | cksum | cut -d' ' -f1)"
 RQSHIM=$(mktmpd)
 cat > "$RQSHIM/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
-    display-popup) [ -n "\${RQ_NO_RC:-}" ] || printf '%s\n' "\${RQ_RC:-20}" > "$RQSESS/rc"; exit 0 ;;
+    display-popup) : > "$RQSESS/rc"; [ -n "\${RQ_NO_RC:-}" ] || printf '%s\n' "\${RQ_RC:-20}" > "$RQSESS/rc"
+        exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
 esac
 exec "$TMUX_REAL" -L "$RQ" "\$@"
@@ -25802,9 +25825,10 @@ printf '%s\n' \
   "{\"type\":\"assistant\",\"timestamp\":\"2026-08-27T10:00:00.000Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"col1\tcol2\"}}]}}" \
   > "$TJH/.claude/projects/$TJSLUG/$TJUUID.jsonl"
 "$TMUX_REAL" -L "$TJ" kill-pane -t "$TJB" >/dev/null 2>&1
-"$TMUX_REAL" -L "$TJ" new-window -d -t t: -c "$TJW" 'exec -a claude sleep 3600' >/dev/null 2>&1
-TJT=$("$TMUX_REAL" -L "$TJ" list-panes -a -F '#{pane_id} #{pane_current_path}' |
-    awk -v d="$TJW" '$2==d{print $1; exit}')
+# -P names the pane: a list filtered by its folder missed it while tmux could not yet read
+# that folder (#2690). --rows needs no folder, as it finds the transcript by @cockpit_session.
+TJT=$("$TMUX_REAL" -L "$TJ" new-window -d -t t: -P -F '#{pane_id}' -c "$TJW" 'exec -a claude sleep 3600' \
+    2>/dev/null)
 "$TMUX_REAL" -L "$TJ" set -p -t "$TJT" @panestate running          >/dev/null 2>&1
 "$TMUX_REAL" -L "$TJ" set -p -t "$TJT" @cockpit_session "$TJUUID"  >/dev/null 2>&1
 is "a TAB in a tool_use keeps --rows at 8 fields" "8" \
@@ -29196,6 +29220,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account's auth status reads profiles from the empty anthropic-none (#2541)" \
         "$akh/.claude-4|$aknone" "$(grep -F "$akh/.claude-4|" "$akd/out.acd" 2>&1)"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    # The new window prints its line at the top while the closing popup still covers the middle,
+    # so that line is no sign the popup is gone: the next prefix y waits for it (#2780).
+    until_out shut accounts_shut "$AKO" o
     # #2541: with a file in anthropic-none's place, Add account's check has no answer. The window
     # says why, keeps the folder, puts no hooks in it and runs no auth status.
     rmdir "$aknone" && : > "$aknone"
@@ -29226,6 +29253,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
         "said|kept|no hooks|no check line|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    until_out shut accounts_shut "$AKO" o
     rm -rf "$akh/.claude-4"
     rm -f "$aknone"
     # #2606: akadd <why> runs Add account and prints whether the window said there is no word on
@@ -29254,6 +29282,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         esac
         printf '%s|%s' "$r" "$(( $(grep -c -F "$akh/.claude-4|" "$akd/out.acd") - n0 ))"
         "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+        until_out shut accounts_shut "$AKO" o
         rm -rf "$akh/.claude-4"
     }
     # #2606: the login leaves a settings.json that sets apiKeyHelper in the new folder (AKHELPER
@@ -33587,9 +33616,20 @@ echo "== pid_sig: a signal goes only to the process whose start time was read (#
 if [ ! -d /proc/self ]; then skip_ "pid_sig (no /proc to read a pending signal from)"
 else
 SQD=$(mktmpd); mkfifo "$SQD/r" "$SQD/p"; exec 7<>"$SQD/r" 8<>"$SQD/p"
-sq_pend() {                   # <pid> -> 1 if a TERM (bit 14, 0x4000) is pending for it, else 0
-    awk '/^(ShdPnd|SigPnd):/ { c = substr($2, 13, 1); if (c != "" && index("4567cdef", c)) t = 1 }
+# <pid> <status fields, an ERE> -> 1 if TERM (bit 14, 0x4000) shows in one of them, else 0
+sq_tbit() {
+    awk -v f="^($2):" '$0 ~ f { c = substr($2, 13, 1); if (c != "" && index("4567cdef", c)) t = 1 }
          END { print t + 0 }' "/proc/$1/status" 2>/dev/null
+}
+sq_pend() { sq_tbit "$1" 'ShdPnd|SigPnd'; }   # <pid> -> 1 if a TERM is pending for it, else 0
+# <pid>, a stopped decoy: TERM's bit in its SigBlk, SigCgt and SigIgn, and whether it has exec'd
+# its own script, for a red row's got. A TERM blocked before the exec is bash's own (make_child)
+# and no fault by itself; blocked and ignored too, it is dropped at the unblock (exit 0).
+sq_at() {
+    local x="not exec'd"
+    case $(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline") in *"read -r _ <"*) x="exec'd" ;; esac
+    printf 'TERM blocked %s, caught %s, ignored %s, %s' "$(sq_tbit "$1" SigBlk)" \
+        "$(sq_tbit "$1" SigCgt)" "$(sq_tbit "$1" SigIgn)" "$x"
 }
 sq_st() { awk '{sub(/.*\) /, ""); print $1}' "/proc/$1/stat" 2>/dev/null; }
 sq_c() {                      # <pid> -> its comm, or nothing
@@ -33625,16 +33665,20 @@ is "a pid that is no number: no signal, and said" "no signal: pid [1x]" "$(pid_s
 is "another start time under its number: no TERM, the one read said" \
    "no signal: start [$SQPS]|0" "$(pid_sig TERM "$SQP" 1)|$(sq_pend "$SQP")"
 is "its own start time: the TERM goes" "|1" "$(pid_sig TERM "$SQP" "$SQPS")|$(sq_pend "$SQP")"
-# its line waits in the fifo: without the TERM it reads it and exits 0
-printf '\n' >&8; [ "$(sq_c "$SQP")" = bash ] && kill -CONT "$SQP"; wait "$SQP" 2>/dev/null
-is "...and ends it once it runs on" "143" "$?"
+# its line waits in the fifo: without the TERM it reads it and exits 0. The row holds pid_sig's
+# answer to the CONT, and a red one also says what the decoy was at the CONT (#1726). A refused
+# CONT leaves the decoy stopped and the wait does not return, as before.
+sq_ctx=$(sq_at "$SQP")
+printf '\n' >&8; sq_k=$(pid_sig CONT "$SQP" "$SQPS"); wait "$SQP" 2>/dev/null; sq_got="$sq_k|$?"
+[ "$sq_got" = "|143" ] || sq_got="$sq_got ($sq_ctx)"
+is "...and ends it once it runs on" "|143" "$sq_got"
 # A pid that is not this shell's child: pid_kid reads its start only under the parent named,
 # and cw_close, whose client's $(...) has ended, signals it only under the start cw_open
 # printed. A third decoy, stopped, stands for a number handed on.
 mkfifo "$SQD/k"; exec 9<>"$SQD/k"
 bash -c 'read -r _ < "$1"' _ "$SQD/k" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & SQK=$!
 SQKS=$(pid_start "$SQK") SQME=$BASHPID
-pid_sig STOP "$SQK" "$SQKS" >/dev/null; until_out T sq_st "$SQK" >/dev/null
+sq_s=$(pid_sig STOP "$SQK" "$SQKS"); until_out T sq_st "$SQK" >/dev/null
 is "pid_kid gives the start of a child of the parent named" "[$SQKS]" \
    "[$(pid_kid "$SQK" "$SQME")]"
 is "...and nothing under another parent" "[]" "[$(pid_kid "$SQK" 1)]"
@@ -33642,8 +33686,13 @@ is "cw_close: another start time under the client's number gets no TERM" "0" \
    "$(cw_close "$SQK" "" 1; sq_pend "$SQK")"
 is "cw_close: the start cw_open printed lets the TERM go" "1" \
    "$(cw_close "$SQK" "" "$SQKS"; sq_pend "$SQK")"
-printf '\n' >&9; pid_sig CONT "$SQK" "$SQKS" >/dev/null; wait "$SQK" 2>/dev/null
-is "...and the third decoy ends on it once it runs on" "143" "$?"
+# the row holds pid_sig's answers to the STOP and the CONT, and a red one the decoy's state
+# (#1726). A refused CONT leaves the decoy stopped and the wait does not return, as before.
+sq_ctx=$(sq_at "$SQK")
+printf '\n' >&9; sq_k=$(pid_sig CONT "$SQK" "$SQKS"); wait "$SQK" 2>/dev/null
+sq_got="$sq_s|$sq_k|$?"
+[ "$sq_got" = "||143" ] || sq_got="$sq_got ($sq_ctx)"
+is "...and the third decoy ends on it once it runs on" "||143" "$sq_got"
 exec 7>&- 8>&- 9>&-
 fi
 # Text only, a revert guard: no line sends a bare kill to a pid variable that #1227 put behind
@@ -38492,7 +38541,11 @@ until_cap "$TQO" o: '*session> two*1/1 of 3*'
 until_out "$tqc two" "$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}'
 is "enter on a row switches the popup's own client, and nests nothing" "$tqc two" \
    "$("$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}' 2>/dev/null)"
-# From "two" the popup marks two as here, and ^X on it refuses.
+# From "two" the popup marks two as here, and ^X on it refuses. The first popup is gone first,
+# so the keys below reach the new popup and not the closing one (#2776).
+until_out shut popup_shut "$TQO" o: ' sessions ' ||
+    bad "the first sessions popup closes" "no ' sessions ' border on the screen" \
+        "$("$TMUX_REAL" -L "$TQO" capture-pane -p -t o: 2>/dev/null)"
 tqs=$("$TMUX_REAL" -L "$TQI" display-message -p -t two: '#{session_id}')
 tqpop
 until_cap "$TQO" o: '*session>*two (here)*'
@@ -42161,7 +42214,7 @@ if need_tmux "popup client theme"; then :; else
 CT="cockpit-ct-$$"; CTO="cockpit-cto-$$"; SOCKS="$SOCKS $CT $CTO"; CTD=$(mktmpd)
 printf 'alpha\talpha\nbeta\tbeta\n' > "$CTD/rows"
 "$TMUX_REAL" -L "$CT" -f /dev/null new-session -d -s t -x 100 -y 30 'exec sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$CT" bind -n F5 display-popup -E -w 60 -h 16 \
+"$TMUX_REAL" -L "$CT" bind -n F5 display-popup -E -w 60 -h 16 -T ' theme ' \
     "$(printf '%q pick < %q' "$COCKPIT_TUI_BIN" "$CTD/rows")"
 "$TMUX_REAL" -L "$CTO" -f /dev/null new-session -d -s o -x 100 -y 32 \
     'exec sleep 300' >/dev/null 2>&1
@@ -42184,14 +42237,10 @@ ct_set() {                    # <light|dark> (the client) <theme option>: the se
         sleep 0.1
     done
     "$TMUX_REAL" -L "$CTO" send-keys -t o Escape
-    # A popup still up would hand its colours to the next case: fail this one.
-    for i in $(seq 1 "$POLLS"); do
-        case "$("$TMUX_REAL" -L "$CTO" capture-pane -p -t o)" in
-            *'pick>'*) sleep 0.1 ;;
-            *) printf %s "$got"; return ;;
-        esac
-    done
-    printf 'stuck: the popup did not close'
+    # A popup still up would hand its colours to the next case: fail this one. Its border title
+    # tells, not the picker's prompt, which goes as the picker leaves its screen (#2776).
+    if until_out shut popup_shut "$CTO" o ' theme '; then printf %s "$got"
+    else printf 'stuck: the popup did not close'; fi
 }
 until_out '?*' "$TMUX_REAL" -L "$CT" list-clients -F '#{client_name}'
 is "a client reported light gets the light set" "light" "$(ct_set light detect)"
@@ -44533,6 +44582,11 @@ ol_row() {
 }
 is "#2667: a board that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row w 'cockpit: the board exited 3')"
+# cockpit-board says the line, then exits, and its popup closes as it exits: prefix f waits for
+# the board's popup to leave client 0 (#2780).
+until_out shut popup_shut "$OLO" rc:0 ' board ' ||
+    bad "the board's popup closes on client 0" "no ' board ' border on the screen" \
+        "$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0 2>/dev/null)"
 is "#2619: a panel that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row f 'cockpit: the panel exited 3')"
 # A client gone by the time the line is said is no error to display-message -c (tmux 3.8
@@ -44847,6 +44901,94 @@ unset -f pr_log pr_run
 "$TMUX_REAL" -L "$PRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" kill-server >/dev/null 2>&1
 rm -rf "$PRD"; unset PRS PRO PRD PRP PRC pr_o
+fi
+
+echo "== a review asked for while a popup is already open is said, never dropped (#2768) =="
+# tmux opens no popup and says nothing, with exit 0, where one is already up: on the client in
+# 3.8, where display-popup only modifies it (cmd-display-menu.c:692-694), and in the target pane's
+# window on tmux master, where a popup is a modal pane (cmd-display-menu.c:475-476 at a73616d7).
+# --request read that as a popup the human closed, exit 0 and nothing said. One real client from
+# rc_host; a popup of the block's own stays up on it, over the agent pane, which on master puts it
+# in that pane's window too. A --request then wants exit 1, the line, and nothing of its own left,
+# and a store that was there before it stays. Once the staying popup is closed, a --request
+# opens: the pane's repo is clean, so the loop in its popup says so on the client and ends, exit
+# 0. Last, with the repo dirty, a review popup closed while revdiff runs is a popup that ran.
+if need_tmux "--request with a popup already open"; then :; else
+BZS="cockpit-bz2768-$$"; BZO="cockpit-bz2768o-$$"; SOCKS="$SOCKS $BZS"; BZD=$(mktmpd)
+mkdir -p "$BZD/bin" "$BZD/st" "$BZD/r"
+( cd "$BZD/r" && git init -q -b main . && printf 'a\n' > f && git add f &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+# revdiff marks that it runs, then waits, at most 15 s, for its popup to be closed.
+printf '#!/bin/sh\necho x > %s\ni=0\nwhile [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done\n' \
+    "$(tq "$BZD/ran")" > "$BZD/bin/revdiff"
+# The staying popup's command: it marks that it runs, then waits for go, at most 60 s.
+printf '#!/bin/sh\necho x > %s\ni=0\nwhile [ ! -e %s ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done\n' \
+    "$(tq "$BZD/up")" "$(tq "$BZD/go")" > "$BZD/stay"
+chmod +x "$BZD/bin/revdiff" "$BZD/stay"
+"$TMUX_REAL" -L "$BZS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$BZD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+BZP=$("$TMUX_REAL" -L "$BZS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+# The review's folder for the pane and its repo, as session_dir names it.
+BZSESS="$BZD/st/tmux-cockpit/review/${BZP#%}-$(printf '%s' "$(git -C "$BZD/r" rev-parse \
+    --show-toplevel)" | cksum | cut -d' ' -f1)"
+# The loop in --request's popup runs with the server's environment.
+"$TMUX_REAL" -L "$BZS" set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" \; \
+    set-environment -g XDG_STATE_HOME "$BZD/st" \; \
+    set-environment -g PATH "$BZD/bin:$PATH" >/dev/null 2>&1
+rc_host "$BZS" "$BZO" 80x24 s || bad "a real client attaches to the #2768 server" "1 client" \
+    "$(rc_count "$BZS") clients"
+BZC=${RC_CLIENTS[0]:-}
+bz_log() { "$TMUX_REAL" -L "$BZS" show-messages 2>/dev/null; }
+bz_run() {                    # one --request on the pane, under timeout 20, its stderr in err
+    env TMUX="$SOCKDIR/$BZS,0,0" XDG_STATE_HOME="$BZD/st" PATH="$BZD/bin:$PATH" \
+        timeout 20 "$DIR/scripts/tmux-review" --request "$BZP" </dev/null >/dev/null 2>"$BZD/err"
+}
+# -> --request's exit|its last stderr line|how many lines tmux logged on BZC since the run began
+# that are the loop's "no uncommitted changes". timeout 20: a popup that opens and waits is a red
+# row with 124, never a hung block.
+bz_req() {
+    local rc l n0 n
+    l=$(bz_log); n0=$(grep -c '' <<< "$l")
+    bz_run; rc=$?
+    l=$(bz_log); n=$(grep -c '' <<< "$l"); l=$(head -n "$((n - n0))" <<< "$l")
+    printf '%s|%s|%s' "$rc" "$(tail -n 1 "$BZD/err")" \
+        "$(grep -cF -- "$BZC message: cockpit: no uncommitted changes in" <<< "$l")"
+}
+bz_line="tmux-review: no review popup ran, most likely because a popup is already open where it would show. Ask the human to close it, or to finish it if it is this review, and run this again only when they say so"
+# run-shell -b opens it, so nothing here waits on it. display-popup returns once the popup
+# closes (CMD_RETURN_WAIT in both), and then the run-shell's shell writes closed.
+"$TMUX_REAL" -L "$BZS" run-shell -b "$(tq "$TMUX_REAL") -L $(tq "$BZS") display-popup \
+-c $(tq "$BZC") -t $(tq "$BZP") -w 40 -h 8 -E $(tq "$BZD/stay"); echo x > $(tq "$BZD/closed")" \
+    >/dev/null 2>&1
+until_file "$BZD/up" x || bad "the #2768 block's own popup comes up" "x in up" "nothing"
+if popup_overlay; then bz_where="on the client (tmux 3.8)"; else
+    bz_where="in the pane's window (tmux master)"; fi
+bz_o=$(bz_req)
+is "#2768: --request with a popup already up $bz_where exits 1 saying so, and leaves no store" \
+   "1|$bz_line|0|0|0" "$bz_o|$(find "$BZD/st" -name comments.md | grep -c .)|$(
+       find "$BZD/st" -path '*/review/*' -type d | grep -c .)"
+# A review still open in a popup whose launcher died: the agent runs --request again, with the
+# same pane and repo, and its store is still empty. This call made neither, so both stay.
+mkdir -p "$BZSESS"; : > "$BZSESS/comments.md"
+bz_o=$(bz_req)
+is "#2768: --request saying so leaves an empty store that was already there, and its folder" \
+   "1|$bz_line|0|yes" "$bz_o|$([ -e "$BZSESS/comments.md" ] && echo yes || echo no)"
+echo x > "$BZD/go"
+until_file "$BZD/closed" x || bad "the #2768 block's own popup closes" "x in closed" "nothing"
+is "#2768: once that popup is closed, --request opens its popup and the loop runs there, exit 0" \
+   "0||1" "$(bz_req)"
+# The popup's script makes rc before the loop runs, so a review popup closed while revdiff runs
+# leaves rc empty: a popup that ran and ended early, exit 0 and nothing said.
+printf 'b\n' >> "$BZD/r/f"
+bz_run & bz_bg=$!
+until_file "$BZD/ran" x || bad "the #2768 block's revdiff runs in the review popup" "x in ran" "nothing"
+"$TMUX_REAL" -L "$BZS" display-popup -C -c "$BZC" -t "$BZP" >/dev/null 2>&1
+wait "$bz_bg"; bz_rc=$?
+is "#2768: a review popup closed while revdiff runs is one that ran: exit 0, nothing said" \
+   "0|" "$bz_rc|$(cat "$BZD/err")"
+unset -f bz_log bz_run bz_req
+end_block "$BZD" -L "$BZO" -L "$BZS"
+unset BZS BZO BZD BZP BZC BZSESS bz_o bz_where bz_line bz_bg bz_rc
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
