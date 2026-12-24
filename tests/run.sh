@@ -6827,8 +6827,8 @@ printf 'ref: refs/heads/feat/x\n' > "$WSD/repo/.git/HEAD"
 WSR=$("$TMUX_REAL" -L "$WS" display-message -p -t s:0.0 '#{pane_id}')
 WSP=$("$TMUX_REAL" -L "$WS" display-message -p -t s:0.1 '#{pane_id}')
 # tmux reads a new pane's folder only once it can read the pane's process, and bar-branch writes
-# nothing for a pane with no folder: wait for it before each first push (#2690). WSP's rows pass
-# with no folder, as a pane outside a repo gets no label either way.
+# nothing for a pane with no folder: wait for it before each first push (#2690). WSP gets no
+# wait: an empty folder cannot turn its rows red.
 until_out "$(printf '%q' "$WSD/repo")" "$TMUX_REAL" -L "$WS" display-message -p -t "$WSR" \
     '#{pane_current_path}'
 wset() { TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch "$1" >/dev/null 2>&1; }
@@ -17783,6 +17783,9 @@ is "GIT_OBJECT_DIRECTORY naming no dir: the popup still reviews the pane repo" "
 # $'...'. An agent pane of its own sits in that repo.
 RQEP2=$("$TMUX_REAL" -L "$RQE" new-window -d -P -F '#{pane_id}' -t t: -c "$RQED/$RQT/sub" \
     'exec -a claude bash' 2>/dev/null)
+# tmux reads a new pane's folder only once it can read the pane's process: wait for any folder, as
+# printf %q writes a name with a tab as $'...', which a case pattern reads as is (#2690).
+until_out '?*' "$TMUX_REAL" -L "$RQE" display -p -t "$RQEP2" '#{pane_current_path}'
 if RQEDASH=$(command -v dash); then
     rqew=$(RQEP=$RQEP2 rqe_cmd)
     is "dash reads the popup's --loop root holding a tab back whole (#1189)" \
@@ -17796,8 +17799,7 @@ RQNL="$RQED/n
 l"
 mkdir -p "$RQNL"
 RQEP3=$("$TMUX_REAL" -L "$RQE" new-window -d -P -F '#{pane_id}' -t t: -c "$RQNL" 'exec sleep 300' 2>/dev/null)
-# tmux reads a new pane's folder only once it can read the pane's process: wait for any folder, as
-# printf %q writes a name with a newline as $'...', which a case pattern reads as is (#2690).
+# The same wait: printf %q writes a name with a newline as $'...' too.
 until_out '?*' "$TMUX_REAL" -L "$RQE" display -p -t "$RQEP3" '#{pane_current_path}'
 RQEK=$("$TMUX_REAL" -L "$RQE" display -p '#{socket_path}')
 is "pane_workdir gives a folder whose name holds a newline back whole (#2467)" "$RQNL|0" \
