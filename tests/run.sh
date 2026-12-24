@@ -30625,7 +30625,7 @@ ams_board() {                 # <action-dir> -> amsbw, a board on the pane
     amsbw=$("$TMUX_REAL" -L "$AMS" new-window -d -P -F '#{pane_id}' -t t: \
         "env HOME=$(tq "$amsh") XDG_STATE_HOME=$(tq "$amsd/state") XDG_CONFIG_HOME=$(tq "$amsd/cfg") \
 COCKPIT_READONLY=1 COCKPIT_ACTION=$(tq "$1/act") $(tq "$COCKPIT_TUI_BIN") board --select $amsp" 2>/dev/null)
-    until_cap "$AMS" "$amsbw" '*board ·*'
+    until_cap "$AMS" "$amsbw" '*board · 1 agent*'
 }
 ams_board_gone() {
     local i
@@ -30636,14 +30636,14 @@ ams_board_gone() {
     return 1
 }
 amsa=$(mktmpd)
-ams_board "$amsa" || bad "the board opens on the pane" "board ·" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
     "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
 mv "$amstok" "$amstok.away"
 amsb=$(mktmpd)
-ams_board "$amsb" || bad "the board opens on the pane" "board ·" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
 if until_cap "$AMS" "$amsbw" '*A background command may still be running*'; then
     ok "m on the same claude, 2's token file moved away, shows the owner's question (#2671)"
@@ -30918,7 +30918,7 @@ cockpit-tui: accounts: $amsp is billed to its login account main again; passed o
     "$(ams_run "$amsp")"
 rm -f "$amsd/auth.out"
 end_block "$amsd" -L "$AMS"
-unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
+unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded ams_board ams_board_gone
 fi
 
 echo "== accounts switch, cut at each clock call of its bill write and read back, holds what it says (#2774) =="
