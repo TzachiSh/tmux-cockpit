@@ -40,7 +40,8 @@ impl Rig {
 /// Rows: an agent pane with a dir set by hand, where the resolver's folder is not
 /// pane_current_path; a shell pane the resolver does not count, where pane_current_path
 /// is the fallback; and a shell pane whose @cockpit_dir names a folder, which wins, as every
-/// shell reader takes it (#2467).
+/// shell reader takes it (#2467). tmux reads a new pane's folder empty until its process has
+/// taken the pane's terminal (#2690), so the rows start once every pane of session w has one.
 #[test]
 fn the_capture_carries_the_resolvers_folder() {
     let sock = format!("cockpit-capwork-{}", std::process::id());
@@ -58,7 +59,7 @@ fn the_capture_carries_the_resolvers_folder() {
     };
     let first = r.at("pane");
     if !r.server.start(|c| {
-        c.args(["new-session", "-d", "-c", &first, "sleep 300"]);
+        c.args(["new-session", "-d", "-s", "w", "-c", &first, "sleep 300"]);
     }) {
         eprintln!("SKIP: no tmux");
         return;
@@ -76,13 +77,14 @@ fn the_capture_carries_the_resolvers_folder() {
     let shell = r.pane();
     let shell_dir = r.pane();
     r.tmux(&["set-option", "-p", "-t", &shell_dir, "@cockpit_dir", &r.at("hand")]);
+    fake::folders(&r.sock, "=w");
     let rows = [
         ("an agent's declared dir", &agent, r.at("hand"), Source::Declared),
         ("a shell pane", &shell, r.at("pane"), Source::PaneCwd),
         ("a shell pane's @cockpit_dir", &shell_dir, r.at("hand"), Source::Declared),
     ];
     for (name, id, want, source) in rows {
-        let c = capture(id).unwrap_or_else(|| panic!("{name}: no capture"));
+        let c = capture(id).unwrap_or_else(|why| panic!("{name}: no capture: {why}"));
         let got = (c.work.dir.as_str(), c.work.source, c.work.cwd.as_str(), c.path.as_str());
         assert_eq!(got, (want.as_str(), source, r.at("pane").as_str(), r.at("pane").as_str()), "{name}");
     }

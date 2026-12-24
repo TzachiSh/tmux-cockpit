@@ -385,7 +385,7 @@ unset NO_COLOR COCKPIT_GLYPHS COCKPIT_PANEL_MODEL COCKPIT_PANEL_EFFORT COCKPIT_P
 unset COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN COCKPIT_VIEW_ASK
 unset COCKPIT_VIEW_BACK COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
 unset COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO TM_SID TM_CLIENT TM_PANE TM_POPUP
-unset TM_NEEDS MD_EDIT REVIEW_PANE_ID
+unset TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
 # The key cockpit-panel tells the binary (#1121): a caller's would name a key in the help.
 unset COCKPIT_PANEL_KEY
 # The board's Termux test (#1115): a TERMUX_VERSION, or a PREFIX in Termux's own tree, opens
@@ -525,6 +525,10 @@ if "$TMUX_REAL" -V >/dev/null 2>&1; then HAVE_TMUX=1; else HAVE_TMUX=0; fi
 # "26 passed, 0 failed" while ~30 state-machine assertions never executed.
 skip_() { skipped=$((skipped+1)); printf '  \033[33mSKIP\033[0m %s\n' "$1"; }
 need_tmux() { [ "$HAVE_TMUX" = 1 ] && return 1; skip_ "$1 (no tmux server)"; return 0; }
+# A tmux whose display-popup is an overlay on the client (3.8 and older), sized against the
+# client (cmd-display-menu.c:602, :612 in 3.8). tmux next-3.9, master, makes it a floating modal
+# pane, sized against the window (cmd-display-menu.c:492, :502 at a73616d7, #1248).
+popup_overlay() { case $("$TMUX_REAL" -V) in 'tmux '[12].*|'tmux 3.'[0-8]*) return 0 ;; esac; return 1; }
 st()    { "$DIR/scripts/agent-state" "$@"; }
 # A Notification on the suite's pane as its own hook: cockpit-tui's hook writes it, in a tmux pane
 # alone (#2069, #2112).
@@ -880,6 +884,33 @@ cut_server() {
     CUT_WHY="the server $pid runs without cutclock.so in its maps"
     return 2
 }
+# <reset> <inv> <arm> <J> <run> <reset's args>: one J of a cut walk (cut_server's clock), from
+# the walk's reset, by each block's own helpers, so every caller names all of them. Each run calls
+# <reset> with the reset's args, which puts the pane back as the walk starts each run, empties
+# <inv>, then calls <arm> <J> <run>, the run's function, which arms the clock at J and runs <run>,
+# and leaves in <inv> what the run's tmux calls and its hook said. CQRUN holds the run's number,
+# 1 to 3, so a run can tag what it makes as its own. A run whose hook says tmux did not answer in
+# 2 s, with or without the call's word (data::no_answer's words for data::TMUX_WAIT, the bound the
+# hook puts on each tmux call), met a stall of a busy machine and not the cut (#2755):
+# tests/cutclock.c moves only the server's clock, only forward, so tmux's 100 ms format limit ends
+# a format sooner and no answer comes later, while the hook times its 2 s by its own clock. A run
+# that is no hook, workdir --set's (cqJ in the #1450 block), puts its own line in <inv>,
+# cockpit-tui: workdir --set: and the same words. Such a run is made again from the reset, up to
+# three runs in all. With exit 1 it prints the row's words for the third. It is defined here, above
+# every block that walks, as the review delivery block runs before the #1450 block.
+cqstep() {
+    local reset=$1 inv=$2 arm=$3 j=$4 run=$5
+    shift 5
+    CQRUN=0
+    while [ $((CQRUN += 1)) -le 3 ]; do
+        "$reset" "$@"; : > "$inv"
+        "$arm" "$j" "$run"
+        grep -qE -e 'tmux-cockpit: cockpit-tui hook .*tmux did not answer( [^ ]+)? in 2 s' \
+            -e '^cockpit-tui: workdir --set: tmux did not answer( [^ ]+)? in 2 s' "$inv" || return 0
+    done
+    echo "the walk's run of $run at J=$j: tmux did not answer in 2 s, 3 runs"
+    return 1
+}
 # The bootstrap (#228), tui-fetch and revdiff release dirs have a space in their own name
 # ("r el"), so a call site there reverted to a raw file:// fails at any TMPDIR. The #217
 # block's clones fail raw only under a TMPDIR holding a %XX escape, which git decodes, and its
@@ -946,16 +977,20 @@ until_out() {                 # <pattern> <cmd...>
     done
     return 1
 }
-# accounts_shut <socket> <outer target>: prints shut once tm's accounts popup is gone from the
-# outer pane that shows the client: its border, titled " accounts " (scripts/tm), has left the
-# screen. A key the closing popup takes is lost (#2776), and the picker's own rows are no sign:
-# it leaves its alternate screen as it exits, and the popup stays open until tm's last line ran.
-accounts_shut() {
-    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null) in
-        *" accounts "*) ;;
+# popup_shut <socket> <outer target> <title>: prints shut once the popup with that border title is
+# gone from the outer pane that shows the client. A key the closing popup takes is lost (#2776),
+# and what the popup's command drew is no sign: a picker leaves its alternate screen as it exits,
+# and the popup stays open until the command's last line ran. Lines that hold "cockpit: " are left
+# out: a status-line message says that and can hold the title's word, as "the board exited" holds
+# board, and no border line does. accounts_shut is tm's accounts popup, titled " accounts "
+# (scripts/tm).
+popup_shut() {
+    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null | grep -vF 'cockpit: ') in
+        *"$3"*) ;;
         *) echo shut ;;
     esac
 }
+accounts_shut() { popup_shut "$1" "$2" ' accounts '; }   # <socket> <outer target>
 # Real tmux clients for a block's own server (#2627). rc_host <inner> <outer> <WxH> <session>...
 # attaches one real client to each <session> of the caller's server <inner>: client N runs in
 # window N of session rc on <outer>, a private server started here (-f /dev/null) and added to
@@ -1853,7 +1888,7 @@ loaded_on "$SOCK4" "reloading rewrites the overflow markers once" &&
           | grep -o '#{?#{E:@cockpit_is_touch},,< }' | wc -l)"
 loaded_on "$SOCK4" "reloading does not stack the branch hook" &&
     is "reloading does not stack the branch hook" "1" \
-       "$(tmux -L "$SOCK4" show-hooks -gw window-pane-changed | grep -c 'branch --set')"
+       "$(tmux -L "$SOCK4" show-hooks -gw window-pane-changed | grep -c 'bar-branch')"
 # An agent with no session name shows its folder's name (#2116). pane_title defaults to the
 # host name, and aider, codex, gemini and crush generally leave it so: it never shows.
 s4d=$(mktmpd); mkdir "$s4d/zzbuildfolder"
@@ -1953,7 +1988,8 @@ SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP"; SPD=$(mktmpd)
 # the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
 # and the load's `layout pinned` with no save, unlogged: the rows read the log by line. So is
 # the load's `accounts dirs`, with no account (#2062), the poke tmux's [11] hooks run on a new
-# window (#2255), and the sweeps' state verb (#2112).
+# window (#2255), the sweeps' state verb (#2112), and bar-branch, which the load runs and then
+# runs again in the background for each pane, and its window and pane hooks run (#2467).
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
@@ -1964,6 +2000,7 @@ cat > "$SPD/cockpit-tui" <<STUB
 [ "\$1" = accounts ] && exit 0
 [ "\$1" = poke ] && exit 0
 [ "\$1" = state ] && exit 0
+[ "\$1" = bar-branch ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-c [^ ]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -2029,14 +2066,10 @@ echo "== cockpit.tmux's popups open under a default-shell that reads plain words
 # popup.c:649-651, job.c:96-106 and :182-185), and fish refuses a whole line that holds sh syntax
 # it lacks. Each popup held some: the stored pane's ${TMUX##*,} (b, i, f, w and r), the info
 # popup's g=$(...) and ${g:+...}, and the agents popup's read -r. The keys' popups now open through
-# key-popup's popup_open and popup_cmd, and lib/fmt.sh's popup_sh is left to the review popup. It
-# gives that shell the mark and shq'd words only, and /bin/sh runs the script: each word arrives
-# whole.
+# key-popup's popup_open and popup_cmd, and so does the review popup, whose words run its script
+# under /bin/sh (#2629). That shell gets the mark and shq'd words only. The #1441 rows run the
+# review popup's command under the same stand-in.
 FWD=$(mktmpd); words_shell "$FWD"
-is "popup_sh: a ', a \\, a blank and a #{} reach the script whole under the stand-in (#1456)" \
-   "[a'b][c\\d][e f][#{x}]" \
-   "$("$FWD/zzstub-words" -c "$(. "$DIR/scripts/lib/fmt.sh" &&
-       popup_sh 'printf "[%s]" "$@"' "a'b" 'c\d' 'e f' '#{x}' 2>/dev/null)" 2>&1)"
 # A server whose default-shell is the stand-in, a client on it, and a stub cockpit-tui that logs
 # each call (the board's -c is its caller's, as in #494's block). A key's popup must reach it.
 if need_tmux "popups under a plain-words default-shell"; then :; else
@@ -2169,6 +2202,9 @@ until_cap "$MO" o '*New window*'
 # ##{pane_current_path} still reaches new-window as the pane's path: the new
 # window opens in the hostile directory itself.
 until_out '2' "$TMUX_REAL" -L "$MI" display-message -p -t t: '#{session_windows}' >/dev/null
+# tmux reads a new pane's folder only once it can read the pane's process: wait for it (#2690).
+until_out "$(printf '%q' "$MIHOSTILE")" "$TMUX_REAL" -L "$MI" display-message -p -t t: \
+    '#{pane_current_path}'
 is "and New window still opens in the pane's own directory" "$MIHOSTILE" \
    "$("$TMUX_REAL" -L "$MI" display-message -p -t t: '#{pane_current_path}')"
 # The sleep stays -- the assertion is that nothing ran, and an absence has no
@@ -3020,11 +3056,17 @@ is "an empty array after a 1 MB message is done" done "$(bgo @panestate)"
 # agent-state exits (opened read-write, so a writer gone at its guard cannot block the
 # release). The hook's read ends at the close of the payload's JSON value.
 BGF="$(mktmpd)/hold"; mkfifo "$BGF"; BGIN="${BGF%/*}/in"; mkfifo "$BGIN"
-bgheld() {                    # <payload> <end>: the Stop's hook on a held pipe
-    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <> "$BGF"; } > "$BGIN" &   # pipe kept: held stdin
+# The writer's stderr goes to held.err: a hook that closes the fifo before it reads all of the
+# payload leaves the writer's EPIPE there, not a stray line on par.sh's shard (#2562). The
+# writer opens the release fifo before its stdin, so a release sent before it reaches its read,
+# as after a write that failed at once, waits in the fifo and is not lost. A release lost says
+# "no release" there, 30 s later.
+bgread() { TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile; }
+bgheld() {                    # <payload> <end>: the Stop's hook (bgread) on a held pipe
+    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <&3 || echo 'no release' >&2; } 3<> "$BGF" \
+        > "$BGIN" 2> "${BGF%/*}/held.err" &   # pipe kept: held stdin
     local w=$!
-    TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
-        < "$BGIN" >/dev/null 2>&1
+    bgread < "$BGIN" >/dev/null 2>&1
     printf 'x\n' 1<> "$BGF"; wait "$w"; }
 bgst session "$BGU"; bgheld "$(bgstop "$BGT")" $'\n'
 is "a Stop with stdin held open past its newline still holds" "running|1" \
@@ -3034,6 +3076,13 @@ is "a Stop with stdin held open past its newline still holds" "running|1" \
 bgst session "$BGU"; bgheld "$(bgstop "$BGT")" ""
 is "a Stop with no newline and stdin held open is read to its close and holds" "running|1" \
     "$(bgo @panestate)|$(bgo @cockpit_bg)"
+# A hook that closes the fifo unread, with SIGPIPE ignored as on GitHub's runners: the 1 MB
+# writer, past the pipe's buffer, gets its EPIPE, and the error goes to held.err, not to the row.
+# The release, sent once the hook is done and before the failed writer reads it, still reaches it.
+rm -f "${BGF%/*}/held.err"
+is "#2562: a held writer the hook cuts off prints nothing, its broken pipe in held.err" "|1|0" \
+   "$( trap '' PIPE; bgread() { :; }; bgheld "$BGBIG" "" 2>&1 )|$(grep -c 'write error: Broken pipe' \
+       "${BGF%/*}/held.err" 2>/dev/null)|$(grep -c 'no release' "${BGF%/*}/held.err" 2>/dev/null)"
 # A slow pipe is not a stuck one (#743): a writer that pauses 3 s mid-payload, past the other
 # verbs' 2 s, is read whole within a Stop's 10 s and still holds.
 BGPL=$(bgstop "$BGT")
@@ -3086,7 +3135,7 @@ else
     skip_ "the feeder ends when its reader is gone, with SIGPIPE ignored (no timeout)"
     skip_ "a line sent while the feeder is blocked on a full pipe still ends it (no timeout)"
 fi
-unset -f bgfeed
+unset -f bgfeed bgread
 
 # Sticky states stay sticky: a subagent's PermissionRequest lands on the main pane.
 bgst session "$BGU"
@@ -4597,7 +4646,7 @@ wqt() { "$TMUX_REAL" -L "$WQ" "$@" 2>/dev/null; }
 # wq_quiet <name>: a cut block's wait after its load. The load's background sweep writes every
 # @cockpit_fmt_* and then @cockpit_fmt_v, its stamp, last in the same list (defs in
 # tui/src/panestate.rs): once the stamp is there, a format the block sets stays. The job (the sweep
-# and tmux-where) also makes clock calls of its own: wait until 0.2 s pass with none, so a walk
+# and bar-branch) also makes clock calls of its own: wait until 0.2 s pass with none, so a walk
 # counts only its own event. <name> names the block in its bad rows.
 wq_quiet() {
     local q=0
@@ -4696,6 +4745,323 @@ is "#747: an agent-context call cut at any clock call leaves no J with a value s
 fi
 fi
 wqt kill-server
+fi
+
+echo "== a review delivery cut at each clock call delivers once or says it cannot tell, never pasted with the review lost (#2774) =="
+# deliver's paste arm unset a queued review's option with no -q, in the body of an if, then deleted
+# its buffer: a cut on the option's name (3.8 cmd-set-option.c:252) dropped the delete, so the next
+# Stop handed the older review over after the newer one was pasted. Its check read the buffers and
+# the option in one call, each row cut on its own (cmd-list-buffers.c), so a cut row could hide a
+# staged buffer and the delivery said pasted with nothing pasted, or hide the queued buffer and the
+# option went with the buffer left. The clock (#736) is armed at each call J of one delivery into an
+# idle agent pane holding an older queued review (the paste), and of one into a busy pane (the
+# queue). J counts only the clock calls of the staging loads, the if-shell that runs either arm
+# and the check reads, in the order they run, and a first uncut delivery counts them, so a change
+# in any other call's count moves no J. The calls not walked are the is-agent read, whose cut
+# refuses before anything is staged, and the label and jump key reads and the notice, which only
+# word the notice. The next Stop's hand-over runs after each, so a J that delivers twice shows.
+# The pane runs cat, so what is pasted lands in a file.
+if need_tmux "review delivery cut"; then :; else
+DQ="cockpit-delivcut-$$"; SOCKS="$SOCKS $DQ"; DQD=$(mktmpd); mkdir -p "$DQD/bin" "$DQD/w" "$DQD/state"
+dqt() { "$TMUX_REAL" -L "$DQ" "$@" 2>/dev/null; }
+: > "$DQD/got"
+cut_server "$DQD" "$DQ" -d -s t -x 120 -y 40 -c "$DQD/w" "exec -a claude cat >> $(tq "$DQD/got")"
+dqr=$?
+if [ "$dqr" = 2 ]; then skip_ "review delivery cut ($CUT_WHY)"
+elif [ "$dqr" != 0 ]; then
+    bad "the review delivery block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+DQP=$(dqt display -p -t t: '#{pane_id}'); DQQ="cockpit-review-${DQP#%}"
+dqt set -g @cockpit_agents_glob '|claude|'
+until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
+# Each message the delivery shows (dmsg: display-message, -l right before its text) is kept in
+# said, as the #1322 block's stub keeps it. A check read is list-buffers, with -u before it or
+# not, as master's lib sends it. While an every file names a J, each check read is cut at that J,
+# and lbcl gets that read's clock calls. An ldonce file names a J for the next staging load
+# (load-buffer) alone, and ldcl gets that load's clock calls.
+# While an ldfail file is there, each staging load fails, as one tmux refuses.
+cat > "$DQD/bin/tmux" <<DQSHIM
+#!/bin/sh
+lb=; case "\$1 \$2" in "-u list-buffers"|"list-buffers -F") lb=1 ;; esac
+[ "\$1" = display-message ] && case " \$* " in *" -l "*)
+    for a; do l=\$a; done; printf '%s\n' "\$l" >> "$DQD/said" ;; esac
+if [ "\$1" = load-buffer ] && [ -e "$DQD/ldfail" ]; then cat > /dev/null; exit 1; fi
+if [ "\$1" = load-buffer ] && [ -e "$DQD/ldonce" ]; then
+    : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/ldonce")"; rm -f "$DQD/ldonce"
+    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    "$DQD/cutarm" 0; wc -l < "$DQD/log" | tr -d ' ' > "$DQD/ldcl"; exit \$rc
+fi
+# While a stall file is there, the paste arm runs with no unset of the queued review's option,
+# as when a cut ends each of its two copies.
+if [ "\$1" = if-shell ] && [ -e "$DQD/stall" ]; then
+    p=\$(printf '%s\n' "\$6" | sed 's/set-option -pqu -t [^ ]* @cockpit_review_queued ; //g')
+    exec "$TMUX_REAL" -L "$DQ" "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
+fi
+# While a blank file names b or o, each check read's b: rows or o: line keep their end and lose
+# what they expand, the other answer a cut may give.
+if [ -n "\$lb" ] && [ -e "$DQD/blank" ]; then
+    k=\$(cat "$DQD/blank"); u=\$(printf '\037')
+    "$TMUX_REAL" -L "$DQ" "\$@" | sed "s/^\$k:[^\$u]*\$u/\$k:\$u/"; exit
+fi
+if [ -n "\$lb" ] && [ -e "$DQD/every" ]; then
+    : > "$DQD/log"; "$DQD/cutarm" "\$(cat "$DQD/every")"
+    "$TMUX_REAL" -L "$DQ" "\$@"; rc=\$?
+    wc -l < "$DQD/log" | tr -d ' ' > "$DQD/lbcl"; exit \$rc
+fi
+# While a walk file names a J, the clock is armed only inside each staging load, the if-shell that
+# runs either arm and each check read, with J less the calls they made before it. Each adds its
+# calls and its kind (load-buffer, if-shell or check) to wcl. The file goes once the cut fired: a
+# call count of J means the J-th call was cut. Each answer goes through ans: while an lbonce file
+# is there too, the next check read's o: line loses its end, as tmux's own format limit may cut
+# it, and the file goes. A call deliver makes again is left out of wcl, though the walk counts its
+# calls: a load that exits non-zero, or a check that exits 0 with a line deliver_whole refuses,
+# written here as the test's own rule: each line is b:<name>, o:n or o:q<value>, then \037 and
+# digits.
+if [ -e "$DQD/walk" ] &&
+    { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
+    w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
+    "$TMUX_REAL" -L "$DQ" "\$@" > "$DQD/ans"; rc=\$?
+    "$DQD/cutarm" 0; c=\$(wc -l < "$DQD/log" | tr -d ' ')
+    [ -z "\$lb" ] || [ ! -e "$DQD/lbonce" ] ||
+        { rm -f "$DQD/lbonce"; sed -i 's/^o:.*/o:/' "$DQD/ans"; }
+    cat "$DQD/ans"
+    k=\$1; [ -z "\$lb" ] || k=check; u=\$(printf '\037')
+    if [ "\$k" = load-buffer ] && [ "\$rc" != 0 ]; then :
+    elif [ "\$k" = check ] && [ "\$rc" = 0 ] &&
+        grep -qvxE "(b:.+|o:n|o:q.+)\$u[0-9]+" "$DQD/ans"; then :
+    else echo "\$c \$k" >> "$DQD/wcl"; fi
+    if [ "\$c" -lt "\$w" ]; then echo \$((w - c)) > "$DQD/walk"; else rm -f "$DQD/walk"; fi
+    exit \$rc
+fi
+exec "$TMUX_REAL" -L "$DQ" "\$@"
+DQSHIM
+chmod +x "$DQD/bin/tmux"
+printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}' \
+    > "$DQD/stop.json"
+dqreset() {                   # <@panestate> <tag>: the pane with an older review queued, no mark
+    local b a=(set -p -t "$DQP" @panestate "$1" \; set -pu -t "$DQP" @cockpit_review
+        \; set-buffer -b "$DQQ" "DQOLD-$2-Z" \; set -p -t "$DQP" @cockpit_review_queued "$DQQ")
+    for b in $(dqt list-buffers -F '#{buffer_name}'); do
+        case $b in "$DQQ"-*) a+=(\; delete-buffer -b "$b") ;; esac
+    done
+    dqt "${a[@]}"
+}
+dqgo() {                      # <J> <tag>: one delivery of a review holding DQ-<tag>-Z, cut at J
+    local e=(-u TMUX_PANE TMUX="$SOCKDIR/$DQ,0,0")
+    # DQC set: run outside tmux, in a locale that is not UTF-8; the stub names the server
+    [ -z "${DQC:-}" ] || e=(-u TMUX_PANE -u TMUX LC_ALL=C)
+    printf '## src.go:1 (+)\n> foo\nDQ-%s-Z\nend\n' "$2" > "$DQD/store"
+    : > "$DQD/said"
+    "$DQD/cutarm" "$1"
+    env "${e[@]}" PATH="$DQD/bin:$PATH" timeout 30 \
+        "$DIR/scripts/tmux-review" --deliver dq-client "$DQP" "$DQD/store" </dev/null >/dev/null 2>&1
+    dqrc=$?
+    "$DQD/cutarm" 0
+    dqt show-options -gqv @dq_none >/dev/null       # its first call reads the disarm
+}
+dqwalk() {                    # <J> <tag>: dqgo, J counting only the walked calls; DQW their count
+    : > "$DQD/wcl"; printf '%s\n' "$1" > "$DQD/walk"; dqgo 0 "$2"; rm -f "$DQD/walk"
+    DQW=$(awk '{ n += $1 } END { print n + 0 }' "$DQD/wcl")
+}
+# The kinds in wcl in order, each with =<calls> when it made none
+dqseq() { awk '{ printf "%s%s%s", (NR > 1 ? " " : ""), $2, ($1 > 0 ? "" : "=" $1) }' "$DQD/wcl"; }
+# <tag>: what the delivery left and what the next Stop hands over. DQK: pasted, queued, cannot
+# (a check that cannot tell) or refused. DQKEPT: the queued option and whether its buffer holds
+# this review. DQV: empty, or the first thing wrong. Exit 0 delivers once, by the paste or the
+# Stop; nothing delivers twice; the mark and the buffer go together; no staged buffer stays.
+dqjudge() {
+    local t=$1 said got=0 opt has staged out new old src i
+    said=$(cat "$DQD/said")
+    case $said in
+        *'cannot be checked'*) DQK=cannot ;;
+        *'refusing to deliver'*) DQK=refused ;;
+        *'review pasted into'*) DQK=pasted ;;
+        *'review queued for'*) DQK=queued ;;
+        *) DQK="none [$said]" ;;
+    esac
+    # A paste reaches cat through the pane's tty: waited for when one was said
+    for i in $(seq 1 20); do
+        got=$(grep -cxF "DQ-$t-Z" "$DQD/got")
+        [ "$DQK" = pasted ] && [ "$got" = 0 ] || break
+        sleep 0.1
+    done
+    opt=$(dqt show-options -pqv -t "$DQP" @cockpit_review_queued)
+    has=$(dqt list-buffers -F '#{buffer_name}' | grep -cxF "$DQQ")
+    staged=$(dqt list-buffers -F '#{buffer_name}' | grep -c "^$DQQ-")
+    DQKEPT="$opt|$(dqt show-buffer -b "$DQQ" | grep -cxF "DQ-$t-Z")"
+    env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$DQ,0,0" \
+        TMUX_PANE="$DQP" PATH="$DQD/bin:$PATH" XDG_STATE_HOME="$DQD/state" timeout 30 \
+        "$DIR/scripts/agent-state" sub-reconcile < "$DQD/stop.json" > "$DQD/out" 2>/dev/null
+    src=$?
+    out=$(cat "$DQD/out")
+    new=0 old=0
+    case $out in *"DQ-$t-Z"*) new=1 ;; esac
+    case $out in *"DQOLD-$t-Z"*) old=1 ;; esac
+    if [ "$dqrc" = 124 ] || [ "$src" = 124 ]; then DQV="timed out (delivery $dqrc, Stop $src)"
+    elif [ "$DQK" = pasted ] && [ "$got" != 1 ]; then DQV="pasted said, $got pastes landed"
+    elif { [ "$DQK" = pasted ] || [ "$DQK" = queued ]; } && [ "$dqrc" != 0 ]; then
+        DQV="$DQK said, exit $dqrc"
+    elif { [ "$DQK" = cannot ] || [ "$DQK" = refused ]; } && [ "$dqrc" != 1 ]; then
+        DQV="$DQK said, exit $dqrc"
+    elif [ "$DQK" = refused ] && [ "$got" != 0 ]; then DQV="refused with the paste landed"
+    elif [ "$dqrc" = 0 ] && [ $((got + new)) != 1 ]; then DQV="exit 0, delivered $((got + new)) times"
+    elif [ $((got + new + old)) -gt 1 ]; then
+        DQV="handed over twice: $got pasted, $new new and $old older handed over"
+    elif [ -z "$opt" ] && [ "$has" != 0 ]; then DQV="the mark unset with the buffer left"
+    elif [ -n "$opt" ] && [ "$has" = 0 ]; then DQV="the mark [$opt] with no buffer"
+    elif [ "$staged" != 0 ]; then DQV="$staged staged buffers left"
+    else DQV=""; fi
+    case $DQK in none*) DQV="exit $dqrc, $DQK" ;; esac
+}
+# <J> <run> <@panestate> <tag>: dqstep is one delivery and the next Stop through cqstep, from
+# dqreset <@panestate> <tag>, so a run whose Stop says tmux did not answer in 2 s is made again
+# from the reset (#2755): the hook gives up at 2 s and tmux may still run the call, so the queued
+# review may go to no one. <run> (dqgo, dqwalk or dqgoev) gets <J> and the run's tag, and dqjudge
+# reads that tag. A run made again has r and cqstep's CQRUN after its tag, so a paste of an earlier
+# run is not counted as its own. dqsrun puts what the delivery and the Stop said in inv, where
+# cqstep reads it: the Stop's fault is hook_fault's display-message, which the stub keeps in said.
+# Exit 1 after three such runs, cqstep's words in DQV.
+dqsreset() { DQT=$2; [ "$CQRUN" = 1 ] || DQT=$2r$CQRUN; dqreset "$1" "$DQT"; }
+dqsrun() { "$2" "$1" "$DQT"; dqjudge "$DQT"; cat "$DQD/said" >> "$DQD/inv"; }   # <J> <run>
+dqstep() {
+    cqstep dqsreset "$DQD/inv" dqsrun "$@" > "$DQD/step" && return 0
+    DQV=$(cat "$DQD/step"); return 1
+}
+dqgoev() {                    # <J> <tag>: dqgo uncut, with each check read cut at J
+    printf '%s\n' "$1" > "$DQD/every"; dqgo 0 "$2"; rm -f "$DQD/every"
+}
+# What a delivery that cannot tell says, as where to look first
+dqtell='may already be in the pane or queued for it: look there before sending it again'
+dqreset done u; dqgo 0 u; dqjudge u
+is "an uncut delivery into an idle agent pane pastes the review once and drops the older one" \
+    "pasted|" "$DQK|$DQV"
+dqstep 0 dqgo running v
+is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
+    "queued|" "$DQK|$DQV"
+# A check read tmux cut is read again, and only the whole read is counted
+: > "$DQD/lbonce"; dqstep 1000000 dqwalk done ca
+is "#2822: an uncut walk whose first check read was cut counts its load, its if-shell and its check once each, in that order, and says pasted" \
+    "load-buffer if-shell check|pasted||lbonce gone" \
+    "$(dqseq)|$DQK|$DQV|lbonce $([ -e "$DQD/lbonce" ] && echo left || echo gone)"
+rm -f "$DQD/lbonce"
+dqcan=0
+for dqs in done running; do
+    dqstep 1000000 dqwalk "$dqs" "c$dqs"; dqn=$DQW
+    [ "$dqn" -gt 0 ] ||
+        bad "a delivery into a $dqs pane makes clock calls in its loads, arms and check" "above 0" "$dqn"
+    dqw=pasted; [ "$dqs" = done ] || dqw=queued
+    is "#2774: the uncut walk of a delivery into a $dqs agent pane counts clock calls in its load, its if-shell and its check, in that order, and says $dqw" \
+        "load-buffer if-shell check|$dqw|" "$(dqseq)|$DQK|$DQV"
+    dqm=0 dq1=""
+    for j in $(seq 1 $((dqn + 1))); do
+        dqstep "$j" dqwalk "$dqs" "$dqs$j"; dqst=$?
+        [ "$DQK" != cannot ] || dqcan=$((dqcan + 1))
+        [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+        [ "$dqst" = 0 ] || break
+    done
+    is "#2774: a delivery into a $dqs agent pane cut at any clock call of its loads, its arms and its check delivers once or refuses, never pasted with the review lost or handed over twice" \
+        "0" "$dqm${dq1:+, first $dq1 of $dqn calls}"
+done
+is "#2774: a check read cut once is read again, so no J of either walk says it cannot tell" \
+    "0" "$dqcan"
+# Every check read cut at the same J: up to three reads, then the delivery says it cannot tell,
+# exits 1, and leaves the review it queued, its mark and its buffer, for the Stop to hand over once.
+printf '1000000\n' > "$DQD/every"; dqreset running e; dqgo 0 e; rm -f "$DQD/every"; dqjudge e
+dqk=$(cat "$DQD/lbcl" 2>/dev/null)
+case $dqk in ''|*[!0-9]*|0) bad "the check's read makes clock calls to cut" "above 0" "[$dqk]"
+    dqk=0 ;; esac
+dqm=0 dq1="" dqcan=0
+for j in $(seq 1 "$dqk"); do
+    dqstep "$j" dqgoev running "e$j"; dqst=$?
+    case $DQK in
+        cannot) dqcan=$((dqcan + 1))
+            [ "$DQKEPT" = "$DQQ|1" ] || DQV="${DQV:-cannot tell, but kept [$DQKEPT]}" ;;
+        queued) ;;
+        *) DQV="${DQV:-$DQK said}" ;;
+    esac
+    [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+    [ "$dqst" = 0 ] || break
+done
+is "#2774: a check cut at each of its three reads says it cannot tell and keeps the queued review's mark and buffer" \
+    "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
+        echo "no J cut each read")"
+# A cut may keep a row's end and drop what it expands: each b: row with no name, or the o: line
+# with no mark, at every check read of a delivery into a busy pane. No buffer has an empty name and
+# only an unset mark reads n, so each says it cannot tell and keeps the queued review.
+for dqb in b o; do
+    printf '%s\n' "$dqb" > "$DQD/blank"; dqreset running "x$dqb"; dqgo 0 "x$dqb"
+    rm -f "$DQD/blank"; dqjudge "x$dqb"
+    is "#2774: a check whose $dqb: answer keeps its end but loses what it expands at each read says it cannot tell and keeps the queued review" \
+        "cannot|$DQQ|1|" "$DQK|$DQKEPT|$DQV"
+done
+# A paste that landed, then every check read cut at the same J: up to three reads, then the
+# delivery says the review may already be in the pane, as it is, and nothing pastes it again, by the
+# delivery or by the next Stop. Each J that says it cannot tell wants one paste in the pane's file.
+printf '1000000\n' > "$DQD/every"; dqreset done p; dqgo 0 p; rm -f "$DQD/every"; dqjudge p
+dqk=$(cat "$DQD/lbcl" 2>/dev/null)
+case $dqk in ''|*[!0-9]*|0) bad "the check's read after a paste makes clock calls to cut" "above 0" \
+    "[$dqk]"; dqk=0 ;; esac
+dqm=0 dq1="" dqcan=0
+for j in $(seq 1 "$dqk"); do
+    printf '%s\n' "$j" > "$DQD/every"; dqreset done "p$j"; dqgo 0 "p$j"; rm -f "$DQD/every"
+    dqjudge "p$j"
+    case $DQK in
+        cannot) dqcan=$((dqcan + 1))
+            for i in $(seq 1 20); do
+                dqn=$(grep -cxF "DQ-p$j-Z" "$DQD/got"); [ "$dqn" = 0 ] || break; sleep 0.1
+            done
+            [ "$dqn" = 1 ] || DQV="${DQV:-cannot tell, $dqn pastes landed}"
+            grep -qF "$dqtell" "$DQD/said" ||
+                DQV="${DQV:-cannot tell, said [$(cat "$DQD/said")]}" ;;
+        pasted) ;;
+        *) DQV="${DQV:-$DQK said}" ;;
+    esac
+    [ -z "$DQV" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQV"; }
+done
+is "#2774: a paste that landed, then a check cut at each of its three reads, says the review may already be in the pane, with one paste and nothing handed over at the next Stop" \
+    "0, cut said" "$dqm${dq1:+, first $dq1 of $dqk calls}, $([ "$dqcan" -gt 0 ] && echo cut said ||
+        echo "no J cut each read")"
+# The staging's load expands its path "-" as a format (tmux 3.8 cmd-load-buffer.c:108), and a cut
+# makes it "", so the load fails with no buffer set. The first load of a delivery into an idle pane
+# is cut at each of its clock calls: the load goes again, and the review is pasted once.
+printf '1000000\n' > "$DQD/ldonce"; dqreset done l; dqgo 0 l; rm -f "$DQD/ldonce"; dqjudge l
+dql=$(cat "$DQD/ldcl" 2>/dev/null)
+case $dql in ''|*[!0-9]*|0) bad "the staging's load makes clock calls to cut" "above 0" "[$dql]"
+    dql=0 ;; esac
+dqm=0 dq1=""
+for j in $(seq 1 "$dql"); do
+    printf '%s\n' "$j" > "$DQD/ldonce"; dqreset done "l$j"; dqgo 0 "l$j"; rm -f "$DQD/ldonce"
+    dqjudge "l$j"
+    [ "$DQK|$DQV" = "pasted|" ] || { dqm=$((dqm + 1)); [ -n "$dq1" ] || dq1="J=$j $DQK $DQV"; }
+done
+is "#2774: a staging load cut at each of its clock calls is loaded again, and the review is pasted once" \
+    "0" "$dqm${dq1:+, first $dq1 of $dql calls}"
+# Outside tmux, in a locale that is not UTF-8, tmux writes each control character of an answer as _
+# (server-client.c, utf8_sanitize), the \037 that ends each check row too, unless the read has -u.
+DQC=1; dqreset done c; dqgo 0 c; unset DQC; dqjudge c
+is "#2774: a delivery with no TMUX under LC_ALL=C reads its check whole and says pasted, exit 0" \
+    "pasted|0|" "$DQK|$dqrc|$DQV"
+# Two cuts end both unsets of the queued review's option in a paste that lands, and the delete after
+# them frees its buffer, so the mark stays with no buffer and no staged buffer is left. The stub
+# drops both unsets from the paste arm. The delivery unsets the mark and says it cannot tell, as the
+# paste may have landed, which it did, and the next Stop hands nothing over.
+: > "$DQD/stall"; dqreset done s; dqgo 0 s; rm -f "$DQD/stall"; dqjudge s
+for i in $(seq 1 20); do
+    dqn=$(grep -cxF "DQ-s-Z" "$DQD/got"); [ "$dqn" = 0 ] || break; sleep 0.1
+done
+grep -qF "$dqtell" "$DQD/said" || DQV="${DQV:-said [$(cat "$DQD/said")]}"
+is "#2774: a paste that lands with both unsets of the queued mark cut says it cannot tell, with one paste, the mark gone and nothing handed over" \
+    "cannot|1|" "$DQK|$dqn|$DQV"
+# A staging load tmux fails each of its three times: the delivery refuses in a message that names
+# the store, as every refusal after the store check does, and pastes nothing.
+: > "$DQD/ldfail"; dqreset done f; dqgo 0 f; rm -f "$DQD/ldfail"; dqjudge f
+dqn=$(grep -cF "cockpit: could not stage the review, refusing to deliver; comments kept at $DQD/store" \
+    "$DQD/said")
+is "#2774: a staging load tmux fails each time refuses in a message that names the store" \
+    "refused|1|" "$DQK|$dqn|$DQV"
+fi
+dqt kill-server
 fi
 
 echo "== the sweep hooks, the layout bump and the load hint's one-shot, cut at each clock call, still sweep, save and decide the restore (#2774) =="
@@ -4866,6 +5232,107 @@ is "#2774: the first-start hint's one-shot cut at any clock call still decides t
     "0" "$HQM${HQF:+, first $HQF of $HQN calls}"
 fi
 wqt kill-server
+fi
+
+echo "== the NO_COLOR slots and the full screen key's borders, cut at each clock call of their sets, all land (#2774) =="
+# The NO_COLOR block in cockpit.tmux sets the twenty theme slots in one tmux call, and the full
+# screen key's two run-shell -C lists set each window's pane-border-status. tmux expands each set's
+# option name as a format (3.8 cmd-set-option.c:252), and a cut reads it as "": a plain set failed
+# and dropped the rest of its list (cmd-queue.c:756), so the later slots kept their colour, and the
+# later windows their border, until the next load or two more presses. Each set now goes twice
+# with -q, and a cut name ends only its own copy (cmd-set-option.c:264). The walks arm the clock
+# (#736) around those sets alone, as the delivery walk does. A tmux on PATH keeps the load's
+# NO_COLOR call, a word a line, and each J sends it again. The key's two #{W:...} formats, read
+# back from list-keys, are expanded over session c's three windows, and each J sends that list as
+# one client's command list, one list as run-shell -C runs it. A cut in the #{W:} expansion itself
+# is a cut test, which no -q heals, and is not walked. Every J wants every slot at default, every
+# window's border off going in, and no window a border of its own going out.
+if need_tmux "NO_COLOR and full screen cut"; then :; else
+WQ="cockpit-nfqcut-$$"; SOCKS="$SOCKS $WQ"; WQD=$(mktmpd); mkdir -p "$WQD/w" "$WQD/bin"
+cut_server "$WQD" "$WQ" -d -s c -x 80 -y 24 -c "$WQD/w" 'exec sleep 300'; wqr=$?
+if [ "$wqr" = 2 ]; then skip_ "NO_COLOR and full screen cut ($CUT_WHY)"
+elif [ "$wqr" != 0 ]; then
+    bad "the NO_COLOR and full screen cut block's server runs the clock" \
+        "cutclock.so in a live server" "$CUT_WHY"
+else
+wqt new-window -d -t c: -c "$WQD/w" 'exec sleep 300' \; new-window -d -t c: -c "$WQD/w" 'exec sleep 300'
+cat > "$WQD/bin/tmux" <<NFQEOF
+#!/bin/sh
+case " \$* " in *" dark-theme-black "*) printf '%s\n' "\$@" > $(tq "$WQD/nc") ;; esac
+exec $(tq "$TMUX_REAL") "\$@"
+NFQEOF
+chmod +x "$WQD/bin/tmux"
+wqt set-environment -g NO_COLOR 1
+wqt run-shell "PATH=$(tq "$WQD/bin"):\"\$PATH\" $(tq "$DIR/cockpit.tmux")"
+wq_quiet "NO_COLOR and full screen cut"
+NFQA=(); [ ! -s "$WQD/nc" ] || mapfile -t NFQA < "$WQD/nc"
+[ "${#NFQA[@]}" -gt 0 ] || bad "the NO_COLOR load sets the theme slots in one call" "its words" "none"
+nfq_slots() { wqt show-options -s | grep -c -- '-theme-[a-z-]* default$'; }
+is "an uncut NO_COLOR load sets all twenty slots to default" "20" "$(nfq_slots)"
+nfq_at() {                    # <J> <words...>: those words as one call, with the clock armed at J
+    local j=$1; shift
+    : > "$WQD/log"; "$WQD/cutarm" "$j"; wqt "$@"; "$WQD/cutarm" 0
+    wqt show-options -gqv @wq_none >/dev/null       # its first call reads the disarm
+}
+nfq_nc() {                    # <J>: every slot red, then the load's NO_COLOR call cut at J
+    local s a=()
+    for s in black white dark-grey light-grey blue red cyan yellow green magenta; do
+        a+=(set-option -s "dark-theme-$s" red \; set-option -s "light-theme-$s" red \;)
+    done
+    wqt "${a[@]}"
+    nfq_at "$1" "${NFQA[@]}"
+}
+nfq_nc 1000000; NFQN=$(wc -l < "$WQD/log" | tr -d ' ')
+is "#2774: the NO_COLOR call makes a clock call for each of its 40 sets" "yes" \
+    "$([ "$NFQN" -ge 40 ] && echo yes || echo "$NFQN calls")"
+NFQM=0 NFQF=""
+for j in $(seq 1 $((NFQN + 1))); do
+    nfq_nc "$j"; g=$(nfq_slots)
+    [ "$g" = 20 ] || { NFQM=$((NFQM + 1)); [ -n "$NFQF" ] || NFQF="J=$j left $g of 20 at default"; }
+done
+is "#2774: the NO_COLOR call cut at any clock call of its sets leaves every slot at default" \
+    "0" "$NFQM${NFQF:+, first $NFQF of $NFQN calls}"
+# The key's two lists: the one with off goes in, the other comes out.
+NFQK=$(wqt list-keys -T prefix e | grep -o 'run-shell -C "#{W:[^"]*"' | sed 's/^run-shell -C "//; s/"$//')
+NFQI=$(printf '%s\n' "$NFQK" | grep ' off ')
+NFQO=$(printf '%s\n' "$NFQK" | grep -v ' off ')
+[ "$(printf '%s\n' "$NFQK" | grep -c .)|$(printf '%s\n' "$NFQI" | grep -c .)" = "2|1" ] ||
+    bad "the full screen key holds two #{W:...} run-shells, one with off" "two, one with off" "[$NFQK]"
+nfq_own() {                   # -> each window of c's own pane-border-status, - for none
+    local w v out=''
+    for w in $(wqt list-windows -t c: -F '#{window_id}'); do
+        v=$(wqt show-options -w -t "$w" -v pane-border-status); out+="${v:--} "
+    done
+    printf '%s' "${out% }"
+}
+nfq_fs() {                    # <in|out> <J>: the windows as the press finds them, then its list cut at J
+    local w f=$NFQO a=()
+    [ "$1" = out ] || f=$NFQI
+    for w in $(wqt list-windows -t c: -F '#{window_id}'); do
+        if [ "$1" = in ]; then a+=(set -uw -t "$w" pane-border-status \;)
+        else a+=(set -w -t "$w" pane-border-status off \;); fi
+    done
+    wqt "${a[@]}"
+    read -ra a <<< "$(wqt display -p -t c: "$f" | sed 's/;/ ; /g; s/[[:space:]]*;[[:space:]]*$//')"
+    nfq_at "$2" "${a[@]}"
+}
+for d in in out; do
+    w="off off off"; [ "$d" = in ] || w="- - -"
+    nfq_fs "$d" 1000000; NFQN=$(wc -l < "$WQD/log" | tr -d ' ')
+    is "the full screen key's uncut list going $d leaves every window as it wants" "$w" "$(nfq_own)"
+    is "#2774: the full screen key's list going $d makes a clock call for each of its 6 sets" "yes" \
+        "$([ "$NFQN" -ge 6 ] && echo yes || echo "$NFQN calls")"
+    NFQM=0 NFQF=""
+    for j in $(seq 1 $((NFQN + 1))); do
+        nfq_fs "$d" "$j"; g=$(nfq_own)
+        [ "$g" = "$w" ] || { NFQM=$((NFQM + 1)); [ -n "$NFQF" ] || NFQF="J=$j left [$g]"; }
+    done
+    is "#2774: the full screen key's list going $d cut at any clock call of its sets leaves every window as it wants" \
+        "0" "$NFQM${NFQF:+, first $NFQF of $NFQN calls}"
+done
+fi
+end_block "$WQD" -L "$WQ"
+unset -f nfq_slots nfq_at nfq_nc nfq_own nfq_fs
 fi
 
 echo "== agent-state recount: ◆N counts panes with a pending review, off clears them =="
@@ -6359,11 +6826,6 @@ is "local path is ~-shortened" " ~"      "$("$DIR/scripts/tmux-where" path 1 "$H
 # or there may be no /proc at all. Fail closed instead.
 is "an ssh pane whose walk fails says ssh, not a local path" " 󰢹 ssh" \
    "$("$DIR/scripts/tmux-where" path 999999 /tmp/x ssh 2>&1 | plain)"
-# #2467: the branch has one way in, --set: the bar's format blanks it for an ssh pane, and the
-# direct "branch <pid> <path>" form is gone. It says the usage on stderr and exits 2.
-is "#2467: tmux-where branch with no --set says the usage and exits 2" \
-   "usage: tmux-where path <pane_pid> <pane_id> | path <pane_pid> <path> <command> | branch --set <pane_id>|2" \
-   "$(tw_e=$("$DIR/scripts/tmux-where" branch 999999 "$DIR" claude 2>&1 >/dev/null); echo "$tw_e|$?")"
 # The ordinary case is untouched: a non-ssh command never reaches the walk.
 is "a normal pane still shows its path" " /tmp/x" \
    "$("$DIR/scripts/tmux-where" path 999999 /tmp/x bash 2>&1 | plain)"
@@ -6417,18 +6879,26 @@ unset -f hb_path
 end_block "$HBD" -L "$HB"
 fi
 
-echo "== tmux-where branch --set: the pushed branch, compare-then-set =="
-# The bar reads @cockpit_branch, a pane option the hooks push, so a redraw runs no
-# shell. Every set-option redraws, so an unchanged branch must write nothing.
-if need_tmux "tmux-where --set"; then :; else
+echo "== cockpit-tui bar-branch: the pushed branch, compare-then-set =="
+# The bar reads @cockpit_branch, a pane option the hooks push through cockpit-tui bar-branch
+# (#2467), so a redraw runs no shell. Every set-option redraws, so an unchanged branch must write
+# nothing. The board's folder read takes the agent list, which cockpit.tmux sets, so this server
+# gets one.
+if need_tmux "cockpit-tui bar-branch"; then :; else
 WS="cockpit-wset-$$"; SOCKS="$SOCKS $WS"; WSD=$(mktmpd)
 mkdir -p "$WSD/repo/.git" "$WSD/plain"
 printf 'ref: refs/heads/feat/x\n' > "$WSD/repo/.git/HEAD"
 "$TMUX_REAL" -L "$WS" -f /dev/null new-session -d -s s -c "$WSD/repo" >/dev/null 2>&1
 "$TMUX_REAL" -L "$WS" split-window -t s: -c "$WSD/plain" >/dev/null 2>&1
+"$TMUX_REAL" -L "$WS" set-option -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 WSR=$("$TMUX_REAL" -L "$WS" display-message -p -t s:0.0 '#{pane_id}')
 WSP=$("$TMUX_REAL" -L "$WS" display-message -p -t s:0.1 '#{pane_id}')
-wset() { TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/tmux-where" branch --set "$1" >/dev/null 2>&1; }
+# tmux reads a new pane's folder only once it can read the pane's process, and bar-branch writes
+# nothing for a pane with no folder: wait for it before each first push (#2690). WSP gets no
+# wait: an empty folder cannot turn its rows red.
+until_out "$(printf '%q' "$WSD/repo")" "$TMUX_REAL" -L "$WS" display-message -p -t "$WSR" \
+    '#{pane_current_path}'
+wset() { TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch "$1" >/dev/null 2>&1; }
 wsb() { "$TMUX_REAL" -L "$WS" show-option -pqv -t "$1" @cockpit_branch; }
 wset "$WSR"; wset "$WSP"
 is "a repo pane gets its branch" "feat/x" "$(wsb "$WSR")"
@@ -6443,9 +6913,11 @@ printf 'ref: refs/heads/main\n' > "$WSD/repo/.git/HEAD"
 wset "$WSR"
 is "a switched branch lands" "main" "$(wsb "$WSR")"
 # #452: a worktree made by hand leaves the process in the main checkout, so the
-# branch comes from @cockpit_dir when it names a directory; a space in it is quoted.
+# branch comes from @cockpit_dir when it names a directory; a space in it is quoted. Its git dir
+# has the commondir git writes for every linked worktree, by which the board knows one (#2467).
 mkdir -p "$WSD/repo/.git/worktrees/wt1" "$WSD/wt dir"
 printf 'ref: refs/heads/fix/wt\n' > "$WSD/repo/.git/worktrees/wt1/HEAD"
+printf '../..\n' > "$WSD/repo/.git/worktrees/wt1/commondir"
 printf 'gitdir: %s\n' "$WSD/repo/.git/worktrees/wt1" > "$WSD/wt dir/.git"
 "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_dir "$WSD/wt dir" >/dev/null 2>&1
 wset "$WSR"
@@ -6453,16 +6925,16 @@ is "@cockpit_dir's worktree branch, not the cwd's" "fix/wt ⑂wt1" "$(wsb "$WSR"
 "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_dir "$WSD/gone" >/dev/null 2>&1
 wset "$WSR"
 is "a dangling @cockpit_dir falls back to the cwd" "main" "$(wsb "$WSR")"
-# A relative @cockpit_dir passes -d against the hook's own cwd, and git_label's walk
-# up never ends on a path with no slash: every hook fire left a spinning bash.
-# `timeout` is only the hang guard; the row asserts the exit and the fallback.
+# A relative @cockpit_dir is no folder (data::workdir::holds wants an absolute one), so the cwd
+# stands, and a walk up from a relative path, which once never ended, is never made. timeout is
+# only the hang guard; the row asserts the exit and the fallback.
 if command -v timeout >/dev/null 2>&1; then
     mkdir -p "$WSD/sub"
     for rel in . sub; do
         "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_dir "$rel" >/dev/null 2>&1
         rc=0
         (cd "$WSD" &&
-            TMUX="$SOCKDIR/$WS,0,0" timeout 5 "$DIR/scripts/tmux-where" branch --set "$WSR" \
+            TMUX="$SOCKDIR/$WS,0,0" timeout 5 "$COCKPIT_TUI_BIN" bar-branch "$WSR" \
             >/dev/null 2>&1) || rc=$?
         is "a relative @cockpit_dir ($rel) returns and falls back to the cwd" "0 main" \
             "$rc $(wsb "$WSR")"
@@ -6471,8 +6943,8 @@ else
     skip_ "a relative @cockpit_dir returns (no timeout)"
 fi
 # #1908: a branch that ends in ;. tmux reads an argument that ends in ; as the end of its
-# command, so @cockpit_branch lost the ;, never read back the same, and each --set wrote it
-# again. A tmux on PATH logs the second --set's writes.
+# command, so @cockpit_branch lost the ;, never read back the same, and each push wrote it
+# again. A tmux on PATH logs the second push's writes.
 "$TMUX_REAL" -L "$WS" set-option -pu -t "$WSR" @cockpit_dir >/dev/null 2>&1
 printf 'ref: refs/heads/fix;\n' > "$WSD/repo/.git/HEAD"
 wset "$WSR"
@@ -6484,83 +6956,119 @@ exec "$SHIM/tmux" "\$@"
 WSEOF
 chmod +x "$WSD/bin/tmux"
 PATH="$WSD/bin:$PATH" wset "$WSR"
-is "#1908: a branch that ends in ; is stored whole, and a second --set writes nothing" \
+is "#1908: a branch that ends in ; is stored whole, and a second bar-branch writes nothing" \
    "fix;|0" "$(wsb "$WSR")|$(grep -c '^S$' "$WSD/semi.sets")"
-# #2530: the pane goes through lib/pane.sh's is_pane. A value it refuses, %1x too, is said on
-# stderr, exit 0, and no pane's branch moves. With no lib/pane.sh to load, lib/fmt.sh's load_fault
-# says so on the client, as a tmux on PATH logs, and stderr stays empty. The repo pane's HEAD
-# moves first, so a --set that went on would write it.
+# #2467: a value board::is_pane_id refuses, %1x too: exit 2 and the usage on stderr, and no pane's
+# branch moves. The repo pane's HEAD moves first, so a push that went on would write it.
 printf 'ref: refs/heads/np\n' > "$WSD/repo/.git/HEAD"
 wsn_e="$WSD/wsn.err"
-TMUX="$SOCKDIR/$WS,0,0" "$DIR/scripts/tmux-where" branch --set %1x >/dev/null 2> "$wsn_e"
+TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch %1x >/dev/null 2> "$wsn_e"
 wsnrc=$?
-is "#2530: tmux-where branch --set %1x says so on stderr, exits 0 and sets no branch" \
-    "0|tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged|fix;" \
-    "$wsnrc|$(cat "$wsn_e")|$(wsb "$WSR")"
-wsn_d="$WSD/nopane"; mkdir "$wsn_d"; cp -R "$DIR/scripts" "$wsn_d/"; rm "$wsn_d/scripts/lib/pane.sh"
-wsn_l="$WSD/wsn.shown"; : > "$wsn_l"; mkdir "$WSD/dm"
-cat > "$WSD/dm/tmux" <<WSDEOF
+is "#2467: bar-branch %1x exits 2 with its usage and sets no branch" \
+    "2|cockpit-tui: bar-branch needs one pane id like %3|fix;" "$wsnrc|$(cat "$wsn_e")|$(wsb "$WSR")"
+# A pane gone before the push: exit 0, nothing said, and no set-option, as the hook log shows.
+wsg=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo" 'exec sleep 300')
+"$TMUX_REAL" -L "$WS" kill-pane -t "$wsg" >/dev/null 2>&1
+: > "$WSLOG"
+TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch "$wsg" >/dev/null 2> "$wsn_e"
+wsnrc=$?
+is "#2467: bar-branch on a pane that is gone exits 0, says nothing and writes nothing" \
+    "0||0" "$wsnrc|$(cat "$wsn_e")|$(grep -c . "$WSLOG")"
+# Through a tmux the board runs (COCKPIT_TMUX): a pane read tmux fails, a read of
+# @cockpit_branch it fails, and a write it refuses each write nothing, log their own line under
+# COCKPIT_LOG and exit 0, as the hooks drop stderr. A pane whose read gives no folder at all (a
+# dead pane's cwd, cut here) writes nothing and logs nothing.
+cat > "$WSD/ftmux" <<WSFEOF
 #!/bin/sh
-[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$wsn_l")
+for a; do :; done
+case "\$WSF:\$2:\$a" in
+    read:display-message:*) exit 1 ;;
+    read2:display-message:'#{@cockpit_branch}') exit 1 ;;
+    write:set-option:*) echo "refused here" >&2; exit 1 ;;
+    nocwd:display-message:*pane_current_path*)
+        o=\$($(tq "$SHIM/tmux") "\$@") || exit
+        printf '%s\037\n' "\${o%\$(printf '\037')*}"; exit 0 ;;
+esac
 exec $(tq "$SHIM/tmux") "\$@"
-WSDEOF
-chmod +x "$WSD/dm/tmux"
-PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_d/scripts/tmux-where" branch --set "$WSR" \
-    >/dev/null 2> "$wsn_e"
-wsnrc=$?
-is "#2530: tmux-where branch --set without lib/pane.sh says so on the client and sets no branch" \
-    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/pane.sh, so @cockpit_branch is unchanged|fix;" \
-    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-# Without lib/fmt.sh as well there is no load_fault to say it with: nothing on stderr or the
-# client, exit 0, and the branch stays.
-wsn_n="$WSD/nolibs"; mkdir "$wsn_n"; cp -R "$DIR/scripts" "$wsn_n/"
-rm "$wsn_n/scripts/lib/pane.sh" "$wsn_n/scripts/lib/fmt.sh"
-: > "$wsn_l"
-PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_n/scripts/tmux-where" branch --set "$WSR" \
-    >/dev/null 2> "$wsn_e"
-wsnrc=$?
-is "#2530: tmux-where branch --set with no lib/pane.sh or lib/fmt.sh says nothing, sets no branch" \
-    "0|||fix;" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-# #2247: the folder is lib/workdir.sh's pane_workdir. A board tui_state refuses gives no pane a
-# folder (its status 3), so the branch is cleared and nothing is said: the load hint names the
-# refusal. The branch is set first, apart from the repo's.
-"$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
-: > "$wsn_l"
-PATH="$WSD/dm:$PATH" COCKPIT_TUI_BIN="$WSD/none" TMUX="$SOCKDIR/$WS,0,0" \
-    "$DIR/scripts/tmux-where" branch --set "$WSR" >/dev/null 2> "$wsn_e"
-wsnrc=$?
-is "#2247: with a refused board branch --set clears the branch, says nothing and exits 0" \
-    "0|||" "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-# Without lib/workdir.sh it says so on the client, as without lib/pane.sh, and the branch stays.
-wsn_w="$WSD/noworkdir"; mkdir "$wsn_w"; cp -R "$DIR/scripts" "$wsn_w/"
-rm "$wsn_w/scripts/lib/workdir.sh"
-"$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
-: > "$wsn_l"
-PATH="$WSD/dm:$PATH" TMUX="$SOCKDIR/$WS,0,0" "$wsn_w/scripts/tmux-where" branch --set "$WSR" \
-    >/dev/null 2> "$wsn_e"
-wsnrc=$?
-is "#2247: tmux-where branch --set without lib/workdir.sh says so on the client and sets no branch" \
-    "0||display-message -d 0 -l tmux-cockpit: tmux-where branch --set could not load scripts/lib/workdir.sh, so @cockpit_branch is unchanged|stale" \
-    "$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR")"
-# #2640: a cockpit-tui workdir past its bound (124) or failing (2) gives no folder: the branch is
-# cleared as for a refused board, and nothing is said. The branch is set first before each.
-for wsn_b in 124 2; do
-    printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\nexit %s\n' \
-        "$wsn_b" > "$WSD/x$wsn_b"
-    chmod +x "$WSD/x$wsn_b"
-done
+WSFEOF
+chmod +x "$WSD/ftmux"
 wsn_o=
-for wsn_b in 124 2; do
-    "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch stale >/dev/null 2>&1
-    : > "$wsn_l"
-    PATH="$WSD/dm:$PATH" COCKPIT_TUI_BIN="$WSD/x$wsn_b" TMUX="$SOCKDIR/$WS,0,0" \
-        "$DIR/scripts/tmux-where" branch --set "$WSR" >/dev/null 2> "$wsn_e"
-    wsnrc=$?
-    wsn_o="$wsn_o$wsn_b:$wsnrc|$(cat "$wsn_e")|$(cat "$wsn_l")|$(wsb "$WSR");"
+for wsf in read:'could not read the pane' read2:'could not read @cockpit_branch' \
+        write:'@cockpit_branch was not written' nocwd:'cockpit-tui bar-branch'; do
+    : > "$WSD/f.log"
+    TMUX="$SOCKDIR/$WS,0,0" WSF=${wsf%%:*} COCKPIT_TMUX="$WSD/ftmux" COCKPIT_LOG="$WSD/f.log" \
+        "$COCKPIT_TUI_BIN" bar-branch "$WSR" >/dev/null 2>&1
+    wsn_o="$wsn_o${wsf%%:*}:$?:$(grep -cF -- "${wsf#*:}" "$WSD/f.log"):$(wsb "$WSR");"
 done
-is "#2640: a board past its bound or failing clears the branch, says nothing and exits 0" \
-    "124:0|||;2:0|||;" "$wsn_o"
-unset wsn_e wsn_d wsn_l wsn_n wsn_w wsnrc wsn_o wsn_b
+is "#2467: failed reads and a refused write log their line, no folder logs none, none write, exit 0" \
+    "read:0:1:fix;;read2:0:1:fix;;write:0:1:fix;;nocwd:0:0:fix;;" "$wsn_o"
+# A pane that cds from a repo to a folder in no repo loses its label.
+wsc=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo" 'exec sh')
+until_out "$(printf '%q' "$WSD/repo")" "$TMUX_REAL" -L "$WS" display -p -t "$wsc" \
+    '#{pane_current_path}'
+wset "$wsc"; wsn_o=$(wsb "$wsc")
+"$TMUX_REAL" -L "$WS" send-keys -t "$wsc" -l "cd ../plain" \; send-keys -t "$wsc" Enter
+for _ in $(seq 1 "$POLLS"); do
+    [ "$("$TMUX_REAL" -L "$WS" display -p -t "$wsc" '#{pane_current_path}')" = "$WSD/plain" ] && break
+    sleep 0.1
+done
+wset "$wsc"
+is "#2467: a pane that cds from a repo to a folder in no repo loses its label" "np|" \
+    "$wsn_o|$(wsb "$wsc")"
+# A pane whose folder was removed: inside a repo, the walk up still meets that repo, and its label
+# stays; a removed repo top leaves no repo, and the label goes, as tmux-where's walk did.
+mkdir -p "$WSD/repo/rm-sub" "$WSD/gr/.git"; printf 'ref: refs/heads/g1\n' > "$WSD/gr/.git/HEAD"
+wsr3=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo/rm-sub" 'exec sleep 300')
+wsr4=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/gr" 'exec sleep 300')
+until_out "$(printf '%q' "$WSD/repo/rm-sub")" "$TMUX_REAL" -L "$WS" display -p -t "$wsr3" \
+    '#{pane_current_path}'
+until_out "$(printf '%q' "$WSD/gr")" "$TMUX_REAL" -L "$WS" display -p -t "$wsr4" \
+    '#{pane_current_path}'
+wset "$wsr3"; wset "$wsr4"; wsn_o="$(wsb "$wsr3") $(wsb "$wsr4")"
+rmdir "$WSD/repo/rm-sub"; rm -rf "$WSD/gr"
+wset "$wsr3"; wset "$wsr4"
+is "#2467: a removed folder in a repo keeps the repo's label, a removed repo top loses it" \
+    "np g1|np " "$wsn_o|$(wsb "$wsr3") $(wsb "$wsr4")"
+# A repo whose folder's name is not UTF-8: the board reads the name lossily, so no such folder is
+# there and no repo is found: no label, and an old one is cleared, never kept.
+wsu="$WSD/u$(printf '\377')"; mkdir -p "$wsu/.git"; printf 'ref: refs/heads/u8\n' > "$wsu/.git/HEAD"
+wsr5=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$wsu" 'exec sleep 300')
+# Any folder at all: printf %q writes this name as $'...', which a case pattern reads as is.
+until_out '?*' "$TMUX_REAL" -L "$WS" display -p -t "$wsr5" '#{pane_current_path}'
+"$TMUX_REAL" -L "$WS" set-option -p -t "$wsr5" @cockpit_branch stale >/dev/null 2>&1
+wset "$wsr5"
+is "#2467: a repo whose folder name is not UTF-8 gives no label, and clears an old one" "" \
+    "$(wsb "$wsr5")"
+# A board that meets TUI_MIN and the hook ABI but was built before bar-branch: the hooks drop the
+# verb's output, so the load says TUI_BUILD_MSG once.
+printf '#!/bin/sh\ncase $1 in bar-branch) echo "cockpit-tui: unknown screen bar-branch" >&2; exit 2 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$WSD/oldb"
+chmod +x "$WSD/oldb"
+# A load whose board cannot run bar-branch, one built before it or none at all, clears every
+# pane's branch: no push keeps a label right until the build, and master's tmux-where cleared it
+# too. The load runs its pane loop in the background, so each leg's labels are set before its
+# load, and read once both are clear or the bounded wait ends. That loop handles WSR and WSP
+# first (list-panes -a's order), so once both read clear, no write of the old-board load is left
+# that can reach the no-board leg's labels. The old-board leg is the load whose hint is said here.
+wsbs() { printf '%s|%s' "$(wsb "$WSR")" "$(wsb "$WSP")"; }
+wslb() { "$TMUX_REAL" -L "$WS" set-option -p -t "$WSR" @cockpit_branch was1 \; \
+    set-option -p -t "$WSP" @cockpit_branch was2 >/dev/null 2>&1; wsn_o="$wsn_o$(wsbs)>"; }
+wsn_o=
+wslb
+reload_on "$WS" "COCKPIT_TUI_BIN='$WSD/oldb' '$DIR/cockpit.tmux'"
+wsn_h="#2467: a board with no bar-branch is said at the load: run make tui"
+loaded_on "$WS" "$wsn_h" && is "$wsn_h" "tmux-cockpit: cockpit-tui is older than the plugin: run make tui" \
+    "$("$TMUX_REAL" -L "$WS" show-option -gqv @cockpit_load_hint)"
+POLLS=300 until_out '|' wsbs || :
+wsn_o="$wsn_o$(wsbs);"
+wslb
+reload_on "$WS" "COCKPIT_TUI_BIN='$WSD/no-board' '$DIR/cockpit.tmux'" || :
+POLLS=300 until_out '|' wsbs || :
+wsn_o="$wsn_o$(wsbs);"
+is "#2467: a load with an old board, and one with none, clears every pane's branch" \
+    "was1|was2>|;was1|was2>|;" "$wsn_o"
+unset wsn_e wsnrc wsn_o wsf wsg wsc wsr3 wsr4 wsr5 wsu wsn_h
+unset -f wsbs wslb
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -8636,19 +9144,20 @@ tmux -L "$OUTER3" kill-server >/dev/null 2>&1
 tmux -L "$INNER3" kill-server >/dev/null 2>&1
 fi
 
-echo "== tmux-where: detached HEAD and odd repos =="
-# The rules of the branch label that only the direct "tmux-where branch <pid> <path>" form had
-# rows for, read through branch --set, the bar's one way in (#2467): a pane whose @cockpit_dir
-# names each repo, its label read back from @cockpit_branch, its stderr beside it.
-if need_tmux "tmux-where odd repos"; then :; else
+echo "== cockpit-tui bar-branch: detached HEAD and odd repos =="
+# The rules of the branch label, read through cockpit-tui bar-branch, the bar's one way in
+# (#2467): a pane whose @cockpit_dir names each repo, its label read back from @cockpit_branch,
+# its stderr beside it.
+if need_tmux "cockpit-tui bar-branch odd repos"; then :; else
 OR="cockpit-or-$$"; SOCKS="$SOCKS $OR"; ORD=$(mktmpd); mkdir -p "$ORD/start"
 "$TMUX_REAL" -L "$OR" -f /dev/null new-session -d -s s -c "$ORD/start" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OR" set-option -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 ORP=$("$TMUX_REAL" -L "$OR" display-message -p -t s: '#{pane_id}')
-or_set() {                    # <dir> [NAME=value...]: branch --set with @cockpit_dir <dir>: "stderr|label"
+or_set() {                    # <dir> [NAME=value...]: bar-branch with @cockpit_dir <dir>: "stderr|label"
     local d=$1 e
     shift
     "$TMUX_REAL" -L "$OR" set-option -p -t "$ORP" @cockpit_dir "$d" >/dev/null 2>&1
-    e=$(env "$@" TMUX="$SOCKDIR/$OR,0,0" "$DIR/scripts/tmux-where" branch --set "$ORP" 2>&1 >/dev/null)
+    e=$(env "$@" TMUX="$SOCKDIR/$OR,0,0" "$COCKPIT_TUI_BIN" bar-branch "$ORP" 2>&1 >/dev/null)
     printf '%s|%s' "$e" "$("$TMUX_REAL" -L "$OR" show-option -pqv -t "$ORP" @cockpit_branch)"
 }
 DH=$(mktmpd)
@@ -8662,19 +9171,19 @@ DH=$(mktmpd)
 git -C "$DH" checkout -q --detach "$(git -C "$DH" rev-parse HEAD)" 2>/dev/null
 # --abbrev-ref prints the literal word "HEAD" when detached, which reads as a branch of that
 # name; the label has to be the hash instead.
-is "a detached HEAD gives branch --set its short hash, not the word HEAD" \
+is "a detached HEAD gives bar-branch its short hash, not the word HEAD" \
    "|@$(git -C "$DH" rev-parse --short HEAD)" "$(or_set "$DH")"
-# A redirect's error goes to stderr unless 2>/dev/null comes before it.
+# An unreadable .git file stops the walk, as git's does, so the repo around it is not named.
 mkdir -p "$DH/locked"; echo "gitdir: x" > "$DH/locked/.git"; chmod 000 "$DH/locked/.git"
-is "an unreadable .git file gives branch --set no branch and says nothing" "|" "$(or_set "$DH/locked")"
+is "an unreadable .git file gives bar-branch no branch and says nothing" "|" "$(or_set "$DH/locked")"
 chmod 600 "$DH/locked/.git"
 rm -rf "$DH"
 # #522: a dotfiles setup can export GIT_DIR into tmux's environment, which the hooks inherit.
-# The label reads the pane's own .git, but a detached HEAD's hash comes from git. Probed with
-# plain git over git-env.sh's 12 names, three move what it prints: GIT_DIR names another HEAD;
+# The label reads the pane's own .git, a detached HEAD's sha too, with no git (#2467). Probed with
+# plain git over git-env.sh's 12 names, three move what git prints: GIT_DIR names another HEAD;
 # GIT_COMMON_DIR brings that repo's config (core.abbrev) and object store, which set the width;
 # GIT_OBJECT_DIRECTORY brings the store alone. So the other repo has core.abbrev 12 and 20000 more
-# objects (width 8 at default).
+# objects (width 8 at default), and none of the three moves the label.
 WGE=$(mktmpd)
 (
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -8693,7 +9202,7 @@ for wge_var in GIT_DIR GIT_COMMON_DIR GIT_OBJECT_DIRECTORY; do
         *) wge_val=$WGE/other/.git ;; esac
     "$TMUX_REAL" -L "$OR" set-option -pu -t "$ORP" @cockpit_branch >/dev/null 2>&1
     wge_got=$(or_set "$WGE/pane" "$wge_var=$wge_val")
-    is "#522: $wge_var inherited: branch --set's detached hash is the pane's, the other repo untouched" \
+    is "#522: $wge_var inherited: bar-branch's detached hash is the pane's, the other repo untouched" \
        "|@$(git -C "$WGE/pane" rev-parse --short HEAD) $wge_was 0" \
        "$wge_got $(git -C "$WGE/other" rev-parse HEAD) $(cksum < "$WGE/other/.git/index") \
 $(git -C "$WGE/other" --no-optional-locks status --porcelain | grep -c .)"
@@ -8703,17 +9212,17 @@ rm -rf "$WGE"; unset wge_var wge_val wge_was wge_got
 # return into the status line. git rev-parse never did.
 CR=$(mktmpd); git init -q "$CR" >/dev/null 2>&1
 printf 'ref: refs/heads/main\r\n' > "$CR/.git/HEAD"
-is "a CRLF .git/HEAD gives branch --set no carriage return" "|main" "$(or_set "$CR")"
+is "a CRLF .git/HEAD gives bar-branch no carriage return" "|main" "$(or_set "$CR")"
 rm -rf "$CR"
 # The label cuts a branch at 24 characters, not bytes: printf '%.24s' cut a non-ASCII name
 # mid-codepoint, and invalid UTF-8 reached the status bar.
 U8=$(mktmpd); git init -q "$U8" >/dev/null 2>&1
 git -C "$U8" -c user.email=t@e -c user.name=t commit -q --allow-empty -m i >/dev/null 2>&1
 if git -C "$U8" checkout -q -b "feature/日本語のブランチ名ですとても長いです" 2>/dev/null; then
-    is "a long unicode branch reaches branch --set cut at 24 characters" \
+    is "a long unicode branch reaches bar-branch cut at 24 characters" \
        "|feature/日本語のブランチ名ですとても長い" "$(or_set "$U8")"
 else
-    skip_ "a long unicode branch reaches branch --set cut at 24 characters"
+    skip_ "a long unicode branch reaches bar-branch cut at 24 characters"
 fi
 rm -rf "$U8"
 unset -f or_set
@@ -8727,7 +9236,7 @@ echo "== a script reached through a relative link or a chain of links finds its 
 # cannot line up by chance. repo is a link to the checkout: the targets stay relative.
 RLK=$(mktmpd); ln -s "$DIR" "$RLK/repo"
 mkdir -p "$RLK/a/b/bin" "$RLK/c/bin" "$RLK/u/v/w/x" "$RLK/o"
-for rlk_s in tmux-open-path tm tmux-where; do
+for rlk_s in tmux-open-path tm; do
     ln -s "../../../repo/scripts/$rlk_s" "$RLK/a/b/bin/$rlk_s"
 done
 ln -s ../../a/b/bin/tmux-open-path "$RLK/c/bin/tmux-open-path"    # a link to a link
@@ -8750,9 +9259,6 @@ is "a relative link: tm's lookup, cut by its own case, loads its lib before -h" 
   git init -q -b main "$RLK/g" && : > "$RLK/g/a" && git -C "$RLK/g" add a &&
       git -C "$RLK/g" commit -q -m g
 ) >/dev/null 2>&1
-is "a relative link: tmux-where's lookup loads its lib (pane.sh's refusal of %1x)" \
-    "tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged" \
-    "$(cd "$RLK/u/v/w/x" && "$RLK/a/b/bin/tmux-where" branch --set %1x 2>&1 >/dev/null)"
 # agent-state and tmux-review hand on sibling scripts, which sit beside the real file. A copy of
 # each beside stub siblings shows the folder they were looked for in. tmux is a stub here. Its
 # popup leaves 21, approved, in the review's rc, whatever the popup's command says (#1441).
@@ -8799,13 +9305,10 @@ is "a relative link: tmux-review's approve runs the agent-state beside the real 
 # A script run by a bare name from its own folder, with no link (#1287): BASH_SOURCE holds
 # no folder, so a ${d%/*} cut left the name itself. A copy beside a link to lib/.
 mkdir -p "$RLK/z/scripts"; ln -s "$DIR/scripts/lib" "$RLK/z/scripts/lib"
-cp "$DIR/scripts/tmux-open-path" "$DIR/scripts/tmux-where" "$RLK/z/scripts/"
+cp "$DIR/scripts/tmux-open-path" "$RLK/z/scripts/"
 is "a bare name, no link: a lookup at the top of the script loads its lib" "$RLK/o/README.md::" \
     "$(cd "$RLK/z/scripts" &&
         bash tmux-open-path --dry-run "$RLK/o" 'see README.md ok' 2>/dev/null)"
-is "a bare name, no link: tmux-where's lookup loads its lib (pane.sh's refusal of %1x)" \
-    "tmux-where branch --set: %1x is no pane id, so @cockpit_branch is unchanged" \
-    "$(cd "$RLK/z/scripts" && bash tmux-where branch --set %1x 2>&1 >/dev/null)"
 # cockpit-board, cockpit-panel and tui-fetch take the plugin root as the parent of their own
 # folder (#1290), and cockpit-info finds lib/ beside its real file (#2107). Through a link that
 # was the link's folder, and their first lib failed to load (exit 1). An unknown option is
@@ -8907,11 +9410,10 @@ scripts/tmux-move:1
 scripts/tmux-open-path:2
 scripts/tmux-rename:1
 scripts/tmux-review:1
-scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 25 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 24 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -12926,6 +13428,7 @@ dm_up 3 'exec -a claude bash'
 "$TMUX_REAL" -L "cockpit-dm-$$-3" set -g @cockpit_statusbar off \; \
     source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 dm_p=$("$TMUX_REAL" -L "cockpit-dm-$$-3" display-message -p -t t: '#{pane_id}')
+dm_c=$("$TMUX_REAL" -L "cockpit-dm-$$-3" list-clients -F '#{client_name}' | head -1)
 dm_k=0
 for dm_f in "${dm_names[@]}"; do
     dm_k=$((dm_k + 1))
@@ -12934,7 +13437,7 @@ for dm_f in "${dm_names[@]}"; do
     is "the agent's session name is [$dm_f]" "$dm_f" \
        "$("$TMUX_REAL" -L "cockpit-dm-$$-3" display-message -p -t "$dm_p" '#{@cockpit_title}')"
     printf '## src.go:%s (+)\n> foo\nDM fix\n\n' "$dm_k" > "$DM/store$dm_k"
-    dm_tmux 3 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/store$dm_k"
+    dm_tmux 3 "$DIR/scripts/tmux-review" --deliver "$dm_c" "$dm_p" "$DM/store$dm_k"
     is "the delivery notice draws the session name [$dm_f] as written" "1" \
        "$(dm_drawn 3 "cockpit: review pasted into t:0 · $dm_f ")"
 done
@@ -13038,10 +13541,11 @@ until_out '*@cockpit_click_line*' "$TMUX_REAL" -L "$dm_s" list-keys -T root C-Mo
     switch-client -c "$("$TMUX_REAL" -L "$dm_s" list-clients -F '#{client_name}')" -t B \
     >/dev/null 2>&1
 dm_p=$("$TMUX_REAL" -L "$dm_s" display-message -p -t t: '#{pane_id}')
+dm_c=$("$TMUX_REAL" -L "$dm_s" list-clients -F '#{client_name}')
 dm_note() {                   # <n> <case> <want>: name the agent w<n>, deliver, read the line
     "$TMUX_REAL" -L "$dm_s" set-option -p -t "$dm_p" @cockpit_title "w$1" >/dev/null 2>&1
     printf '## src.go:%s (+)\n> foo\nDM fix\n\n' "$1" > "$DM/jstore$1"
-    dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore$1"
+    dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_c" "$dm_p" "$DM/jstore$1"
     local want="cockpit: review pasted into t:0 · w$1 · ↵ sends it$3" got
     dm_line 6 "$want" >/dev/null
     got=$("$TMUX_REAL" -L "cockpit-dmo-$$-6" capture-pane -p -t o | tail -1)
@@ -13098,7 +13602,7 @@ done
 # by its folder's name, here wd (#2116).
 "$TMUX_REAL" -L "$dm_s" set-option -pu -t "$dm_p" @cockpit_title >/dev/null 2>&1
 printf '## src.go:19 (+)\n> foo\nDM fix\n\n' > "$DM/jstore-wd"
-dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore-wd"
+dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_c" "$dm_p" "$DM/jstore-wd"
 dm_f="cockpit: review pasted into t:0 · wd · ↵ sends it · prefix x jumps"
 dm_line 6 "$dm_f" >/dev/null
 dm_d=$("$TMUX_REAL" -L "cockpit-dmo-$$-6" capture-pane -p -t o | tail -1)
@@ -13109,7 +13613,7 @@ is "the notice names an agent with no session name by its folder, wd" "$dm_f" \
 "$TMUX_REAL" -L "$dm_s" rename-session -t t work \; move-window -s work:0 -t work:2 \; \
     set-option -p -t "$dm_p" @cockpit_title api >/dev/null 2>&1
 printf '## src.go:20 (+)\n> foo\nDM fix\n\n' > "$DM/jstore-fit"
-dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore-fit"
+dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_c" "$dm_p" "$DM/jstore-fit"
 dm_f="cockpit: review pasted into work:2 · api · ↵ sends it · prefix x jumps"
 dm_line 6 "$dm_f" >/dev/null
 dm_d=$("$TMUX_REAL" -L "cockpit-dmo-$$-6" capture-pane -p -t o | tail -1)
@@ -17320,11 +17824,11 @@ rqe_cmd() {                   # [VAR=value] -> the --loop root the popup was giv
       PATH="$RQESHIM:$PATH" XDG_STATE_HOME=$RQES "$DIR/scripts/tmux-review" --request "$RQEP" \
           >/dev/null 2>&1 )
     # The popup's command is the mark, then each word shq-quoted (#1441, #1467): /bin/sh, -c,
-    # its fixed script, sh, then the pane, tmux-review's path, the root, the store and rc. A
-    # word is '...' with each ' and \ outside them as \' and \\, so a blank inside the quotes is
-    # not a word's end.
+    # its fixed script, sh, then the pane, tmux-review's path, the root, the store, rc and the
+    # client the loop's lines go to (#2630). A word is '...' with each ' and \ outside them as
+    # \' and \\, so a blank inside the quotes is not a word's end.
     local w="(\\\\.|'[^']*')+" pre="^COCKPIT_POPUP=1 '\\/bin\\/sh' '-c' '[^']*' 'sh'"
-    sed -nE "s/$pre $w $w ($w) $w $w\$/\\3/p" "$RQES/cmd" 2>/dev/null
+    sed -nE "s/$pre $w $w ($w) $w $w $w\$/\\3/p" "$RQES/cmd" 2>/dev/null
 }
 rqewant=$(tq "$(git -C "$RQED/pane" rev-parse --show-toplevel)")
 is "the popup reviews the pane repo's root, nothing inherited" "$rqewant" "$(rqe_cmd)"
@@ -17346,6 +17850,9 @@ is "GIT_OBJECT_DIRECTORY naming no dir: the popup still reviews the pane repo" "
 # $'...'. An agent pane of its own sits in that repo.
 RQEP2=$("$TMUX_REAL" -L "$RQE" new-window -d -P -F '#{pane_id}' -t t: -c "$RQED/$RQT/sub" \
     'exec -a claude bash' 2>/dev/null)
+# tmux reads a new pane's folder only once it can read the pane's process: wait for any folder, as
+# printf %q writes a name with a tab as $'...', which a case pattern reads as is (#2690).
+until_out '?*' "$TMUX_REAL" -L "$RQE" display -p -t "$RQEP2" '#{pane_current_path}'
 if RQEDASH=$(command -v dash); then
     rqew=$(RQEP=$RQEP2 rqe_cmd)
     is "dash reads the popup's --loop root holding a tab back whole (#1189)" \
@@ -17359,6 +17866,8 @@ RQNL="$RQED/n
 l"
 mkdir -p "$RQNL"
 RQEP3=$("$TMUX_REAL" -L "$RQE" new-window -d -P -F '#{pane_id}' -t t: -c "$RQNL" 'exec sleep 300' 2>/dev/null)
+# The same wait: printf %q writes a name with a newline as $'...' too.
+until_out '?*' "$TMUX_REAL" -L "$RQE" display -p -t "$RQEP3" '#{pane_current_path}'
 RQEK=$("$TMUX_REAL" -L "$RQE" display -p '#{socket_path}')
 is "pane_workdir gives a folder whose name holds a newline back whole (#2467)" "$RQNL|0" \
    "$(TMUX="$RQEK,0,0" bash -c 'd=$(. "$1/scripts/lib/workdir.sh" && pane_workdir "$2"); rc=$?
@@ -17380,9 +17889,10 @@ echo "== tmux-review --request opens its popup on the pane's most recent client 
 # Three real clients from rc_host, C0 and C1 on session s and C2 on session t, and later a
 # control-mode client on s. The pane of s sits in a git repo, and session u has no client. tmux
 # is a shim that logs each display-popup and runs nothing, so --request returns at once and the
-# log names the client (-c) the popup was for. Every other call goes to the block's server. A key
-# typed on a client makes it the most recent: each row waits until tmux's best client, which
-# compares the same activity time, names it.
+# log names the client (-c) the popup was for. It leaves the review's rc empty, as a popup that
+# ran and was closed early does: no rc is a popup that never ran (#2768). Every other call goes
+# to the block's server. A key typed on a client makes it the most recent: each row waits until
+# tmux's best client, which compares the same activity time, names it.
 if need_tmux "--request's popup client"; then :; else
 PCS="cockpit-pc2630-$$"; PCO="cockpit-pc2630o-$$"; SOCKS="$SOCKS $PCS"; PCD=$(mktmpd)
 mkdir -p "$PCD/bin" "$PCD/st" "$PCD/r"
@@ -17406,7 +17916,8 @@ is "the block's pane is session s's, named by an exact target" "s" \
 cat > "$PCD/bin/tmux" <<PCEOF
 #!/bin/sh
 case "\$1" in
-    display-popup) printf '%s\n' "\$*" >> $(tq "$PCD/popups"); exit 0 ;;
+    display-popup) printf '%s\n' "\$*" >> $(tq "$PCD/popups")
+        for r in $(tq "$PCD/st")/tmux-cockpit/review/*/; do : > "\${r}rc"; done; exit 0 ;;
     list-clients) [ -z "\$PC_LCFAIL" ] || { echo "stand-in: list-clients failed" >&2; exit 1; } ;;
 esac
 exec $(tq "$TMUX_REAL") -L $(tq "$PCS") "\$@"
@@ -17889,7 +18400,7 @@ FAKERD
 # The loop with keys typed at its after-revdiff prompt; prints its exit code.
 rd_loop() {                   # <keys> <repo> <store> [PATH]
     local rc
-    feed "$1" env PATH="${4:-$RDB:$PATH}" FAKE_RD_DIR="$RDW" \
+    feed "$1" env PATH="${4:-$RDB:$PATH}" FAKE_RD_DIR="$RDW" REVIEW_CLIENT="${RD_CLIENT-rdc}" \
         "$DIR/scripts/tmux-review" --loop "$2" "$3" >/dev/null 2>"$RDW/stderr"
     rc=$?; printf '%s' "$rc"
 }
@@ -18291,7 +18802,7 @@ ra_shell() { local p       # waited for on its process: the name reads bash earl
 RACTL=$(ra_shell)
 RASESS="$RASTATE/tmux-cockpit/review/${RAAP#%}-$(printf '%s' "$RADIR" | cksum | cut -d' ' -f1)"
 "$TMUX_REAL" -L "$RA" send-keys -t "$RACTL" \
-    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP" Enter
+    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP -c rac" Enter
 review_enter "$RA" "$RACTL"
 # One pinned comment (revdiff's first launch wrote it): a must refuse --
 # approve means "nothing more to say".
@@ -18325,7 +18836,7 @@ is "the store itself is gone" "absent" \
     "$([ -e "$RASESS/comments.md" ] && echo present || echo absent)"
 RACTL2=$(ra_shell)
 "$TMUX_REAL" -L "$RA" send-keys -t "$RACTL2" \
-    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP" Enter
+    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $RAAP -c rac" Enter
 review_enter "$RA" "$RACTL2"
 # approve() works on a COPY of the index (scratch_index, shared with tree_diff) --
 # the agent's real index must read back byte-unchanged mtime-wise.
@@ -18384,7 +18895,7 @@ SRAP=$("$TMUX_REAL" -L "$RA" new-window -d -t t: -c "$SRDIR" -P -F '#{pane_id}' 
 SRSESS="$RASTATE/tmux-cockpit/review/${SRAP#%}-$(printf '%s' "$SRDIR" | cksum | cut -d' ' -f1)"
 SRCTL=$(ra_shell)
 "$TMUX_REAL" -L "$RA" send-keys -t "$SRCTL" \
-    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $SRAP" Enter
+    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $SRAP -c rac" Enter
 review_enter "$RA" "$SRCTL"
 "$TMUX_REAL" -L "$RA" send-keys -t "$SRCTL" a
 # Nothing to poll FOR -- a refusal leaves the same file on disk a success
@@ -18417,7 +18928,7 @@ QSAP=$("$TMUX_REAL" -L "$RA" new-window -d -t t: -c "$QSDIR" -P -F '#{pane_id}' 
 QSSESS="$RASTATE/tmux-cockpit/review/${QSAP#%}-$(printf '%s' "$QSDIR" | cksum | cut -d' ' -f1)"
 QSCTL=$(ra_shell)
 "$TMUX_REAL" -L "$RA" send-keys -t "$QSCTL" \
-    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $QSAP" Enter
+    "$RAENV XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' -p $QSAP -c rac" Enter
 review_enter "$RA" "$QSCTL"
 # The picker is up, so review_pane has made the dir: leave what a queued delivery
 # leaves behind, then approve.
@@ -18464,14 +18975,15 @@ esac
 # (the suite's own shim technique) that answers `display-popup` by writing the
 # exit code the loop would have left behind -- 20 is ^S deliver -- and doing
 # nothing else. The human's whole review is then whatever the store already
-# holds when the popup "closes"; RQ_NO_RC=1 writes no rc at all, which is esc's
-# `leave` and a dropped popup alike.
+# holds when the popup "closes"; RQ_NO_RC=1 leaves rc empty, as the popup's script makes it
+# before the loop runs: a dropped popup.
 RQSESS="$RQSTATE/tmux-cockpit/review/${RQAP#%}-$(printf '%s' "$RQDIR" | cksum | cut -d' ' -f1)"
 RQSHIM=$(mktmpd)
 cat > "$RQSHIM/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
-    display-popup) [ -n "\${RQ_NO_RC:-}" ] || printf '%s\n' "\${RQ_RC:-20}" > "$RQSESS/rc"; exit 0 ;;
+    display-popup) : > "$RQSESS/rc"; [ -n "\${RQ_NO_RC:-}" ] || printf '%s\n' "\${RQ_RC:-20}" > "$RQSESS/rc"
+        exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
 esac
 exec "$TMUX_REAL" -L "$RQ" "\$@"
@@ -18726,10 +19238,13 @@ cat > "$PWD_SHIM/tmux" <<'STUB'
 printf '%s\n' "$@" >> "$TMUX_LOG"; exit 0
 STUB
 chmod +x "$PWD_SHIM/tmux"; printf '## a:1 (+)\nx\n\n' > "$PWD_SHIM/store"
+# The stub's log exists from the start, so the count below is 0 when no call carries the id, and
+# also when no tmux call runs at all, as when every entry point refuses before its first call.
+: > "$PWD_SHIM/log"
 pwrun() { PATH="$PWD_SHIM:$PATH" TMUX_LOG="$PWD_SHIM/log" "$DIR/scripts/tmux-review" "$@" \
         >/dev/null 2>&1; printf '%s ' "$?"
 }
-pwrcs=$(pwrun --deliver "$PWN" "$PWD_SHIM/store" "$PWD_SHIM"; pwrun --request "$PWN"; \
+pwrcs=$(pwrun --deliver '' "$PWN" "$PWD_SHIM/store" "$PWD_SHIM"; pwrun --request "$PWN"; \
     pwrun --delta "$PWN"; pwrun -p "$PWN")
 # --delta's 2: no work dir for it, so it cannot tell (#959).
 is "deliver, request, delta and -p all refuse it" "1 2 2 2 " "$pwrcs"
@@ -18870,7 +19385,8 @@ else
     skip_ "a binary that hangs is cut off (no timeout)"
 fi
 # #2146: a board tui_state refuses is not asked for a folder. tmux-review says tui_refusal's line
-# and exits 5 in each mode that reads a pane: on stderr, and in a message for --deliver.
+# and exits 5 in each mode that reads a pane, on stderr. --deliver says it to its client, and with
+# none, as here, on stderr too.
 wd_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
 wd_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 is "with the stub its dir, and with no binary at all no dir: exit 5 and tui_refusal's line" \
@@ -18904,8 +19420,8 @@ is "a relative @cockpit_dir does not hold, so the binary is asked" "1 $WD/other"
    "$(wd_ct ok "$WDP")"
 # #2146: each mode that reads a pane refuses a board that prints no version, and one below
 # TUI_MIN, before it asks for a folder or a label: --version is the only call the board sees.
-# --deliver says it in a message, as its other refusals do, so its stderr stays empty: the
-# #1407 block reads that message.
+# --deliver, given no client, says it on stderr after its own lead-in; the #1407 block reads the
+# message it says to a client.
 : > "$WD/st"
 for wd_v in '' 0.8.3; do
     printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo %s\n' \
@@ -18916,7 +19432,9 @@ for wd_v in '' 0.8.3; do
     for wd_m in --dir --delta --request --deliver -p; do
         : > "$WD/vt.log"; wd_e="cockpit: $wd_w: $wd_fix"
         case $wd_m in
-            --deliver) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 --deliver "$WDP" "$WD/st"); wd_e='' ;;
+            --deliver) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 --deliver '' "$WDP" "$WD/st")
+                wd_e="cockpit: refusing to deliver: $wd_w: $wd_fix" ;;
+            -p) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 -p "$WDP" -c wdc) ;;
             *) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 "$wd_m" "$WDP") ;;
         esac
         is "tmux-review $wd_m: a board that answers --version with [$wd_v] is refused, exit 5" \
@@ -18968,9 +19486,9 @@ cat > "$WD/dm/tmux" <<WDEOF
 exec $(tq "$SHIM/tmux") "\$@"
 WDEOF
 chmod +x "$WD/dm/tmux"
-is "#2640: tmux-review -p with a board past its bound says so in a message and exits 0" \
-   "0||display-message -l cockpit: cockpit-tui workdir took over 3 s for the pane $WDP" \
-   "$(PATH="$WD/dm:$PATH" COCKPIT_TUI_BIN="$WD/ct" WD_CT=x124 wd5 -p "$WDP")|$(cat "$WD/dm.log")"
+is "#2640: tmux-review -p with a board past its bound says so to its client and exits 0" \
+   "0||display-message -c wdc -l cockpit: cockpit-tui workdir took over 3 s for the pane $WDP" \
+   "$(PATH="$WD/dm:$PATH" COCKPIT_TUI_BIN="$WD/ct" WD_CT=x124 wd5 -p "$WDP" -c wdc)|$(cat "$WD/dm.log")"
 # The board is asked for its version once, as lib/workdir.sh loads, and every subshell after
 # that reads the kept answer.
 printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo "cockpit-tui 9.9.9"\n' \
@@ -19154,7 +19672,7 @@ is "#2718: delta_mode, a writes_elsewhere that cannot read the pane list cannot 
 rgf_loop() {                  # <pattern> <skip> <keys> -> status|revdiff.err
     rgf_mode 128 "$1" "$2"
     rm -f "$RGF/s/revdiff.err" "$RGF/tmux.log"; : > "$RGF/s/comments.md"
-    feed "$3" env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID PATH="$RGF/bin:$PATH" \
+    feed "$3" env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID REVIEW_CLIENT=c1 PATH="$RGF/bin:$PATH" \
         "$DIR/scripts/tmux-review" --loop "$RGFR" "$RGF/s/comments.md" >/dev/null 2>&1
     printf '%s|%s' "$?" "$(cat "$RGF/s/revdiff.err" 2>/dev/null)"
 }
@@ -19227,7 +19745,7 @@ RGQEOF
     rgm() {                   # -> dmsg lines saying the repo unread|stores made
         printf '128\n' > "$RGF/q/mode"; rm -rf "$RGF/q/dmsg" "$RGF/q/m"
         PATH="$RGF/q:$PATH" XDG_STATE_HOME="$RGF/q/m" timeout 30 "$DIR/scripts/tmux-review" \
-            -p "$RGQP" < /dev/null > /dev/null 2>&1
+            -p "$RGQP" -c c1 < /dev/null > /dev/null 2>&1
         printf '%s|%s' \
             "$(grep -c '^cockpit: git could not read the repo at ' "$RGF/q/dmsg" 2>/dev/null)" \
             "$(find "$RGF/q/m" -name comments.md 2>/dev/null | grep -c .)"
@@ -20469,7 +20987,8 @@ echo "== review-store and --deliver write, move or remove no file mktemp did not
 # mktemp and says why, and the canary and the store stay as they were. The store rows load the
 # lib in a bash of their own, so own_tmpfile is there only if the lib loads tmpdir.sh. --deliver
 # reaches no server: TMUX is unset, and a stub tmux first on PATH says the pane is an agent's,
-# takes the paste, and keeps each message it is asked to show.
+# takes the paste, answers the check after it whole with no buffer and no queue mark, and keeps
+# each message it is asked to show. Two more stubs fail a load-buffer.
 RW=$(mktmpd); mkdir -p "$RW/mb" "$RW/tb" "$RW/real"
 rw_mk=$(PATH=/usr/bin:/bin command -v mktemp)
 printf '#!/bin/sh\ncase $1 in -d) exec %s "$@" ;; esac\nprintf "%%s\\n" %s\n' \
@@ -20481,6 +21000,7 @@ cat > "$RW/tb/tmux" <<'RWTMUX'
     for a; do l=$a; done; printf '%s\n' "$l" >> "$RW_SAID" ;; esac
 case "$*" in
     load-buffer*) cat > /dev/null ;;
+    *list-buffers*) printf 'o:n\0371\n' ;;
     *@cockpit_agents_glob*) echo 1 ;;
 esac
 exit 0
@@ -20507,7 +21027,7 @@ rw_deliver() {                # <PATH dirs> <XDG_RUNTIME_DIR> -> --deliver's sta
     : > "$RW/said"
     (cd "$RW" && env -u TMUX -u TMUX_PANE PATH="$1:$PATH" RW_SAID="$RW/said" \
         COCKPIT_TUI_BIN="$RW/tui" XDG_RUNTIME_DIR="$2" timeout 30 \
-        "$DIR/scripts/tmux-review" --deliver %1 "$RW/big" </dev/null >/dev/null 2>&1)
+        "$DIR/scripts/tmux-review" --deliver rwc %1 "$RW/big" </dev/null >/dev/null 2>&1)
     printf '%s' "$?"
 }
 is "parse_store: a mktemp answering a file of the user's leaves it and the store, and says why" \
@@ -20538,6 +21058,19 @@ is "--deliver through a linked runtime folder keeps the two newest older spills 
    "gone kept kept|1|0" "$(for rw_t in 1 2 3; do
        [ -e "$RW/real/tmux-cockpit-review-1-old00$rw_t" ] && printf 'kept ' || printf 'gone '
    done | sed 's/ $//')|$rw_n|$rw_rc"
+# Staging fails on two paths, each with its own refusal: tl fails the paste's load-buffer, and tq
+# only the second one, the Stop hook's whole text in a buffer ending -q, past 2048 bytes.
+mkdir -p "$RW/tl" "$RW/tq"
+sed 's|load-buffer\*) cat > /dev/null ;;|load-buffer*) cat > /dev/null; exit 1 ;;|' "$RW/tb/tmux" \
+    > "$RW/tl/tmux"
+sed 's|    load-buffer\*)|    load-buffer*-q\\ -) cat > /dev/null; exit 1 ;;\n    load-buffer*)|' \
+    "$RW/tb/tmux" > "$RW/tq/tmux"; chmod +x "$RW/tl/tmux" "$RW/tq/tmux"
+rw_w="cockpit: could not stage the review, refusing to deliver; comments kept at $RW/big — deliver"
+for rw_t in tl tq; do
+    rw_rc=$(rw_deliver "$RW/$rw_t" "$RW/real")
+    is "--deliver: a review tmux will not stage ($rw_t) is refused, exit 1, the message names the store" \
+       "1|1" "$rw_rc|$(grep -cF "$rw_w" "$RW/said")"
+done
 rm -rf "$RW"; unset -f rw_was rw_lib rw_deliver
 unset RW rw_mk rw_i rw_rc rw_w rw_t rw_f rw_n
 
@@ -20577,7 +21110,7 @@ rundeliver() {
     # followed by a digit or "-" -- the ones a finished command printed.
     local n0 i; n0=$(npcap | grep -c 'RC=[0-9-]')
     "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-        "$(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$1") $(shq_test "$2"); echo RC=\$?" Enter
+        "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$1") $(shq_test "$2"); echo RC=\$?" Enter
     for i in $(seq 1 "$POLLS"); do
         [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$n0" ] && return 0
         sleep 0.1
@@ -20721,8 +21254,9 @@ is "an idle delivery drops the queued review: no option, no cockpit buffer" "|" 
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 # #2112: a queue arm that stops before its rename. A tmux on PATH deletes the staged buffers just
 # before --deliver's if-shell, so the busy pane's queue arm sets its option and then fails on
-# set-buffer -n. Nothing is queued: --deliver unsets the option it left, says why and exits 1,
-# so no Stop reads a lost review that was never queued.
+# set-buffer -n. Nothing is queued: --deliver unsets the option it left and exits 1, so no Stop
+# reads a lost review that was never queued. With no staged buffer left, the option alone reads as
+# a paste whose two unsets a cut ended (#2774), so it says it cannot tell.
 RDF=$(mktmpd)
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
@@ -20738,17 +21272,17 @@ chmod +x "$RDF/tmux"
 printf '## src.go:1 (+)\n> foo\nARM-STOPS fix\n\n' > "$RDSTORE"
 rdf_n=$(npcap | grep -c 'RC=[0-9-]')
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
 for i in $(seq 1 "$POLLS"); do
     [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
     sleep 0.1
 done
-is "#2112: a queue arm that stops before its rename is refused: exit 1, no option left, no cockpit buffer" \
+is "#2112: a queue arm that stops before its rename says it cannot tell: exit 1, no option left, no cockpit buffer" \
     "RC=1||" "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 # #2112: a check tmux fails cannot tell what the arms did. A tmux on PATH fails the check's call,
-# after the busy pane's queue arm ran: --deliver refuses as one that cannot check, exit 1, and
-# leaves the queued review's option and buffer as they are.
+# after the busy pane's queue arm ran: --deliver says it cannot tell, exit 1, and leaves the queued
+# review's option and buffer as they are.
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
 case "\$*" in *list-buffers*) exit 1 ;; esac
@@ -20758,35 +21292,35 @@ chmod +x "$RDF/tmux"
 printf '## src.go:1 (+)\n> foo\nCHECK-FAILS fix\n\n' > "$RDSTORE"
 rdf_n=$(npcap | grep -c 'RC=[0-9-]')
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$?" Enter
 for i in $(seq 1 "$POLLS"); do
     [ "$(npcap | grep -c 'RC=[0-9-]')" -gt "$rdf_n" ] && break
     sleep 0.1
 done
-is "#2112: a check tmux fails is refused as one that cannot check, the queued option and buffer kept" \
+is "#2112: a check tmux fails says it cannot tell, the queued option and buffer kept" \
     "RC=1|cockpit-review-${AP#%}|cockpit-review-${AP#%}" \
     "$(lastrc)|$("$TMUX_REAL" -L "$RDS" show-option -pqv -t "$AP" @cockpit_review_queued)|$(
         "$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep 'cockpit-review')"
 "$TMUX_REAL" -L "$RDS" set-option -pu -t "$AP" @cockpit_review_queued \; \
     delete-buffer -b "cockpit-review-${AP#%}" >/dev/null 2>&1
 # #2112: a check tmux fails after neither arm ran leaves nothing --deliver staged. A tmux on PATH
-# runs no arm (its if-shell does nothing) and fails the check's call: --deliver refuses and deletes
-# the buffers it staged, which are never a queued review. The delivery writes its exit status to a
-# file: NP's screen is full by now, so a count of RC= lines on it no longer grows.
+# runs no arm (its if-shell does nothing) and fails the check's call: --deliver says it cannot tell
+# and deletes the buffers it staged, which are never a queued review. The delivery writes its exit
+# status to a file: NP's screen is full by now, so a count of RC= lines on it no longer grows.
 cat > "$RDF/tmux" <<RDFEOF
 #!/bin/sh
-case "\$1" in if-shell) exit 0 ;; list-buffers) exit 1 ;; esac
+case "\$1 \$2" in "if-shell "*) exit 0 ;; "-u list-buffers") exit 1 ;; esac
 exec $(printf '%q' "$SHIM/tmux") "\$@"
 RDFEOF
 chmod +x "$RDF/tmux"
 printf '## src.go:1 (+)\n> foo\nNO-ARM fix\n\n' > "$RDSTORE"
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$? > $(shq_test "$RDF/rc")" Enter
+    "PATH=$(shq_test "$RDF"):\$PATH $(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$RDSTORE"); echo RC=\$? > $(shq_test "$RDF/rc")" Enter
 for i in $(seq 1 "$POLLS"); do
     [ -s "$RDF/rc" ] && break
     sleep 0.1
 done
-is "#2112: a check tmux fails after no arm ran is refused, and the buffers --deliver staged go" \
+is "#2112: a check tmux fails after no arm ran says it cannot tell, and the buffers --deliver staged go" \
     "RC=1|" "$(cat "$RDF/rc" 2>/dev/null)|$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null |
         grep "^cockpit-review-${AP#%}-")"
 rm -rf -- "$RDF"; unset RDF rdf_n
@@ -20817,9 +21351,9 @@ printf '## a.go:1 (+)\n> a\nALPHA-MARKER-CONTENT\n\n' > "$ASTORE"
 printf '## b.go:2 (+)\n> b\nBETA-MARKER-CONTENT\n\n' > "$BSTORE"
 
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "$(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP") $(shq_test "$ASTORE")" Enter
+    "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$ASTORE")" Enter
 "$TMUX_REAL" -L "$RDS" send-keys -t "$NP2" \
-    "$(shq_test "$DIR/scripts/tmux-review") --deliver $(shq_test "$AP2") $(shq_test "$BSTORE")" \
+    "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP2") $(shq_test "$BSTORE")" \
         Enter
 # Polled: NP2 is a fresh shell still sourcing its rc files, and a fixed 0.8 s
 # read pane B before its delivery had run under a J=12 run (issue #44).
@@ -21019,7 +21553,8 @@ for i in $(seq 1 30); do
 done
 FISTORE="$STATE/deliver-fi-$$"
 printf '## src.go:1 (+)\n> foo\nFI-MARKER fix\n\n' > "$FISTORE"
-TMUX="$SOCKDIR/$FI_IN,0,0" "$DIR/scripts/tmux-review" --deliver "$FIP" "$FISTORE" \
+FIC=$("$TMUX_REAL" -L "$FI_IN" list-clients -t t: -F '#{client_name}' 2>/dev/null | head -1)
+TMUX="$SOCKDIR/$FI_IN,0,0" "$DIR/scripts/tmux-review" --deliver "$FIC" "$FIP" "$FISTORE" \
     >/dev/null 2>&1
 for i in $(seq 1 30); do
     "$TMUX_REAL" -L "$FI_OUT" capture-pane -p -t o: | grep -q 'review pasted into' && break
@@ -21321,7 +21856,7 @@ FD_AGENT=$("$TMUX_REAL" -L "$FD" list-panes -t t:1 -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$FD" display-message -p -t "$FD_AGENT" '#{pane_current_command}'
 
 # What r on a board row runs: main_entry() with -p, straight into review_pane().
-"$TMUX_REAL" -L "$FD" send-keys -t "$CTL2" "'$DIR/scripts/tmux-review' -p $FD_AGENT" Enter
+"$TMUX_REAL" -L "$FD" send-keys -t "$CTL2" "'$DIR/scripts/tmux-review' -p $FD_AGENT -c fdc" Enter
 rvup=0
 for i in 1 2 3 4 5 6 7 8 9 10; do
     case "$("$TMUX_REAL" -L "$FD" capture-pane -p -t "$CTL2")" in
@@ -21444,7 +21979,7 @@ for i in $(seq 1 20); do
     sleep 0.1
 done
 
-"$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" "'$DIR/scripts/tmux-review' -p $RK_AGENT" Enter
+"$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" "'$DIR/scripts/tmux-review' -p $RK_AGENT -c rkc" Enter
 for i in $(seq 1 20); do
     case "$("$TMUX_REAL" -L "$RK" capture-pane -p -t "$RKCTL")" in
         *"1 comment(s) pinned"*) break ;;
@@ -22421,7 +22956,9 @@ gt_run() {     # <copy> <conf> <signal to it alone at its run hold|-> [2nd, to i
     fi
     printf '\n' >&7; printf '\n' >&8
     wait "$gt_p" 2>/dev/null; rc=$?; exec 7>&- 8>&-
-    # the client ends once its server is gone, by itself or by the trap: waited for, not slept
+    # the server ends a moment after kill-server returns (#2319), and the client once its server
+    # is gone, by itself or by the trap: each waited for, not slept
+    [ -z "$sp" ] || until_out - gt_up "$sp" 'tmux: server' >/dev/null
     [ -z "$cp" ] || until_out - gt_up "$cp" script >/dev/null
     gt_out="${c:-$rc}|$(ls -A "$GT/t" | tr '\n' ,)|$(gt_up "$sp" 'tmux: server')"
     gt_out="$gt_out|$([ -e "$SOCKDIR/cockpit-gate-$gt_p" ] && echo up || echo -)"
@@ -22475,12 +23012,24 @@ else
     is "a HUP to its group in the exit trap of a run that ended 2 leaves nothing" \
        "2||-|-|-|up up" "$gt_out"
     gt_run gate-end.sh "$GT/none.conf" - TERM; is "nor a TERM" "2||-|-|-|up up" "$gt_out"
+    # kill-server returns before its server has ended (#2319). This tmux widens that gap to a
+    # second: its kill-server moves the socket aside, so the trap's rm leaves it, and returns.
+    # The socket is the suite's folder and the name, as gt_out's own test reads it: a stalled
+    # tmux could answer a question with nothing.
+    gt_tl=$(tq "$TMUX_REAL") gt_sd=$(tq "$SOCKDIR")
+    printf '%s\n' '#!/bin/sh' 'case "$*" in *kill-server*)' \
+        "    s=$gt_sd/\"\$2\"; mv \"\$s\" \"\$s.late\" || exit 1" \
+        "    (sleep 1; $gt_tl -S \"\$s.late\" kill-server; rm -f \"\$s.late\") >/dev/null 2>&1 &" \
+        '    exit 0 ;;' 'esac' "exec $gt_tl \"\$@\"" > "$GT/bin/tmux"
+    chmod +x "$GT/bin/tmux"; gt_run gate-end.sh "$GT/none.conf" -; rm -f "$GT/bin/tmux"
+    is "a server that ends a second after its kill-server returned is waited for" \
+       "2||-|-|-|up up" "$gt_out"
     gt_run gate-pid.sh "$GT/f.conf" TERM
     is "a CLIENT_PID now naming another process is not signalled" "143||-|-|-|up up" "$gt_out"
     is "no hold is left running" "" "$(until_out '' gt_alive; gt_alive)"
 fi
 for gt_s in $SOCKS; do case $gt_s in cockpit-gate-*) kill_sock "$gt_s" ;; esac; done
-unset -f gt_up gt_run gt_alive; unset GT gt_p gt_out gt_sk gt_s
+unset -f gt_up gt_run gt_alive; unset GT gt_p gt_out gt_sk gt_s gt_tl gt_sd
 
 echo "== tests/only.sh, tests/changed.sh: no HUP, INT or TERM cuts an exit trap short (#1171) =="
 # Both set an EXIT trap and nothing on HUP, INT or TERM, the shape par.sh had (#1127): bash then
@@ -23029,12 +23578,12 @@ printf 'OTHER PANE\n' | "$TMUX_REAL" -L "$RH" load-buffer -b cockpit-review-9999
 is "#2112: an option naming another pane's buffer is said lost, and that buffer is neither handed over nor deleted" \
     "||11|OTHER PANE" "$(rh_lost cockpit-review-999999)|$("$TMUX_REAL" -L "$RH" show-buffer -b cockpit-review-999999 2>&1)"
 "$TMUX_REAL" -L "$RH" delete-buffer -b cockpit-review-999999 >/dev/null 2>&1
-# #2112: the drain's unset, read and delete are one tmux call, so a delivery's queue arm cannot land
-# between them. A tmux on PATH queues a newer review, its buffer and its option, just before the
-# drain's call, the one that holds show-buffer. Split into calls, the drain handed the newer review
-# over, deleted it, and left its option set, which the next Stop read as lost. As one call, the
-# newer review lands before the unset: it is handed over, and neither its option nor its buffer is
-# left.
+# #2112, #2817: the drain's take, its compare of the option, its set, its rename and its show, is
+# one tmux call, so a delivery's queue arm cannot land between them. A tmux on PATH queues a newer
+# review, its buffer and its option, just before the take, the call that holds show-buffer. Split
+# into calls, the drain handed the newer review over, deleted it, and left its option set, which
+# the next Stop read as lost. As one call, the newer review lands before the take's compare: it is
+# handed over, and the release leaves neither its option nor its buffer.
 cat > "$RHL/tmux" <<RHLEOF
 #!/bin/sh
 case "\$*" in
@@ -24035,10 +24584,11 @@ is "#1803: the Release workflow runs on release tags only, never on a pull reque
             END { print n + 0 }' "$DIR/.github/workflows/cockpit-tui-release.yml")|$(
        grep -c '^pr-run-mode = "skip"$' "$DIR/dist-workspace.toml")"
 
-echo "== fetch_url: a download makes 3 requests at most, whatever the error (#1836) =="
+echo "== fetch_url: 3 requests with no pauses given, one more for each pause (#1836, #1803) =="
 # bootstrap.sh, tui-fetch and CI's download.sh download through scripts/lib/download.sh's
-# fetch_url. A stand-in that answers every request with 618 gets 3 of them, 2 s apart, and
-# fetch_url returns curl's 22. No network: the proxies are unset.
+# fetch_url. With no pauses given, a stand-in that answers every request with 618 gets 3 of them,
+# 2 s apart, and fetch_url returns curl's 22. Each pause given makes one more try, and CI's
+# download.sh passes its own pauses. No network: the proxies are unset.
 if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
     skip_ "fetch_url and an HTTP 618 to every request (needs python3 and curl)"
 else
@@ -24050,8 +24600,30 @@ fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
 standin_stop
 is "#1836: a 618 to every request: fetch_url makes 3 requests at most, then returns 22" \
     "22|3" "$fu_rc|$(grep -c . "$FU/si/served")"
+# #1803: each pause after the url makes one more try, and curl says why each one failed. A pause
+# that is not digits, or is empty, is refused before any request. Pauses of 0 here: CI's own are
+# below.
+standin_start "$FU/s6" "$FU" always
+fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
+        . "$DIR/scripts/lib/download.sh" || exit
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" 1 x >/dev/null 2>"$FU/errx"
+        echo "$?|$(grep -c . "$FU/s6/served")"
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" '' 1 >/dev/null 2>"$FU/erre"
+        echo "$?|$(grep -c . "$FU/s6/served")"
+        : > "$FU/s6/served"
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" 0 0 0 0 0 >/dev/null 2>"$FU/err6"
+        echo "$?|$(grep -c . "$FU/s6/served")")
+standin_stop
+is "#1803: a pause that is not digits, or empty: fetch_url returns 2 with no request, and says so" \
+    "2|0|fetch_url: a pause is whole seconds, not [x]|2|0|fetch_url: a pause is whole seconds, not []" \
+    "$(sed -n 1p <<<"$fu_rc")|$(cat "$FU/errx")|$(sed -n 2p <<<"$fu_rc")|$(cat "$FU/erre")"
+is "#1803: five pauses of 0 after the url: 6 requests, curl's reason for each, then 22" \
+    "22|6|6" "$(sed -n 3p <<<"$fu_rc")|$(grep -c 'returned error: 618' "$FU/err6")"
 unset FU fu_rc
 fi
+# shellcheck disable=SC2016  # download.sh's own line, read as written, not expanded here
+is "#1803: CI's download.sh makes 6 tries, 5, 10, 20, 40 and 60 s apart" "1" \
+    "$(grep -cxF 'fetch_url 120 "$1" "$2" 5 10 20 40 60' "$DIR/.github/download.sh")"
 # Every download in these three files runs fetch_url, and none runs curl itself. bootstrap.sh's
 # fetch_src, the tmux build's download, meets a 618 in no other row: the build's rows stub curl.
 fu_n() { grep -cE '^[^#]*fetch_url [0-9]+ ' "$1"; }
@@ -24796,7 +25368,7 @@ gv_names() {
           COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN
           COCKPIT_VIEW_ASK COCKPIT_VIEW_BACK COCKPIT_BASKET_PANE COCKPIT_FILES_STATE
           COCKPIT_TEST_TMUX_GUARD COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO
-          TM_SID TM_CLIENT TM_PANE TM_POPUP TM_NEEDS MD_EDIT REVIEW_PANE_ID
+          TM_SID TM_CLIENT TM_PANE TM_POPUP TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
           COCKPIT_PANEL_KEY
           TERMUX_VERSION PREFIX"
 }
@@ -24852,7 +25424,7 @@ for gv in $gvs; do
     case $gv in GIT_*|BASH_ENV|ENV) ;; *) gc_e+=("$gv=canary") ;; esac
 done
 nest_run "^the suite sees none of git's names|$(:
-        )^tmux-where: detached HEAD and odd repos|^tmux-branch: local and remote branches|$(:
+        )^cockpit-tui bar-branch: detached HEAD and odd repos|^tmux-branch: local and remote branches|$(:
         )^tree_diff: staged, unstaged and untracked changes are one diff" \
     TMUX_TMPDIR="$GC/s" "${gc_e[@]}"
 is "the blocks that use git, run under the canaries: exit 0, no row failed" "0 0" \
@@ -25318,9 +25890,10 @@ printf '%s\n' \
   "{\"type\":\"assistant\",\"timestamp\":\"2026-08-27T10:00:00.000Z\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"col1\tcol2\"}}]}}" \
   > "$TJH/.claude/projects/$TJSLUG/$TJUUID.jsonl"
 "$TMUX_REAL" -L "$TJ" kill-pane -t "$TJB" >/dev/null 2>&1
-"$TMUX_REAL" -L "$TJ" new-window -d -t t: -c "$TJW" 'exec -a claude sleep 3600' >/dev/null 2>&1
-TJT=$("$TMUX_REAL" -L "$TJ" list-panes -a -F '#{pane_id} #{pane_current_path}' |
-    awk -v d="$TJW" '$2==d{print $1; exit}')
+# -P names the pane: a list filtered by its folder missed it while tmux could not yet read
+# that folder (#2690). --rows needs no folder, as it finds the transcript by @cockpit_session.
+TJT=$("$TMUX_REAL" -L "$TJ" new-window -d -t t: -P -F '#{pane_id}' -c "$TJW" 'exec -a claude sleep 3600' \
+    2>/dev/null)
 "$TMUX_REAL" -L "$TJ" set -p -t "$TJT" @panestate running          >/dev/null 2>&1
 "$TMUX_REAL" -L "$TJ" set -p -t "$TJT" @cockpit_session "$TJUUID"  >/dev/null 2>&1
 is "a TAB in a tool_use keeps --rows at 8 fields" "8" \
@@ -26074,7 +26647,8 @@ BDBIN
 # blocked pane from where you are, and the board has already chosen the pane.
 is "jump %9 goes to that pane and runs nothing else" \
    "switch-client -c cl -t %9;select-window -t %9;select-pane -t %9;" "$(wact 'jump %9')"
-is "review %1 runs tmux-review on it and nothing else" "tmux-review -p %1;" "$(wact 'review %1')"
+is "review %1 runs tmux-review on it, with the client, and nothing else" "tmux-review -p %1 -c cl;" \
+   "$(wact 'review %1')"
 is "panel %1 runs cockpit-panel on it and nothing else" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 case "$(wact 'zzverb %1')" in
     "$(pw_unk zzverb)") \
@@ -26107,6 +26681,14 @@ case "$bwj|$(bruns)" in
     *) bad "#2567: with no client jump runs no tmux call and comes back with the note" \
            "|board;board --select %9 --note .../note;✕ cockpit: no jump: ..." "$bwj|$(bruns)" ;;
 esac
+# #2630: nor does review run, as its lines would have no client to go to.
+bwr=$(wact 'review %1' -)
+case "$bwr|$(bruns)" in
+    "|board;board --select %1 --note "*"/note;✕ cockpit: no review: the board was opened with no client; open it again;")
+        ok "#2630: with no client review runs no tmux-review and comes back with the note" ;;
+    *) bad "#2630: with no client review runs no tmux-review and comes back with the note" \
+           "|board;board --select %1 --note .../note;✕ cockpit: no review: ..." "$bwr|$(bruns)" ;;
+esac
 wact 'review %1' >/dev/null
 is "review %1 brings the board back with --select %1, and no note" \
     "board;board --select %1;" "$(bruns)"
@@ -26134,10 +26716,11 @@ printf 'review %%1\n' > "\$COCKPIT_ACTION"
 BDBIN
 chmod +x "$BD/p/bin/cockpit-tui"; rm -f "$BD/once" "$BD/bexp"
 PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
-    "$BD/p/scripts/cockpit-board" </dev/null >/dev/null 2>&1
+    "$BD/p/scripts/cockpit-board" -c cl </dev/null >/dev/null 2>&1
 is "a trip's .expect is gone before the board runs again" "" "$(cat "$BD/bexp" 2>/dev/null)"
 printf 'off\n' > "$BD/ret"
-is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1;" "$(wact 'review %1')"
+is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1 -c cl;" \
+   "$(wact 'review %1')"
 is "and the board ran once" "board;" "$(bruns)"
 is "@cockpit_board_return off: panel too" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 is "and the board ran once again" "board;" "$(bruns)"
@@ -26345,14 +26928,16 @@ rb_open ||
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" 2 r
 until_file "$RBD/rv" '*-p*'
-is "r on tile 2 reviews its pane" "-p $RBX;" "$(rb_rv)"
+is "r on tile 2 reviews its pane, its lines said to the board's client" "-p $RBX -c rb-client;" \
+   "$(rb_rv)"
 # the stub returns at once: the board must come back, on that same pane
 until_cap "$RB" "$RBW" '*board · 3 agents*' ||
     bad "r returns to the board" "board · 3 agents" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*'
-is "r, then the return, lands on the same pane" "-p $RBX;-p $RBX;" "$(rb_rv)"
+is "r, then the return, lands on the same pane" "-p $RBX -c rb-client;-p $RBX -c rb-client;" \
+   "$(rb_rv)"
 
 until_cap "$RB" "$RBW" '*board · 3 agents*'
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" f
@@ -26365,7 +26950,8 @@ until_cap "$RB" "$RBW" '*board · 3 agents*' ||
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*-p*'
-is "f, then esc on Home, returns on the same pane" "-p $RBX;-p $RBX;-p $RBX;" "$(rb_rv)"
+is "f, then esc on Home, returns on the same pane" \
+   "-p $RBX -c rb-client;-p $RBX -c rb-client;-p $RBX -c rb-client;" "$(rb_rv)"
 
 until_cap "$RB" "$RBW" '*board · 3 agents*'
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" Enter
@@ -26385,7 +26971,7 @@ is "created 0600" "600" "$(stat -c %a "$RBD/state/tmux-cockpit/board.state" 2>/d
 rb_open
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBW" r
 until_file "$RBD/rv" '*-p*-p*-p*-p*'
-is "a fresh board opens on the saved pane" "-p $RBX" "$(tail -1 "$RBD/rv")"
+is "a fresh board opens on the saved pane" "-p $RBX -c rb-client" "$(tail -1 "$RBD/rv")"
 rb_gone "$RBW" ||
     bad "@cockpit_board_return off keeps r one-way" "the window closes" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBW")"
@@ -28489,12 +29075,23 @@ printf '%s\n' made-up > "$akd/profile/active_config"
 "$TMUX_REAL" -L "$AK" set-environment -g ANTHROPIC_CONFIG_DIR "$akd/profile" >/dev/null 2>&1
 aknone="$akd/state/tmux-cockpit/anthropic-none"
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+# #2810: the first picker comes from a stand-in board that prints three plain rows like the
+# picker's main, 2 and 3, waits 1 s, then runs the real picker with the same words. A wait that
+# matches row 3 alone takes its capture from those rows, with no footer: only the real picker
+# draws "a add". Every other call runs the real board at once.
+printf '#!/bin/sh\n[ "$*" = "accounts pick" ] || exec %s "$@"\n%s\nsleep 1\nexec %s "$@"\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" \
+    "printf '%s\\n' 'main  no reading' '2     no reading' '3     5h    0% stand-in'" \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$akd/rowsfirst"
+chmod +x "$akd/rowsfirst"
 if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814)"; then
     "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
         "TERM=xterm-256color exec $TMUX_REAL -L $AK attach -t t" >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$AK" list-clients -F '#{client_name}'
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/rowsfirst" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*3     5h *'
+    # #2810: row 3 and the footer under it, which the real picker alone draws
+    until_cap "$AKO" o '*3     5h *a add*'
     akm=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
     case $akm in
         *"main  no reading"*"2     no reading"*"3     5h "*"   0% "*)
@@ -28506,6 +29103,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         *"a add"*) ok "the picker's a adds an account (#1815)" ;;
         *) bad "the picker's a adds an account (#1815)" "a add in its footer" "$akm" ;;
     esac
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" >/dev/null 2>&1
     # #1846: rows fill in as the answers come. 5's claude says it is not logged in, and 6's says
     # nothing the picker can read. Every folder is asked, main with no CLAUDE_CONFIG_DIR.
     until_cap "$AKO" o '*5     not logged in*6     login unknown*'
@@ -28687,6 +29285,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account's auth status reads profiles from the empty anthropic-none (#2541)" \
         "$akh/.claude-4|$aknone" "$(grep -F "$akh/.claude-4|" "$akd/out.acd" 2>&1)"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    # The new window prints its line at the top while the closing popup still covers the middle,
+    # so that line is no sign the popup is gone: the next prefix y waits for it (#2780).
+    until_out shut accounts_shut "$AKO" o
     # #2541: with a file in anthropic-none's place, Add account's check has no answer. The window
     # says why, keeps the folder, puts no hooks in it and runs no auth status.
     rmdir "$aknone" && : > "$aknone"
@@ -28717,6 +29318,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
         "said|kept|no hooks|no check line|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    until_out shut accounts_shut "$AKO" o
     rm -rf "$akh/.claude-4"
     rm -f "$aknone"
     # #2606: akadd <why> runs Add account and prints whether the window said there is no word on
@@ -28745,6 +29347,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         esac
         printf '%s|%s' "$r" "$(( $(grep -c -F "$akh/.claude-4|" "$akd/out.acd") - n0 ))"
         "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+        until_out shut accounts_shut "$AKO" o
         rm -rf "$akh/.claude-4"
     }
     # #2606: the login leaves a settings.json that sets apiKeyHelper in the new folder (AKHELPER
@@ -28822,7 +29425,18 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
         'exit 2' > "$akd/oldtui"
     chmod +x "$akd/oldtui"
-    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/oldtui" >/dev/null 2>&1
+    # From here to the start-fails row, two stand-ins first on the popup's PATH widen the gap
+    # between a popup's last line and its close to a second (#2315): a tmux that sleeps after it
+    # says the board is older than the plugin, tm's last command there (lib/fmt.sh's dmsg), and an
+    # rm that sleeps before it removes, as tm's exit trap does after the no-account key. The
+    # server took this shell's PATH at its start.
+    mkdir -p "$akd/slow"
+    printf '%s\n' '#!/bin/sh' "$(tq "$TMUX_REAL") \"\$@\"; rc=\$?" \
+        'case "$*" in *"older than the plugin"*) sleep 1 ;; esac' 'exit $rc' > "$akd/slow/tmux"
+    printf '#!/bin/sh\nsleep 1\nexec %s "$@"\n' "$(tq "$(command -v rm)")" > "$akd/slow/rm"
+    chmod +x "$akd/slow/tmux" "$akd/slow/rm"
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/oldtui" \; \
+        set-environment -g PATH "$akd/slow:$PATH" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*older than the plugin*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
@@ -28832,8 +29446,11 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "cockpit-tui is older than the plugin ..." \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
+    # tm says it before it ends, and its popup closes as it ends: the next prefix y waits for the
+    # popup to be gone (#2315).
+    until_out shut accounts_shut "$AKO" o
     # A home with no account reaches the user: the picker's reason, which the popup keeps until a
-    # key, and q closes it.
+    # key, and q closes it. That tm ends a second after the key, by the rm above.
     "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_TUI_BIN \; \
         set-environment -g HOME "$akd/empty" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
@@ -28848,7 +29465,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     # A row whose start fails says why: 2's folder goes while the picker is open, so tm's
     # `accounts start 2` finds no such account, and the popup keeps that reason until a key.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" >/dev/null 2>&1
+    until_out shut accounts_shut "$AKO" o
+    "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" \; \
+        set-environment -g PATH "$PATH" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*3     5h *'
     mv "$akh/.claude-2" "$akd/gone-2"
@@ -29817,6 +30436,44 @@ aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaud
 is "accounts start whose anthropic-none holds a file opens no window (#2612)" \
     "cockpit-tui: accounts: no window opened for 3: $aswfull|$aswwin" "$aswgot|$(asw_wins)"
 rm -f "$aswnone/planted"
+# #2467: while tmux does not answer the read of the agent list, a pane the board's test takes for
+# no agent's may run one the list would name, so its folder is not known: accounts start opens no
+# window and says why. A COCKPIT_TMUX stand-in fails that one read. Before, the window opened in
+# the pane's plain folder.
+aswu=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 'exec sleep 300' 2>/dev/null)
+printf '#!/bin/sh\ncase "$*" in *@cockpit_agents_glob*) exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$aswd/unread-tmux"
+chmod +x "$aswd/unread-tmux"
+aswwin=$(asw_wins)
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    COCKPIT_TMUX="$aswd/unread-tmux" TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswu" 2>&1)
+is "#2467: accounts start on a pane whose folder needs the unread agent list opens no window" \
+    "cockpit-tui: accounts: no window opened for 3: tmux did not answer the read of the agent list, @cockpit_agents_glob|$aswwin" \
+    "$aswgot|$(asw_wins)"
+# The same when only the first read of the list goes unanswered: the pane's read and the check of
+# the list are one pass, so the check takes that no answer and asks no more. A stand-in that
+# answers from the second read on would give the folder to a check of its own.
+printf '#!/bin/sh\ncase "$*" in *@cockpit_agents_glob*) [ -e %s ] || { : > %s; exit 1; } ;; esac\nexec %s "$@"\n' \
+    "$(tq "$aswd/once")" "$(tq "$aswd/once")" "$(tq "$TMUX_REAL")" > "$aswd/once-tmux"
+chmod +x "$aswd/once-tmux"
+aswwin=$(asw_wins)
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    COCKPIT_TMUX="$aswd/once-tmux" TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswu" 2>&1)
+is "#2467: accounts start whose first read of the agent list goes unanswered opens no window" \
+    "cockpit-tui: accounts: no window opened for 3: tmux did not answer the read of the agent list, @cockpit_agents_glob|$aswwin" \
+    "$aswgot|$(asw_wins)"
+# A read of the pane itself that tmux does not answer leaves its folder unknown too, as workdir
+# says (exit 3), so accounts start opens no window. The stand-in fails the board's FIELDS read,
+# the one that names #{pane_pid}.
+printf '#!/bin/sh\ncase "$*" in *display-message*pane_pid*) exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$aswd/norow-tmux"
+chmod +x "$aswd/norow-tmux"
+aswwin=$(asw_wins)
+aswgot=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    COCKPIT_TMUX="$aswd/norow-tmux" TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts start 3 "$aswu" 2>&1)
+is "#2467: accounts start whose read of the pane tmux did not answer opens no window" \
+    "cockpit-tui: accounts: no window opened for 3: tmux did not answer the read of the pane|$aswwin" \
+    "$aswgot|$(asw_wins)"
 for aswx in $("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null); do
     [ "$aswx" = "$aswp" ] || [ "$aswx" = "$aswr" ] ||
         "$TMUX_REAL" -L "$ASW" kill-pane -t "$aswx" >/dev/null 2>&1
@@ -31694,7 +32351,7 @@ mkdir -p "$BQD/repo/.git"; printf 'ref: refs/heads/feat/jwt-rotation\n' > "$BQD/
 "$TMUX_REAL" -L "$BQ" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 "$TMUX_REAL" -L "$BQ" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 BQP=$("$TMUX_REAL" -L "$BQ" list-panes -t s: -F '#{pane_id}')
-TMUX="$SOCKDIR/$BQ,0,0" "$DIR/scripts/tmux-where" branch --set "$BQP" >/dev/null 2>&1
+TMUX="$SOCKDIR/$BQ,0,0" "$COCKPIT_TUI_BIN" bar-branch "$BQP" >/dev/null 2>&1
 read -r bqc bqf bqpid bqps <<<"$(cw_open "$BQ" s)"
 if [ -z "${bqc:-}" ]; then skip_ "the border budget (no control client)"; else
 # cw_close's check needs the start cw_open read at the fork: an empty one signals nothing
@@ -31744,7 +32401,7 @@ mkdir -p "$FMD/repo/.git"; printf 'ref: refs/heads/main\n' > "$FMD/repo/.git/HEA
 "$TMUX_REAL" -L "$FM" -f /dev/null new-session -d -s t -x 200 -y 40 -c "$FMD/repo" \
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$FM" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-TMUX="$SOCKDIR/$FM,0,0" "$DIR/scripts/tmux-where" branch --set \
+TMUX="$SOCKDIR/$FM,0,0" "$COCKPIT_TUI_BIN" bar-branch \
     "$("$TMUX_REAL" -L "$FM" display-message -p -t t: '#{pane_id}')" >/dev/null 2>&1
 "$TMUX_REAL" -L "$FMO" -f /dev/null new-session -d -s o -x 200 -y 40 \
     "TERM=xterm-256color exec $TMUX_REAL -L $FM attach -t t" >/dev/null 2>&1
@@ -32174,20 +32831,22 @@ RRNOFZF
     rm -rf "$d"
 }
 rr_repo
-case "$(rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" in
-    *"display-message cockpit: "*) \
+# The loop's lines go to its client (say_to, #2630), here a stand-in name.
+case "$(REVIEW_CLIENT=c1 rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" in
+    *"display-message -c c1 -l cockpit: "*) \
             ok "the review loop's no-revdiff refusal is a prefixed display-message" ;;
     *) bad "the review loop's no-revdiff refusal is a prefixed display-message" \
-            "display-message cockpit: ..." \
-         "$(rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" ;;
+            "display-message -c c1 -l cockpit: ..." \
+         "$(REVIEW_CLIENT=c1 rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" ;;
 esac
 # #2146: --loop with no pane reads none, so it makes no board check: with a board that answers
 # no version it still gets as far as the no-revdiff refusal.
 RRV=$(mktmpd); printf '#!/bin/sh\n' > "$RRV/vt"; chmod +x "$RRV/vt"
-rr_o=$(REVIEW_PANE_ID='' COCKPIT_TUI_BIN="$RRV/vt" rr_nofzf --loop "$RRDIR" "$STATE/rr-nov-store")
+rr_o=$(REVIEW_PANE_ID='' REVIEW_CLIENT=c1 COCKPIT_TUI_BIN="$RRV/vt" rr_nofzf --loop "$RRDIR" \
+    "$STATE/rr-nov-store")
 case $rr_o in
-    *"display-message cockpit: "*) ok "--loop with no pane makes no board check" ;;
-    *) bad "--loop with no pane makes no board check" "display-message cockpit: ..." "$rr_o" ;;
+    *"display-message -c c1 -l cockpit: "*) ok "--loop with no pane makes no board check" ;;
+    *) bad "--loop with no pane makes no board check" "display-message -c c1 -l cockpit: ..." "$rr_o" ;;
 esac
 unset rr_o
 rm -rf "$RRV"
@@ -33083,9 +33742,20 @@ echo "== pid_sig: a signal goes only to the process whose start time was read (#
 if [ ! -d /proc/self ]; then skip_ "pid_sig (no /proc to read a pending signal from)"
 else
 SQD=$(mktmpd); mkfifo "$SQD/r" "$SQD/p"; exec 7<>"$SQD/r" 8<>"$SQD/p"
-sq_pend() {                   # <pid> -> 1 if a TERM (bit 14, 0x4000) is pending for it, else 0
-    awk '/^(ShdPnd|SigPnd):/ { c = substr($2, 13, 1); if (c != "" && index("4567cdef", c)) t = 1 }
+# <pid> <status fields, an ERE> -> 1 if TERM (bit 14, 0x4000) shows in one of them, else 0
+sq_tbit() {
+    awk -v f="^($2):" '$0 ~ f { c = substr($2, 13, 1); if (c != "" && index("4567cdef", c)) t = 1 }
          END { print t + 0 }' "/proc/$1/status" 2>/dev/null
+}
+sq_pend() { sq_tbit "$1" 'ShdPnd|SigPnd'; }   # <pid> -> 1 if a TERM is pending for it, else 0
+# <pid>, a stopped decoy: TERM's bit in its SigBlk, SigCgt and SigIgn, and whether it has exec'd
+# its own script, for a red row's got. A TERM blocked before the exec is bash's own (make_child)
+# and no fault by itself; blocked and ignored too, it is dropped at the unblock (exit 0).
+sq_at() {
+    local x="not exec'd"
+    case $(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline") in *"read -r _ <"*) x="exec'd" ;; esac
+    printf 'TERM blocked %s, caught %s, ignored %s, %s' "$(sq_tbit "$1" SigBlk)" \
+        "$(sq_tbit "$1" SigCgt)" "$(sq_tbit "$1" SigIgn)" "$x"
 }
 sq_st() { awk '{sub(/.*\) /, ""); print $1}' "/proc/$1/stat" 2>/dev/null; }
 sq_c() {                      # <pid> -> its comm, or nothing
@@ -33121,16 +33791,20 @@ is "a pid that is no number: no signal, and said" "no signal: pid [1x]" "$(pid_s
 is "another start time under its number: no TERM, the one read said" \
    "no signal: start [$SQPS]|0" "$(pid_sig TERM "$SQP" 1)|$(sq_pend "$SQP")"
 is "its own start time: the TERM goes" "|1" "$(pid_sig TERM "$SQP" "$SQPS")|$(sq_pend "$SQP")"
-# its line waits in the fifo: without the TERM it reads it and exits 0
-printf '\n' >&8; [ "$(sq_c "$SQP")" = bash ] && kill -CONT "$SQP"; wait "$SQP" 2>/dev/null
-is "...and ends it once it runs on" "143" "$?"
+# its line waits in the fifo: without the TERM it reads it and exits 0. The row holds pid_sig's
+# answer to the CONT, and a red one also says what the decoy was at the CONT (#1726). A refused
+# CONT leaves the decoy stopped and the wait does not return, as before.
+sq_ctx=$(sq_at "$SQP")
+printf '\n' >&8; sq_k=$(pid_sig CONT "$SQP" "$SQPS"); wait "$SQP" 2>/dev/null; sq_got="$sq_k|$?"
+[ "$sq_got" = "|143" ] || sq_got="$sq_got ($sq_ctx)"
+is "...and ends it once it runs on" "|143" "$sq_got"
 # A pid that is not this shell's child: pid_kid reads its start only under the parent named,
 # and cw_close, whose client's $(...) has ended, signals it only under the start cw_open
 # printed. A third decoy, stopped, stands for a number handed on.
 mkfifo "$SQD/k"; exec 9<>"$SQD/k"
 bash -c 'read -r _ < "$1"' _ "$SQD/k" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & SQK=$!
 SQKS=$(pid_start "$SQK") SQME=$BASHPID
-pid_sig STOP "$SQK" "$SQKS" >/dev/null; until_out T sq_st "$SQK" >/dev/null
+sq_s=$(pid_sig STOP "$SQK" "$SQKS"); until_out T sq_st "$SQK" >/dev/null
 is "pid_kid gives the start of a child of the parent named" "[$SQKS]" \
    "[$(pid_kid "$SQK" "$SQME")]"
 is "...and nothing under another parent" "[]" "[$(pid_kid "$SQK" 1)]"
@@ -33138,8 +33812,13 @@ is "cw_close: another start time under the client's number gets no TERM" "0" \
    "$(cw_close "$SQK" "" 1; sq_pend "$SQK")"
 is "cw_close: the start cw_open printed lets the TERM go" "1" \
    "$(cw_close "$SQK" "" "$SQKS"; sq_pend "$SQK")"
-printf '\n' >&9; pid_sig CONT "$SQK" "$SQKS" >/dev/null; wait "$SQK" 2>/dev/null
-is "...and the third decoy ends on it once it runs on" "143" "$?"
+# the row holds pid_sig's answers to the STOP and the CONT, and a red one the decoy's state
+# (#1726). A refused CONT leaves the decoy stopped and the wait does not return, as before.
+sq_ctx=$(sq_at "$SQK")
+printf '\n' >&9; sq_k=$(pid_sig CONT "$SQK" "$SQKS"); wait "$SQK" 2>/dev/null
+sq_got="$sq_s|$sq_k|$?"
+[ "$sq_got" = "||143" ] || sq_got="$sq_got ($sq_ctx)"
+is "...and the third decoy ends on it once it runs on" "||143" "$sq_got"
 exec 7>&- 8>&- 9>&-
 fi
 # Text only, a revert guard: no line sends a bare kill to a pid variable that #1227 put behind
@@ -35198,7 +35877,8 @@ is "and leaves no .bak behind" "comments.md" "$(ls -A "$RDS")"
 
 # 6. revdiff missing: one clear message, a non-zero exit, no fallback.
 rd_reset; cp "$RDS/comments.md" "$RDW/before"
-is "revdiff not on PATH: exit 127" "127" "$(rd_loop l "$RD" "$RDS/comments.md" "$NORD")"
+# With no client the line is said once, on stderr (#2630): the next row reads it whole.
+is "revdiff not on PATH: exit 127" "127" "$(RD_CLIENT='' rd_loop l "$RD" "$RDS/comments.md" "$NORD")"
 is "and the message says what to do" "revdiff not found: install it, see #233" \
     "$(cat "$RDW/stderr")"
 cmp -s "$RDS/comments.md" "$RDW/before" && ok "and the store is untouched" ||
@@ -35265,6 +35945,12 @@ is "revdiff exit 3: the loop exits 126, not 'left for later'" "126" \
 is "revdiff's stderr is kept for the caller" "boom: bad flag" \
     "$(cat "$RDS/revdiff.err" 2>/dev/null)"
 is "and the loop says it failed" "revdiff exited 3" "$(head -1 "$RDW/stderr")"
+rm -f "$RDS/revdiff.err"
+# With no client the failure is said once, on stderr, and not again as a cockpit: line (#2630).
+rd_reset; echo 3 > "$RDW/rc.1"; echo "boom: bad flag" > "$RDW/err.1"
+RD_CLIENT='' rd_loop l "$RD" "$RDS/comments.md" >/dev/null
+is "#2630: with no client a revdiff that fails is said once, on stderr" "0|1" \
+   "$(grep -c '^cockpit: revdiff exited' "$RDW/stderr")|$(grep -cx 'revdiff exited 3' "$RDW/stderr")"
 rm -f "$RDS/revdiff.err"
 
 # 11. what revdiff 1.13.0 does with pinned comments loaded (#700), one row per
@@ -35503,7 +36189,7 @@ LBP=$("$TMUX_REAL" -L "$LB" new-window -d -P -F '#{pane_id}' -n rv -t t: -c "$LB
 LBL='t:1 · rv'
 cat > "$LBD/bin/tmux" <<LBTMUX
 #!/bin/sh
-case "\$*" in *'display-message -l'*) printf '%s\n' "\$*" >> $(tq "$LBD/said") ;; esac
+case "\$*" in *'display-message -l'*|*'display-message -c '*' -l '*) printf '%s\n' "\$*" >> $(tq "$LBD/said") ;; esac
 exec $(tq "$TMUX_REAL") -L $LB "\$@"
 LBTMUX
 chmod +x "$LBD/bin/tmux"
@@ -35530,19 +36216,21 @@ is "label_ask with a board tui_state refuses: the pane, nothing on stderr, and n
    "the pane||--version;" "$lb_o|$(cat "$LBD/vt.err")|$(tr '\n' ';' < "$LBD/vt.log")"
 # A refused delivery names the pane by its label; the command it offers keeps the id.
 printf '## a.go:1 (+)\n> x\nfix this\n\n' > "$LBD/store"; : > "$LBD/said"
-lb "$DIR/scripts/tmux-review" --deliver "$LBP" "$LBD/store" >/dev/null 2>&1
+lb "$DIR/scripts/tmux-review" --deliver lbc "$LBP" "$LBD/store" >/dev/null 2>&1
 is "a refused delivery names the pane by its label, its command keeps the id" "1|1|0" \
-   "$(grep -cF "cockpit: $LBL is not an agent pane, refusing to deliver" "$LBD/said")|$(
-      grep -cF -- "--deliver $LBP " "$LBD/said")|$(grep -cF "cockpit: $LBP " "$LBD/said")"
+   "$(grep -cF "display-message -c lbc -l cockpit: $LBL is not an agent pane, refusing to deliver" \
+      "$LBD/said")|$(grep -cF -- "--deliver '' $LBP " "$LBD/said")|$(
+      grep -cF "cockpit: $LBP " "$LBD/said")"
 is "--request with no client attached names the pane by its label" \
    "tmux-review: no client that can show a popup is attached to $LBL's session — nowhere to open the review" \
    "$(lb "$DIR/scripts/tmux-review" --request "$LBP" 2>&1 >/dev/null)"
 is "--request on a pane that is gone says the pane is gone" "tmux-review: the pane is gone" \
    "$(lb "$DIR/scripts/tmux-review" --request %99999 2>&1 >/dev/null)"
 : > "$LBD/said"
-lb "$DIR/scripts/tmux-review" -p %99999 >/dev/null 2>&1
-is "the review key on a pane that is gone says the pane is gone, no id" "1|0" \
-   "$(grep -cF 'cockpit: the pane is gone' "$LBD/said")|$(grep -cF '%99999' "$LBD/said")"
+lb "$DIR/scripts/tmux-review" -p %99999 -c lbc >/dev/null 2>&1
+is "the review key on a pane that is gone says the pane is gone to its client, no id" "1|0" \
+   "$(grep -cF 'display-message -c lbc -l cockpit: the pane is gone' "$LBD/said")|$(
+      grep -cF '%99999' "$LBD/said")"
 # tmux-rename's pane row on a pane that is gone, as when set-option fails (#1408)
 : > "$LBD/said"; "$TMUX_REAL" -L "$LB" set-option -g @cockpit_rename_to x1
 lb "$DIR/scripts/tmux-rename" pane %99999 >/dev/null 2>&1
@@ -35580,13 +36268,13 @@ is "a name that cannot be cleared, with a refused board: one message, with tui_r
 # --deliver runs from run-shell -b, whose if reads only its status: a refused board is said in
 # its one message, which keeps the comments as its other refusals do, and it exits 5 (#2146).
 printf '## a.go:1 (+)\n> x\nfix this\n\n' > "$LBD/store"; : > "$LBD/said"; : > "$LBD/vt.log"
-COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-review" --deliver "$LBP" "$LBD/store" \
+COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-review" --deliver lbc "$LBP" "$LBD/store" \
     >/dev/null 2>"$LBD/vt.err"
 lb_rc=$?
 is "a delivery with a refused board: exit 5, one message with tui_refusal's line, comments kept" \
    "5|1|1|1||--version;" "$lb_rc|$(grep -c . "$LBD/said")|$(
       grep -cF "cockpit: refusing to deliver: $lb_w; comments kept at $LBD/store" "$LBD/said")|$(
-      grep -cF -- "--deliver $LBP " "$LBD/said")|$(cat "$LBD/vt.err")|$(
+      grep -cF -- "--deliver '' $LBP " "$LBD/said")|$(cat "$LBD/vt.err")|$(
       tr '\n' ';' < "$LBD/vt.log")"
 unset lb_fix lb_o lb_w lb_rc lb_h
 unset -f lb lb_ask
@@ -37979,7 +38667,11 @@ until_cap "$TQO" o: '*session> two*1/1 of 3*'
 until_out "$tqc two" "$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}'
 is "enter on a row switches the popup's own client, and nests nothing" "$tqc two" \
    "$("$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}' 2>/dev/null)"
-# From "two" the popup marks two as here, and ^X on it refuses.
+# From "two" the popup marks two as here, and ^X on it refuses. The first popup is gone first,
+# so the keys below reach the new popup and not the closing one (#2776).
+until_out shut popup_shut "$TQO" o: ' sessions ' ||
+    bad "the first sessions popup closes" "no ' sessions ' border on the screen" \
+        "$("$TMUX_REAL" -L "$TQO" capture-pane -p -t o: 2>/dev/null)"
 tqs=$("$TMUX_REAL" -L "$TQI" display-message -p -t two: '#{session_id}')
 tqpop
 until_cap "$TQO" o: '*session>*two (here)*'
@@ -39698,6 +40390,7 @@ FE="cockpit-fesc-$$"; FEO="cockpit-fesco-$$"; SOCKS="$SOCKS $FE $FEO"; FED=$(mkt
     "TERM=xterm-256color exec $TMUX_REAL -L $FE attach -t t" >/dev/null 2>&1
 until_out '?*' "$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}'
 FEP=$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{pane_id}')
+FEC=$("$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}' | head -1)
 FETMUX="$SOCKDIR/$FE,1,0"
 fe_msgs() { "$TMUX_REAL" -L "$FE" show-messages 2>/dev/null | grep -v ' command: '; }
 fe_ran() { [ -e "$FED/pwned" ] && echo ran || echo none; }
@@ -39750,8 +40443,8 @@ FER="$FED/x##y#[z#(touch \$FEMK)"; mkdir -p "$FER"
 ( cd "$FER" && git init -q -b main . &&
     git -c user.name=t -c user.email=t@e commit -q --allow-empty -m init ) >/dev/null 2>&1
 mkdir -p "$FED/rs"
-TMUX=$FETMUX PATH="$FEBIN:$PATH" "$DIR/scripts/tmux-review" --loop "$FER" "$FED/rs/comments.md" \
-    </dev/null >/dev/null 2>&1
+TMUX=$FETMUX REVIEW_CLIENT=$FEC PATH="$FEBIN:$PATH" "$DIR/scripts/tmux-review" --loop "$FER" \
+    "$FED/rs/comments.md" </dev/null >/dev/null 2>&1
 fe_want="cockpit: no uncommitted changes in $FER"
 # This row pins what is seen: the client's drawn status line, not the message log, which
 # since #1096 holds each # doubled as dmsg sent it. display-time 0 keeps it drawn, and
@@ -39771,7 +40464,7 @@ esac
 
 # review-fleet: the session dir in "could not create" (XDG_STATE_HOME is a file).
 FES="$FED/st##y#[z#(touch \$FEMK)"; : > "$FES"
-TMUX=$FETMUX XDG_STATE_HOME=$FES REVIEW_PANE_ID=$FEP "$DIR/scripts/tmux-review" \
+TMUX=$FETMUX XDG_STATE_HOME=$FES REVIEW_PANE_ID=$FEP REVIEW_CLIENT=$FEC "$DIR/scripts/tmux-review" \
     </dev/null >/dev/null 2>&1
 # This row pins what is seen, as the one above: it waits for its own message drawn.
 until_cap "$FEO" o "*cockpit: could not create $FES/*"
@@ -40769,7 +41462,8 @@ is "git_refused: false for a repo, a non-repo and a missing dir" "no no no" \
    "$(bash -c '. "$1/git.sh"; for d in "$2" "$3" "$4"; do git_refused "$d" && printf "yes " || printf "no "; done' _ \
       "$DIR/scripts/lib" "$GD/ok" "$GD/plain" "$GD/missing" | sed 's/ $//')"
 git -C "$GD/ok" checkout -q y; : > "$GD/msgs"
-rf "$DIR/scripts/tmux-review" --loop "$GD/ok" "$RFS/ok-store" >"$GD/ok.out" 2>&1 </dev/null; rfrc=$?
+rf env REVIEW_CLIENT=c1 "$DIR/scripts/tmux-review" --loop "$GD/ok" "$RFS/ok-store" >"$GD/ok.out" 2>&1 \
+    </dev/null; rfrc=$?
 is "--loop on a clean repo: still 'no uncommitted changes', status 0" \
     "cockpit: no uncommitted changes in $GD/ok|0" "$(head -1 "$GD/msgs")|$rfrc"
 fi
@@ -40804,7 +41498,7 @@ SHIMEOF
 chmod +x "$UDD/bin/mktemp" "$UDD/bin/revdiff" "$UDD/bin/tmux"
 ud() {                        # <fail -d from this call> <stdin> -> the loop's status
     rm -f "$UDD/n"; echo "$1" > "$UDD/from"; : > "$UDD/msgs"
-    feed "$2" env -u TMUX PATH="$UDD/bin:$PATH" XDG_STATE_HOME="$UDD/st" \
+    feed "$2" env -u TMUX PATH="$UDD/bin:$PATH" XDG_STATE_HOME="$UDD/st" REVIEW_CLIENT=c1 \
         "$DIR/scripts/tmux-review" --loop "$UDD/r" "$UDD/store" >/dev/null 2>&1
 }
 # The popup: the first tree_diff fails. It says so and keeps the pinned comments.
@@ -41695,7 +42389,7 @@ if need_tmux "popup client theme"; then :; else
 CT="cockpit-ct-$$"; CTO="cockpit-cto-$$"; SOCKS="$SOCKS $CT $CTO"; CTD=$(mktmpd)
 printf 'alpha\talpha\nbeta\tbeta\n' > "$CTD/rows"
 "$TMUX_REAL" -L "$CT" -f /dev/null new-session -d -s t -x 100 -y 30 'exec sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$CT" bind -n F5 display-popup -E -w 60 -h 16 \
+"$TMUX_REAL" -L "$CT" bind -n F5 display-popup -E -w 60 -h 16 -T ' theme ' \
     "$(printf '%q pick < %q' "$COCKPIT_TUI_BIN" "$CTD/rows")"
 "$TMUX_REAL" -L "$CTO" -f /dev/null new-session -d -s o -x 100 -y 32 \
     'exec sleep 300' >/dev/null 2>&1
@@ -41718,14 +42412,10 @@ ct_set() {                    # <light|dark> (the client) <theme option>: the se
         sleep 0.1
     done
     "$TMUX_REAL" -L "$CTO" send-keys -t o Escape
-    # A popup still up would hand its colours to the next case: fail this one.
-    for i in $(seq 1 "$POLLS"); do
-        case "$("$TMUX_REAL" -L "$CTO" capture-pane -p -t o)" in
-            *'pick>'*) sleep 0.1 ;;
-            *) printf %s "$got"; return ;;
-        esac
-    done
-    printf 'stuck: the popup did not close'
+    # A popup still up would hand its colours to the next case: fail this one. Its border title
+    # tells, not the picker's prompt, which goes as the picker leaves its screen (#2776).
+    if until_out shut popup_shut "$CTO" o ' theme '; then printf %s "$got"
+    else printf 'stuck: the popup did not close'; fi
 }
 until_out '?*' "$TMUX_REAL" -L "$CT" list-clients -F '#{client_name}'
 is "a client reported light gets the light set" "light" "$(ct_set light detect)"
@@ -41985,7 +42675,7 @@ mvrun() {                     # mvrun <click line> <args...> -- the log after on
 # here; the argv logged by the stubs carries it raw (#990)
 MVQA=$(tq "$MV/w/a.md")
 is "a lone .md opens a popup the pane's size over it, which re-enters with --view" \
-   "POPUP [-c] [c1] [-t] [%1] [-E] [-x] [P] [-y] [P] [-w] [90] [-h] [30] [-d] [$MV/w] [-T] [ a.md ] $(
+   "POPUP [-c] [c1] [-t] [%1] [-w] [90] [-h] [30] [-T] [ a.md ] [-x] [P] [-y] [P] [-d] [$MV/w] [-E] $(
    )[COCKPIT_POPUP=1 $(tq "$DIR/scripts/tmux-open-path") '--view' 'c1' '%1' $MVQA '']" \
    "$(mvrun 'see a.md' c1 %1)"
 for f in B.MD c.markdown e.mdown g.mkd 'a.md:12'; do
@@ -42022,8 +42712,9 @@ mv_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
 is "no cockpit-tui: a click on a .md opens nothing and says tui_refusal's line (#2146)" \
     "MSG cockpit: no cockpit-tui runs at $MV/none: $mv_fix" "$(MV_BIN="$MV/none" mvrun a.md c1 %1)"
 unset mv_fix
-is "the popup's title and directory spell each # as ##" "[-d] [$MV/w] [-T] [ h##(x)##{y}.md ]" \
-   "$(mvrun 'h#(x)#{y}.md' c1 %1 | grep -o '\[-d\] \[[^]]*\] \[-T\] \[[^]]*\]')"
+is "the popup's title and directory spell each # as ##" \
+   "[-T] [ h##(x)##{y}.md ] [-x] [P] [-y] [P] [-d] [$MV/w]" \
+   "$(mvrun 'h#(x)#{y}.md' c1 %1 | grep -o '\[-T\] \[[^]]*\] \[-x\] \[P\] \[-y\] \[P\] \[-d\] \[[^]]*\]')"
 is "the popup's title drops a bidi override and control characters" "[-T] [ bq[2Jz.md ]" \
    "$(mvrun "$MVB" c1 %1 | grep -o '\[-T\] \[[^]]*\]')"
 # --view is the popup's re-entry: the viewer runs in it, and e comes back here.
@@ -42412,22 +43103,21 @@ echo "== agent-state (#1450): a cut option name ends only its own set, not the t
 # each reset puts cheap ones in their place, which that stamp keeps. The window's one reads a
 # lone agent pane as the stock one does.
 if need_tmux "agent-state cut name"; then :; else
-CQ="cockpit-cutq-$$"; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
 # CQSTAND, when set, names a tmux stand-in that cqt runs in its place (#2489's rows below)
 cqt() { "${CQSTAND:-$TMUX_REAL}" -L "$CQ" "$@" 2>/dev/null; }
-cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600'; cqr=$?
-if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
-elif [ "$cqr" != 0 ]; then
-    bad "the agent-state block's cut server runs the clock" "cutclock.so in a live server" \
-        "$CUT_WHY"
-else
-CQP=$(cqt display -p -t t: '#{pane_id}')
-# Each call it passes on adds one line to inv: the server's clock calls so far, then its words,
-# each newline in them a blank (the joined read's option records hold one). While an every file
-# names a J (cqevery), it arms the clock at that J again before each of the hook's reads, so a
-# read the hook takes again after a cut (#2704) is cut at the same J. An every file of more lines
-# gives each read the next one, and its last line to each read after that.
-cat > "$CQD/bin/tmux" <<CQSHIM
+# <-L name>: the cut server of a block of cut walks, this one, the two after it and the review-gate
+# one below them, and its shim. It sets CQ, CQD and CQP, and returns as cut_server does, before the
+# rest when that is not 0.
+cqserver() {
+    CQ=$1; SOCKS="$SOCKS $CQ"; CQD=$(mktmpd); mkdir -p "$CQD/bin" "$CQD/w"
+    cut_server "$CQD" "$CQ" -d -s t -x 80 -y 24 -c "$CQD/w" 'exec -a claude sleep 3600' || return
+    CQP=$(cqt display -p -t t: '#{pane_id}')
+    # Each call it passes on adds one line to inv: the server's clock calls so far, then its words,
+    # each newline in them a blank (the joined read's option records hold one). While an every file
+    # names a J (cqevery), it arms the clock at that J again before each of the hook's reads, so a
+    # read the hook takes again after a cut (#2704) is cut at the same J. An every file of more lines
+    # gives each read the next one, and its last line to each read after that.
+    cat > "$CQD/bin/tmux" <<CQSHIM
 #!/bin/sh
 printf '%s %s\n' "\$(cat "$CQD/log" 2>/dev/null | wc -l)" "\$(printf '%s' "\$*" | tr '\n' ' ')" \
     >> "$CQD/inv"
@@ -42451,26 +43141,41 @@ if [ -e "$CQD/between" ]; then
         fi ;;
     esac
 fi
+# #2755: while a late file names n, the run's n-th call, inv's n-th line, sleeps past the hook's
+# 2 s bound before the server sees it, as on a busy machine: in every run, or in the first alone
+# with once on the file's second line.
+if [ -e "$CQD/late" ] && [ "\$(wc -l < "$CQD/inv")" = "\$(head -n 1 "$CQD/late")" ]; then
+    [ "\$(sed -n 2p "$CQD/late")" != once ] || rm -f "$CQD/late"
+    sleep 4
+fi
+# #2817: while a halt file names n, the run's n-th call says so in the file halted, then waits up
+# to 1 s for a go file before the server sees it, so a row can stop the server in that gap, and
+# makes the file nogo when none came. While a nest file names n, the n-th call runs the script
+# nestrun first. Each file goes once it fired.
+if [ -e "$CQD/halt" ] && [ "\$(wc -l < "$CQD/inv")" = "\$(cat "$CQD/halt")" ]; then
+    rm -f "$CQD/halt"; : > "$CQD/halted"; i=0
+    while [ ! -e "$CQD/go" ] && [ \$((i += 1)) -le 100 ]; do sleep 0.01; done
+    [ -e "$CQD/go" ] || : > "$CQD/nogo"
+fi
+if [ -e "$CQD/nest" ] && [ "\$(wc -l < "$CQD/inv")" = "\$(cat "$CQD/nest")" ]; then
+    rm -f "$CQD/nest"; "$CQD/nestrun"
+fi
 exec "$TMUX_REAL" -L "$CQ" "\$@"
 CQSHIM
-chmod +x "$CQD/bin/tmux"
-cqt set -g @cockpit_agents_glob '|claude|'
-until_out claude cqt display -p -t "$CQP" '#{pane_current_command}' >/dev/null
-printf '%s\n' '{"hook_event_name":"SessionEnd","reason":"other"}' > "$CQD/end.json"
-# A failed tool: error's hook writes running with the pane's own part (#2112).
-printf '%s\n' '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_interrupt":false}' \
-    > "$CQD/fail.json"
-# A Stop with nothing in flight: sub-reconcile's hook writes done (#2112). No session id, so the
-# session plugin plans no write, and each run makes the same calls.
-printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}' \
-    > "$CQD/stop.json"
-cqask='{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash",'
-printf '%s"tool_input":{"command":"ls -l"}}\n' "$cqask" > "$CQD/ask.json"
-# A Notification's idle and its permission prompt: notify's hook writes idle or needs-input with
-# the pane's own part, needs-input after the text, by the read of whether the pane waits (#2112).
-printf '%s\n' '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' > "$CQD/idle.json"
-printf '%s\n' '{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"m"}' \
-    > "$CQD/notice.json"
+    chmod +x "$CQD/bin/tmux"
+    cqt set -g @cockpit_agents_glob '|claude|'
+    until_out claude cqt display -p -t "$CQP" '#{pane_current_command}' >/dev/null
+    # A Stop with nothing in flight: sub-reconcile's hook writes done (#2112). No session id, so the
+    # session plugin plans no write, and each run makes the same calls.
+    printf '%s\n' '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}' \
+        > "$CQD/stop.json"
+}
+cqserver "cockpit-cutq-$$"; cqr=$?
+if [ "$cqr" = 2 ]; then skip_ "agent-state cut name ($CUT_WHY)"
+elif [ "$cqr" != 0 ]; then
+    bad "the agent-state block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
 # <state> <pane> <stdin> [config dir] [TMUX]: agent-state as that pane's own hook, on the cut
 # server. needs-input and error are cockpit-tui's hook since #2112, which plans nothing out of a
 # tmux pane, so their runs give TMUX. The hook reaches tmux through PATH, so the shim still names
@@ -42489,10 +43194,6 @@ cqD() { cqhook needs-input "$CQP" "$CQD/ask.json" "" "$SOCKDIR/$CQ,0,0"; }
 cqE() { cqhook sub-reconcile "$CQP" "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqF() { cqhook notify "$CQP" "$CQD/idle.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"; }
 cqG() { cqhook notify "$CQP" "$CQD/notice.json" "" "$SOCKDIR/$CQ,0,0"; }
-# #2719: the asking agent's PostToolUse of the tool it asked for: post-tool's hook writes running
-# over its needs-input, its key a1/Bash passing the test.
-printf '%s\n' '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"},"tool_response":{}}' \
-    > "$CQD/post.json"
 cqH() { cqhook post-tool "$CQP" "$CQD/post.json" "" "$SOCKDIR/$CQ,0,0"; }
 # <state> <dir record> <message> <ask key> [stamp]: the pane as each run finds it, and the
 # swapped formats. A review is queued, its buffer there, so a session's end that deletes the
@@ -42515,7 +43216,12 @@ cqreset() {
     cqt "${a[@]}"
 }
 # <J> <run>: the run with the clock armed at J, then disarmed (see the block above).
-cqat() { local j=$1; shift; "$CQD/cutarm" "$j"; "$@"; "$CQD/cutarm" 0; }
+# The log's count goes to base just before the arm, so a walk can place each run's cut by its own
+# count (#1703): the log grows only while the clock is armed.
+cqat() {
+    local j=$1; shift
+    wc -l < "$CQD/log" | tr -d ' ' > "$CQD/base"; "$CQD/cutarm" "$j"; "$@"; "$CQD/cutarm" 0
+}
 # <J> <run>: cqat with every read of the run cut at J, the one the hook takes again too (#2704).
 cqevery() { printf '%s\n' "$1" > "$CQD/every"; cqat "$@"; rm -f "$CQD/every"; }
 cqcount() {                   # <run>: the clock calls it makes
@@ -42523,7 +43229,6 @@ cqcount() {                   # <run>: the clock calls it makes
     cqt show-options -gqv @cq_none >/dev/null       # its first call reads the disarm
     wc -l < "$CQD/log" | tr -d ' '
 }
-CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#{@panestate_ask}'
 # <format>: a walk's check read of the pane's <format> (#2489, #2654). The read ends in the
 # server's pid, as the hook's own pane reads do (data::READ_END), so an answer tmux's 100 ms format
 # limit cut, or an empty one, has no end, and a call that exits non-zero has no answer. Either is
@@ -42545,12 +43250,12 @@ cqread() {
 # state, or unsets it for a session's end. A J in the write lands the transition when the state and
 # the window's sum are the new ones. It is the cut on @panestate's own name when both are the old
 # state and the tail, a later set of the same list, still ran: the message went (msg), the stamp
-# came (since) or went (unstamp). For needs-input only that cut may lose the ask's key a1/Bash
-# (CQLOST). A J before the write lands, or it spoils an answer of the hook's joined read, and the
-# hook writes nothing: the pane keeps its state and message, with no stamp and no key. Then
-# hook_fault's display-message says why: a read with no answer does (#2400), and so does a read
-# whose last field, the server's pid, a cut left empty, a cut #{pane_id} or record among them
-# (#2414). CQREASONS holds its words with the pane's id as %P. A J that writes nothing and says
+# came (since) or went (unstamp). For needs-input only the cut on the key's own name may lose the
+# ask's key a1/Bash (CQHIT below). A J before the write lands, or it spoils an answer of the hook's
+# joined read, and the hook writes nothing: the pane keeps its state and message, with no stamp and
+# no key. Then hook_fault's display-message says why: a read with no answer does (#2400), and so
+# does a read whose last field, the server's pid, a cut left empty, a cut #{pane_id} or record among
+# them (#2414). CQREASONS holds its words with the pane's id as %P. A J that writes nothing and says
 # nothing, as a gone pane does (an empty #{pane_id} with the pid whole, #1769), puts "gone pane,
 # nothing said" in CQREASONS, which a walk on a live pane no longer gives.
 # CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
@@ -42577,21 +43282,40 @@ cqjs() {
     } | sort -nu
 }
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record] [ask key]
-    local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} k0=${9:-} j g st win msg since ask tl t0="" w
-    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0 CQNOREAD=""
+    local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} k0=${9:-} j g st win msg since ask tl t0="" w arm hit
+    local b c n nw counted="" k=0 js=""
+    CQHIT=0 CQHITJ="" CQHITLOST=0 CQHITLOSTJ="" CQMISS=0 CQMISSJ="" CQOWNJ=""
+    CQBAD=0 CQOWN=0 CQ1="" CQRB=0 CQR1="" CQRJ="" CQKEPT=0 CQNOREAD=""
     # unstamp: the run starts stamped, and the tail ran when the stamp is gone, as done leaves the
     # message as it is.
     [ "$tail" != unstamp ] || t0=1000
     : > "$CQD/reasons"
-    cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
-    CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+    # #1703: one extra clock call in the count's run moves its CQN and CQW, and so every J the walk
+    # places by them. The count is taken again until two runs agree on both, up to five runs: the
+    # first run after new formats or sums also rewrites the sums once, so it never agrees with the
+    # next. With none agreeing the walk ends in its own words.
+    CQN="" CQW=""
+    while [ $((k += 1)) -le 5 ]; do
+        cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"; n=$(cqcount "$run")
+        nw=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+        case " $counted " in *" $n/$nw "*) CQN=$n CQW=$nw; break ;; esac
+        counted="${counted:+$counted }$n/$nw"
+    done
+    if [ -n "$CQN" ]; then
+        js=$(cqjs "$CQN" "${CQW:-$((CQN + 1))}")
+    else
+        CQNOREAD="no two of 5 counts of $run agree on its calls and its write's call [$counted]"
+        echo "$CQNOREAD" >> "$CQD/reasons"
+    fi
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
-    for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
-        cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"
+    for j in $js; do
         # a J before the write cuts each read the hook takes (#2704), one in the write cuts once
-        if [ "$j" -lt "${CQW:-$((CQN + 1))}" ]; then cqevery "$j" "$run"; else cqat "$j" "$run"; fi
-        # a check read that never comes whole ends the walk, its words in the rows
+        arm=cqat; [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || arm=cqevery
+        # a run that meets tmux's own bound three times, or a check read that never comes whole,
+        # ends the walk, its words in the rows
+        g=$(cqstep cqreset "$CQD/inv" "$arm" "$j" "$run" "$s0" "$rec" "$m0" "$k0" "$t0") ||
+            { CQNOREAD=$g; echo "$g" >> "$CQD/reasons"; break; }
         g=$(cqread "$CQF") || { CQNOREAD=$g; echo "$g at J=$j" >> "$CQD/reasons"; break; }
         IFS='|' read -r st win msg since ask <<<"$g"
         tl=1
@@ -42617,42 +43341,91 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
         fi
         if [ "$st" = "$s1" ] && [ "$win" = "$w1" ]; then :
         elif [ "$st" = "$s0" ] && [ "$win" = "$s0" ] && [ -n "$tl" ]; then
-            CQOWN=$((CQOWN + 1))
+            CQOWN=$((CQOWN + 1)) CQOWNJ="${CQOWNJ:+$CQOWNJ,}$j"
         else
             CQBAD=$((CQBAD + 1)); [ -n "$CQ1" ] || CQ1="J=$j [$g]"
         fi
         [ -z "$m0" ] || [ "$msg" != "$m0" ] || CQKEPT=$((CQKEPT + 1))
-        [ "$verb" != needs-input ] || [ "$ask" = a1/Bash ] || CQLOST=$((CQLOST + 1))
+        [ "$verb" = needs-input ] || continue
+        # #1703: whether this run's cut hit the ask key's own name. tests/cutclock.c counts the
+        # server's clock calls from the arm and cuts the J-th, so an extra call earlier in one run
+        # moves that run's cut (CI's key=2). Each run is placed by its own inv: cqat wrote the
+        # log's count to base just before the arm, and the cut call is the last whose count less
+        # base is below J. set-option expands its name with format_expand, which reads the clock
+        # once at its start (tmux 3.8 format.c:6912) and again in format_expand1's
+        # format_check_time (format.c:6717). A cut on the start moves both reads and cuts nothing,
+        # so a name is cut at its second clock call, as the #2785 block's list-buffers row and the
+        # #2704 rows' "at J=2" find. ask_writes (tui/src/panestate.rs) puts the key's set first in
+        # the write, so a hit is J two past the write's own count, c. An extra clock call inside
+        # the write itself is not seen.
+        b=$(cat "$CQD/base")
+        hit=$(awk -v w="$w" -v j="$j" -v b="$b" '
+            { m = !f && index($0, w) > 0; if (m) { f = 1; c = $1 - b } }
+            $1 - b < j { h = m && j - ($1 - b) == 2 }
+            END { print h + 0, c }' "$CQD/inv")
+        c=${hit#* } hit=${hit%% *}
+        if [ "$hit" = 1 ]; then
+            CQHIT=$((CQHIT + 1)) CQHITJ="${CQHITJ:+$CQHITJ,}$j/$c"
+            [ "$ask" = a1/Bash ] ||
+                CQHITLOST=$((CQHITLOST + 1)) CQHITLOSTJ="${CQHITLOSTJ:+$CQHITLOSTJ,}$j/$c"
+        elif [ "$ask" != a1/Bash ]; then
+            CQMISS=$((CQMISS + 1)) CQMISSJ="${CQMISSJ:+$CQMISSJ,}$j/$c"
+        fi
     done
     CQREASONS=$(sort -u "$CQD/reasons" | paste -sd'|')
 }
+# [extra] [own wanted]: a walk's counts, own's Js when own is not the count the row wants
 cqsum() {
-    printf '%sbad=%s own=%s%s%s' "${CQNOREAD:+$CQNOREAD, }" "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"
+    local oj=""
+    [ -z "${2:-}" ] || [ "$CQOWN" = "$2" ] || oj=" at J=$CQOWNJ"
+    printf '%sbad=%s own=%s%s%s%s' "${CQNOREAD:+$CQNOREAD, }" "$CQBAD" "$CQOWN" "$oj" "$1" \
+        "${CQ1:+, first $CQ1 of $CQN calls}"
 }
-# The stamp, written with the stock formats by one whole run.
-cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
-cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
-# The hook reads every global option in one show-options -g with no name, each record ended like
-# a pane read, and a cut line, which may have lost its name, names every option asked (#2608).
-cqopt="exited 1: cockpit-tui: hook: tmux cut the option read of @cockpit_trace,"
-cqopt+=" @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake,"
-cqopt+=" @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes,"
-cqopt+=" @cockpit_rewake_cap"
-cqreset needs-input = ask ""; cqB
+# The setup of each of the three blocks of these walks, once its cut server runs: the hook's
+# inputs, the format a walk's check read takes and the words a cut read says. It ends in the
+# stamp, written with the stock formats by one whole run, the first hook run on the server.
+cqsetup() {
+    printf '%s\n' '{"hook_event_name":"SessionEnd","reason":"other"}' > "$CQD/end.json"
+    # A failed tool: error's hook writes running with the pane's own part (#2112).
+    printf '%s\n' '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_interrupt":false}' \
+        > "$CQD/fail.json"
+    cqask='{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash",'
+    printf '%s"tool_input":{"command":"ls -l"}}\n' "$cqask" > "$CQD/ask.json"
+    # A Notification's idle and its permission prompt: notify's hook writes idle or needs-input with
+    # the pane's own part, needs-input after the text, by the read of whether the pane waits (#2112).
+    printf '%s\n' '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' > "$CQD/idle.json"
+    printf '%s\n' '{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"m"}' \
+        > "$CQD/notice.json"
+    # #2719: the asking agent's PostToolUse of the tool it asked for: post-tool's hook writes running
+    # over its needs-input, its key a1/Bash passing the test.
+    printf '%s\n' '{"hook_event_name":"PostToolUse","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"ls -l"},"tool_response":{}}' \
+        > "$CQD/post.json"
+    CQF='#{@panestate}|#{@cockpit_win_state}|#{@panestate_msg}|#{@panestate_since}|#{@panestate_ask}'
+    cqrw="exited 1: cockpit-tui: hook: tmux gave no answer to the pane read of %P"
+    cqcut="exited 1: cockpit-tui: hook: tmux cut the pane read of %P"
+    # The hook reads every global option in one show-options -g with no name, each record ended like
+    # a pane read, and a cut line, which may have lost its name, names every option asked (#2608).
+    cqopt="exited 1: cockpit-tui: hook: tmux cut the option read of @cockpit_trace,"
+    cqopt+=" @cockpit_plugin_subagent-log, @cockpit_plugin_session, @cockpit_plugin_wake,"
+    cqopt+=" @cockpit_plugin_pane-state, @cockpit_plugin_review-gate, @cockpit_plugin_writes,"
+    cqopt+=" @cockpit_rewake_cap"
+    cqreset needs-input = ask ""; cqB
+}
+cqsetup
 cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
     "$([ "$CQKEPT" -gt 0 ] && echo yes || echo "none of $CQN calls")"
 is "#2112: SessionEnd's sub-end, with a refused config dir and an empty dir record: a cut name loses no more than its own set" \
-    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=1" "$(cqsum "" 1)${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and so does a cut record or pane id (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqC sub-end needs-input ask "" msg idle =/b
 is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" "bad=0 own=1" \
-    "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "$(cqsum "" 1)${CQ1:+, calls [$CQCALLS]}"
 cqwalk_hook cqA error needs-input ask running msg
 is "a failed tool's running with a config dir, in the hook's write: a cut on @panestate's own name is written again (#2719)" \
-    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0" "$(cqsum "" 0)${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
@@ -42702,10 +43475,12 @@ esac
 # #810: a cut name that fails a set without -q exits the client 1, even where its if body keeps the
 # retest, and the hook says "tmux refused the call" and never reads the state's mark. inv holds
 # each of the run's tmux calls, the hook's display-message among them, so the walk counts the Js
-# whose run said so.
+# whose run said so. Each J goes through cqstep from cq810 (#2755), so a run tmux did not answer in
+# 2 s is made again, and a J that meets that bound three times ends the walk in its words.
 cq8m=0 cq81="" cq8r=0 cq8r1=""
 for j in $CQ8J; do
-    cq810; cqat "$j" cqA
+    g=$(cqstep cq810 "$CQD/inv" cqat "$j" cqA) ||
+        { cq8m=$((cq8m + 1)); [ -n "$cq81" ] || cq81=$g; break; }
     if grep -q 'tmux refused the call' "$CQD/inv"; then
         cq8r=$((cq8r + 1))
         [ -n "$cq8r1" ] || cq8r1="J=$j: $(grep -o -m 1 'tmux refused the call.*' "$CQD/inv" | cut -c1-200)"
@@ -42718,11 +43493,33 @@ is "#810: a state write cut at any clock call leaves no session, fleet or window
 is "#810: tmux exits 0 on a state write cut at any clock call, so the hook never says it refused the call" \
     "0" "$cq8r${cq8r1:+, first $cq8r1 of the $CQ8N Js of put from J $CQW of $CQN}"
 cqwalk_hook cqD needs-input running "" needs-input since
+# #1703: each run's cut is placed in its own run (cqwalk_hook's CQHIT), so a run with a clock call
+# more than the count's run still loses the key only when its cut hits the key's name.
+cqkey="each cut on its name lost it, no other cut did"
+[ "$CQHIT" -ge 1 ] && [ "$CQHITLOST" = "$CQHIT" ] && [ "$CQMISS" = 0 ] ||
+    cqkey="hit=$CQHIT at J/c=$CQHITJ, lost on a hit=$CQHITLOST at J/c=$CQHITLOSTJ, lost elsewhere=$CQMISS at J/c=$CQMISSJ, CQW=$CQW of $CQN calls, calls [$CQCALLS]"
 is "a PermissionRequest's write: a cut on @panestate's own name is written again (#2719), and only a cut on the ask key's own name loses the key" \
-    "bad=0 own=0 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0, key: each cut on its name lost it, no other cut did" \
+    "$(cqsum ", key: $cqkey" 0)${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
+fi
+cqt kill-server
+fi
+
+echo "== agent-state (#1450): a Stop's done, counts and folder, a Notification's writes, the resends and account-auto =="
+# The #1450 block's walks of a Stop's done, counts and folder, a Notification's writes, the
+# resends and account-auto, on a cut server of their own, so that par.sh runs them on a shard
+# of their own. The helpers are that block's, and cqsetup gives the server its inputs and stamp.
+if need_tmux "agent-state cut name, Stop and resends"; then :; else
+cqserver "cockpit-cutqb-$$"; cqr=$?
+if [ "$cqr" = 2 ]; then skip_ "agent-state cut name, Stop and resends ($CUT_WHY)"
+elif [ "$cqr" != 0 ]; then
+    bad "the agent-state Stop and resend block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+cqsetup
 # The Stop's walk runs with the review-gate plugin off (@cockpit_plugin_review-gate, docs/reference/
 # options.md), so it holds pane-state's done alone, as its row says. On, the plugin hands a queued
 # review over, running in a call of its own after the write (crate::panestate::alone), or with none
@@ -42733,7 +43530,7 @@ is "and a cut in its read writes nothing, the same way" \
 cqt set -g @cockpit_plugin_review-gate off
 cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: a cut on @panestate's own name is written again (#2719)" \
-    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0" "$(cqsum "" 0)${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, Js [$CQRJ], calls [$CQCALLS]}"
@@ -42764,14 +43561,16 @@ cq2774() {                    # <state>: cqreset, the fleet's sums at 9 and no @
 CQ27F='#{@cockpit_subs}|#{@cockpit_bg}|#{@cockpit_fleet_nb}|#{@cockpit_fleet_ne}|#{@cockpit_fleet}'
 # <run> <state> <subs|bg> <fleet: 1 to check the sums>: the walk. CQ27M counts the Js that leave
 # a count wrong, or whose check read never came whole, CQ27D those that leave any fleet sum at 9,
-# CQ27N the Js walked, and CQ27C is 1 when the walk checks the sums.
+# CQ27N the Js walked, and CQ27C is 1 when the walk checks the sums. Each J goes through cqstep
+# from cq2774 (#2755), and a J that meets tmux's own bound three times ends the walk in its words.
 cqwalk_count() {
     local run=$1 s0=$2 want=$3 fleet=$4 j g subs bg nb ne fl
     CQ27M=0 CQ27D=0 CQ271="" CQ27N=0 CQ27C=$fleet
     cq2774 "$s0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     for j in $(cqcalljs 'set-option -p[qu]* -t [^ ]* @cockpit_subs' "$CQN"); do
         CQ27N=$((CQ27N + 1))
-        cq2774 "$s0"; cqat "$j" "$run"
+        g=$(cqstep cq2774 "$CQD/inv" cqat "$j" "$run" "$s0") ||
+            { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271=$g; break; }
         g=$(cqread "$CQ27F") || { CQ27M=$((CQ27M + 1)); CQ271="J=$j: $g"; break; }
         IFS='|' read -r subs bg nb ne fl <<<"$g"
         [ "$subs|$bg" = "$want" ] || { CQ27M=$((CQ27M + 1)); [ -n "$CQ271" ] || CQ271="J=$j left [$g]"; }
@@ -42793,11 +43592,13 @@ is "#2774: a Stop's done cut at any clock call of its write leaves @cockpit_subs
 # #2774: set_workdir in tui/src/data.rs, the write of workdir --set, which agent-state dir runs. A
 # cut name failed master's bare set of @cockpit_dir or @cockpit_folder and dropped the folder's set
 # after it, so the pane kept the old folder's name. Through twice_q each set goes twice with -q, so
-# one copy lands. Each J of the call that sets @cockpit_folder is cut in turn.
+# one copy lands. Each J of the call that sets @cockpit_folder is cut in turn, through cqstep from
+# cqdirreset (#2755), as in the walks above. cqJ's stderr goes to the end of inv, after its tmux
+# calls, so cqstep reads its words.
 mkdir -p "$CQD/wd"
 cqJ() {
     env -u TMUX TMUX="$SOCKDIR/$CQ,0,0" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" dir "$CQD/wd" "$CQP" \
-        >/dev/null 2>&1
+        >/dev/null 2>>"$CQD/inv"
 }
 cqdirreset() { cqt set -p -t "$CQP" @cockpit_dir /a \; set -p -t "$CQP" @cockpit_folder a; }
 is "#2774: an uncut workdir --set writes the folder and its name" "$CQD/wd|wd" \
@@ -42805,23 +43606,25 @@ is "#2774: an uncut workdir --set writes the folder and its name" "$CQD/wd|wd" \
 cqdirreset; : > "$CQD/inv"; CQN=$(cqcount cqJ)
 cqdm=0 cqd1="" cqdn=0
 for j in $(cqcalljs 'set-option -pq* -t [^ ]* @cockpit_folder' "$CQN"); do
-    cqdn=$((cqdn + 1)); cqdirreset; cqat "$j" cqJ
+    cqdn=$((cqdn + 1))
+    g=$(cqstep cqdirreset "$CQD/inv" cqat "$j" cqJ) ||
+        { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1=$g; break; }
     g=$(cqread '#{@cockpit_dir}|#{@cockpit_folder}') || { cqdm=$((cqdm + 1)); cqd1="J=$j: $g"; break; }
     [ "$g" = "$CQD/wd|wd" ] || { cqdm=$((cqdm + 1)); [ -n "$cqd1" ] || cqd1="J=$j left [$g]"; }
 done
 is "#2774: workdir --set cut at any clock call of its write leaves the folder and its name right" "Js bad=0" \
     "$([ "$cqdn" -gt 0 ] && echo Js || echo "no Js in $CQN calls") bad=$cqdm${cqd1:+, first $cqd1 of the $cqdn Js of $CQN}"
-unset -f cqI cqJ cq2774 cqdirreset cqcalljs cqwalk_count cqsum27
+unset -f cqI cqJ cq2774 cqdirreset cqwalk_count cqsum27
 cqt set -gu @cockpit_plugin_review-gate
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
-    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=1" "$(cqsum "" 1)${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in the idle's read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqG notify running "" needs-input since
 is "#2112: a Notification's needs-input in the hook's write: a cut on @panestate's own name is written again (#2719)" \
-    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0" "$(cqsum "" 0)${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in its read writes nothing, the same way, a cut wait test too (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
@@ -42830,17 +43633,21 @@ is "#2112: and a cut in its read writes nothing, the same way, a cut wait test t
 # the guarded call is sent again.
 cqwalk_hook cqH post-tool needs-input ask running msg running =/b a1/Bash
 is "#2719: a PostToolUse's running over a keyed ▲: a cut on @panestate's own name is written again" \
-    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0" "$(cqsum "" 0)${CQ1:+, calls [$CQCALLS]}"
 # #2719: the resend writes only while @panestate still holds the state its mark showed. Over done,
 # each J of the write that sends the state again finds needs-input written just before the
-# resend, as a newer hook's (the shim's between file), and the ▲ stays.
+# resend, as a newer hook's (the shim's between file), and the ▲ stays. Each step goes through
+# cqstep (#2755): a resend tmux did not answer in 2 s may end before the shim's needs-input, which
+# leaves done, so that run is made again. cqrun2 is the run, which writes the between count afresh,
+# so a run made again starts as the first did. The newer-ask walk below runs it too.
 cqreset done =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqH)
 CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
 cqfired=0 cqlost=0 cqlost1="" cqfj=()
+cqrun2() { echo 0 > "$CQD/between"; cqH; }
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqreset done =/b "" ""; echo 0 > "$CQD/between"
-    cqat "$j" cqH
+    cqg=$(cqstep cqreset "$CQD/inv" cqat "$j" cqrun2 done =/b "" "") ||
+        { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1=$cqg; break; }
     [ "$(cat "$CQD/between")" -ge 2 ] || continue
     cqfired=$((cqfired + 1))
     cqfj+=("$j")
@@ -42853,12 +43660,15 @@ is "#2719: a needs-input written between a cut state write and its resend stays"
 # #2719: the call sent again writes only on a test read whole, and its else body only shows a mark,
 # so a test the clock cuts writes nothing. Each J that sent again above is run again with the
 # resend's own first clock calls cut in turn, K: the needs-input written before it stays, where a
-# guard, which runs its body on a cut test, would write running over it.
+# guard, which runs its body on a cut test, would write running over it. Each step goes through
+# cqstep, as above. cqrun3 is the run, which writes the between count and K afresh; the walk after
+# this one runs it too. A step that meets the bound three times ends the walk, both loops.
 cqlost=0 cqlost1="" cqk=0
+cqrun3() { echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"; cqH; }
 for j in "${cqfj[@]}"; do
     for k in 1 2 3 4 5 6; do
-        cqreset done =/b "" ""; echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"
-        cqat "$j" cqH
+        cqg=$(cqstep cqreset "$CQD/inv" cqat "$j" cqrun3 done =/b "" "") ||
+            { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="K=$k [$cqg]"; break 2; }
         [ "$(cat "$CQD/between")" -ge 2 ] || continue
         cqk=$((cqk + 1))
         st=$(cqt display -p -t "$CQP" '#{@panestate}')
@@ -42871,13 +43681,15 @@ is "#2719: a resend whose test the clock cuts writes nothing" "cut lost=0" \
 # #2719: with no newer write, a resend whose test the clock cuts shows a mark with no pid from its
 # else body, which writes nothing, so the state write is sent a third time and lands. Each J that
 # sent again above, with the resend's first clock calls cut in turn, K, and nothing written between
-# (the shim's quiet file), ends running, and some K makes the third call.
+# (the shim's quiet file), ends running, and some K makes the third call. Each step goes through
+# cqstep and cqrun3, as above: a resend tmux did not answer in 2 s leaves the between count at 2
+# and sends no third call, so that run is made again.
 cqlost=0 cqlost1="" cqk=0 cqthird=0
 : > "$CQD/quiet"
 for j in "${cqfj[@]}"; do
     for k in 1 2 3 4 5 6; do
-        cqreset done =/b "" ""; echo 0 > "$CQD/between"; echo "$k" > "$CQD/second"
-        cqat "$j" cqH
+        cqg=$(cqstep cqreset "$CQD/inv" cqat "$j" cqrun3 done =/b "" "") ||
+            { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="K=$k [$cqg]"; break 2; }
         [ "$(cat "$CQD/between")" -ge 2 ] || continue
         cqk=$((cqk + 1))
         [ "$(cat "$CQD/between")" -lt 3 ] || cqthird=$((cqthird + 1))
@@ -42885,29 +43697,31 @@ for j in "${cqfj[@]}"; do
         [ "$st" = running ] || { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j K=$k [$st]"; }
     done
 done
-rm -f "$CQD/between" "$CQD/second" "$CQD/quiet"
+rm -f "$CQD/between" "$CQD/second" "$CQD/quiet"; unset -f cqrun3
 is "#2719: a resend whose test the clock cuts, with no newer write, is sent a third time and lands" \
     "third lost=0" \
     "$([ "$cqthird" -gt 0 ] && echo third || echo "no third call in $cqk resends") lost=$cqlost${cqlost1:+, first $cqlost1}"
 # #2719: over a keyed ▲, the first call's body unsets the ask's key and text, so the resend also
 # needs them unset. Each J of the write that sends the state again finds a newer ask written just
 # before the resend, the same key a1/Bash with its text, its needs-input refused as already there
-# (the shim's ask file), and that ▲, its key and its text stay.
+# (the shim's ask file), and that ▲, its key and its text stay. Each step goes through cqstep
+# and cqrun2, as in the needs-input walk above: a resend tmux did not answer in 2 s may end before
+# the shim's newer ask.
 cqreset needs-input =/b ask a1/Bash; : > "$CQD/inv"; CQN=$(cqcount cqH)
 CQW=$(awk 'index($0, "@panestate running") { print $1 + 1; exit }' "$CQD/inv")
 cqfired=0 cqlost=0 cqlost1=""
 : > "$CQD/ask"
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqreset needs-input =/b ask a1/Bash; echo 0 > "$CQD/between"
-    cqat "$j" cqH
+    cqg=$(cqstep cqreset "$CQD/inv" cqat "$j" cqrun2 needs-input =/b ask a1/Bash) ||
+        { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1=$cqg; break; }
     [ "$(cat "$CQD/between")" -ge 2 ] || continue
     cqfired=$((cqfired + 1))
     st=$(cqt display -p -t "$CQP" '#{@panestate}|#{@panestate_ask}|#{@panestate_msg}')
     [ "$st" = "needs-input|a1/Bash|second ask" ] ||
         { cqlost=$((cqlost + 1)); [ -n "$cqlost1" ] || cqlost1="J=$j [$st]"; }
 done
-rm -f "$CQD/between" "$CQD/ask"
+rm -f "$CQD/between" "$CQD/ask"; unset -f cqrun2; unset cqg
 is "#2719: a newer ask written between a cut state write and its resend stays, its key and text too" \
     "sent again lost=0" \
     "$([ "$cqfired" -gt 0 ] && echo 'sent again' || echo "never sent again in $CQN calls") lost=$cqlost${cqlost1:+, first $cqlost1}"
@@ -42924,6 +43738,7 @@ CQW=$(awk 'index($0, "@panestate done") { print $1 + 1; exit }' "$CQD/inv")
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
     cqreset running =/b "" ""; cqt set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j"
+    # bare, not through cqstep: a run made again would log this J twice and red the dup check
     cqat "$j" cqE
 done
 # the runs are run-shell -b jobs: the log is read once it holds still for half a second
@@ -42935,6 +43750,21 @@ cqdup=$(sort "$CQD/auto" | uniq -d | paste -sd' ')
 is "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" \
     "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup"
 cqt set -gu @cockpit_plugin_review-gate \; set -gu @cockpit_switch \; set -gu @cockpit_state_cmd
+fi
+cqt kill-server
+fi
+
+echo "== agent-state (#1450): a cut option read, a read taken again, the walk's check read, cqstep and a gone pane =="
+# The #1450 block's walks of a cut option read, a read taken again, the walk's own check read
+# and cqstep, and the hooks of a gone pane, on a cut server of their own, as the block above.
+if need_tmux "agent-state cut name, reads and gone pane"; then :; else
+cqserver "cockpit-cutqc-$$"; cqr=$?
+if [ "$cqr" = 2 ]; then skip_ "agent-state cut name, reads and gone pane ($CUT_WHY)"
+elif [ "$cqr" != 0 ]; then
+    bad "the agent-state read block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+cqsetup
 # #2608: a cut that falls on an option's name in the hook's read is said, and never reads that
 # option as unset. pane-state's switch is set off outside every armed run: on, a Stop's
 # sub-reconcile writes done, as cqE's walk above does; off, it writes nothing and says nothing.
@@ -42947,7 +43777,8 @@ cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
 for cqj in $(cqjs "$CQN"); do
-    cqreset running =/b "" "" 1000; : > "$CQD/inv"; cqevery "$cqj" cqE
+    cqg=$(cqstep cqreset "$CQD/inv" cqevery "$cqj" cqE running =/b "" "" 1000) ||
+        { cqon+=" [$cqg]"; break; }
     cqg=$(cqread '#{@panestate}|#{@cockpit_win_state}') || { cqon+=" J=$cqj [$cqg]"; continue; }
     cqw=$(sed -n "s/.*tmux-cockpit: cockpit-tui hook sub-reconcile //p" "$CQD/inv" | sed "s/$CQP/%P/g")
     if [ "$cqg" = "running|running" ] && ! grep -q 'tmux-cockpit: ' "$CQD/inv"; then :
@@ -42971,7 +43802,8 @@ CQW=$(awk -v w="set-option -pu -t $CQP @panestate" 'index($0, w) { print $1 + 1;
 cqrr=0 cqr1=""
 for cqj in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$cqj" -lt "${CQW:-$((CQN + 1))}" ] || continue
-    cqreset running =/b ask ""; : > "$CQD/inv"; cqat "$cqj" cqF
+    cqg=$(cqstep cqreset "$CQD/inv" cqat "$cqj" cqF running =/b ask "") ||
+        { cqrr=$((cqrr + 1)); [ -n "$cqr1" ] || cqr1=$cqg; break; }
     cqg=$(cqread "$CQF") || { cqrr=$((cqrr + 1)); [ -n "$cqr1" ] || cqr1="J=$cqj [$cqg]"; continue; }
     if [ "$cqg" != "|idle|||" ] || grep -q 'tmux-cockpit: ' "$CQD/inv"; then
         cqrr=$((cqrr + 1))
@@ -43043,7 +43875,7 @@ CQSTAND=$CQD/stand
 echo once > "$CQD/empty"; : > "$CQD/checks"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read that comes back empty once is read again: the walk runs as with none" \
-    "bad=0 own=1, 0" "$(cqsum ""), $CQRB${CQR1:+, first $CQR1}"
+    "bad=0 own=1, 0" "$(cqsum "" 1), $CQRB${CQR1:+, first $CQR1}"
 echo all > "$CQD/empty"; : > "$CQD/checks"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read that never comes whole ends the walk in its own words, at three reads" \
@@ -43053,13 +43885,31 @@ rm -f "$CQD/empty"
 echo once > "$CQD/fail"; : > "$CQD/checks"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read whose call fails once is read again: the walk runs as with none" \
-    "bad=0 own=1, 0" "$(cqsum ""), $CQRB${CQR1:+, first $CQR1}"
+    "bad=0 own=1, 0" "$(cqsum "" 1), $CQRB${CQR1:+, first $CQR1}"
 echo all > "$CQD/fail"; : > "$CQD/checks"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read whose call always fails ends the walk in its own words, at three reads" \
     "the walk's read of %P failed, 3 reads|3" \
     "${CQNOREAD:-no such words}|$(wc -l < "$CQD/checks" | tr -d ' ')"
 rm -f "$CQD/fail" "$CQD/checks"; unset CQSTAND
+# #2755: cqstep's own rows. The shim's late file stalls one call of an idle Notification's hook
+# past its 2 s bound, found by its place in an uncut run's inv: the hook's read of the global
+# options, or its write, whose words name the call (tmux did not answer <word> in 2 s). cqlate is
+# the run, and counts the runs cqstep makes.
+cqlate() { echo run >> "$CQD/runs"; cqF; }
+cqreset running =/b ask ""; : > "$CQD/inv"; cqat 1000000 cqF
+cqrn=$(awk '$2 == "-u" && $3 == "show-options" { print NR; exit }' "$CQD/inv")
+cqwn=$(awk -v w="set-option -pu -t $CQP @panestate" '$2 == "-u" && index($0, w) { print NR; exit }' "$CQD/inv")
+printf '%s\nonce\n' "$cqwn" > "$CQD/late"; : > "$CQD/runs"
+cqg=$(cqstep cqreset "$CQD/inv" cqat 1000000 cqlate running =/b ask ""); cqsr=$?
+is "#2755: a hook run whose write tmux did not answer in 2 s once, the call's word said, is run again" \
+    "0|2 runs|" "$cqsr|$(grep -c . "$CQD/runs") runs|$cqg"
+printf '%s\n' "$cqrn" > "$CQD/late"; : > "$CQD/runs"
+cqg=$(cqstep cqreset "$CQD/inv" cqat 1000000 cqlate running =/b ask ""); cqsr=$?
+is "#2755: a hook run whose read tmux never answers in 2 s ends the step in its own words, at three runs" \
+    "1|3 runs|the walk's run of cqlate at J=1000000: tmux did not answer in 2 s, 3 runs" \
+    "$cqsr|$(grep -c . "$CQD/runs") runs|$cqg"
+rm -f "$CQD/late" "$CQD/runs"; unset -f cqlate; unset cqrn cqwn cqg cqsr
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
 # the fleet is not counted (#2112).
@@ -43075,6 +43925,324 @@ is "#2112: a Stop's hook of a pane that is gone writes nothing" "7|needs-input|"
 unset -f cqgone
 fi
 cqt kill-server
+fi
+
+echo "== review-gate (#2774): a cut option name in the ◆'s set or the drain's test still ends the Stop right =="
+# The #1450 block's walks of review-gate's ◆ and drain, on a cut server of their own, so that
+# par.sh runs them on a shard of their own beside that block's three. cqserver and the walk
+# helpers (cqreset, cqjs, cqcalljs, cqread) are that block's, and cqstep is defined above every
+# block: par.sh puts every top-level function in each shard.
+if need_tmux "review-gate cut name"; then :; else
+cqserver "cockpit-cutrv-$$"; cqr=$?
+if [ "$cqr" = 2 ]; then skip_ "review-gate cut name ($CUT_WHY)"
+elif [ "$cqr" != 0 ]; then
+    bad "the review-gate block's cut server runs the clock" "cutclock.so in a live server" \
+        "$CUT_WHY"
+else
+mkdir -p "$CQD/rv"
+# #2774: review-gate's ◆ (plan in tui/src/hook/plugins/review_gate.rs), which the dispatcher puts
+# first in a Stop's one call, ahead of done. A cut name failed master's plain set or unset of
+# @cockpit_review and ended the call there, so done was never written and the pane read running
+# while the agent waited. Through twice_q each goes twice with -q, and one copy lands. With the
+# plugin on and no review queued, the Stop runs tmux-review --delta on the pane's folder: a folder
+# with no repo says 1 and the plugin takes the ◆ off, a repo with a change says 0 and it sets the
+# ◆. The walk cuts the Js cqjs picks in the call that writes @cockpit_review: every J of its first
+# and last 40 clock calls, which hold the ◆'s two sets at its head, and every 10th J between, as
+# a walk over each J of done's write after them took about 400 hook runs a walk. Each wants done
+# and the new ◆.
+(
+  cd "$CQD/rv" || exit
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main .; printf 'a\n' > f; git add -A; git commit -q -m init; printf 'a\nb\n' > f
+) >/dev/null 2>&1
+cqrvreset() {                 # <folder> <◆>: running, no review queued, the pane's folder, the ◆
+    local a=(set -pu -t "$CQP" @cockpit_review_queued \; delete-buffer -b "cockpit-review-${CQP#%}"
+        \; set -p -t "$CQP" @cockpit_dir "$1" \; set -p -t "$CQP" @cockpit_cwd "$1")
+    if [ -n "$2" ]; then a+=(\; set -p -t "$CQP" @cockpit_review "$2")
+    else a+=(\; set -pu -t "$CQP" @cockpit_review); fi
+    cqreset running =/b "" ""; cqt "${a[@]}"
+}
+# <folder> <◆ before> <◆ after>: the walk. CQRVM counts the Js that leave the state or the ◆
+# wrong, or whose check read never came whole, and CQRVN the Js walked. Each J goes through cqstep
+# from cqrvreset (#2755), as in the #1450 block's walks, and keeps the first bad J's words.
+cqrvwalk() {
+    local j g
+    CQRVM=0 CQRV1="" CQRVN=0
+    cqrvreset "$1" "$2"; : > "$CQD/inv"; CQN=$(cqcount cqE)
+    for j in $(cqcalljs 'set-option -pq?u? -t [^ ]* @cockpit_review( |$)' "$CQN" | grep -Fxf <(cqjs "$CQN")); do
+        CQRVN=$((CQRVN + 1))
+        g=$(cqstep cqrvreset "$CQD/inv" cqat "$j" cqE "$1" "$2") ||
+            { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1=$g; break; }
+        g=$(cqread '#{@panestate}|#{@cockpit_review}') || { CQRVM=$((CQRVM + 1)); CQRV1="J=$j: $g"; break; }
+        [ "$g" = "done|$3" ] || { CQRVM=$((CQRVM + 1)); [ -n "$CQRV1" ] || CQRV1="J=$j left [$g]"; }
+    done
+}
+cqsumrv() {
+    printf '%s bad=%s%s' "$([ "$CQRVN" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" \
+        "$CQRVM" "${CQRV1:+, first $CQRV1 of the $CQRVN Js of $CQN}"
+}
+# This first uncut Stop is the first hook run on the block's server, so it also writes the format
+# stamp, which keeps the cheap formats cqreset puts in for each run after it (the #1450 block's
+# head). It stays above the walks: a walk's count and its Js are taken with the stamp written.
+is "#2774: an uncut Stop in a folder with no repo takes the ◆ off and writes done" "done|" \
+    "$(cqrvreset "$CQD/w" pending; cqE; cqread '#{@panestate}|#{@cockpit_review}')"
+cqrvwalk "$CQD/w" pending ""
+is "#2774: a Stop's ◆ unset cut at any clock call of its call still writes done and takes the ◆ off" \
+    "Js bad=0" "$(cqsumrv)"
+is "#2774: an uncut Stop in a repo with a change sets the ◆ and writes done" "done|pending" \
+    "$(cqrvreset "$CQD/rv" ""; cqE; cqread '#{@panestate}|#{@cockpit_review}')"
+cqrvwalk "$CQD/rv" "" pending
+is "#2774: a Stop's ◆ set cut at any clock call of its call still writes done and sets the ◆" \
+    "Js bad=0" "$(cqsumrv)"
+# #2774, #2817: review-gate's drain (drain in tui/src/hook/plugins/review_gate.rs), which hands a
+# queued review over in two calls: the take, an if-shell that compares the option with the pane's
+# buffer name and copies the review, then the release, which deletes that copy and unsets the
+# option. A cut in the compare of master's one call read empty, tmux ran its else arm, and its bare
+# test of the option printed the option and unset it: the hook said the review was lost with its
+# buffer still there. The take has no else arm, and its compare is whole only inside #{?...,1,0},
+# so a cut leaves both for the next Stop. cqreset queues the review, its buffer holding x, and the
+# pane's folder is one with no repo. Each J of the take and of the release is cut in turn, through
+# cqstep from cqdrreset (#2755), and each wants x handed over as the Stop's additionalContext, or
+# the option and the buffer both kept, and no lost review said.
+CQDRB="cockpit-review-${CQP#%}"
+cqK() {
+    env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR="$CQD/cfg" \
+        TMUX="$SOCKDIR/$CQ,0,0" TMUX_PANE="$CQP" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" \
+        sub-reconcile < "$CQD/stop.json" > "$CQD/dout" 2>/dev/null
+}
+# [J]: one Stop from cqdrreset, cut at J through cqstep, or uncut. Prints cqstep's words for its
+# third run, or handed, kept, or what the pane holds or the check read's words, then lost=1 when
+# the hook said the review was lost, and its words.
+cqdrreset() {                 # and no drain's copy of the pane's buffer from a run before (#2817)
+    local b
+    for b in $(cqt list-buffers -F '#{buffer_name}' | grep -E "^$CQDRB-drain-[0-9]+\$"); do
+        cqt delete-buffer -b "$b"
+    done
+    cqreset running =/b "" ""
+    cqt set -p -t "$CQP" @cockpit_dir "$CQD/w" \; set -p -t "$CQP" @cockpit_cwd "$CQD/w"
+}
+cqdr() {
+    local g b o said
+    if [ -n "${1:-}" ]; then
+        g=$(cqstep cqdrreset "$CQD/inv" cqat "$1" cqK) || { printf '%s' "$g"; return 0; }
+    else cqdrreset; : > "$CQD/inv"; cqK; fi
+    said=$(grep -F 'the review queued for ' "$CQD/inv" | sed 's/^[0-9]* //' | head -c 300 | tr '\n' '|')
+    if grep -qF '"additionalContext":"x"' "$CQD/dout"; then
+        # a hand-over leaves no option, and no buffer of the pane's or a drain's copy (#2817)
+        g=handed b=$(cq2817b)
+        o=$(cqread '#{@cockpit_review_queued}') || o="[$o]"
+        [ -z "$o$b" ] || g="handed, left [$o|$b]"
+    elif g=$(cqread '#{@cockpit_review_queued}'); then
+        # kept: the option names the pane's buffer, or a drain's copy of it (#2817), and that holds x
+        case $g in "$CQDRB" | "$CQDRB"-drain-*) b=$(cqt show-buffer -b "$g") ;; *) b="" ;; esac
+        if [ -n "$g" ] && [ "$b" = x ]; then g=kept; else g="left [$g|$b]"; fi
+    fi
+    printf '%s lost=%s said=[%s]' "$g" "$(case $said in *'is lost'*) echo 1 ;; *) echo 0 ;; esac)" "$said"
+}
+cq2817b() {                   # the pane's buffer and each drain's copy of it, by name
+    cqt list-buffers -F '#{buffer_name}' | grep -E "^$CQDRB(-drain-[0-9]+)?\$" | tr '\n' ' '
+}
+is "#2774: an uncut Stop hands the queued review over and says nothing lost" "handed lost=0 said=[]" "$(cqdr)"
+cqdrreset; : > "$CQD/inv"; CQN=$(cqcount cqK)
+# The Js of the take, the call that compares the option, and of the release, which deletes the
+# drain's copy (#2817), each from its first clock call to the next call's start.
+CQDRT=$(cqcalljs '^[0-9]+ -u if-shell -F -t [^ ]* #[{][?]#[{]==:#[{]@cockpit_review_queued[}]' "$CQN")
+CQDRR=$(cqcalljs '^[0-9]+ -u delete-buffer -b [^ ]*-drain-[0-9]+ ' "$CQN")
+# <Js>: each J cut in turn through cqdr. Prints the walk's sum: the Js that left anything but the
+# review handed over or kept, or said it lost, with the first of them.
+cqdrwalk() {
+    local j s m=0 f="" n=0
+    for j in $1; do
+        n=$((n + 1)) s="J=$j $(cqdr "$j")"
+        case $s in "J=$j handed lost=0 "* | "J=$j kept lost=0 "*) ;;
+            *) m=$((m + 1)); [ -n "$f" ] || f=$s ;; esac
+    done
+    printf '%s bad=%s%s' "$([ "$n" -gt 0 ] && echo Js || echo "no Js in $CQN calls")" "$m" "${f:+, first $f of the $n Js of $CQN}"
+}
+is "#2774: a Stop's drain cut at any clock call of its call hands the review over or keeps it, never says it lost" \
+    "Js bad=0" "$(cqdrwalk "$CQDRT")"
+is "#2817: a Stop's drain cut at any clock call of its release hands the review over, leaving nothing, or keeps it" \
+    "Js bad=0" "$(cqdrwalk "$CQDRR")"
+# #2817: a drain call tmux gets late. Past 2 s the hook kills its tmux client (data::tmux_ran), and
+# the server may still run a call it reads after that. So the take only copies the review: it sets the
+# option to the drain's own name and renames the buffer to it. The release after it deletes that
+# copy, then unsets the option, and the hook hands the review over only when tmux answered the
+# release, so a review is handed over once. Each row starts from cqdrreset, x queued, and runs its
+# Stops bare, not through cqstep, as it stalls a call on purpose: the shim's late file holds a call
+# past 2 s before the server sees it, and a halt stops the private server for 3 s from a call on,
+# as the #707 block stops its server, so tmux gets that call after the kill. Whether it runs it
+# then is tmux's own, so each halted row reads that from the buffers (cq2817ran) and wants what the
+# hook does either way. cq2817n finds the call's place in an uncut Stop.
+cq2817n() {                   # <ERE>: the place of the first call that matches, in an uncut Stop
+    cqdrreset; : > "$CQD/inv"; cqK
+    awk -v re="$1" '$0 ~ re { print NR; exit }' "$CQD/inv"
+}
+cq2817o() {                   # <stdout> <calls>: one Stop's hand-over, x, y or -, and its line's word
+    local o=- w=none
+    if grep -qsF '"additionalContext":"x"' "$1"; then o=x
+    elif grep -qsF '"additionalContext":"y"' "$1"; then o=y; fi
+    if ! grep -qsF 'the review queued for ' "$2"; then :
+    elif grep -qF 'waits for the next Stop: tmux did not answer in 2 s' "$2"; then w=waits
+    elif grep -qF 'was not handed over, as tmux did not answer in 2 s: the next Stop hands it over if tmux still holds it, and its comments are in delivered.md (prefix + i prints the folder)' "$2"
+    then w=unsure
+    elif grep -qF "was not handed over by this Stop: another Stop or a session's end took it" "$2"; then w=took
+    elif grep -qF 'is lost: tmux holds no buffer' "$2"; then w=lost
+    else w=other; fi
+    printf '%s %s' "$o" "$w"
+}
+# Only the private server's own pid is stopped, by pid_sig with the start read here (#1227), and
+# a run that dies inside a stop leaves it running (the #707 block's trap).
+CQSP=$(cqt display -p '#{pid}') CQSN=""
+CQSS=$(pid_start "$CQSP"); read -r CQSN 2>/dev/null < "/proc/$CQSP/comm"
+case $CQSN in
+    tmux*) trap 'trap "" HUP INT TERM; pid_sig CONT "$CQSP" "$CQSS" >/dev/null; cleanup' EXIT ;;
+    *) CQSP="" ;;
+esac
+cq2817no() { [ -n "$CQ17W" ] || CQ17W=$1; }   # <why>: the first reason a run's stage was not met
+CQ17B='did not answer( [^ ]+)? in 2 s'
+cqhalt() {                    # <n>: one Stop, the server stopped for 3 s from its n-th call on
+    local hp i=0
+    rm -f "$CQD/halted" "$CQD/go" "$CQD/nogo"; printf '%s\n' "$1" > "$CQD/halt"
+    cqK & hp=$!
+    while [ ! -e "$CQD/halted" ] && kill -0 "$hp" 2>/dev/null && [ $((i += 1)) -le 500 ]; do sleep 0.01; done
+    if [ ! -e "$CQD/halted" ]; then cq2817no "the held call never fired"
+    elif pid_sig STOP "$CQSP" "$CQSS" >/dev/null; then
+        : > "$CQD/go"; sleep 3; pid_sig CONT "$CQSP" "$CQSS" >/dev/null
+    else cq2817no "the server was not stopped"; fi
+    : > "$CQD/go"; wait "$hp"
+    [ ! -e "$CQD/nogo" ] || cq2817no "the shim passed the held call on with no go"
+    # a call the server read late runs, if at all, before this read is answered
+    sleep 0.5; cqt show-options -gqv @cq_none >/dev/null
+    rm -f "$CQD/halt" "$CQD/halted" "$CQD/go" "$CQD/nogo"
+}
+cq2817ran() {                 # <n>: ran when tmux ran the halted n-th call after the kill, else dropped
+    local c=0                 # 1 when a drain's copy is left: a take ran, or a release did not
+    case $(cq2817b) in *-drain-*) c=1 ;; esac
+    [ "$1" != "$cq2817r" ] || c=$((1 - c))
+    case $c in 1) echo ran ;; *) echo dropped ;; esac
+}
+cq2817w() {                   # <got> <want if ran> <want if dropped>: the want the got's word picks
+    case $1 in *" ran|"* | *" ran") printf '%s' "$2" ;; *) printf '%s' "$3" ;; esac
+}
+# <late|halt|nest> <n> <Stops> [after]: from cqdrreset, that many Stops, the first with its n-th
+# call held as the first word says (nest: the script nestrun runs before it), the rest bare, then
+# the function after, when named, with inv emptied. Prints each Stop's cq2817o, joined by |: a
+# halted Stop's with cq2817ran's word, the first's with a comma and the nested Stop's (nestrun's
+# dout2 and inv2) when there is one, and after's output behind a |. A run whose stage was not met
+# (cq2817go) runs again from cqdrreset, up to 3 runs, then the row gets why in place of the
+# Stops' words. A wrong hand-over never runs again.
+cq2817s() {
+    local k=0
+    while [ $((k += 1)) -le 3 ]; do
+        cq2817go "$@"
+        # a second hand-over, or one by a late call's Stop 1, is wrong: no run again
+        case "$1:|$CQ17R" in
+            *[\|\ ][xy]" "*[\|\ ][xy]" "* | "late:|"[xy]" "*) printf '%s' "$CQ17R"; return 0 ;;
+        esac
+        [ -n "$CQ17W" ] || { printf '%s' "$CQ17R"; return 0; }
+    done
+    printf 'no run of 3 met the stage: %s' "$CQ17W"
+}
+# One run of cq2817s: CQ17R gets its words, and CQ17W why the stage was not met, or nothing. Not
+# met: the held call never fired, or the shim passed a halted call on with no go; the first Stop
+# of a late or halted call handed nothing over and met no 2 s bound, or said the take waits when
+# the release was held; the first Stop of a nest, a later Stop, the nested Stop or after met one.
+cq2817go() {
+    local i=0 s
+    CQ17R="" CQ17W=""
+    cqdrreset; rm -f "$CQD/dout2" "$CQD/inv2"
+    while [ $((i += 1)) -le "$3" ]; do
+        : > "$CQD/inv"
+        if [ "$i" = 1 ] && [ -n "$2" ]; then
+            case $1 in
+                late) printf '%s\nonce\n' "$2" > "$CQD/late"; cqK
+                    [ ! -e "$CQD/late" ] || cq2817no "the held call never fired" ;;
+                halt) cqhalt "$2" ;;
+                *) printf '%s\n' "$2" > "$CQD/nest"; cqK
+                    [ ! -e "$CQD/nest" ] || cq2817no "the held call never fired" ;;
+            esac
+            rm -f "$CQD/late" "$CQD/nest"
+            s=$(cq2817o "$CQD/dout" "$CQD/inv")
+            case $1 in
+                late | halt)
+                    case $s in "- "*) grep -qF 'did not answer in 2 s' "$CQD/inv" || cq2817no "Stop 1 met no 2 s bound" ;; esac
+                    [ "$2" != "$cq2817r" ] || [ "$s" != "- waits" ] || cq2817no "Stop 1's take met the bound, not its release" ;;
+                *) ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "Stop 1 met the 2 s bound" ;;
+            esac
+            [ "$1" != halt ] || s="$s $(cq2817ran "$2")"
+            if [ -e "$CQD/dout2" ]; then
+                s="$s, $(cq2817o "$CQD/dout2" "$CQD/inv2")"
+                ! grep -qsE "$CQ17B" "$CQD/inv2" || cq2817no "the nested Stop met the 2 s bound"
+            fi
+        else
+            cqK; s=$(cq2817o "$CQD/dout" "$CQD/inv")
+            ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "Stop $i met the 2 s bound"
+        fi
+        CQ17R="$CQ17R${CQ17R:+|}$s"
+    done
+    if [ -n "${4:-}" ]; then
+        : > "$CQD/inv"; CQ17R="$CQ17R|$("$4")"
+        ! grep -qE "$CQ17B" "$CQD/inv" || cq2817no "the session's end met the 2 s bound"
+    fi
+}
+cq2817nest() {                # <line>: nestrun, the script that runs that line
+    printf '#!/bin/sh\n%s\n' "$1" > "$CQD/nestrun"; chmod +x "$CQD/nestrun"
+}
+cq2817t=$(cq2817n '^[0-9]+ -u if-shell -F -t [^ ]* #[{][?]#[{]==:#[{]@cockpit_review_queued[}]')
+cq2817r=$(cq2817n '^[0-9]+ -u delete-buffer -b [^ ]*-drain-[0-9]+ ')
+is "#2817: a take tmux never saw in 2 s says the review waits, and the next Stop hands it over once" \
+    "- waits|x none|- none" "$(cq2817s late "$cq2817t" 3)"
+is "#2817: a release tmux never saw in 2 s hands nothing over and names delivered.md, and the next Stop hands it over once" \
+    "- unsure|x none|- none" "$(cq2817s late "$cq2817r" 3)"
+if [ -n "$CQSP" ]; then
+    cq2817g=$(cq2817s halt "$cq2817t" 3)
+    is "#2817: a take the server got 3 s late says the review waits, and the next Stop hands it over once, whether tmux ran the take or not" \
+        "$(cq2817w "$cq2817g" "- waits ran|x none|- none" "- waits dropped|x none|- none")" "$cq2817g"
+    cq2817g=$(cq2817s halt "$cq2817r" 3)
+    is "#2817: a release the server got 3 s late hands nothing over and names delivered.md, and the next Stop hands the review over only if tmux dropped the release" \
+        "$(cq2817w "$cq2817g" "- unsure ran|- none|- none" "- unsure dropped|x none|- none")" "$cq2817g"
+    # A session's end after a take the server got late deletes the pane's buffer, or the drain's
+    # copy when tmux ran the take, and the option (#2817).
+    printf '%s\n' '{"hook_event_name":"SessionEnd","reason":"other"}' > "$CQD/end2817.json"
+    cq2817e() {               # a SessionEnd of the pane's claude, as cqK runs its Stop
+        env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR="$CQD/cfg" \
+            TMUX="$SOCKDIR/$CQ,0,0" TMUX_PANE="$CQP" PATH="$CQD/bin:$PATH" "$DIR/scripts/agent-state" \
+            sub-end < "$CQD/end2817.json" > /dev/null 2>&1
+    }
+    cq2817end() { cq2817e; printf '%s|%s' "$(cq2817b)" "$(cqread '#{@cockpit_review_queued}')"; }
+    cq2817g=$(cq2817s halt "$cq2817t" 1 cq2817end)
+    is "#2817: a session's end after a take the server got 3 s late leaves no buffer of the pane's and no option" \
+        "$(cq2817w "$cq2817g" "- waits ran||" "- waits dropped||")" "$cq2817g"
+    unset -f cq2817e cq2817end
+else
+    bad "#2817: the stopped server is the private one" "tmux*" "$CQSN"
+fi
+trap cleanup EXIT
+# Another Stop, B, runs whole between the take and the release of Stop A, through a shim of its own
+# that logs its calls in inv2: it takes A's copy, and its release claims it. A's release then finds
+# no copy to delete, hands nothing over and says another Stop took it.
+mkdir -p "$CQD/bin2"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexec %s -L %s "$@"\n' "$(tq "$CQD/inv2")" "$(tq "$TMUX_REAL")" \
+    "$(tq "$CQ")" > "$CQD/bin2/tmux"
+chmod +x "$CQD/bin2/tmux"
+cq2817nest "env -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB -u CLAUDE_CONFIG_DIR -u TMUX CLAUDE_CONFIG_DIR=$(tq "$CQD/cfg") \
+TMUX=$(tq "$SOCKDIR/$CQ,0,0") TMUX_PANE=$(tq "$CQP") PATH=$(tq "$CQD/bin2"):\"\$PATH\" $(tq "$DIR/scripts/agent-state") \
+sub-reconcile < $(tq "$CQD/stop.json") > $(tq "$CQD/dout2") 2>/dev/null"
+is "#2817: a Stop that runs between another's take and release hands the review over, and the other says it took it" \
+    "- took, x none|- none" "$(cq2817s nest "$cq2817r" 2)"
+# A newer review, y, queued between the take and the release keeps its option and its buffer: the
+# release deletes only the drain's copy, and the next Stop hands y over.
+cq2817nest "printf y | $(tq "$TMUX_REAL") -L $(tq "$CQ") load-buffer -b $(tq "$CQDRB") - \\; \
+set-option -p -t $(tq "$CQP") @cockpit_review_queued $(tq "$CQDRB")"
+is "#2817: a review queued between a take and its release is handed over at the next Stop, each once" \
+    "x none|y none|- none" "$(cq2817s nest "$cq2817r" 3)"
+rm -rf -- "$CQD/bin2" "$CQD/nestrun"
+unset CQDRT CQDRR CQSP CQSS CQSN cq2817t cq2817r cq2817g CQ17R CQ17W CQ17B
+unset -f cq2817b cq2817n cq2817o cqhalt cq2817s cq2817go cq2817no cq2817ran cq2817w cq2817nest cqdrwalk
+unset CQDRB; unset -f cqK cqdrreset cqdr
+unset -f cqcalljs cqrvreset cqrvwalk cqsumrv
+fi
+end_block "$CQD" -L "$CQ"
 fi
 
 echo "== cockpit-tui poll (#2700): a pane listing tmux's clock cuts ends the tick, not the poller =="
@@ -43428,7 +44596,7 @@ echo "== tmux-open-path: a key's and a click's popups open on the client that pr
 if need_tmux "open-path popups on the pressing client"; then :; else
 OCS="cockpit-oc2630-$$"; OCO="cockpit-oc2630o-$$"; SOCKS="$SOCKS $OCS"; OCD=$(mktmpd)
 mkdir "$OCD/bin" "$OCD/w"; : > "$OCD/w/a.txt"; : > "$OCD/w/b.txt"; : > "$OCD/calls"
-# Each call's line is built whole, then written by one printf: the load's sweep and tmux-where
+# Each call's line is built whole, then written by one printf: the load's sweep and bar-branch
 # go through the shim too, and a line written an argument at a time could take another call's
 # line inside it (reviewer-2742). With OC_HOLD set, a display-popup call waits after its line
 # is built until that file is gone, for the held-call row below.
@@ -43589,6 +44757,11 @@ ol_row() {
 }
 is "#2667: a board that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row w 'cockpit: the board exited 3')"
+# cockpit-board says the line, then exits, and its popup closes as it exits: prefix f waits for
+# the board's popup to leave client 0 (#2780).
+until_out shut popup_shut "$OLO" rc:0 ' board ' ||
+    bad "the board's popup closes on client 0" "no ' board ' border on the screen" \
+        "$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0 2>/dev/null)"
 is "#2619: a panel that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row f 'cockpit: the panel exited 3')"
 # A client gone by the time the line is said is no error to display-message -c (tmux 3.8
@@ -43608,6 +44781,389 @@ rc=0" "$(ol_gone "$OLD/dead,0,0")"
 "$TMUX_REAL" -L "$OLO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$OLS" kill-server >/dev/null 2>&1
 unset -f ol_row ol_log ol_new ol_said ol_gone; unset ol_fix ol_n0
+fi
+
+echo "== the review's lines go to the client that pressed (#2630) =="
+# tmux-review with no mode and no -p guesses no pane: a bare display-message -p reads the most
+# recently active client's pane, which may be another device's.
+is "tmux-review with no -p and no mode refuses, exit 2, and says what it needs" \
+   "2|tmux-review: no pane: give -p, the pane the key was pressed in, and -c, its client" \
+   "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID "$DIR/scripts/tmux-review" -c c1 </dev/null \
+        2>"$STATE/rv2630.err" >/dev/null; printf '%s|%s' "$?" "$(head -1 "$STATE/rv2630.err")")"
+is "tmux-review -p with no -c refuses, exit 2, and says it needs the client" \
+   "2|tmux-review: no client: give -c, the client the key was pressed in, with -p" \
+   "$(env -u TMUX -u TMUX_PANE -u REVIEW_PANE_ID -u REVIEW_CLIENT "$DIR/scripts/tmux-review" -p %1 \
+        </dev/null 2>"$STATE/rv2630.err" >/dev/null; printf '%s|%s' "$?" "$(head -1 "$STATE/rv2630.err")")"
+rm -f "$STATE/rv2630.err"
+# Every line the review entry and its loop say goes through lib/fmt.sh's say_to (#2630): no bare
+# dmsg, and no display-message but a -p read, in review-fleet.sh, review-revdiff.sh or
+# review-deliver.sh. Comment lines aside. A bare one posts on the most recently active client,
+# which may be another device.
+is "the review libs say no line with a bare dmsg or display-message" "" \
+   "$(cd "$DIR" && grep -nE -e '(^|[^_[:alnum:]-])dmsg( |$)' -e 'display-message' \
+        scripts/lib/review-fleet.sh scripts/lib/review-revdiff.sh scripts/lib/review-deliver.sh |
+      grep -v -e 'display-message -p' | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#')"
+# Two real clients from rc_host on one session, C0 and C1. C0 presses the board key; the
+# stand-in board waits on a file, then writes "review <pane>". Meanwhile C1 takes a key, which
+# makes it the most recently active client, where a display-message with no -c posts. The pane
+# sits in a clean repo, so the review's loop says there is nothing to review, and that line must
+# reach C0's status line and not C1's. display-time 0 keeps a line until a key.
+if need_tmux "the review's lines on the pressing client"; then :; else
+CRS="cockpit-cr2630-$$"; CRO="cockpit-cr2630o-$$"; SOCKS="$SOCKS $CRS"; CRD=$(mktmpd)
+mkdir -p "$CRD/state" "$CRD/bin" "$CRD/r"
+( cd "$CRD/r" && git init -q -b main . && printf 'a\n' > f && git add f &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+printf '#!/bin/sh\nexit 0\n' > "$CRD/bin/revdiff"
+{ printf '#!/bin/sh\ncase $1 in\n    --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '    board) [ ! -e %s ] || exit 0\n' "$(tq "$CRD/ran")"
+  printf '        echo x > %s\n' "$(tq "$CRD/ran")"
+  printf '        while [ ! -e %s ]; do sleep 0.1; done\n' "$(tq "$CRD/go")"
+  printf '        printf "review %%s\\n" "$CR_PANE" > "$COCKPIT_ACTION" ;;\n'
+  printf '    nested-repos) ;;\n'
+  printf '    workdir) exec %s "$@" ;;\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '    *) exit 1 ;;\nesac\n'; } > "$CRD/tui"
+chmod +x "$CRD/tui" "$CRD/bin/revdiff"
+"$TMUX_REAL" -L "$CRS" -f /dev/null new-session -d -s s -x 200 -y 24 -c "$CRD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+CRP=$("$TMUX_REAL" -L "$CRS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$CRS" set -g display-time 0 \; set-environment -g COCKPIT_TUI_BIN "$CRD/tui" \; \
+    set-environment -g COCKPIT_LOG "$CRD/log" \; set-environment -g XDG_STATE_HOME "$CRD/state" \; \
+    set-environment -g CR_PANE "$CRP" \; set-environment -g PATH "$CRD/bin:$PATH" >/dev/null 2>&1
+"$TMUX_REAL" -L "$CRS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+rc_host "$CRS" "$CRO" 200x24 s s || bad "two real clients attach to the #2630 review server" \
+    "2 clients" "$(rc_count "$CRS") clients"
+CR0=${RC_CLIENTS[0]:-}; CR1=${RC_CLIENTS[1]:-}
+# The row reads tmux's message log, not a screen: a status-line message is logged as
+# "<client> message: <text>" (tmux 3.8 status.c:361-362), and text a popup or pane draws, such as
+# the loop's stderr in the board's popup, is not. The log is the server's and keeps earlier lines,
+# newest first in show-messages (cmd-show-messages.c:96), so the row counts its lines before the
+# key and reads only the ones logged after. message-limit is raised so no line drops meanwhile.
+cr_want="cockpit: no uncommitted changes in"
+"$TMUX_REAL" -L "$CRS" set -g message-limit 100000 >/dev/null 2>&1
+cr_log() { "$TMUX_REAL" -L "$CRS" show-messages 2>/dev/null; }
+# Each reads the log it was handed from a here-string, not a pipe: a writer upstream of a head or
+# grep -q that exits early gets EPIPE, and its "write error: Broken pipe" is a stray line.
+cr_new() { local l n; l=$(cr_log); n=$(grep -c '' <<< "$l"); head -n "$((n - cr_n0))" <<< "$l"; }
+cr_said() { grep -qE -- " message: cockpit: " <<< "$(cr_new)" && echo 1; }
+cr_n0=$(cr_log | grep -c '')
+rc_keys "$CRO" 0 C-b w
+until_file "$CRD/ran" x
+rc_keys "$CRO" 1 z
+until_out "$CR1" "$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}'
+: > "$CRD/go"
+# Once a cockpit message is logged for any client, the new lines are read once, and each client's
+# count comes from that read, which the got prints.
+until_out 1 cr_said
+cr_l=$(cr_new)
+cr0=$(printf '%s\n' "$cr_l" | grep -cF -- "$CR0 message: $cr_want")
+cr1=$(printf '%s\n' "$cr_l" | grep -cF -- "$CR1 message: $cr_want")
+# On red the got carries the new log lines and the client tmux names as the most recent.
+if [ "$cr0$cr1" = 10 ]; then cr_got="C0:1 C1:0"; else
+    cr_got="C0:$cr0 C1:$cr1|recent: $("$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}' \
+        2>/dev/null)|log: $(printf '%s' "$cr_l" | tr '\n' ';')"
+fi
+is "#2630: the review's loop says its line on the client that pressed, not the most recent one" \
+    "C0:1 C1:0" "$cr_got"
+# --request opens its popup on the client pane_client picks, the session's most recent, and hands
+# that client to the loop it runs there (REVIEW_CLIENT), so the loop's line lands on it too. C1
+# takes a key last, so it is the one picked; with no client handed over, the loop's line would go
+# to the popup's stderr and be logged for no client.
+cr_n0=$(cr_log | grep -c '')
+rc_keys "$CRO" 1 z
+until_out "$CR1" "$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}'
+env TMUX="$SOCKDIR/$CRS,0,0" COCKPIT_TUI_BIN="$CRD/tui" XDG_STATE_HOME="$CRD/state" \
+    PATH="$CRD/bin:$PATH" timeout 30 "$DIR/scripts/tmux-review" --request "$CRP" \
+    </dev/null >/dev/null 2>&1
+until_out 1 cr_said
+cr_l=$(cr_new)
+cr0=$(grep -cF -- "$CR0 message: $cr_want" <<< "$cr_l")
+cr1=$(grep -cF -- "$CR1 message: $cr_want" <<< "$cr_l")
+if [ "$cr0$cr1" = 01 ]; then cr_got="C0:0 C1:1"; else
+    cr_got="C0:$cr0 C1:$cr1|recent: $("$TMUX_REAL" -L "$CRS" display-message -p '#{client_name}' \
+        2>/dev/null)|log: $(tr '\n' ';' <<< "$cr_l")"
+fi
+is "#2630: --request's loop says its line on the client its popup opened on" "C0:0 C1:1" "$cr_got"
+"$TMUX_REAL" -L "$CRO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$CRS" kill-server >/dev/null 2>&1
+rm -rf "$CRD"; unset -f cr_log cr_new cr_said; unset CRS CRO CRD CRP CR0 CR1 cr_want cr0 cr1 cr_got cr_l cr_n0
+fi
+
+echo "== the delivery's lines go to the client that pressed (#2630) =="
+# say_to -d N holds the line N ms, and passes the flag to display-message before -c; with no
+# -d it passes none. A logging tmux first on PATH reads what it ran.
+DCD=$(mktmpd); mkdir -p "$DCD/log" "$DCD/state" "$DCD/r"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$DCD/log/said")" > "$DCD/log/tmux"
+chmod +x "$DCD/log/tmux"
+PATH="$DCD/log:$PATH" bash -c '. "$1/scripts/lib/fmt.sh" && say_to -d 0 c1 x && say_to c1 y' \
+    _ "$DIR" >/dev/null 2>&1
+is "say_to -d 0 passes -d 0 before -c, and say_to with no -d passes none" \
+   "display-message -d 0 -c c1 -l x;display-message -c c1 -l y;" \
+   "$(tr '\n' ';' < "$DCD/log/said")"
+# --deliver runs from review_pane's run-shell -b, which drops its stderr and names no client, so
+# review_pane hands it the client whose key ran the review, and each of its lines goes to that
+# client by name. Two real clients from rc_host on one session, C0 and C1. Before each delivery C1
+# takes a key, which makes it the most recently active client, where a display-message with no -c
+# posts. Window 0 is the sleep pane the keys land in, which is no agent; window 1 is the agent.
+# Each row reads tmux's message log, as the review's block above does: only the lines logged
+# after its delivery, and the delivery's own lines by the client name tmux logs them under.
+if need_tmux "the delivery's lines on the pressing client"; then rm -rf "$DCD"; else
+DCS="cockpit-dc2630-$$"; DCO="cockpit-dc2630o-$$"; SOCKS="$SOCKS $DCS"
+( cd "$DCD/r" && git init -q -b main . && printf 'a\n' > f && git add f &&
+    git -c user.name=t -c user.email=t@e commit -q -m i && printf 'a\nb\n' > f ) >/dev/null 2>&1
+"$TMUX_REAL" -L "$DCS" -f /dev/null new-session -d -s s -x 200 -y 24 -c "$DCD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$DCS" set -g message-limit 100000 \; \
+    set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+DCN=$("$TMUX_REAL" -L "$DCS" list-panes -t =s:0 -F '#{pane_id}' 2>/dev/null)
+DCA=$("$TMUX_REAL" -L "$DCS" new-window -d -t =s:1 -c "$DCD/r" -P -F '#{pane_id}' \
+    'exec -a claude bash' 2>/dev/null)
+pane_runs "$DCS" "$DCA" bash claude
+until_cap "$DCS" "$DCA" '*[$#]*'
+rc_host "$DCS" "$DCO" 200x24 s s || bad "two real clients attach to the #2630 delivery server" \
+    "2 clients" "$(rc_count "$DCS") clients"
+DC0=${RC_CLIENTS[0]:-}; DC1=${RC_CLIENTS[1]:-}
+DCSHIM=$(mktmpd)
+printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$DCS" > "$DCSHIM/tmux"
+chmod +x "$DCSHIM/tmux"
+dc() { env -u TMUX -u TMUX_PANE PATH="$DCSHIM:$PATH" XDG_STATE_HOME="$DCD/state" "$@"; }
+dc_log() { "$TMUX_REAL" -L "$DCS" show-messages 2>/dev/null; }
+# Each reads what it was handed from a here-string, not a pipe: a writer upstream of a head or
+# grep -q that exits early gets EPIPE, and its "write error: Broken pipe" is a stray line.
+dc_new() {                    # <n0> -> the log lines after the first <n0>, newest first
+    local l n; l=$(dc_log); n=$(grep -c '' <<< "$l")
+    head -n "$((n - $1))" <<< "$l"
+}
+dc_said() {                   # <n0> <text> -> 1 once a new cockpit line holds <text>
+    local l
+    l=$(dc_new "$1"); l=$(grep -F -- " message: cockpit: " <<< "$l")
+    grep -qF -- "$2" <<< "$l" && echo 1
+}
+# dc_row <text> <command...>: C1 takes a key, the command runs, and once a cockpit line holding
+# <text> is logged for any client, the new lines are read once and each client's count comes
+# from that read. The command's stderr is kept in err. On red the got carries the new lines and
+# the client tmux names as the most recent.
+dc_row() {
+    local n0 l c0 c1
+    n0=$(dc_log | grep -c '')
+    rc_keys "$DCO" 1 z
+    until_out "$DC1" "$TMUX_REAL" -L "$DCS" display-message -p '#{client_name}' >/dev/null
+    "${@:2}" </dev/null >/dev/null 2>"$DCD/err"
+    until_out 1 dc_said "$n0" "$1" >/dev/null
+    l=$(dc_new "$n0")
+    c0=$(printf '%s\n' "$l" | grep -F -- "$DC0 message: cockpit: " | grep -cF -- "$1")
+    c1=$(printf '%s\n' "$l" | grep -F -- "$DC1 message: cockpit: " | grep -cF -- "$1")
+    if [ "$c0$c1" = 10 ]; then echo "C0:1 C1:0"; return; fi
+    printf 'C0:%s C1:%s|recent: %s|log: %s' "$c0" "$c1" \
+        "$("$TMUX_REAL" -L "$DCS" display-message -p '#{client_name}' 2>/dev/null)" \
+        "$(printf '%s' "$l" | tr '\n' ';')"
+}
+printf '## f:2 (+)\n> b\nDC1-MARKER fix\n\n' > "$DCD/s1"
+is "#2630: a delivery says it pasted on the client it names, not the most recent one" \
+    "C0:1 C1:0" "$(dc_row 'review pasted into' dc "$DIR/scripts/tmux-review" --deliver "$DC0" \
+        "$DCA" "$DCD/s1")"
+is "and a delivery to a named client prints nothing on stderr" "" "$(cat "$DCD/err")"
+printf '## f:2 (+)\n> b\nDC2-MARKER fix\n\n' > "$DCD/s2"
+is "#2630: a refusal is said on the client the delivery names, not the most recent one" \
+    "C0:1 C1:0" "$(dc_row 'is not an agent pane, refusing to deliver' \
+        dc "$DIR/scripts/tmux-review" --deliver "$DC0" "$DCN" "$DCD/s2")"
+"$TMUX_REAL" -L "$DCS" send-keys -t "$DCA" C-u \; \
+    set-option -p -t "$DCA" @panestate running >/dev/null 2>&1
+printf '## f:2 (+)\n> b\nDC3-MARKER fix\n\n' > "$DCD/s3"
+is "#2630: a review queued for a busy agent is said on the named client, not the most recent one" \
+    "C0:1 C1:0" "$(dc_row 'review queued for' dc "$DIR/scripts/tmux-review" --deliver "$DC0" \
+        "$DCA" "$DCD/s3")"
+"$TMUX_REAL" -L "$DCS" set-option -pu -t "$DCA" @panestate \; \
+    set-option -pu -t "$DCA" @cockpit_review_queued \; \
+    delete-buffer -b "cockpit-review-${DCA#%}" >/dev/null 2>&1
+# No client, as in a run by hand and in the command a refusal offers: the line goes to stderr
+# alone, posted on no client, and the command it offers names no client either: '' first.
+dc_n0=$(dc_log | grep -c '')
+dc "$DIR/scripts/tmux-review" --deliver '' "$DCN" "$DCD/s2" </dev/null >/dev/null 2>"$DCD/err"
+is "with no client a refusal is one line on stderr, posted on no client, offering --deliver ''" \
+   "1|1|1|0" "$(grep -c '' "$DCD/err")|$(
+      grep -cF 'is not an agent pane, refusing to deliver' "$DCD/err")|$(
+      grep -cF -- "--deliver '' $DCN " "$DCD/err")|$(
+      dc_new "$dc_n0" | grep -cF ' message: cockpit: ')"
+# review_pane's run-shell -b hands --deliver the client of tmux-review -c: the review's d, past a
+# stand-in revdiff that leaves one comment, is said pasted on C0.
+DCB=$(mktmpd); DCW=$(mktmpd); fake_revdiff "$DCB"
+printf '## f:2 (+)\nDC6-MARKER\n' > "$DCW/out.1"; echo 10 > "$DCW/rc.1"
+"$TMUX_REAL" -L "$DCS" send-keys -t "$DCA" C-u >/dev/null 2>&1
+is "#2630: the review's d says the delivery on the client of -c, not the most recent one" \
+    "C0:1 C1:0" "$(dc_row 'review pasted into' feed d dc env PATH="$DCSHIM:$DCB:$PATH" \
+        FAKE_RD_DIR="$DCW" "$DIR/scripts/tmux-review" -p "$DCA" -c "$DC0")"
+"$TMUX_REAL" -L "$DCO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$DCS" kill-server >/dev/null 2>&1
+rm -rf "$DCD" "$DCSHIM" "$DCB" "$DCW"; unset -f dc dc_log dc_new dc_said dc_row
+unset DCS DCO DCN DCA DC0 DC1 DCSHIM DCB DCW dc_n0
+fi
+unset DCD
+
+echo "== a popup tmux refuses is said, never dropped (#2629) =="
+# tmux-open-path's files browser, click picker and markdown viewer ran display-popup and dropped
+# what tmux said, under run-shell -b, whose stderr goes nowhere (tmux 3.8 job.c). --request
+# sent it to /dev/null, and the empty rc then exited 0. Each now opens through lib/fmt.sh's
+# popup_open. Here one real client, 80x24, is attached, and @cockpit_popup_width is 500: tmux
+# refuses a width over the client in words, "width too large" (cmd-display-menu.c:612,
+# arguments.c:1094). A status-line message is logged as "CLIENT message: TEXT" (status.c:361-362)
+# after its time, newest first, so each row counts the log before the run and reads only the
+# lines after it.
+if need_tmux "popups tmux refuses"; then :; else
+PRS="cockpit-pr2629-$$"; PRO="cockpit-pr2629o-$$"; SOCKS="$SOCKS $PRS"; PRD=$(mktmpd)
+mkdir -p "$PRD/bin" "$PRD/st" "$PRD/r"
+( cd "$PRD/r" && git init -q -b main . && printf 'a\n' > f && printf 'b\n' > g && git add f g &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$PRD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" set -g @cockpit_popup_width 500 >/dev/null 2>&1
+PRP=$("$TMUX_REAL" -L "$PRS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+# The click line names two files of the repo, so the click opens the picker.
+"$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see f and g' >/dev/null 2>&1
+printf '#!/bin/sh\nexec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$PRS")" > "$PRD/bin/tmux"
+# A board that runs. Each script asks it --version (tui_ready), then workdir for the pane's
+# folder before any popup, and nothing else. workdir goes to the real board, as the outcome-line
+# block's stand-in does: since #2793 an exit other than the board's 4 (a pane gone) reads as an
+# older board's answer, status 5, "did not answer as the plugin needs", and no popup is asked for.
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n[ "$1" = workdir ] && exec %s "$@"\nexit 1\n' \
+    "$(tq "$COCKPIT_TUI_BIN")" > "$PRD/bin/cockpit-tui"
+chmod +x "$PRD/bin/tmux" "$PRD/bin/cockpit-tui"
+rc_host "$PRS" "$PRO" 80x24 s || bad "a real client attaches to the #2629 server" "1 client" \
+    "$(rc_count "$PRS") clients"
+PRC=${RC_CLIENTS[0]:-}
+pr_log() { "$TMUX_REAL" -L "$PRS" show-messages 2>/dev/null; }
+# <script> <arg>... -> its exit|how many lines tmux logged on PRC since the run began that are
+# tmux's refusal, said by cockpit. Its stderr is kept in err. timeout 20, as mpx_rc's: a popup
+# that opens where the row wants a refusal waits on its command, and 124 is then the got.
+pr_run() {
+    local s=$1 n0 rc l n
+    shift
+    l=$(pr_log); n0=$(grep -c '' <<< "$l")
+    env -u TMUX -u TMUX_PANE PATH="$PRD/bin:$PATH" COCKPIT_TUI_BIN="$PRD/bin/cockpit-tui" \
+        XDG_STATE_HOME="$PRD/st" timeout 20 "$DIR/scripts/$s" "$@" </dev/null >/dev/null 2>"$PRD/err"
+    rc=$?
+    l=$(pr_log); n=$(grep -c '' <<< "$l")
+    l=$(head -n "$((n - n0))" <<< "$l")
+    printf '%s|%s' "$rc" \
+        "$(grep -cF -- "$PRC message: cockpit: tmux opened no popup: width too large" <<< "$l")"
+}
+is "#2629: the files browser's popup tmux refuses is said on the client that asked, with tmux's words" \
+   "0|1" "$(pr_run tmux-open-path --folder "$PRC" "$PRP")"
+is "#2629: the click picker's popup tmux refuses is said on the client that clicked, with tmux's words" \
+   "0|1" "$(pr_run tmux-open-path "$PRC" "$PRP")"
+# The empty store --request made for the review goes with its folder.
+pr_o=$(pr_run tmux-review --request "$PRP")
+is "#2629: --request's popup tmux refuses exits 1 with tmux's words as its last stderr line" \
+   "1|0|tmux-review: tmux opened no popup: width too large|0" \
+   "$pr_o|$(tail -n 1 "$PRD/err")|$(find "$PRD/st" -name comments.md | grep -c .)"
+# The viewer a lone markdown file opens in is a popup the size of the pane, at the pane. With
+# window-size manual the window is 200 wide on the 80-column client. 3.8 sizes a popup against
+# the client (cmd-display-menu.c:602, :612) and refuses that width. tmux master sizes it against
+# the window (cmd-display-menu.c:492, :502 at a73616d7), which a pane always fits, so there no
+# such popup is refused and the row is skipped. The three rows above ask for 500 columns on the
+# 80-wide window, which both refuse with the same words (3.8 :612, master :504).
+if popup_overlay; then
+    printf '# n\n' > "$PRD/r/n.md"
+    "$TMUX_REAL" -L "$PRS" set -g window-size manual >/dev/null 2>&1
+    "$TMUX_REAL" -L "$PRS" resize-window -t =s: -x 200 -y 10 >/dev/null 2>&1
+    "$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see n.md' >/dev/null 2>&1
+    is "#2629: the markdown viewer's popup tmux refuses is said on the client that clicked, with tmux's words" \
+       "200|0|1" "$("$TMUX_REAL" -L "$PRS" display-message -p -t "$PRP" '#{pane_width}' 2>/dev/null)|$(
+           pr_run tmux-open-path "$PRC" "$PRP")"
+else
+    skip_ "#2629: the markdown viewer's popup is never refused on $("$TMUX_REAL" -V): a pane, sized against the window"
+fi
+unset -f pr_log pr_run
+"$TMUX_REAL" -L "$PRO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" kill-server >/dev/null 2>&1
+rm -rf "$PRD"; unset PRS PRO PRD PRP PRC pr_o
+fi
+
+echo "== a review asked for while a popup is already open is said, never dropped (#2768) =="
+# tmux opens no popup and says nothing, with exit 0, where one is already up: on the client in
+# 3.8, where display-popup only modifies it (cmd-display-menu.c:692-694), and in the target pane's
+# window on tmux master, where a popup is a modal pane (cmd-display-menu.c:475-476 at a73616d7).
+# --request read that as a popup the human closed, exit 0 and nothing said. One real client from
+# rc_host; a popup of the block's own stays up on it, over the agent pane, which on master puts it
+# in that pane's window too. A --request then wants exit 1, the line, and nothing of its own left,
+# and a store that was there before it stays. Once the staying popup is closed, a --request
+# opens: the pane's repo is clean, so the loop in its popup says so on the client and ends, exit
+# 0. Last, with the repo dirty, a review popup closed while revdiff runs is a popup that ran.
+if need_tmux "--request with a popup already open"; then :; else
+BZS="cockpit-bz2768-$$"; BZO="cockpit-bz2768o-$$"; SOCKS="$SOCKS $BZS"; BZD=$(mktmpd)
+mkdir -p "$BZD/bin" "$BZD/st" "$BZD/r"
+( cd "$BZD/r" && git init -q -b main . && printf 'a\n' > f && git add f &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+# revdiff marks that it runs, then waits, at most 15 s, for its popup to be closed.
+printf '#!/bin/sh\necho x > %s\ni=0\nwhile [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done\n' \
+    "$(tq "$BZD/ran")" > "$BZD/bin/revdiff"
+# The staying popup's command: it marks that it runs, then waits for go, at most 60 s.
+printf '#!/bin/sh\necho x > %s\ni=0\nwhile [ ! -e %s ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done\n' \
+    "$(tq "$BZD/up")" "$(tq "$BZD/go")" > "$BZD/stay"
+chmod +x "$BZD/bin/revdiff" "$BZD/stay"
+"$TMUX_REAL" -L "$BZS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$BZD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+BZP=$("$TMUX_REAL" -L "$BZS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+# The review's folder for the pane and its repo, as session_dir names it.
+BZSESS="$BZD/st/tmux-cockpit/review/${BZP#%}-$(printf '%s' "$(git -C "$BZD/r" rev-parse \
+    --show-toplevel)" | cksum | cut -d' ' -f1)"
+# The loop in --request's popup runs with the server's environment.
+"$TMUX_REAL" -L "$BZS" set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" \; \
+    set-environment -g XDG_STATE_HOME "$BZD/st" \; \
+    set-environment -g PATH "$BZD/bin:$PATH" >/dev/null 2>&1
+rc_host "$BZS" "$BZO" 80x24 s || bad "a real client attaches to the #2768 server" "1 client" \
+    "$(rc_count "$BZS") clients"
+BZC=${RC_CLIENTS[0]:-}
+bz_log() { "$TMUX_REAL" -L "$BZS" show-messages 2>/dev/null; }
+bz_run() {                    # one --request on the pane, under timeout 20, its stderr in err
+    env TMUX="$SOCKDIR/$BZS,0,0" XDG_STATE_HOME="$BZD/st" PATH="$BZD/bin:$PATH" \
+        timeout 20 "$DIR/scripts/tmux-review" --request "$BZP" </dev/null >/dev/null 2>"$BZD/err"
+}
+# -> --request's exit|its last stderr line|how many lines tmux logged on BZC since the run began
+# that are the loop's "no uncommitted changes". timeout 20: a popup that opens and waits is a red
+# row with 124, never a hung block.
+bz_req() {
+    local rc l n0 n
+    l=$(bz_log); n0=$(grep -c '' <<< "$l")
+    bz_run; rc=$?
+    l=$(bz_log); n=$(grep -c '' <<< "$l"); l=$(head -n "$((n - n0))" <<< "$l")
+    printf '%s|%s|%s' "$rc" "$(tail -n 1 "$BZD/err")" \
+        "$(grep -cF -- "$BZC message: cockpit: no uncommitted changes in" <<< "$l")"
+}
+bz_line="tmux-review: no review popup ran, most likely because a popup is already open where it would show. Ask the human to close it, or to finish it if it is this review, and run this again only when they say so"
+# run-shell -b opens it, so nothing here waits on it. display-popup returns once the popup
+# closes (CMD_RETURN_WAIT in both), and then the run-shell's shell writes closed.
+"$TMUX_REAL" -L "$BZS" run-shell -b "$(tq "$TMUX_REAL") -L $(tq "$BZS") display-popup \
+-c $(tq "$BZC") -t $(tq "$BZP") -w 40 -h 8 -E $(tq "$BZD/stay"); echo x > $(tq "$BZD/closed")" \
+    >/dev/null 2>&1
+until_file "$BZD/up" x || bad "the #2768 block's own popup comes up" "x in up" "nothing"
+if popup_overlay; then bz_where="on the client (tmux 3.8)"; else
+    bz_where="in the pane's window (tmux master)"; fi
+bz_o=$(bz_req)
+is "#2768: --request with a popup already up $bz_where exits 1 saying so, and leaves no store" \
+   "1|$bz_line|0|0|0" "$bz_o|$(find "$BZD/st" -name comments.md | grep -c .)|$(
+       find "$BZD/st" -path '*/review/*' -type d | grep -c .)"
+# A review still open in a popup whose launcher died: the agent runs --request again, with the
+# same pane and repo, and its store is still empty. This call made neither, so both stay.
+mkdir -p "$BZSESS"; : > "$BZSESS/comments.md"
+bz_o=$(bz_req)
+is "#2768: --request saying so leaves an empty store that was already there, and its folder" \
+   "1|$bz_line|0|yes" "$bz_o|$([ -e "$BZSESS/comments.md" ] && echo yes || echo no)"
+echo x > "$BZD/go"
+until_file "$BZD/closed" x || bad "the #2768 block's own popup closes" "x in closed" "nothing"
+is "#2768: once that popup is closed, --request opens its popup and the loop runs there, exit 0" \
+   "0||1" "$(bz_req)"
+# The popup's script makes rc before the loop runs, so a review popup closed while revdiff runs
+# leaves rc empty: a popup that ran and ended early, exit 0 and nothing said.
+printf 'b\n' >> "$BZD/r/f"
+bz_run & bz_bg=$!
+until_file "$BZD/ran" x || bad "the #2768 block's revdiff runs in the review popup" "x in ran" "nothing"
+"$TMUX_REAL" -L "$BZS" display-popup -C -c "$BZC" -t "$BZP" >/dev/null 2>&1
+wait "$bz_bg"; bz_rc=$?
+is "#2768: a review popup closed while revdiff runs is one that ran: exit 0, nothing said" \
+   "0|" "$bz_rc|$(cat "$BZD/err")"
+unset -f bz_log bz_run bz_req
+end_block "$BZD" -L "$BZO" -L "$BZS"
+unset BZS BZO BZD BZP BZC BZSESS bz_o bz_where bz_line bz_bg bz_rc
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
@@ -45322,7 +46878,7 @@ RD9SHIM=$(mktmpd)
 printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
 chmod +x "$RD9SHIM/tmux"
 feed d env PATH="$RD9SHIM:$RD9B:$PATH" FAKE_RD_DIR="$RD9W" XDG_STATE_HOME=$RD9S \
-    "$DIR/scripts/tmux-review" -p "$RD9P" >/dev/null 2>&1
+    "$DIR/scripts/tmux-review" -p "$RD9P" -c rd9c >/dev/null 2>&1
 RD9ROOT=$(git -C "$RD9R" rev-parse --show-toplevel)
 if until_cap "$RD9" "$RD9P" '*RD9-MARKER*'; then ok "the review is delivered through run-shell"
 else
@@ -45357,7 +46913,7 @@ RRFSHIM=$(mktmpd)
 printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$RRF" > "$RRFSHIM/tmux"
 chmod +x "$RRFSHIM/tmux"
 feed d env PATH="$RRFSHIM:$RRFB:$PATH" FAKE_RD_DIR="$RRFW" XDG_STATE_HOME=$RRFS \
-    "$DIR/scripts/tmux-review" -p "$RRFP" >/dev/null 2>&1
+    "$DIR/scripts/tmux-review" -p "$RRFP" -c rrfc >/dev/null 2>&1
 # run-shell -b forks the job before the client returns, so it has started by now.
 rrf_job() {
     pgrep -P "$("$TMUX_REAL" -L "$RRF" display-message -p '#{pid}')" -f 'tmux-review --deliver' \
@@ -46005,7 +47561,7 @@ ac set -pu -t "$ACS" @cockpit_review; ac set -pu -t "$ACO" @cockpit_review
 printf '## a.go:1 (+)\nfix this\n\n' > "$ACD/store"
 ac_deliver() {                # ac_deliver <pane>: one delivery; the store is copied each time
     cp "$ACD/store" "$ACD/store.$1"
-    TMUX="$ACSP,0,0" "$DIR/scripts/tmux-review" --deliver "$1" "$ACD/store.$1" \
+    TMUX="$ACSP,0,0" "$DIR/scripts/tmux-review" --deliver ac-client "$1" "$ACD/store.$1" \
         </dev/null >/dev/null 2>&1
 }
 for p in "$ACU" "$ACL"; do
@@ -48272,12 +49828,12 @@ mpx_open() {                  # mpx_open <command>: a popup on the client, nothi
         >/dev/null 2>&1
 }
 mpx_close() { "$TMUX_REAL" -L "$MPX" display-popup -C -c "$MPXC" >/dev/null 2>&1; }
-MPXV=$("$TMUX_REAL" -V); MPXB=$(mpx_n)
-case $MPXV in 'tmux '[12].*|'tmux 3.'[0-8]*) MPXP="" ;; *)
+MPXV=$("$TMUX_REAL" -V); MPXB=$(mpx_n); MPXP=""
+if ! popup_overlay; then
     mpx_open "${COCKPIT_POPUP_MARK-}exec -a claude sleep 300"
     until_out "$((MPXB + 1))" mpx_n
-    MPXP=$("$TMUX_REAL" -L "$MPX" list-panes -a -f '#{pane_modal_flag}' -F '#{pane_id}') ;;
-esac
+    MPXP=$("$TMUX_REAL" -L "$MPX" list-panes -a -f '#{pane_modal_flag}' -F '#{pane_id}')
+fi
 if [ -z "$MPXP" ]; then
     skip_ "a cockpit display-popup is no pane to the scans: no popup pane on $MPXV (an overlay)"
 else
@@ -48993,16 +50549,15 @@ ai_tx 30 Bash "$(printf '{"command":"git -C %s log -1"}' "$AIB")"
 is "a fresh git -C names its tree" "$AIB"$'\t'active-in "$(ai_src)"
 ai_tx 30 Edit "$(printf '{"file_path":"%s/src/x.rs","old_string":"a"}' "$AIC")"
 is "a fresh Edit of a file names the tree that holds it" "$AIC"$'\t'active-in "$(ai_src)"
-# #2247: tmux-where branch --set takes the pane's folder from pane_workdir, so the bar's branch
-# is the tree a fresh tool call reached, the one the board's row names, not the launch tree's
-# @cockpit_dir. Each tree gets a branch of its own, and the call is the first cd's.
+# #2247: bar-branch takes the pane's folder from workdir's rule, so the bar's branch is the
+# tree a fresh tool call reached, the one the board's row names, not the launch tree's
+# @cockpit_dir (#2467). Each tree gets a branch of its own, and the call is the first cd's.
 printf 'ref: refs/heads/launch-b\n' > "$AIL/.git/HEAD"
 printf 'ref: refs/heads/tree-a\n' > "$AIA/.git/HEAD"
 "$TMUX_REAL" -L "$AIS" set -pu -t "$AIP" @cockpit_branch >/dev/null 2>&1
 ai_tx 30 Bash "$AICD"
-COCKPIT_TUI_BIN="$AI/bin/cockpit-tui" ai_env "$DIR/scripts/tmux-where" branch --set "$AIP" \
-    >/dev/null
-is "#2247: branch --set names the branch of the tree a fresh tool call reached, the board's" \
+ai_env "$COCKPIT_TUI_BIN" bar-branch "$AIP" >/dev/null
+is "#2247: bar-branch names the branch of the tree a fresh tool call reached, the board's" \
    "tree-a" "$("$TMUX_REAL" -L "$AIS" show -pqv -t "$AIP" @cockpit_branch)"
 "$TMUX_REAL" -L "$AIS" kill-server >/dev/null 2>&1
 unset -f ai_ts ai_tx ai_env ai_src

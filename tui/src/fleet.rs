@@ -147,6 +147,63 @@ pub fn workdir_main(args: &[String]) -> i32 {
     0
 }
 
+/// `cockpit-tui bar-branch %N` (#2467): the status bar's branch label for the pane, in
+/// `@cockpit_branch`, which the bar reads, so no redraw runs a shell. The hooks run it on each
+/// focus change and prompt. The folder is [`crate::data::workdir_read`]'s, the one `workdir`
+/// answers, and the label [`crate::data::fleet::bar_label`]'s. The write is compare-then-set,
+/// since every set-option redraws, and a label that ends in `;` keeps it
+/// ([`crate::branch::semi_esc`], #1908). No label unsets the option. A pane that is gone, or
+/// whose folder is empty, gets no write. A read or a write tmux failed, and an agent list it did
+/// not answer, get no write either, and are said on stderr and in the log: the hooks drop stderr.
+/// Exit 0 for all of these, and 2 with a usage line for a missing or malformed id.
+pub fn bar_branch_main(args: &[String]) -> i32 {
+    let [pane] = args else { return bar_usage() };
+    if !crate::board::is_pane_id(pane) {
+        return bar_usage();
+    }
+    let fault = |why: &str| {
+        let line = format!("cockpit-tui bar-branch {pane}: {why}");
+        crate::out::err_line(&line);
+        crate::data::log(&line);
+    };
+    let dir = match crate::data::workdir_read(pane) {
+        Ok(w) => w.dir,
+        Err(crate::data::NoWorkdir::Gone) => return 0,
+        Err(crate::data::NoWorkdir::Unread) => {
+            fault("tmux could not read the pane, so @cockpit_branch is unchanged");
+            return 0;
+        }
+    };
+    if dir.is_empty() {
+        return 0;
+    }
+    let Some(cur) = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{@cockpit_branch}"]) else {
+        fault("tmux could not read @cockpit_branch, so it is unchanged");
+        return 0;
+    };
+    let cur = cur.strip_suffix('\n').unwrap_or(&cur);
+    let label = crate::data::fleet::bar_label(&dir, std::time::Instant::now() + crate::data::gitsafe::PROBE_WAIT);
+    if label.as_deref().unwrap_or("") == cur {
+        return 0;
+    }
+    let wrote = match label {
+        Some(l) => {
+            let l = crate::branch::semi_esc(l);
+            crate::data::tmux_write_said(&["set-option", "-p", "-t", pane, "@cockpit_branch", &l])
+        }
+        None => crate::data::tmux_write_said(&["set-option", "-pu", "-t", pane, "@cockpit_branch"]),
+    };
+    if let Err(e) = wrote {
+        fault(&format!("@cockpit_branch was not written: {e}"));
+    }
+    0
+}
+
+fn bar_usage() -> i32 {
+    crate::out::err_line("cockpit-tui: bar-branch needs one pane id like %3");
+    2
+}
+
 /// `workdir --set <dir> %N` (#2118): `<dir>` as the pane's @cockpit_dir, with its name published
 /// in the same tmux call ([`crate::data::set_workdir`]), so the tab, the border and the board name
 /// it at once. Nothing on stdout. Exit 2 and one line on stderr for a `<dir>` that is not an
@@ -495,7 +552,8 @@ fn picker(managed: &Path) -> i32 {
 /// itself (#1796). [`account_run`] gives the dir it runs under, and
 /// [`run_under`](crate::data::accounts::run_under) builds the command and says which claude paths
 /// it refuses. An account whose settings set an `apiKeyHelper`
-/// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606) and a folder tmux could not
+/// ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606), a pane whose folder is not
+/// known, as `pane_work` says while the agent list is unread (#2467), and a folder tmux could not
 /// enter ([`folder_refused`], #1796) are refused. [`launch`] opens the window.
 fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> {
     let found = crate::data::accounts::read()?;
@@ -503,7 +561,9 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
     crate::data::accounts::api_key_helper(managed, dir).map_err(|why| format!("no window opened for {name}: {why}"))?;
     let none = profiles_none().map_err(|why| format!("no window opened for {name}: {why}"))?;
     let (win, cwd, at) = pane_at(pane)?;
-    let work = crate::data::pane_work(pane, &cwd, &at).0;
+    let work = crate::data::pane_work(pane, &cwd, &at)
+        .map_err(|why| format!("no window opened for {name}: {why}"))?
+        .0;
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("no window opened for {name}: {why}"));
     }
@@ -672,7 +732,7 @@ fn accounts_switch(
         let (dir, set) = account_run(&found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
         let none = profiles_none().map_err(|why| refused(&why))?;
-        let path = crate::data::pane_work(pane, &cwd, &at).0.dir;
+        let path = crate::data::pane_work(pane, &cwd, &at).map_err(refused)?.0.dir;
         if let Some(why) = folder_refused(&path) {
             return Err(refused(&why).into());
         }

@@ -544,14 +544,7 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         let inner = b.inner(pv);
         f.render_widget(b, pv);
         let w = (inner.width as usize).saturating_sub(1);
-        let lines: Vec<Line> = p
-            .preview
-            .as_deref()
-            .unwrap_or_default()
-            .lines()
-            .take(inner.height as usize)
-            .map(|l| Line::styled(th.g.trunc(l, w), value))
-            .collect();
+        let lines = chrome::cut(th, p.preview.as_deref().unwrap_or_default(), w, inner.height as usize, value);
         f.render_widget(Paragraph::new(lines), pad(inner));
     }
     f.render_widget(

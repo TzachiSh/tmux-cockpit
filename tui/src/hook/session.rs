@@ -181,8 +181,9 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// and the bump, which only a new id or a launch writes, stay lost, so @cockpit_dir_before stands
 /// after them, where a cut on it cannot take them too, and before @cockpit_dir. The bump's
 /// run-shell is single: a second copy would bump twice, and a cut on it loses only its own bump,
-/// never what follows (tmux 3.8, probed). A cut on the bump's own command fails the call with exit
-/// 1 though the sets landed, as above.
+/// never what follows (tmux 3.8, probed). The bump's own set carries -q (`ls_bump` in cockpit.tmux,
+/// #2791), so a cut on its option name ends only that set: the seq stays as it was, its save still
+/// runs, and the call goes on.
 ///
 /// No read back follows, as accounts switch's does: it would add a tmux call to every hook that
 /// writes. What is left is two stalls in one call that cut both copies of one short write: an
