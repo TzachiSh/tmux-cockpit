@@ -262,8 +262,9 @@ after the restart's other refusals and before the switch writes anything. Each a
 take up to 10 s, and the board's `m` shows `cockpit: checking the login of <b> (up to 10 s)` while
 it waits. Since the pane can change in that time, the switch reads it once more right before it
 writes, and moves nothing when its claude started working, by the same between-turns rule and for
-the same asker as the first read (#2671), was restarted by another switch, or is on another
-account than when the switch first read it. Its line then says which, and ends `nothing changed`.
+the same asker as the first read, a claude it first read as done that has no state or `error`
+by then included (#2671), was restarted by another switch, or is on another account than when the
+switch first read it. Its line then says which, and ends `nothing changed`.
 
 A restart, a start from the picker, the board's `o` and a layout restore refuse an account whose
 `settings.json`, or Claude Code's managed settings in `/etc/claude-code/`
@@ -280,7 +281,7 @@ option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@p
 `@panestate_since`, `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`,
 `@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
 `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
-`@cockpit_title`, `@cockpit_claude_pid`, `@cockpit_fresh`, `@cockpit_bill`, `@cockpit_bill_file`,
+`@cockpit_title`, `@cockpit_claude_pid`, `@cockpit_bill`, `@cockpit_bill_file`,
 `@cockpit_bill_mod` and `@cockpit_bill_said`. tmux stops a command list at a command that fails,
 so a respawn it refuses unsets nothing. The folder's options, `@cockpit_dir`, `@cockpit_cwd`,
 `@cockpit_folder` and `@cockpit_dir_before`, stay, and the new claude starts in that folder. Until
@@ -289,29 +290,28 @@ no config dir for the pane.
 
 It moves only a claude between turns, and none of whose background subagents still runs, since
 a restart would lose a turn still running and end those subagents, and through the account mod
-one turn's requests go out on one account. Its hooks' `done`, or `error`, which is how a turn
-that hits its limit ends, is between turns. So, for the switch by hand and the board's `m`, is a
-claude whose hooks set no state yet, as from its start until its first prompt, while no task
-holds its turn (`@cockpit_bg`) and `@cockpit_fresh` names the claude in the pane (#2671). The
-hooks set that mark when a `SessionStart` starts a new claude process, and drop it at every write
-of `running`. So a claude whose last turn was cut with Esc stays, though the mod or the idle
-notification has cleared its state: Esc fires no `Stop`, so `@cockpit_bg` cannot say that a
-background task the turn started is over. A claude cleared with `/clear` after a turn stays
-too, as `/clear` keeps the background tasks of its process. Each stays until a turn ends with
-`done` or `error`. A `/clear` or `/resume` before any turn leaves the mark, as that process has
-run nothing. A session cut with Esc and then resumed in a new claude process moves, as the tasks
-of the process that was cut ended with it. A claude that started before the mark existed, or
-whose `SessionStart` has not run yet, has no mark and stays. Auto mode moves only on `done` or
-`error`. Otherwise it moves nothing and says why, and what to do next. The
-reasons include no pool, the pane's account left out of it, no other account open or logged in,
-a login check with no answer, a reading it cannot read, a pane that is busy, still runs
-background subagents or has subagent files it cannot read, runs no claude or has no account
-(`?`), and a folder tmux could not enter.
+one turn's requests go out on one account. Its hooks' `done` is between turns, and so, for auto
+mode, is their `error`, which is how a turn that hits its limit ends. Auto mode moves nothing
+else. For the switch by hand and the board's `m`, a claude whose hooks set no state, or `error`,
+may still run a background command: Esc fires no `Stop` to count them in `@cockpit_bg`, nor
+does a claude that has had no prompt yet, and a turn that ends in an error fires `StopFailure`,
+which counts none either (#2671). Such a claude moves through the account mod, which ends nothing,
+at once. Before a restart the board's `m` asks "A background command may still be running.
+Claude would lose track of it. Restart anyway?", and `y` restarts it. A fresh claude that has
+had no prompt yet is asked about too, as cockpit cannot tell it from one whose turn Esc cut. The
+switch by hand restarts one only with `--yes`, and without it says why, exits 1 and changes
+nothing. A restart ends the processes in claude's own process group; a command started in a
+group of its own, or with `setsid`, outlives it, and claude loses track of it. A claude that
+tasks hold (`@cockpit_bg`) stays, `--yes` or not. Otherwise it moves nothing and says why, and
+what to do next. The reasons include no pool, the pane's account left out of it, no other account
+open or logged in, a login check with no answer, a reading it cannot read, a pane that is busy,
+still runs background subagents or has subagent files it cannot read, runs no claude or has no
+account (`?`), and a folder tmux could not enter.
 
-The board's `m` runs the same switch on the selected agent. Its footer lists the key only
-on a claude between turns by the same rule, and a refusal stays on the footer until a key. The pane keeps its id, and the board
-comes back with it selected. The board's note is the last line the switch wrote on stderr, with
-the pane's label in place of its id:
+The board's `m` runs the same switch on the selected agent. Its footer lists the key only on a
+claude the switch would not refuse by that rule, and a refusal stays on the footer until a key.
+The pane keeps its id, and the board comes back with it selected. The board's note is the last
+line the switch wrote on stderr, with the pane's label in place of its id:
 
 - `✓ cockpit: <label> is billed to <b> through the account mod` after a bill.
 - `✓ cockpit: <label> is billed to its login account <b> again` for a pick that is the pane's

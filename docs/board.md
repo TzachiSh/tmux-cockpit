@@ -521,7 +521,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the ask popup](#the-ask-popup). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
-| `m` | on a claude between turns, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed as `--seen`, so a pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. A claude is between turns when its hooks say `done` or `error`, or when they set no state yet, as from its start until its first prompt, while no task holds its turn (`@cockpit_bg`) and no turn has started since its process started (`@cockpit_fresh`, #2671). A claude whose last turn was cut with Esc is not, as Esc fires no `Stop` to say whether a task the turn started is over, and nor is one cleared with `/clear` after a turn, which keeps its background tasks. Anywhere else the key is not offered. There it leaves the note `after Esc or /clear, send it a prompt and switch once that turn is done: switch is for a claude between turns, done, error or not yet prompted, with no background work`, and nothing exits |
+| `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed as `--seen`, so a pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the board foretells a restart, from the account mod's `@cockpit_bill_mod` and `@cockpit_bill_said`, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes` to the switch, through `$COCKPIT_ACTION.yes`. A switch through the account mod ends nothing and asks nothing. Anywhere else the key is not offered. There it leaves the note `switch is for a claude with no turn running or waiting for an answer, and no background subagent or task running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -539,7 +539,7 @@ priority order, and drops one whole hint at a time from the right as the width
 shrinks. `?` and `q` always stay. On an agent: `↵ jump`, `a answer` or `a ask`,
 `r review`, `f panel`, `i info`, then `space fold` and `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
-`m switch` on a claude between turns. The cut drops those first. On a list
+`m switch` on a claude the switch would not refuse. The cut drops those first. On a list
 header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
 `n p sessions`, `/ find`. With a kept filter, `esc clear filter` comes before
 `? keys`. In the find field the bar is the field's:
@@ -550,20 +550,24 @@ the `?` help and the floor card are the panel's own, from `chrome`.
 
 **Extra actions.** `EXTRAS` in `board.rs`, the `// #228:` registry, holds the
 actions beyond the key table: a key, the footer's label, the `?` help row, the
-verb, two optional functions of the selected `Pane`, `confirm` (the question)
-and `expect` (the value for `.expect`), and `offered`, whether the agent gets
+verb, `confirm`, the question for the selected `Pane`, or none, the one place
+each key's question lives, the optional `expect` (the value for `.expect`),
+and `offered`, whether the agent gets
 the key at all, with `not_here`, the note the key leaves where it does not.
 Each entry is in the footer on an agent it is offered on (never a header), in
 `?` under "act on the selected agent", and in the dispatch. Its key may not be
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
 `%N @W` (the pane and its window's id) as `.expect`, and is scoped to the pane.
 `o` → `resume` has no confirm and the session id as `.expect`. `m` → `switch`
-has no confirm and the account the tile showed as `.expect`, which
-`cockpit-board` passes as `accounts switch --seen` (#2695). A pane the board
+has the account the tile showed as `.expect`, which `cockpit-board` passes as
+`accounts switch --seen` (#2695), and asks first only before a restart of a
+claude `Pane::busy` doubts (`board::switch_ask`, #2671). A yes to any confirm
+writes `$COCKPIT_ACTION.yes`, which `cockpit-board` passes to the switch as
+`--yes`. A pane the board
 names no account for is refused with `✕ nothing done: <sess:idx> has no account
-to check, switch not sent`. An entry with no `confirm` exits at once.
+to check, switch not sent`. An entry whose `confirm` gives no question exits at once.
 
-**The confirm.** An entry with a `confirm` opens one frame, the focus frame,
+**The confirm.** An entry whose `confirm` gives a question opens one frame, the focus frame,
 over the foot of the list or the tiles: the action and the target in its title,
 `confirm` at its right, the question (`kill pane api:2 · server?`, the pane by its label) and what
 the keys do, all in fg. It owns the keyboard (D18): `y` exits with the action,
