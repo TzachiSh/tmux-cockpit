@@ -2409,9 +2409,9 @@ fn the_footer_and_the_help_list_the_extras() {
 /// once with `switch %N`, with no confirm, and with the account the tile showed for the wrapper to
 /// pass as `--seen` (#2695). One it doubts, with an error, no state from its hooks (a fresh claude
 /// that has had no prompt, or one after Esc) or a done only the transcript gave, asks the owner's
-/// question first when the board foretells a restart, and its yes is marked for `--yes`. A pane
-/// the board names no account for is refused with a note. Anywhere else it is not listed, and the
-/// key leaves its note.
+/// question first when the switch's first pick is a restart, and asks nothing when it is not, as
+/// through the account mod. A pane the board names no account for is refused with a note. Anywhere
+/// else it is not listed, and the key leaves its note.
 #[test]
 fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     let e = EXTRAS.iter().find(|e| e.verb == "switch").unwrap();
@@ -2421,6 +2421,7 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     done.account = Some("2".into());
     assert!((e.offered)(&done) && listed(&done), "done");
     assert!(board::Confirm::open(e, &done).is_none(), "done: no confirm");
+    assert_eq!(board::ask_before_restart(&done, || unreachable!()), None, "done: no pick read");
     assert_eq!(board::refused(e, &done), None, "done");
     let want = board::Exit {
         line: "switch %5".into(),
@@ -2435,19 +2436,13 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
         (pane("%5", "api:0", "server", ""), "no state from its hooks"),
         (guessed, "a done the hooks did not set"),
     ] {
-        let p = Pane {
-            account: Some("2".into()),
-            ..p
-        };
         assert!((e.offered)(&p) && listed(&p), "{what}");
-        let c = board::Confirm::open(e, &p).unwrap_or_else(|| panic!("{what}: no confirm"));
-        assert_eq!(c.ask, SWITCH_ASK, "{what}");
-        let want = board::Exit {
-            line: "switch %5".into(),
-            expect: Some("2".into()),
-            confirmed: true,
-        };
-        assert_eq!(c.exit(), want, "{what}");
+        assert_eq!(
+            board::ask_before_restart(&p, || true).as_deref(),
+            Some(SWITCH_ASK),
+            "{what}: a restart"
+        );
+        assert_eq!(board::ask_before_restart(&p, || false), None, "{what}: through the mod");
     }
     let none = pane("%5", "api:0", "server", "done");
     assert_eq!(
@@ -2461,55 +2456,11 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     let mut shell = pane("%5", "api:0", "server", "done");
     shell.cmd = "bash".into();
     assert!(!(e.offered)(&shell) && !listed(&shell), "a pane whose claude is gone");
-    assert_eq!(
-        e.not_here,
-        "switch is for a claude with no turn running or waiting for an answer, and no background subagent or task running"
-    );
+    assert_eq!(e.not_here, "a turn or background work holds it: switch it once it is done");
 }
 
 /// #2671: `m`'s question, the owner's words.
 const SWITCH_ASK: &str = "A background command may still be running. Claude would lose track of it. Restart anyway?";
-
-/// #2671: a claude with no state from its hooks whose account mod is loaded, its mark naming the
-/// claude in the pane, switches through the mod, which ends nothing: `m` asks nothing. A mark
-/// that names another claude, or a mod that refused its token, foretells a restart, which asks.
-#[test]
-fn the_switch_asks_before_a_restart_and_not_before_the_mod() {
-    let d = scratch("switch-ask-mod");
-    let pid = d.join("proc/4242");
-    std::fs::create_dir_all(d.join("proc/self/task")).unwrap();
-    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
-    std::fs::write(pid.join("task/4242/children"), "").unwrap();
-    std::fs::write(pid.join("comm"), "claude\n").unwrap();
-    std::fs::write(
-        pid.join("stat"),
-        "4242 (claude) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0\n",
-    )
-    .unwrap();
-    let held = fake::env_lock();
-    // SAFETY: the lock is held to the test's end, so no other test of this binary reads or writes
-    // the env meanwhile (#2013).
-    unsafe { fake::set_var(&held, "COCKPIT_PROC_DIR", d.join("proc").display().to_string()) };
-    let e = EXTRAS.iter().find(|e| e.verb == "switch").unwrap();
-    let mut p = pane("%5", "api:0", "server", "");
-    (p.account, p.pid, p.bill_mod) = (Some("2".into()), "4242".into(), "loaded 4242:987654".into());
-    assert!(board::Confirm::open(e, &p).is_none(), "the mod moves it: no question");
-    let want = board::Exit {
-        line: "switch %5".into(),
-        expect: Some("2".into()),
-        confirmed: false,
-    };
-    assert_eq!(board::at_once(e, &p), want, "at once, with no yes");
-    for (m, s, what) in [
-        ("loaded 4242:1", "", "a mark for another claude"),
-        ("loaded 4242:987654", "refused 2 it was answered 401", "a refused token"),
-    ] {
-        (p.bill_mod, p.bill_said) = (m.into(), s.into());
-        let c = board::Confirm::open(e, &p).unwrap_or_else(|| panic!("{what}: no confirm"));
-        assert_eq!(c.ask, SWITCH_ASK, "{what}");
-    }
-    unsafe { fake::remove_var(&held, "COCKPIT_PROC_DIR") };
-}
 
 /// #1984: `m` is not offered on a claude whose background subagents still run, which a restart
 /// would end, by the rule the badge counts running ones by: a subagent file that says one runs,
@@ -3437,12 +3388,15 @@ fn a_refresh_while_asked_holds_where_the_state_came_from() {
         state_from_transcript: false,
         ..held.clone()
     };
-    let m = board::extra('m').unwrap();
     assert!(board::switchable(&hooks), "the held row is a claude whose turn is over");
-    assert!(board::Confirm::open(m, &hooks).is_none(), "a done the hooks set asks nothing");
+    assert_eq!(
+        board::ask_before_restart(&hooks, || true),
+        None,
+        "a done the hooks set asks nothing"
+    );
     assert!(
-        board::switchable(&held) && board::Confirm::open(m, &held).is_some(),
-        "the held done is the transcript's, which the switch doubts: m asks first"
+        board::switchable(&held) && board::ask_before_restart(&held, || true).is_some(),
+        "the held done is the transcript's, which the switch doubts: m asks before a restart"
     );
 }
 

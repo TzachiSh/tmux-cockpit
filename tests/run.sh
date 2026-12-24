@@ -27171,6 +27171,18 @@ kb_gone "$KBW" || bad "q closes the board after R" "the window closes" "$(kb_cap
 is "R writes no action and no .expect" " no" \
    "$(cat "$KR/act" 2>/dev/null) $([ -e "$KR/act.expect" ] && echo yes || echo no)"
 
+# #2671: a yes whose .yes cannot be written, as one is there already, sends nothing: the board
+# says so on its stderr and exits 1 before the action line
+KY=$(mktmpd)
+: > "$KY/act.yes"
+kb_open "${KBP[1]}" "$KY"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
+until_cap "$KB" "$KBW" "*kill pane t:2 · claude?*" ||
+    bad "x asks about the second" "kill pane t:2 · claude?" "$(kb_cap)"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
+kb_gone "$KBW" || bad "a yes whose .yes cannot be written closes the board" "the window closes" "$(kb_cap)"
+is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$KY/act" 2>/dev/null)"
+
 # the target goes while it is asked about: the confirm closes with a ✕ note
 KG=$(mktmpd)
 kb_open "${KBP[1]}" "$KG"

@@ -725,7 +725,7 @@ fn accounts_says_why_when_it_lists_none() {
 }
 
 /// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
-const VERBS: &str = "accounts [pick | start <name> %N | switch %N [--seen <account>] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]";
+const VERBS: &str = "accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]";
 
 /// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
 #[test]
@@ -2191,6 +2191,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
+           *'#{{@cockpit_bill_mod}}'*) cat '{d}/marks' 2>/dev/null || printf '\\037\\037\\n' ;;\n\
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
               if [ -f '{d}/row-'\"$t\" ]; then cat '{d}/row-'\"$t\"; else cat '{d}/row'; fi ;;\n\
          esac ;;\n\
@@ -3114,6 +3115,81 @@ fn accounts_switch_restarts_a_claude_it_doubts_only_with_yes() {
     }
 }
 
+/// #2671: `row` as a pane whose turn Esc cut: the hooks' running, and a transcript under the rig's
+/// main account whose newest turn row is the interrupt.
+fn esc_cut_row(f: &Fix, row: &mut [String]) {
+    let pj = f.0.join(".claude/projects/-w");
+    std::fs::create_dir_all(&pj).unwrap();
+    let t = pj.join("s1.jsonl");
+    let rows = [
+        r#"{"type":"user","message":{"role":"user","content":"go"}}"#,
+        r#"{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
+    ];
+    std::fs::write(&t, rows.join("\n") + "\n").unwrap();
+    (row[Field::State.i()], row[Field::Transcript.i()]) = ("running".into(), t.display().to_string());
+    put_row(f, row);
+}
+
+/// #2671: the switch reads a turn Esc cut as the board's fetch does (`esc_cut`): by hand it is a
+/// claude with no state, restarted only with `--yes`.
+#[test]
+fn accounts_switch_reads_a_turn_esc_cut_as_the_board_does() {
+    let f = fixture("acct-switch-esc");
+    let (env, mut row) = switch_rig(&f);
+    esc_cut_row(&f, &mut row);
+    let why = "%5 was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes to restart it anyway";
+    switch_refused(&f, &env, why);
+    assert_eq!(
+        accounts_on(&["switch", "%5", "--yes"], &env),
+        (Some(0), checked(&["2"]) + &restarts("2"))
+    );
+    assert!(f.0.join("respawn-pane").exists(), "--yes restarts it");
+}
+
+/// #2671: the board's question and the switch take one pick (`Read::pick`). A claude with no state
+/// whose account mod is loaded, its mark naming the claude in the pane, would go through the mod,
+/// but the next account keeps no setup-token file, which the mod would refuse: the pick is a
+/// restart, so without `--yes` the switch refuses and writes nothing, and with it restarts, naming
+/// the token file.
+#[test]
+fn accounts_switch_takes_a_refused_token_file_as_a_restart_it_asks_about() {
+    let f = fixture("acct-switch-token");
+    let (mut env, mut row) = switch_rig(&f);
+    let pid = f.0.join("proc/4242");
+    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
+    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
+    std::fs::write(pid.join("task/4242/children"), "").unwrap();
+    std::fs::write(pid.join("comm"), "claude\n").unwrap();
+    let stat = "4242 (claude) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0\n";
+    std::fs::write(pid.join("stat"), stat).unwrap();
+    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    std::fs::write(f.0.join("marks"), "4242\u{1f}loaded 4242:987654\u{1f}\n").unwrap();
+    row[Field::State.i()] = "-".into();
+    put_row(&f, &row);
+    let why = "%5 was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes to restart it anyway";
+    switch_refused(&f, &env, why);
+    let (code, out) = accounts_on(&["switch", "%5", "--yes"], &env);
+    assert_eq!(code, Some(0), "{out}");
+    let token = "%5 restarts under 2, not through the account mod: 2's setup-token file at ";
+    assert!(
+        out.contains(token) && out.contains(" is refused: the file is missing or not reachable"),
+        "{out}"
+    );
+}
+
+/// #2671: auto mode gains nothing from that read: a turn Esc cut has no state, which it leaves.
+#[test]
+fn accounts_auto_leaves_a_turn_esc_cut() {
+    let f = fixture("acct-auto-esc");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    esc_cut_row(&f, &mut row);
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let log = auto_log(&f);
+    let why = ": %5 has no state from its hooks yet, so a turn may be running: switch it once it is done";
+    assert!(log.len() == 1 && log[0].ends_with(why), "{log:?}");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
 /// #2671: by hand, tasks that hold the turn, `@cockpit_bg`, or a value there that is no count, keep
 /// a claude, done or with no state from its hooks, and `--yes` does not move it: each refusal says
 /// why and what to do.
@@ -3126,7 +3202,7 @@ fn accounts_switch_by_hand_leaves_a_claude_whose_tasks_hold_its_turn() {
             ("2", "%5 has background tasks that hold its turn: switch it once they are done"),
             (
                 "x",
-                "%5 was not switched, as @cockpit_bg reads \"x\", not a count of tasks: send it a prompt, which clears it, then switch it once its turn is done",
+                "send %5 a prompt, which clears @cockpit_bg, then switch it once its turn is done: @cockpit_bg reads \"x\", not a count of tasks",
             ),
         ] {
             (row[Field::State.i()], row[Field::Bg.i()]) = (state.into(), bg.into());
@@ -3144,14 +3220,18 @@ fn accounts_switch_by_hand_leaves_a_claude_whose_tasks_hold_its_turn() {
 }
 
 /// #2671: a claude the switch read as done that has no state from its hooks by its last look, as
-/// after a prompt and an Esc during the login check, is left: the first read asked no yes.
+/// after a prompt and an Esc during the login check, or the hooks' error, as after a turn that
+/// failed then, is left: the first read asked no yes.
 #[test]
 fn accounts_switch_leaves_a_claude_that_turned_doubtful_during_the_login_check() {
     let f = fixture("acct-switch-turned-doubt");
     let (env, row) = switch_rig(&f);
-    flip_at_check(&f, &row, Field::State, "");
-    let why = "%5 started working (no state from its hooks) after the switch read it, so its account was not switched: nothing changed";
-    refused_after(&f, &env, &["2"], why);
+    for (state, now) in [("", "no state from its hooks"), ("error", "error")] {
+        put_row(&f, &row);
+        flip_at_check(&f, &row, Field::State, state);
+        let why = format!("%5 started working ({now}) after the switch read it, so its account was not switched: nothing changed");
+        refused_after(&f, &env, &["2"], &why);
+    }
 }
 
 /// #2671: auto mode keeps the hooks' done or error alone: a claude with no state from its hooks

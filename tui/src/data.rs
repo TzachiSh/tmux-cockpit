@@ -1086,11 +1086,6 @@ pub struct Pane {
     pub account: Option<String>,
     /// #2671: `@cockpit_bg` (Field::Bg), the tasks that hold the pane's turn at its last Stop
     pub bg: Count,
-    /// #2671: `@cockpit_bill_mod` (Field::BillMod) and `@cockpit_bill_said` (Field::BillSaid) as
-    /// read, the account mod's mark and what it said, from which the board foretells whether its
-    /// `m` restarts the claude ([`crate::fleet::restarts`])
-    pub bill_mod: String,
-    pub bill_said: String,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
@@ -1383,8 +1378,6 @@ impl Hash for Pane {
             account,
             state_from_transcript,
             bg,
-            bill_mod: _,
-            bill_said: _,
             ask,
         } = self;
         [
@@ -1712,15 +1705,7 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
         p.state = fa.state;
         p.state_from_transcript = true;
     }
-    // #1330 A3: Esc fires no hook (#1332), so the hooks' running outlives an interrupted
-    // turn. The interrupt as the newest turn row shows the pane idle, as an unset state
-    // does; nothing is written to tmux. A newer prompt, assistant row, tool_result or
-    // harness row that starts a turn (a <task-notification>, #1333) clears it, and
-    // needs-input, error and done stay the hooks'. Known gap: between Enter and Claude
-    // Code writing the prompt row, a fresh running still reads idle.
-    if p.state == State::Running && p.job.is_empty() && fa.interrupted {
-        p.state = State::Unknown;
-    }
+    esc_cut(p, || fa.interrupted);
     // #453: the hook's text is generic; an open question says what is owed
     if p.state == State::NeedsInput
         && let Some(q) = fa.ask.as_ref().and_then(transcript::question)
@@ -1738,6 +1723,19 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
     p.asked_since = fa.user_at.and_then(age);
     p.idle_since = fa.newest.and_then(age);
     found
+}
+
+/// #1330 A3: Esc fires no hook (#1332), so the hooks' running outlives an interrupted turn. When
+/// `interrupted` says the interrupt is the newest turn row, `p` shows idle, as an unset state
+/// does; nothing is written to tmux. A newer prompt, assistant row, tool_result or harness row that
+/// starts a turn (a <task-notification>, #1333) clears it, and needs-input, error and done stay the
+/// hooks'. Known gap: between Enter and Claude Code writing the prompt row, a fresh running still
+/// reads idle. The one rule of it, for the board's fetch ([`read_transcript`]) and the switch's
+/// reads ([`agent_at`], #2671); `interrupted` is asked only for a running pane with no job.
+fn esc_cut(p: &mut Pane, interrupted: impl FnOnce() -> bool) {
+    if p.state == State::Running && p.job.is_empty() && interrupted() {
+        p.state = State::Unknown;
+    }
 }
 
 /// The transcript's candidates for the work dir (#452, #462): its cwd and the git trees its tool
@@ -2400,12 +2398,9 @@ const FIELDS: &str = concat!(
     // the hooks write; a format reads the global for a pane with none (format_find), so every row
     // holds the same. Last, so no reader of Subs to Bill moves.
     concat!("\u{1f}", clean_option!("@cockpit_poll_err")),
-    // #2671: Bg the tasks that hold the turn at the last Stop, for Pane::busy, and BillMod and
-    // BillSaid the account mod's mark and what it said, from which the board foretells a restart
-    // (fleet::restarts). Last, so no reader of Subs to PollErr moves.
+    // #2671: Bg the tasks that hold the turn at the last Stop, for Pane::busy. Last, so no reader of
+    // Subs to PollErr moves.
     concat!("\u{1f}", clean_option!("@cockpit_bg")),
-    concat!("\u{1f}", clean_option!("@cockpit_bill_mod")),
-    concat!("\u{1f}", clean_option!("@cockpit_bill_said")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2459,8 +2454,6 @@ pub enum Field {
     Bill,
     PollErr,
     Bg,
-    BillMod,
-    BillSaid,
 }
 
 impl Field {
@@ -2470,7 +2463,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::BillSaid.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Bg.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
@@ -2676,8 +2669,6 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         agent_name: name_of(f[Field::AgentName.i()]),
         role: role_of(f),
         bg: bg_of(f[Field::Bg.i()]),
-        bill_mod: f[Field::BillMod.i()].into(),
-        bill_said: f[Field::BillSaid.i()].into(),
         ..Default::default()
     };
     let by = if by_cmd {
@@ -3630,13 +3621,19 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 }
 
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
-/// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, and the account
+/// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, a running turn Esc
+/// cut read as the fetch reads it ([`esc_cut`], #2671), and the account
 /// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `None` for
 /// a pane that is not there or not an agent's.
 pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    fill_subs(&mut p, &f, &transcript::roots(listed));
+    let roots = transcript::roots(listed);
+    fill_subs(&mut p, &f, &roots);
+    let (sess, path) = (p.sess.clone(), p.path.clone());
+    esc_cut(&mut p, || {
+        transcript::locate(&roots, f[Field::Transcript.i()], &sess, &path).is_some_and(|t| read_facts(&t.to_string_lossy()).interrupted)
+    });
     Some((p, account_of(&f, listed), login_of(&f, listed)))
 }
 

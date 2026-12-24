@@ -670,63 +670,28 @@ fn accounts_switch(
         Verdict::Ask(doubt) => Some(doubt),
         Verdict::Free => None,
     };
-    let on = on.filter(|n| n != accounts::UNSEEN).ok_or_else(|| {
-        found.with_pool_note(format!(
-            "the board names no account for {pane}, so the switch cannot tell which one it leaves"
-        ))
-    })?;
     // #2696: what this read saw, for the look again right before the write, and what the caller saw.
     // Its claude first: a restart unsets the pane's hook state, so a pane another run restarted
     // would read as one that started working (#2695)
+    let label = p.full_label().spelled("·");
+    let claude = crate::data::claude_id(&p);
+    let read = Read::new(pane, found, root, on, login)?;
+    let on = read.on.clone();
     let mut seen = vec![
-        crate::data::Seen::Claude(crate::data::claude_id(&p)),
+        crate::data::Seen::Claude(claude),
         crate::data::Seen::Idle { by, free: doubt.is_none() },
         crate::data::Seen::Account(on.clone()),
     ];
     seen.extend_from_slice(extra);
-    let raw = crate::data::global_option("@cockpit_pool")?;
-    let pool = accounts::pool(&raw, listed).map_err(|e| found.with_pool_note(e))?;
-    if !pool.contains(&on) {
-        return Err(format!("{pane} runs on account {on}, which @cockpit_pool leaves out, so it stays there").into());
-    }
-    let now = crate::data::sessions::now();
-    let label = p.full_label().spelled("·");
-    let marks = crate::data::tmux(&[
-        "display-message",
-        "-p",
-        "-t",
-        pane,
-        "#{pane_pid}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
-    ])
-    .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
-    let (pid, mark, said) = marks
-        .trim_end_matches('\n')
-        .split_once('\u{1f}')
-        .and_then(|(pid, rest)| Some((pid, rest.split_once('\u{1f}')?)))
-        .map(|(pid, (mark, said))| (pid, mark, said))
-        .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
+    let found = &read.found;
     let bill = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
-    let live = || {
-        crate::data::claude_proc(pid)
-            .ok_or_else(|| "claude process cannot be read, so the switch cannot tell whether it loaded the account mod".to_string())
-    };
     // #2696: the pick, and for a restart each refusal and the login check, all before any write,
     // so the match below only writes. An account claude says is not logged in is passed over and
     // the next open one picked.
     let mut passed = Vec::new();
     let (next, go) = loop {
-        let next = accounts::next_open(&pool, &on, &passed, |n| {
-            accounts::said(accounts::reading(&root, n), now, crate::data::Lines::NONE)
-        })
-        .map_err(|e| {
-            if passed.is_empty() {
-                e
-            } else {
-                format!("{e}; to log in, {}", log_in(&passed))
-            }
-        })?;
-        let way = switch_way(&next, login.as_deref(), mark, said, live).map_err(|e| format!("{pane}'s {e}"))?;
-        let why = match token_kept(way, &next)? {
+        let (next, way) = read.pick(pane, &passed)?;
+        let why = match way {
             Way::Mod => break (next, Go::Mod),
             Way::Clear => break (next, Go::Clear),
             Way::Restart(why) => why,
@@ -736,7 +701,7 @@ fn accounts_switch(
             return Err(doubt_line(pane, doubt).into());
         }
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
-        let (dir, set) = account_run(&found, &next)?;
+        let (dir, set) = account_run(found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
         let none = profiles_none().map_err(|why| refused(&why))?;
         let path = crate::data::pane_work(pane, &cwd, &at).map_err(refused)?.0.dir;
@@ -927,7 +892,7 @@ fn busy_line(pane: &str, busy: Busy) -> String {
         Busy::Job => format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to switch"),
         Busy::BgHeld => format!("{pane} has background tasks that hold its turn: switch it once they are done"),
         Busy::BgBad(v) => format!(
-            "{pane} was not switched, as @cockpit_bg reads {v:?}, not a count of tasks: send it a prompt, which clears it, then switch it once its turn is done"
+            "send {pane} a prompt, which clears @cockpit_bg, then switch it once its turn is done: @cockpit_bg reads {v:?}, not a count of tasks"
         ),
     }
 }
@@ -944,13 +909,111 @@ fn doubt_line(pane: &str, doubt: Doubt) -> String {
     )
 }
 
-/// #2671: the board's foretelling of whether `m` on `p` restarts its claude, from the account
-/// mod's mark and what it said as the fetch read them, by the switch's own rule ([`switch_way`]):
-/// `false` when the mod moves it. A claude that cannot be read restarts. The switch reads them
-/// again, and a restart it was not told yes to it refuses.
-pub(crate) fn restarts(p: &Pane) -> bool {
-    let live = || crate::data::claude_proc(&p.pid).ok_or_else(String::new);
-    !matches!(switch_way("", None, &p.bill_mod, &p.bill_said, live), Ok(Way::Mod | Way::Clear))
+/// #2671: what [`accounts_switch`] reads of a pane, after its claude and its turn, for its pick:
+/// the accounts, the folder readings are kept under, the pane's account and login account, the pool,
+/// the clock, and the pane's process with the account mod's mark and what the mod said.
+struct Read {
+    found: crate::data::accounts::Found,
+    root: std::path::PathBuf,
+    on: String,
+    login: Option<String>,
+    pool: Vec<String>,
+    now: u64,
+    pid: String,
+    mark: String,
+    said: String,
+}
+
+impl Read {
+    /// `pane`'s read, off `found` and `root`, with `on` and `login` as [`agent_at`](crate::data::agent_at)
+    /// named them. Refused, with why: no account named for the pane (with the pool's note when the
+    /// pool cannot be read, #2714), no pool or one that leaves the pane's account out, and no answer
+    /// from tmux on the pane's process and marks.
+    fn new(
+        pane: &str,
+        found: crate::data::accounts::Found,
+        root: std::path::PathBuf,
+        on: Option<String>,
+        login: Option<String>,
+    ) -> Result<Read, Unswitched> {
+        use crate::data::accounts;
+        let on = on.filter(|n| n != accounts::UNSEEN).ok_or_else(|| {
+            found.with_pool_note(format!(
+                "the board names no account for {pane}, so the switch cannot tell which one it leaves"
+            ))
+        })?;
+        let raw = crate::data::global_option("@cockpit_pool")?;
+        let pool = accounts::pool(&raw, &found.accounts).map_err(|e| found.with_pool_note(e))?;
+        if !pool.contains(&on) {
+            return Err(format!("{pane} runs on account {on}, which @cockpit_pool leaves out, so it stays there").into());
+        }
+        let marks = crate::data::tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_pid}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
+        ])
+        .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
+        let (pid, mark, said) = marks
+            .trim_end_matches('\n')
+            .split_once('\u{1f}')
+            .and_then(|(pid, rest)| Some((pid, rest.split_once('\u{1f}')?)))
+            .map(|(pid, (mark, said))| (pid.to_string(), mark.to_string(), said.to_string()))
+            .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
+        let now = crate::data::sessions::now();
+        Ok(Read {
+            found,
+            root,
+            on,
+            login,
+            pool,
+            now,
+            pid,
+            mark,
+            said,
+        })
+    }
+
+    /// #1817, #2696: the next open account of the pool after the pane's, passing over `passed`, and
+    /// the way the switch goes to it: [`switch_way`] off the mod's mark, then [`token_kept`]. The
+    /// one pick, for the switch's loop and the board's question ([`restarts`], #2671).
+    fn pick(&self, pane: &str, passed: &[String]) -> Result<(String, Way), Unswitched> {
+        use crate::data::accounts;
+        let next = accounts::next_open(&self.pool, &self.on, passed, |n| {
+            accounts::said(accounts::reading(&self.root, n), self.now, crate::data::Lines::NONE)
+        })
+        .map_err(|e| {
+            if passed.is_empty() {
+                e
+            } else {
+                format!("{e}; to log in, {}", log_in(passed))
+            }
+        })?;
+        let live = || {
+            crate::data::claude_proc(&self.pid)
+                .ok_or_else(|| "claude process cannot be read, so the switch cannot tell whether it loaded the account mod".to_string())
+        };
+        let way = switch_way(&next, self.login.as_deref(), &self.mark, &self.said, live).map_err(|e| format!("{pane}'s {e}"))?;
+        let way = token_kept(way, &next)?;
+        Ok((next, way))
+    }
+}
+
+/// #2671: whether the switch's first pick for `pane` restarts its claude, by the switch's own read
+/// and pick ([`Read::pick`]), so the board's `m` asks exactly where the switch wants `--yes`. A
+/// read or pick that fails is no restart: the switch then refuses with why, and a question would
+/// ask about nothing. A restart onto a later account, after one claude says is not logged in, is a
+/// restart too, so the first pick decides.
+pub(crate) fn restarts(pane: &str) -> bool {
+    let Ok(found) = crate::data::accounts::read() else { return false };
+    let Ok(root) = kept_root(&found.accounts) else { return false };
+    let Some((_, on, login)) = crate::data::agent_at(pane, &found.accounts) else {
+        return false;
+    };
+    Read::new(pane, found, root, on, login)
+        .and_then(|r| r.pick(pane, &[]))
+        .is_ok_and(|(_, way)| matches!(way, Way::Restart(_)))
 }
 
 /// #2671: `accounts switch %N`'s flags after the pane: `--seen <account>`, then `--yes`, each at
@@ -1994,11 +2057,10 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 #[cfg(test)]
 mod tests {
     use super::{
-        Way, account_lines, add_args, busy_line, claude_mark, doubt_line, end_of, restarts, start_args, switch_args, switch_flags,
-        switch_way,
+        Way, account_lines, add_args, busy_line, claude_mark, doubt_line, end_of, start_args, switch_args, switch_flags, switch_way,
     };
     use crate::data::accounts::STRIPPED;
-    use crate::data::{Busy, Doubt, Pane, State};
+    use crate::data::{Busy, Doubt, State};
     use std::path::Path;
 
     const T: u64 = 1_793_700_000;
@@ -2049,7 +2111,7 @@ mod tests {
             (
                 Busy::BgBad("x".into()),
                 State::Unknown,
-                "%5 was not switched, as @cockpit_bg reads \"x\", not a count of tasks: send it a prompt, which clears it, then switch it once its turn is done".into(),
+                "send %5 a prompt, which clears @cockpit_bg, then switch it once its turn is done: @cockpit_bg reads \"x\", not a count of tasks".into(),
                 "@cockpit_bg reads \"x\"",
             ),
         ];
@@ -2091,25 +2153,6 @@ mod tests {
         for bad in [&["--yes", "--seen", "2"][..], &["--yes", "--yes"], &["--seen"], &["-y"]] {
             assert_eq!(switch_flags(bad), None, "{bad:?}");
         }
-    }
-
-    /// #2671: the board foretells a restart for a claude with no loaded mark, a held one, a mod that
-    /// refused its token, and a loaded mark whose claude cannot be read.
-    #[test]
-    fn the_board_foretells_a_restart_unless_the_mod_moves_it() {
-        let p = |m: &str, s: &str| Pane {
-            bill_mod: m.into(),
-            bill_said: s.into(),
-            pid: "0".into(),
-            ..Default::default()
-        };
-        assert!(restarts(&p("", "")), "no mark");
-        assert!(restarts(&p("held", "")), "held");
-        assert!(
-            restarts(&p("loaded 1:2", "refused 2 it was answered 401")),
-            "the mod refused the token"
-        );
-        assert!(restarts(&p("loaded 1:2", "")), "a claude that cannot be read");
     }
 
     /// #2646: the claude `CLAUDE_PID` names is that pid and its start time, field 22 of its stat
