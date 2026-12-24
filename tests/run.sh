@@ -980,10 +980,12 @@ until_out() {                 # <pattern> <cmd...>
 # popup_shut <socket> <outer target> <title>: prints shut once the popup with that border title is
 # gone from the outer pane that shows the client. A key the closing popup takes is lost (#2776),
 # and what the popup's command drew is no sign: a picker leaves its alternate screen as it exits,
-# and the popup stays open until the command's last line ran. accounts_shut is tm's accounts
-# popup, titled " accounts " (scripts/tm).
+# and the popup stays open until the command's last line ran. Lines that hold "cockpit: " are left
+# out: a status-line message says that and can hold the title's word, as "the board exited" holds
+# board, and no border line does. accounts_shut is tm's accounts popup, titled " accounts "
+# (scripts/tm).
 popup_shut() {
-    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null) in
+    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null | grep -vF 'cockpit: ') in
         *"$3"*) ;;
         *) echo shut ;;
     esac
@@ -44540,6 +44542,11 @@ ol_row() {
 }
 is "#2667: a board that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row w 'cockpit: the board exited 3')"
+# cockpit-board says the line, then exits, and its popup closes as it exits: prefix f waits for
+# the board's popup to leave client 0 (#2780).
+until_out shut popup_shut "$OLO" rc:0 ' board ' ||
+    bad "the board's popup closes on client 0" "no ' board ' border on the screen" \
+        "$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0 2>/dev/null)"
 is "#2619: a panel that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row f 'cockpit: the panel exited 3')"
 # A client gone by the time the line is said is no error to display-message -c (tmux 3.8
