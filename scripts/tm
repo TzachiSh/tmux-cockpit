@@ -137,7 +137,9 @@ clean() {
 # locale may take no UTF-8. switch-client prints no answer for -u to change.
 name_tmux() { tmux -u "$@"; }
 
-list() { name_tmux list-sessions -F '#{session_name}' 2>/dev/null; }
+# The session names, through marked_read: its 1, as with no server, prints none, as no session
+# does, and the caller words its 2.
+list() { marked_read list-sessions -F '#{session_name}'; }
 
 # The one refusal of a stale board: before a verb the person asked for runs on one older than
 # TUI_MIN (#1899), and after a verb exits as tui_stale reads it. stale_fix words it (#1987).
@@ -187,12 +189,14 @@ PICK_DIR=''
 # placeholder test does nothing.
 tm_rm() { rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null; }
 restore() {  # restore NAME
-  local name=$1 rc verb arg line
+  local name=$1 rc verb arg line sessions
   need_tui "tm -r"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   cleanup_traps tm_rm
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the restore (own_tmpdir: $own_tmpdir_why)"
-  if [ -z "$(list)" ]; then
+  sessions=$(list) || [ $? != 2 ] ||
+    die "cockpit: could not read the session list: tmux cut each of three answers; nothing restored"
+  if [ -z "$sessions" ]; then
     # From /, as go's new session, for the reason given there (#1796).
     (cd / && fresh_tmux new-session -d -s "_restore$$" 2>/dev/null) ||
       die "cockpit: could not start a tmux server to restore into"
@@ -238,13 +242,15 @@ resurrect_warn() {
 # `tm -r <save>` does, so a board older than TUI_MIN is refused first, as there. With no server
 # there is nothing to warn of yet: restore() says so once its placeholder has started one.
 layouts() {
-  local rc state=''
+  local rc state='' sessions
   [ -t 0 ] || die "cockpit: tm -r with no save opens the saves picker, which needs a terminal · tm -r latest, or a save from tm --saves"
   need_tui "tm -r"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   cleanup_traps tm_rm
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the saves picker (own_tmpdir: $own_tmpdir_why)"
-  if [ -n "$(list)" ]; then
+  sessions=$(list) || [ $? != 2 ] || die "cockpit: could not read the session list: tmux cut each" \
+    "of three answers; the saves picker did not open"
+  if [ -n "$sessions" ]; then
     state=$(resurrect_state) ||
       die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
   fi
@@ -360,15 +366,16 @@ ask_name() {
 }
 
 # $TMUX survives detach, and switch-client from a detached shell hijacks some
-# other terminal's client.
+# other terminal's client. 2 when tmux cut each of three answers, which the caller words.
 in_client() {
   [ -n "${TMUX:-}" ] || return 1
-  local n
+  local n rc
   # $TMUX's last field is the session id, in a pane and in a popup (#45). A popup's
   # $TMUX_PANE is inherited from the server's start env and names some other pane.
-  n=$(tmux display-message -p -t "\$${TMUX##*,}" '#{session_attached}' 2>/dev/null)
-  [ -n "$n" ] || [ -z "${TMUX_PANE:-}" ] \
-    || n=$(tmux display-message -p -t "$TMUX_PANE" '#{session_attached}' 2>/dev/null)
+  n=$(marked_read display-message -p -t "\$${TMUX##*,}" '#{session_attached}'); rc=$?
+  [ "$rc" = 2 ] || [ -n "$n" ] || [ -z "${TMUX_PANE:-}" ] ||
+    { n=$(marked_read display-message -p -t "$TMUX_PANE" '#{session_attached}'); rc=$?; }
+  [ "$rc" != 2 ] || return 2
   [ -n "$n" ] && [ "$n" -gt 0 ] 2>/dev/null
 }
 
@@ -413,6 +420,11 @@ sid_of() {  # sid_of NAME -- that session's id, empty when there is none; marked
 
 enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is there
   local -a say=()
+  local client
+  # Read first, so a stop leaves no line waiting in the option.
+  in_client; client=$?
+  [ "$client" != 2 ] || die "cockpit: could not read whether tm runs in a tmux client: tmux cut" \
+    "each of three answers, so it did not go to the session"
   # Chained after the attach, so not through dmsg. As the load hint does (#1216), the line
   # waits in an option with each # doubled, as dmsg sends it, and a fixed format shows it:
   # no shell variable sits on a display-message line (#1096).
@@ -422,7 +434,7 @@ enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is t
     [ -z "$SAY_TO" ] || say+=(-c "$SAY_TO")
     say+=(-d 0 '#{@cockpit_attach_line}' ';' set-option -gu @cockpit_attach_line)
   fi
-  if in_client; then
+  if [ "$client" = 0 ]; then
     # -c: the client that pressed prefix+s, not another device on the same session.
     tmux switch-client ${SAY_TO:+-c "$SAY_TO"} -t "$1" "${say[@]}"
   else
@@ -461,7 +473,8 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     if [ -z "$dir" ] && is_pane "${TM_PANE:-}"; then
       pane=$TM_PANE
     elif [ -z "$dir" ]; then
-      pane=$(here_pane)
+      pane=$(here_pane) || die "cockpit: could not create session '$name': tmux cut each of three" \
+        "answers to which pane tm runs in"
     fi
     if [ -n "$pane" ]; then
       # shellcheck source=lib/workdir.sh
@@ -516,23 +529,29 @@ kill_one() {  # kill_one NAME -- 2 when tmux cut each of three session lists, wh
   [ -n "$id" ] && tmux kill-session -t "$id" 2>/dev/null && printf 'killed: %s\n' "$1" >&2
 }
 
-# The pane tm runs in: $TMUX_PANE when that pane's tty is ours, else none. A moved pane keeps
-# its birth $TMUX, and a popup inherits a leaked $TMUX_PANE that names another pane (#212).
+# The pane tm runs in: $TMUX_PANE when that pane's tty is ours, else none, as when tmux fails the
+# read. A moved pane keeps its birth $TMUX, and a popup inherits a leaked $TMUX_PANE that names
+# another pane (#212). 2 when tmux cut each of three answers, which the caller words.
 here_pane() {
   local t p
   [ -n "${TMUX_PANE:-}" ] && t=$(tty 2>/dev/null) || return 0
-  p=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}' 2>/dev/null)
+  p=$(marked_read display-message -p -t "$TMUX_PANE" '#{pane_tty}'); [ $? != 2 ] || return 2
   [ "$p" = "$t" ] && printf '%s' "$TMUX_PANE"
   return 0
 }
 
-# Yours: the popup's, else the session of the pane tm runs in (here_pane), else $TMUX's.
+# Yours: the popup's, else the session of the pane tm runs in (here_pane), none when tmux fails
+# that read, else, with no pane of its own, $TMUX's. 2, and TM_SID unset, when tmux cut each of
+# three answers, which the caller words.
 own() {
   [ -n "${TM_SID:-}" ] && return 0
   local p
-  p=$(here_pane)
-  [ -z "$p" ] || TM_SID=$(tmux display-message -p -t "$p" '#{session_id}' 2>/dev/null)
-  [ -n "${TM_SID:-}" ] || { [ -n "${TMUX:-}" ] && TM_SID="\$${TMUX##*,}"; }
+  p=$(here_pane) || return 2
+  if [ -n "$p" ]; then
+    TM_SID=$(marked_read display-message -p -t "$p" '#{session_id}') || [ $? != 2 ] || return 2
+  elif [ -n "${TMUX:-}" ]; then
+    TM_SID="\$${TMUX##*,}"
+  fi
   export TM_SID=${TM_SID:-}
 }
 
@@ -659,7 +678,9 @@ pick() {
   tui_glyphs
   while :; do
     rm -f "$d"/act "$d"/act.text "$d"/act.expect "$d"/err
-    own
+    # The kill below checks this TM_SID: a guess would let ^X kill the session tm runs in.
+    own || die "cockpit: could not read which session tm runs in: tmux cut each of three answers;" \
+      "nothing changed"
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
     is_sid "${TM_SID:-}" && a+=(--current "$TM_SID")
@@ -685,7 +706,6 @@ pick() {
         new=$(clean "$typed"); go "$new" "$(home_repo "$typed")"; return ;;
       kill-session)
         live=$(confirm "$arg" "$(side "$d/act.expect")") || return 1
-        own
         [ "$arg" != "${TM_SID:-}" ] || { refuse "$live is the session you are in; nothing killed"; return 1; }
         tmux kill-session -t "$arg" 2>/dev/null || { refuse "could not kill $live"; return 1; }
         printf 'killed: %s\n' "$live" >&2 ;;
@@ -706,7 +726,10 @@ can_pick() { [ -t 0 ] || return 1; need_tui "the sessions picker"; }
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
-  -l|--list) list; exit 0 ;;
+  -l|--list)
+    list || [ $? != 2 ] ||
+      die "cockpit: could not read the session list: tmux cut each of three answers"
+    exit 0 ;;
   --popup)   shift; popup "$@"; exit ;;
   --accounts)
     [ $# -eq 1 ] || die "cockpit: tm --accounts takes no argument"
@@ -739,10 +762,12 @@ case "${1:-}" in
       for s in "$@"; do kill_one "$(clean "$s")" || [ $? != 2 ] || krc=1; done
       exit "$krc"
     fi
-    [ -n "$(list)" ] || die "cockpit: no tmux sessions to kill"
+    sessions=$(list) || [ $? != 2 ] ||
+      die "cockpit: could not read the session list: tmux cut each of three answers; nothing killed"
+    [ -n "$sessions" ] || die "cockpit: no tmux sessions to kill"
     # In the picker ^X kills the highlighted session, twice to confirm.
     if can_pick; then pick; exit; fi
-    printf 'Kill which session?\n' >&2; list >&2
+    printf 'Kill which session?\n%s\n' "$sessions" >&2
     kill_one "$(ask_name 'Name (empty cancels): ')" || [ $? != 2 ] || exit 1
     exit 0 ;;
 esac
@@ -755,7 +780,8 @@ if [ $# -gt 0 ] && [ -n "$1" ]; then
   exit
 fi
 
-sessions=$(list)
+sessions=$(list) || [ $? != 2 ] ||
+  die "cockpit: could not read the session list: tmux cut each of three answers; nothing changed"
 # A popup always has a session, its own: only a login shell gets the offer.
 if [ -z "$sessions" ]; then
   offer
