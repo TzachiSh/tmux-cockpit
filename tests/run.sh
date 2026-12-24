@@ -3005,6 +3005,19 @@ bgcase "a shell task alone holds the pane (#1561)" running \
 # The window and session counters stay as they were too: no state is written, so no sum runs.
 bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
 bgis "#1561: a Stop with a running shell, on a running pane" running running 0
+# #1565: a held Stop records the ids of its shells and monitors, which the poller reads for a stop
+# in /tasks, and none when anything else holds beside them. The next prompt drops them.
+BGMON='{"id":"m1","type":"monitor","status":"running"}'
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGSH},$BGMON")"
+is "#1565: a Stop held by a shell and a monitor records both ids" "running|2|b1.m1" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+bgst session "$BGU"
+is "#1565: the next prompt drops the ids with the count" "|" "$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+bgst sub-reconcile "$(bgstop "$BGSH},$BGMON")"
+bgst sub-reconcile "$(bgstop "$BGSH},"'{"id":"w1","type":"workflow","status":"running"}')"
+is "#1565: a later Stop with a workflow beside the shell drops the ids" "running|2|" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+unset BGMON
 # Hand-made: no workflow payload is recorded (#1566), so the entry takes the recorded shell's
 # shape.
 bgcase "a workflow task alone holds the pane (#1561)" running \
@@ -33069,6 +33082,51 @@ av_min() {                    # av_min <PATH dir>: a poll with only that PATH ->
 is "no claude on PATH: exit 0, no write" "0 running" "$(av_min "$AVMIN3")"
 is "#2255: with claude and no jq or timeout on the minimal PATH the poll does write" \
    "0 needs-input" "$(av_min "$AVMIN")"
+av_tm kill-server >/dev/null 2>&1
+fi
+
+echo "== poller: a pane held by background tasks stopped in /tasks leaves running (#1565) =="
+# A background shell or a monitor stopped in /tasks fires no hook. Claude Code 2.1.358 writes a
+# killed task-notification line to the transcript instead, which it does not document. The poller
+# reads it for each id the held Stop recorded in @cockpit_bg_ids. The lines here are hand-made in
+# the measured shape.
+av_setup
+if need_tmux "poller held tasks"; then :; else
+av_srv held
+AVKC="$(mktmpd)/claude"; mkdir -p "$AVKC/projects/p"
+AVKT="$AVKC/projects/p/s1.jsonl"
+av_tm set-option -p -t "$AVP" @cockpit_cfg "$AVKC"
+av_tm set-option -p -t "$AVP" @cockpit_transcript "$AVKT"
+avk_note() {                  # <operation> <task id> <status>: one queue line in the transcript
+    printf '{"type":"queue-operation","operation":"%s","timestamp":"t","sessionId":"s1","content":"<task-notification>\\n<task-id>%s</task-id>\\n<status>%s</status>\\n</task-notification>"}\n' \
+        "$1" "$2" "$3" >> "$AVKT"; }
+avk_held() {                  # <state>: as a held Stop of shell b1 and monitor m1 left the pane
+    : > "$AVKT"
+    av_tm set-option -p -t "$AVP" @panestate "$1" \; set-option -p -t "$AVP" @cockpit_bg 2 \
+        \; set-option -p -t "$AVP" @cockpit_bg_ids b1.m1; }
+avk_is() {                    # <name> <want state|count|ids>: one poll, then the pane
+    av_once none.json CLAUDE_CONFIG_DIR="$AVKC" >/dev/null
+    is "$1" "$2" "$(avo @panestate)|$(avo @cockpit_bg)|$(avo @cockpit_bg_ids)"; }
+avk_held running; avk_note enqueue b1 killed
+avk_is "#1565: one of two held tasks stopped: the pane stays running" "running|2|b1.m1"
+avk_note enqueue m1 killed
+avk_is "#1565: both stopped: done, the count and the ids gone, as a Stop with none held" "done||"
+avk_held running
+avk_note enqueue b1 completed; avk_note enqueue x9 killed; avk_note remove b1 killed
+avk_note dequeue b1 killed; printf 'not json {\n' >> "$AVKT"; avk_note enqueue m1 killed
+avk_is "#1565: another status, a foreign id, a dequeue, a removal or a broken line ends nothing" \
+    "running|2|b1.m1"
+avk_held done; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+avk_is "#1565: a pane done since is refused in the server: no second done, its counts kept" \
+    "done|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @cockpit_bg_ids
+avk_is "#1565: no ids, as a workflow or a subagent among the held tasks leaves, stays running" \
+    "running|2|"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @cockpit_transcript
+avk_is "#1565: no transcript recorded: the pane stays running" "running|2|b1.m1"
+unset -f avk_note avk_held avk_is
 av_tm kill-server >/dev/null 2>&1
 fi
 
