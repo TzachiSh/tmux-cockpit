@@ -109,6 +109,8 @@ function world($: Engine, on: On, w: World = {}) {
       if (keeps > 1 && w.after !== undefined) return { ...RUN, stdout: `${w.after}\n` }
       return { ...RUN, ...w.keep }
     }
+    // the draft mark's verb, which the session start runs (draft.js, #2673): not the account mod's
+    if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'account-mod' && args[2] === 'draft') return RUN
     if (cmd?.endsWith('/../../scripts/agent-state')) {
       if (w.state === 'throw') throw new Error('spawn EACCES')
       told.push(args)
@@ -136,7 +138,9 @@ function world($: Engine, on: On, w: World = {}) {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  // What the start hook's other parts need (send.js, wakes.js), which these tests leave alone.
+  // What the start hook's other parts need (send.js, wakes.js, the draft mark's box read in
+  // draft.js), which these tests leave alone.
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
   on('session.id', () => ({ value: `sid${pane}` }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
   const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })

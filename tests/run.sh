@@ -7523,6 +7523,14 @@ tc_gone env -u TMUX_PANE TM_PANE=%99999 TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" timeou
 is "tm still goes to a session that is there from a folder that is gone (#1796)" \
    "made here" "${out#* } $("$TMUX_REAL" -L "$TC" list-clients -F '#{session_name}' 2>/dev/null |
        head -1)"
+# #2746: tmux stores each backslash of a session name doubled, so tm finds a\b as a\\b in the list.
+tcsid=$("$TMUX_REAL" -L "$TC" display-message -p -t here: '#{session_id}')
+( cd "$TCD/a" &&
+    env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" timeout 3 "$DIR/scripts/tm" 'a\b' \
+    </dev/null >/dev/null 2>&1 )
+is "#2746: tm 'a\b' makes that session and moves the client to it" 'a\\b|1' \
+   "$("$TMUX_REAL" -L "$TC" list-clients -F '#{session_name}' 2>/dev/null | head -1)|$(
+       "$TMUX_REAL" -L "$TC" list-sessions -F '#{session_name}' 2>/dev/null | grep -cxF 'a\\b')"
 # tm starts the tmux server from / (#1796): tmux 3.8 starts every later pane in the server's own
 # folder when that folder was deleted, whatever -c says. Each row runs tm with no server, from a
 # folder removed first, through a tmux that aims tm at the row's own socket, with no config. tm's
@@ -7577,7 +7585,7 @@ cat > "$TMF/tmux" <<'FAKETMUX'
 . "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TMF_LOG"
 case "$1" in
-  list-sessions)   echo '$4 target' ;;   # the session already exists, so go() skips creation
+  list-sessions)   printf '$4 target\0371\n' ;;   # the session already exists, so go() skips creation
   display-message) echo 1; exit 0 ;;
   *)               exit 0 ;;
 esac
@@ -7612,6 +7620,88 @@ is "the block's own socket file is gone once its server is killed" "none" \
 tc_up() { "$TMUX_REAL" -S "$1" has-session 2>/dev/null && echo up || echo none; }
 is "no server is left on the block's socket, in SOCKDIR or in /tmp" "none none" \
    "$(tc_up "$SOCKDIR/$TC") $(tc_left "/tmp/tmux-$(id -u)" "$TC")"
+fi
+
+echo "== tm: a new session whose answer tmux's format clock cuts (#2746) =="
+# tm made a session with new-session -P -F '#{session_id}' and read its id from that answer. tmux's
+# 100 ms format time limit can cut the answer while the session is made: tm said it could not
+# create the session, exited 1 and did not go to it. Now new-session's exit says whether it was
+# made, and tm reads the new session's id from list-sessions, each row with its end mark, again
+# when a row comes back cut. cut_server's clock is armed at J from tm's new-session on, over that
+# list-sessions too, until the attach (the stand-in tmux counts the calls in tcxn), and J walks
+# every one of them. The attach needs a terminal, so the stand-in answers it with has-session on
+# the same target. At each J: tm exits 0 and went to the session's id; or the clock cut the
+# create, no session is left and tm says it could not create it; or the clock cut -s's name, one
+# session of another name is left and tm says tmux made one it lists under no such name; or tmux
+# cut three reads and tm says it made the session but could not read the list.
+if need_tmux "tm with a cut new-session"; then :; else
+TCX="cockpit-tmcut-$$"; SOCKS="$SOCKS $TCX"; TCXD=$(mktmpd); mkdir -p "$TCXD/bin" "$TCXD/w"
+cut_server "$TCXD" "$TCX" -d -s base -x 80 -y 24 -c "$TCXD/w" 'exec sleep 300'; tcxr=$?
+if [ "$tcxr" = 2 ]; then skip_ "#2746: tm with a cut new-session ($CUT_WHY)"
+elif [ "$tcxr" != 0 ]; then
+    bad "#2746: the tm cut block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+"$TMUX_REAL" -L "$TCX" set -g default-command 'exec sleep 300'
+tcxbase=$("$TMUX_REAL" -L "$TCX" display-message -p -t base: '#{session_id}')
+cat > "$TCXD/bin/tmux" <<TCXSTUB
+#!/bin/sh
+case " \$* " in
+    *" new-session "*)
+        : > $(tq "$TCXD/log")
+        $(tq "$TCXD/cutarm") "\$(cat $(tq "$TCXD/j"))" ;;
+    *" attach-session "*)
+        $(tq "$TCXD/cutarm") 0
+        printf '%s\n' "\$*" > $(tq "$TCXD/attach")
+        shift \$((\$# - 1)); exec $(tq "$TMUX_REAL") -L $(tq "$TCX") has-session -t "\$1" ;;
+esac
+exec $(tq "$TMUX_REAL") -L $(tq "$TCX") "\$@"
+TCXSTUB
+chmod +x "$TCXD/bin/tmux"
+# <J>: tm cut<J>, the clock armed at J from its new-session on:
+# "<rc>|<id|none>|<attach>|<left>|<said>", <id> the id of the session named cut<J>, <attach> "id"
+# when tm attached to that id, <left> how many sessions other than base and cut<J> there are,
+# <said> tm's last line when it exits non-zero
+tcx_run() {
+    local rc out sid left
+    printf '%s\n' "$1" > "$TCXD/j"; rm -f "$TCXD/attach"
+    out=$(cd "$TCXD/w" && env -u TMUX -u TMUX_PANE -u TM_PANE -u TM_CLIENT PATH="$TCXD/bin:$PATH" \
+        "$DIR/scripts/tm" "cut$1" </dev/null 2>&1 >/dev/null); rc=$?
+    "$TCXD/cutarm" 0; wc -l < "$TCXD/log" | tr -d ' ' > "$TCXD/tcxn"
+    sid=$("$TMUX_REAL" -L "$TCX" list-sessions -F '#{session_id} #{session_name}' 2>/dev/null |
+        awk -v n="cut$1" '$2 == n { print $1 }')
+    left=$("$TMUX_REAL" -L "$TCX" list-sessions -F '#{session_id}' 2>/dev/null |
+        grep -cvxF -e "$tcxbase" -e "${sid:-none}")
+    out=${out##*$'\n'}
+    [ "$rc" != 0 ] || out=""
+    printf '%s|%s|%s|%s|%s' "$rc" "${sid:-none}" \
+        "$([ -n "$sid" ] && [ "$(cat "$TCXD/attach" 2>/dev/null)" = "attach-session -d -t $sid" ] &&
+            echo id || cat "$TCXD/attach" 2>/dev/null)" "$left" "$out"
+    # every session but base goes, a cut one of another name too
+    "$TMUX_REAL" -L "$TCX" list-sessions -F '#{session_id}' 2>/dev/null | grep -vxF -- "$tcxbase" |
+        while read -r s; do "$TMUX_REAL" -L "$TCX" kill-session -t "$s"; done
+}
+tcxg=$(tcx_run 1000000); TCXN=$(cat "$TCXD/tcxn" 2>/dev/null)
+is "#2746: tm NAME makes the new session and goes to the id it reads in the session list" \
+   "0|id|0|" "${tcxg%%|*}|${tcxg#*|*|}"   # the id itself left out
+tcxb=0 tcx1=""
+for tcxj in $(seq 1 "${TCXN:-0}"); do
+    tcxg=$(tcx_run "$tcxj")
+    case $tcxg in
+        "0|\$"*"|id|0|") ;;
+        "1|none||0|cockpit: could not create session 'cut$tcxj'") ;;
+        "1|none||1|cockpit: tmux made a session but lists none named 'cut$tcxj'; look in the picker") ;;
+        "1|\$"*"||0|cockpit: made session 'cut$tcxj' but could not read the session list to go to it; it is in the picker") ;;
+        *) tcxb=$((tcxb + 1)); [ -n "$tcx1" ] || tcx1="J=$tcxj [$tcxg]" ;;
+    esac
+done
+tcxg="bad=$tcxb${tcx1:+, first $tcx1}"
+[ "${TCXN:-0}" -gt 0 ] || tcxg="no clock call counted from the new-session on"
+is "#2746: a clock cut at any J from tm's new-session on: never 'could not create' with the session there" \
+   "bad=0" "$tcxg"
+unset -f tcx_run; unset TCXN tcxb tcx1 tcxj tcxg
+fi
+"$TMUX_REAL" -L "$TCX" kill-server >/dev/null 2>&1
+unset tcxr tcxbase
 fi
 
 echo "== fmt.sh: folder_fault tells a folder that is gone from one that can't be entered (#1796) =="
@@ -8243,7 +8333,7 @@ STUB
 feed '-weird name'$'\n' env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" \
     TM_LOG="$TMS/log" "$DIR/scripts/tm" >/dev/null 2>&1
 is "a leading dash never reaches tmux" \
-    "NEW new-session -d -P -F #{session_id} -s weird_name -c $PWD" "$(cat "$TMS/log")"
+    "NEW new-session -d -s weird_name -c $PWD" "$(cat "$TMS/log")"
 # A bidi, line or paragraph separator or C1 character typed in the name is dropped, as the
 # board's clean_name drops it (#1888). C.UTF-8: [[:cntrl:]] holds C1 only in a UTF-8 locale.
 for row in "U+202E|\xe2\x80\xae" "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9" "U+0085|\xc2\x85"; do
@@ -8251,7 +8341,7 @@ for row in "U+202E|\xe2\x80\xae" "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9" "U+
     feed "$(printf 'a%bb' "${row#*|}")"$'\n' env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" \
         LC_ALL=C.UTF-8 TM_LOG="$TMS/log" "$DIR/scripts/tm" >/dev/null 2>&1
     is "a typed ${row%%|*} is dropped from the name" \
-        "NEW new-session -d -P -F #{session_id} -s ab -c $PWD" "$(cat "$TMS/log")"
+        "NEW new-session -d -s ab -c $PWD" "$(cat "$TMS/log")"
 done
 # Cancelling the prompt used to create a session named "": ask_name's exit
 # only left its $(...) subshell, so go ran with an empty name (#132).
@@ -8266,8 +8356,9 @@ rm -rf "$TMS"
 echo "== tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5) =="
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
 # attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
-# server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
-# up: TM_SERVER, or a new session logged. A stub cockpit-tui answers --version with TUI_MIN,
+# server it starts. show-options -g answers TM_OPTS once a server is up: TM_SERVER, or a new
+# session logged. So does go's list-sessions read, each row with its end mark: alpha as $1, and
+# each new session as $9. A stub cockpit-tui answers --version with TUI_MIN,
 # or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
 # cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS they got to CT_GLYPHS_OUT. The
@@ -8279,7 +8370,13 @@ cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
 . "$TMUX_STUB_FLAGS"
 case "$1" in
-  list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
+  list-sessions)  case $3 in
+                    *'#{pid}') { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
+                               [ -z "${TM_SERVER:-}" ] || printf '$1 alpha\0371\n'
+                               awk '$1 == "NEW" { for (i = 2; i < NF; i++)
+                                   if ($i == "-s") printf "$9 %s\0371\n", $(i + 1) }' "$TM_LOG" ;;
+                    *)         [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
+                  esac ;;
   show-option)    case $* in
                     'show-option -gqv @cockpit_glyphs') printf '%s\n' "${TM_GLYPHS:-}" ;;
                     'show-option -gqv @cockpit_menu_bound') printf '%s\n' "${TM_MENU:-}" ;;
@@ -8292,8 +8389,7 @@ case "$1" in
                   for v in CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET \
                       CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_EFFORT \
                       CLAUDE_CONFIG_DIR; do [ -z "${!v+x}" ] || printf '%s\n' "$v"
-                  done > "$TM_LOG.env"
-                  [ "$2 $3" != '-d -P' ] || printf '$9\n' ;;
+                  done > "$TM_LOG.env" ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
   set-option)     printf 'SET %s\n' "$*" >> "$TM_LOG" ;;
   attach-session|switch-client) printf 'ATTACH %s\n' "$*" >> "$TM_LOG"
@@ -8586,7 +8682,7 @@ unset tm_int
 feed 'piped'$'\n' env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
     COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$DIR/scripts/tm" >/dev/null 2>&1
 is "without a terminal there is no offer, and the piped name makes the session" \
-   "NEW new-session -d -P -F #{session_id} -s piped -c $PWD claudecode=unset" "$(sed -n 1p "$TMR/log")"
+   "NEW new-session -d -s piped -c $PWD claudecode=unset" "$(sed -n 1p "$TMR/log")"
 # No decision was made, so the first client is still told of a save from before the start.
 is "and nothing marks the restore decided" "" "$(grep '@cockpit_restore_decided' "$TMR/log")"
 # #1791: the server a new session starts takes none of one Claude session's variables, and a
@@ -8632,7 +8728,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
     is "and ↵ restores it" "TUI layout pinned action=
 TUI layout restore 1795951160000-manual.json action=set" "$(grep '^TUI layout' "$TMR/log")"
     tmo 'n\nfresh\n' >/dev/null
-    is "n goes on to the name prompt" "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+    is "n goes on to the name prompt" "NEW new-session -d -s fresh -c $PWD claudecode=unset" \
        "$(grep '^NEW' "$TMR/log")"
     is "and restores nothing" "" "$(grep '^TUI layout restore' "$TMR/log")"
     # The answer was the decision: the client tm attaches is not told of the save again.
@@ -8660,7 +8756,7 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     esac
     unset tm_row
     is "...and goes on to the name prompt" \
-       "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+       "NEW new-session -d -s fresh -c $PWD claudecode=unset" \
        "$(grep '^NEW' "$TMR/log")"
     # A layout pinned that gives no answer, as on a slow or stuck drive under the state folder
     # (#2688): the offer asks it within TUI_LOCK_BOUND, says so, offers nothing and goes on to the
@@ -8675,7 +8771,7 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
         *) tm_pins=$out ;;
     esac
     is "a layout pinned that does not answer within its bound: tm says so, offers nothing and asks for a name" \
-       "said|0|fast|NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+       "said|0|fast|NEW new-session -d -s fresh -c $PWD claudecode=unset" \
        "$tm_pins|$(grep -c Restore <<< "$out")|$tm_pinf|$(grep '^NEW' "$TMR/log")"
     is "and the server tm then starts is not marked decided" "" \
        "$(grep '@cockpit_restore_decided' "$TMR/log")"
@@ -15989,14 +16085,30 @@ fi
 
 echo "== tm: a name tmux cannot target, and the popup's own client =="
 # tmux reads "=\$5x" as a session id, so every -t "=NAME" missed such a session
-# and tm made a duplicate (review of #210). A fake tmux logs what tm asks for.
+# and tm made a duplicate (review of #210). A fake tmux logs what tm asks for. Its list-sessions
+# rows end in \037 and a pid, as tm asks: without it, as when tmux's format time limit cuts a row
+# (#2746), for the answers after the first TF_CUT_FROM up to the TF_CUT-th, and for every answer
+# after a new-session with TF_CUT_NEW. With TF_CUT_EMPTY such an answer is $5x's row whole and
+# plain's cut to nothing. With TF_FAIL_NEW each list-sessions after a new-session fails.
 TF=$(mktmpd)
 cat > "$TF/tmux" <<'STUB'
 #!/bin/sh
 . "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TF_LOG"
 case "$1" in
-  list-sessions)   printf '%s\n' '$7 $5x' '$8 plain' ;;
+  list-sessions)   n=$(grep -c '^list-sessions' "$TF_LOG")
+                   if [ -n "${TF_FAIL_NEW:-}" ] && grep -q '^new-session' "$TF_LOG"; then
+                       exit 1
+                   elif { [ "$n" -gt "${TF_CUT_FROM:-0}" ] && [ "$n" -le "${TF_CUT:-0}" ]; } ||
+                       { [ -n "${TF_CUT_NEW:-}" ] && grep -q '^new-session' "$TF_LOG"; }; then
+                       if [ -n "${TF_CUT_EMPTY:-}" ]; then
+                           printf '%s\037%s\n\n' '$7 $5x' 1
+                       else
+                           printf '%s\n' '$7 $5x' '$8 plain'
+                       fi
+                   else
+                       printf '%s\037%s\n' '$7 $5x' 1 '$8 plain' 1
+                   fi ;;
   display-message) echo 1 ;;
 esac
 exit 0
@@ -16023,6 +16135,50 @@ is "and tm -k \$5x kills it by id" "kill-session -t \$7" "$(grep '^kill' "$TF/lo
 tfrun env TMUX=/tmp/fake,1,8 TM_CLIENT=/dev/pts/9 "$DIR/scripts/tm" plain
 is "the popup's switch goes to its own client" "switch-client -c /dev/pts/9 -t \$8" \
     "$(grep '^switch' "$TF/log")"
+# tfout <command...> -- as tfrun: "<rc>|<its last line>"
+tfout() {
+    local out rc
+    : > "$TF/log"
+    out=$(env -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" "$@" </dev/null 2>&1); rc=$?
+    printf '%s|%s' "$rc" "${out##*$'\n'}"
+}
+tfrun env -u TMUX TF_CUT=2 "$DIR/scripts/tm" plain
+is "#2746: two cut session lists are read again, and the third finds plain by id" \
+   "attach-session -d -t \$8|3" "$(grep '^attach' "$TF/log")|$(grep -c '^list-sessions' "$TF/log")"
+is "#2746: three cut session lists stop tm NAME: exit 1, says so, nothing made" \
+   "1|cockpit: could not read the session list: tmux cut each of three answers; nothing changed|3|0" \
+   "$(tfout env -u TMUX TF_CUT=3 "$DIR/scripts/tm" plain)|$(grep -c '^list-sessions' "$TF/log")|$(
+       grep -c '^new-session' "$TF/log")"
+is "#2746: and stop tm -k NAME: exit 1, says so, nothing killed" \
+   "1|cockpit: could not read the session list: tmux cut each of three answers, so 'plain' is not killed|0" \
+   "$(tfout env -u TMUX TF_CUT=3 "$DIR/scripts/tm" -k plain)|$(grep -c '^kill' "$TF/log")"
+# The list's last row cut to nothing is a cut answer too, though $() drops a last empty line.
+tfrun env -u TMUX TF_CUT=2 TF_CUT_EMPTY=1 "$DIR/scripts/tm" plain
+is "#2746: a session list whose last row is cut to nothing is read again, and the third finds plain" \
+   "attach-session -d -t \$8|3|0" \
+   "$(grep '^attach' "$TF/log")|$(grep -c '^list-sessions' "$TF/log")|$(grep -c '^new-session' "$TF/log")"
+is "#2746: tm -k a b c with b's three lists cut: kills a and c, says b is not killed, exits 1" \
+   "killed: plain|cockpit: could not read the session list: tmux cut each of three answers, so 'nosuch' is not killed|killed: \$5x|1|kill-session -t \$8 kill-session -t \$7" \
+   "$(: > "$TF/log"; env -u TMUX -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" TF_CUT_FROM=1 TF_CUT=4 \
+       "$DIR/scripts/tm" -k plain nosuch '$5x' </dev/null 2>&1 | tr '\n' '|'; echo "${PIPESTATUS[0]}")|$(
+       grep '^kill' "$TF/log" | paste -sd ' ')"
+# tm -k with no name lists the sessions twice, then asks: its two reads come whole, and the three
+# of the name it reads are cut.
+is "#2746: tm -k with no name and a typed name whose three lists are cut: exit 1, says so, nothing killed" \
+   "1|cockpit: could not read the session list: tmux cut each of three answers, so 'plain' is not killed|0" \
+   "$(: > "$TF/log"; out=$(feed $'plain\n' env -u TMUX -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" \
+       TF_CUT_FROM=2 TF_CUT=5 "$DIR/scripts/tm" -k 2>&1); printf '%s|%s' "$?" "${out##*$'\n'}")|$(
+       grep -c '^kill' "$TF/log")"
+is "#2746: a new session whose three lists come back cut: exit 1, says it is made and where, no attach" \
+   "1|cockpit: made session 'fresh' but could not read the session list to go to it; it is in the picker|0" \
+   "$(tfout env -u TMUX TF_CUT_NEW=1 "$DIR/scripts/tm" fresh)|$(grep -c '^attach' "$TF/log")"
+is "#2746: a new session whose list read then fails: exit 1, says tmux did not answer or it closed, no attach" \
+   "1|cockpit: made session 'fresh' but could not read the session list: tmux did not answer, or the session has closed|0" \
+   "$(tfout env -u TMUX TF_FAIL_NEW=1 "$DIR/scripts/tm" fresh)|$(grep -c '^attach' "$TF/log")"
+# The stand-in's list never names a new session, as when the clock cuts -s's name.
+is "#2746: a new session the list does not name: exit 1, says tmux made one, look in the picker, no attach" \
+   "1|cockpit: tmux made a session but lists none named 'fresh'; look in the picker|0" \
+   "$(tfout env -u TMUX "$DIR/scripts/tm" fresh)|$(grep -c '^attach' "$TF/log")"
 
 echo "== install.sh --hooks merges additively =="
 # --hooks also installs the mod through claude's plugin CLI (#1420), and the suite's own claude
@@ -30489,6 +30645,7 @@ printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 
     set -p -t "$aswp" @cockpit_bill_mod loaded \; \
     set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' \; \
     set -p -t "$aswp" @cockpit_title 'a#[reverse]b' \; set -g @cockpit_switch auto \; \
+    set -p -t "$aswp" @cockpit_claude_pid 7:7 \; set -p -t "$aswp" @cockpit_draft '0 7:7' \; \
     set -g display-time 0 >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
     >/dev/null
@@ -30515,8 +30672,63 @@ case "$aswcap" in
     *) bad "$aswrow" "... 3 closed <d>$aswm" \
             "$(printf '%s\n' "$aswcap" | grep -F 'moved from' | tail -n 1)" ;;
 esac
+# #2673: auto mode restarts a pane only while its draft mark, which the account mod writes, reads
+# 0 for the claude the pane runs, its @cockpit_claude_pid 7:7, and its turn is over, all read in the
+# restart's own tmux call. The pane is the done claude on 3 as above, its mark 1 (a prompt being
+# typed), unset (a claude without the mod's mark), 0 for another claude (one the pane no longer
+# runs), or 0 with a tmux on COCKPIT_TMUX that writes ASW_FO as ASW_FV right before the call that
+# would restart it: a mark of 1, as a key pressed after a check made before that call, or a
+# @panestate running, as a prompt sent then. Each pane keeps its process, and the log's last line
+# says why.
+cat > "$aswd/flip-tmux" <<ASWEOF
+#!/bin/sh
+[ "\$1 \$2" != "-u if-shell" ] || $(tq "$TMUX_REAL") -L $(tq "$ASW") set -p -t $(tq "$aswp") "\$ASW_FO" "\$ASW_FV"
+exec $(tq "$TMUX_REAL") "\$@"
+ASWEOF
+chmod +x "$aswd/flip-tmux"
+# <mark|-> [option value]: the pane done on 3 with that mark, or none for -, then accounts auto on
+# it, through flip-tmux writing that option as that value when given: its pid kept or not, then
+# the log's last line after its time
+asw_draft() {
+    local was
+    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
+        set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
+        set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
+        set -p -t "$aswp" @cockpit_bill_mod loaded \; \
+        set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' >/dev/null 2>&1
+    if [ "$1" = - ]; then "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_draft >/dev/null 2>&1
+    else "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_draft "$1" >/dev/null 2>&1; fi
+    until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
+        >/dev/null
+    was=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" COCKPIT_LOG="$aswd/log" \
+        ${2:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$2" ASW_FV="$3"} TMUX="$SOCKDIR/$ASW,0,0" \
+        "$COCKPIT_TUI_BIN" accounts auto "$aswp" \
+        >/dev/null 2>&1
+    if [ "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)" = "$was" ]; then
+        printf 'kept|'
+    else
+        printf 'restarted|'
+    fi
+    tail -n 1 "$aswd/log" 2>/dev/null | cut -d' ' -f2- | sed 's/stays, 3 closed [^:]*:/stays, 3 closed <d>:/'
+}
+aswrule="; auto mode restarts no pane someone may be typing in, and m restarts it by hand"
+aswleft="accounts auto $aswp: stays, 3 closed <d>: $aswp was not restarted under main:"
+is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that a prompt is typed" \
+    "kept|$aswleft a prompt is being typed in it$aswrule" "$(asw_draft '1 7:7')"
+is "#2673: auto mode restarts no pane with no draft mark, and logs that nobody can tell" \
+    "kept|$aswleft its claude has no draft mark from the account mod, so nobody can tell whether someone types in it$aswrule" \
+    "$(asw_draft -)"
+is "#2673: a draft mark that turns 1 before the restart's own tmux call leaves the pane" \
+    "kept|$aswleft a prompt is being typed in it$aswrule" "$(asw_draft '0 7:7' @cockpit_draft '1 7:7')"
+is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane no longer runs" \
+    "kept|$aswleft its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it$aswrule" \
+    "$(asw_draft '0 7:8')"
+is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
+    "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
+    "$(asw_draft '0 7:7' @panestate running)"
 end_block "$aswd" -L "$ASWO" -L "$ASW"
-unset -f asw_run
+unset -f asw_run asw_draft
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
@@ -31276,6 +31488,8 @@ chmod +x "$ammd/low"
 is "#2797: account-mod on a board below TUI_MIN writes nothing, its gate unasked, and exits 2 with the fix" \
     "agent-state account-mod: cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on), so loaded was not written|rc=2 $amma=/ $ammb=/" \
     "$(AMM_PID="$ammpid" AMM_BIN="$ammd/low" amm_run "$amma" loaded) $(amm_opts)"
+"$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
+    set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 # #2797: a board whose hook knows no launch, as an older board's, and one on another hook ABI,
 # which refuses every hook verb with 3, write no word and exit 2 with the fix. The ABI and its fix
 # come from scripts/lib/tui.sh, so a bump of HOOK_ABI needs no edit here (#2672).
@@ -31295,12 +31509,14 @@ unset amm_ha amm_am
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 unset -f ammg
-ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|rc=1'
+ammu='agent-state account-mod: usage: account-mod %N loaded|held|on <account>|refused <account> <why>|draft 0|1|-|rc=1'
 ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
 ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
-ammo="$ammo $(amm_run "$amma" on) $(amm_run "$amma" refused 2) $(amm_opts)"
-is "account-mod refuses a word it does not know and writes nothing (#1817)" \
-    "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/" "$ammo"
+ammo="$ammo $(amm_run "$amma" on) $(amm_run "$amma" refused 2)"
+ammo="$ammo $(amm_run "$amma" draft 2) $(amm_run "$amma" draft) $(amm_opts)"
+ammo="$ammo $("$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_draft}' 2>/dev/null | paste -sd' ')"
+is "account-mod refuses a word it does not know and writes nothing (#1817, #2673)" \
+    "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/ $amma= $ammb=" "$ammo"
 # The second pane's bill stays: held unsets the first pane's alone.
 "$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_bill 2 \; set -p -t "$amma" @cockpit_bill_file "$ammd/t" \; \
     set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$ammb" @cockpit_bill 3 >/dev/null 2>&1
@@ -39746,7 +39962,7 @@ HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
-printf '#!/bin/sh\n. "$TMUX_STUB_FLAGS"\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
+printf '#!/bin/sh\n. "$TMUX_STUB_FLAGS"\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) printf "%%s\\037%%s\\n" alpha 1 ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
 { printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   printf 'printf "new-session -\\n" > "$COCKPIT_ACTION"\n'
   printf 'printf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n'; } > "$HR/ct"
@@ -40420,8 +40636,20 @@ echo "== agent-state session: a nested claude -p leaves the pane's session id (#
 # Since #1992 a nested claude -p's hooks stop at the launch gate, before session or Stop's
 # sub-reconcile runs a plugin: the Rust gate inside those verbs is hook::tests' unit test.
 if need_tmux "agent-state session under a nested claude -p"; then :; else
-NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h"
+NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h" "$NSD/cut"
 cp "$(command -v bash)" "$NSD/bin/claude"
+# #2673: a tmux first on PATH under which a call that writes @cockpit_draft loses its sets, as when
+# tmux's format time limit cuts both copies, which -q hides: the call runs on from its
+# display-message, or does nothing when it has none.
+cat > "$NSD/cut/tmux" <<'EOF_CUT'
+#!/bin/sh
+case " $* " in
+    *" @cockpit_draft "*) while [ $# -gt 0 ] && [ "$1" != display-message ]; do shift; done
+        [ $# -gt 0 ] || exit 0 ;;
+esac
+exec "$NS_TMUX" "$@"
+EOF_CUT
+chmod +x "$NSD/cut/tmux"
 cat > "$NSD/ns.sh" <<'EOF_NS'
 # This runs in a bash of its own, with no feed: <<< hands the payload over whole before the
 # hook starts, so a hook that stops at the launch gate cuts no writer off (#1861).
@@ -40456,6 +40684,18 @@ case $1 in
             printf '%s ' "$?" >> "$NS_MARK.rc"
         done
         echo ok > "$NS_MARK"; exit 0 ;;
+    dr) env -u CLAUDE_PID "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.bad"
+        echo "$?" > "$NS_MARK.badrc"
+        CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.own"
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -d
+        tmux show-options -pqv -t "$TMUX_PANE" @cockpit_draft > "$NS_MARK.kept"
+        CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft - 2>> "$NS_MARK.own"
+        echo "$?" > "$NS_MARK.unrc"; echo ok > "$NS_MARK" ;;
+    -d) CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 0 2> "$NS_MARK.err"
+        echo "$?" > "$NS_MARK.rc"; exit 0 ;;
+    dk) NS_TMUX=$(command -v tmux) PATH="${NS_SH%/*}/cut:$PATH" CLAUDE_PID=$$ \
+            "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.err"
+        echo "$?" > "$NS_MARK.rc"; echo ok > "$NS_MARK" ;;
 esac
 exec sleep 600
 EOF_NS
@@ -40516,7 +40756,30 @@ ns_b8=$(tmux display -p -t "$NSP8" '#{@cockpit_bill_mod}|#{@cockpit_bill_said}')
 is "a nested claude -p's account-mod words leave the marks of the pane's own claude (#2797)" \
     "loaded $ns_c8|on 2|rc 3 3 3 |3|own" \
     "${ns_b8%%:*}|${ns_b8#*|}|rc $(cat "$NSD/m8.rc")|$(grep -c 'a nested claude marks nothing' "$NSD/m8.err")|own$(cat "$NSD/m8.own")"
-for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8"; do tmux kill-window -t "$ns_p"; done
+# #2673: the draft mark is one more account-mod word, behind the same launch gate. The pane's own
+# claude first writes it with no CLAUDE_PID, which names no claude: exit 1 and why. Then it writes
+# 1 for itself, and a claude -p it runs, which inherited TMUX_PANE, writes 0 for its own pid: the
+# pane keeps the 1 that names its own claude, and the claude -p's word exits 3 with its line.
+# Last the pane's own claude writes -, which unsets the mark.
+NSP9=$(ns_pane "$NSD/m9" - dr)
+until_file "$NSD/m9" ok
+ns_m9=$(cat "$NSD/m9.kept")
+ns_c9=$(tmux display -p -t "$NSP9" '#{pane_pid}')
+is "#2673: account-mod draft with no CLAUDE_PID writes nothing, exits 1 and says why" \
+    "rc 1:1" "rc $(cat "$NSD/m9.badrc"):$(grep -c 'CLAUDE_PID is not set, so draft was not written' "$NSD/m9.bad")"
+is "#2673: a nested claude -p's draft mark leaves the 1 of the pane's own claude" \
+    "1 $ns_c9:rc 3:empty own:a nested claude marks nothing" \
+    "${ns_m9%%:*}:rc $(cat "$NSD/m9.rc"):empty own$(cat "$NSD/m9.own"):$(grep -o 'a nested claude marks nothing' "$NSD/m9.err")"
+is "#2673: account-mod draft - unsets the draft mark" "rc 0:" \
+    "rc $(cat "$NSD/m9.unrc"):$(tmux show-option -pqv -t "$NSP9" @cockpit_draft)"
+# #2673: the pane's own claude writes 1 under the cutting tmux: the call reads the mark back, finds
+# none, exits 4 and says what it read, and the pane keeps no mark.
+NSP10=$(ns_pane "$NSD/m10" - dk)
+until_file "$NSD/m10" ok
+is "#2673: account-mod draft whose sets tmux lost exits 4 and says what the mark reads" \
+    "rc 4:1:" \
+    "rc $(cat "$NSD/m10.rc"):$(grep -cF "reads [] on $NSP10, so draft 1 was not written" "$NSD/m10.err"):$(tmux show-option -pqv -t "$NSP10" @cockpit_draft)"
+for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8" "$NSP9" "$NSP10"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
