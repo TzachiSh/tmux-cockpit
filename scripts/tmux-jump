@@ -35,6 +35,8 @@ fi
 # agent by the board's rule (#2718). When the board cannot give it, the client is told why and
 # nothing moves. Exit 0 after it: the key runs this by run-shell with no -b, which shows a job
 # that exits non-zero in the pane's view mode and takes the user's keys until q (#493).
+# tui_panes arms no trap: tui_panes_rm removes its temp file however this script ends.
+cleanup_traps tui_panes_rm
 if ! tui_panes id,state,review; then
     say_to "$client" "cockpit: tmux-jump moved nothing: $REPLY"
     exit 0

@@ -47,6 +47,8 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 `@cockpit_resume_dir` (the folder the session started in, which a layout save keeps),
 `@cockpit_claude_pid` (the claude process the session hook named at its `SessionStart`),
 `@cockpit_fresh` (that claude while it has started no turn, which the switch reads, #2671),
+`@cockpit_made` (the mark the board's resume sets on the pane it splits, and unsets once
+`cockpit-tui panes` finds it, #2746),
 `@thm_*`.
 
 Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and
@@ -61,15 +63,16 @@ describes.
 | variable | does |
 |----------|------|
 | `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout, except `layout restore`'s, which then goes nowhere |
-| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037`. Each call waits up to 2 s (`TMUX_WAIT`): past that the client is killed with its process group and the call fails as for a server that is gone, and `COCKPIT_LOG` gets `tmux <command> did not answer in 2 s, killed`, the command's first word and no more of its argv. A write tmux took before the kill still lands, though its caller sees it fail |
+| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037`. Each call waits up to 2 s (`TMUX_WAIT`): past that the client is killed with its process group and the call fails as for a server that is gone, and `COCKPIT_LOG` gets `tmux did not answer <command> in 2 s, killed`, the command's first word and no more of its argv. A write tmux took before the kill still lands, though its caller sees it fail |
 | `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value: a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
-| `COCKPIT_LOG` | append target. `scripts/cockpit-board`, `scripts/cockpit-panel`, `scripts/tm`'s accounts picker and the poller's start (its `run-shell -b` job, from the tmux server's environment) set it by `tui_log` (`scripts/lib/xdg.sh`): to the one they were started with, else to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), and `tui_log` makes its folder. With neither, each refuses to start the binary, the poller's start in `@cockpit_poll_err` (docs/reference/states.md, #2544) |
+| `COCKPIT_LOG` | append target. `scripts/cockpit-board`, `scripts/cockpit-panel`, `scripts/tm`'s accounts picker and the poller's start (its `run-shell -b` job, from the tmux server's environment) set it by `tui_log` (`scripts/lib/xdg.sh`), and the hooks' `hook_run` (`scripts/lib/tui.sh`, #2699) by `hook_log` (`scripts/lib/hook.sh`), which under the env scrub names none unless `scrub_state` took the tmux server's folder: to the one they were started with, else to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), and cockpit-tui makes its folder when it has a line to write, cockpit-board and cockpit-panel before they append to it (`log_dir`, #2699). With neither, each refuses to start the binary, the poller's start in `@cockpit_poll_err` (docs/reference/states.md, #2544), but `hook_run`, which runs the hook with no log |
 | `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`), a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
 | `COCKPIT_MANAGED_DIR` | the folder of Claude Code's managed settings that the `apiKeyHelper` check reads (default `/etc/claude-code`, where Claude Code reads them on Linux), a test seam. The check reads `managed-settings.json` and the `*.json` drop-ins in `managed-settings.d/` there (#2606) |
 | `COCKPIT_READONLY` | any non-empty value: never write to a tmux server, the pid included. The panel wrapper then pastes and sends nothing and logs what it would have done |
 | `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
 | `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b`, the one goto's `switch-client -c` moves. Empty, or holding a control character, is none, and then a goto to a pane in another worktree moves nothing and says so in the popup (#2590) |
 | `COCKPIT_TMUX_REVIEW` | set by `scripts/agent-state` for its hook verbs: the `tmux-review` beside the script's real file, which the review-gate plugin runs at a `Stop` for the ◆. Unset or empty, the plugin keeps the mark, and its reason reads `tmux-review cannot run: COCKPIT_TMUX_REVIEW is not set` |
+| `COCKPIT_MSG` | set by `scripts/agent-state` for its hook verbs: the `cockpit-msg` beside the script's file, which the start note of a resumed or cleared session names as the command that lists its mail (#2672). Unset or empty, the session verb fails with `COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg`, and the note keeps only its process sentences, when it has them |
 | `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier. The panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers, `prefix i`'s `scripts/cockpit-info` among them, set it from `@cockpit_glyphs`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it |
 | `COCKPIT_CLAUDE` | the panel's `claude` binary. Unset is `claude` on `PATH` |
 | `COCKPIT_PANEL_TIMEOUT` | seconds before the panel kills its `claude -p` call. Default 120 |
@@ -237,7 +240,7 @@ its time, switch, folders and fault. `--json` prints the lines as the file holds
 session id, a pane id, whose `@cockpit_session` names the session, or nothing for the pane it runs
 in. It reads its own environment's `XDG_STATE_HOME`. A hook under the env scrub writes to the tmux
 server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that is no trace line
-of this version (`schema_version` 4) is skipped and counted on stderr.
+of this version (`schema_version` 5) is skipped and counted on stderr.
 A session with no trace file prints nothing and
 says so on stderr. It writes nothing.
 
@@ -279,7 +282,8 @@ in its session's list (#1658, the same section).
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
   session's end it deletes nothing either: the session's log stays, and so do the logs and lists
   nobody wrote for 7 days, as that sweep is the plugin's. The trace's own sweep still runs.
-  `session` off saves no session id, folder or transcript on the pane. `pane-state` off leaves a
+  `session` off saves no session id, folder or transcript on the pane, and makes no /clear link in
+  `msg/` (#2676). `pane-state` off leaves a
   finished lead on done when a teammate idles, and a pane's state as it is at a prompt, a
   subagent's start or a tool call's start or end. `review-gate` off leaves the ◆ and its reason
   as they are at each `Stop`, keeps no rewake count, ends no turn and hands over no queued review,

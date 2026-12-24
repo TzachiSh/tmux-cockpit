@@ -130,7 +130,8 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 
 /// The tmux calls, in order, for `seen` on `pane` after the read `had`. `full` is false for a
 /// Stop: the id alone, with no folder and no record. `folder` names a folder the hook
-/// saw ([`crate::data::folder_name`] at the edge).
+/// saw ([`crate::data::folder_name`] at the edge). The list says what each write is, and the
+/// #2774 paragraph below the order they go in.
 ///
 /// - @cockpit_dir_before (#323), the folder as this session found it, which the pane-state plugin
 ///   puts back at SessionEnd ([`record`]): written once, by the first hook with none. "=" and the
@@ -157,7 +158,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
-/// - Last, [`crate::panestate::FRESH`] (#2671), the one write of it: set to the claude a launch
+/// - [`crate::panestate::FRESH`] (#2671), the one write of it, after @cockpit_claude_pid: set to the claude a launch
 ///   ([`Seen::launch`]) names when that is another process than the one @cockpit_claude_pid named,
 ///   as a new process runs no task yet. Any other SessionStart leaves it. One of the same process,
 ///   as at /clear, /resume or /branch, finds it gone once a turn has run, as every write of running
@@ -167,41 +168,50 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///
 /// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
 /// ([`crate::branch::semi_esc`]).
+///
+/// #2774: the writes go in two parts, in one tmux call with the state write after them
+/// (`panestate::send_with`). tmux expands each option's name as a format whose time limit can cut
+/// it: a plain set then fails and drops the rest of the call. So the short writes come first, each
+/// twice with `-q` ([`crate::data::twice_q`]): a new id's two unsets and the id, then the bill's
+/// unsets, @cockpit_claude_pid and @cockpit_fresh. One call takes one cut, and the other copy lands, so no cut
+/// leaves a new claude the bill or the id of the one before. The writes that hold a path come
+/// after them, once and plain: @cockpit_resume_dir and the bump, @cockpit_dir_before,
+/// @cockpit_dir, @cockpit_cwd with @cockpit_folder, and @cockpit_transcript. A second copy of each
+/// would grow the call by every path again, and a SessionStart with a folder of about 2 KB would
+/// pass the 16384 bytes tmux's client takes in one command, as a 2235-byte one did. A cut on one
+/// of them fails the call, as it did before #2774: it drops the path writes after it and the state
+/// write, the dispatcher skips the state's check and the hook fails, which tui.log says. When
+/// @cockpit_cwd is lost, the next prompt writes @cockpit_dir and @cockpit_cwd again, as the folder
+/// no longer matches it, and the next hook with a transcript writes that again. A cut on
+/// @cockpit_folder alone leaves @cockpit_cwd matching, so the name waits for the next move to
+/// another folder or new id. @cockpit_resume_dir
+/// and the bump, which only a new id or a launch writes, stay lost, so @cockpit_dir_before stands
+/// after them, where a cut on it cannot take them too, and before @cockpit_dir. The bump's
+/// run-shell is single: a second copy would bump twice, and a cut on it loses only its own bump,
+/// never what follows (tmux 3.8, probed). The bump's own set carries -q (`ls_bump` in cockpit.tmux,
+/// #2791), so a cut on its option name ends only that set: the seq stays as it was, its save still
+/// runs, and the call goes on.
+///
+/// No read back follows, as accounts switch's does: it would add a tmux call to every hook that
+/// writes. What is left is two stalls in one call that cut both copies of one short write: an
+/// unset of the bill lost that way leaves the old bill with no word. A pane gone since the event
+/// takes the `-q` writes quietly and fails the call at its first plain set, as before.
 pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&str) -> String) -> Vec<Vec<String>> {
     let set = |opt: &str, v: String| -> Vec<String> {
-        ["set-option", "-p", "-t", pane, opt]
-            .map(String::from)
+        crate::data::twice_q(pane, &[(opt, Some(v.as_str()))])
             .into_iter()
-            .chain([v])
+            .map(String::from)
             .collect()
     };
-    let unset = |opt: &str| -> Vec<String> { ["set-option", "-pu", "-t", pane, opt].map(String::from).to_vec() };
+    let unset = |opt: &str| -> Vec<String> { crate::data::twice_q(pane, &[(opt, None)]).into_iter().map(String::from).collect() };
+    let plain = |opt: &str, v: String| -> Vec<String> { ["set-option", "-p", "-t", pane, opt, v.as_str()].map(String::from).to_vec() };
     let mut c: Vec<Vec<String>> = Vec::new();
-    if full && !had.rec {
-        c.push(set("@cockpit_dir_before", crate::branch::semi_esc(format!("={}", had.was))));
-    }
+    // the short writes, each twice with -q
     let new = seen.sid.as_ref().filter(|s| **s != had.cur);
     if let Some(sid) = new {
         c.push(unset("@cockpit_transcript"));
         c.push(unset("@cockpit_resume_dir"));
         c.push(set("@cockpit_session", sid.clone()));
-    }
-    let launched = seen.launch && seen.sid.is_some();
-    if new.is_some() || (launched && seen.dir.is_some()) {
-        if let Some(d) = &seen.dir {
-            c.push(set("@cockpit_resume_dir", crate::branch::semi_esc(d.clone())));
-        }
-        c.push(["run-shell", "-C", "#{@cockpit_layout_bump}"].map(String::from).to_vec());
-    }
-    if let Some(d) = seen.dir.as_ref().filter(|d| **d != had.seen || new.is_some()) {
-        c.push(set("@cockpit_dir", crate::branch::semi_esc(d.clone())));
-        let mut cwd = set("@cockpit_cwd", crate::branch::semi_esc(d.clone()));
-        cwd.push(";".into());
-        cwd.extend(set("@cockpit_folder", crate::branch::semi_esc(folder(d.as_str()))));
-        c.push(cwd);
-    }
-    if let Some(t) = &seen.tp {
-        c.push(set("@cockpit_transcript", t.clone()));
     }
     if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
         let own = claude.is_some() && crate::data::loaded_claude(&had.mark) == claude.as_deref();
@@ -221,6 +231,27 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
         && *p != had.pid
     {
         c.push(set(crate::panestate::FRESH, p.clone()));
+    }
+    // the writes that hold a path, once and plain, last
+    let launched = seen.launch && seen.sid.is_some();
+    if new.is_some() || (launched && seen.dir.is_some()) {
+        if let Some(d) = &seen.dir {
+            c.push(plain("@cockpit_resume_dir", crate::branch::semi_esc(d.clone())));
+        }
+        c.push(["run-shell", "-C", "#{@cockpit_layout_bump}"].map(String::from).to_vec());
+    }
+    if full && !had.rec {
+        c.push(plain("@cockpit_dir_before", crate::branch::semi_esc(format!("={}", had.was))));
+    }
+    if let Some(d) = seen.dir.as_ref().filter(|d| **d != had.seen || new.is_some()) {
+        c.push(plain("@cockpit_dir", crate::branch::semi_esc(d.clone())));
+        let mut cwd = plain("@cockpit_cwd", crate::branch::semi_esc(d.clone()));
+        cwd.push(";".into());
+        cwd.extend(plain("@cockpit_folder", crate::branch::semi_esc(folder(d.as_str()))));
+        c.push(cwd);
+    }
+    if let Some(t) = &seen.tp {
+        c.push(plain("@cockpit_transcript", t.clone()));
     }
     c
 }
@@ -321,8 +352,44 @@ mod tests {
         assert_eq!(had("%4\u{1f}\u{1f}\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0", "%3"), None, "another pane");
     }
 
+    /// The options whose sets hold a path (#2774): each goes once and plain, after the short writes.
+    const PATHS: [&str; 6] = [
+        "@cockpit_resume_dir",
+        "@cockpit_dir_before",
+        "@cockpit_dir",
+        "@cockpit_cwd",
+        "@cockpit_folder",
+        "@cockpit_transcript",
+    ];
+
+    /// Each call as one line, each set in it as written once. #2774: a set of a [`PATHS`] option
+    /// must stand once and plain, and every other set or unset as two equal copies with `-q`
+    /// ([`crate::data::twice_q`]), or the test fails here. Any other command, the bump, is one
+    /// copy as it is.
     fn argv(c: &[Vec<String>]) -> Vec<String> {
-        c.iter().map(|a| a.join(" ")).collect()
+        c.iter()
+            .map(|a| {
+                let mut cmds = a.split(|w| w == ";");
+                let mut out: Vec<String> = Vec::new();
+                while let Some(w) = cmds.next() {
+                    if w[0] != "set-option" {
+                        out.push(w.join(" "));
+                        continue;
+                    }
+                    let path = w.len() == 6 && PATHS.contains(&w[4].as_str());
+                    let mut w = w.to_vec();
+                    if path {
+                        assert_eq!(w[1], "-p", "a path set not plain: {a:?}");
+                    } else {
+                        assert_eq!(cmds.next(), Some(w.as_slice()), "a short write with no equal second copy: {a:?}");
+                        assert!(w[1] == "-pq" || w[1] == "-pqu", "a short write with no -q: {a:?}");
+                        w[1] = w[1].replace('q', "");
+                    }
+                    out.push(w.join(" "));
+                }
+                out.join(" ; ")
+            })
+            .collect()
     }
 
     /// A folder's name as the tests take it: its last part.
@@ -330,7 +397,8 @@ mod tests {
         d.rsplit('/').next().unwrap_or(d).into()
     }
 
-    /// The calls agent-state session made, in its order (#323, #315, #1691, #1744).
+    /// The calls agent-state session made, in its order (#323, #315, #1691, #1744), with
+    /// @cockpit_dir_before after the bump (#2774).
     #[test]
     fn a_new_id_saves_in_the_shells_order() {
         let s = Seen {
@@ -351,12 +419,12 @@ mod tests {
         assert_eq!(
             argv(&calls("%1", &s, &h, true, &name)),
             [
-                "set-option -p -t %1 @cockpit_dir_before =/v\\;",
                 "set-option -pu -t %1 @cockpit_transcript",
                 "set-option -pu -t %1 @cockpit_resume_dir",
                 format!("set-option -p -t %1 @cockpit_session {ID}").as_str(),
                 "set-option -p -t %1 @cockpit_resume_dir /w\\;",
                 "run-shell -C #{@cockpit_layout_bump}",
+                "set-option -p -t %1 @cockpit_dir_before =/v\\;",
                 "set-option -p -t %1 @cockpit_dir /w\\;",
                 "set-option -p -t %1 @cockpit_cwd /w\\; ; set-option -p -t %1 @cockpit_folder w\\;",
                 "set-option -p -t %1 @cockpit_transcript /p/t.jsonl",
@@ -649,6 +717,54 @@ mod tests {
         }
         let none = [all, vec![unset("@cockpit_claude_pid")]].concat();
         assert_eq!(got(Some(None), "loaded 4242:987654"), none, "no claude named");
+    }
+
+    /// #2774: a SessionStart of a new id and another claude, on a pane with no record of its
+    /// folder, writes the short writes first, each twice with `-q`: the id's two unsets, the id,
+    /// the bill's unsets and the claude. Then each write that holds a path, once and plain:
+    /// @cockpit_resume_dir and the bump, @cockpit_dir_before, @cockpit_dir, @cockpit_cwd with
+    /// @cockpit_folder, and the transcript. [`argv`] fails a short write not doubled and a path
+    /// set not plain, and the folder's value goes in as often as on master, three times.
+    #[test]
+    fn the_short_writes_go_twice_first_then_each_path_once() {
+        let s = Seen {
+            sid: Some(ID.into()),
+            dir: Some("/w/a".into()),
+            tp: Some("/p/t.jsonl".into()),
+            launch: false,
+            claude: Some(Some("4242:987654".into())),
+        };
+        let h = Had {
+            pid: "4343:987654".into(),
+            mark: String::new(),
+            cur: "old".into(),
+            seen: "/v".into(),
+            was: "/v".into(),
+            rec: false,
+        };
+        let c = calls("%1", &s, &h, true, &name);
+        let unset = |o: &str| format!("set-option -pu -t %1 {o}");
+        assert_eq!(
+            argv(&c),
+            [
+                unset("@cockpit_transcript"),
+                unset("@cockpit_resume_dir"),
+                format!("set-option -p -t %1 @cockpit_session {ID}"),
+                unset("@cockpit_bill"),
+                unset("@cockpit_bill_file"),
+                unset("@cockpit_bill_mod"),
+                unset("@cockpit_bill_said"),
+                "set-option -p -t %1 @cockpit_claude_pid 4242:987654".into(),
+                "set-option -p -t %1 @cockpit_resume_dir /w/a".into(),
+                "run-shell -C #{@cockpit_layout_bump}".into(),
+                "set-option -p -t %1 @cockpit_dir_before =/v".into(),
+                "set-option -p -t %1 @cockpit_dir /w/a".into(),
+                "set-option -p -t %1 @cockpit_cwd /w/a ; set-option -p -t %1 @cockpit_folder a".into(),
+                "set-option -p -t %1 @cockpit_transcript /p/t.jsonl".into(),
+            ]
+        );
+        assert_eq!(c.iter().flatten().filter(|w| *w == "/w/a").count(), 3);
+        assert_eq!(c.iter().flatten().filter(|w| *w == "/p/t.jsonl").count(), 1);
     }
 
     /// #2290: the kernel hands a pid on to a later process, so the same pid with another start

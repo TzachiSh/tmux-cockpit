@@ -39,7 +39,7 @@ impl Rig {
         };
         let pane = r.at("pane");
         let started = r.server.start(|c| {
-            c.args(["new-session", "-d", "-c", &pane, "sleep 300"]);
+            c.args(["new-session", "-d", "-s", "w", "-c", &pane, "sleep 300"]);
         });
         started.then_some(r)
     }
@@ -94,6 +94,8 @@ impl Rig {
     }
 }
 
+/// tmux reads a new pane's folder empty until its process has taken the pane's terminal (#2690), so
+/// each row reads once every pane of session w has one: the last row wants the pane's own.
 #[test]
 fn source_names_the_candidate_that_answered() {
     let Some(r) = Rig::new("src") else {
@@ -117,6 +119,7 @@ fn source_names_the_candidate_that_answered() {
     ];
     for (name, opts, want) in rows {
         let id = r.agent(&opts);
+        fake::folders(&r.sock, "=w");
         assert_eq!(r.run(&["workdir", "--source", &id]), (Some(0), want), "{name}");
     }
 }

@@ -26,7 +26,7 @@ impl Server {
             dir,
         };
         let ok = s._server.start(|c| {
-            c.args(["new-session", "-d", "-c"]).arg(&s.dir).arg("sleep 300");
+            c.args(["new-session", "-d", "-s", "b", "-c"]).arg(&s.dir).arg("sleep 300");
         });
         ok.then_some(s)
     }
@@ -54,6 +54,9 @@ fn the_basket_round_trips_through_a_pane_option() {
     // in their spawns, which std orders with this write (fake::rows_pass_handed).
     unsafe { fake::set_var(&fake::env_lock(), "COCKPIT_TMUX", format!("tmux -L {}", s.sock)) };
     let pane = s.tmux(&["display-message", "-p", "#{pane_id}"]);
+    // tmux reads a new pane's folder empty until its process has taken the pane's terminal
+    // (#2690), and the refs below are shown from that folder
+    fake::folders(&s.sock, "=b");
     let f = s.dir.join("a.rs");
     std::fs::write(&f, "x\n").unwrap();
     let one = Ref::new(&f, Some((1, 1)), None).unwrap();

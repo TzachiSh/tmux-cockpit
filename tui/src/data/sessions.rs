@@ -190,7 +190,7 @@ pub fn now() -> u64 {
 /// `Err` says why there is none ([`super::listing_why`]): no server, or a listing cut at each
 /// read, is not "no sessions".
 pub fn fetch() -> Result<Vec<Sess>, String> {
-    super::pane_listing(&format(), US)
+    super::pane_listing("sessions listing", &format(), US)
         .map(|rows| parse(&rows.join("\n")))
         .map_err(super::listing_why)
 }

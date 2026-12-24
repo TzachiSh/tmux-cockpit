@@ -90,6 +90,7 @@ impl Rig {
             fake::set_var(&held, "HOME", s.to_string());
             fake::set_var(&held, "CLAUDE_CONFIG_DIR", format!("{s}/.claude"));
             fake::set_var(&held, "COCKPIT_PROC_DIR", format!("{s}/proc"));
+            fake::set_var(&held, "COCKPIT_LOG", format!("{s}/tui.log"));
             fake::remove_var(&held, "COCKPIT_READONLY");
             // #2718: the listing's count, no cut and no failed list until a test asks
             fake::set_var(&held, "STUB_CUTN", format!("{s}/cutn"));
@@ -167,6 +168,7 @@ fn the_pane_scan_skips_cockpits_popups() {
 /// #2718: goto's list of the panes is read through the one pane listing, so a listing tmux's format
 /// time limit cut is read again, and the pane working in the tree is still the one selected.
 /// Before, the cut row was left out, and goto opened a second window in a tree a pane works in.
+/// The cut writes one line in the log, with the listing's label (#2699).
 #[test]
 fn a_listing_cut_once_is_read_again_and_the_pane_in_the_tree_is_selected() {
     let r = Rig::new("cutonce");
@@ -174,6 +176,13 @@ fn a_listing_cut_once_is_read_again_and_the_pane_in_the_tree_is_selected() {
     r.cuts("1");
     assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     assert_eq!((r.writes(), r.listings()), (sel("%2"), 2));
+    let logged = std::fs::read_to_string(r.t.join("tui.log")).unwrap_or_default();
+    let cuts: Vec<&str> = logged
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
+        .filter(|t| t.starts_with("tmux cut "))
+        .collect();
+    assert_eq!(cuts, ["tmux cut pane dirs -, try 1 of 3"], "{logged}");
 }
 
 /// #2718: a listing tmux cut at each of its three reads leaves goto no list of the panes: it
@@ -254,6 +263,25 @@ fn at_cockpit_dir_names_the_tree_whatever_the_cwd() {
     assert_eq!(r.writes(), sel("%7"), "goto w");
     assert_eq!(r.goto(&r.p("r"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%8"), "goto main skips it");
+}
+
+/// #2467: a shell pane is placed by the one rule, @cockpit_dir when it is a folder, else its cwd,
+/// never @cockpit_cwd, a claude's hook cwd that stays once that claude is gone. Here the claude
+/// that ran in the pane worked in the tree, and the shell is back in main with no @cockpit_dir.
+/// Before, goto took the stale cwd and picked the pane for the tree.
+#[test]
+fn a_shell_panes_old_hook_cwd_does_not_place_it() {
+    let r = Rig::new("hookcwd");
+    let shell = row("%5", "bash", "-", "-", &r.p("r"), "105", "");
+    let mut f: Vec<&str> = shell.split(US).collect();
+    let tree = r.p("w");
+    f[Field::Cwd.i()] = tree.as_str();
+    r.rows(&[f.join(&US.to_string())]);
+    assert_eq!(r.goto(&r.p("r"), &fake::here()), Ok(String::new()));
+    assert_eq!(r.writes(), sel("%5"), "goto main picks it, by its cwd");
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
+    let picked = r.writes().iter().any(|a| a[0] == "select-pane");
+    assert!(!picked, "goto the tree does not pick it: {:?}", r.writes());
 }
 
 /// Session s1's transcript, launched in main: `pad` rows of about 1 KiB with no cwd,
