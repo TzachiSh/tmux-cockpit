@@ -24,7 +24,7 @@ bound, exits with any status but 0, 3 and 4 (an older board's exit 1 among them)
 or prints anything but an absolute path, tmux-review reviews nothing and
 says `cockpit-tui workdir took over 3 s for the pane %N` or `cockpit-tui workdir
 did not answer as the plugin needs for the pane %N: cockpit-tui is older than the
-plugin: run make tui`: in a message for `r`, on stderr with exit 1 for
+plugin: run make tui`: in a message on the board's client for `r`, on stderr with exit 1 for
 `--request` and with exit 4 for `--dir` (#2640). A binary that is missing, will
 not run, does not answer
 `--version` within 2 s or is below `TUI_MIN` is not asked, nor is any with no `timeout` on PATH:
