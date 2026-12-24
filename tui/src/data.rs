@@ -3512,7 +3512,8 @@ pub(crate) fn when_no_draft(pane: &str, args: &[String]) -> Vec<String> {
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
     let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
     let test = format!("#{{?#{{&&:{mine},{}}},1,0}}", crate::panestate::TURN_OVER);
-    let left = format!("display-message -p {LEFT}");
+    // -l prints the word as it is, never read as a format
+    let left = format!("display-message -p -l {LEFT}");
     ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
         .map(String::from)
         .to_vec()
@@ -5052,7 +5053,7 @@ mod tests {
             "%5",
             "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
             "'respawn-pane' '-k' '-t' '%5' '-c' '/w/a##b'\\''c;' 'run it' ; 'set-option' '-pqu' '-t' '%5' '@cockpit_draft'",
-            "display-message -p cockpit-draft-left",
+            "display-message -p -l cockpit-draft-left",
         ]
         .map(String::from);
         assert_eq!(when_no_draft("%5", &args), want);

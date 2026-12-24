@@ -27,8 +27,19 @@ esac
 # The seconds cockpit-tui has to answer --version: the board's in tui_check (#2152), and a release
 # binary's in tui-fetch before it installs one (#2166). It prints a constant (tui/src/main.rs), so
 # an answer takes as long as a process start. hook_abi_ok's hook --abi at the load has the same
-# bound (#2666).
-TUI_BOUND=2
+# bound (#2666). COCKPIT_TUI_BOUND is a test seam: tests/run.sh raises it, so a stub board's start
+# on a loaded runner never meets it, and the rows about the bound set their own (#2804). Set, it
+# must be a whole number above 0: any other value, empty included, stops the load with a line that
+# names it, as 0 would lift the bound and a word would read as a board that will not run.
+TUI_BOUND=${COCKPIT_TUI_BOUND-2}
+case $TUI_BOUND in
+    '' | *[!0-9]*) false ;;
+    *) [ "$((10#$TUI_BOUND))" -gt 0 ] ;;
+esac || {
+    printf 'cockpit: COCKPIT_TUI_BOUND is "%s", not a whole number of seconds above 0\n' \
+        "$TUI_BOUND" >&2
+    return 1
+}
 # The seconds a board call that takes the saves folder's lock has: LOCK_WAIT (2 s,
 # tui/src/layout.rs), the board's own wait for a lock another layout command holds, plus
 # TUI_BOUND's 2 s that any board call gets. So the board's "another layout command held" answer

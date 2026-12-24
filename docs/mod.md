@@ -753,10 +753,11 @@ is written, and only when the mark reads `0`, the mod runs
 (`panestate::auto_part`), started by tmux's `run-shell -b` outside this
 claude, which a restart ends, while the switch is set and the pane reads
 `done` or `error` in that same tmux call, as a turn may have started since. A
-request that fails is tried once more at once. A second failure, a box read
-that rejects, or a `0` write that fails twice is said through `$.ui.log`: on
-the transcript the first time, and again after a request that went through or
-a new session, else in the debug log.
+request that fails is tried once more at once. A second failure is said
+through `$.ui.log`: on the transcript the first time, and again after a request
+that went through or a new session, else in the debug log. A `0` write that
+fails twice, or a box read that rejects, asks for nothing, and is said as any
+failed write or box read of the mark is.
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
@@ -765,12 +766,27 @@ that a turn's Bash runs inherits the pane's `TMUX_PANE` and loads the mod too:
 its word writes nothing and exits 3, and the mod then writes no more draft
 marks in that claude. Else it sets the mark twice with `-q` in one tmux call:
 tmux reads an option's name as a format, and its format time limit can cut it,
-which fails that one set, while one call takes one cut. A cut of both copies
-leaves the mark before. The mod writes only when the mark changes, one write
-at a time in the order the edits came, so a late `1` never lands after a `0`,
-and no keystroke waits for it. A write the verb refuses, or a run that
-rejects, is tried once more at once, as one paste is one edit and no edit may
-follow, and after a second failure the next edit or change writes again.
+which fails that one set, while one call takes one cut. `-q` hides a cut of
+both copies, so the same call reads the mark back, and a mark that differs
+exits 4. The mod writes only when the mark changes, one write at a time in the
+order the edits came, so a late `1` never lands after a `0`, and no keystroke
+waits for it. A write the verb refuses, or a run that rejects, is tried once
+more at once, as one paste is one edit and no edit may follow. A `1` that
+fails twice would leave the older `0`, and so would an unload's `-` that
+fails twice, for the next load. So once a `0` or `1` of this claude has
+landed since its session start, either makes the mod unset `@cockpit_draft`
+with tmux itself, twice in one call, and read it back with `@cockpit_switch`.
+Before any write landed it removes nothing, so a mark from before a reload can
+still stand. No mark
+is one auto mode cannot tell, so it leaves the pane. A nested claude never
+lands a write, so it never removes the mark of the pane it inherited. The
+removal waits in the queue, so a `0` or an unload asked for meanwhile lands
+after it. After any failed write the next edit or change writes again. The
+mod says the failure through `$.ui.log` with the exit and the first line of
+stderr, through `$.session.redact`: on the transcript once per mark until a
+write of it lands, then in the debug log, and in the debug log alone while
+`@cockpit_switch` is not `auto`. A line that redact rejects is said without
+its reason.
 
 Auto mode trusts a `0` only for the claude `@cockpit_claude_pid` names, so
 a `0` that outlives its claude, one killed with no `SessionEnd`, leaves the
