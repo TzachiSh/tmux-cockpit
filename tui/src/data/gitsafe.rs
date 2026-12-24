@@ -102,12 +102,10 @@ pub(crate) enum Head {
 /// when quiet (:580-586), while die() exits 128 (usage.c:82-87). Checked with git
 /// 2.53.0: an unborn repo gives 1.
 ///
-/// Two places tell an unborn repo from other git output and stay as they are.
-/// `fleet::parse` reads it from the one rev-parse `fleet::probe` runs per distinct
-/// pane path on every board scan; asking here too would add a git process per path
-/// per scan.
+/// One other place tells an unborn repo from git output and stays as it is:
 /// capture's `git status --branch` header "No commits yet on X" is only shown as
-/// "X (no commits yet)", and decides nothing.
+/// "X (no commits yet)", and decides nothing. The board's `loc` needs no telling:
+/// `fleet::head_at` reads the branch from HEAD, born or not (#2467).
 pub(crate) fn head<E>(run: impl FnOnce(&[&str]) -> Result<(Option<i32>, Vec<u8>), E>) -> Result<Head, E> {
     let (code, out) = run(&["rev-parse", "--verify", "-q", "HEAD"])?;
     let out = String::from_utf8_lossy(&out);
@@ -130,9 +128,14 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
     c.arg("-C").arg(dir).args(SAFE);
     if let Some(i) = index {
         // A copy git splits gets its shared part written into the repo's git
-        // dir, not beside the copy (#2388). The real index never gets this
-        // flag, so a write leaves a user's split index split.
-        c.env("GIT_INDEX_FILE", i).args(["-c", "core.splitIndex=false"]);
+        // dir, not beside the copy (#2388). A sparse index copy is written
+        // full (git-config(1), index.sparse), since add -N in git before 2.56
+        // can crash collapsing an intent-to-add entry in a sparse folder
+        // (#2412). The real index never gets these flags, so a write leaves a
+        // user's split index split and a sparse index sparse. copy_git in
+        // scripts/lib/git.sh is this rule's shell half.
+        c.env("GIT_INDEX_FILE", i)
+            .args(["-c", "core.splitIndex=false", "-c", "index.sparse=false"]);
     }
     c.args(extra)
         .args(args)
@@ -1248,6 +1251,11 @@ pub fn nested_repos(args: &[String]) -> i32 {
 mod tests {
     use super::*;
 
+    // the tests' write of a fake to exec (#2698)
+    mod exec {
+        include!("../../tests/fake/exec.rs");
+    }
+
     /// #2387: a scratch dir holds a slot, LIVE and naming it, until it drops.
     #[test]
     fn a_scratch_holds_a_slot_until_it_drops() {
@@ -1321,6 +1329,23 @@ mod tests {
             // #2367: a rev-parse that does not answer in PROBE_WAIT, 2 s, is a timeout
             "probe" => {
                 let root = std::env::var("GITSAFE_REPO").unwrap();
+                let t = Instant::now();
+                let got = super::super::fleet::probe(&root);
+                let took = t.elapsed();
+                assert!(
+                    matches!(got, super::super::fleet::Located::TimedOut),
+                    "not a timeout after {took:?}"
+                );
+                assert!(
+                    took >= Duration::from_secs(2) && took < Duration::from_millis(2900),
+                    "it ended after {took:?}"
+                );
+            }
+            // #2467: a reftable HEAD's branch read shares the probe's one deadline with its
+            // rev-parse, so two gits of 1.2 s each run past it together, at 2 s
+            "probereftable" => {
+                let root = std::env::var("GITSAFE_REPO").unwrap();
+                std::fs::write(format!("{root}/.git/HEAD"), "ref: refs/heads/.invalid\n").unwrap();
                 let t = Instant::now();
                 let got = super::super::fleet::probe(&root);
                 let took = t.elapsed();
@@ -1441,8 +1466,7 @@ mod tests {
             "#!/bin/sh\nfor a; do for w in {words}; do [ \"$a\" = \"$w\" ] && sleep {secs}; done; done\nexec '{}' \"$@\"\n",
             real.display()
         );
-        std::fs::write(&shim, body).unwrap();
-        std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        exec::write_exec(&shim, &body);
         let first = std::iter::once(bin).chain(std::env::split_paths(&path));
         let o = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "data::gitsafe::tests::child", "--test-threads=1"])
@@ -1508,6 +1532,14 @@ mod tests {
     #[test]
     fn a_rev_parse_past_the_probe_wait_is_a_timeout() {
         let (st, said) = run_slow("probe", "rev-parse", "5", false);
+        assert!(st.success(), "{st:?} {said}");
+    }
+
+    /// #2467: a reftable HEAD's branch read and the rev-parse before it share PROBE_WAIT: each
+    /// takes 1.2 s, and the probe is a timeout at 2 s, never a branch.
+    #[test]
+    fn a_reftable_head_read_past_the_shared_probe_wait_is_a_timeout() {
+        let (st, said) = run_slow("probereftable", "rev-parse symbolic-ref", "1.2", false);
         assert!(st.success(), "{st:?} {said}");
     }
 

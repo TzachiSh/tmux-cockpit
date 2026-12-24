@@ -9,9 +9,13 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
-. "$d/lib/fmt.sh" || exit 1   # dmsg (#1096)
+. "$d/lib/fmt.sh" || exit 1   # dmsg (#1096), say_to (#2619)
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal (#2521)
+# shellcheck source=lib/tmpdir.sh
+. "$d/lib/tmpdir.sh" || exit 1  # own_tmpfile, for tui_panes
+# shellcheck source=lib/tui.sh
+. "$d/lib/tui.sh" || exit 1   # tui_panes (#2718)
 
 # The bind passes the pane: run-shell sets no $TMUX_PANE (#45). And the client: a
 # bare switch-client moves the most recently active one, which may be another (#296).
@@ -26,18 +30,27 @@ if [ -z "$client" ]; then
     printf '%s\n' "cockpit: tmux-jump needs the client the key was pressed in, so nothing moved" >&2
     exit 1
 fi
+# The panes come from tui_panes, the one pane listing: cockpit's own popups left out, a listing
+# tmux's format time limit cut read again, and state and review read only on a pane that runs an
+# agent by the board's rule (#2718). When the board cannot give it, the client is told why and
+# nothing moves. Exit 0 after it: the key runs this by run-shell with no -b, which shows a job
+# that exits non-zero in the pane's view mode and takes the user's keys until q (#493).
+# tui_panes arms no trap: tui_panes_rm removes its temp file however this script ends.
+cleanup_traps tui_panes_rm
+if ! tui_panes id,state,review; then
+    say_to "$client" "cockpit: tmux-jump moved nothing: $REPLY"
+    exit 0
+fi
 blocked=()
 pending=()
 review_pending=()
-# Sorted for a stable cycle. The agent-glob guard skips stale marks left on a
-# pane that is no longer an agent. -f skips cockpit's own popup, a pane on tmux
-# next-3.9 (#1248).
-# Cut by position, not `read id state review`: IFS splitting drops empty fields.
+# Sorted by pane number for a stable cycle. Cut by position, not `read id state review`: IFS
+# splitting drops empty fields.
 while IFS= read -r line; do
-    id=${line%% *}
-    rest=${line#* }
-    state=${rest%% *}
-    review=${rest#* }
+    id=${line%%$'\037'*}
+    rest=${line#*$'\037'}
+    state=${rest%%$'\037'*}
+    review=${rest#*$'\037'}
     if [ "$state" = needs-input ]; then
         blocked+=("$id")
     elif [ "$review" = sent ]; then
@@ -45,7 +58,7 @@ while IFS= read -r line; do
     elif [ "$review" = pending ]; then
         review_pending+=("$id")
     fi
-done < <(tmux list-panes -a -f "$COCKPIT_NOT_POPUP" -F '#{pane_id} #{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{@panestate},} #{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{@cockpit_review},}' 2>/dev/null | sort -t% -k2 -n)
+done < <(printf '%s\n' "$PANE_ROWS" | sort -t% -k2 -n)
 
 # Order of urgency: blocked agents, unsent reviews, then unread diffs.
 # The +alternate form: bash < 4.4 reads an empty array as unset under set -u.

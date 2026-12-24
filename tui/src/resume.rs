@@ -1,12 +1,13 @@
 //! The rules of resuming a Claude Code session in a new pane (#1691 task 2): whether the session
 //! runs already, which sessions run, and the command that resumes one. The board's `o`
 //! (scripts/cockpit-board `resume)`) calls `running` and `command` through `cockpit-tui resume`,
-//! and keeps its own checks on the pane, the split and the notes. `live` is the list that
-//! `scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so "a session
-//! runs" is one rule (#1719). [`in_folder`] is what a pane runs to start a program in a folder
-//! (#1796). [`account`] and [`run_as`] are the account a session resumes under, for the board's
-//! `o` and a layout restore alike (#1746). [`resume_line`] is the whole line a layout restore's
-//! pane runs to resume its session (#2671).
+//! and keeps its own checks on the pane, the split and the notes. No script calls `live`:
+//! `scripts/lib/writes.sh`'s `writes_elsewhere` reads `cockpit-tui panes id,session,agent`,
+//! whose agent is [`data::runs_agent`], so "a session runs" is still two rules (#1719, #2718).
+//! [`in_folder`] is what a pane runs to start a program in a folder (#1796). [`account`] and
+//! [`run_as`] are the account a session resumes under, for the board's `o` and a layout restore
+//! alike (#1746). [`resume_line`] is the whole line a layout restore's pane runs to resume its
+//! session (#2671).
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
@@ -21,10 +22,8 @@ const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@panestate}\u{1f
 pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let said = match a[..] {
-        ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))).map_err(String::from),
-        ["live"] => live()
-            .map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect()))
-            .map_err(String::from),
+        ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
+        ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
         ["command", id, folder, pane]
             if crate::board::is_session_id(id) && std::path::Path::new(folder).is_absolute() && crate::board::is_pane_id(pane) =>
         {
@@ -54,25 +53,35 @@ fn usage() -> i32 {
 }
 
 /// The pane that runs session `id` now, or `None`. `Err` when tmux or the agent list cannot be
-/// read, or the list is empty, as no answer is no "not running".
-pub(crate) fn running(id: &str) -> Result<Option<String>, &'static str> {
+/// read, the list is empty, or tmux cut the pane listing at each read, as no answer is no "not
+/// running".
+pub(crate) fn running(id: &str) -> Result<Option<String>, String> {
     Ok(running_in(&panes()?, id))
 }
 
-/// Every session that runs now, each id once, in the order of its first pane: the list #1719
-/// moves `writes_elsewhere` onto. `Err` as for [`running`].
-pub(crate) fn live() -> Result<Vec<String>, &'static str> {
+/// Every session that runs now, each id once, in the order of its first pane. No script reads it
+/// (#1719). `Err` as for [`running`].
+pub(crate) fn live() -> Result<Vec<String>, String> {
     Ok(live_in(&panes()?))
 }
 
-/// One `list-panes -a`, then the agent list's read: while that is unread, [`data::agentish`]
-/// names no command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
-/// version-shaped one.
-fn panes() -> Result<String, &'static str> {
-    let out = data::tmux(&["list-panes", "-a", "-F", PANES]).ok_or(data::UNREACHABLE)?;
+/// The panes off [`data::pane_listing`], one line each, which reads a listing tmux's format time
+/// limit cut again (#2718): a row cut short read alone would leave out its pane, and a session
+/// that runs would read as none, so the board's `o` and a layout restore would resume a second
+/// copy of it. Then the agent list's read: while that is unread, [`data::agentish`] names no
+/// command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
+/// version-shaped one. A listing cut at each read says why ([`data::listing_why`]) and to run it
+/// again. A failed call says tmux is not reachable, resume's own rule: "run it again" is no fix for
+/// a server that is gone, and the board's `o` and `cockpit-tui resume` name a gone server so.
+fn panes() -> Result<String, String> {
+    let rows = data::pane_listing("resume check", PANES, SEP).map_err(|e| match e {
+        data::Reread::Tmux(_) => data::UNREACHABLE.to_string(),
+        e @ data::Reread::Cut(_) => format!("{}: run it again", data::listing_why(e)),
+        e => data::listing_why(e),
+    })?;
     data::agents_read()?;
     data::agents_named()?;
-    Ok(out)
+    Ok(rows.join("\n"))
 }
 
 /// Each pane of list-panes' `out` whose session runs by [`data::session_runs`], the one rule of
@@ -275,6 +284,11 @@ mod tests {
     use super::*;
     use crate::data::accounts::STRIPPED;
 
+    // the tests' write of a fake to exec (#2698)
+    mod exec {
+        include!("../tests/fake/exec.rs");
+    }
+
     const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
 
     #[test]
@@ -441,18 +455,11 @@ mod tests {
 
     impl Rig {
         fn new(name: &str) -> Rig {
-            use std::os::unix::fs::PermissionsExt;
             let t = std::env::temp_dir().join(format!("cockpit-resume-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&t);
             std::fs::create_dir_all(t.join("bin")).unwrap();
             let rig = Rig(std::fs::canonicalize(&t).unwrap());
-            // a `cp` child writes the stub, so no fork of another test's thread holds it open for
-            // writing when it runs
-            let src = rig.0.join("tmux.src");
-            std::fs::write(&src, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.log\"\n").unwrap();
-            let stub = rig.0.join("bin/tmux");
-            assert!(std::process::Command::new("cp").arg(&src).arg(&stub).status().unwrap().success());
-            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+            exec::write_exec(&rig.0.join("bin/tmux"), "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.log\"\n");
             rig
         }
 

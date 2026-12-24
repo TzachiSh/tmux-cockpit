@@ -271,8 +271,8 @@ pub(crate) fn keep(account: &str, path: &Path, go: impl Fn() -> bool) -> Result<
 /// before stdin is read, and for each refusal of [`keep`].
 pub(crate) fn capture(account: &str) -> Result<(), String> {
     let path = path_for(account)?;
-    let listed = crate::data::accounts::read()?.accounts;
-    super::account_run(&listed, account)?;
+    let found = crate::data::accounts::read()?;
+    super::account_run(&found, account)?;
     keep(account, &path, || true).map_err(|why| format!("nothing was written: {why}"))?;
     crate::out::line(format_args!(
         "cockpit-tui: accounts: {account}'s token is in {}",

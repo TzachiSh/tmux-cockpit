@@ -61,19 +61,21 @@ impl Rig {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let d = dir.display().to_string();
-        // capture-pane with no fixture is the dead-pane case: exit 1, no stdout.
+        // capture-pane with no fixture is the dead-pane case: exit 1, no stdout. list-panes gives
+        // the rows as each listing asks for them (#2718).
         fake::stub_tmux(
             &dir.join("bin/tmux"),
             &format!(
-                "case \"$1\" in\n\
-                 list-panes) cat {d}/rows ;;\n\
+                "{listed}case \"$1\" in\n\
+                 list-panes) listed \"$@\" < {d}/rows ;;\n\
                  show-option) case \"$*\" in *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail_5h ] || exit 1; \
                  cat {d}/warn_5h 2>/dev/null || : ;; \
                  *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail_7d ] || exit 1; \
                  cat {d}/warn_7d 2>/dev/null || : ;; \
                  *) printf '|claude|codex|aider|cursor|opencode|gemini|crush|' ;; esac ;;\n\
                  capture-pane) [ -f {d}/cap ] || exit 1; cat {d}/cap ;;\n\
-                 esac\n"
+                 esac\n",
+                listed = fake::LISTED
             ),
         );
         write_exec(&dir.join("bin/ps"), &format!("#!/bin/sh\ncat {d}/ps\n"));
@@ -1239,6 +1241,56 @@ fn a_fleet_read_that_drops_no_row_logs_no_count() {
     r.rows(&[row("%1", "claude", "running", "-", "400")]);
     assert_eq!(ids(&list_panes().unwrap()), ["%1"]);
     assert_eq!(list_counts(&log), Vec::<String>::new(), "no row dropped: no count line");
+}
+
+/// #2718: the Rig's tmux cuts each row of its first `n` listings, as tmux's format time limit does
+/// ([`fake::LISTED`]), for as long as the guard lives.
+fn cut_listings<'a>(r: &'a Rig, n: &str) -> Env<'a> {
+    let cutn = r.dir.join("cutn").display().to_string();
+    Env::set(fake::Held::Lent(r.held()), &[("STUB_CUTS", n.to_string()), ("STUB_CUTN", cutn)])
+}
+
+/// #2718: the board's read takes its rows through the one pane listing, so a listing tmux's format
+/// time limit cut once is read again, and the pane is on the board. Before, the cut row was left
+/// out: the pane's tile went, and a confirm on it closed as gone.
+#[test]
+fn a_fleet_listing_cut_once_is_read_again_and_keeps_the_pane() {
+    let r = Rig::new("fleetcut1");
+    let _cut = cut_listings(&r, "1");
+    r.ps("400 1 claude\n");
+    r.rows(&[row("%1", "claude", "running", "-", "400")]);
+    let got = cockpit_tui::data::list_fleet(std::time::Duration::ZERO)
+        .ok()
+        .map(|f| ids(&f.panes).join(" "));
+    assert_eq!(got.as_deref(), Some("%1"));
+}
+
+/// #2718: a fleet listing cut at each of its three reads is no read: the board keeps its last
+/// tiles, as for a read tmux failed, and its card names why in the listing's words. Before, the
+/// read came back whole with the pane left out.
+#[test]
+fn a_fleet_listing_cut_at_each_read_is_a_failed_read_that_says_why() {
+    let r = Rig::new("fleetcut3");
+    let _cut = cut_listings(&r, "99");
+    r.ps("400 1 claude\n");
+    r.rows(&[row("%1", "claude", "running", "-", "400")]);
+    let got = cockpit_tui::data::list_fleet(std::time::Duration::ZERO)
+        .err()
+        .map(|e| e.to_string());
+    assert_eq!(got.as_deref(), Some("tmux cut the pane listing three times"));
+}
+
+/// #2718: the sessions popup's read takes its rows through the one pane listing, so a listing cut
+/// once is read again and the session is in it. Before, the cut row was left out, and its session
+/// was missing from the popup.
+#[test]
+fn a_sessions_listing_cut_once_is_read_again_and_keeps_the_session() {
+    let r = Rig::new("sesscut1");
+    let _cut = cut_listings(&r, "1");
+    let rec = ["$1", "1", "100", "0", "1", "%1", "1", "running", "", "", "win", "s"].join("\u{1f}");
+    r.rows_as_is(&[rec]);
+    let names: Vec<String> = cockpit_tui::data::sessions::fetch().into_iter().flatten().map(|s| s.name).collect();
+    assert_eq!(names, ["s"]);
 }
 
 /// #2544: the work dir read drops a row whose pane id (`%1x`) breaks its rule, as it did, and
@@ -3040,7 +3092,7 @@ fn only_the_board_fetch_reads_the_warning_lines() {
     r.transcript("s1", &opus_84k());
     let rl = rl(30, Some((42, R5)), None);
     r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), &rl)])]);
-    assert_eq!(cockpit_tui::data::pane_dirs().map(|d| d.len()), Some(1));
+    assert_eq!(cockpit_tui::data::pane_dirs().map(|d| d.len()), Ok(1));
     assert_eq!(r.lines_read(), "", "goto read a warning line");
     assert_eq!(list_panes().unwrap().len(), 1);
     assert_eq!(r.lines_read(), "5h\n7d\n", "the board's fetch reads each line once");
@@ -3265,7 +3317,7 @@ fn a_fetch_reads_the_accounts_once_for_all_its_panes() {
         &[("COCKPIT_LOG", log.display().to_string()), ("HOME", "rel".into())],
     );
     r.rows(&[hooked("%1", "done", "s1"), hooked("%2", "done", "s2")]);
-    assert_eq!(list_panes().map(|ps| ps.len()), Some(2));
+    assert_eq!(list_panes().map(|ps| ps.len()), Ok(2));
     let said = std::fs::read_to_string(&log).unwrap_or_default();
     assert_eq!(said.matches(" no account: HOME is not an absolute path\n").count(), 1, "{said:?}");
 }

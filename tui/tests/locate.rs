@@ -41,13 +41,14 @@ impl Rig {
         fake::stub_tmux(
             &d.join("bin/tmux"),
             &format!(
-                "case \"$1\" in\n\
-                 list-panes) cat '{s}/rows' ;;\n\
+                "{listed}case \"$1\" in\n\
+                 list-panes) listed \"$@\" < '{s}/rows' ;;\n\
                  display-message) case \"$5\" in *cockpit_tui_version*) cat \"{s}/info$4\" ;;\n\
                    *) grep -a \"^$4$(printf '\\037')\" '{s}/rows' ;; esac ;;\n\
                  show-option) case \"$3\" in -t) cat \"{s}/opts/$4.$5\" 2>/dev/null ;;\n\
                    *) printf '|claude|' ;; esac ;;\n\
-                 esac\n"
+                 esac\n",
+                listed = fake::LISTED
             ),
         );
         exec(

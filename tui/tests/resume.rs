@@ -62,6 +62,7 @@ impl Rig {
             .arg("resume")
             .args(args)
             .env("COCKPIT_TMUX", tmux)
+            .env("COCKPIT_LOG", self.dir.join("tui.log"))
             .env_remove("TMUX")
             .output()
             .unwrap()
@@ -450,4 +451,75 @@ fn command_says_when_it_cannot_print() {
     assert_eq!(out.status.code(), Some(1));
     let why = text(&out.stderr);
     assert!(why.starts_with("cockpit-tui: resume: cannot print: "), "{why}");
+}
+
+/// #2718: `resume` through a stand-in tmux that hands every call to the rig's server, but cuts
+/// the row that holds `ID` in each of its first `cuts` pane listings as tmux's format time limit
+/// does: the row stops after its second field. Its exit, stdout, stderr and how many listings it
+/// made.
+fn cut_resume(r: &Rig, cuts: u32, args: &[&str]) -> (Option<i32>, String, String, usize) {
+    let stub = r.dir.join("cut-tmux");
+    let d = r.dir.display();
+    let s = &r.sock;
+    fake::stub_tmux(
+        &stub,
+        &format!(
+            "case \"$1\" in\n\
+             list-panes) n=$(($(cat '{d}/n' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{d}/n'\n\
+             if [ \"$n\" -le {cuts} ]; then\n\
+             tmux -L '{s}' -u \"$@\" | awk -v id='{ID}' 'index($0, id) {{ split($0, f, \"\\037\"); printf \"%s\\037%s\\037\\n\", f[1], f[2]; next }} {{ print }}'\n\
+             exit 0\n\
+             fi ;;\n\
+             esac\n\
+             exec tmux -L '{s}' -u \"$@\"\n"
+        ),
+    );
+    let _ = std::fs::remove_file(r.dir.join("n"));
+    let out = r.resume(&stub.display().to_string(), args);
+    let n = std::fs::read_to_string(r.dir.join("n")).unwrap_or_default();
+    (
+        out.status.code(),
+        text(&out.stdout),
+        text(&out.stderr),
+        n.trim().parse().unwrap_or(0),
+    )
+}
+
+/// #2718: a listing whose row for the session tmux's time limit cut is read again, and `running`
+/// names the claude's pane. Before, the cut row was left out, and a session that runs read as
+/// none: the board's `o` and a layout restore would resume a second copy of it. The cut writes
+/// one line in the log, with the check's label (#2699).
+#[test]
+fn a_listing_cut_once_is_read_again_and_running_names_the_pane() {
+    let Some(r) = Rig::start("cutonce") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let live = r.pane("claude", ID);
+    assert_eq!(
+        cut_resume(&r, 1, &["running", ID]),
+        (Some(0), format!("{live}\n"), String::new(), 2)
+    );
+    let logged = std::fs::read_to_string(r.dir.join("tui.log")).unwrap_or_default();
+    let cuts: Vec<&str> = logged
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
+        .filter(|t| t.starts_with("tmux cut "))
+        .collect();
+    assert_eq!(cuts, ["tmux cut resume check -, try 1 of 3"], "{logged}");
+}
+
+/// #2718: a listing cut at each of its three reads is no answer, so `running` and `live` refuse,
+/// and the line says to run it again. Before, both said the session ran nowhere.
+#[test]
+fn a_listing_cut_at_each_read_makes_running_and_live_refuse() {
+    let Some(r) = Rig::start("cutthrice") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.pane("claude", ID);
+    let why = "cockpit-tui: resume: tmux cut the pane listing three times: run it again\n";
+    for args in [&["running", ID][..], &["live"]] {
+        assert_eq!(cut_resume(&r, 3, args), (Some(1), String::new(), why.to_string(), 3), "{args:?}");
+    }
 }

@@ -147,6 +147,20 @@ pub fn floor(f: &mut Frame, area: Rect, th: &Theme, title: &str, msg: &str, back
     f.render_widget(Paragraph::new(lines), inner);
 }
 
+/// The first `rows` lines of `text`, each cut to `w` columns by
+/// [`crate::theme::Glyphs::trunc`] and drawn in `st`, never wrapped: a preview's columns are its
+/// meaning, as in code or a drawn layout. The picker's preview and the ask popup's.
+pub fn cut(th: &Theme, text: &str, w: usize, rows: usize, st: Style) -> Vec<Line<'static>> {
+    text.lines().take(rows).map(|l| Line::styled(th.g.trunc(l, w), st)).collect()
+}
+
+/// The line that ends a body cut short: `… N more lines`, in the `meta` colour, its words
+/// saying the cut under `NO_COLOR` too. The panel's body and the ask popup's preview.
+pub fn more(th: &Theme, n: usize) -> Line<'static> {
+    let s = if n == 1 { "" } else { "s" };
+    styled(format!("{} {n} more line{s}", th.g.ellipsis), Style::new().fg(th.meta))
+}
+
 /// One option as [`question`] draws it: the label, the note wrapped in full
 /// under it, and the mark before it (the panel's ★, or a blank). The badges go
 /// after the label, and the meta parts on a dim line under the note, each set
@@ -161,16 +175,22 @@ pub struct Row {
     pub bar: Vec<Span<'static>>,
 }
 
+/// What comes before a [`tile`]'s text: the cursor, the number and `mark`. A text under the
+/// first line starts at its width.
+pub fn lead(th: &Theme, sel: bool, n: usize, mark: &str) -> String {
+    let cur = if sel { th.g.active } else { " " };
+    format!("{cur}{n} {mark}")
+}
+
 /// A picker entry: the cursor, the number, the text wrapped under itself, and
 /// a description only where it fits whole or ends in an ellipsis.
 pub fn tile(th: &Theme, sel: bool, n: usize, mark: &str, text: &str, extra: &str, w: usize) -> Vec<Line<'static>> {
-    let cur = if sel { th.g.active } else { " " };
     let st = if sel {
         Style::new().fg(th.accent).add_modifier(Modifier::BOLD)
     } else {
         Style::new().fg(th.value)
     };
-    let lead = format!("{cur}{n} {mark}");
+    let lead = lead(th, sel, n, mark);
     let pad = " ".repeat(lead.width());
     // the description is a gloss on the name: under 50 columns it would be cut to nothing useful
     let show = !extra.is_empty() && w >= 50;
@@ -219,8 +239,7 @@ pub fn question(
         .map(|(i, r)| {
             let mark = format!("{} ", r.mark);
             let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
-            let cur = if i == sel { th.g.active } else { " " };
-            let pad = " ".repeat(format!("{cur}{} {mark}", i + 1).width());
+            let pad = " ".repeat(lead(th, i == sel, i + 1, &mark).width());
             if !r.badges.is_empty() {
                 // after the label's last line while it fits, else wrapped under the label
                 let badge = r.badges.join(&sep);

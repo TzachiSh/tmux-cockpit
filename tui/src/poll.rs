@@ -9,7 +9,7 @@ mod tick;
 
 use crate::branch::{fesc, semi_esc};
 use crate::data::agents::all_digits;
-use crate::data::{global_option, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{global_option, listing_why, pane_listing, tmux_said, tmux_set, tmux_write_said};
 use crate::msg::sh_quote;
 use crate::out;
 use crate::panestate::{CFG_BAD, CFG_BAD_MARK, Config, Own, SCRUB_MARK, SCRUB_MSG};
@@ -153,8 +153,9 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
 // (`cockpit-tui state sweep`), and the hook's dispatcher after a relayed agent notification
 // ([`ensure_one`], #2112). It stays for the life of the server: nothing a background
 // job does may touch tmux (#174), so no hook could start it when a job appears. A tick whose
-// list-panes gets no answer in `TMUX_WAIT` (data.rs) keeps it, and one where tmux answers with no
-// pane ends it (E_PANES), as the server is going (#2372). It ticks every
+// list-panes gets no answer in `TMUX_WAIT` (data.rs), or comes back cut at all three reads
+// (#2700), keeps it, and one where tmux answers with no pane ends it (E_PANES), as the server is
+// going (#2372). It ticks every
 // @cockpit_bg_poll seconds ("off" ends it), and 250 ms after a poke on its wake FIFO, which
 // tmux's hooks send (push::poke). Each tick ([`tick`]) reads and writes the panes and keeps what
 // the next tick needs. The slot, the messages of its start and end and the timed layout save are
@@ -199,8 +200,9 @@ const E_CLAUDE: &str = "no claude on PATH";
 const E_FAIL: &str = "claude agents failed";
 const E_JSON: &str = "claude agents gave unreadable json";
 const E_CAP: &str = "tmux could not read the claude panes' screens";
-/// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372): that tick ends, and the
-/// poller stays and lists again at its next tick or poke.
+/// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372), or came back cut by tmux's
+/// format time limit at each of its reads (#2700): that tick ends, and the poller stays and lists
+/// again at its next tick or poke.
 const E_LATE: &str = "tmux was slow to answer the poller";
 /// The read of a pane's ask before its write failed (#2112): that ask is not written, and the
 /// state is.
@@ -218,8 +220,8 @@ const KEY_CLASH: &str = "config dirs share a poller key:";
 /// 1 while @cockpit_poll_err holds nothing, so a write under it
 /// replaces no other writer's message.
 pub(crate) const EMPTY: &str = "#{?#{@cockpit_poll_err},0,1}";
-/// @cockpit_poll_err's take-back, under a test that says whose.
-pub(crate) const ERR_UNSET: &str = "set-option -gu @cockpit_poll_err";
+/// @cockpit_poll_err's take-back, under a test that says whose. With -q, as [`err_write`] says why.
+pub(crate) const ERR_UNSET: &str = "set-option -gqu @cockpit_poll_err";
 
 /// The interval read, one as the poller starts and one a tick: tmux's clock in seconds, @cockpit_bg_poll,
 /// @cockpit_layout_interval and @cockpit_layout_last, each ended by a US. The record is last: its
@@ -373,7 +375,9 @@ fn read_interval(read: &str, timer: bool) -> (Option<u64>, bool) {
 /// trigger and an outcome split by tabs) is no save: the doctor warns about it, and it stays until
 /// a save by hand or an event writes a good one. Leading zeros are no octal, and a time of 19
 /// digits or more is in the future, so never due: `layout last` refuses one past 2^64 - 1 and
-/// reads the rest as in the future too (#1875).
+/// reads the rest as in the future too (#1875). A save tmux's cut pane listing refused, its record
+/// [`crate::layout::CUT`], is due again [`crate::layout::CUT_RETRY`] seconds after it, not a
+/// whole interval (#2718).
 fn due(now: &str, ival: &str, rec: &str) -> bool {
     let (Ok(Some(secs)), true) = (crate::layout::every(ival), all_digits(now)) else {
         return false;
@@ -382,14 +386,19 @@ fn due(now: &str, ival: &str, rec: &str) -> bool {
         return true;
     }
     let mut f = rec.split('\t');
-    let (Some(t), Some(_), Some(_)) = (f.next(), f.next(), f.next()) else {
+    let (Some(t), Some(_), Some(outcome)) = (f.next(), f.next(), f.next()) else {
         return false;
+    };
+    let wait = if outcome.starts_with(crate::layout::CUT) {
+        crate::layout::CUT_RETRY
+    } else {
+        secs
     };
     if !all_digits(t) {
         return false;
     }
     match (now.parse::<i128>(), t.parse::<i128>()) {
-        (Ok(now), Ok(t)) => now - t >= i128::from(secs),
+        (Ok(now), Ok(t)) => now - t >= i128::from(wait),
         _ => false,
     }
 }
@@ -407,9 +416,14 @@ pub(crate) fn equals(option: &str, value: &str) -> String {
     format!("#{{==:#{{{option}}},{value}}}")
 }
 
-/// The set-option that writes `why`, one of ours with no ' in it, to @cockpit_poll_err.
+/// The set-option that writes `why`, one of ours with no ' in it, to @cockpit_poll_err. With -q
+/// (#2774): tmux expands the option name as a format, and a cut name failed a plain set. In the
+/// hook's own part (crate::panestate::own_part) that exited its whole call 1, so the hook read its
+/// state write as refused. A cut now loses this write alone, and the next hook of a pane tests and
+/// writes the scrub's note again. In the poller's own calls ([`err`], [`take_back`]) each write is
+/// a call of its own, so a cut loses it with or without -q.
 pub(crate) fn err_write(why: &str) -> String {
-    format!("set-option -g @cockpit_poll_err '{why}'")
+    format!("set-option -gq @cockpit_poll_err '{why}'")
 }
 
 /// Says `why` once in a message, after E_SAY.
@@ -564,16 +578,20 @@ pub fn ensure() {
 /// A poller for each config dir a pane's hook recorded ([`ensure_one`]). Then the slot and the
 /// dir option of a key no pane holds are taken back once its poller is gone: a compare-and-set on
 /// the pid read, never a signal, as the number may name another process by now (AGENTS.md). A
-/// read tmux fails is said on stderr, and the pass stops there.
+/// read tmux fails is said on stderr, and the pass stops there. The dirs come off
+/// [`pane_listing`], which reads a list tmux's format time limit cut again (#2718): a row cut
+/// mid-dir read alone would start a poller for a dir no pane holds. A list cut at each read stops
+/// the pass too, so it starts nothing and takes nothing back, and a poller that runs goes on. The
+/// dir is raw: its one writer records no dir with a control character (`panestate::Own::from_env`).
 fn ensure_dirs() {
-    let listed = match tmux_said(&["list-panes", "-a", "-F", "#{@cockpit_cfg}"]) {
+    let listed = match pane_listing("poll dirs", "#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
         Ok(l) => l,
-        Err(e) => {
-            said(format_args!("cannot list the panes' config dirs: {e}"));
+        Err(why) => {
+            said(format_args!("cannot list the panes' config dirs: {why}"));
             return;
         }
     };
-    let dirs: std::collections::BTreeSet<&str> = listed.split('\n').filter(|d| !d.is_empty()).collect();
+    let dirs: std::collections::BTreeSet<&str> = listed.iter().map(String::as_str).filter(|d| !d.is_empty()).collect();
     let keys: std::collections::BTreeSet<String> = dirs.iter().map(|d| key_of(d)).collect();
     for d in dirs {
         if let Err(e) = ensure_one(Some(d)) {
@@ -624,9 +642,11 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// key whose dir option names another dir writes [`KEY_CLASH`] and starts nothing (#194). An empty
 /// one is published with this dir, a trailing `;` kept (#1908). The start writes no pid: the
 /// claim does, and the release takes it back. A run-shell that does not run, as tmux refused it
-/// or COCKPIT_READONLY is set, is Err with why, tmux's words for a refusal. The dir option this
-/// start published then goes back, while the slot holds no pid: a poller that claimed it meanwhile
-/// keeps it (#2421).
+/// or COCKPIT_READONLY is set, is Err with why, tmux's words for a refusal, and one tmux does not
+/// answer is Err that says it may still run ([`WriteError`](crate::data::WriteError)). After a
+/// refusal the dir option this start published goes back, while the slot holds no pid: a poller
+/// that claimed it meanwhile keeps it (#2421). After no answer it stays, as the run-shell may still
+/// start the poller, whose claim reads it (#2695).
 ///
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
@@ -661,11 +681,13 @@ fn start(dir: Option<&str>) -> Result<(), String> {
         }
     };
     if let Err(e) = tmux_write_said(&["run-shell", "-b", &cmd]) {
-        if let Some(key) = published {
+        // #2695: a run-shell tmux did not answer may still start the poller, whose claim needs the
+        // option, so only a refused one takes it back
+        if let (Some(key), crate::data::WriteError::Refused(_)) = (published, &e) {
             let drop = format!("set-option -gu {}", dir_opt_of(&key));
             tmux_set(&["if-shell", "-F", &equals(&slot_of(&key), ""), &drop]);
         }
-        return Err(format!("cannot start a poller: its run-shell did not run: {e}"));
+        return Err(e.refused_as(|e| format!("cannot start a poller: its run-shell did not run: {e}")));
     }
     Ok(())
 }
@@ -1151,6 +1173,24 @@ mod tests {
         let stopped = pause(None, Duration::from_secs(5));
         STOP.store(0, Ordering::SeqCst);
         assert_eq!(stopped, Woke::Signal);
+    }
+
+    /// #2718: a save refused on a cut pane listing records `cut:`, and the timer tries again a
+    /// minute after it, not a whole interval later. A `failed:` record still waits the interval,
+    /// and with the timer off nothing is due.
+    #[test]
+    fn a_save_refused_on_a_cut_listing_is_tried_again_a_minute_later() {
+        let r = |ival: &str, rec: &str| read_interval(&format!("1060\x1f5\x1f{ival}\x1f{rec}\x1f\n"), true).1;
+        assert_eq!(
+            (
+                r("", "1000\ttimer\tcut: x"),
+                r("", "1001\ttimer\tcut: x"),
+                r("", "1000\tevent\tcut: x"),
+                r("", "1000\ttimer\tfailed: x"),
+                r("off", "1000\ttimer\tcut: x")
+            ),
+            (true, false, true, false, false)
+        );
     }
 
     #[test]

@@ -15,7 +15,10 @@ its own is offered.
 **One candidate opens at once**, a folder included: there is nothing to choose,
 so no popup appears. **Several** open a `cockpit-tui pick` popup with the list:
 `↵` opens the highlighted row, `esc` cancels, and typing filters. When the line
-yields nothing, the status line says so and no popup appears.
+yields nothing, the status line says so and no popup appears. When tmux refuses the popup,
+as for a `@cockpit_popup_width` wider than the client, the status line of the client that
+clicked says so with tmux's words (#2629). So does the viewer popup a lone markdown file
+opens in, which is the size of the pane.
 
 It reads `file:12:3`, `file:12`, `file(12,3)` (tsc), `a/file` (git diff),
 `~/file` and absolute paths, and strips the quotes, brackets and trailing commas
@@ -49,20 +52,27 @@ or hides dotfiles, `alt-i` shows or hides what `.gitignore`,
 `.ignore` and git's global excludes hide (shown entries are drawn dim; `.git` is
 never listed). The footer names both keys and their state. Folders sort first. `↵` on a file shows it in the viewer, `alt-e` opens it in the editor, `alt-c` copies its
 absolute path (a folder's too), `esc` leaves. The header shows the folder, cut on
-the left when it is long, and browsing above the repo root is allowed.
+the left when it is long, and browsing above the repo root is allowed. A popup tmux refuses
+is said on that client's status line, as the picker's is.
 
 `↵` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
 browser's popup), on a touch client too; `@cockpit_md_view off` sends it to the editor
 routing below. When no client is attached to the pane's session, `tmux-open-path` opens
 the editor instead, decided before it opens the popup, since the popup's status is then
 the viewer's. The viewer's popup comes back through
-`tmux-open-path --view <pane> <file> <line>`, titled with the file name, control and bidi
+`tmux-open-path --view <client> <pane> <file> <line>`, titled with the file name, control and bidi
 characters dropped. With no board that runs, or one below `TUI_MIN`, no click opens
 anything: tmux-open-path says
 `tui_refusal`'s line before it reads the pane's folder (#2146). When the pane is gone by the
 time tmux-open-path reads its window, as when it closes while a popup is still starting, it
 says `the pane %N is gone` and opens nothing: no viewer, picker, browser or editor window,
-so no editor lands on another device's screen (#2632). `alt-e` opens a file the way a clicked path does (VS Code, or `@cockpit_editor`), except
+so no editor lands on another device's screen (#2632). Its popups, its notes and `alt-c`'s
+copy go to the client that clicked or pressed `o`, which the binding passes first: with two
+devices on one session, none lands on the other (#2630). The touch check reads that client's
+`@cockpit_is_touch` when the client is on the pane's own session. For a client on another
+session of the same group, tmux reads it from the most recently active client of the pane's
+session (tmux 3.8 cmd-display-message.c). `alt-e` opens a file the way a clicked path does (VS Code,
+or `@cockpit_editor`), except
 on a touch client (`@cockpit_is_touch`, see [status-bar.md](status-bar.md)): VS
 Code would open on the PC's screen and show a phone nothing, so the file opens in
 a terminal editor window next to the pane. The editor is `@cockpit_editor`, else

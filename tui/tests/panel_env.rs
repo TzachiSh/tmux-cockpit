@@ -4,7 +4,7 @@ mod fake;
 
 use cockpit_tui::data::gitsafe::PATHSPEC;
 use cockpit_tui::data::{subagents, transcript};
-use cockpit_tui::panel::capture::{capture, capture_within, repo_state_within};
+use cockpit_tui::panel::capture::{GONE, capture, capture_within, repo_state_within};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::prompts::{self, Ctx};
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_denied};
@@ -296,6 +296,7 @@ fn fake_tmux(e: &Env, display: &str) {
     let body = format!(
         ": > \"$D/ran\"\ncase \"$1\" in\ndisplay) printf '{display}' ;;\n\
          capture-pane) echo \"$@\" > \"$D/args\"; printf 'line1\\n\\nline2\\n  \\n\\n' ;;\n\
+         display-message|show-option) ;;\n\
          *) exit 1 ;;\nesac"
     );
     e.tmux(&body);
@@ -433,10 +434,18 @@ fn a_fresh_fake_execs_while_another_thread_forks() {
 fn a_dead_pane_captures_nothing() {
     let e = Env::new("capture-dead", &tmux_on_path());
     e.exec("tmux", "touch \"$D/ran\"; exit 1");
-    assert_eq!(capture("%7"), None);
+    assert_eq!(capture("%7"), Err(GONE.to_string()));
     // a tmux that never started is None too: the marker tells the two apart
     assert!(e.dir.join("ran").exists(), "tmux never started");
     assert!(!Path::new(&e.dir.join("args")).exists());
+    // #2467: the panel's open names why after the pane's id
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["panel", "%7"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    let want = format!("cockpit-tui: cannot capture pane %7: {GONE}\n");
+    assert_eq!((out.status.code(), said), (Some(1), want), "the panel's open");
 }
 
 #[test]
@@ -1527,8 +1536,7 @@ fn a_repo_block_whose_config_read_fails_runs_no_filter() {
         "#!/bin/sh\nfor a; do [ \"$a\" = config ] && kill -KILL $$; done\nexec '{}' \"$@\"\n",
         real.display()
     );
-    std::fs::write(&fake, body).unwrap();
-    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake::write_exec(&fake, &body);
     let mut p = std::ffi::OsString::from(&bin);
     p.push(":");
     p.push(&path);

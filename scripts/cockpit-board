@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # cockpit-board — the shell half of the board, and the loop that brings it back.
-#   cockpit-board -p <pane> [-c <client>]   the pane and client the key was pressed in
+#   cockpit-board [-c <client>]   the client the key was pressed in
 # The action comes back through a file, never $(…): ratatui paints on stdout.
 set -u
 
@@ -24,12 +24,11 @@ sep=$'\037'
 
 # The client a jump moves: a bare switch-client moves the most recently active
 # one, which may be another (#296). -c, which the window forms and key-popup pass (#2566).
-PANE='' CLIENT=''
+CLIENT=''
 while [ $# -gt 0 ]; do
     case "$1" in
-        -p) PANE=${2:-}; shift ;;
         -c) CLIENT=${2:-}; shift ;;
-        *)  printf 'usage: cockpit-board -p <pane> [-c <client>]\n' >&2; exit 2 ;;
+        *)  printf 'usage: cockpit-board [-c <client>]\n' >&2; exit 2 ;;
     esac
     shift
 done
@@ -45,14 +44,14 @@ done
 . "$DIR/scripts/lib/xdg.sh" || exit 1
 # shellcheck source=lib/claudeenv.sh
 . "$DIR/scripts/lib/claudeenv.sh" || exit 1
-# The log, by lib/xdg.sh's tui_log, which makes its folder (#2004, #2017). With none the board
-# refuses below, once it can say so.
+# The log, by lib/xdg.sh's tui_log, and its folder made by log_dir, as this script appends to it
+# (#2004, #2017, #2699). With none the board refuses below, once it can say so.
 LOG=''
-! tui_log || LOG=$REPLY
+! tui_log || { LOG=$REPLY; log_dir "$LOG"; }
 BIN=$COCKPIT_TUI_BIN
-# In a popup a bare display-message picks the most recently active client.
-say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
-# jump, layouts and resume tell or move the client, and each calls this first. CLIENT is empty
+# The outcome line goes to the client the key was pressed in, or to stderr with none (say_to).
+say() { say_to "$CLIENT" "$1"; }
+# jump, layouts, resume and review tell or move the client, and each calls this first. CLIENT is empty
 # when no -c was given, as in a run by hand, and then the verb runs nothing: a ✕ note on the
 # board says so, and no client is guessed (#2552, #2567).
 need_client() {               # <what> -> 1, with the ✕ note, when CLIENT is empty
@@ -66,20 +65,21 @@ need_client() {               # <what> -> 1, with the ✕ note, when CLIENT is e
 # and for one not asked with no timeout on PATH (#2109, #2152, #2154).
 if ! tui_state; then
     tui_refusal "$TUI_RC" "$TUI_VER"
-    say "cockpit: $REPLY" 2>/dev/null
+    say "cockpit: $REPLY"
     exit 0
 fi
-[ -n "$LOG" ] || { say "cockpit: $NO_STATE_HOME" 2>/dev/null; exit 1; }
+[ -n "$LOG" ] || { say "cockpit: $NO_STATE_HOME"; exit 1; }
 
 # A private 0700 directory: the note is shown on the board, so no other user
 # may get to write it first. Taken only when it is a fresh dir of the user's own, as the
 # trap removes it: a refusal ends the board as a failed mktemp does (#947), and says which
 # check refused.
 d=''
-board_rm() { rm -rf "$d"; }
+# tui_panes_rm too: the kill's pane listing takes a temp file of its own (#2718).
+board_rm() { rm -rf "$d"; tui_panes_rm; }
 cleanup_traps board_rm
 own_tmpdir d || {
-    say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)" 2>/dev/null; exit 1; }
+    say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)"; exit 1; }
 f="$d/act" note="$d/note"
 
 # @cockpit_board_return off: every action is one-way, as before the loop, except that a ✕ note
@@ -104,7 +104,7 @@ while :; do
         tui_glyphs_export
         exec "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" ) || {
         rc=$?
-        say "cockpit: the board exited $rc — see $LOG" 2>/dev/null
+        say "cockpit: the board exited $rc — see $LOG"
         exit 0
     }
 
@@ -139,7 +139,7 @@ while :; do
         # These draw in the board's popup: tmux allows one popup per client.
         # Its status is not a verdict: leaving the queue with esc is non-zero too.
         review)
-            "$DIR/scripts/tmux-review" -p "$target"
+            need_client review && "$DIR/scripts/tmux-review" -p "$target" -c "$CLIENT"
             ;;
         panel)
             COCKPIT_PANEL_NOTE="$note" "$DIR/scripts/cockpit-panel" -p "$target"
@@ -153,7 +153,7 @@ while :; do
                 TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
             ;;
         deliver)
-            say "cockpit: replying from the board is not wired up yet" 2>/dev/null
+            say "cockpit: replying from the board is not wired up yet"
             exit 0
             ;;
         # #228 verbs
@@ -190,7 +190,15 @@ while :; do
                 # pane that had moved. A cut now kills nothing, and the note says so.
                 tmux if-shell -F -t "$target" "#{?#{==:#{window_id},$want},1,0}" \
                     "kill-pane -t $target" 2>/dev/null
-                if tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx -- "$target"; then
+                # What is left is read through tui_panes, the one pane listing, which gives tmux's
+                # list whole or fails (#2718): a row tmux cut read as a pane gone, and the note
+                # said killed. A listing that fails cannot tell, and the log line has its REPLY
+                # whole.
+                if ! tui_panes id; then
+                    printf '✕ cockpit: could not tell if %s closed: look for it on the board\n' "$lbl" \
+                        > "$note"
+                    log "could not tell if pane $target in window $want ($lbl) closed: $REPLY"
+                elif grep -qx -- "$target" <<< "$PANE_ROWS"; then
                     printf '✕ cockpit: not killed: %s left the window you confirmed or would not close\n' \
                         "$lbl" > "$note"
                 else
@@ -241,9 +249,14 @@ while :; do
             elif fault=$(folder_fault "$dir"); then
                 printf "✕ cockpit: not resumed: %s's start folder %s\n" \
                     "$(label_ask "$target")" "$fault" > "$note"
-            # The checks above hold whatever the client is. This one goes last, before the split.
+            # The checks above hold whatever the client is. This one and the listing's below
+            # go right before the split.
             elif ! need_client resume; then
                 :
+            # #2746: the resume finds its pane in cockpit-tui panes id,made, so a board that cannot
+            # list it splits nothing.
+            elif ! tui_panes id,made; then
+                printf '✕ cockpit: not resumed: %s\n' "$REPLY" > "$note"
             # cockpit-tui reads the target's account itself, with its session id, and a refusal is
             # exit 1 with one line on stderr (#1746), which goes in the note. Any other failure,
             # usage from an older binary included, is left to the log.
@@ -276,18 +289,56 @@ while :; do
                 # empty after a signal, so the line names the signal, a number on Linux.
                 keep="cockpit: the resume of ${want:0:8} ended with"
                 keep+=" #{?pane_dead_signal,signal #{pane_dead_signal},status #{pane_dead_status}}."
-                new=$(tmux split-window -P -F '#{pane_id}' -t "$target" -c "$(fesc "$dir")" \
+                # #2746: the split prints nothing. tmux's format time limit could cut a -P -F answer
+                # while the pane was made, and the board said not resumed while claude ran. The
+                # set-options after the split mark the new pane with @cockpit_made, a token of the
+                # board's pid and a count of its splits, and the pane is the one that holds it in
+                # cockpit-tui panes. The listing is read whatever the split's exit: tmux exits
+                # non-zero for a failed after-split-window hook of the user's while the pane runs. A
+                # grouped or linked window lists its pane once per session, the same id each time.
+                # Each set stands twice on purpose: set-option expands its option name as a format,
+                # and a cut there gives an empty name, so that set lands nothing (cmd-set-option.c,
+                # format_check_time). Without -q its error would also end the rest of the sequence;
+                # -q hides only a cut or unknown name and a pane that is gone, so the sequence goes
+                # on. One call jumps the clock once, so one cut takes one command's name and its
+                # copy lands. Do not merge the copies or drop the -q.
+                made_n=$((${made_n:-0} + 1))
+                tok="b$$n$made_n"
+                tmux split-window -t "$target" -c "$(fesc "$dir")" \
                     -m "$keep A key closes this pane." "$run" \; \
-                    set-option -p remain-on-exit failed-key 2>/dev/null)
-                if is_pane "$new"; then
-                    log "resumed session $want in $new beside $target"
-                    tmux switch-client -c "$CLIENT" -t "$new" 2>/dev/null || true
-                    tmux select-window -t "$new" 2>/dev/null
-                    tmux select-pane -t "$new" 2>/dev/null
-                    exit 0
+                    set-option -pq remain-on-exit failed-key \; \
+                    set-option -pq remain-on-exit failed-key \; \
+                    set-option -pq @cockpit_made "$tok" \; \
+                    set-option -pq @cockpit_made "$tok" 2>/dev/null
+                split=$?
+                new=''
+                if ! tui_panes id,made; then
+                    log "resume of $want: the split exited $split, and the listing failed: $REPLY"
+                    printf '✕ cockpit: cannot tell whether the resume of %s started: %s\n' \
+                        "${want:0:8}" "$REPLY" > "$note"
+                else
+                    # A grouped window lists its pane once per session, all under one id. Two ids
+                    # with the token need a reused pid, the same count and a leftover mark: the last.
+                    while IFS=$'\x1f' read -r id made; do
+                        [ "$made" != "$tok" ] || new=$id
+                    done <<< "$PANE_ROWS"
+                    if [ -n "$new" ]; then
+                        tmux set-option -p -u -t "$new" @cockpit_made 2>/dev/null
+                        log "resumed session $want in $new beside $target"
+                        tmux switch-client -c "$CLIENT" -t "$new" 2>/dev/null || true
+                        tmux select-window -t "$new" 2>/dev/null
+                        tmux select-pane -t "$new" 2>/dev/null
+                        exit 0
+                    fi
+                    log "resume of $want: no pane holds the mark $tok, and the split exited $split"
+                    if [ "$split" != 0 ]; then
+                        printf '✕ cockpit: not resumed: tmux would not split %s\n' \
+                            "$(label_ask "$target")" > "$note"
+                    else
+                        printf '✕ cockpit: the resume of %s closed its pane at once\n' \
+                            "${want:0:8}" > "$note"
+                    fi
                 fi
-                printf '✕ cockpit: not resumed: tmux would not split %s\n' \
-                    "$(label_ask "$target")" > "$note"
             fi
             ;;
         # #1725: the board's `m`. `cockpit-tui accounts switch` moves the pane's claude to the
@@ -296,10 +347,21 @@ while :; do
         # nothing. When it moved the pane, that last line says how (#1817): billed through the
         # account mod, back on the login, or restarted and why not through the mod. Every line it
         # said is logged. Its lines name the pane by its id, and the note puts the label in for it
-        # (#1407).
+        # (#1407). What it prints on stdout goes to this popup as it runs: before it asks claude
+        # whether an account is logged in, which can take a while, it says so there (#2696). Its
+        # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
+        # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
+        # the account the tile showed, passed as --seen: a pane that has moved off it since, as
+        # after a switch tmux answered late, is left alone.
+        # An account name is letters, digits, - and _; any other value, or none, is refused.
         switch)
             lbl=$(label_ask "$target")
-            if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
+            want=
+            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
+            case $want in *[!A-Za-z0-9_-]*) want= ;; esac
+            if [ -z "$want" ]; then
+                printf '✕ cockpit: not switched: the board named no account to check\n' > "$note"
+            elif { why=$("$BIN" accounts switch "$target" --seen "$want" 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
                 did=${did//"$target"/"$lbl"}
@@ -311,9 +373,17 @@ while :; do
                 esac
                 log "switched $target ($lbl): $why"
             else
+                swrc=$?
                 why=${why##*$'\n'}
                 why=${why//"$target"/"$lbl"}
-                printf '✕ cockpit: not switched: %s\n' "${why#cockpit-tui: accounts: }" > "$note"
+                why=${why#cockpit-tui: accounts: }
+                # #2695, #2774: exit 4 is a write tmux did not answer or a bill it could not read
+                # back, which may still move the pane
+                if [ "$swrc" = 4 ]; then
+                    printf '✕ cockpit: %s\n' "$why" > "$note"
+                else
+                    printf '✕ cockpit: not switched: %s\n' "$why" > "$note"
+                fi
             fi
             ;;
         # Version skew: a verb from a board built from another tree. tui-fetch keeps an unpinned
@@ -322,7 +392,7 @@ while :; do
         *)
             log "unknown verb [$verb $target]"
             unk="cockpit: the board sent \"$verb\", which this plugin does not know"
-            say "$unk; run make tui in $DIR" 2>/dev/null
+            say "$unk; run make tui in $DIR"
             exit 0
             ;;
     esac

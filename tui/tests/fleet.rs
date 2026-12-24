@@ -143,7 +143,7 @@ fn a_detached_head_reads_as_its_short_sha() {
 }
 
 #[test]
-fn an_unborn_repo_keeps_its_row() {
+fn an_unborn_repo_keeps_its_row_and_names_its_branch() {
     let d = std::env::temp_dir().join(format!("cockpit-fleet-unborn-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -158,7 +158,8 @@ fn an_unborn_repo_keeps_its_row() {
     let got = loc(&d.display().to_string());
     std::fs::remove_dir_all(&d).unwrap();
     assert!(ok.success());
-    assert_eq!(got, format!("cockpit-fleet-unborn-{}⑂HEAD", std::process::id()));
+    // #2467: the branch comes from HEAD, born or not
+    assert_eq!(got, format!("cockpit-fleet-unborn-{}⑂main", std::process::id()));
 }
 
 #[test]
@@ -223,19 +224,19 @@ fn unresolved(tag: &str) -> Unresolved {
     fake::stub_tmux(
         &d.join("bin/tmux"),
         &format!(
-            "case \"$1\" in\n\
-             list-panes) cat '{s}/rows' ;;\n\
+            "{listed}case \"$1\" in\n\
+             list-panes) listed \"$@\" < '{s}/rows' ;;\n\
              display-message) grep -a \"^$4$(printf '\\037')\" '{s}/rows' ;;\n\
              show-option) case \"$3\" in -t) ;; *) printf '|claude|' ;; esac ;;\n\
-             esac\n"
+             esac\n",
+            listed = fake::LISTED
         ),
     );
     fake::write_exec(
         &d.join("bin/git"),
         &format!(
             "#!/bin/sh\ncase \" $* \" in *' --absolute-git-dir '*) ;; *) exit 1 ;; esac\n\
-             printf '%s\\n' '{w}' '{s}/gone/.git/worktrees/w' '{s}/gone/.git' \
-             1b94824e58760c4d8308732ec959978728b96452 main\n"
+             printf '%s\\n' '{w}' '{s}/gone/.git/worktrees/w' '{s}/gone/.git'\n"
         ),
     );
     fake::write_exec(&d.join("bin/claude"), "#!/bin/sh\nprintf '[]'\n");

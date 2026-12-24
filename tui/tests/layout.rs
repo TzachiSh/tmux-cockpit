@@ -41,6 +41,8 @@ impl Rig {
         });
         if ok {
             r.list_agents();
+            // every row's save reads alpha's pane
+            fake::folders(&r.sock, "=alpha");
         }
         ok.then_some(r)
     }
@@ -143,6 +145,7 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     fake::settle(&r.sock, &ended, "sleep", &["claude", "300"]);
     let (_, ssh_argv) = r.pane(&["new-session", "-s", "beta"], "ssh", "s", &["-p", "2222", "u@h"]);
 
+    fake::folders(&r.sock, "=alpha");
     let out = r.layout(&["save"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let said = text(&out.stdout);
@@ -266,10 +269,12 @@ fn with_the_agent_list_unread_the_save_is_refused() {
     };
     let stub = r.dir.join("tmux-stub");
     // the save's record takes: its outcome names the option too. The server's start, its
-    // restore decision and its kept count are read first, before the panes (#1691 task 6).
+    // restore decision and its kept count are read first, before the panes (#1691 task 6). That
+    // read and the listing's one whole row are each ended by \037 and the server's pid, so
+    // neither is a cut (#2718, #2747).
     fake::stub_tmux(
         &stub,
-        "case \"$*\" in set-option*) ;; *list-panes*) echo row ;; *start_time*) printf '1\\0371\\037\\n' ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
+        "case \"$*\" in set-option*) ;; *list-panes*) printf '1\\037row\\0374242\\n' ;; *start_time*) printf '1\\0371\\037\\0374242\\n' ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "save"])
@@ -354,6 +359,7 @@ fn plan_previews_a_save_against_the_live_server() {
     };
     let a = r.dir.join("a").display().to_string();
     r.tmux(&["new-window", "-d", "-t", "alpha:1", "-c", &a, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
     r.tmux(&["kill-window", "-t", "alpha:1"]);
@@ -598,6 +604,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     }
     r.tmux(&["new-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
     r.tmux(&["split-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
@@ -680,6 +687,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     assert!(windows[1].starts_with("1 ") && windows[1].ends_with(" 1"), "{windows:?}");
     let pane = |t: &str, f: &str| r.tmux(&["display-message", "-p", "-t", t, f]);
     assert_eq!(pane("=w:0.0", "#{pane_current_path}|#{@cockpit_role}"), format!("{s_s}|api"));
+    fake::folders(&r.sock, "=w");
     assert_eq!(
         r.tmux(&["list-panes", "-t", "=w:1", "-F", "#{pane_current_path}"]),
         format!("{a_s}\n{a_s}")
@@ -750,6 +758,7 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
         r.tmux(&["list-panes", "-s", "-t", r"=s\;", "-F", f])
     };
     let want = format!("0.0 {x_s}\n0.1 {x_s}\n1.0 {x_s}");
+    fake::folders(&r.sock, r"=s\;");
     assert_eq!(panes(&r), want, "the server the save reads");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
@@ -773,10 +782,60 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
         said.ends_with("restored 4 of 4 panes, 0 already there or running, 0 failed\n"),
         "{said}"
     );
+    fake::folders(&r.sock, r"=s\;");
     assert_eq!(panes(&r), want);
     assert_eq!(
         r.tmux(&["display-message", "-p", "-t", "=s;:0", "#{window_name} #{automatic-rename}"]),
         "w; 0"
+    );
+}
+
+/// #2076: tmux reads a pane's folder from the /proc cwd of the process that holds its terminal, and
+/// reads it empty until it may read that cwd. A pane is held so: its bash runs from a copy it may
+/// only execute, which the kernel marks not dumpable, so no other process of the user reads its
+/// cwd. The wait runs out naming that pane, the second window's and not the active one, and ends
+/// once the pane runs a program it can read, where its folder reads. A session tmux lists no pane
+/// of is no answer either: the wait runs out saying so.
+#[test]
+fn a_folder_tmux_cannot_read_yet_is_waited_for() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+    if cockpit_tui::store::euid() == 0 {
+        eprintln!("root reads every process's folder -- skipping");
+        return;
+    }
+    let Some(r) = Rig::start("held") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let held = r.dir.join("held");
+    fake::copy_exec(Path::new("/bin/bash"), &held);
+    std::fs::set_permissions(&held, std::fs::Permissions::from_mode(0o111)).unwrap();
+    let go = r.dir.join("go");
+    let at = std::ffi::CString::new(go.as_os_str().as_bytes()).unwrap();
+    // SAFETY: mkfifo takes a path and a mode.
+    assert_eq!(unsafe { libc::mkfifo(at.as_ptr(), 0o600) }, 0);
+    // held until a line comes through the fifo, then sleep, which it may read
+    let script = format!("read _ < {}; exec sleep 300", go.display());
+    let held_s = held.display().to_string();
+    let a_s = r.dir.join("a").display().to_string();
+    let job = format!("exec {held_s} -c '{script}'");
+    let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "alpha:", "-c", &a_s, &job]);
+    fake::settle(&r.sock, &pane, "held", &[&held_s, "-c", &script]);
+    let held_out = fake::folders_within(&r.sock, "=alpha", 25);
+    std::fs::write(&go, "\n").unwrap();
+    let why = "panes 1.0 of =alpha have no folder after 500 ms: tmux cannot read their process's cwd yet (#2076)";
+    assert_eq!(held_out, Err(why.to_string()));
+    fake::folders(&r.sock, "=alpha");
+    let f = "#{window_index}.#{pane_index} #{pane_current_path}";
+    assert_eq!(
+        r.tmux(&["list-panes", "-s", "-t", "=alpha", "-F", f]),
+        format!("0.0 {a_s}\n1.0 {a_s}")
+    );
+    // tmux lists no pane of a session that is not there, and that is no answer either
+    assert_eq!(
+        fake::folders_within(&r.sock, "=none", 2),
+        Err("tmux listed no pane of =none in 40 ms (#2076)".to_string())
     );
 }
 
@@ -796,6 +855,7 @@ fn a_pane_name_that_ends_in_a_semicolon_comes_back() {
     r.tmux(&["set-option", "-p", "-t", "=n:0.0", "@cockpit_role", r"api\;"]);
     let role = |r: &Rig| r.tmux(&["display-message", "-p", "-t", "=n:0.0", "#{@cockpit_role}"]);
     assert_eq!(role(&r), "api;", "the server the save reads");
+    fake::folders(&r.sock, "=n");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
@@ -877,6 +937,97 @@ fn a_folder_that_cant_be_entered_fails_each_kind_of_pane() {
     assert_eq!((out.status.code(), text(&out.stdout)), (Some(4), want), "{}", text(&out.stderr));
     let there = r.tmux(&["list-panes", "-a", "-F", "#{session_name}"]);
     assert_eq!(there, "alpha\nalpha", "nothing is made");
+}
+
+/// The restore of the latest save, run from `cwd` with `home` as its HOME.
+fn restore_from(r: &Rig, cwd: &Path, home: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .current_dir(cwd)
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("HOME", home)
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap()
+}
+
+/// #2689: a save that holds no folder for a pane, `null` or an empty folder, has it start in your
+/// home folder, the restore's HOME, which the restore names to tmux: run from another folder,
+/// tmux would start it there. So a window whose only pane had no folder comes back. Each line
+/// and the counts say so, and the restore exits 0.
+#[test]
+fn a_window_whose_only_pane_had_no_folder_comes_back_in_your_home_folder() {
+    let Some(r) = Rig::start("homeonly") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (c, h) = (r.dir.join("c"), r.dir.join("h"));
+    std::fs::create_dir_all(&h).unwrap();
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    // that save, with one session in place of its sessions: two windows of one shell pane each,
+    // window 0's folder null and window 1's empty
+    let file = r.saves().remove(0);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let layout = v["sessions"][0]["windows"][0]["layout"].clone();
+    let pane0 = json!({ "index": 0, "cwd": null, "role": "", "run": null });
+    let pane1 = json!({ "index": 0, "cwd": "", "role": "", "run": null });
+    let w0 = json!({ "index": 0, "name": "w0", "auto_name": true, "layout": layout, "panes": [pane0] });
+    let w1 = json!({ "index": 1, "name": "w1", "auto_name": true, "layout": layout, "panes": [pane1] });
+    v["sessions"] = json!([{ "name": "w", "windows": [w0, w1] }]);
+    std::fs::write(&file, v.to_string()).unwrap();
+    let out = restore_from(&r, &c, &h);
+    let h_s = h.display().to_string();
+    let want = format!(
+        "w:0.0  restored: shell in {h_s}, in your home folder: none was saved\n\
+         w:1.0  restored: shell in {h_s}, in your home folder: none was saved\n\
+         restored 2 of 2 panes, 0 already there or running, 0 failed, 2 in your home folder\n"
+    );
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), want), "{}", text(&out.stderr));
+    fake::folders(&r.sock, "=w");
+    let f = "#{window_index}.#{pane_index} #{pane_current_path}";
+    assert_eq!(r.tmux(&["list-panes", "-s", "-t", "=w", "-F", f]), format!("0.0 {h_s}\n1.0 {h_s}"));
+}
+
+/// #2689: a second pane with no folder saved splits in your home folder, though the pane it
+/// splits is in another, where tmux would start it: the restore names the folder to tmux.
+#[test]
+fn a_second_pane_with_no_folder_saved_splits_in_your_home_folder() {
+    let Some(r) = Rig::start("homesplit") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, c, h) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("h"));
+    std::fs::create_dir_all(&h).unwrap();
+    let (a_s, h_s) = (a.display().to_string(), h.display().to_string());
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    // that save, with one session in place of its sessions: alpha's window of two shell panes,
+    // the first in a and the second with no folder
+    let file = r.saves().remove(0);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let layout = v["sessions"][0]["windows"][0]["layout"].clone();
+    let panes = json!([
+        { "index": 0, "cwd": a_s, "role": "", "run": null },
+        { "index": 1, "cwd": null, "role": "", "run": null }
+    ]);
+    let window = json!({ "index": 0, "name": "w0", "auto_name": true, "layout": layout, "panes": panes });
+    v["sessions"] = json!([{ "name": "w", "windows": [window] }]);
+    std::fs::write(&file, v.to_string()).unwrap();
+    let out = restore_from(&r, &c, &h);
+    let want = format!(
+        "w:0.0  restored: shell in {a_s}\n\
+         w:0.1  restored: shell in {h_s}, in your home folder: none was saved\n\
+         restored 2 of 2 panes, 0 already there or running, 0 failed, 1 in your home folder\n"
+    );
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(0), want), "{}", text(&out.stderr));
+    fake::folders(&r.sock, "=w");
+    let f = "#{pane_index} #{pane_current_path}";
+    assert_eq!(r.tmux(&["list-panes", "-t", "=w:0", "-F", f]), format!("0 {a_s}\n1 {h_s}"));
 }
 
 /// #1796: a save with a Claude pane and an ssh pane, restored on a server started from a folder
@@ -1010,6 +1161,7 @@ fn save_claude_beside_a_shell(r: &Rig, flags: &[&str]) {
         r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
     }
     r.tmux(&["split-window", "-d", "-t", "w:0", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 }
@@ -1052,6 +1204,7 @@ fn the_claude_pane_fails_alone(r: &mut Rig, why: &str, flags: &str) {
     assert_eq!(out.status.code(), Some(3), "{report}");
     assert_eq!(text(&out.stderr), "", "no Claude was started");
     assert!(!ran.exists(), "no Claude was started");
+    fake::folders(&r.sock, "=w");
     assert_eq!(r.tmux(&["list-panes", "-t", "=w:0", "-F", "#{pane_current_path}"]), a_s);
 }
 
@@ -1184,6 +1337,10 @@ fn a_session_resumed_under_the_id_its_pane_held_is_saved_with_its_folder_and_com
         // the resumed claude's own config dir, which a SessionStart's off records with the pane's
         // own part (#194, #2112), as the hook of a claude on that account sees it
         .env("CLAUDE_CONFIG_DIR", &acct_s)
+        // the cockpit-msg a resume's start note names, and a state folder of the rig's for the mail
+        // it counts (#2672)
+        .env("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui"))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
         .env_remove("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB")
         .env_remove("COCKPIT_READONLY")
         .stdin(Stdio::piped())
@@ -1537,10 +1694,26 @@ fn a_dash_alone_among_a_flags_values_fails_the_pane_and_tools_takes_several_word
 
 /// On a real tmux a closed pane answers `display-message` with an empty line and exit 0, not an
 /// error. A Claude that ends at once fails its pane alone, with no 30 s wait, and its window,
-/// closed with that first pane, comes back from the next one.
+/// closed with that first pane, comes back from the next one. Its session may close before the
+/// listing after its new-session or after it: the next row makes the first sure.
 #[test]
 fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
-    let Some(mut r) = Rig::start("ended") else {
+    claude_ends_at_once("ended", false);
+}
+
+/// #2746: a session closed with its first pane before the listing after its new-session, which
+/// tmux then refuses: a stand-in tmux returns from that new-session only once the session is
+/// gone. The pane fails as one that ended, and the next pane makes the window again.
+#[test]
+fn a_claude_whose_session_closed_before_its_listing_fails_alone_on_a_real_tmux() {
+    claude_ends_at_once("endedgone", true);
+}
+
+/// The restore of a save of session `w` whose first pane runs a Claude that ends at once,
+/// through a stand-in tmux that holds the first new-session until its session is gone when
+/// `gone`.
+fn claude_ends_at_once(name: &str, gone: bool) {
+    let Some(mut r) = Rig::start(name) else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
     };
@@ -1560,6 +1733,7 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
     }
     let a_s = a.display().to_string();
     r.tmux(&["split-window", "-d", "-t", "w:0", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
@@ -1572,10 +1746,30 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
         c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
     }));
     r.list_agents();
+    let (d, s) = (r.dir.display(), &r.sock);
+    let stub = r.dir.join("gone-tmux");
+    fake::stub_tmux(
+        &stub,
+        &format!(
+            "if [ \"$1\" = new-session ] && [ ! -e '{d}/held' ]; then\n\
+             : > '{d}/held'\n\
+             tmux -L '{s}' \"$@\" || exit\n\
+             i=0\n\
+             while [ \"$i\" -lt 200 ] && tmux -L '{s}' has-session -t =w 2>/dev/null; do sleep 0.05; i=$((i + 1)); done\n\
+             exit 0\n\
+             fi\n\
+             exec tmux -L '{s}' \"$@\"\n"
+        ),
+    );
+    let tmux = if gone {
+        stub.display().to_string()
+    } else {
+        format!("tmux -L {}", r.sock)
+    };
     let started = std::time::Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "restore", "latest"])
-        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("COCKPIT_TMUX", tmux)
         .env("XDG_STATE_HOME", r.dir.join("state"))
         .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
         .env_remove("TMUX")
@@ -1589,9 +1783,278 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
     let ended = format!("w:0.0  failed: claude 0b5e7c1a ended before it started: its pane closed (claude 0b5e7c1a ({acct_s}))\n");
     assert!(report.contains(&ended), "{report}");
     assert!(report.contains(&format!("w:0.1  restored: shell in {a_s}\n")), "{report}");
+    fake::folders(&r.sock, "=w");
     assert_eq!(
         r.tmux(&["list-panes", "-t", "=w:0", "-F", "#{pane_current_path}"]),
         a_s,
         "the window came back from its shell pane"
     );
+}
+
+/// #2746, #1957: on a real tmux whose server `exit-empty off` keeps up with no session, tmux
+/// refuses `list-panes -a` with "no current target". The restore makes its first pane with
+/// new-session, which needs no listing before it: every saved pane is made, and none fails.
+#[test]
+fn a_restore_on_a_server_with_no_session_makes_every_pane_on_a_real_tmux() {
+    let Some(mut r) = Rig::start("nosession") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a_s = r.dir.join("a").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    r.server.stop();
+    assert!(r.server.start(|c| {
+        c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a_s).arg("sleep 300");
+    }));
+    r.tmux(&["set-option", "-g", "exit-empty", "off"]);
+    r.tmux(&["kill-session", "-t", "=keep"]);
+    assert_eq!(r.tmux(&["list-sessions", "-F", "#{session_id}"]), "", "a server with no session");
+    r.list_agents();
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}{report}", text(&out.stderr));
+    for k in 0..2 {
+        assert!(report.contains(&format!("alpha:0.{k}  restored: shell in {a_s}\n")), "{report}");
+    }
+    assert!(
+        report.ends_with("restored 2 of 2 panes, 0 already there or running, 0 failed\n"),
+        "{report}"
+    );
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=alpha:0", "-F", "#{pane_id}"]).lines().count(),
+        2,
+        "{report}"
+    );
+}
+
+/// #2746: in a session group every session shows each window of the group, so `list-panes -a`
+/// lists a window the restore adds to one of them once per session. The restore lists only the
+/// session it writes to, where each pane is listed once: a window of two panes added to a session
+/// of a group comes back whole.
+#[test]
+fn a_window_restored_into_a_grouped_session_makes_every_pane_on_a_real_tmux() {
+    let Some(r) = Rig::start("grouped") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a_s = r.dir.join("a").display().to_string();
+    r.tmux(&["new-window", "-d", "-t", "=alpha:1", "-c", &a_s, "sleep 300"]);
+    r.tmux(&["split-window", "-d", "-t", "=alpha:1", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    r.tmux(&["kill-window", "-t", "=alpha:1"]);
+    r.tmux(&["new-session", "-d", "-t", "=alpha", "-s", "beta"]);
+    assert_eq!(r.tmux(&["list-sessions", "-F", "#{session_group}"]), "alpha\nalpha", "a group");
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}{report}", text(&out.stderr));
+    for k in 0..2 {
+        assert!(report.contains(&format!("alpha:1.{k}  restored: shell in {a_s}\n")), "{report}");
+    }
+    assert!(report.ends_with(" 0 failed\n"), "{report}");
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=alpha:1", "-F", "#{pane_id}"]).lines().count(),
+        2,
+        "{report}"
+    );
+}
+
+/// awk's edit of a pane listing as tmux's format time limit cuts it: its first row stops after its
+/// second field, so its end, a `\037` and the server's pid, is gone.
+const CUT: &str = r#"NR == 1 { split($0, f, "\037"); printf "%s\037%s\037\n", f[1], f[2]; next } { print }"#;
+
+/// #2718: `layout` through a stand-in tmux that hands every call to the rig's server, but passes
+/// each of its first `edits` pane listings through the awk program `awk`. Its exit, stdout, stderr
+/// and how many listings it made.
+fn listed_layout(r: &Rig, edits: u32, awk: &str, args: &[&str], log: Option<&Path>) -> (Option<i32>, String, String, usize) {
+    let stub = r.dir.join("cut-tmux");
+    let d = r.dir.display();
+    let s = &r.sock;
+    fake::stub_tmux(
+        &stub,
+        &format!(
+            "case \"$1\" in\n\
+             list-panes) n=$(($(cat '{d}/n' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{d}/n'\n\
+             if [ \"$n\" -le {edits} ]; then\n\
+             tmux -L '{s}' \"$@\" | awk '{awk}'\n\
+             exit 0\n\
+             fi ;;\n\
+             esac\n\
+             exec tmux -L '{s}' \"$@\"\n"
+        ),
+    );
+    let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+    c.arg("layout")
+        .args(args)
+        .env("COCKPIT_TMUX", &stub)
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX");
+    match log {
+        Some(l) => c.env("COCKPIT_LOG", l),
+        None => c.env_remove("COCKPIT_LOG"),
+    };
+    let out = c.output().unwrap();
+    let n = std::fs::read_to_string(r.dir.join("n")).unwrap_or_default();
+    (
+        out.status.code(),
+        text(&out.stdout),
+        text(&out.stderr),
+        n.trim().parse().unwrap_or(0),
+    )
+}
+
+/// The panes of `save`'s first window.
+fn first_window_panes(save: &Path) -> usize {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(save).unwrap()).unwrap();
+    v["sessions"][0]["windows"][0]["panes"].as_array().map_or(0, Vec::len)
+}
+
+/// #2718: a save whose pane listing tmux's time limit cut lists again, and the save holds every
+/// pane. Before, the cut row was left out, and the save held one pane fewer.
+#[test]
+fn a_save_whose_pane_listing_was_cut_once_lists_again_and_saves_every_pane() {
+    let Some(r) = Rig::start("cutonce") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let (code, _, err, listings) = listed_layout(&r, 1, CUT, &["save"], None);
+    let saves = r.saves();
+    let panes = saves.first().map_or(0, |s| first_window_panes(s));
+    assert_eq!((code, listings, saves.len(), panes), (Some(0), 2, 1, 2), "{err}");
+}
+
+/// #2718: a save whose listing was cut at each of its three reads writes no save, says so, and
+/// records `cut:`, which the timer tries again a minute later.
+#[test]
+fn a_save_whose_pane_listing_was_cut_at_each_read_writes_none_and_records_a_cut() {
+    let Some(r) = Rig::start("cutthrice") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (code, _, err, listings) = listed_layout(&r, 3, CUT, &["save"], None);
+    let why = "tmux cut the pane listing three times; no save written";
+    let last = r.tmux(&["show-option", "-gqv", "@cockpit_layout_last"]);
+    assert_eq!(
+        (
+            code,
+            err,
+            listings,
+            r.saves().len(),
+            last.split_once('\t').map(|(_, kept)| kept.to_string())
+        ),
+        (
+            Some(1),
+            format!("cockpit-tui: layout: {why}\n"),
+            3,
+            0,
+            Some(format!("manual\tcut: {why}"))
+        )
+    );
+}
+
+/// #2718: an automatic save cut at each read prints nothing, as run-shell -b would show a client
+/// what it prints, writes one line in the log, and records `cut:`. Before that line the log holds
+/// the listing's three cut lines, each with the listing's label (#2699).
+#[test]
+fn an_automatic_save_cut_at_each_read_says_nothing_logs_one_line_and_records_a_cut() {
+    let Some(r) = Rig::start("cutauto") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    // decided, so the automatic save does not skip before it reads the panes
+    r.tmux(&["set-option", "-g", "@cockpit_restore_decided", "1"]);
+    let log = r.dir.join("tui.log");
+    let (code, out, err, _) = listed_layout(&r, 3, CUT, &["save", "--auto", "event"], Some(&log));
+    let why = "tmux cut the pane listing three times; no save written";
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    let lines = logged
+        .lines()
+        .filter(|l| l.contains(&format!("layout save --auto event: {why}")))
+        .count();
+    let cuts: Vec<&str> = logged
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
+        .filter(|t| t.starts_with("tmux cut "))
+        .collect();
+    let last = r.tmux(&["show-option", "-gqv", "@cockpit_layout_last"]);
+    assert_eq!(
+        (
+            code,
+            out,
+            err,
+            r.saves().len(),
+            last.split_once('\t').map(|(_, kept)| kept.to_string()),
+            lines,
+            cuts
+        ),
+        (
+            Some(0),
+            String::new(),
+            String::new(),
+            0,
+            Some(format!("event\tcut: {why}")),
+            1,
+            vec![
+                "tmux cut layout listing -, try 1 of 3",
+                "tmux cut layout listing -, try 2 of 3",
+                "tmux cut the layout listing - three times"
+            ]
+        ),
+        "{logged}"
+    );
+}
+
+/// #2718: a plan whose live listing was cut at each of its three reads is refused, and says so.
+/// Before, the cut row was left out, and the plan said only that rows were.
+#[test]
+fn a_plan_whose_pane_listing_was_cut_at_each_read_is_refused_and_says_so() {
+    let Some(r) = Rig::start("cutplan") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let first = r.layout(&["save"]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let (code, _, err, listings) = listed_layout(&r, 3, CUT, &["plan", "latest"], None);
+    let why = "the live read: tmux cut the pane listing three times";
+    assert_eq!((code, err, listings), (Some(1), format!("cockpit-tui: layout: {why}\n"), 3));
+}
+
+/// #2718: a pane the listing's popup test marks as cockpit's own popup, its first field 0, is not
+/// saved. The test is a field of the row, not a `-f` filter, which tmux's time limit can cut and
+/// so drop a pane's row whole.
+#[test]
+fn a_pane_the_listing_marks_as_a_popup_is_not_saved() {
+    let Some(r) = Rig::start("popup") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &a, "sleep 300"]);
+    fake::folders(&r.sock, "=alpha");
+    let popup = r#"NR == 1 { sub("^1\037", "0\037") } { print }"#;
+    let (code, _, err, _) = listed_layout(&r, 9, popup, &["save"], None);
+    let saves = r.saves();
+    let panes = saves.first().map_or(0, |s| first_window_panes(s));
+    assert_eq!((code, saves.len(), panes), (Some(0), 1, 1), "{err}");
 }

@@ -118,7 +118,7 @@ names a place to write (#1100): `NO_COLOR`, `COCKPIT_GLYPHS`,
 `COCKPIT_PANEL_KEY`, `COCKPIT_VIEW_ASK`, `COCKPIT_VIEW_BACK`,
 `COCKPIT_BASKET_PANE`, `COCKPIT_FILES_STATE`, `COCKPIT_GITHUB`,
 `COCKPIT_TUI_RELEASES`, `COCKPIT_TUI_REPO`, `TM_SID`, `TM_CLIENT`, `TM_PANE`,
-`TM_POPUP`, `TM_NEEDS`, `MD_EDIT`, `REVIEW_PANE_ID`, and
+`TM_POPUP`, `TM_NEEDS`, `MD_EDIT`, `REVIEW_PANE_ID`, `REVIEW_CLIENT`, and
 `COCKPIT_TEST_TMUX_GUARD`, the tui tests' own guard, which `.cargo/config.toml`
 sets for cargo and the suite clears for itself alone. With them go
 `TERMUX_VERSION` and `PREFIX` (#1115): the board reads either one, the second
@@ -632,11 +632,13 @@ no test, and when the mod has no test file. The pinned version's kit has no
 - `pinned` is required. It installs the exact version that
   `.github/claude-code/package.json` names, with `npm ci` against the
   `package-lock.json` beside it. No other file names the version.
-- `newest` installs the last entry of `npm view @anthropic-ai/claude-code
-  versions`. It carries `continue-on-error`, so a red run leaves the workflow
-  green while its check reads `fail` in `gh pr checks`. A red newest leg does
-  not hold a merge. The reviewer reads its conclusion and the version its log
-  prints.
+- `newest` installs `@anthropic-ai/claude-code-linux-x64@latest`, the native
+  package the job runs, and reads the version from what it installed. npm can
+  list the main package some minutes before its native one, so the leg does not
+  read either list (#2738). It carries `continue-on-error`, so a red run leaves
+  the workflow green while its check reads `fail` in `gh pr checks`. A red
+  newest leg does not hold a merge. The reviewer reads its conclusion and the
+  version its log prints.
 Both legs install with `--ignore-scripts` and run the binary from the
 `@anthropic-ai/claude-code-linux-x64` package. npm drops an optional package
 whose download or sha512 check fails and still exits 0, so the step fails when
