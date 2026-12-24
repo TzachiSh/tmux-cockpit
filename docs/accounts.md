@@ -461,13 +461,19 @@ such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the
 opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
 and a restart then ends the editor with that text. A prompt sent while a turn runs writes its `0` at
 once, so from that turn's end to the start of the prompt's own turn the pane reads `done` with a `0`
-(#2799). A write that fails twice, as one tmux's format time limit cuts on both of its copies,
-leaves the mark before it. A `1` that fails so leaves the older `0`, so the mod tries it again
-every 3 s while the box still holds text. Until one lands, auto mode may restart the pane with the
-unsent text. The mod says each failed write once on the transcript, as `cockpit: the draft mark
-could not say you are typing, ...`, and then in the debug log alone until a write of that mark
-lands. A box read that fails, which Claude Code's API types say never happens, writes nothing,
-leaves the mark as it was and says so in the debug log. A restart and a `SessionEnd` unset the
+(#2799). A write is tried twice. One that tmux's format time limit cuts on both of its copies reads
+back wrong in the same call, so agent-state exits 4 and the mod counts it as failed. A `1` that
+fails twice would leave the older `0`, so once a `0` or `1` of that claude has landed, the mod
+removes the pane's mark with tmux itself: no mark is one auto mode cannot tell, and it leaves the
+pane. A `0` that fails leaves the `1`, and the pane stays. The mod says each failed write with
+its reason, `cockpit: the draft mark could not say you are typing, so the mark was removed and
+auto mode leaves this Claude: ...`, once on the transcript and then in the debug log alone until a
+write of that mark lands, and the next edit writes the mark again. While `@cockpit_switch` is not
+`auto` it goes to the debug log alone. Two gaps remain. Between the first failed try and the
+removal the older `0` still stands, and a restart then loses the text. A tmux that answers
+nothing at all can neither take the mark nor remove it, and the line says the removal failed too.
+A box read that fails, which Claude Code's API types say never happens, writes nothing, leaves the
+mark as it was and says so in the debug log. A restart and a `SessionEnd` unset the
 mark, but for a `/clear` or a resume, after which the same claude goes on and its mark stays
 right, and so does an unload of the mod.
 

@@ -17,7 +17,7 @@
 // as it stands once prompt.submit's hooks beneath ran, the UserPromptSubmit settings hooks among
 // them, so the pane reads running by then, and text typed while they ran still reads 1. A clear
 // or a stash with no send keeps 1 until the next edit. An unload of this plugin unsets the mark,
-// as no mod writes it after.
+// as no mod writes it after. A 1 that cannot be written removes the pane's mark instead (write).
 
 // The cockpit's state verbs, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const STATE = '/../../scripts/agent-state'
@@ -27,31 +27,42 @@ const RUN_MS = 1500
 const NESTED = 3
 
 // What the pane's mark was last asked for: true for 1, false for 0, undefined before a write or
-// after a 0 that failed and was the last asked for, so the next edit writes again. A 1 that failed
-// keeps true, as its wait tries it again (write).
+// after one that failed and was the last asked for, so the next edit writes again.
 let typed
 // The writes, one at a time in the order the edits came, so a late 1 never lands after a 0.
 let queue = Promise.resolve()
 // This claude is a nested one: agent-state answered 3, and no more draft mark is written.
 let nested = false
+// A 0 or 1 of this claude's own landed since its session start: agent-state wrote it on the pane,
+// not "nothing to do" outside tmux nor a nested claude's 3. Only then may a failed 1 remove the
+// pane's mark (unset), as a nested claude must never touch the mark of the pane it inherited.
+let landed = false
 // How many edits, changes but a clear, and unloads the hooks have marked: a box read that one
 // came during is older than that mark, and writes nothing. A clear marks nothing, so a read
 // that it came during still writes the box it read.
 let edits = 0
-// How many marks were asked for, an unload among them: a wait's try of a 1 runs only while its 1
-// is still the last one asked for. A session start asks for the box it reads.
-let asked = 0
 // The marks whose failed write was said on the transcript, until a write of that mark lands.
 const failing = new Set()
 
-// How long a 1 that failed waits before it is tried again.
-const RETRY_MS = 3000
-// What a failed write leaves, for each mark: a 1 not written leaves the older 0 on the pane.
+// The draft mark's option, which unset removes as agent-state's draft - does.
+const DRAFT = '@cockpit_draft'
+// The unit separator, between the two values unset reads back.
+const US = String.fromCharCode(31)
+// What a failed write leaves, by the mark it could not write and, for a 1, what came of removing
+// the pane's mark (unset).
 const NOT_WRITTEN = {
-  1: 'cockpit: the draft mark could not say you are typing, so auto mode may restart this Claude with your unsent text; it tries again every 3 s while the box holds text',
+  1: 'cockpit: the draft mark could not say you are typing, and this Claude has written no mark yet, so auto mode leaves it',
+  removed: 'cockpit: the draft mark could not say you are typing, so the mark was removed and auto mode leaves this Claude',
+  kept: 'cockpit: the draft mark could not say you are typing, and removing it failed too, so auto mode may restart this Claude with your unsent text',
   0: 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude',
   '-': 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it',
 }
+// What a line says in place of its why for a run of agent-state that rejects (refused by a hook,
+// not started, or still running at RUN_MS: API types, $.process.run), as account.js says it.
+const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
+// What a line says in place of its why when $.process.hookEnv() rejects, so no CLAUDE_PID names
+// this claude, as account.js says it.
+const NO_HOOK_ENV = "Claude Code's hookEnv was refused or failed, so no CLAUDE_PID names this claude"
 // The box read failed: the mark is left as it was.
 const NO_READ = why => `cockpit: the draft mark was left as it was, as the prompt box could not be read: ${why}`
 
@@ -60,54 +71,112 @@ const NO_READ = why => `cockpit: the draft mark was left as it was, as the promp
 export function mark($, has) {
   if (nested || typed === has) return queue
   typed = has
-  const n = ++asked
-  queue = queue.then(() => write($, has ? '1' : '0', n))
+  queue = queue.then(() => write($, has ? '1' : '0'))
   return queue
 }
 
-// write: the verb run for value v (0, 1 or - to unset) that mark number n asked for, tried once
-// more at once when it fails: one paste is one edit, and no edit may follow to try it again. A
-// failure is said through $.ui.log, as account.js says a mark's failure: on the transcript once
-// per mark until a write of it lands, then in the debug log alone. A 1 not written leaves the
-// older 0, on which auto mode restarts the pane with the unsent text, so while it is still the
-// last mark asked for it is tried again after RETRY_MS on $.clock.after, the host's timer (API
-// types, $.clock), and again after each failed try, until one lands. A 0 or an unload asked for
-// since ends the tries, as does a session start's box read, which asks for its own mark. The wait holds no place in the queue, so a 0 or a "-" asked
-// for during it goes at once. A failed 0 or "-" is not tried again: a 0 not written leaves the 1,
-// on which auto mode leaves the pane, and the next edit writes it again.
-async function write($, v, n) {
-  if ((await run($, v)) || (await run($, v))) {
+// write: the verb run for value v (0, 1 or - to unset), tried once more at once when it fails: one
+// paste is one edit, and no edit may follow to try it again. A 1 that fails twice leaves the older
+// 0, on which auto mode restarts the pane with the unsent text, so once a 0 or 1 of this claude has
+// landed the pane's mark is removed (unset): no mark is one auto mode cannot tell, and it leaves
+// the pane. It needs no board, and as it waits in the queue a 0 or a "-" asked for meanwhile lands
+// after it. A failed 0 leaves the 1, on which auto mode leaves the pane. A failed write's mark is
+// then unknown to the mod, so the next edit writes it again, and the failure is said (say).
+async function write($, v) {
+  let r = await run($, v)
+  if (!r.ok) r = await run($, v)
+  if (r.ok) {
     failing.delete(v)
     return
   }
-  $.ui.log(NOT_WRITTEN[v], { to: failing.has(v) ? 'debug' : 'transcript' })
-  failing.add(v)
-  if (v === '1' && n === asked) {
-    $.clock.after(RETRY_MS, () => {
-      if (n === asked) queue = queue.then(() => write($, '1', n))
-    })
-  } else if (v === '0' && n === asked) {
-    typed = undefined
+  if (v !== '-' && typed === (v === '1')) typed = undefined
+  let what = v
+  let auto
+  if (v === '1' && landed) {
+    const u = await unset($)
+    what = u.gone ? 'removed' : 'kept'
+    auto = u.auto
   }
+  await say($, v, `${NOT_WRITTEN[what]}: ${r.why}`, NOT_WRITTEN[what], auto)
 }
 
-// run: one run of agent-state's account-mod draft, true when it wrote, had nothing to write, or
-// answered as a nested claude's. Outside tmux there is no pane to mark. Its CLAUDE_PID names this
+// run: one run of agent-state's account-mod draft, `{ ok }`, ok when it wrote, had nothing to
+// write, or answered as a nested claude's, else with `why`: the exit and the first line of stderr,
+// NO_HOOK_ENV for a hookEnv that rejects, or REJECTED for a run that rejects, as the types give a rejection no shape and a hook's deny is
+// any text (account.js, tell). Outside tmux there is no pane to mark. Its CLAUDE_PID names this
 // claude: an env value is "set over the host process's own environment" (API types,
 // ProcessRunInit), so it replaces one this claude inherited.
 async function run($, v) {
-  if (nested) return true
+  if (nested) return { ok: true }
   try {
     const pane = await $.env.get('TMUX_PANE')
-    if (!pane) return true
-    const env = { CLAUDE_PID: (await $.process.hookEnv()).CLAUDE_PID ?? '' }
+    if (!pane) return { ok: true }
+    let env
+    try {
+      env = { CLAUDE_PID: (await $.process.hookEnv()).CLAUDE_PID ?? '' }
+    } catch {
+      return { ok: false, why: NO_HOOK_ENV }
+    }
     const argv = [$.plugin.root + STATE, 'account-mod', pane, 'draft', v]
     const r = await $.process.run(argv, { env, timeoutMs: RUN_MS })
     if (r.exitCode === NESTED) nested = true
-    return r.exitCode === 0 || nested
+    if (r.exitCode === 0) landed = true
+    if (r.exitCode === 0 || nested) return { ok: true }
+    return { ok: false, why: `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}` }
   } catch {
-    return false
+    return { ok: false, why: REJECTED }
   }
+}
+
+// unset: the pane's draft mark removed by tmux itself, as account.js's billOf calls tmux, twice in
+// one call as agent-state sets it (#2774), and read back in that call with @cockpit_switch.
+// `{ gone, auto }`: gone when tmux answered and the mark reads unset, auto as autoOn reads it. A
+// second writer of the mark beside agent-state's account-mod, which only removes it, never claims
+// a 0 or a 1, and runs only after this claude's own write landed (write).
+async function unset($) {
+  try {
+    const pane = await $.env.get('TMUX_PANE')
+    const set = ['set-option', '-pqu', '-t', pane, DRAFT]
+    const read = ['display-message', '-p', '-t', pane, `#{${DRAFT}}${US}#{@cockpit_switch}`]
+    const r = await $.process.run(['tmux', ...set, ';', ...set, ';', ...read], { timeoutMs: RUN_MS })
+    const [mark, sw] = r.stdout.replace(/\n$/, '').split(US)
+    if (r.exitCode !== 0 || sw === undefined) return { gone: false }
+    return { gone: mark === '', auto: sw === 'auto' }
+  } catch {
+    return { gone: false }
+  }
+}
+
+// autoOn: whether @cockpit_switch reads auto on the pane, true when tmux does not answer, as the
+// failure may then matter.
+async function autoOn($) {
+  try {
+    const pane = await $.env.get('TMUX_PANE')
+    const r = await $.process.run(['tmux', 'display-message', '-p', '-t', pane, '#{@cockpit_switch}'], {
+      timeoutMs: RUN_MS,
+    })
+    return r.exitCode !== 0 || r.stdout.replace(/\n$/, '') === 'auto'
+  } catch {
+    return true
+  }
+}
+
+// say: a failed write of mark v through $.ui.log, as account.js says a mark's failure: `text`
+// through $.session.redact, or `fixed`, with no why, when redact rejects. On the transcript once per
+// mark until a write of it lands, and in the debug log alone each time after. While
+// @cockpit_switch is not auto (`auto`, or autoOn when not given) no switch reads the mark, so the
+// debug log alone, and the next failure with auto on is said on the transcript.
+async function say($, v, text, fixed, auto) {
+  const on = auto ?? (await autoOn($))
+  let line
+  try {
+    line = await $.session.redact(text)
+  } catch {
+    line = fixed
+  }
+  const to = on && !failing.has(v) ? 'transcript' : 'debug'
+  if (to === 'transcript') failing.add(v)
+  $.ui.log(line, { to })
 }
 
 // draftStart: the session's start: the box as it stands, written whatever was written before, as
@@ -117,6 +186,7 @@ async function run($, v) {
 export async function draftStart($) {
   typed = undefined
   nested = false
+  landed = false
   failing.clear()
   await markRead($)
 }
@@ -168,8 +238,7 @@ export function draft(on) {
   on('session.end', { reason: 'unload' }, async ($, e, next) => {
     typed = undefined
     edits += 1
-    const n = ++asked
-    queue = queue.then(() => write($, '-', n))
+    queue = queue.then(() => write($, '-'))
     await queue
     return next(e)
   })

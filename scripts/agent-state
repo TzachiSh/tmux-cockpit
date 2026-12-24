@@ -346,14 +346,26 @@ account-mod)
         esac
     fi
     # #2673: the draft mark, each set twice with -q in one call, as tmux's format time limit can cut
-    # an option's name and lose that set while one call takes one cut (#2774). - unsets it.
+    # an option's name and lose that set while one call takes one cut (#2774). - unsets it. -q also
+    # hides a set that both cuts lost, so the same call reads the mark back, and a mark that is not
+    # the one written exits 4: the mod then takes it as not written.
     if [ "$3" = draft ]; then
+        am_want=$am_val
         if [ "$am_val" = - ]; then
-            tmux set-option -pqu -t "$pane" "$am_opt" \; set-option -pqu -t "$pane" "$am_opt"
+            am_want=
+            am_got=$(tmux set-option -pqu -t "$pane" "$am_opt" \; set-option -pqu -t "$pane" "$am_opt" \; \
+                display-message -p -t "$pane" "#{$am_opt}")
         else
-            tmux set-option -pq -t "$pane" "$am_opt" "$am_val" \; set-option -pq -t "$pane" "$am_opt" "$am_val"
+            am_got=$(tmux set-option -pq -t "$pane" "$am_opt" "$am_val" \; \
+                set-option -pq -t "$pane" "$am_opt" "$am_val" \; display-message -p -t "$pane" "#{$am_opt}")
         fi
-        exit
+        am_rc=$?
+        if [ "$am_rc" != 0 ] || [ "$am_got" != "$am_want" ]; then
+            printf 'agent-state account-mod: tmux exited %s and reads [%s] on %s, so draft %s was not written\n' \
+                "$am_rc" "$am_got" "$pane" "$4" >&2
+            exit 4
+        fi
+        exit 0
     fi
     if [ "$am_val" = held ]; then
         # #2774: tmux expands an option's name as a format, and its format time limit can cut it,

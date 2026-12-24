@@ -714,17 +714,24 @@ that a turn's Bash runs inherits the pane's `TMUX_PANE` and loads the mod too:
 its word writes nothing and exits 3, and the mod then writes no more draft
 marks in that claude. Else it sets the mark twice with `-q` in one tmux call:
 tmux reads an option's name as a format, and its format time limit can cut it,
-which fails that one set, while one call takes one cut. A cut of both copies
-leaves the mark before. The mod writes only when the mark changes, one write
-at a time in the order the edits came, so a late `1` never lands after a `0`,
-and no keystroke waits for it. A write the verb refuses, or a run that
-rejects, is tried once more at once, as one paste is one edit and no edit may
-follow. After a second failure the mod says so through `$.ui.log`, on the
-transcript once per mark until a write of it lands, then in the debug log. A
-`1` that failed is tried again every 3 s on `$.clock.after` while it is still
-the last mark asked for, as a `1` not written leaves the older `0`. The wait
-holds no place in the queue, and a `0`, an unload or a session start asked
-for since ends it. After a failed `0` the next edit or change writes again.
+which fails that one set, while one call takes one cut. `-q` hides a cut of
+both copies, so the same call reads the mark back, and a mark that differs
+exits 4. The mod writes only when the mark changes, one write at a time in the
+order the edits came, so a late `1` never lands after a `0`, and no keystroke
+waits for it. A write the verb refuses, or a run that rejects, is tried once
+more at once, as one paste is one edit and no edit may follow. A `1` that
+fails twice would leave the older `0`, so once a `0` or `1` of this claude
+has landed since its session start, the mod unsets `@cockpit_draft` with tmux
+itself, twice in one call, and reads it back with `@cockpit_switch`. No mark
+is one auto mode cannot tell, so it leaves the pane. A nested claude never
+lands a write, so it never removes the mark of the pane it inherited. The
+removal waits in the queue, so a `0` or an unload asked for meanwhile lands
+after it. After any failed write the next edit or change writes again. The
+mod says the failure through `$.ui.log` with the exit and the first line of
+stderr, through `$.session.redact`: on the transcript once per mark until a
+write of it lands, then in the debug log, and in the debug log alone while
+`@cockpit_switch` is not `auto`. A line that redact rejects is said without
+its reason.
 
 Auto mode trusts a `0` only for the claude `@cockpit_claude_pid` names, so
 a `0` that outlives its claude, one killed with no `SessionEnd`, leaves the

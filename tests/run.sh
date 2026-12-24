@@ -40451,8 +40451,20 @@ echo "== agent-state session: a nested claude -p leaves the pane's session id (#
 # Since #1992 a nested claude -p's hooks stop at the launch gate, before session or Stop's
 # sub-reconcile runs a plugin: the Rust gate inside those verbs is hook::tests' unit test.
 if need_tmux "agent-state session under a nested claude -p"; then :; else
-NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h"
+NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h" "$NSD/cut"
 cp "$(command -v bash)" "$NSD/bin/claude"
+# #2673: a tmux first on PATH under which a call that writes @cockpit_draft loses its sets, as when
+# tmux's format time limit cuts both copies, which -q hides: the call runs on from its
+# display-message, or does nothing when it has none.
+cat > "$NSD/cut/tmux" <<'EOF_CUT'
+#!/bin/sh
+case " $* " in
+    *" @cockpit_draft "*) while [ $# -gt 0 ] && [ "$1" != display-message ]; do shift; done
+        [ $# -gt 0 ] || exit 0 ;;
+esac
+exec "$NS_TMUX" "$@"
+EOF_CUT
+chmod +x "$NSD/cut/tmux"
 cat > "$NSD/ns.sh" <<'EOF_NS'
 # This runs in a bash of its own, with no feed: <<< hands the payload over whole before the
 # hook starts, so a hook that stops at the launch gate cuts no writer off (#1861).
@@ -40496,6 +40508,9 @@ case $1 in
         echo "$?" > "$NS_MARK.unrc"; echo ok > "$NS_MARK" ;;
     -d) CLAUDE_PID=$$ "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 0 2> "$NS_MARK.err"
         echo "$?" > "$NS_MARK.rc"; exit 0 ;;
+    dk) NS_TMUX=$(command -v tmux) PATH="${NS_SH%/*}/cut:$PATH" CLAUDE_PID=$$ \
+            "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.err"
+        echo "$?" > "$NS_MARK.rc"; echo ok > "$NS_MARK" ;;
 esac
 exec sleep 600
 EOF_NS
@@ -40572,7 +40587,14 @@ is "#2673: a nested claude -p's draft mark leaves the 1 of the pane's own claude
     "${ns_m9%%:*}:rc $(cat "$NSD/m9.rc"):empty own$(cat "$NSD/m9.own"):$(grep -o 'a nested claude marks nothing' "$NSD/m9.err")"
 is "#2673: account-mod draft - unsets the draft mark" "rc 0:" \
     "rc $(cat "$NSD/m9.unrc"):$(tmux show-option -pqv -t "$NSP9" @cockpit_draft)"
-for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8" "$NSP9"; do tmux kill-window -t "$ns_p"; done
+# #2673: the pane's own claude writes 1 under the cutting tmux: the call reads the mark back, finds
+# none, exits 4 and says what it read, and the pane keeps no mark.
+NSP10=$(ns_pane "$NSD/m10" - dk)
+until_file "$NSD/m10" ok
+is "#2673: account-mod draft whose sets tmux lost exits 4 and says what the mark reads" \
+    "rc 4:1:" \
+    "rc $(cat "$NSD/m10.rc"):$(grep -cF "reads [] on $NSP10, so draft 1 was not written" "$NSD/m10.err"):$(tmux show-option -pqv -t "$NSP10" @cockpit_draft)"
+for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8" "$NSP9" "$NSP10"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
