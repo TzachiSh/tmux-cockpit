@@ -91,9 +91,14 @@ dmsg() {                      # [--bound <secs>] [display-message flags...] <tex
 # another device (#296, #2619). With no client named, as in a run by hand, the line goes to
 # stderr and no client is guessed. A client gone since is not an error to display-message -c
 # (tmux 3.8 cmd-display-message.c, CMD_CLIENT_CANFAIL) and the line posts nowhere. Any other
-# failure, such as a server that is gone, puts the line on stderr, without tmux's error.
-say_to() {                    # <client> <text>
-  if [ -z "$1" ] || ! dmsg -c "$1" "$2" 2>/dev/null; then printf '%s\n' "$2" >&2; fi
+# failure, such as a server that is gone, puts the line on stderr, without tmux's error. -d N holds
+# the line N ms on the status line, 0 until a key (display-message -d); on stderr it has no effect.
+say_to() {                    # [-d <ms>] <client> <text>
+  local ms=''
+  [ "$1" != -d ] || { ms=$2; shift 2; }
+  if [ -z "$1" ] || ! dmsg ${ms:+-d "$ms"} -c "$1" "$2" 2>/dev/null; then
+    printf '%s\n' "$2" >&2
+  fi
   return 0
 }
 
@@ -122,8 +127,7 @@ hook_fault() {                # <text>
 FAULT_BOUND=2
 
 # A lib that cannot load, through hook_fault: "<who> could not load scripts/lib/<file>, so <what>".
-# agent-state's verbs say it (#2046, #2053), and so do agent-context (#2055) and tmux-where branch
-# --set (#2530).
+# agent-state's verbs say it (#2046, #2053), and so does agent-context (#2055).
 load_fault() {                # <who> <file> <what was not done>
   hook_fault "$1 could not load scripts/lib/$2, so $3"
 }
@@ -224,13 +228,6 @@ popup_cmd() {                 # <word>... -> the command
   printf '%s%s' "$COCKPIT_POPUP_MARK" "$(shq_words "$@")"
 }
 
-# A popup's command that runs a shell script (#1441, #1456): /bin/sh runs <script> with the
-# args as $1 on, since fish has no read -r and refuses the rest of the syntax a script holds.
-popup_sh() {                  # <sh script> <arg>... -> the command
-  local s=$1; shift
-  popup_cmd /bin/sh -c "$s" sh "$@"
-}
-
 # Whether tmux opens a popup W by H (#2565). tmux 3.8 opens none under 3 cells, and says nothing
 # and exits 0 (popup.c:585-586, then cmd-display-menu.c:696-697), so the caller says it before it
 # asks. 1, with the reason in REPLY, for a size under 3 either way.
@@ -273,19 +270,23 @@ popup_cells() {               # <var> <value> <whole>
 # cancels exits 1 here. tmux's refusal is mostly a line on stderr (cmdq_error), while a popup
 # that ran prints nothing here: its command's output goes to the popup. A size over the client
 # is refused in words, as -w and -h are read with the client as their most (cmd-display-menu.c:
-# 602, :612). Each -e pair goes in outside the command: tmux puts the value in the environment
-# as it is, and no shell reads it (cmd-display-menu.c:647-654). tmux 3.8 still says nothing,
-# with exit 0, in three cases left to the caller (part of #2565):
+# 602, :612). Each display-popup option given before -- goes in as it is, after -T and before
+# -E, as md_view's -x, -y and -d do. Each -e pair so goes in outside the command: tmux puts the
+# value in the environment as it is, and no shell reads it (cmd-display-menu.c:647-654). tmux 3.8
+# still says nothing, with exit 0, in three cases left to the caller (part of #2565):
 # - A popup already up on the client, which display-popup only modifies (cmd-display-menu.c:
-#   692-694). No format shows an open popup. Only a race reaches it: while a popup is up, its
-#   popup_key_cb takes every key and mouse event (popup.c:392-401, :430-456), and
-#   server_client_handle_key0 returns before the key tables (server-client.c:1792-1799).
+#   692-694). No format shows an open popup. A key press reaches it only in a race: while a
+#   popup is up, its popup_key_cb takes every key and mouse event (popup.c:392-401, :430-456),
+#   and server_client_handle_key0 returns before the key tables (server-client.c:1792-1799).
+#   tmux-review --request is no key press: run from an agent while a popup is up on the
+#   client, it gets 0 here and no popup, and request() tells that by the rc file its popup
+#   never made (#2768).
 # - Another overlay (cmd-display-menu.c:596). In 3.8 the popup is the only one: popup.c:658 is
 #   the one caller of server_client_set_overlay.
 # - A control-mode client (cmd-display-menu.c:594). #{client_control_mode} would show one, and
 #   no cockpit key is known to come from one.
 # 0 for silence. 1, with "tmux opened no popup: " and tmux's words in REPLY, for a refusal.
-popup_open() {  # <client> <target> <width> <height> <title> [-e VAR=VALUE]... -- <word>...
+popup_open() {  # <client> <target> <width> <height> <title> [display-popup option]... -- <word>...
   local -a args=(-c "$1" -t "$2" -w "$3" -h "$4" -T "$5")
   local said
   shift 5

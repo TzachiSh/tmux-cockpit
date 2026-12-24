@@ -17,8 +17,8 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 
 pane=${1-}
 name=$(tmux show-option -gqv @cockpit_move_dst 2>/dev/null)
-# A lib/workdir.sh that cannot load is said through lib/fmt.sh's load_fault, in the shape of
-# tmux-where's pane.sh load. One without fmt.sh says nothing: the option stays unset all the same.
+# A lib/workdir.sh that cannot load is said through lib/fmt.sh's load_fault. One without fmt.sh
+# says nothing: the option stays unset all the same.
 # shellcheck source=lib/workdir.sh
 . "${d%/*}/lib/workdir.sh" 2>/dev/null || {
     # shellcheck source=lib/fmt.sh

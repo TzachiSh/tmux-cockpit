@@ -595,7 +595,9 @@ line still runs the board once more to show it, and the next action is one-way a
 The note is the action's last line. For `panel` it is what `cockpit-panel`
 would have put in the status line (`cockpit: sent to api:0 · server`, the pane by its
 label, #1407); `review` writes
-none. `i` never leaves the board: it draws the info card in-process. A line that starts with
+none, except when the board was opened with no client, where it runs no review and its `✕`
+note says so, as `jump` does. The review's own lines go to the board's client
+(#2630). `i` never leaves the board: it draws the info card in-process. A line that starts with
 `✕` reports a failure or a refusal and stays until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
@@ -764,10 +766,13 @@ popup reads no transcript and starts no process. It is read-only: the footer say
 The top line lists each question's header, then `check`. The one on screen is marked by `▎`
 (`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
 "question k of N" when there are several, and its options as the panel draws them, each
-option's description wrapped in full under its label. Each option has a mark: `[ ]` on a
-multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is picked
-when it opens. The picks stay in the popup only and fill the check step, which lists every
-question by its digit with its picks, or `— not answered`.
+option's description wrapped in full under its label. The option under the cursor also shows
+the preview its agent gave it, if any, under its description after a `│` gutter (`|` in
+ascii): at most half the popup's rows, from 2 to 12, each line cut to the width by `…`, then
+`… N more lines` for the rest. A tab in it shows as one space. Each option has a mark: `[ ]`
+on a multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is
+picked when it opens. The picks stay in the popup only and fill the check step, which lists
+every question by its digit with its picks, or `— not answered`.
 
 | key | does |
 |-----|------|
@@ -869,7 +874,16 @@ other pane: the board still draws that path, and a script gets the folder every
 shell reader names. That rule never reads `@cockpit_cwd`, a claude's hook cwd that
 is stale once that claude is gone. Its last answer, the cwd, is not checked, as
 tmux may give a pane a folder since removed. The panel's capture, the info screen
-and the window `accounts start` opens take the same rule (`pane_work`). Lossy
+and the window `accounts start` opens take the same rule (`pane_work`), and so do
+the branch popup's goto and `msg who` for each pane. While tmux does not answer the
+read of the agent list, a pane with no `@panestate` that the test takes for no
+agent's may run one the list would name, so the panel's capture, the info screen and
+`accounts` say why instead of a folder: the info screen and `info` show the error,
+the panel neither opens nor sends, `accounts start` opens no window and `accounts
+switch` restarts nothing (#2467). So do they when tmux does not answer the read of
+the pane itself. A pane with `@panestate` is an agent's without the list, and keeps
+its folder. Goto and `msg who` read every pane in one list and still give such a
+pane the plain folder (#2683). Lossy
 UTF-8, as above. Exit 0 with the line. Exit 4 and nothing on stdout when the pane
 is not there, an exit no board before #2467 gives, and exit 3, a line on stderr and
 nothing on stdout when tmux does not answer the read, or the read of the agent list,
@@ -937,7 +951,8 @@ the store and the exit codes.
 **Row cells.** The list draws, between the message and the age: the diff stat
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
-count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only untracked files changed, `clean`,
+count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only
+untracked files changed, `clean`,
 `no repo`, `unresolved`, `git slow`, `git timed out` (#2367), `git wait failed`
 (#2459), or blank while a folder's first scan is
 under 1 s old (#2363, below). The stat of a repo with untracked files needs git
