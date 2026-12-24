@@ -54,8 +54,8 @@ spaces:
   tag, and everything before that point stays description text. So a malformed or unknown tag
   is shown as text, and nothing is guessed.
 - A tag given twice stops the parse at the second, which stays text.
-- Until the bars come, the parser passes over a `qty` group, and the popup shows it in the text
-  as written.
+- Until the bars come, the parser passes over a `qty` group, and the popup shows it in the text,
+  moved after the rest with one space before it, even where a line break came before it.
 - The forms are strict. Names are in lower case, with exactly one space after the colon. Each
   tag follows a space or a line break, or starts the description. A `qty` is
   `<name> <number><unit>`, with one space and no space before the unit. Anything else is shown

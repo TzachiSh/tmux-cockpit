@@ -864,11 +864,15 @@ fn tags_after_a_line_break_are_read() {
     assert!(s.contains("risk: high") && s.contains("agent suggests: CI green"), "{s}");
 }
 
-/// #1505 review: a `[risk:` or `[undo:` the parse left in the text takes the star away, and the
-/// popup does not say no risk was given.
+/// #1505 review: a `[risk:` or `[undo:` the parse left in the text, in any case, takes the star
+/// away, and the popup does not say no risk was given.
 #[test]
 fn an_unread_risk_or_undo_takes_the_star_away() {
-    for d in ["go on [risk: hgh] [rec: fast]", "go on [undo: nah] [rec: fast]"] {
+    for d in [
+        "go on [risk: hgh] [rec: fast]",
+        "go on [undo: nah] [rec: fast]",
+        "go on [Risk: high] [rec: fast]",
+    ] {
         let s = draw(80, 24, &Theme::fixed(), &single("Go", d));
         assert!(!s.contains("recommended") && !s.contains("risk not given"), "{d}:\n{s}");
         assert!(s.contains("agent suggests: fast"), "{d}:\n{s}");
@@ -890,6 +894,15 @@ fn a_badge_that_does_not_fit_goes_under_the_label() {
     let s = draw(40, 24, &Theme::fixed(), &single(label, "go on [rec: fast]"));
     assert!(!line_of(&s, label).contains("recommended"), "{s}");
     assert_eq!(column(&s, "★ recommended"), column(&s, label), "{s}");
+}
+
+/// #1505 review: at 40 columns a set's parts that do not fit on one line split, the second part
+/// starting its own line at the text's column.
+#[test]
+fn the_parts_of_a_set_split_at_40_columns() {
+    let s = draw(40, 24, &Theme::fixed(), &single("Go", "go on [rec: fast] [undo: yes]"));
+    assert!(!line_of(&s, "risk not given").contains("can be undone"), "{s}");
+    assert_eq!(column(&s, "can be undone"), column(&s, "go on"), "{s}");
 }
 
 /// #1505: a question with no tag the popup shows has no line about tags.

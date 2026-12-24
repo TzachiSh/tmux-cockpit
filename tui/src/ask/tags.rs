@@ -9,7 +9,7 @@
 //! holds `[` or `]`, since a group runs from its last `[` to the closing `]`. A group follows
 //! spaces or line breaks (not a tab), or starts the description, and the spaces and line breaks
 //! between groups and after the last one are not text. A `[qty: ...]` group is passed over and
-//! stays in the text as written, until the bars read it.
+//! stays in the text, moved after the rest with one space before it, until the bars read it.
 
 /// An option's tags. A tag the agent did not give is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]

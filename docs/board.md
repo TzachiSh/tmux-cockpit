@@ -781,7 +781,8 @@ follows the label of a `rec` option (`*` in ascii), but not of one tagged `risk:
 `undo: no`, nor of one whose text keeps a `[risk:` or `[undo:` that is not well formed. A
 starred option with no `risk` tag reads `risk not given`. `risk: high` takes the warning colour.
 A question whose options carry any of these has one line under its text, `tags are the agent's
-own, not checked`. A `qty` tag, and a tag that is not well formed, stay in the text as written.
+own, not checked`. A tag that is not well formed stays in the text as written. A `qty` tag stays
+in it too, moved after the rest of the text.
 
 | key | does |
 |-----|------|
