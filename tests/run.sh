@@ -6826,6 +6826,11 @@ printf 'ref: refs/heads/feat/x\n' > "$WSD/repo/.git/HEAD"
 "$TMUX_REAL" -L "$WS" set-option -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 WSR=$("$TMUX_REAL" -L "$WS" display-message -p -t s:0.0 '#{pane_id}')
 WSP=$("$TMUX_REAL" -L "$WS" display-message -p -t s:0.1 '#{pane_id}')
+# tmux reads a new pane's folder only once it can read the pane's process, and bar-branch writes
+# nothing for a pane with no folder: wait for it before each first push (#2690). WSP's rows pass
+# with no folder, as a pane outside a repo gets no label either way.
+until_out "$(printf '%q' "$WSD/repo")" "$TMUX_REAL" -L "$WS" display-message -p -t "$WSR" \
+    '#{pane_current_path}'
 wset() { TMUX="$SOCKDIR/$WS,0,0" "$COCKPIT_TUI_BIN" bar-branch "$1" >/dev/null 2>&1; }
 wsb() { "$TMUX_REAL" -L "$WS" show-option -pqv -t "$1" @cockpit_branch; }
 wset "$WSR"; wset "$WSP"
@@ -6932,6 +6937,8 @@ is "#2467: failed reads and a refused write log their line, no folder logs none,
     "read:0:1:fix;;read2:0:1:fix;;write:0:1:fix;;nocwd:0:0:fix;;" "$wsn_o"
 # A pane that cds from a repo to a folder in no repo loses its label.
 wsc=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo" 'exec sh')
+until_out "$(printf '%q' "$WSD/repo")" "$TMUX_REAL" -L "$WS" display -p -t "$wsc" \
+    '#{pane_current_path}'
 wset "$wsc"; wsn_o=$(wsb "$wsc")
 "$TMUX_REAL" -L "$WS" send-keys -t "$wsc" -l "cd ../plain" \; send-keys -t "$wsc" Enter
 for _ in $(seq 1 "$POLLS"); do
@@ -6946,6 +6953,10 @@ is "#2467: a pane that cds from a repo to a folder in no repo loses its label" "
 mkdir -p "$WSD/repo/rm-sub" "$WSD/gr/.git"; printf 'ref: refs/heads/g1\n' > "$WSD/gr/.git/HEAD"
 wsr3=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo/rm-sub" 'exec sleep 300')
 wsr4=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/gr" 'exec sleep 300')
+until_out "$(printf '%q' "$WSD/repo/rm-sub")" "$TMUX_REAL" -L "$WS" display -p -t "$wsr3" \
+    '#{pane_current_path}'
+until_out "$(printf '%q' "$WSD/gr")" "$TMUX_REAL" -L "$WS" display -p -t "$wsr4" \
+    '#{pane_current_path}'
 wset "$wsr3"; wset "$wsr4"; wsn_o="$(wsb "$wsr3") $(wsb "$wsr4")"
 rmdir "$WSD/repo/rm-sub"; rm -rf "$WSD/gr"
 wset "$wsr3"; wset "$wsr4"
@@ -6955,6 +6966,8 @@ is "#2467: a removed folder in a repo keeps the repo's label, a removed repo top
 # there and no repo is found: no label, and an old one is cleared, never kept.
 wsu="$WSD/u$(printf '\377')"; mkdir -p "$wsu/.git"; printf 'ref: refs/heads/u8\n' > "$wsu/.git/HEAD"
 wsr5=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$wsu" 'exec sleep 300')
+# Any folder at all: printf %q writes this name as $'...', which a case pattern reads as is.
+until_out '?*' "$TMUX_REAL" -L "$WS" display -p -t "$wsr5" '#{pane_current_path}'
 "$TMUX_REAL" -L "$WS" set-option -p -t "$wsr5" @cockpit_branch stale >/dev/null 2>&1
 wset "$wsr5"
 is "#2467: a repo whose folder name is not UTF-8 gives no label, and clears an old one" "" \
@@ -17783,6 +17796,9 @@ RQNL="$RQED/n
 l"
 mkdir -p "$RQNL"
 RQEP3=$("$TMUX_REAL" -L "$RQE" new-window -d -P -F '#{pane_id}' -t t: -c "$RQNL" 'exec sleep 300' 2>/dev/null)
+# tmux reads a new pane's folder only once it can read the pane's process: wait for any folder, as
+# printf %q writes a name with a newline as $'...', which a case pattern reads as is (#2690).
+until_out '?*' "$TMUX_REAL" -L "$RQE" display -p -t "$RQEP3" '#{pane_current_path}'
 RQEK=$("$TMUX_REAL" -L "$RQE" display -p '#{socket_path}')
 is "pane_workdir gives a folder whose name holds a newline back whole (#2467)" "$RQNL|0" \
    "$(TMUX="$RQEK,0,0" bash -c 'd=$(. "$1/scripts/lib/workdir.sh" && pane_workdir "$2"); rc=$?
