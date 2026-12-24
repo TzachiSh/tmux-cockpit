@@ -60,7 +60,7 @@ spaces:
   as text.
 - Bars appear only when every option of the question has a `qty` of the same name and the same
   non-empty unit, and two options or more, not all 0. Each option then gets a line under its
-  text: the name, a bar in the text's own colour, and the number and unit as written, as in
+  text: the name, a bar in the label's colour, and the number and unit as written, as in
   `size ███▊ 3mb`. The bar takes no accent, since the accent marks the agent's advice. The
   largest bar is 10 cells and the others scale to it in eighths of a cell, and every option's
   bar starts at one column: where the name and the largest bar do not fit on one line, each bar

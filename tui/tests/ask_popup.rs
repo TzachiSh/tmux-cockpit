@@ -1103,7 +1103,7 @@ fn bars_line_up_at_40_columns() {
 #[test]
 fn a_long_name_puts_every_bar_on_its_own_line() {
     let name = "a_quantity_name_this_long";
-    let p = sized(&[&format!("[qty: {name} 8s]"), &format!("[qty: {name} 3s]")]);
+    let p = sized(&[&format!("[qty: {name} 8s]"), &format!("[qty: {name} 1s]")]);
     let s = draw(40, 24, &Theme::fixed(), &p);
     for l in s.lines().filter(|l| l.contains(name)) {
         assert!(!l.contains('█'), "{s}");
@@ -1112,6 +1112,19 @@ fn a_long_name_puts_every_bar_on_its_own_line() {
     assert_eq!(starts.len(), 2, "{s}");
     assert_eq!(starts[0], starts[1], "{s}");
     assert_eq!(starts[0], column(&s, "go"), "{s}");
+}
+
+/// #1505 review: a name wider than the line wraps whole, its end on screen, since its group has
+/// left the text; the bars still start at the text's column.
+#[test]
+fn a_name_wider_than_the_line_wraps_whole() {
+    let name = "estimated_monthly_storage_cost";
+    let p = sized(&[&format!("[qty: {name} 8s]"), &format!("[qty: {name} 1s]")]);
+    let s = draw(40, 24, &Theme::fixed(), &p);
+    let flat: String = s.lines().map(|l| l.trim_matches(['│', ' '])).collect();
+    assert_eq!(flat.matches(name).count(), 2, "{s}");
+    let starts: Vec<usize> = s.lines().filter_map(|l| l.find('█').map(|at| l[..at].chars().count())).collect();
+    assert_eq!(starts, vec![column(&s, "go"); 2], "{s}");
 }
 
 /// #1505 review: where the text holds the qty's group twice, the bar takes the place of the copy

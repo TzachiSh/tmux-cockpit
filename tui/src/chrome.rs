@@ -213,34 +213,35 @@ pub fn tile(th: &Theme, sel: bool, n: usize, mark: &str, text: &str, extra: &str
     out
 }
 
-/// A row's bar line (see [`Row`]): the name, then the bar after it when `full` fits there and
-/// on the next line otherwise, then the number, each after a space while it fits in `room`.
-fn bar_lines(bar: &[Span<'static>], full: usize, room: usize, pad: &str, dim: Style) -> Vec<Line<'static>> {
-    let Some((name, rest)) = bar.split_first() else {
-        return vec![];
-    };
-    let mut out = vec![];
-    let (mut line, mut used) = (vec![Span::raw(pad.to_string()), name.clone()], name.width());
-    if used + 1 + full > room {
-        out.push(Line::from(std::mem::take(&mut line)));
-        used = 0;
-    }
-    for part in rest {
+/// A row's bar line (see [`Row`]): its parts, a space between them, each starting a new line
+/// when it does not fit in the room. The second part, the bar, counts as `full` wide, so it
+/// moves under the name on every option alike. A part wider than the room wraps alone.
+fn bar_lines(bar: &[Span<'static>], full: usize, tw: usize, pad: &str, dim: Style) -> Vec<Line<'static>> {
+    let room = tw.saturating_sub(pad.width());
+    let (mut out, mut line, mut used): (Vec<Line<'static>>, Vec<Span<'static>>, usize) = (vec![], vec![], 0);
+    for (i, part) in bar.iter().enumerate() {
         let pw = part.width();
-        if used > 0 && used + 1 + pw > room {
+        let need = if i == 1 { full.max(pw) } else { pw };
+        if !line.is_empty() && used + 1 + need > room {
             out.push(Line::from(std::mem::take(&mut line)));
             used = 0;
         }
-        if used == 0 {
-            line = vec![Span::raw(pad.to_string())];
+        if pw > room {
+            out.extend(many(&part.content, tw, pad, part.style));
+            continue;
+        }
+        if line.is_empty() {
+            line.push(Span::raw(pad.to_string()));
         } else {
             line.push(Span::styled(" ", dim));
             used += 1;
         }
-        line.push(part.clone());
         used += pw;
+        line.push(part.clone());
     }
-    out.push(Line::from(line));
+    if !line.is_empty() {
+        out.push(Line::from(line));
+    }
     out
 }
 
@@ -315,7 +316,7 @@ pub fn question(
                     out.push(Line::from(line));
                 }
             }
-            out.extend(bar_lines(&r.bar, r.bar_full, room, &pad, dim));
+            out.extend(bar_lines(&r.bar, r.bar_full, tw, &pad, dim));
             out
         })
         .collect();
