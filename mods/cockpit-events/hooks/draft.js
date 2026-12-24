@@ -26,8 +26,9 @@ const RUN_MS = 1500
 // agent-state account-mod's exit under a nested claude, which marks nothing (#2797).
 const NESTED = 3
 
-// What the pane's mark was last written as: true for 1, false for 0, undefined before a write or
-// after one that failed and was the last asked for, so the next edit writes again.
+// What the pane's mark was last asked for: true for 1, false for 0, undefined before a write or
+// after a 0 that failed and was the last asked for, so the next edit writes again. A 1 that failed
+// keeps true, as its wait tries it again (write).
 let typed
 // The writes, one at a time in the order the edits came, so a late 1 never lands after a 0.
 let queue = Promise.resolve()
@@ -37,15 +38,17 @@ let nested = false
 // came during is older than that mark, and writes nothing. A clear marks nothing, so a read
 // that it came during still writes the box it read.
 let edits = 0
-// A write runs (busy), and an edit asked for the mark it writes while it ran (again).
-let busy = false
-let again = false
+// How many marks were asked for, an unload among them: a wait's try of a 1 runs only while its 1
+// is still the last one asked for. A session start asks for the box it reads.
+let asked = 0
 // The marks whose failed write was said on the transcript, until a write of that mark lands.
 const failing = new Set()
 
+// How long a 1 that failed waits before it is tried again.
+const RETRY_MS = 3000
 // What a failed write leaves, for each mark: a 1 not written leaves the older 0 on the pane.
 const NOT_WRITTEN = {
-  1: 'cockpit: the draft mark could not say you are typing, so auto mode may restart this Claude with your unsent text',
+  1: 'cockpit: the draft mark could not say you are typing, so auto mode may restart this Claude with your unsent text; it tries again every 3 s while the box holds text',
   0: 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude',
   '-': 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it',
 }
@@ -55,43 +58,36 @@ const NO_READ = why => `cockpit: the draft mark was left as it was, as the promp
 // mark: the mark for a box that holds text (has) or not, queued when it differs from the last one
 // written.
 export function mark($, has) {
-  if (nested) return queue
-  if (typed === has) {
-    if (busy) again = true
-    return queue
-  }
+  if (nested || typed === has) return queue
   typed = has
-  queue = queue.then(() => write($, has ? '1' : '0'))
+  const n = ++asked
+  queue = queue.then(() => write($, has ? '1' : '0', n))
   return queue
 }
 
-// write: the verb run for value v (0, 1 or - to unset), tried once more at once when it fails: one
-// paste is one edit, and no edit may follow to try it again. A 1 that fails twice is tried twice
-// more each time an edit came during its tries and the box still holds text, as a 1 not written
-// leaves the older 0, on which auto mode restarts the pane with the unsent text. A write that
-// fails for good is said through $.ui.log, as account.js says a mark's failure: on the transcript
-// once per mark until a write of it lands, then in the debug log alone. Its mark is then unknown
-// to the mod, so the next edit writes again.
-async function write($, v) {
-  busy = true
-  again = false
-  try {
-    for (;;) {
-      if ((await run($, v)) || (await run($, v))) {
-        failing.delete(v)
-        return
-      }
-      if (v === '1' && typed === true && again) {
-        again = false
-        continue
-      }
-      break
-    }
-    if (v !== '-' && typed === (v === '1')) typed = undefined
-    $.ui.log(NOT_WRITTEN[v], { to: failing.has(v) ? 'debug' : 'transcript' })
-    failing.add(v)
-  } finally {
-    busy = false
+// write: the verb run for value v (0, 1 or - to unset) that mark number n asked for, tried once
+// more at once when it fails: one paste is one edit, and no edit may follow to try it again. A
+// failure is said through $.ui.log, as account.js says a mark's failure: on the transcript once
+// per mark until a write of it lands, then in the debug log alone. A 1 not written leaves the
+// older 0, on which auto mode restarts the pane with the unsent text, so while it is still the
+// last mark asked for it is tried again after RETRY_MS on $.clock.after, the host's timer (API
+// types, $.clock), and again after each failed try, until one lands. A 0 or an unload asked for
+// since ends the tries, as does a session start's box read, which asks for its own mark. The wait holds no place in the queue, so a 0 or a "-" asked
+// for during it goes at once. A failed 0 or "-" is not tried again: a 0 not written leaves the 1,
+// on which auto mode leaves the pane, and the next edit writes it again.
+async function write($, v, n) {
+  if ((await run($, v)) || (await run($, v))) {
+    failing.delete(v)
+    return
+  }
+  $.ui.log(NOT_WRITTEN[v], { to: failing.has(v) ? 'debug' : 'transcript' })
+  failing.add(v)
+  if (v === '1' && n === asked) {
+    $.clock.after(RETRY_MS, () => {
+      if (n === asked) queue = queue.then(() => write($, '1', n))
+    })
+  } else if (v === '0' && n === asked) {
+    typed = undefined
   }
 }
 
@@ -172,7 +168,8 @@ export function draft(on) {
   on('session.end', { reason: 'unload' }, async ($, e, next) => {
     typed = undefined
     edits += 1
-    queue = queue.then(() => write($, '-'))
+    const n = ++asked
+    queue = queue.then(() => write($, '-', n))
     await queue
     return next(e)
   })

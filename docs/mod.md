@@ -719,7 +719,12 @@ leaves the mark before. The mod writes only when the mark changes, one write
 at a time in the order the edits came, so a late `1` never lands after a `0`,
 and no keystroke waits for it. A write the verb refuses, or a run that
 rejects, is tried once more at once, as one paste is one edit and no edit may
-follow, and after a second failure the next edit or change writes again.
+follow. After a second failure the mod says so through `$.ui.log`, on the
+transcript once per mark until a write of it lands, then in the debug log. A
+`1` that failed is tried again every 3 s on `$.clock.after` while it is still
+the last mark asked for, as a `1` not written leaves the older `0`. The wait
+holds no place in the queue, and a `0`, an unload or a session start asked
+for since ends it. After a failed `0` the next edit or change writes again.
 
 Auto mode trusts a `0` only for the claude `@cockpit_claude_pid` names, so
 a `0` that outlives its claude, one killed with no `SessionEnd`, leaves the
