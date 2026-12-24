@@ -8,7 +8,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 |------|-------|
 | `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state, and `compact` and `fork` keep it (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
-| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` (see [Subagent count](#subagent-count), #2112) |
+| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` and `@cockpit_bg_ids` (see [Subagent count](#subagent-count), #2112, #1565) |
 | `CwdChanged` | `session` saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input`: cockpit-tui's hook writes the ask and the state, with the pane's own part, in one tmux call. `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489). For `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see [how-it-works.md](../how-it-works.md#the-ask-on-a-waiting-pane)) |
 | `PostToolUse` | `post-tool`, cockpit-tui's hook: its pane-state plugin writes `running` with the pane's own part. Over an ask with a key, only the asking agent's call of the asked tool (#1403). On `Edit`, `MultiEdit`, `Write` and `NotebookEdit` its writes plugin adds the file to the session's list, which scopes the `◆` in a shared checkout ([review.md](../review.md#review-the-agents-changes), #1658), and a Write past the hook's 256 KB input bound still names its file, which comes before the content. On `TaskStop` its subagent-log plugin records the stopped agent in the subagent log, since a TaskStop mid-turn fires no `SubagentStop` for a plain agent (see [Subagent event log](#subagent-event-log), #2112). `install.sh --hooks` strips the retired `running` and `sub-taskstop` lines |
@@ -519,9 +519,14 @@ gives the held tasks, `.` apart, when every one of them is a `shell` or a
 `workflow`, a type cockpit does not know or one with no type, leaves it unset.
 A `teammate`, a `cloud session` and an `MCP task` hold nothing and leave the
 ids as they are. It is unset with `@cockpit_bg` at every prompt, a
-`done`, `SessionStart` and `SessionEnd`, and rewritten at every `Stop`. Its
-reader is the poller, which ends the hold once the transcript says each of
-those tasks was killed (see
+`done`, `SessionStart` and `SessionEnd`, and rewritten at every `Stop`. It is
+also unset alone when a turn runs that started with no prompt: at each tool
+call, a teammate's wake, each `running` request and the `running` a held
+`Stop` writes as it hands over a queued review. So the ids never outlive their
+hold into a turn, where a task's kill would read as the turn's end. The count
+stays, as a subagent's tool calls run while it holds the pane. Its reader is
+the poller, which ends the hold once the transcript says each of those tasks
+was killed (see
 [how-it-works.md](../how-it-works.md#background-work)).
 
 The known cost: a prompt typed while a shell still runs, then Esc, leaves no

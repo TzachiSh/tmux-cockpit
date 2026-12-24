@@ -8,6 +8,7 @@ use super::{
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{claude_agents, proc_root};
+use crate::data::transcript::Notes;
 use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
@@ -95,8 +96,10 @@ struct Scan {
     /// Each claude pane and its marker's session id, empty for none, and each one's title.
     sig: Vec<(String, String)>,
     nt: HashMap<String, String>,
-    /// The lines [`panestate::killed`] gave for held tasks of a status that ends no hold (#1565).
+    /// The lines [`panestate::held_ended`] gave for held tasks of a status ending no hold (#1565).
     odd: Vec<String>,
+    /// Each transcript read for a pane with held ids, by its `@cockpit_transcript` (#1565).
+    notes: HashMap<String, Notes>,
     /// A pane holds a mark or a job, so a read error is said. The screens could not be read.
     serious: bool,
     skip: bool,
@@ -127,6 +130,8 @@ pub(super) struct Tick {
     idle: u32,
     /// The last scan's [`Scan::odd`]: a line is logged on the first tick that gives it (#1565).
     lastodd: Vec<String>,
+    /// The last scan's [`Scan::notes`]: a transcript unchanged since is not read again (#1565).
+    notes: HashMap<String, Notes>,
 }
 
 impl Tick {
@@ -142,6 +147,7 @@ impl Tick {
             lt: HashMap::new(),
             idle: 0,
             lastodd: Vec::new(),
+            notes: HashMap::new(),
         }
     }
 
@@ -228,12 +234,13 @@ impl Tick {
     /// with E_PANES, which outlives it: its release leaves E_PANES (#2356).
     fn panes(&mut self) -> Result<Scan, bool> {
         match self.scan() {
-            Ok(s) => {
+            Ok(mut s) => {
                 self.serious = s.serious;
                 for l in unsaid(&s.odd, &self.lastodd) {
                     crate::data::log(&format!("poll: {l}"));
                 }
                 self.lastodd = s.odd.clone();
+                self.notes = std::mem::take(&mut s.notes);
                 Ok(s)
             }
             Err(e) => {
@@ -263,12 +270,14 @@ impl Tick {
     /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
     /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
     /// tasks that were each killed, as its transcript says, leaves running, and a held task of
-    /// another status is kept for the log ([`panestate::killed`], #1565).
+    /// another status is kept for the log ([`panestate::held_ended`], #1565). The accounts'
+    /// roots are read once per scan, and only for a pane with held ids.
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
         let root = proc_root();
+        let mut roots = None;
         for l in &rows {
             let f: Vec<&str> = l.splitn(16, '\t').collect();
             let [
@@ -327,12 +336,16 @@ impl Tick {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
                 r.pstate.clear();
             }
-            if !r.pstate.is_empty() {
-                let (call, odd) = panestate::killed(id, ids, transcript);
-                if let Some(c) = call {
-                    tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+            if !r.pstate.is_empty() && !ids.is_empty() {
+                let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
+                if let Some(n) = crate::data::transcript::task_notes(roots, transcript, self.notes.get(transcript)) {
+                    let (call, odd) = panestate::held_ended(id, ids, &n.tasks);
+                    if let Some(c) = call {
+                        tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                    }
+                    s.odd.extend(odd);
+                    s.notes.insert(transcript.to_string(), n);
                 }
-                s.odd.extend(odd);
             }
             if r.marked {
                 s.live.push(r.id.clone());

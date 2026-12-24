@@ -396,7 +396,7 @@ const MONITOR: &str = r#""monitor""#;
 
 /// The most ids [`Held::ids`] keeps: a Stop that holds more shells and monitors records none, so
 /// the ids stay well inside the 16384 bytes tmux's client takes for the held Stop's call, which
-/// holds them four times, and the poller's (`panestate::killed`), which holds them twice.
+/// holds them four times, and the poller's (`panestate::held_ended`), which holds them twice.
 pub const IDS_MAX: usize = 16;
 
 /// The types a Stop's `background_tasks` names, each as its JSON string, the ones
@@ -421,7 +421,7 @@ const TYPES: [(&str, bool); 7] = [
 /// tasks that hold the pane ([`TYPES`]), and `ids`, the held tasks' ids `.` apart when each
 /// entry is a shell or a monitor with a plain id ([`plain_id`]) or of a type that holds nothing,
 /// at most [`IDS_MAX`], else empty (#1565). A stop of such a task in /tasks fires no hook, and the
-/// poller ends the hold once the transcript says each of them was killed (`panestate::killed`).
+/// poller ends the hold once the transcript says each of them was killed (`panestate::held_ended`).
 /// Any other entry, a subagent, a workflow, a type [`TYPES`] does not name or no type, may still
 /// run once the shells are killed, so it records none, and that pane waits for its next prompt as
 /// before.

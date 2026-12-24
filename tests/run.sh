@@ -33106,8 +33106,10 @@ avk_held() {                  # <state>: as a held Stop of shell b1 and monitor 
         \; set-option -p -t "$AVP" @cockpit_bg_ids b1.m1; }
 AVKL="${AVKC%/*}/tui.log"
 avk_is() {                    # <name> <want state|count|ids> [fresh]: one poll, then the pane
-    # the poller waits for a transcript unwritten 5 s, so the lines are dated 10 s back
-    [ "${3:-}" = fresh ] || touch -d "@$(( $(date +%s) - 10 ))" "$AVKT"
+    # the poller waits for a transcript unwritten 5 s, so the lines are dated 10 s back, and a
+    # fresh one a minute ahead, which no slow run ages past the wait
+    local at=-10; [ "${3:-}" = fresh ] && at=60
+    touch -d "@$(( $(date +%s) + at ))" "$AVKT"
     av_once none.json CLAUDE_CONFIG_DIR="$AVKC" COCKPIT_LOG="$AVKL" >/dev/null
     is "$1" "$2" "$(avo @panestate)|$(avo @cockpit_bg)|$(avo @cockpit_bg_ids)"; }
 avk_held running; avk_note enqueue b1 killed
@@ -33125,6 +33127,12 @@ avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 lost; : > "$AV
 avk_is "#1565: an unknown status on a held id: the pane stays running" "running|2|b1.m1"
 is "#1565: ...and the poller logs it" "1" \
     "$(grep -cF "poll: $AVP: held task m1 has status lost, which ends no hold" "$AVKL")"
+# #1565: the status is read from the notification's header alone: a monitor event's output after
+# its summary may hold any tag.
+avk_held running; avk_note enqueue b1 killed
+printf '%s\n' '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event</summary>\n<status>killed</status>\n</task-notification>"}' >> "$AVKT"
+avk_is "#1565: a killed status in a monitor event's output, after its summary, ends nothing" \
+    "running|2|b1.m1"
 avk_held done; avk_note enqueue b1 killed; avk_note enqueue m1 killed
 avk_is "#1565: a pane done since is refused in the server: no second done, its counts kept" \
     "done|2|b1.m1"
@@ -33141,14 +33149,18 @@ avk_is "#1565: no transcript recorded: the pane stays running" "running|2|b1.m1"
 # #1565: a held Stop that lists a subagent, a workflow or a task of a type cockpit does not know
 # beside the shell records no ids, as that task may still run once the shell is killed. The Stop
 # goes through the hook, and the shell's killed line then ends nothing.
-avk_stop() {                  # <task json>: a prompt, then a Stop that lists shell b1 and the task
-    local p
-    for p in 'session {"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}' \
-        'sub-reconcile {"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false,'\
-'"background_tasks":[{"id":"b1","type":"shell","status":"running"},'"$1"']}'; do
-        feed "${p#* }"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$AVKC" TMUX="$AVT" TMUX_PANE="$AVP" \
-            "$DIR/scripts/agent-state" "${p%% *}" >/dev/null 2>&1
-    done
+avk_hook() {                  # <verb> <payload>: one hook on the pane, through agent-state
+    feed "$2"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$AVKC" TMUX="$AVT" TMUX_PANE="$AVP" \
+        "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
+avk_stop() {                  # <task json|""> [buffer]: a prompt, then a Stop that lists shell b1
+    # and the task, with a review queued in the buffer between the two
+    avk_hook session '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}'
+    if [ -n "${2:-}" ]; then
+        printf 'Code review from the human\n\nAVKQ\n' | av_tm load-buffer -b "$2" -
+        av_tm set-option -p -t "$AVP" @cockpit_review_queued "$2"
+    fi
+    avk_hook sub-reconcile '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false,'\
+'"background_tasks":[{"id":"b1","type":"shell","status":"running"}'"${1:+,$1}"']}'
     : > "$AVKT"; av_tm set-option -p -t "$AVP" @cockpit_transcript "$AVKT"; }
 avk_stop '{"id":"a1","type":"subagent","status":"running"}'; avk_note enqueue b1 killed
 avk_is "#1565: a shell and a subagent held, the shell stopped: the pane stays running" "running|2|"
@@ -33157,7 +33169,18 @@ avk_is "#1565: a shell and a workflow held, the shell stopped: the pane stays ru
 avk_stop '{"id":"x1","type":"some new kind","status":"running"}'; avk_note enqueue b1 killed
 avk_is "#1565: a shell and a task of an unknown type, the shell stopped: the pane stays running" \
     "running|1|"
-unset -f avk_note avk_held avk_is avk_stop; unset AVKL
+# #1565: a turn that starts with no prompt drops the ids, so the shell's killed line then ends
+# nothing: the turn a held Stop starts as it hands over a queued review, and a tool call, as in a
+# turn a teammate's wake started.
+avk_stop "" "cockpit-review-${AVP#%}"; avk_note enqueue b1 killed
+avk_is "#1565: a held Stop that hands over a queued review drops the ids: the shell's stop ends nothing" \
+    "running|1|"
+is "#1565: ...as the review was handed over" "" "$(avo @cockpit_review_queued)"
+avk_stop ""
+avk_hook pre-tool '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash"}'
+avk_note enqueue b1 killed
+avk_is "#1565: a tool call after a held Stop drops the ids: the shell's stop ends nothing" "running|1|"
+unset -f avk_note avk_held avk_is avk_hook avk_stop; unset AVKL
 av_tm kill-server >/dev/null 2>&1
 fi
 
