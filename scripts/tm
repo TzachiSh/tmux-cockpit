@@ -473,8 +473,10 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     if [ -z "$dir" ] && is_pane "${TM_PANE:-}"; then
       pane=$TM_PANE
     elif [ -z "$dir" ]; then
-      pane=$(here_pane) || die "cockpit: could not create session '$name': tmux cut each of three" \
-        "answers to which pane tm runs in"
+      # A failed read, as with no server, gives no pane, and the session starts in tm's folder.
+      pane=$(here_pane) || [ $? != 2 ] ||
+        die "cockpit: could not create session '$name': tmux cut each of three answers to which" \
+          "pane tm runs in"
     fi
     if [ -n "$pane" ]; then
       # shellcheck source=lib/workdir.sh
@@ -529,26 +531,26 @@ kill_one() {  # kill_one NAME -- 2 when tmux cut each of three session lists, wh
   [ -n "$id" ] && tmux kill-session -t "$id" 2>/dev/null && printf 'killed: %s\n' "$1" >&2
 }
 
-# The pane tm runs in: $TMUX_PANE when that pane's tty is ours, else none, as when tmux fails the
-# read. A moved pane keeps its birth $TMUX, and a popup inherits a leaked $TMUX_PANE that names
-# another pane (#212). 2 when tmux cut each of three answers, which the caller words.
+# The pane tm runs in: $TMUX_PANE when that pane's tty is ours, else none. A moved pane keeps its
+# birth $TMUX, and a popup inherits a leaked $TMUX_PANE that names another pane (#212).
+# marked_read's 1 and 2 when tmux fails or cuts the read, which the caller words.
 here_pane() {
   local t p
   [ -n "${TMUX_PANE:-}" ] && t=$(tty 2>/dev/null) || return 0
-  p=$(marked_read display-message -p -t "$TMUX_PANE" '#{pane_tty}'); [ $? != 2 ] || return 2
+  p=$(marked_read display-message -p -t "$TMUX_PANE" '#{pane_tty}') || return
   [ "$p" = "$t" ] && printf '%s' "$TMUX_PANE"
   return 0
 }
 
-# Yours: the popup's, else the session of the pane tm runs in (here_pane), none when tmux fails
-# that read, else, with no pane of its own, $TMUX's. 2, and TM_SID unset, when tmux cut each of
-# three answers, which the caller words.
+# Yours: the popup's, else the session of the pane tm runs in (here_pane), else, with no pane of
+# its own, $TMUX's, else none, outside tmux. marked_read's 1 and 2, and TM_SID unexported, when
+# tmux fails or cuts a read, which the caller words: a guess would let ^X kill the session tm
+# runs in. HERE keeps the pane here_pane named, for pick's kill.
 own() {
   [ -n "${TM_SID:-}" ] && return 0
-  local p
-  p=$(here_pane) || return 2
-  if [ -n "$p" ]; then
-    TM_SID=$(marked_read display-message -p -t "$p" '#{session_id}') || [ $? != 2 ] || return 2
+  HERE=$(here_pane) || return
+  if [ -n "$HERE" ]; then
+    TM_SID=$(marked_read display-message -p -t "$HERE" '#{session_id}') || return
   elif [ -n "${TMUX:-}" ]; then
     TM_SID="\$${TMUX##*,}"
   fi
@@ -678,9 +680,10 @@ pick() {
   tui_glyphs
   while :; do
     rm -f "$d"/act "$d"/act.text "$d"/act.expect "$d"/err
-    # The kill below checks this TM_SID: a guess would let ^X kill the session tm runs in.
-    own || die "cockpit: could not read which session tm runs in: tmux cut each of three answers;" \
-      "nothing changed"
+    # The kill below checks this TM_SID.
+    own || { [ $? != 2 ] || die "cockpit: could not read which session tm runs in: tmux cut each" \
+      "of three answers; nothing changed"
+      die "cockpit: could not read which session tm runs in: tmux did not answer; nothing changed"; }
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
     is_sid "${TM_SID:-}" && a+=(--current "$TM_SID")
@@ -706,6 +709,10 @@ pick() {
         new=$(clean "$typed"); go "$new" "$(home_repo "$typed")"; return ;;
       kill-session)
         live=$(confirm "$arg" "$(side "$d/act.expect")") || return 1
+        # With no session of its own (no pane, no $TMUX: a plain terminal or an ssh login) there is
+        # none to spare; inside tmux an empty answer is no answer.
+        [ -n "${TM_SID:-}" ] || [ -z "${HERE:-}${TMUX:-}" ] ||
+          { refuse "could not tell which session tm runs in, so it does not kill from here; nothing killed"; return 1; }
         [ "$arg" != "${TM_SID:-}" ] || { refuse "$live is the session you are in; nothing killed"; return 1; }
         tmux kill-session -t "$arg" 2>/dev/null || { refuse "could not kill $live"; return 1; }
         printf 'killed: %s\n' "$live" >&2 ;;

@@ -8359,11 +8359,12 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # server it starts. show-options -g answers TM_OPTS once a server is up: TM_SERVER, or a new
 # session logged. So does go's list-sessions read, each row with its end mark: alpha as $1, and
 # each new session as $9. The names list (alpha) needs TM_SERVER, and with TM_CUT comes back
-# without its end mark, as when tmux's format time limit cuts it (#2840). A stub cockpit-tui answers --version with TUI_MIN,
-# or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
-# COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
-# cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS they got to CT_GLYPHS_OUT. The
-# stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
+# without its end mark, as when tmux's format time limit cuts it (#2840). A stub cockpit-tui
+# answers --version with TUI_MIN, or with CT_VER, and counts those calls in <log>.v (#1899). It
+# logs its other words and whether COCKPIT_ACTION came, plays the restore CT_MODE names, and the
+# saves picker CT_PICK names. It cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS
+# they got to CT_GLYPHS_OUT. The stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails
+# show-options with TM_OPTS_FAIL.
 # TM_MENU is the menu's key: bound with its note, and recorded. A new session also writes to
 # <log>.env which of one Claude session's variables, and CLAUDE_CONFIG_DIR, reached it (#1791).
 TMR=$(mktmpd)
@@ -16105,8 +16106,10 @@ echo "== tm: a name tmux cannot target, and the popup's own client =="
 # TF_CUT_READ names after the first TF_CUT_FROM up to the TF_CUT-th, and for every list after a
 # new-session with TF_CUT_NEW. That kind is list-sessions, or the field a display-message reads
 # (#2840). With TF_CUT_EMPTY such an answer is $5x's row whole and plain's cut to nothing. With
-# TF_FAIL_NEW each list-sessions after a new-session fails. Its picker logs its words to
-# <log>.pick and cancels, or with TF_PICK picks ^X twice on $5x, once.
+# TF_FAIL_NEW each list-sessions after a new-session fails, and with TF_FAIL_READ each
+# display-message of that field. With TF_SA_EMPTY the session_attached of a session id is empty,
+# as when the clock cuts the field alone, and with TF_SID_EMPTY each session_id. Its picker logs
+# its words to <log>.pick and cancels, or with TF_PICK picks ^X twice on $5x, once.
 TF=$(mktmpd)
 cat > "$TF/tmux" <<'STUB'
 #!/bin/sh
@@ -16117,13 +16120,15 @@ case "$*" in
 $8 plain' ;;
   list-sessions*)                  rows='$5x
 plain' ;;
+  'display-message -p -t $'*session_attached*) rows=1; [ -z "${TF_SA_EMPTY:-}" ] || rows='' ;;
   'display-message -p '*session_attached*) rows=1 ;;
   'display-message -p '*pane_tty*)         rows=$(tty) ;;
-  'display-message -p '*session_id*)       rows='$8' ;;
+  'display-message -p '*session_id*)       rows='$8'; [ -z "${TF_SID_EMPTY:-}" ] || rows='' ;;
   'display-message -p '*session_name*)     rows='$5x' ;;
   *) exit 0 ;;
 esac
 [ -z "${TF_FAIL_NEW:-}" ] || [ "$1" != list-sessions ] || ! grep -q '^new-session' "$TF_LOG" || exit 1
+case "$*" in 'display-message -p '*"#{${TF_FAIL_READ:-none}}"*) exit 1 ;; esac
 k=${TF_CUT_READ:-list-sessions}
 case $k in list-sessions) p='^list-sessions' ;; *) p="^display-message -p .* #{$k}" ;; esac
 n=0
@@ -16239,6 +16244,12 @@ is "#2840: three cut reads of it stop tm NAME: exit 1, says so, no switch and no
    "1|cockpit: could not read whether tm runs in a tmux client: tmux cut each of three answers, so it did not go to the session|0" \
    "$(tfout env TMUX=/tmp/fake,1,8 TM_CLIENT=/dev/pts/9 TF_CUT_READ=session_attached TF_CUT=3 \
        "$DIR/scripts/tm" plain)|$(grep -c '^switch\|^attach' "$TF/log")"
+# An empty answer by the session id is read again by $TMUX_PANE, and that read is marked too.
+is "#2840: an empty answer by the session id, then three cut reads by its pane, stop tm NAME" \
+   "1|cockpit: could not read whether tm runs in a tmux client: tmux cut each of three answers, so it did not go to the session|3|0" \
+   "$(tfout env TMUX=/tmp/fake,1,8 TMUX_PANE=%1 TM_CLIENT=/dev/pts/9 TF_SA_EMPTY=1 \
+       TF_CUT_READ=session_attached TF_CUT_FROM=1 TF_CUT=4 "$DIR/scripts/tm" plain)|$(
+       grep -c '^display-message -p -t %1 ' "$TF/log")|$(grep -c '^switch\|^attach' "$TF/log")"
 # tfpty <tm words> [VAR=value...] -- tm at a terminal, which here_pane reads the tty of, with the
 # stand-in picker; TMUX and TMUX_PANE unset unless set here: "<rc>|<its last line>"
 tfpty() {
@@ -16269,6 +16280,27 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
        "1|cockpit: could not read which session tm runs in: tmux cut each of three answers; nothing changed||0" \
        "$(tfpty -k TMUX=/tmp/fake,1,8 TMUX_PANE=%1 TF_PICK=1 TF_CUT_READ=session_id TF_CUT=3)|$(
            cat "$TF/log.pick" 2>/dev/null)|$(grep -c '^kill' "$TF/log")"
+    # A failed read, as when tmux does not answer, is no guess either: the kill picker stops.
+    is "#2840: a failed read of the pane tm runs in stops the kill picker: exit 1, says so, nothing killed" \
+       "1|cockpit: could not read which session tm runs in: tmux did not answer; nothing changed||0" \
+       "$(tfpty -k TMUX=/tmp/fake,1,8 TMUX_PANE=%1 TF_PICK=1 TF_FAIL_READ=pane_tty)|$(
+           cat "$TF/log.pick" 2>/dev/null)|$(grep -c '^kill' "$TF/log")"
+    is "#2840: and a failed read of the pane's session: exit 1, says so, nothing killed" \
+       "1|cockpit: could not read which session tm runs in: tmux did not answer; nothing changed||0" \
+       "$(tfpty -k TMUX=/tmp/fake,1,8 TMUX_PANE=%1 TF_PICK=1 TF_FAIL_READ=session_id)|$(
+           cat "$TF/log.pick" 2>/dev/null)|$(grep -c '^kill' "$TF/log")"
+    # tm NAME takes no folder from a pane it cannot read, as with no server, and makes the session.
+    is "#2840: a failed read of the pane tm runs in gives tm NAME no pane: it still makes the session" \
+       "1|cockpit: tmux made a session but lists none named 'fresh'; look in the picker|1" \
+       "$(tfpty fresh TMUX_PANE=%1 TF_FAIL_READ=pane_tty)|$(grep -c '^new-session' "$TF/log")"
+    # With no session of its own there is none ^X could take from under tm: the kill goes on.
+    is "#2840: tm -k at a terminal with TMUX and TMUX_PANE unset: ^X twice kills the session" \
+       "0|killed: \$5x|kill-session -t \$7" \
+       "$(tfpty -k TF_PICK=1)|$(grep '^kill' "$TF/log")"
+    # In tmux an empty answer to which session tm runs in is no answer: nothing is killed.
+    is "#2840: tm -k in a pane whose session reads empty: ^X twice kills nothing, and tm says so" \
+       "1|✕ could not tell which session tm runs in, so it does not kill from here; nothing killed|0" \
+       "$(tfpty -k TMUX_PANE=%1 TF_PICK=1 TF_SID_EMPTY=1)|$(grep -c '^kill' "$TF/log")"
 else
     skip_ "#2840: tm's reads of the pane it runs in (no script(1) to give it a terminal)"
 fi
