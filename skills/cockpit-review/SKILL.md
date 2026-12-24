@@ -27,11 +27,14 @@ Read the exit code:
   comments stay pinned, and running this again resumes them), discarded, or
   approved. Say so in one line and continue with what you were doing.
 - **1**: the popup could not open (no client that can show a popup is attached
-  to the pane's session, tmux refuses the popup, the pane is gone, no session
-  dir could be made),
+  to the pane's session, tmux refuses the popup, no review popup ran, most
+  likely because a popup is already open where it would show, the pane is
+  gone, no session dir could be made),
   revdiff is not installed or failed, git refuses the repo, or no review could
   be opened (the reason is on stderr).
-  Report stderr verbatim. Do not retry.
+  Report stderr verbatim. Do not retry, except when stderr says no review popup
+  ran: ask the human to close the open popup, or to finish it if it is this
+  review, and run this again only when they say so. Never close it yourself.
 - **2**: `$TMUX_PANE` is empty or not a pane id, as outside tmux with the env
   scrub off (with it on, that run exits 4), or a `-p` given before `--request`
   is not a pane id. Report stderr verbatim. Do not retry.
