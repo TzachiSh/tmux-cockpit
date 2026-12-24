@@ -162,16 +162,16 @@ pub fn more(th: &Theme, n: usize) -> Line<'static> {
 }
 
 /// One option as [`question`] draws it: the label, the note wrapped in full
-/// under it, and the mark before it (the panel's ★, or a blank). The badges go
-/// after the label, and the meta parts on a dim line under the note, each set
-/// joined by a dot. The bar parts go on a line of their own under those, joined
-/// by a space. The panel passes none of the three.
+/// under it, and the mark before it (the panel's ★, or a blank). The badge goes
+/// after the label, and each set of meta parts on its own dim lines under the
+/// note, its parts joined by a dot. The bar parts go on lines of their own under
+/// those, joined by a space. The panel passes none of the three.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
-    pub badges: Vec<String>,
-    pub meta: Vec<Span<'static>>,
+    pub badge: Option<String>,
+    pub meta: Vec<Vec<Span<'static>>>,
     pub bar: Vec<Span<'static>>,
 }
 
@@ -240,25 +240,24 @@ pub fn question(
             let mark = format!("{} ", r.mark);
             let mut out = tile(th, i == sel, i + 1, &mark, &r.label, "", tw);
             let pad = " ".repeat(lead(th, i == sel, i + 1, &mark).width());
-            if !r.badges.is_empty() {
+            if let Some(badge) = &r.badge {
                 // after the label's last line while it fits, else wrapped under the label
-                let badge = r.badges.join(&sep);
                 let last = out.len() - 1;
                 if out[last].width() + 2 + badge.width() <= tw {
                     out[last].spans.push(Span::styled(format!("  {badge}"), Style::new().fg(th.accent)));
                 } else {
-                    out.extend(many(&badge, tw, &pad, Style::new().fg(th.accent)));
+                    out.extend(many(badge, tw, &pad, Style::new().fg(th.accent)));
                 }
             }
             if !r.note.is_empty() {
                 out.extend(many(&r.note, tw, &pad, dim));
             }
-            // the meta parts, then the bar's, fill a line each in turn, and a part wider than a
-            // line wraps alone
+            // each set starts a line, the bar's parts last; its parts fill a line each in turn,
+            // and a part wider than a line wraps alone
             let room = tw.saturating_sub(pad.width());
-            for (parts, gap) in [(&r.meta, sep.as_str()), (&r.bar, " ")] {
+            for (set, gap) in r.meta.iter().map(|s| (s, sep.as_str())).chain([(&r.bar, " ")]) {
                 let (mut line, mut used): (Vec<Span<'static>>, usize) = (vec![], 0);
-                for part in parts {
+                for part in set {
                     let pw = part.width();
                     if !line.is_empty() && used + gap.width() + pw > room {
                         out.push(Line::from(std::mem::take(&mut line)));

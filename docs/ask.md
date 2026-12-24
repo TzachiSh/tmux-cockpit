@@ -48,7 +48,6 @@ spaces:
 | `[rec: <why>]` | recommended, with a one-line reason, no `[` or `]` in it |
 | `[risk: low]`, `[risk: medium]`, `[risk: high]` | the risk of picking it |
 | `[undo: yes]`, `[undo: no]` | whether it can be undone |
-| `[easiest]` | the easiest or lowest-risk option |
 | `[qty: <name> <number><unit>]` | a quantity, `<name>` `[a-z][a-z0-9_-]*`, `<number>` `[0-9]+(\.[0-9]+)?`, `<unit>` `[a-z%]*` |
 
 - The parser reads tags from the end. It stops at the first group that is not a well-formed
@@ -56,13 +55,15 @@ spaces:
   is shown as text, and nothing is guessed.
 - A tag given twice stops the parse at the second, which stays text.
 - The forms are strict. Names are in lower case, with exactly one space after the colon. Each
-  tag follows a space or starts the description. A `qty` is `<name> <number><unit>`, with one
-  space and no space before the unit. Anything else is shown as text.
+  tag follows a space or a line break, or starts the description. A `qty` is
+  `<name> <number><unit>`, with one space and no space before the unit. Anything else is shown
+  as text.
 - Bars appear only when every option of the question has a `qty` of the same name and the same
   non-empty unit, and two options or more, not all 0. Each option then gets a line under its
   text: the name, a bar in the accent colour, and the number and unit as written, as in
   `size ███▊ 3mb`. The largest bar is 10 cells and the others scale to it in eighths of a cell.
-  The ascii tier draws a `#` per whole cell. Under `NO_COLOR` no colour escape is written.
+  The ascii tier draws a `#` per whole cell. Under `NO_COLOR` no colour escape is written. A
+  `qty` that does not compare is shown nowhere.
 
 **The action tag** goes at the end of the question's text: `[cockpit: <action> <key>=<value>
 ...]`, with `<action>` one of `merge`, `cleanup-lane` and `continue-queue`, `<key>`
@@ -197,12 +198,13 @@ AGENTS.md rule 4 wants one way to draw a question. The panel's lives in `chrome`
 board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's module table,
 "Modules"), so no module is added:
 
-- `chrome::Row { label: String, note: String, mark: String, badges: Vec<String>, meta:
-  Vec<Span<'static>> }`, one option as drawn. The mark goes before the label, and a wrapped
-  label pads under it. The badges follow the label, or go under it when they do not fit. The
-  meta parts make a line under the note that wraps like it. A dot joins the badges, and the
-  parts too. The panel passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11),
-  or a blank, and no badges or parts.
+- `chrome::Row { label: String, note: String, mark: String, badge: Option<String>, meta:
+  Vec<Vec<Span<'static>>>, bar: Vec<Span<'static>> }`, one option as drawn. The mark goes
+  before the label, and a wrapped label pads under it. The badge follows the label, or goes
+  under it when it does not fit. Each set of meta parts starts its own line under the note and
+  wraps like it, its parts joined by a dot, and the bar parts come last, joined by a space. The
+  panel passes ★ for `parse::Opt.recommended` (tui/src/panel/parse.rs:7-11), or a blank, and
+  no badge or parts.
 - `chrome::question(th: &Theme, text: &str, place: (usize, usize), rows: &[Row], sel: usize,
   w: usize, inset: usize) -> (Vec<Line<'static>>, Vec<Vec<Line<'static>>>)`: the head's lines
   ("question k of N" when N is more than 1, the text, a blank line) and each option's lines,
@@ -214,9 +216,10 @@ The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the 
 tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
 `golden_tablet_question` pins the tablet question. The ask popup (#1506) passes its
 pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. It
-passes the description's text without its tags as `note`, `★ recommended` and `easiest` as
-`badges`, `why`, `risk` and the undo as `meta`, and the qty's name, bar and number as `bar`,
-all worded in `ask::popup`'s `tag_words`.
+passes the description's text without its tags as `note`, `★ recommended` as `badge`, and
+two sets as `meta`, the risk and the undo, then `agent suggests: <why>`, each set on lines of
+its own, and the qty's name, bar and number as `bar`, all worded in `ask::popup`'s
+`tag_words`.
 
 ## Defaults
 

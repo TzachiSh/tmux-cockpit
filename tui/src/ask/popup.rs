@@ -83,34 +83,46 @@ fn mark(multi: bool, picked: bool) -> &'static str {
     }
 }
 
-/// An option's tags as the popup shows them (#1505): the badges after its label, the parts of
-/// the dim line under its description, `risk: high` in the warning colour, and the bar line's
-/// parts when the question's quantities compare (`eighths` is this option's bar from
-/// [`tags::bars`]): the qty's name, the bar in the accent colour, and the number and unit as
-/// the tag wrote them. Every word the popup shows for a tag is here.
-fn tag_words(th: &Theme, t: &Tags, eighths: Option<u16>) -> (Vec<String>, Vec<Span<'static>>, Vec<Span<'static>>) {
-    let mut badges = vec![];
-    if t.rec.is_some() {
-        badges.push(format!("{} recommended", th.g.star));
-    }
-    if t.easiest {
-        badges.push("easiest".to_string());
-    }
+/// What [`tag_words`] gives a row: its badge, its sets of meta parts and its bar line's parts.
+type Words = (Option<String>, Vec<Vec<Span<'static>>>, Vec<Span<'static>>);
+
+/// An option's tags as the popup shows them (#1505): the badge after its label, then the sets of
+/// parts under its description, each on lines of its own: the risk and the undo first, then the
+/// agent's reason, a line break in it a space. The star goes only on an option the agent did not
+/// tag `risk: high` or `undo: no`, and whose `text` holds no `[risk:` or `[undo:`, in any
+/// case, the parse left there; a starred option with no risk tag says so. `risk: high` takes the
+/// warning colour. When the question's quantities compare (`eighths` is this option's bar from
+/// [`tags::bars`]), the bar line's parts follow: the qty's name, the bar in the accent colour,
+/// and the number and unit as the tag wrote them. Every word the popup shows for a tag is here.
+fn tag_words(th: &Theme, t: &Tags, text: &str, eighths: Option<u16>) -> Words {
     let dim = Style::new().fg(th.meta);
-    let mut meta = vec![];
-    if let Some(why) = &t.rec {
-        meta.push(Span::styled(format!("why: {}", clean(why)), dim));
-    }
-    if let Some(risk) = t.risk {
-        let (word, fg) = match risk {
-            Risk::Low => ("low", th.meta),
-            Risk::Medium => ("medium", th.meta),
-            Risk::High => ("high", th.needs),
-        };
-        meta.push(Span::styled(format!("risk: {word}"), Style::new().fg(fg)));
+    let low = text.to_ascii_lowercase();
+    let unread = low.contains("[risk:") || low.contains("[undo:");
+    let starred = t.rec.is_some() && !unread && t.risk != Some(Risk::High) && t.undo != Some(false);
+    let badge = starred.then(|| format!("{} recommended", th.g.star));
+    let mut risk = vec![];
+    match t.risk {
+        Some(r) => {
+            let (word, fg) = match r {
+                Risk::Low => ("low", th.meta),
+                Risk::Medium => ("medium", th.meta),
+                Risk::High => ("high", th.needs),
+            };
+            risk.push(Span::styled(format!("risk: {word}"), Style::new().fg(fg)));
+        }
+        None if starred => risk.push(Span::styled("risk not given", dim)),
+        None => {}
     }
     if let Some(yes) = t.undo {
-        meta.push(Span::styled(if yes { "can be undone" } else { "can't be undone" }, dim));
+        risk.push(Span::styled(if yes { "can be undone" } else { "can't be undone" }, dim));
+    }
+    let mut meta = vec![];
+    if !risk.is_empty() {
+        meta.push(risk);
+    }
+    if let Some(why) = &t.rec {
+        let why = clean(&why.replace('\n', " "));
+        meta.push(vec![Span::styled(format!("agent suggests: {why}"), dim)]);
     }
     let mut bar = vec![];
     if let (Some(q), Some(n)) = (&t.qty, eighths) {
@@ -123,8 +135,12 @@ fn tag_words(th: &Theme, t: &Tags, eighths: Option<u16>) -> (Vec<String>, Vec<Sp
         }
         bar.push(Span::styled(format!("{}{}", q.text, q.unit), dim));
     }
-    (badges, meta, bar)
+    (badge, meta, bar)
 }
+
+/// The line under a question whose options carry tags the popup shows (#1505): the agent wrote
+/// them, and nothing checks them.
+const TAGS_NOTE: &str = "tags are the agent's own, not checked";
 
 /// The rows a focused option's preview may take (#2665): half of the `rows` under the step line,
 /// at least 2 and at most 12, so a long one costs few key presses and the cursor's neighbours
@@ -330,18 +346,23 @@ impl Popup {
             .zip(&parsed)
             .enumerate()
             .map(|(i, (o, (text, t)))| {
-                let (badges, meta, bar) = tag_words(th, t, bars.as_ref().map(|b| b[i]));
+                let (badge, meta, bar) = tag_words(th, t, text, bars.as_ref().map(|b| b[i]));
                 chrome::Row {
                     label: clean(&o.label),
                     note: clean_lines(text),
                     mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
-                    badges,
+                    badge,
                     meta,
                     bar,
                 }
             })
             .collect();
         let (mut lines, options) = chrome::question(th, &clean_lines(&q.text), (s + 1, n), &rows, self.cur[s], w, 0);
+        if rows.iter().any(|r| !r.meta.is_empty() || !r.bar.is_empty()) {
+            // under the question's text, before the blank line that ends the head
+            let at = lines.len() - 1;
+            lines.splice(at..at, many(TAGS_NOTE, w, "", Style::new().fg(th.meta)));
+        }
         let mut at = vec![];
         for (i, mut o) in options.into_iter().enumerate() {
             if i == self.cur[s]

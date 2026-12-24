@@ -687,7 +687,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     label: o.label.clone(),
                     note: String::new(),
                     mark: if o.recommended { star } else { " " }.to_string(),
-                    badges: vec![],
+                    badge: None,
                     meta: vec![],
                     bar: vec![],
                 })
