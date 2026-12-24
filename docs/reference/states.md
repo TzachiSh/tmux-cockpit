@@ -1048,9 +1048,9 @@ cause end, and only while the option holds that exact text, so no writer takes b
 
 - A read error goes at the next good read of a poller that holds it, the one that said it or one
   that started while it was set and took it on so as not to say it again, and when that poller
-  leaves after a tick, the slot its own or another's (#2009, #2844). A poller whose read still fails puts its read
-  error back, not said again, at its next failing tick if the slot is empty then, and never over
-  another writer's message (#1997). So a read error whose cause lasts comes back at the next
+  leaves after a tick, the slot its own or another's (#2009, #2844). A poller whose read still
+  fails puts its read error back, not said again, at its next failing tick if the slot is empty
+  then, and never over another writer's message (#1997). So a read error whose cause lasts comes back at the next
   failing tick when another poller takes the same text back, by a good read or by leaving, a dir
   poller that took on the default poller's at its start among them. One left by a poller killed
   with no release stays until a poller started later takes it on and reads well. A read error
