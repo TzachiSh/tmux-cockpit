@@ -461,8 +461,14 @@ such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the
 opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
 and a restart then ends the editor with that text. A prompt sent while a turn runs writes its `0` at
 once, so from that turn's end to the start of the prompt's own turn the pane reads `done` with a `0`
-(#2799). A write tmux's format time limit cuts on both of its copies leaves the mark before it. A
-restart and a `SessionEnd` unset the mark, but for a `/clear` or a resume, after which the same
+(#2799). A write that fails twice, as one tmux's format time limit cuts on both of its copies,
+leaves the mark before it. A `1` that fails so is tried twice more while the person goes on typing
+during its tries, but one that still fails leaves the older `0`, and auto mode may then restart
+the pane with the unsent text. The mod says each failed write once on the transcript, as `cockpit:
+the draft mark could not say you are typing, ...`, and then in the debug log alone until a write
+of that mark lands, and the next edit writes the mark again. A box read that fails, which Claude
+Code's API types say never happens, writes nothing, leaves the mark as it was and says so in the
+debug log. A restart and a `SessionEnd` unset the mark, but for a `/clear` or a resume, after which the same
 claude goes on and its mark stays right, and so does an unload of the mod.
 
 A claude with background subagents moves only once they are done. At the turn end, the hook that

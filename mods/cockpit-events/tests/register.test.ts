@@ -229,8 +229,9 @@ test('a main turn the model answered tells the account mod held, and a subagent 
   })
 
 // register.js's session.start hook, called by hand: register() with an on of the test's own keeps
-// that hook, as account.test.ts keeps account()'s. Its $ holds only what the start's three parts
-// read (wakes.js countAtStart, send.js sendTool, account.js accountStart). A failure of the
+// that hook, as account.test.ts keeps account()'s. Its $ holds only what the start's four parts
+// read (wakes.js countAtStart, send.js sendTool, account.js accountStart, draft.js draftStart,
+// whose write fails on the same read and says so through $.ui.log). A failure of the
 // account mod's start is not caught there, so the hook rejects and Claude Code reports it by name
 // (API types, "the failure is reported by name").
 test('a session start whose TMUX_PANE read rejects makes the start hook reject, uncaught', async () => {
@@ -255,6 +256,8 @@ test('a session start whose TMUX_PANE read rejects makes the start hook reject, 
       set: async (key: string, value: unknown) => void (store[key] = value),
     },
     tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    prompt: { read: async () => ({ text: '', cursor: 0 }) },
+    ui: { log: () => {} },
   }
   const e = { cwd: '/' }
   expect(start).toBeDefined()

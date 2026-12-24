@@ -110,6 +110,10 @@ function world($: Engine, on: On, more: Partial<How> = {}) {
     return { value: undefined }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // What register()'s draft mark reads at the start (draft.js): an empty box, outside tmux, so it
+  // runs no verb and says nothing.
+  on('prompt.read', () => ({ value: { text: '', cursor: 0 } }))
+  on('env.get', () => ({ value: undefined }))
   on('tool.register', async (_, e) => {
     registered.push(e)
     if (how.refuse) throw new Error('the tool cannot be registered')

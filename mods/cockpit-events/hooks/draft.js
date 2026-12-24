@@ -27,7 +27,7 @@ const RUN_MS = 1500
 const NESTED = 3
 
 // What the pane's mark was last written as: true for 1, false for 0, undefined before a write or
-// after one that failed twice and was the last asked for, so the next edit writes again.
+// after one that failed and was the last asked for, so the next edit writes again.
 let typed
 // The writes, one at a time in the order the edits came, so a late 1 never lands after a 0.
 let queue = Promise.resolve()
@@ -37,22 +37,62 @@ let nested = false
 // came during is older than that mark, and writes nothing. A clear marks nothing, so a read
 // that it came during still writes the box it read.
 let edits = 0
+// A write runs (busy), and an edit asked for the mark it writes while it ran (again).
+let busy = false
+let again = false
+// The marks whose failed write was said on the transcript, until a write of that mark lands.
+const failing = new Set()
+
+// What a failed write leaves, for each mark: a 1 not written leaves the older 0 on the pane.
+const NOT_WRITTEN = {
+  1: 'cockpit: the draft mark could not say you are typing, so auto mode may restart this Claude with your unsent text',
+  0: 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude',
+  '-': 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it',
+}
+// The box read failed: the mark is left as it was.
+const NO_READ = why => `cockpit: the draft mark was left as it was, as the prompt box could not be read: ${why}`
 
 // mark: the mark for a box that holds text (has) or not, queued when it differs from the last one
 // written.
 export function mark($, has) {
-  if (nested || typed === has) return queue
+  if (nested) return queue
+  if (typed === has) {
+    if (busy) again = true
+    return queue
+  }
   typed = has
   queue = queue.then(() => write($, has ? '1' : '0'))
   return queue
 }
 
 // write: the verb run for value v (0, 1 or - to unset), tried once more at once when it fails: one
-// paste is one edit, and no edit may follow to try it again.
+// paste is one edit, and no edit may follow to try it again. A 1 that fails twice is tried twice
+// more each time an edit came during its tries and the box still holds text, as a 1 not written
+// leaves the older 0, on which auto mode restarts the pane with the unsent text. A write that
+// fails for good is said through $.ui.log, as account.js says a mark's failure: on the transcript
+// once per mark until a write of it lands, then in the debug log alone. Its mark is then unknown
+// to the mod, so the next edit writes again.
 async function write($, v) {
-  if (await run($, v)) return
-  if (await run($, v)) return
-  if (v !== '-' && typed === (v === '1')) typed = undefined
+  busy = true
+  again = false
+  try {
+    for (;;) {
+      if ((await run($, v)) || (await run($, v))) {
+        failing.delete(v)
+        return
+      }
+      if (v === '1' && typed === true && again) {
+        again = false
+        continue
+      }
+      break
+    }
+    if (v !== '-' && typed === (v === '1')) typed = undefined
+    $.ui.log(NOT_WRITTEN[v], { to: failing.has(v) ? 'debug' : 'transcript' })
+    failing.add(v)
+  } finally {
+    busy = false
+  }
 }
 
 // run: one run of agent-state's account-mod draft, true when it wrote, had nothing to write, or
@@ -76,19 +116,31 @@ async function run($, v) {
 
 // draftStart: the session's start: the box as it stands, written whatever was written before, as
 // the pane may hold a mark of another claude, and agent-state asked again whether this claude is a
-// nested one. register.js's session.start hook starts it and waits for none of it.
+// nested one. A failed write is said on the transcript again in the new session. register.js's
+// session.start hook starts it and waits for none of it.
 export async function draftStart($) {
   typed = undefined
   nested = false
+  failing.clear()
   await markRead($)
 }
 
 // markRead: the box as $.prompt.read() gives it, marked unless an edit, a change but a clear, or
 // an unload came while the read ran: that one marked a newer box, which this read would write over.
+// The API types say the read never rejects; one that does writes nothing and says so in the debug
+// log. The mark is left as it was, never 0: it then holds a 1, which auto mode leaves, or another
+// claude's mark or none, which it leaves too, where a 0 would let it restart a box it could not
+// read. Its callers start it and wait for none of it, so it never rejects.
 async function markRead($) {
   const seen = edits
-  const has = (await $.prompt.read()).text !== ''
-  if (edits === seen) await mark($, has)
+  let box
+  try {
+    box = await $.prompt.read()
+  } catch (err) {
+    $.ui.log(NO_READ(err instanceof Error ? err.message : String(err)), { to: 'debug' })
+    return
+  }
+  if (edits === seen) await mark($, box.text !== '')
 }
 
 // draft: the hooks. prompt.edit carries the person's each edit; the box after it is what next(e)
