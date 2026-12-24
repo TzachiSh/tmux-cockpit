@@ -42912,7 +42912,12 @@ cqreset() {
     cqt "${a[@]}"
 }
 # <J> <run>: the run with the clock armed at J, then disarmed (see the block above).
-cqat() { local j=$1; shift; "$CQD/cutarm" "$j"; "$@"; "$CQD/cutarm" 0; }
+# The log's count goes to base just before the arm, so a walk can place each run's cut by its own
+# count (#1703): the log grows only while the clock is armed.
+cqat() {
+    local j=$1; shift
+    wc -l < "$CQD/log" | tr -d ' ' > "$CQD/base"; "$CQD/cutarm" "$j"; "$@"; "$CQD/cutarm" 0
+}
 # <J> <run>: cqat with every read of the run cut at J, the one the hook takes again too (#2704).
 cqevery() { printf '%s\n' "$1" > "$CQD/every"; cqat "$@"; rm -f "$CQD/every"; }
 cqcount() {                   # <run>: the clock calls it makes
@@ -42942,11 +42947,11 @@ cqread() {
 # the window's sum are the new ones. It is the cut on @panestate's own name when both are the old
 # state and the tail, a later set of the same list, still ran: the message went (msg), the stamp
 # came (since) or went (unstamp). For needs-input only the cut on the key's own name may lose the
-# ask's key a1/Bash (CQHIT below). A J before the write lands, or it spoils an answer of the hook's joined read, and the
-# hook writes nothing: the pane keeps its state and message, with no stamp and no key. Then
-# hook_fault's display-message says why: a read with no answer does (#2400), and so does a read
-# whose last field, the server's pid, a cut left empty, a cut #{pane_id} or record among them
-# (#2414). CQREASONS holds its words with the pane's id as %P. A J that writes nothing and says
+# ask's key a1/Bash (CQHIT below). A J before the write lands, or it spoils an answer of the hook's
+# joined read, and the hook writes nothing: the pane keeps its state and message, with no stamp and
+# no key. Then hook_fault's display-message says why: a read with no answer does (#2400), and so
+# does a read whose last field, the server's pid, a cut left empty, a cut #{pane_id} or record among
+# them (#2414). CQREASONS holds its words with the pane's id as %P. A J that writes nothing and says
 # nothing, as a gone pane does (an empty #{pane_id} with the pid whole, #1769), puts "gone pane,
 # nothing said" in CQREASONS, which a walk on a live pane no longer gives.
 # CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
@@ -42974,17 +42979,32 @@ cqjs() {
 }
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record] [ask key]
     local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} k0=${9:-} j g st win msg since ask tl t0="" w arm hit
+    local b c n nw counted="" k=0 js=""
     CQHIT=0 CQHITJ="" CQHITLOST=0 CQHITLOSTJ="" CQMISS=0 CQMISSJ="" CQOWNJ=""
     CQBAD=0 CQOWN=0 CQ1="" CQRB=0 CQR1="" CQRJ="" CQKEPT=0 CQNOREAD=""
     # unstamp: the run starts stamped, and the tail ran when the stamp is gone, as done leaves the
     # message as it is.
     [ "$tail" != unstamp ] || t0=1000
     : > "$CQD/reasons"
-    cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
-    CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+    # #1703: one extra clock call in the count's run moves its CQN and CQW, and so every J the walk
+    # places by them. The count is taken again until two runs agree on both, up to three runs, and
+    # with none agreeing the walk ends in its own words.
+    CQN="" CQW=""
+    while [ $((k += 1)) -le 3 ]; do
+        cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"; n=$(cqcount "$run")
+        nw=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+        case " $counted " in *" $n/$nw "*) CQN=$n CQW=$nw; break ;; esac
+        counted="${counted:+$counted }$n/$nw"
+    done
+    if [ -n "$CQN" ]; then
+        js=$(cqjs "$CQN" "${CQW:-$((CQN + 1))}")
+    else
+        CQNOREAD="no two of 3 counts of $run agree on its calls and its write's call [$counted]"
+        echo "$CQNOREAD" >> "$CQD/reasons"
+    fi
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
-    for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
+    for j in $js; do
         # a J before the write cuts each read the hook takes (#2704), one in the write cuts once
         arm=cqat; [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || arm=cqevery
         # a run that meets tmux's own bound three times, or a check read that never comes whole,
@@ -43024,22 +43044,30 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
         [ "$verb" = needs-input ] || continue
         # #1703: whether this run's cut hit the ask key's own name. tests/cutclock.c counts the
         # server's clock calls from the arm and cuts the J-th, so an extra call earlier in one run
-        # moves that run's cut (CI's key=2). Each run is placed by its own inv: the arm is read by
-        # the first clock call of inv's first call, so that line's count is the run's base, and
-        # the cut call is the last whose count less the base is below J. A plain set-option makes
-        # one clock call, its name's (#2774's NO_COLOR row: one for each of its 40 sets), and
-        # ask_writes (tui/src/panestate.rs) puts the key's set first in the write, so a hit is J one
-        # past the write's own count. An extra clock call inside the write itself is not seen.
-        hit=$(awk -v w="$w" -v j="$j" 'NR == 1 { b = $1 }
-            { m = !f && index($0, w) > 0; if (m) f = 1 }
-            $1 - b < j { h = m && j - ($1 - b) == 1 }
-            END { print h + 0 }' "$CQD/inv")
+        # moves that run's cut (CI's key=2). Each run is placed by its own inv: cqat wrote the
+        # log's count to base just before the arm, and the cut call is the last whose count less
+        # base is below J. set-option expands its name with format_expand, which reads the clock
+        # once at its start (tmux 3.8 format.c:6912) and again in format_expand1's
+        # format_check_time (format.c:6717). A cut on the start moves both reads and cuts nothing,
+        # so a name is cut at its second clock call, as the #2785 block's list-buffers row and the
+        # #2704 rows' "at J=2" find. ask_writes (tui/src/panestate.rs) puts the key's set first in
+        # the write, so a hit is J two past the write's own count, c. An extra clock call inside
+        # the write itself is not seen. With CQKEYLOG naming a file, each run adds a line there:
+        # the walk, J, base, c, CQW, CQN, hit and the key it left.
+        b=$(cat "$CQD/base")
+        hit=$(awk -v w="$w" -v j="$j" -v b="$b" '
+            { m = !f && index($0, w) > 0; if (m) { f = 1; c = $1 - b } }
+            $1 - b < j { h = m && j - ($1 - b) == 2 }
+            END { print h + 0, c }' "$CQD/inv")
+        c=${hit#* } hit=${hit%% *}
+        [ -z "${CQKEYLOG:-}" ] || printf '%s J=%s base=%s c=%s CQW=%s CQN=%s hit=%s key=%s\n' \
+            "$run" "$j" "$b" "$c" "$CQW" "$CQN" "$hit" "$ask" >> "$CQKEYLOG"
         if [ "$hit" = 1 ]; then
-            CQHIT=$((CQHIT + 1)) CQHITJ="${CQHITJ:+$CQHITJ,}$j"
+            CQHIT=$((CQHIT + 1)) CQHITJ="${CQHITJ:+$CQHITJ,}$j/$c"
             [ "$ask" = a1/Bash ] ||
-                CQHITLOST=$((CQHITLOST + 1)) CQHITLOSTJ="${CQHITLOSTJ:+$CQHITLOSTJ,}$j"
+                CQHITLOST=$((CQHITLOST + 1)) CQHITLOSTJ="${CQHITLOSTJ:+$CQHITLOSTJ,}$j/$c"
         elif [ "$ask" != a1/Bash ]; then
-            CQMISS=$((CQMISS + 1)) CQMISSJ="${CQMISSJ:+$CQMISSJ,}$j"
+            CQMISS=$((CQMISS + 1)) CQMISSJ="${CQMISSJ:+$CQMISSJ,}$j/$c"
         fi
     done
     CQREASONS=$(sort -u "$CQD/reasons" | paste -sd'|')
@@ -43167,7 +43195,7 @@ cqwalk_hook cqD needs-input running "" needs-input since
 # more than the count's run still loses the key only when its cut hits the key's name.
 cqkey="each cut on its name lost it, no other cut did"
 [ "$CQHIT" -ge 1 ] && [ "$CQHITLOST" = "$CQHIT" ] && [ "$CQMISS" = 0 ] ||
-    cqkey="hit=$CQHIT at J=$CQHITJ, lost on a hit=$CQHITLOST at J=$CQHITLOSTJ, lost elsewhere=$CQMISS at J=$CQMISSJ, calls [$CQCALLS]"
+    cqkey="hit=$CQHIT at J/c=$CQHITJ, lost on a hit=$CQHITLOST at J/c=$CQHITLOSTJ, lost elsewhere=$CQMISS at J/c=$CQMISSJ, CQW=$CQW of $CQN calls, calls [$CQCALLS]"
 is "a PermissionRequest's write: a cut on @panestate's own name is written again (#2719), and only a cut on the ask key's own name loses the key" \
     "bad=0 own=0, key: each cut on its name lost it, no other cut did" \
     "$(cqsum ", key: $cqkey" 0)${CQ1:+, calls [$CQCALLS]}"
