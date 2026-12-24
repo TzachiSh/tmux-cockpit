@@ -1197,12 +1197,13 @@ mod tests {
         let held = replaced(&exe, &board, &board);
         std::fs::write(d.join("new"), "new").unwrap();
         std::fs::rename(d.join("new"), &board).unwrap();
-        let (now, not_me, named, no_board, no_exe) = (
+        let (now, not_me, named, no_board, no_exe, no_me) = (
             replaced(&exe, &board, &board),
             replaced(&exe, &board, &other),
             replaced(&other, &board, &board),
             replaced(&exe, &gone, &gone),
             replaced(&gone, &board, &board),
+            replaced(&exe, &board, &gone),
         );
         drop(old);
         std::fs::remove_dir_all(&d).unwrap();
@@ -1212,6 +1213,7 @@ mod tests {
         assert!(!named, "a poller's file with a name left, as another checkout's, is not replaced");
         assert!(!no_board, "a board path that names no file replaces nothing");
         assert!(!no_exe, "an exe that cannot be read replaces nothing");
+        assert!(!no_me, "a caller whose own exe cannot be read replaces nothing");
     }
 
     #[test]

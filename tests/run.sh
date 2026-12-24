@@ -12805,11 +12805,12 @@ echo "== poller: a start replaces a poller whose board was replaced, and no othe
 # leaves, and its release leaves the new one's slot and wake FIFO alone (tui/src/poll.rs).
 # R1: the replacement, for the default poller and a dir poller, then a poke the new pollers take:
 # with @cockpit_bg_poll 30, a pane's stray foreground mark dropped within 10 s is a poke's tick
-# (a tick drops it on a pane that runs no agent). R2: a board
-# at another path, both files live, replaces nothing, so two boards on one server never take the
-# slot in turn. R3: a sweep whose board path names no file replaces nothing. R4: a sweep whose board path holds another file than the one it runs, as an
-# install still writing it, replaces nothing. The boards are copies of this tree's, each put in
-# place under a new inode, as install does.
+# (a tick drops it on a pane that runs no agent). R2: a board at another path, both files live,
+# replaces nothing, so two boards on one server never take the slot in turn. R3: a sweep whose
+# board path names no file replaces nothing. R4: a sweep whose board path holds another file than
+# the one it runs, as an install still writing it, replaces nothing. R5: a sweep begun before a
+# new board moved to its own path replaces nothing, and the next sweep, by the new board, does.
+# The boards are copies of this tree's, each put in place under a new inode, as install does.
 if need_tmux "poller replaced board" || [ ! -d /proc/self ]; then :; else
 RPD=$(mktmpd); RPS="cockpit-rp-$$"; SOCKS="$SOCKS $RPS"
 mkdir -p "$RPD/w" "$RPD/h" "$RPD/state" "$RPD/b" "$RPD/c" "$RPD/d" "$RPD/cfg"
@@ -12883,11 +12884,30 @@ is "#2844: ...a sweep whose board path holds another file than the one it runs r
    "$RP2|$RPD2|yes|yes|0" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(
        rp_live "$RPD2")|$(rp list-panes -a -F '#{pane_in_mode}' | grep -c 1)"
 exec 9>&-
+# R5: a sweep that began from the board path's file, after which a new board moved to that path.
+# The sweep runs from fd 8, the file the path held, which now has no name. The path holds a whole
+# board it does not run, so it replaces nothing. The next sweep, by the new board, replaces both
+# pollers, whose file R4 replaced.
+exec 8<"$RPD/b/cockpit-tui"
+rp_put "$RPD/b/cockpit-tui"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$RPS,0,0" HOME="$RPD/h" \
+    XDG_STATE_HOME="$RPD/state" COCKPIT_TUI_BIN="$RPD/b/cockpit-tui" /dev/fd/8 state sweep \
+    </dev/null >/dev/null 2>&1
+sleep 2
+is "#2844: ...a sweep begun before a new board moved to its own path replaces nothing" \
+   "$RP2|$RPD2|yes|yes|0" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(
+       rp_live "$RPD2")|$(rp list-panes -a -F '#{pane_in_mode}' | grep -c 1)"
+exec 8<&-
+rp_sweep "$RPD/b/cockpit-tui"
+until_out no rp_live "$RP2"; until_out no rp_live "$RPD2"
+RP3=$(rp_slot); RPD3=$(rp_slot "@cockpit_poll_pid_$RPK")
+is "#2844: ...and the next sweep, by the new board, replaces both pollers" "new|yes|new|yes" \
+   "$(rp_new "$RP3" "$RP2")|$(rp_live "$RP3")|$(rp_new "$RPD3" "$RPD2")|$(rp_live "$RPD3")"
 rp set -g @cockpit_bg_poll off
 until_out 0 polls_on "$RPS" /proc/[0-9]*
 end_block "$RPD" -L "$RPS"
 unset -f rp rp_put rp_sweep rp_slot rp_key rp_live rp_up rp_fifo rp_new
-unset RPD RPS RPK RP1 RP2 RPD1 RPD2
+unset RPD RPS RPK RP1 RP2 RP3 RPD1 RPD2 RPD3
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
