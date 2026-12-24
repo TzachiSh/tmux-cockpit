@@ -663,14 +663,6 @@ pub fn bg_clear(pane: &str) -> Vec<String> {
     count(pane, "@cockpit_bg", 0, "")
 }
 
-/// #2671: the pane option that names a claude, as `<pid>:<start>`, whose SessionStart started it as
-/// a new process (`hook::session::calls`, the one write of it) and that has started no
-/// turn since: every write of running drops it, in that write's own guarded body ([`call_with`],
-/// the one unset), and a restart forgets it with the claude's other options
-/// ([`crate::data::forget_claude`]). [`crate::data::Pane::busy`] lets a person switch a claude with
-/// no state from its hooks only while it names the claude in the pane.
-pub const FRESH: &str = "@cockpit_fresh";
-
 /// A Stop's counts on `pane` (#313, #1561): `@cockpit_subs`, the subagents in flight, with the
 /// formats' write and the fleet's sums, as the fleet's ✦ counts the subagents, then `@cockpit_bg`,
 /// the tasks that hold the pane, which the idle prompt's guard reads. Each ends with tmux's `;`.
@@ -1015,11 +1007,6 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
             off_unset(pane),
         ),
     };
-    // #2671: a turn started, so the mark of a claude with no turn yet goes, inside the guard: a call
-    // whose guard refuses writes nothing, as before
-    if sets(r) == Some("running") {
-        body += &format!(" ; set-option -pqu -t {pane} {FRESH}");
-    }
     body += &since_clear(pane);
     if !matches!(r, Req::Error | Req::Failed(_) | Req::Done | Req::Stopped) {
         body += &ask_unset(pane);
@@ -1791,46 +1778,16 @@ mod tests {
     }
 
     /// A running request is refused when the pane reads running, and else sets it, drops the
-    /// review mark and the fresh mark (#2671), clears the stamp and the ask, and ends with the tail:
-    /// no fg mark, no count.
+    /// review mark, clears the stamp and the ask, and ends with the tail: no fg mark, no count.
     #[test]
     fn a_running_request_sets_running_and_drops_the_review_mark() {
         let c = request_call("%3", Req::Running, None, None);
         let body = "set-option -pq -t %3 @panestate running ; set-option -pqu -t %3 @cockpit_review";
-        let body = format!("{body} ; set-option -pqu -t %3 {FRESH}");
         let body = format!("{body}{}{}", since_clear("%3"), ask_unset("%3"));
         assert_eq!(c, guard("%3", "#{!=:#{@panestate},running}", &format!("{body}{}", tail("%3"))));
         assert_eq!(c[4], "#{?#{==:#{!=:#{@panestate},running},1},0,1}");
         assert!(!c[6].contains("-t %3 @cockpit_fg"), "a request writes no fg mark");
         assert!(!c[6].contains("-t %3 @cockpit_subs"), "the running request sets no count");
-    }
-
-    /// #2671: every write of running drops the fresh mark, inside its guarded body, so a call whose
-    /// guard refuses writes no more than before: a prompt (an Esc after it then finds no mark), a
-    /// wake with no prompt, a subagent's start, a tool call's, and running's own. No other state
-    /// writes it.
-    #[test]
-    fn every_write_of_running_drops_the_fresh_mark_inside_its_guard() {
-        let unset = format!("set-option -pqu -t %3 {FRESH}");
-        let runs = [
-            Req::Running,
-            Req::Prompt,
-            Req::Wake,
-            Req::SubagentStart,
-            Req::PreTool(Caller::Main),
-            Req::PostTool(Caller::Main, "Read".into()),
-        ];
-        for r in runs {
-            let c = request_call("%3", r.clone(), None, None);
-            let at: Vec<&String> = c.iter().filter(|a| a.contains(&unset)).collect();
-            assert_eq!(at.len(), 1, "{r:?}: {c:?}");
-            let guarded = at[0].starts_with("if -F -t %3 ") && at[0].contains("@panestate running");
-            assert!(guarded, "{r:?}: in running's guarded body: {}", at[0]);
-        }
-        for r in [Req::Done, Req::Error, Req::NeedsInput, Req::Idle, Req::Interrupted, Req::Off(None)] {
-            let c = request_call("%3", r.clone(), Some(1), None).join(" ");
-            assert!(!c.contains(FRESH), "{r:?}: {c}");
-        }
     }
 
     /// #2112: a prompt's request is running's call after `@cockpit_bg`'s unset, as agent-state's

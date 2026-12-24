@@ -26589,6 +26589,7 @@ printf '%s\\n' "\$*" >> "$BD/bargv"
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
 [ ! -e "$BD/expect" ] || cat "$BD/expect" > "\$COCKPIT_ACTION.expect"
+[ ! -e "$BD/yes" ] || : > "\$COCKPIT_ACTION.yes"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
@@ -26654,23 +26655,25 @@ case "$(bruns)" in
 esac
 wact 'deliver %1' >/dev/null
 is "deliver, still reserved, ends the loop" "board;" "$(bruns)"
-# The binary creates .expect new and refuses one that is there: the loop
+# The binary creates .expect and .yes new and refuses one that is there: the loop
 # clears the last trip's before each run, so it never stands in for the next.
 cat > "$BD/p/bin/cockpit-tui" <<BDBIN
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 if [ -e "$BD/once" ]; then
     [ -e "\$COCKPIT_ACTION.expect" ] && printf stale >> "$BD/bexp"
+    [ -e "\$COCKPIT_ACTION.yes" ] && printf ' stale-yes' >> "$BD/bexp"
     exit 0
 fi
 : > "$BD/once"
 printf 'server\n' > "\$COCKPIT_ACTION.expect"
+: > "\$COCKPIT_ACTION.yes"
 printf 'review %%1\n' > "\$COCKPIT_ACTION"
 BDBIN
 chmod +x "$BD/p/bin/cockpit-tui"; rm -f "$BD/once" "$BD/bexp"
 PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
     "$BD/p/scripts/cockpit-board" -c cl </dev/null >/dev/null 2>&1
-is "a trip's .expect is gone before the board runs again" "" "$(cat "$BD/bexp" 2>/dev/null)"
+is "a trip's .expect and .yes are gone before the board runs again (#2671)" "" "$(cat "$BD/bexp" 2>/dev/null)"
 printf 'off\n' > "$BD/ret"
 is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1 -c cl;" \
    "$(wact 'review %1')"
@@ -26704,6 +26707,17 @@ case "$(bruns)" in
         ok "#2583: and a ✓ note, a switch that moved the pane, stays one-way" ;;
     *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
            "board;...accounts switch %1 --seen main;" "$(bruns)" ;;
+esac
+# #2671: the yes to the board's question before a restart, .yes beside the action, goes to
+# accounts switch as --yes.
+: > "$BD/yes"
+wact 'switch %1' '' main >/dev/null
+rm -f "$BD/yes"
+case "$(bruns)" in
+    "board;"*"accounts switch %1 --seen main --yes;")
+        ok "#2671: a switch the person said yes to passes --yes" ;;
+    *) bad "#2671: a switch the person said yes to passes --yes" \
+           "board;...accounts switch %1 --seen main --yes;" "$(bruns)" ;;
 esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
@@ -30580,6 +30594,13 @@ is "a switch onto the pane's own login account clears the bill and restarts noth
     "$(ams_pid)|$(ams_bill)|$amso"
 is "a switch through the account mod asks no folder's login, though claude would say it is out (#2696)" \
     "" "$(cat "$amsd/auth" 2>/dev/null)"
+# #2671: a claude with no state from its hooks, as after Esc, moves through the account mod with
+# no --yes, as the mod ends nothing.
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @panestate >/dev/null 2>&1
+amso=$(ams_run "$amsp")
+is "a claude with no state from its hooks moves through the account mod with no --yes (#2671)" \
+    "$amspid|2|cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_pid)|$(ams_bill | cut -d'|' -f1)|$amso"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
     set -p -t "$amsp" @cockpit_bill 2 \; set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \

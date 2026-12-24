@@ -158,13 +158,6 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
-/// - [`crate::panestate::FRESH`] (#2671), the one write of it, after @cockpit_claude_pid: set to the claude a launch
-///   ([`Seen::launch`]) names when that is another process than the one @cockpit_claude_pid named,
-///   as a new process runs no task yet. Any other SessionStart leaves it. One of the same process,
-///   as at /clear, /resume or /branch, finds it gone once a turn has run, as every write of running
-///   unsets it, and kept while none has, which is true then: the process has run no turn. A new
-///   process that is no launch, or a SessionStart that names no claude, leaves a mark that names
-///   another claude.
 ///
 /// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
 /// ([`crate::branch::semi_esc`]).
@@ -173,7 +166,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 /// (`panestate::send_with`). tmux expands each option's name as a format whose time limit can cut
 /// it: a plain set then fails and drops the rest of the call. So the short writes come first, each
 /// twice with `-q` ([`crate::data::twice_q`]): a new id's two unsets and the id, then the bill's
-/// unsets, @cockpit_claude_pid and @cockpit_fresh. One call takes one cut, and the other copy lands, so no cut
+/// unsets and @cockpit_claude_pid. One call takes one cut, and the other copy lands, so no cut
 /// leaves a new claude the bill or the id of the one before. The writes that hold a path come
 /// after them, once and plain: @cockpit_resume_dir and the bump, @cockpit_dir_before,
 /// @cockpit_dir, @cockpit_cwd with @cockpit_folder, and @cockpit_transcript. A second copy of each
@@ -225,12 +218,6 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
             Some(p) => set("@cockpit_claude_pid", p.clone()),
             None => unset("@cockpit_claude_pid"),
         });
-    }
-    if seen.launch
-        && let Some(Some(p)) = seen.claude.as_ref()
-        && *p != had.pid
-    {
-        c.push(set(crate::panestate::FRESH, p.clone()));
     }
     // the writes that hold a path, once and plain, last
     let launched = seen.launch && seen.sid.is_some();
@@ -638,49 +625,6 @@ mod tests {
         assert_eq!(argv(&calls("%1", &with(Some(None)), &h("4242:987654"), true, &name)), none);
         assert!(calls("%1", &with(me), &h("4242:987654"), true, &name).is_empty(), "the same claude");
         assert!(calls("%1", &with(None), &h("4343:1"), true, &name).is_empty(), "no SessionStart");
-    }
-
-    /// #2671: the fresh mark, a claude that has started no turn since its process started: a launch
-    /// (startup, or resume as `claude --resume` runs it) of a new process sets it to that claude,
-    /// whatever the claude before did, an Esc included. A SessionStart of the same process (clear,
-    /// resume, fork, compact) writes none: after a turn, whose running unset the mark
-    /// (`panestate::tests::every_write_of_running_drops_the_fresh_mark_inside_its_guard`), the
-    /// claude stays refused, and before any turn it stays allowed. A new process that is no launch,
-    /// a SessionStart that names no claude, and any other event write none either.
-    #[test]
-    fn the_fresh_mark_is_set_by_a_launch_of_a_new_claude_alone() {
-        let h = |pid: &str| Had {
-            pid: pid.into(),
-            mark: String::new(),
-            cur: ID.into(),
-            seen: "/w".into(),
-            was: "/w".into(),
-            rec: true,
-        };
-        let me = "4242:987654".to_string();
-        let fresh = |source: &str, claude: Option<Option<String>>, before: &str| -> Vec<String> {
-            let s = Seen {
-                sid: Some(ID.into()),
-                launch: matches!(source, "startup" | "resume"),
-                claude,
-                ..Seen::default()
-            };
-            argv(&calls("%1", &s, &h(before), true, &name))
-                .into_iter()
-                .filter(|c| c.contains("@cockpit_fresh"))
-                .collect()
-        };
-        let set = vec![format!("set-option -p -t %1 @cockpit_fresh {me}")];
-        let none: Vec<String> = Vec::new();
-        let new = || Some(Some(me.clone()));
-        assert_eq!(fresh("startup", new(), ""), set, "a fresh start");
-        assert_eq!(fresh("resume", new(), "4343:1"), set, "claude --resume after an Esc");
-        for source in ["clear", "resume", "fork", "compact"] {
-            assert_eq!(fresh(source, new(), &me), none, "{source} in the same process");
-        }
-        assert_eq!(fresh("compact", new(), "4343:1"), none, "a new process that is no launch");
-        assert_eq!(fresh("startup", Some(None), &me), none, "no claude named");
-        assert_eq!(fresh("startup", None, &me), none, "no SessionStart");
     }
 
     /// #2646: the account mod may mark its claude loaded before that claude's SessionStart runs. A

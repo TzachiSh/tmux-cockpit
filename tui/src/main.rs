@@ -270,6 +270,13 @@ fn main() {
                     ));
                     std::process::exit(1);
                 }
+                // #2671: so is `.yes`, the confirm's yes, which the wrapper passes as --yes
+                if a.confirmed
+                    && let Err(err) = action::write_yes(std::path::Path::new(&f))
+                {
+                    out::err_line(format_args!("cockpit-tui: cannot write the confirm's yes: {err}; nothing was sent"));
+                    std::process::exit(1);
+                }
                 let _ = std::fs::write(f, format!("{}\n", a.line));
             }
             _ if a.expect.is_some() => {

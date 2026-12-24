@@ -46,7 +46,6 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
 `@cockpit_resume_dir` (the folder the session started in, which a layout save keeps),
 `@cockpit_claude_pid` (the claude process the session hook named at its `SessionStart`),
-`@cockpit_fresh` (that claude while it has started no turn, which the switch reads, #2671),
 `@cockpit_made` (the mark the board's resume sets on the pane it splits, and unsets once
 `cockpit-tui panes` finds it, #2746),
 `@thm_*`.
