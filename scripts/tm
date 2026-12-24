@@ -375,12 +375,40 @@ in_client() {
 # [0123456789], not [0-9]: in a UTF-8 locale [0-9] also matches ² and ١ (#842)
 num() { [[ ${1:-} =~ ^[0123456789]+$ ]]; }
 
-# Not has-session -t "=NAME": tmux reads "=$5x" as a session id and finds nothing.
-sid_of() {  # sid_of NAME -- that session's id, empty when there is none
-  local id n
+# One tmux read whose answer tm can trust whole: ARGS are the read (list-sessions -F, or
+# display-message -p), its format last. tmux's 100 ms format time limit cuts the rest of a row to
+# "" (#2746), so each row ends in \037 and the server's pid, as lib/review-deliver.sh's check and
+# cockpit-tui's READ_END do, and an answer with a row without that end is read again, up to three
+# reads in all. Prints the rows without their end. 1: tmux failed, as with no server. 2: tmux cut
+# each of three answers. Either prints nothing, and the caller says what it could not do.
+marked_read() {  # marked_read ARGS... FORMAT
+  local out l rows tries=0
+  while [ $((tries += 1)) -le 3 ]; do
+    # The . keeps a last row that the cut left empty, which $() would drop.
+    out=$(name_tmux "${@:1:$#-1}" "${!#}$US#{pid}" 2>/dev/null; r=$?; printf .; exit "$r") ||
+      return 1
+    rows=''
+    while IFS= read -r l; do
+      [[ $l =~ ^(.*)${US}[0123456789]+$ ]] || continue 2
+      rows+=${BASH_REMATCH[1]}$'\n'
+    done < <(printf '%s' "${out%.}")
+    printf '%s' "$rows"
+    return 0
+  done
+  return 2
+}
+
+# Not has-session -t "=NAME": tmux reads "=$5x" as a session id and finds nothing. tmux stores
+# each backslash of a name doubled (clean_name in tmux.c leaves out VIS_NOSLASH), so a\b is
+# listed as a\\b.
+sid_of() {  # sid_of NAME -- that session's id, empty when there is none; marked_read's 1 and 2
+  local rows id n bs=\\ want
+  rows=$(marked_read list-sessions -F '#{session_id} #{session_name}') || return
+  want=${1//"$bs"/"$bs$bs"}
   while IFS=' ' read -r id n; do
-    [ "$n" = "$1" ] && { printf '%s' "$id"; return; }
-  done < <(name_tmux list-sessions -F '#{session_id} #{session_name}' 2>/dev/null)
+    [ "$n" = "$want" ] && { printf '%s' "$id"; return 0; }
+  done <<< "$rows"
+  return 0
 }
 
 enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is there
@@ -420,7 +448,10 @@ home_repo() {
 go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work folder) if missing
   local name=$1 dir=${2:-} id pane='' fault rc
   [ -n "$name" ] || exit 0    # a cancelled prompt, or a name clean() emptied
+  # A failed read, as with no server, finds no session, and go makes one.
   id=$(sid_of "$name")
+  [ $? != 2 ] ||
+    die "cockpit: could not read the session list: tmux cut each of three answers; nothing changed"
   if [ -z "$id" ]; then
     # In a popup $PWD is the session's start dir, not the pane's (#41): the key passes its pane
     # as TM_PANE, as on tmux master the popup is the session's active pane (#494). Else the pane
@@ -454,18 +485,34 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
       die "cockpit: could not create session '$name': $(plain_name "$dir") $fault"
     # From /, which is always there: this call can start the tmux server, and tmux 3.8 starts every
     # later pane in the server's own folder when that folder was deleted, whatever -c says (#1796).
-    # And through fresh_tmux, for the server's environment (#1791).
-    id=$(cd / && fresh_tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" \
-      -c "$(fesc "$dir")") && [ -n "$id" ] || die "cockpit: could not create session '$name'"
+    # And through fresh_tmux, for the server's environment (#1791). Its exit alone says whether
+    # it made one: tmux's format time limit can cut a -P answer while the session is made (#2746).
+    (cd / && fresh_tmux new-session -d -s "$(fesc "$name")" -c "$(fesc "$dir")") ||
+      die "cockpit: could not create session '$name'"
     [ -z "$DECIDED" ] || decided
+    # Its id from the session list. A cut of -s's format makes the session under another name, an
+    # empty one too, and a session whose shell exits at once is gone by then: either way tmux made
+    # a session that the list does not name.
+    id=$(sid_of "$name"); rc=$?
+    [ "$rc" != 1 ] || die "cockpit: made session '$name' but could not read the session list:" \
+      "tmux did not answer, or the session has closed"
+    [ "$rc" != 2 ] || die "cockpit: made session '$name' but could not read the session list" \
+      "to go to it; it is in the picker"
+    [ -n "$id" ] ||
+      die "cockpit: tmux made a session but lists none named '$name'; look in the picker"
   fi
   enter "$id"
 }
 
-kill_one() {  # kill_one NAME
+kill_one() {  # kill_one NAME -- 2 when tmux cut each of three session lists, which it says
   local id
   [ -n "$1" ] || return 0
   id=$(sid_of "$1")
+  [ $? != 2 ] || {
+    printf "cockpit: could not read the session list: tmux cut each of three answers, so '%s'%s\n" \
+      "$1" " is not killed" >&2
+    return 2
+  }
   [ -n "$id" ] && tmux kill-session -t "$id" 2>/dev/null && printf 'killed: %s\n' "$1" >&2
 }
 
@@ -687,14 +734,16 @@ case "${1:-}" in
   -k|--kill)
     shift
     if [ $# -gt 0 ]; then
-      for s in "$@"; do kill_one "$(clean "$s")"; done
-      exit 0
+      # A name whose list tmux cut is said and left: the next names are still killed.
+      krc=0
+      for s in "$@"; do kill_one "$(clean "$s")" || [ $? != 2 ] || krc=1; done
+      exit "$krc"
     fi
     [ -n "$(list)" ] || die "cockpit: no tmux sessions to kill"
     # In the picker ^X kills the highlighted session, twice to confirm.
     if can_pick; then pick; exit; fi
     printf 'Kill which session?\n' >&2; list >&2
-    kill_one "$(ask_name 'Name (empty cancels): ')"
+    kill_one "$(ask_name 'Name (empty cancels): ')" || [ $? != 2 ] || exit 1
     exit 0 ;;
 esac
 # An internal piece that failed part-way must never reach the name below:
