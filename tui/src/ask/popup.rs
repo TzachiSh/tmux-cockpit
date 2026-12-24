@@ -113,6 +113,39 @@ fn tag_words(th: &Theme, t: &Tags) -> (Vec<String>, Vec<Span<'static>>) {
     (badges, meta)
 }
 
+/// The rows a focused option's preview may take (#2665): half of the `rows` under the step line,
+/// at least 2 and at most 12, so a long one costs few key presses and the cursor's neighbours
+/// stay in view.
+fn cap(rows: usize) -> usize {
+    (rows / 2).clamp(2, 12)
+}
+
+/// The focused option's preview (#2665): [`clean_lines`], then at most `most` lines cut to the
+/// room by [`chrome::cut`], each `pad` columns in, at the description's column, after a gutter,
+/// then [`chrome::more`] for the lines left out. Never wrapped: a preview is often code or a
+/// drawn layout, whose columns are its meaning.
+fn preview(th: &Theme, text: &str, pad: usize, w: usize, most: usize) -> Vec<Line<'static>> {
+    let text = clean_lines(text);
+    let gutter = format!("{} ", th.g.plain.vertical_left);
+    let room = w.saturating_sub(pad + gutter.width());
+    let lead = " ".repeat(pad);
+    let mut out: Vec<Line<'static>> = chrome::cut(th, &text, room, most, Style::new().fg(th.value))
+        .into_iter()
+        .map(|l| {
+            let mut spans = vec![Span::raw(lead.clone()), Span::styled(gutter.clone(), Style::new().fg(th.faint))];
+            spans.extend(l.spans);
+            Line::from(spans).style(l.style)
+        })
+        .collect();
+    let left = text.lines().count().saturating_sub(most);
+    if left > 0 {
+        let mut l = chrome::more(th, left);
+        l.spans.insert(0, Span::raw(lead));
+        out.push(l);
+    }
+    out
+}
+
 fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
     let kv = |k: &str, v: &str| (crate::board::names(g, k), v.to_string());
     vec![
@@ -205,12 +238,16 @@ impl Popup {
                 t.saturating_sub(1)
             } else {
                 let next = if up { c - 1 } else { c + 1 };
-                match b.options.get(next) {
-                    Some(r) => {
-                        self.cur[s] = next;
-                        shown(t, r, b.rows)
-                    }
-                    None => t,
+                if next < b.options.len() {
+                    self.top[s] = t;
+                    self.cur[s] = next;
+                    // the option as it draws with the cursor on it: only then does its preview
+                    // show, and the one left behind folds, which can leave t past the last top
+                    // the lines allow, so the move starts from the top that lay draws (#2665)
+                    let moved = self.lay(th, area);
+                    shown(moved.top, &moved.options[next], moved.rows)
+                } else {
+                    t
                 }
             }
         };
@@ -266,8 +303,9 @@ impl Popup {
         out
     }
 
-    /// The question on screen, through the one question view, and the lines each option takes.
-    fn question(&self, th: &Theme, w: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
+    /// The question on screen, through the one question view, and the lines each option takes,
+    /// the cursor's with its preview under it, capped for `room` rows on screen (#2665).
+    fn question(&self, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
         let (s, n) = (self.step, self.ask.questions.len());
         let q = &self.ask.questions[s];
         let rows: Vec<chrome::Row> = q
@@ -288,7 +326,13 @@ impl Popup {
             .collect();
         let (mut lines, options) = chrome::question(th, &clean_lines(&q.text), (s + 1, n), &rows, self.cur[s], w, 0);
         let mut at = vec![];
-        for o in options {
+        for (i, mut o) in options.into_iter().enumerate() {
+            if i == self.cur[s]
+                && let Some(p) = &q.options[i].preview
+            {
+                let pad = chrome::lead(th, true, i + 1, &format!("{} ", rows[i].mark)).width();
+                o.extend(preview(th, p, pad, w, cap(room)));
+            }
             at.push(lines.len()..lines.len() + o.len());
             lines.extend(o);
         }
@@ -321,13 +365,13 @@ impl Popup {
         };
         let w = inner.width as usize;
         let steps = self.steps(th, w);
+        // the step line, then a blank one
+        let rows = (inner.height as usize).saturating_sub(steps.len() + 1);
         let (lines, options) = if self.step < self.ask.questions.len() {
-            self.question(th, w)
+            self.question(th, w, rows)
         } else {
             (self.check(th, w), vec![])
         };
-        // the step line, then a blank one
-        let rows = (inner.height as usize).saturating_sub(steps.len() + 1);
         let top = self.top[self.step].min(lines.len().saturating_sub(rows));
         // The top stays while the cursor's lines have one in view, else it moves the least way
         // to bring its option in. The cursor's lines are its option's, and the first option's

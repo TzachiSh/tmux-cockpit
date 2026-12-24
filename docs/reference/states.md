@@ -6,7 +6,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 
 | hook | state |
 |------|-------|
-| `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state, and `compact` and `fork` keep it (#157, #2112). `install.sh --hooks` strips the retired `off` line under this event |
+| `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state, and `compact` and `fork` keep it (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
 | `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` (see [Subagent count](#subagent-count), #2112) |
 | `CwdChanged` | `session` saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
@@ -22,7 +22,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 | `Notification` | `notify`: cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561). With no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` mark the pane as the view's unless `@cockpit_bg_poll` is `off`, `agent_needs_input` writes `needs-input` with its text and no own part, and the hook then starts the poller for its config dir (#174, #2112) |
 | `WorktreeCreate` | `worktree-create`: `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD. An existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine. Subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove`: when claude means to remove a tree the hook above made (remove on `ExitWorktree`, as verified on 2.1.246, or a subagent finishing clean, as the docs say), a clean tree on a merged branch goes, tree and branch. A dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind, for `git worktree remove` plus `git branch -d` to clear |
-| `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
+| `SessionEnd` | `sub-end`: drops the session's subagent log and its list of written files ([review.md](../review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days. In a tmux pane its pane-state plugin ends the session, with the pane's own part: `off`, the review marks and both counts dropped, `@cockpit_fg` unset. Unless the reason is `clear` or `resume`, it also clears `@cockpit_cwd`, `@cockpit_claude_pid` and the account mod's bill, and puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (see [Working tree](#working-tree), #323, #2118). A claude that ends with no `SessionEnd`, as after a crash or a killed hook, is ended by the next sweep or poller tick instead, once the pane runs no agent (its command is not in `@cockpit_agents_glob` and is not version-shaped): its `@cockpit_claude_pid`, the pid and start time its `SessionStart` wrote, names a pid whose `/proc` stat is not there, or reads another start time, so the sweep or the poller deletes the queued review's buffer and sends `off` with the sums and the mark unset. tmux tests the mark and the agent again, and a test that the mark changed, that an agent runs, or that tmux's format time limit cut, ends nothing. A pane that runs an agent keeps its state whatever its mark says, as the mark outlives a claude that exits clean. A stat that cannot be read for another reason keeps the state. With `/proc` mounted `hidepid=2` another user's claude reads as gone, and a claude in another pid namespace, as in a container, wrote a pid this `/proc` does not name or names as another process. Such a claude's pane shows its wrapper (`docker`, `bwrap`), not an agent, so its state is ended once, while it runs, until its next hook writes one. A claude brought back with `fg` after a second claude in the pane ended has no mark, as that `SessionEnd` unset it, so a later crash of it is not swept. A hook at a turn's edge in any pane, a `UserPromptSubmit`, a `Stop` or a `SessionStart` that turns its pane off, ends such states the same way when its wake reached no poller, none running or none woken. With the wake plugin `off` or `observe` it makes no wake and ends none. Such a hook leaves alone a pane whose own pid its `/proc` does not name, as a hook's in a container does for the host's panes. A poller of another config dir, or of another tmux server, that took the wake leaves a gone claude's pane whose config dir no poller of this server serves to the next sweep. With `@cockpit_bg_poll` `off` no poller runs, so only a sweep or such a hook ends such a state, and a sweep has no timer: tmux's pane and window events and the plugin's load run it. The folder and the bill stay (#2711). A payload that names no event is a `SessionEnd`'s, and one that names another event is the verb's error (#320, #2119). `install.sh --hooks` strips the retired `agent-state off` line under every event (#2112) |
 
 A value that is no pane id is refused in one line, `<who>: <value> is no pane id, so <what was
 not done>`: the hook scripts through `lib/pane.sh`'s `pane_refusal`, and cockpit-tui through
@@ -50,9 +50,10 @@ any other text writes nothing. A needs-input's text is the message's raw JSON te
 first quote, cleaned and capped as an ask's text is, and an empty one unsets the old text.
 
 **The pane's own part.** The hook's state call for its own pane carries the pane's own part: the
-agent view's mark unset, `@cockpit_fg` set when unset (the job marks unset) and refreshed with
-each state change, the config dir from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with
-`@cockpit_cfg_any`, the scrub's note in `@cockpit_poll_err`, and `@cockpit_cfg_unseen`. For a
+agent view's mark unset, `@cockpit_fg` set when unset (after the job marks' unsets, and only
+once they read empty) and refreshed with each state change under the same test, the config dir
+from `CLAUDE_CONFIG_DIR` in `@cockpit_cfg` with `@cockpit_cfg_any`, the scrub's note in
+`@cockpit_poll_err`, and `@cockpit_cfg_unseen`. For a
 dir with a control character, or one that is not UTF-8, `@cockpit_cfg` is unset and
 `@cockpit_poll_err` says `a config dir with a control character is not used: its pane is polled
 on the default dir`. A SessionEnd's own part unsets `@cockpit_fg` instead.
@@ -63,9 +64,11 @@ held Stop and a request write none of it, and the agent view's relay writes the 
 
 The pane-state plugin plans a state only when the pane answers for itself in the dispatcher's
 read (`#{pane_id}` first). A pane that is gone gets no write, and the verb exits 0. A call tmux
-refuses, or does not answer within 2 s, fails the verb with exit 1 and `cockpit-tui: hook: tmux
-refused the call: <tmux's words>` on stderr, which `hook_run` shows. The session plugin's
-writes fail the same way, after the files and the trace line are written.
+refuses fails the verb with exit 1 and `cockpit-tui: hook: tmux refused the call: <tmux's words>`
+on stderr, which `hook_run` shows. One it does not answer within 2 s fails it the same way with
+`cockpit-tui: hook: tmux did not answer <word> in 2 s; it may still do it`, as tmux may still
+make that write (#2695). The session plugin's writes fail the same way, after the files and the
+trace line are written.
 
 An `agent-state` line with no word, or with a word that is no verb of it such as `done`, `off`
 or `wake`, does nothing at hook time: it exits 0 once it has loaded `lib/fmt.sh` and before its
@@ -76,10 +79,11 @@ load's hooks hint, with the fix `install.sh --hooks`, also for a file that holds
 lines. The hint names a missing event first, and retired lines only when no event is missing.
 
 `hook_run` (`scripts/lib/tui.sh`) never execs the binary. It drops the binary's stdout, but
-`sub-reconcile`'s, which it hands on to agent-state's stdout and so to Claude Code: the one
-line of hook JSON a plugin plans, printed after the call's writes whatever they return, with
-agent-state exiting 0, the code Claude Code documents for JSON on stdout. No shipped plugin
-plans one yet. It
+`sub-reconcile`'s and `session`'s, which it hands on to agent-state's stdout and so to Claude
+Code: the one line of hook JSON a plugin plans, printed after the call's writes whatever they
+return, with agent-state exiting 0, the code Claude Code documents for JSON on stdout. A
+`Stop`'s review-gate plugin plans one, and a `SessionStart`'s session plugin its start note
+(see [Messages between sessions](#messages-between-sessions), #2672). It
 reads its stderr, and returns 0 on exit 0, 4 on exit 4 (a nested claude, shown nowhere) and 1
 on anything else, and every caller exits 0. In tmux, each other exit shows on the hook's
 client as `tmux-cockpit: cockpit-tui hook <verb> <msg>`, with `<msg>` one of:
@@ -109,8 +113,8 @@ calls' loads, unsaid while agent-state's running wrote their state (#2051), are 
 state agent-state writes on its own pane, such as `off`, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `sub-reconcile` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
-In a pane, `agent-context` (the status line) and `tmux-where branch --set` say a lib that fails
-to load the same way (#2055, #2530). `agent-context` says it for `lib/hook.sh`, `lib/tui.sh` and
+In a pane, `agent-context` (the status line) says a lib that fails to load the same way (#2055,
+#2530). `agent-context` says it for `lib/hook.sh`, `lib/tui.sh` and
 `lib/pane.sh`, and then draws no status line. The text goes to the client, never to stdout,
 which is the status line. Until the install is fixed, each fault comes back on each render. The
 fault loads `lib/fmt.sh` itself, so a fault without it stays unsaid.
@@ -306,8 +310,11 @@ counting toward `◆N` forever.
 A Stop whose `tmux-review --delta` cannot tell leaves the `◆` as it was and says why in
 the pane option `@cockpit_review_err`, as the poller does in `@cockpit_poll_err`
 ([Agent view and background jobs](#agent-view-and-background-jobs)): `the diff cannot be
-read` (exit 2: the diff, the pane's work dir or its repo), `tmux-review cannot load`
-(exit 3), `tui_refusal`'s line (exit 5: no board that runs, or one below `TUI_MIN`, #2146),
+read` (exit 2: the diff, the pane's work dir or its repo),
+`cockpit-tui panes id,session,agent exited 1: <why>` (exit 2: cockpit-tui's pane listing
+failed, its words after the colon, or `cockpit-tui is older than the plugin: run make tui`
+for a board with no listing, #2718), `tmux-review cannot load` (exit 3), `tui_refusal`'s line (exit 5: no
+board that runs, or one below `TUI_MIN`, #2146),
 or `tmux-review cannot run (exit N)` (4 with no state folder, 126, 127 or a
 signal). With such a board the `◆` no longer follows the pane's tree from `@cockpit_dir` or
 its cwd: it stays as it was, and the reason is said once. A message
@@ -363,7 +370,11 @@ failed capture for that read, and the worker is free for the next one. After
 30 s or three consecutive failures this card covers the grid. `^L` asks again.
 It names the tmux call the newest read failed on: `tmux did not answer
 list-panes in 2 s` when the call was killed at its wait, `tmux list-panes failed:
-<tmux's words>` when tmux refused it or could not be reached. While a read hangs
+<tmux's words>` when tmux refused it or could not be reached, and `tmux cut the pane listing
+three times` when tmux's format time limit cut each of the read's three listings (#2718). After a
+cut listing the age line ends at the age, `last good read 34s ago.`, as tmux answered every
+read. A failed read leaves the board as it was: the last tiles, the folds, a confirm with its
+rows held, and an open question popup. While a read hangs
 and none has failed since the last good one, it says `tmux is not answering`:
 
 ```
@@ -902,7 +913,8 @@ C1 and U+2028/U+2029, does not count: since #2404 a dir holding one of them is r
 in any locale, where under a UTF-8 locale it was not. A relayed agent notification starts that
 poller if none runs (#685). A dir's poller leaves after three ticks with none of its panes, and
 a sweep takes back the slot of one that is gone. A start whose run-shell tmux refuses takes
-back the dir option it published, unless a poller claimed the slot meanwhile (#2421). Two dirs
+back the dir option it published, unless a poller claimed the slot meanwhile (#2421). One tmux
+does not answer in 2 s keeps it, as the poller may still start and claim the slot (#2695). Two dirs
 on one cksum never share a slot: the second starts none, and says so in `@cockpit_poll_err`.
 With no `CLAUDE_CONFIG_DIR` anywhere nothing changes: one poller, `@cockpit_poll_pid`, the same
 number of tmux calls. One thing does: a pane whose hook saw no `CLAUDE_CONFIG_DIR` is polled
@@ -967,9 +979,10 @@ warns with it on its `poller` row and points here, and the board's header ends w
   job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
   next good read takes it back. The poller also says it once in a message.
 - `tmux was slow to answer the poller`: a tick's `list-panes` gave no answer in 2 s
-  (`TMUX_WAIT`, #2364) while a pane waited on it at the last good scan (#2372). That tick
-  ends, and the poller keeps its slot and lists again at its next tick or poke. The next good
-  tick takes it back. The poller also says it once in a message.
+  (`TMUX_WAIT`, #2364), or came back cut by tmux's 100 ms format time limit at three reads in a
+  row (#2700), while a pane waited on it at the last good scan (#2372). That tick ends, and the
+  poller keeps its slot and lists again at its next tick or poke. The next good tick takes it
+  back. The poller also says it once in a message.
 - `tmux did not give the poller a pane's ask`: the read of what a needs-input pane's
   `@panestate_msg` holds failed, so the poller wrote the state but not the ask (#2112). The next
   good read takes it back. The poller also says it once in a message, and gives tmux's words on
@@ -1003,9 +1016,9 @@ warns with it on its `poller` row and points here, and the board's header ends w
   does not start. It says so in a message each time, as it cannot tell that the option holds it
   already, and gives tmux's words on stderr. `cockpit-tui poll --once` stops the same way.
 - `tmux gave the poller no panes`: a tick's `list-panes` failed, other than giving no answer in
-  2 s, or listed no pane (#2356). The poller ends, as it did before #2356, now says so once in a
-  message and gives the failure on stderr: tmux's words, how tmux exited, or that tmux is not
-  reachable. When the tmux server is gone, nothing is written.
+  2 s or coming back cut three times, or listed no pane (#2356). The poller ends, as it did
+  before #2356, now says so once in a message and gives the failure on stderr: tmux's words, how
+  tmux exited, or that tmux is not reachable. When the tmux server is gone, nothing is written.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
@@ -1141,8 +1154,9 @@ closes, and nothing otherwise. Its limits are in docs/accounts.md, "Auto mode".
 
 `acct-note` reads `@cockpit_switch` only at a closing edge, after the reading is kept. A value
 other than unset, `key` or `auto`, a read of it that tmux does not answer
-(`tmux gave no @cockpit_switch: <why>`), or an `if-shell` that tmux refuses
-(`tmux started no account-auto-all for <name>: <why>`), ends the hook with exit 1 and that reason,
+(`tmux gave no @cockpit_switch: <why>`), an `if-shell` that tmux refuses
+(`tmux started no account-auto-all for <name>: <why>`), or one it does not answer in 2 s
+(`tmux did not answer if-shell in 2 s; it may still do it`), ends the hook with exit 1 and that reason,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
 reading is kept (#2358), and a clock before 1970, with
 `the clock is before 1970, so the hook writes nothing`, the dispatched verbs' line, before the
@@ -1176,29 +1190,66 @@ verbs' plugins, so `@cockpit_trace` and `@cockpit_plugin_<name>` (for `session`)
 (docs/reference/options.md, "Hook trace" and "Plugin switches"). Its grant is the pane's options
 on these three events, and on
 `Stop`, which `agent-state sub-reconcile` hands it: a `Stop` saves `session_id` alone, by the same
-rules, and no folder or transcript (#2112). It
+rules, and no folder or transcript (#2112). On `SessionStart` it may write `msg/` too, where a
+`/clear` links the new session's inbox to the old one's (see
+[Messages between sessions](#messages-between-sessions), #2676). It
 writes on the pane only when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches
 no server (#2069). With no state folder it still writes on the pane, and the hook writes no file
 and no trace line. Its one read of the pane's options carries the pane's own id, and it writes only
 when that id is the pane asked for: tmux answers that read for a pane it cannot find as for no
 pane (#2336). Each pane read of a hook ends in the server's pid, which tmux fills for a pane it
 cannot find too, while a read its 100 ms format limit cuts loses its end. A read with no pid at its
-end was cut, so the verb writes nothing and says `tmux cut the pane read of %N`, where an empty
-id with the pid whole is a pane that is gone, and stays unsaid (#2414). The options in that read
+end was cut, so the hook makes the whole read again, up to three reads in all, each answer taken
+on its own (#2704). Only when the third is cut too does the verb write nothing and say `tmux cut
+the pane read of %N`. An empty id with the pid whole is a pane that is gone: it is not read again,
+and stays unsaid (#2414). The options in that read
 (`@cockpit_trace`, each plugin's switch) come from one `show-options -g` that names no option,
 a record for every global option: tmux expands a name as a format, and a cut there prints no
 record, which would read as unset (#2608). Each record ends in the pid too, and any line without
-it, an empty one too, is the verb's error `tmux cut the option read of <names>`, every option
-asked, so no plugin runs (#2596, #2608). A read that fails or is of
-no pane writes nothing and is the plugin's fault, which the trace line names. It reads these
-fields of the hook payload and writes them with `set-option -p`, which does not expand formats:
+it, an empty one too, is cut and read again the same way. A third cut is the verb's error `tmux cut
+the option read of <names>`, every option asked, so no plugin runs (#2596, #2608, #2704). Each cut
+read and each failed verb leaves a line in cockpit-tui's log, `tui.log`, which
+[docs/troubleshooting.md](../troubleshooting.md#hooks-and-states) reads (#2699). A read
+that fails or is of no pane writes nothing and is the plugin's fault, which the trace line names.
+A state write that sets `@panestate` (running, needs-input, error or done) prints a mark right after
+the set, `cockpit-mark:<n>:` with `@panestate` as it stands, the pane's id and the server's pid, `:`
+apart, `<n>` its place among the call's marks. A mark with the pid whole and no pane id is a pane
+gone before the call: the hook says `tmux has no pane %N` and sends nothing again (#810). The
+hook reads tmux's answer, so the mark never reaches Claude Code or the board. A cut on
+`@panestate`'s own name ends only that set, so the mark shows the old
+state. The hook then sends that state's guarded call again on its own, without the pane writes or
+the auto-mode run after it. Its test also needs `@panestate` to hold the state the mark showed, so
+a newer hook's write of a different state in between stays. It writes only on a test read whole as
+1. Its else body only shows: nothing for a test read whole as 0, and for a cut test a mark with
+`@panestate` and no pid, so a cut test writes nothing and the call is sent again. Over needs-input the test also needs the ask's key and text unset,
+as the first call had just unset them: a newer hook's ask writes them before its own needs-input,
+which its guard refuses as already there, and its ▲ stays. A newer write of the state the mark
+showed, as running again after a lost done, is covered, and the next hook puts it right. A mark
+with no pid at its end was cut and is sent again the same way. A guard that refuses prints no
+mark, and that write is done. Only a third cut is the verb's error `tmux cut the state write of %N
+3 times` (#2719). Two cuts in one call, one on the set and one on the mark before its state, are
+not healed: such a mark, or a mark cut whole, which prints an empty line, cannot tell whether the
+set landed. The hook sends nothing again, and the verb's error is `tmux cut the state write of %N
+and its report, so it may not have landed`, a false alarm when only the mark was cut. A cut on
+`@panestate_msg`'s own name, written before the guarded call, keeps the older ask's text under
+the new ▲ (#2719). When the set's name and the unset of the ask's key or text are both cut in
+one call, the old text still stands, the call sent again refuses, and the ▲ stays with no word:
+two cuts in one call, accepted. So is a cut on `@cockpit_fg`'s own name in the first call, which
+the call sent again does not write: the next hook writes it. A write the mark reports as maybe not landed, and a call sent
+again that tmux refuses or does not answer, ends nothing: the hook still sends its other state
+calls, the put back and the poller start, then fails. The
+poller's writes print no mark, as it writes again on each good read. The
+writes that unset `@panestate` (off, a session's end, idle, interrupted, input-ended and gone)
+carry no `-q`, so a cut there fails the whole call, and the verb says so.
+It reads these fields of the hook payload and writes them with `set-option -p`, which does not
+expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
 | `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
 | `@cockpit_dir` | `CwdChanged`'s `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
-| `@cockpit_claude_pid` | the hook's own `CLAUDE_PID`, not the payload, and that process's start time, field 22 of its `/proc` stat, as `<pid>:<start>` | it is a `SessionStart` of a process other than the one it names. One with no `CLAUDE_PID`, or with one that names no process whose start time can be read, unsets it. Either first unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and `@cockpit_bill_said`, which were written for the claude before, but keeps a `loaded <pid>:<start>` mark that names the claude starting, which its mod may write before this hook runs (#2646). The account mod's `loaded` mark names its own claude by its `CLAUDE_PID` and does not read this (#2646) |
+| `@cockpit_claude_pid` | the hook's own `CLAUDE_PID`, not the payload, and that process's start time, field 22 of its `/proc` stat, as `<pid>:<start>` | it is a `SessionStart` of a process other than the one it names. One with no `CLAUDE_PID`, or with one that names no process whose start time can be read, unsets it. Either first unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and `@cockpit_bill_said`, which were written for the claude before, but keeps a `loaded <pid>:<start>` mark that names the claude starting, which its mod may write before this hook runs (#2646). The account mod's `loaded` mark names its own claude by its `CLAUDE_PID` and does not read this (#2646). A `SessionEnd` that is not a `clear` or `resume` unsets it, and so does a sweep, a poller tick or a hook at a turn's edge that ends a gone claude's state (#2711) |
 | `@cockpit_resume_dir` | `CwdChanged`'s `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`, or it is a `SessionStart` that launched claude (`source` `startup` or `resume`) with the id the pane holds (#2077): the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
@@ -1216,7 +1267,7 @@ the agent. A new `session_id`, and a launch with a valid folder, also run `@cock
 the event bump the `window-linked` and `after-split-window` hooks run, so the session is in a
 layout save a second later (docs/layouts.md "Layout saves"). A prompt, a cd or a `compact` in the
 same session runs none. The bump is in cockpit-tui's hook, the one place that decides an id is
-new or claude launched, and is its last write. It comes after `@cockpit_resume_dir`, so the save
+new or claude launched. It comes after `@cockpit_resume_dir`, so the save
 keeps that folder even when the hook stalls past that second. The save at `Stop`
 (below) runs the bump too. A missing or refused field leaves the option as it was. The reader
 (`data::transcript::file`) takes `@cockpit_transcript` if it still passes that test under a
@@ -1309,15 +1360,16 @@ one write, then puts a recorded dir back by `workdir --set`'s rule and write, wh
 name (#323, #2118, #2112): a dir set by hand before the agent started stays, and one set during
 the session, by the hooks, the agent or by hand, goes. A recorded dir that is gone, not absolute
 or holds a control character is not put back: the hook says so on its client and exits 1. A
-read of the record that tmux cuts short writes nothing, and the verb says so (#2414). When the
+read of the record that tmux cuts short is made again, up to three reads in all, and only a third
+cut writes nothing and says so (#2414, #2704). When the
 reason is `clear` or `resume`, a new session follows in the same pane at once, so nothing is
 restored and the record stays. That session's end puts it back.
 A session killed without `SessionEnd` leaves its record, so the next session's end restores the
 value the crashed session found at its start, which also undoes the crashed session's own
 writes. A dir set by hand between the crash and the next session is lost, as one set mid-session
 is. A session begun before this change has no record. Then the dir and its name go only if the
-dir equals `@cockpit_cwd`. A hook whose read of these options was cut short writes none of them
-and says so, and the next hook does (#2414).
+dir equals `@cockpit_cwd`. A hook whose read of these options was cut short reads them again, up
+to three reads in all. A hook cut three times writes none of them and says so (#2414, #2704).
 
 A value is refused, and the old option kept, when it is not a whole JSON string (a payload cut
 by the 256 KB cap, or by a writer that died), not absolute, holds a control character or a
@@ -1328,9 +1380,10 @@ separator, so a directory ending in `;` is passed as `\;`.
 ## Messages between sessions
 
 `cockpit-tui msg send` passes a message from one agent session to another, `cockpit-tui msg read`
-prints it for the receiver, and `cockpit-tui msg who` lists the sessions that can receive one. Each
-runs through `scripts/cockpit-msg`, which sets the store's folder for send and read first (below),
-and a send names cockpit-msg in the command it prints (#1751). No shared record holds its words
+prints it for the receiver, `cockpit-tui msg list` prints a session's unread messages (#2670), and
+`cockpit-tui msg who` lists the sessions that can receive one. Each runs through
+`scripts/cockpit-msg`, which sets the store's folder for send, read and list first (below), and a
+send or a list names cockpit-msg in each command it prints (#1751). No shared record holds its words
 (#1575, epic #1573). A session id here is the UUID in `@cockpit_session`, in the one form the hooks
 save (lower case, `board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every
 contract id is written. A pane whose value has another form publishes no session. The command runs
@@ -1367,17 +1420,92 @@ it. Its `msg_id` must be `<msg_id>`, its `to` must be `<id>`, and its `body_ref`
 one that names another message's body, is refused. The body must be a regular file in `refs/`,
 not a symbolic link.
 
+`cockpit-tui msg list --launcher <path> --session <id>` prints the messages to `<id>` that no read
+has marked, one line each, oldest first by the envelope's `timestamp`, then by `msg_id` (#2670).
+`<id>` must be the session the pane `$TMUX_PANE` publishes, and a pane of the list `who` reads
+must publish it, as for a send's `<to>`. A cockpit popup's pane is none of them, so a list run there
+is refused with `no pane of this tmux server publishes the session given as --session`. A line is
+the `msg_id`, the sender's session, the summary and the command that prints the body, split by
+tabs. The command is the one a send prints, by the same `--launcher` rule, and scripts/cockpit-msg
+hands its own path for a list too. In the sender a tab prints as a space, and a newline or other
+control character is dropped, as in `who`. Each envelope listed is held to read's checks, and its
+summary, `refs/<msg_id>.txt`, to the rules a send holds a summary to. One that fails, or an
+envelope whose `timestamp` or `from` is not a string, is a refusal that names its `msg_id`, and the
+list prints none of its lines. A name in the inbox that is not `<msg_id>.json`, such as a send's
+temp file or `read/`, is no envelope and is left out. A list marks nothing, so a message stays in
+it until a read prints its body: a session can find one both in a notice and in the list, and the
+`msg_id` tells them apart. With no inbox the list is empty, and no folder is made. `msg/`, the
+inbox, `refs/` and `read/` are held to the folder rule as for a read. The list is written once
+every line is known, and a write that fails exits 1 with `cannot print the list`, as for who.
+
+A `/clear` gives the pane's claude a new session with a new id, so the old session's unread
+messages stay in the old id's inbox (#2676). The hook's SessionStart for a clear links the two:
+`msg/<new id>.prev` holds the old id as the pane's `@cockpit_session` held it, and a newline. A
+link already there stays. A link the hook cannot make, as in a `msg/` the store refuses, is the
+session verb's error, said after the pane writes that save the new id, as no later event makes it.
+List and read follow the links from the session's own inbox to each
+older one. List shows the unread messages of each with its own, and read finds a message in the
+inbox that holds it and leaves its marker there. An envelope in an older inbox must have that
+inbox's session as its `to`. The walk stops at an inbox with no link, at an id it has seen
+already, and at a session a pane of who's list publishes, which owns its inbox again, as after
+`claude --resume`. That list holds the panes of the one tmux server the command asks, while the
+store is one for every tmux server the user runs, so a session alive on another server counts as
+gone here. The walk also stops after 16 links, and a 17th link gets one line on stderr that names
+it, as the mail past it is left out. A session a pane of that server publishes shows in no other
+session's list. Two chains can reach one gone session, as when a session resumed in a second pane
+is cleared there too. Both new sessions then list its unread messages, and a read from either
+leaves the marker in that session's inbox, so the message leaves both lists. A link that is a symbolic link, is not a regular file,
+cannot be read, or holds anything but one session id in the form the hooks save is a refusal
+that names it. A read of a message that is not in the session's own inbox needs who's list of
+panes to know which older inboxes are its own. When tmux fails that list or cuts it, the read
+says so and reads no older inbox.
+
+A session started again is told of its mail at its start (#2672). Claude Code fires a
+`SessionStart` of `resume` for `--resume`, `--continue` and an interactive `/resume`, and only the
+first two start a new claude process. So the note speaks of the process only when the hook's
+`CLAUDE_PID` names a claude process other than the one the pane's `@cockpit_claude_pid` names. Then
+the session plugin's start note reaches Claude Code as `additionalContext` on the session verb's
+stdout: `Cockpit, <time>: this session was resumed in a new claude process. Background shells and
+sub-agents of the earlier process are not running in this one.` The time is UTC to the second, so
+Claude Code does not drop a later note as a repeat. When mail waits, one sentence more counts it,
+as in `3 unread messages wait: 2 from "t:1 · lead · fixer", 1 from "t:2 · claude"; '<launcher>'
+list --session <id> lists them.`, with the list command in backticks. A resume in the same process,
+a resume whose hook names no process, and a `/clear` get the time and that sentence alone, and with
+nothing unread no note at all. `startup`, `compact` and `fork` get none. The count is list's: the
+same walk of the links and the same read markers, so the note counts what list shows. A sender
+is named by its pane's label, as who prints it, in double quotes with any backtick or double quote
+dropped, as a title another session wrote can hold them, the sender of the most messages first, then of
+the oldest, three at most and the rest counted, and by its session id when no pane of that list
+publishes it or its label is unread. The dispatcher makes the note once the writes are in, so a
+`/clear`'s note counts through the link the same call made, while the pane publishes the new id.
+`<launcher>` is `COCKPIT_MSG`, the `cockpit-msg` beside `agent-state`, which agent-state exports. With it
+unset, or when the list behind the note is refused, the session verb fails with why. The note then
+holds the process sentences alone, when it has them, and is not printed otherwise.
+A board that meets `TUI_MIN` but has no `msg list` answers `cockpit-msg list` with its usage and
+exit 2, until a release that carries list moves `TUI_MIN` (#2670).
+
 `cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
-session, `<id>`, its branch and its work folder split by tabs, in the order tmux lists the panes.
-A session two panes publish has a line for each. The panes are the ones the board lists, from one
-`list-panes`, so a cockpit popup is none of them (#1248), and `send` checks its `<to>` against the
-same list (#1668). `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the
-board's rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with
+session, `<id>`, its branch, its work folder and its label split by tabs, in the order tmux lists
+the panes. A session two panes publish has a line for each. The panes are the ones the board lists,
+from one `list-panes`, so a cockpit popup is none of them (#1248), and `send` checks its `<to>`
+against the same list (#1668). The label is the name cockpit's messages give the pane, as
+`cockpit-tui label %N` prints it, off the same read, and keeps its first 60 characters. It only
+helps a reader find the id: two panes can share a label, and `send` takes the id alone. While tmux
+does not answer the read of the agent list, which the label needs, the field is empty, and after the
+list one line on stderr says `cockpit-tui: msg: who leaves a label empty: tmux did not answer the
+read of the agent list, @cockpit_agents_glob` (#2683). The label is the last field, so a board older
+than it prints the same first three. A board that meets `TUI_MIN` may print those three fields
+alone, with no label, until a release with #2683 moves `TUI_MIN`. `$TMUX_PANE` must be in that list.
+The folder is the pane's work folder by the board's rule (`data::workdir::choose`, #1343) on the
+fields of that one read. For an agent pane with
 no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
-reads the server's `@cockpit_agents_glob`. A row that a newline in a field cuts short is no pane,
-here as on the board (#1374). The branch is what `git symbolic-ref --quiet --short HEAD` prints in
-the folder, git run in C and without `GIT_DIR` or the other variables that point it at another
-repository (#475, #683). A detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
+reads the server's `@cockpit_agents_glob`. Each field that can hold a newline turns it into a space,
+so no newline cuts a row short. A row with no end, as tmux's format time limit leaves it, makes the
+whole listing read again, up to three times, and a listing cut at each read is refused with
+`cannot list the panes of this tmux server: tmux cut the pane listing three times` (#2718). The
+branch is what `git symbolic-ref --quiet --short HEAD` prints in the folder, git run in C and
+without `GIT_DIR` or the other variables that point it at another repository (#475, #683). A
+detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
 repository, exit 128 with a line that opens with `fatal: not a git repository`, prints `(no repo)`.
 The exit code decides, so a trace variable that writes on stderr changes neither. A folder that is
 not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
@@ -1394,7 +1522,9 @@ Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <r
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
 passed as a session id. A path in the line has its control, bidi, line separator and paragraph
 separator characters dropped. When tmux fails, that line says tmux failed, never that no session is
-there. A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
+there. With no list of the panes, who, send and list say why:
+`cannot list the panes of this tmux server: <why>`, tmux's own words for a call that failed, or
+`tmux cut the pane listing three times` (#2718). A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
 names the `msg_id` of the message it stored. A read writes its marker only after the body is
 printed. A read that cannot print the body exits 1 and leaves no marker, and one that cannot write
 the marker exits 1 after the body.
@@ -1403,8 +1533,8 @@ The store is `tmux-cockpit` in the state folder: `$XDG_STATE_HOME/tmux-cockpit`,
 `$HOME/.local/state/tmux-cockpit`. As in `store::xdg_dir` (#1508), a relative value is ignored,
 and with neither home an absolute path there is no store.
 
-scripts/cockpit-msg sets that folder for `send` and `read` before the board runs, by `scrub_state`
-in scripts/lib/hook.sh, the hooks' rule (#1622). With Claude Code's
+scripts/cockpit-msg sets that folder for `send`, `read` and `list` before the board runs, by
+`scrub_state` in scripts/lib/hook.sh, the hooks' rule (#1622). With Claude Code's
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the folder is the tmux server's global `XDG_STATE_HOME`, or
 HOME's when the server has none. With it off, the caller's own stands. So a session under the scrub
 and one without it keep one store, as long as cockpit-msg sees the variable (#1751). With the scrub
@@ -1433,6 +1563,8 @@ variable themselves, and no CI test runs a real session.
   `contracts/agent-message.schema.json` version 2 requires: ids and refs only.
 - `msg/<to>/read/<msg_id>` is the empty marker of a message `<to>` has read. Each message has
   its own, since messages are read by id in any order.
+- `msg/<new>.prev` is a `/clear`'s link from the new session's inbox to the old one's: the old
+  session id and a newline (#2676).
 
 The store's own folders, `refs/`, `msg/`, `msg/<to>/` and `msg/<to>/read/`, are made 0700. One
 already there must be a folder of this user, not a symbolic link, with no group or other bits, or

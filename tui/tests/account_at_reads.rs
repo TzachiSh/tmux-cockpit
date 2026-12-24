@@ -53,7 +53,10 @@ fn the_hooks_account_read_opens_no_subagent_file() {
     std::fs::write(dir.join("row"), row + "\n").unwrap();
     fake::stub_tmux(
         &dir.join("bin/tmux"),
-        &format!("case \"$1\" in display-message|list-panes) cat {d}/row ;; esac\n"),
+        &format!(
+            "{}case \"$1\" in display-message) cat {d}/row ;; list-panes) listed \"$@\" < {d}/row ;; esac\n",
+            fake::LISTED
+        ),
     );
     write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
     write_exec(&dir.join("bin/ps"), "#!/bin/sh\n");

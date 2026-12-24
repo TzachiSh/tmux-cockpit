@@ -188,7 +188,33 @@ or is older than `TUI_MIN`, or when there is no `timeout` on PATH to ask it with
 another binary. Loading the plugin runs one offline `--version` and says when the
 binary is missing, will not run, does not answer or is too old, or when there is no `timeout`
 on PATH, in `tui_refusal`'s words (#2102). `tui_check` gives `COCKPIT_TUI_BIN`'s `--version` 2 s
-to answer, `TUI_BOUND` (#2152). The plugin's scripts name one fix for that, `TUI_FIX` in
+to answer, `TUI_BOUND` (#2152), and so does the load's `hook --abi`. The load's `layout
+pinned`, asked with no client on a session yet, has 4 s, `TUI_LOCK_BOUND`: it takes the saves
+folder's lock, which waits up to 2 s for another layout command, and a held lock is answered by
+its own line. A call with no answer within its bound ends the load's wait. A silent
+`--version` or `hook --abi` gets `cockpit-tui at <path> did not answer <verb> within 2 s`,
+with the plugin's folder and `TUI_FIX`. A silent `layout pinned` gets `tmux-cockpit: no answer
+from the saves folder in 4 s: auto-saves off. Once it answers: tm -r restores, a reload skips
+it` (#2666). The same board has just answered `--version` and `hook --abi`, so a rebuild would
+change nothing: the saves folder is likely on a slow or stuck drive. The restore stays
+undecided, as for a refused `layout pinned`, so each automatic save skips and writes nothing.
+`tm -r` restores a save and decides the restore. On a drive that is still stuck it waits as
+long as the drive does, as its read has no bound (#2688). A config reload with a client on a
+session decides the restore at once, without a restore and without asking the drive, and the
+automatic saves start. The save to restore stays in the folder for a later `tm -r <name>`: a
+prune never removes the save `layout pinned` names for the running server. The line is kept
+within 120 columns, as tmux cuts a message at the client's width. `tmux show-messages` holds
+the whole line. The bound ends the call with `timeout`'s SIGTERM. The board sets no handler for
+it on these calls, so it kills the process, and a read in a killable wait ends with it, as an
+NFS read does since Linux 2.6.25. A read that does not end on that signal holds the call:
+`timeout` waits for its child, and the load waits with it. Three such cases are a local disk's
+read of a directory or inode block stuck in the block layer (the wait for a file's own data
+ends on the signal), a FUSE read that the daemon has taken and never answers, and a 9p request
+whose server answers nothing: the 9p client clears the pending signal, sends a flush
+and waits for its answer (`p9_client_rpc`). WSL mounts the Windows drives over 9p, so a state
+folder there meets that case. `tm`'s offer has the same bound (#2688).
+The plugin's scripts name one fix for a board that is missing, silent on `--version` or too
+old, `TUI_FIX` in
 `scripts/lib/tui.sh`, run in the plugin's folder (#1739). Its words are in
 [the reference](reference/cli.md#cockpit-tui-verbs), with the other refusal lines.
 With no `timeout` on PATH `tui_check` asks the board nothing, and
@@ -205,9 +231,9 @@ the first client attaches, so the first client to attach is shown it, and it
 stays until you press a key. A reload shows it in place of "config reloaded".
 The save to restore and the Claude Code hooks hint below wait the same way. A
 load shows one of these hints at most: the binary's first, then the save, then
-the hooks. The plugin's other messages, such as the one about
-`set -g mouse on`, show only to a client attached during the load, as on a
-reload.
+the hooks, the config dir's before the account folders'. The plugin's other
+messages, such as the one about `set -g mouse on`, show only to a client
+attached during the load, as on a reload.
 
 ### tui-fetch's pins and `COCKPIT_TUI_BIN`
 
@@ -291,7 +317,13 @@ per event only where missing, and re-running after an upgrade only adds what's
 new (a reformatted settings.json, e.g. from `jq -S` or Claude Code rewriting
 its own file, is still recognized and never re-appended). Re-run
 `install.sh --hooks` after every plugin update: it also removes hooks a newer
-version no longer ships. It also sets cockpit's `statusLine`, which writes the
+version no longer ships. SessionEnd's `agent-state sub-end` has a `timeout` of 15 s, which
+raises Claude Code's SessionEnd budget from 1.5 s, so a slow tmux does not cancel the hook
+before it ends the pane's session (#2711). The run puts it on a `sub-end` line that has no
+timeout or a shorter one, and `install.sh --check` and the load's hooks hint name such a line
+(`SessionEnd agent-state sub-end with no timeout`, or `with a timeout under 15 s`). The run
+replaces such a line whole with the example's, so a field you added to it is not kept. A longer
+timeout of yours stays. It also sets cockpit's `statusLine`, which writes the
 context fill, the usage reading and the session's title, in a `settings.json`
 that has none. One that is there stays, and the run says so (#1813). Only
 `scripts/agent-context` writes the title and usage, and cockpit reads your `statusLine`'s
@@ -307,8 +339,8 @@ no fd 3 and reads as your own: put your command back and rerun `--wrap-statuslin
 command's output and exit status are the status line's, and the other keys of your `statusLine`,
 such as `padding`, stay. A `statusLine` that is no object, has no command, has a `type` other
 than `command`, or whose command ends in a backslash is refused, and the file stays as it was.
-`--check` reads the one config folder's `settings.json`: a `statusLine` set in a project's
-settings is not read. A `settings.json.bak`
+`--check`'s `statusline` row reads the one config folder's `settings.json`: a `statusLine` set in
+a project's settings is not read. A `settings.json.bak`
 is written before the first change (an existing `.bak` is never overwritten). Where
 there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
 (#2104).
@@ -326,10 +358,37 @@ server has, its `CLAUDE_CONFIG_DIR` or else `~/.claude`, against
 `examples/claude-hooks.json` as `install.sh --check` does, and its hint
 names what is missing: no cockpit hooks, the events that lack one, a file it
 cannot read, or no `jq`. It shows only when no other load hint does, and not
-at all when that config dir is not there. It does not read the account
-folders, `~/.claude-<name>`. Add account runs `install.sh --hooks` for a
-folder it makes. For one you logged in by hand, run it with
-`CLAUDE_CONFIG_DIR` set to that folder.
+at all when that config dir is not there. When that config dir gives no hint,
+or is not there, the load reads each account folder the same way (#2062), as
+the board lists them (`cockpit-tui accounts dirs`), in its order, leaving out
+that config dir. That list reads no `@cockpit_pool`, so a folder only the
+pool lets in, never used yet, is not read (#2714). Each folder's read has
+`TUI_BOUND`, as the list has.
+
+The account hint is short, so it fits a line of about 100 columns: the first
+account whose hooks are missing, retired or unreadable, how many more need a
+fix, and `install.sh --check`, which names each folder and its fix. The
+plugin's folder is written from `~` when it is in your home. An account whose
+folder gives no answer within the bound is named as one, and the walk ends
+there. With no `jq`, a list that holds an account is the `jq` hint. An
+account you leave without hooks gets the hint at each load, as the config dir
+does: no option turns either off.
+
+`install.sh --check` reads the same folders, and reads them when that config
+dir is not there too. After its `hooks` row it gives a `hooks/<name>` row for
+each, read the same way, with `CLAUDE_CONFIG_DIR=<folder> install.sh --hooks`
+as its fix, the folder quoted. With a board `--check` cannot use, one
+`hooks/accounts` row skips and says why. The list has `TUI_BOUND`, as the
+board's `--version` and `hook --abi` and the doctor's `layout every` have. A
+list with no answer within the bound says no answer came from the account
+folders, as a slow or stuck drive under them holds it, and that
+`install.sh --check` reads them once it answers, at the load and in `--check`
+alike. A board too old to list the accounts is a `hooks/accounts` warn row whose fix
+is `make tui`. A load never meets one: it holds any board off the hook ABI
+with its own hint, and each board on it can list them. Any other list the
+board cannot give is the hint, or a `hooks/accounts` fail row, in the board's
+words. Add account runs `install.sh --hooks` for a folder it makes. For one
+you logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 
@@ -368,9 +427,10 @@ checkout.
 
 `install.sh --check` is the doctor. It writes nothing and fixes nothing: one
 row per thing that can be wrong (tmux, cockpit-tui, jq, revdiff, `$PATH` order, the
-config, CRLF line endings in a plugin checkout, the hooks, the cockpit-events mod, the
-`Stop` reconcile of the subagent log, truecolor, the popup border, tmux-resurrect and
-tmux-continuum options, why the agent view cannot poll, the last layout save),
+config, CRLF line endings in a plugin checkout, the hooks and each account folder's,
+the cockpit-events mod, the `Stop` reconcile of the subagent log, truecolor, the popup
+border, tmux-resurrect and tmux-continuum options, why the agent view cannot poll, the last
+layout save),
 the fix beside it, and the exit is the worst row, 0 ok or skipped, 1 warnings, 2 something
 is broken. Rows it cannot answer from where you ran it, such as truecolor outside tmux,
 come out `skip` and count as 0. `bootstrap.sh --check` runs the same thing.
@@ -404,12 +464,21 @@ server `skip`. The board's header shows the same text while it is set.
 
 The `reconcile` row is the line `cockpit-tui subs reconcile` prints for the hooks' subagent
 logs (#407, #1946): `ok` with the sessions it read, `warn` when a session's newest `Stop`
-bailed, or `skip` with no session logs and the folder it read. It reads `subs/` only as a
+bailed, or `skip` with no session logs and the folder it read. It reads the hooks' subs folder,
+`$XDG_STATE_HOME/tmux-cockpit/subs` (`~/.local/state` if not absolute), only as a
 private folder (`store::present_dir`). One that is a link, another user's or open to others
 warns with the store's line, which says what to do, and nothing in it is read. A log or
 `.live` file it cannot read warns too, with `cannot read <file>: <error>`, and so does one it
 cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it does not open, in
-the words the board's footer uses (#2038). Any other
+the words the board's footer uses (#2038). The read has 10 s, `RECONCILE_BOUND`, about four
+times the slowest healthy read measured, 2.6 s for 10000 logs on a cold disk with the inodes
+cached. No answer in time warns with `no answer from the hooks' subs folder in 10 s` and the fix
+`the drive under it may be slow or stuck: run install.sh --check again once it answers`, and the
+check goes on to its later rows (#2705).
+The bound ends the read with `timeout`'s SIGTERM, which ends a read in a killable wait, as an NFS
+read. A read that does not end on that signal holds the check, as `timeout` waits for its child:
+a local disk's read of a directory or inode block stuck in the block layer, a FUSE read the daemon
+has taken and never answers, or a 9p request whose server answers nothing. Any other
 exit, or a line the doctor cannot read, fails with that line. With a `cockpit-tui` that is
 missing, will not run, does not answer `--version` within 2 s or is older than `TUI_MIN`, as
 0.8.3, the board without the verb, is, the row is `skip` and runs no verb, as `layout-save`
@@ -418,9 +487,14 @@ does. With no `timeout` on PATH to ask the board with, it is `skip` the same way
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
 the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
 save leaves in `@cockpit_layout_last` ([Layout saves](layouts.md#layout-saves)). A save that
-failed warns, with that line, and `tm --save` shows why. An automatic save that skipped, before
+failed warns, with that line, and `tm --save` shows why. A save whose pane listing tmux cut
+at each read warns with its `cut:` line, and says the timer tries again within a minute (#2718).
+With `@cockpit_bg_poll` or `@cockpit_layout_interval` off, no timer runs, so the row says that
+only event and exit saves run, and with an interval `layout every` refuses it gives that warning.
+An automatic save that skipped, before
 the restore is decided or while a restore held the saves, is `ok` with its line. A server whose
-`layout pinned` was refused as it started stays undecided past its first client ([The restore
+`layout pinned` was refused, or gave no answer within its bound, as it started stays undecided
+past its first client ([The restore
 decision](layouts.md#tm-and-layout-saves) in layouts.md), as with a save to restore that cannot be
 read, such as one 0.8.0 wrote in schema 1. Each automatic save on it skips, and the row stays
 `ok`, until a reload with a client on a session, `tm -r`, or a restore from the saves picker

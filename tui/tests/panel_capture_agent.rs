@@ -50,7 +50,9 @@ fn transcript() -> String {
 /// asked and model, which carries all four as the board reads them; a shell pane the
 /// board does not count, which carries none. Each pane again through `Capture::refresh`
 /// (#1352) of a capture holding stale facts: the refreshed capture carries what a fresh
-/// one would.
+/// one would. tmux reads a new pane's folder empty until its process has taken the pane's
+/// terminal (#2690), and an agent with no folder has no facts, so the rows start once every pane
+/// of session w has one.
 #[test]
 fn the_capture_carries_the_boards_agent_facts() {
     let sock = format!("cockpit-capagent-{}", std::process::id());
@@ -65,7 +67,7 @@ fn the_capture_carries_the_boards_agent_facts() {
     };
     let first = r.dir.display().to_string();
     if !r.server.start(|c| {
-        c.args(["new-session", "-d", "-c", &first, "sleep 300"]);
+        c.args(["new-session", "-d", "-s", "w", "-c", &first, "sleep 300"]);
     }) {
         eprintln!("SKIP: no tmux");
         return;
@@ -86,6 +88,7 @@ fn the_capture_carries_the_boards_agent_facts() {
     r.tmux(&["set-option", "-p", "-t", &agent, "@panestate", "needs-input"]);
     r.tmux(&["set-option", "-p", "-t", &agent, "@cockpit_transcript", &tr.display().to_string()]);
     let shell = r.pane();
+    fake::folders(&r.sock, "=w");
     let facts = AgentFacts {
         state: "needs-input".into(),
         doing: "Bash: cargo test".into(),
@@ -94,7 +97,7 @@ fn the_capture_carries_the_boards_agent_facts() {
     };
     let rows = [("an agent pane", &agent, Some(facts)), ("a shell pane", &shell, None)];
     for (name, id, want) in rows {
-        let c = capture(id).unwrap_or_else(|| panic!("{name}: no capture"));
+        let c = capture(id).unwrap_or_else(|why| panic!("{name}: no capture: {why}"));
         assert_eq!(c.agent, want, "{name}");
         let mut old = Capture {
             agent: Some(AgentFacts {
@@ -103,7 +106,7 @@ fn the_capture_carries_the_boards_agent_facts() {
             }),
             ..Default::default()
         };
-        assert!(old.refresh(id), "{name}: the live pane read as gone");
+        assert_eq!(old.refresh(id), Ok(()), "{name}: the live pane read as gone");
         assert_eq!(old.agent, want, "{name}, refreshed");
     }
 }

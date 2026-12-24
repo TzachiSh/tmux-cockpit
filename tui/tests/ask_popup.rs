@@ -964,13 +964,15 @@ fn shows_cursor(p: &Popup, s: usize, scr: &str) -> bool {
     scr.contains((b'A' + c as u8) as char) || (c == 0 && head)
 }
 
-/// #2669 review 3: a walk over shapes of a fixed seed, 40x10 to 90x20 and one at 120x40, one
-/// to five questions of none to six options, texts and descriptions from none to three rows
-/// past the view with long words and wide characters, one option in three tagged. On each step ↓ runs to the end and ↑
-/// back to the first line, drawn after every key, and once on each step the area changes size.
-/// R1: every option's label and last word, the head's first and last line, and on the check
-/// every row, are on screen at some point. R2: moving one way the top never goes back. R3: after
-/// every key, and R4 after the resize, the cursor's option, or for the first option the head,
+/// #2669 review 3: a walk over shapes of a fixed seed, 40x10 to 90x20 and one at 120x40, one to
+/// five questions of none to six options, texts and descriptions from none to three rows past the
+/// view with long words and wide characters, one option in three tagged (#1505) and one in three
+/// with a preview (#2665). On each step ↓ runs to the end and ↑ back to the first line, drawn after
+/// every key, and once on each step the area changes size. R1: every option's label and last word,
+/// the head's first and last line, and on the check every row, are on screen at some point. R2:
+/// moving one way the top never goes back, and a move onto or off an option with a preview moves
+/// the cursor the key's way. R3: after every key, and R4 after the resize, the cursor's option, or
+/// for the first option the head,
 /// has a line on screen.
 #[test]
 fn walking_every_shape_keeps_the_scroll_rules() {
@@ -1038,7 +1040,16 @@ fn walking_every_shape_keeps_the_scroll_rules() {
                         d.push_str(&t);
                     }
                 }
-                options.push(choice(&format!("{l}x{l}"), &d));
+                // #2665: one option in three has a preview, from one line to three past the view
+                let preview = (r.range(0, 2) == 0).then(|| {
+                    let n = r.range(1, v + 3);
+                    letter_text(&mut r, l, n).join("\n")
+                });
+                options.push(Choice {
+                    label: format!("{l}x{l}"),
+                    description: d,
+                    preview,
+                });
             }
             questions.push(Question {
                 text: text.join("\n"),
@@ -1128,7 +1139,18 @@ fn walking_every_shape_keeps_the_scroll_rules() {
                     assert_eq!(p.key(&th, key, area), Step::Stay);
                     let after = (p.cur.get(s).copied(), p.top[s]);
                     scr = screen(&mut term, &p, area);
-                    if let Some(t) = last {
+                    // #2665: a move onto or off an option with a preview folds one preview and
+                    // unfolds another, so the lines above the view change and the top's index
+                    // may go either way: R2 then asks that the cursor moved the key's way
+                    let has_preview = |c: Option<usize>| {
+                        let q = p.ask.questions.get(s);
+                        c.and_then(|c| q?.options.get(c)).is_some_and(|o| o.preview.is_some())
+                    };
+                    let folds = after.0 != before.0 && (has_preview(before.0) || has_preview(after.0));
+                    if folds {
+                        let on = if up { after.0 < before.0 } else { after.0 > before.0 };
+                        assert!(on, "{what}: R2 the cursor went from {before:?} to {after:?}:\n{scr}");
+                    } else if let Some(t) = last {
                         let kept = if up { after.1 <= t } else { after.1 >= t };
                         assert!(kept, "{what}: R2 the top went back from {t} to {}:\n{scr}", after.1);
                     }
@@ -1165,4 +1187,254 @@ fn walking_every_shape_keeps_the_scroll_rules() {
             }
         }
     }
+}
+
+/// #2665: an option with the preview Claude Code shows while it has focus.
+fn previewed(label: &str, description: &str, preview: &str) -> Choice {
+    Choice {
+        label: label.into(),
+        description: description.into(),
+        preview: Some(preview.into()),
+    }
+}
+
+/// #2665: one question of three layouts, Compact with a preview of 6 lines, Grouped with one of
+/// 10, Cards with none.
+fn layouts() -> Ask {
+    Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Layout",
+            "Which layout for the list?",
+            vec![
+                previewed(
+                    "Compact",
+                    "one line per row",
+                    "id  name   state\n1   build  done\n2   lint   running\n3   test   waiting\n4   docs   idle\n5   ship   idle",
+                ),
+                previewed(
+                    "Grouped",
+                    "rows under their state",
+                    "running\n  2  lint\nwaiting\n  3  test\nidle\n  4  docs\n  5  ship\ndone\n  1  build\n  6  bench",
+                ),
+                choice("Cards", "a box per row, no preview"),
+            ],
+        )],
+    }
+}
+
+/// #2665 rows 1-3: the focused option's preview under its description, after a gutter, at most
+/// half the rows (2 to 12), then "… N more lines". At 80x20 (15 rows, 7 lines) on Grouped, in
+/// both tiers, and at the 40x10 floor (5 rows, 2 lines) after two ↓ inside Compact.
+#[test]
+fn the_focused_options_preview_shows_capped_with_its_cut_line() {
+    let mut p = Popup::open(layouts());
+    keys(&mut p, &[KeyCode::Down]);
+    assert_eq!(p.cur[0], 1);
+    golden("ask-popup-preview-80", &draw(80, 20, &Theme::fixed(), &p));
+    let ascii = Theme {
+        g: Glyphs::ascii(),
+        ..Theme::fixed()
+    };
+    golden("ask-popup-preview-ascii", &draw(80, 20, &ascii, &p));
+    let mut p = Popup::open(layouts());
+    let floor = Rect::new(0, 0, 40, 10);
+    for _ in 0..2 {
+        assert_eq!(p.key(&Theme::fixed(), KeyCode::Down, floor), Step::Stay);
+    }
+    assert_eq!(p.cur[0], 0, "two ↓ scroll inside Compact");
+    golden("ask-popup-preview-min", &draw(40, 10, &Theme::fixed(), &p));
+}
+
+/// #2665 row 4: only the focused option's preview shows. At open Compact's first line shows and
+/// none of Grouped's; after ↓ the other way round.
+#[test]
+fn only_the_focused_options_preview_shows() {
+    let th = Theme::fixed();
+    let mut p = Popup::open(layouts());
+    let s = draw(80, 20, &th, &p);
+    assert!(s.contains("id  name   state") && !s.contains("  5  ship"), "at open:\n{s}");
+    keys(&mut p, &[KeyCode::Down]);
+    let s = draw(80, 20, &th, &p);
+    assert!(s.contains("  5  ship") && !s.contains("id  name   state"), "after ↓:\n{s}");
+}
+
+/// #2665 row 5: a preview line wider than the room is cut by the ellipsis, not wrapped, so the
+/// preview takes as many rows as it has lines.
+#[test]
+fn a_wide_preview_line_is_cut_not_wrapped() {
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Wide",
+            "Wide?",
+            vec![previewed("Long", "a wide line", &format!("{}\nend", "x".repeat(100)))],
+        )],
+    };
+    let s = draw(60, 20, &Theme::fixed(), &Popup::open(a));
+    let xs: Vec<&str> = s.lines().filter(|l| l.contains("│ xxx")).collect();
+    assert_eq!(xs.len(), 1, "one row of x:\n{s}");
+    assert!(xs[0].contains("x…"), "cut by the ellipsis:\n{s}");
+    assert!(s.contains("│ end"), "the next line follows:\n{s}");
+}
+
+/// #2665 row 6: a preview's ESC, bidi control and line separator are not drawn: the popup cleans
+/// it with pick::clean_lines, as it cleans every other field.
+#[test]
+fn a_previews_control_characters_are_dropped() {
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Raw",
+            "Raw?",
+            vec![previewed("One", "raw text", "a\u{1b}[31mb\u{202e}c\u{2028}d")],
+        )],
+    };
+    let s = draw(60, 20, &Theme::fixed(), &Popup::open(a));
+    assert!(s.contains("│ a[31mbcd"), "the cleaned line:\n{s}");
+}
+
+/// #2665 row 7: ↓ onto an option whose preview takes it past the bottom brings in all of it, label
+/// to last line, as the move lays out the option with its preview. At 60x12 (7 rows, 3 preview
+/// lines) Second's label and description show at open, and its preview only once it has focus.
+#[test]
+fn moving_onto_an_option_with_a_preview_shows_it_whole() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one?",
+            vec![
+                choice("First", "alpha"),
+                previewed("Second", "beta", "zeta1\nzeta2\nzeta3"),
+                choice("Third", "gamma"),
+            ],
+        )],
+    };
+    let mut p = Popup::open(a);
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("beta") && !s.contains("zeta1"), "Second without its preview:\n{s}");
+    assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+    assert_eq!(p.cur[0], 1);
+    let s = draw(60, 12, &th, &p);
+    assert!(s.contains("Second") && s.contains("zeta3"), "↓ shows the whole of Second:\n{s}");
+}
+
+/// #2665 row 8: under NO_COLOR a preview and its cut line keep the default colours, write no
+/// colour escape, and still show by their glyphs and words.
+#[test]
+fn under_no_color_a_preview_shows_by_its_glyphs() {
+    let th = Theme::no_color();
+    let mut p = Popup::open(layouts());
+    keys(&mut p, &[KeyCode::Down]);
+    let buf = buffer(80, 20, &th, &p);
+    for c in &buf.content {
+        assert_eq!((c.fg, c.bg), (Color::Reset, Color::Reset), "{:?} is coloured", c.symbol());
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    let w = usize::from(buf.area.width);
+    let cells = buf.content.iter().enumerate().map(|(i, c)| ((i % w) as u16, (i / w) as u16, c));
+    WideCellBackend::new(&mut bytes).draw(cells).unwrap();
+    assert_eq!(colour_sets(&bytes), Vec::<String>::new());
+    let s = draw(80, 20, &th, &p);
+    assert!(
+        s.contains("│ running") && s.contains("… 3 more lines"),
+        "the gutter and the cut line:\n{s}"
+    );
+}
+
+/// #2665: clean turns a tab into one space, so a preview indented by tabs shows each tab as one
+/// column.
+#[test]
+fn a_tab_in_a_preview_shows_as_one_space() {
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Code",
+            "Code?",
+            vec![previewed("Main", "the entry point", "fn main() {\n\tlet x = 1;\n}")],
+        )],
+    };
+    let s = draw(60, 20, &Theme::fixed(), &Popup::open(a));
+    assert!(
+        s.contains("│ fn main() {") && s.contains("│  let x = 1;") && s.contains("│ }"),
+        "{s}"
+    );
+}
+
+/// #2665 row 9: ↓ off an option whose preview folds keeps the top the draw shows. At 60x12 the
+/// view has 7 rows. First, with its 4-line description and its preview of 3 lines and a cut
+/// line, takes 9, so five ↓ scroll the view to line 4 and move the cursor to Second. First then
+/// folds to 5 lines, the question to 8, and the last top that shows Second is 1. Without the fix
+/// the popup kept 4, and the next ↓ moved the view up from 4 to 1.
+#[test]
+fn moving_off_a_folding_preview_keeps_the_top_on_screen() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 60, 12);
+    let rows: Vec<String> = (1..=10).map(|k| format!("row{k}")).collect();
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one(
+            "Pick",
+            "Pick one?",
+            vec![previewed("First", "d1\nd2\nd3\nd4", &rows.join("\n")), choice("Second", "")],
+        )],
+    };
+    let mut p = Popup::open(a);
+    for k in 0..5 {
+        assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay, "↓ {k}");
+    }
+    assert_eq!((p.cur[0], p.top[0]), (1, 1), "\n{}", draw(60, 12, &th, &p));
+    assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay);
+    assert_eq!((p.cur[0], p.top[0]), (1, 1), "↓ on the last option moved the view");
+}
+
+/// #2665 row 10: at 80x40 the view has 35 rows, half of it 17, so the cap's ceiling of 12 holds:
+/// a preview of 13 lines shows 12 and `… 1 more line`, its word singular, and one of 12 lines
+/// shows whole with no cut line.
+#[test]
+fn a_preview_shows_at_most_12_lines() {
+    let th = Theme::fixed();
+    let shown = |n: usize| {
+        let rows: Vec<String> = (1..=n).map(|k| format!("row{k}")).collect();
+        let a = Ask {
+            use_id: "toolu_01".into(),
+            questions: vec![one("Pick", "Pick one?", vec![previewed("First", "", &rows.join("\n"))])],
+        };
+        draw(80, 40, &th, &Popup::open(a))
+    };
+    let s = shown(13);
+    assert!(s.contains("│ row12") && !s.contains("row13"), "12 of 13 lines:\n{s}");
+    assert!(s.contains("… 1 more line ") && !s.contains("more lines"), "one line left:\n{s}");
+    let s = shown(12);
+    assert!(s.contains("│ row12") && !s.contains("more line"), "12 lines whole:\n{s}");
+}
+
+/// #2665 row 11: at 40x10 three long headers wrap the step line to 3 lines, which leaves a view
+/// of 3 rows, half of it 1, so the cap's floor of 2 holds: a preview of 5 lines shows 2 and
+/// `… 3 more lines`.
+#[test]
+fn a_preview_shows_at_least_2_lines() {
+    let th = Theme::fixed();
+    let area = Rect::new(0, 0, 40, 10);
+    let rows: Vec<String> = (1..=5).map(|k| format!("row{k}")).collect();
+    let long = |c: &str| c.repeat(20);
+    let a = Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![
+            one(&long("a"), "Pick one?", vec![previewed("First", "", &rows.join("\n"))]),
+            one(&long("b"), "Next?", vec![choice("Yes", "")]),
+            one(&long("c"), "Last?", vec![choice("No", "")]),
+        ],
+    };
+    let mut p = Popup::open(a);
+    let mut seen = draw(40, 10, &th, &p);
+    for k in 0..6 {
+        assert_eq!(p.key(&th, KeyCode::Down, area), Step::Stay, "↓ {k}");
+        seen.push_str(&draw(40, 10, &th, &p));
+    }
+    assert!(seen.contains("│ row2") && !seen.contains("row3"), "2 of 5 lines:\n{seen}");
+    assert!(seen.contains("… 3 more lines"), "the cut line:\n{seen}");
 }

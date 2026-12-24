@@ -27,11 +27,17 @@ const ACCOUNT = /^[A-Za-z0-9_-]+$/
 const US = String.fromCharCode(31)
 const STATE = '/../../scripts/agent-state'
 const RUN_MS = 1500
+// agent-state account-mod's exit under a nested claude, which marks nothing (#2797).
+const NESTED = 3
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
 const NO_PANE = 'cockpit: the account mod writes no mark: TMUX_PANE is not set'
 // What a main turn's end says when its read of the pane or of the bill fails (accountTurn).
 const NO_TURN = "cockpit: the account mod wrote no mark at this turn's end: its read of the pane or the bill failed"
+// What accountTurn says when its read of the bill after a held agent-state did not confirm fails
+// (#2774): held may have dropped the bill, and the drop cannot be said.
+const NO_REREAD = pane =>
+  `cockpit: the account mod could not read ${pane}'s bill again after its held mark, so a bill that held dropped is not said`
 // What a mark's line says in place of its why for a run of agent-state that rejects (refused by a
 // hook, not started, or still running at RUN_MS: API types, $.process.run).
 const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
@@ -56,6 +62,8 @@ const fetched = new Set()
 // pane -> the loaded write that pane's first engine request of its session started (engine)
 const loading = new Map()
 const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
+// The panes agent-state answered as a nested claude's (#2797): no more marks, and nothing said.
+const nested = new Set()
 
 // pathOf: a URL's path, '' for no URL.
 function pathOf(url) {
@@ -85,14 +93,21 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // hook's deny is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A
 // line that redact rejects says NO_MASK in place of its why (masked). The line names the mark's
 // first word and its option, never the account or the why, and ends with how.then when there is
-// one. True when this call wrote the word.
+// one. Exit 4 is held's write that agent-state could not check (#2774), so its line says the mark
+// could not be checked, and a held run that rejects says it may not have been written, as a run
+// still going at RUN_MS may have written it. Exit 3 is a nested claude's, which writes nothing on
+// the pane it inherited (#2797): the pane goes in nested, and this call and every later one for
+// it run nothing, say nothing and give null. Every other failure says it was not written. True
+// when this call wrote the word.
 async function tell($, pane, option, words, how = {}) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
+  if (nested.has(pane)) return null
   if (told.get(at) === word) return false
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
   const key = `${pane} ${words[0]}`
   let why
+  let done = 'was not written'
   const init = { timeoutMs: RUN_MS }
   // #2646: loaded names the claude this module runs in by its CLAUDE_PID, which hookEnv gives "as
   // its command hook gets them", while run sets none of them (API types of Claude Code 2.1.330,
@@ -114,12 +129,21 @@ async function tell($, pane, option, words, how = {}) {
         told.set(at, word)
         return true
       }
+      // #2797: this claude is a nested one, a claude -p that a turn's Bash runs: agent-state wrote
+      // nothing on the pane it inherited. The pane is kept in nested, and the mod runs no more
+      // marks and says nothing of its own for it.
+      if (r.exitCode === NESTED) {
+        nested.add(pane)
+        return null
+      }
+      if (r.exitCode === 4) done = 'could not be checked'
       why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
     } catch {
       why = REJECTED
+      if (words[0] === 'held') done = 'may not have been written'
     }
   }
-  const lead = `cockpit: the account mod's ${words[0]} mark, ${OPTION[option]}, was not written on ${pane}:`
+  const lead = `cockpit: the account mod's ${words[0]} mark, ${OPTION[option]}, ${done} on ${pane}:`
   const then = how.then === undefined ? '' : `. ${how.then}`
   let to = 'debug'
   if (!how.quiet) {
@@ -170,7 +194,10 @@ export async function accountStart($) {
 // The guess: a session's first answered turn sent at least one engine request. Claude Code's debug
 // log of 2.1.339 shows one before each answered turn's end, and no doc says so.
 // agent-state's held drops the pane's bill, and a bill it drops is said on the transcript, as a
-// refusal is said in its deny. A read of the pane or the bill that fails writes no mark and says
+// refusal is said in its deny. A held that agent-state did not confirm may still have dropped the
+// bill (#2774), so the bill is read again then, and a bill gone is said as one dropped. When that
+// read fails, NO_REREAD is said, once per pane on the transcript and then in the debug log, as held
+// may have landed. A read of the pane or the bill before the mark that fails writes no mark and says
 // NO_TURN, on the transcript once, then in the debug log alone, as tell says a mark's failure.
 // It first awaits the session's loaded write, and its one retry (loaded).
 export async function accountTurn($, e) {
@@ -180,7 +207,20 @@ export async function accountTurn($, e) {
     await loaded($, pane)
     if (fetched.has(pane) || e.reason !== 'answer') return
     const { name } = await billOf($, pane)
-    if (!(await tell($, pane, 'mod', ['held'])) || name === '') return
+    const wrote = await tell($, pane, 'mod', ['held'])
+    if (wrote === null || name === '') return
+    if (!wrote) {
+      let now
+      try {
+        now = (await billOf($, pane)).name
+      } catch {
+        const key = `${pane} reread`
+        $.ui.log(NO_REREAD(pane), { to: failing.has(key) ? 'debug' : 'transcript' })
+        failing.add(key)
+        return
+      }
+      if (now !== '') return
+    }
     const said = w =>
       `cockpit: ${w} was dropped: Claude Code's built-in guard keeps the account mod off this ` +
       "pane's model requests, so they go on its login."
@@ -194,10 +234,10 @@ export async function accountTurn($, e) {
 
 // loaded: at a main turn's end, the loaded write the session's first engine request started
 // (engine), awaited, and tried once more when it did not write the mark: here alone, never in a
-// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0. A
-// retry that fails too is said once per pane, with the restart that a pane with no loaded mark gets
-// at its next switch (fleet::switch_way). Once a session: the write is forgotten after its turn
-// end.
+// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0;
+// a pane agent-state answered as a nested claude's is not tried again (#2797). A retry that
+// fails too is said once per pane, with the restart that a pane with no loaded mark gets at its
+// next switch (fleet::switch_way). Once a session: the write is forgotten after its turn end.
 async function loaded($, pane) {
   const started = loading.get(pane)
   if (started === undefined) return

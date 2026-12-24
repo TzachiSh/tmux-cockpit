@@ -1,21 +1,18 @@
 //! Fake commands for the tests to exec, written so a fork cannot make that exec
-//! fail ETXTBSY.
+//! fail ETXTBSY ([`write_exec`] and [`copy_exec`], in `exec.rs`, which the lib's test
+//! modules share, #2698).
 //!
-//! A child forked by any thread holds a copy of every fd its parent had open
-//! until it execs, and the kernel refuses to exec a file that has a writer. A
-//! fake this process wrote itself is busy for as long as any such child lives.
-//! A rename does not help: the new name points at the same file, and the
-//! child's fd still writes to it. So the bytes go to a side file, a `cp` child
-//! writes the file that runs, and this process never opens that file for writing.
-//!
-//! Also the shared [`Scratch`] guard (#544), the one environment a test
-//! binary can take for itself ([`fixed_env`], #957), the `claude` a rig
-//! answers a lookup with ([`rig_path`], #972), the rigs' private tmux servers
-//! ([`Server`], #1066), the waits for a pane's start-up ([`held_pane`],
-//! [`named_pane`] and [`settle`], #1056, #1184), the environment lock every check
-//! reads under ([`env_lock`], #1110), the canary a row holds set under it
-//! beside a child's start ([`beside_a_held_canary`], #1142), and the stream-json
-//! events a stand-in claude prints for a reading call ([`result_event`], #1881).
+//! Also the shared [`Scratch`] guard (#544), this thread's bytes written
+//! ([`thread_wrote`], #1764), the one environment a test binary can take for
+//! itself ([`fixed_env`], #957), the `claude` a rig answers a lookup with
+//! ([`rig_path`], #972), the rigs' private tmux servers ([`Server`], #1066),
+//! the waits for a pane's start-up ([`held_pane`], [`named_pane`] and
+//! [`settle`], #1056, #1184), the wait until tmux reads each pane's folder
+//! ([`folders`] and [`folders_within`], #2076), the environment lock every
+//! check reads under ([`env_lock`], #1110), the canary a row holds set under it
+//! beside a child's start ([`beside_a_held_canary`], #1142), and the
+//! stream-json events a stand-in claude prints for a reading call
+//! ([`result_event`], #1881).
 use cockpit_tui::data::Field;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -23,6 +20,10 @@ use std::process::Command;
 use std::sync::Once;
 #[allow(unused_imports)]
 pub use test_env::{EnvHeld, env_lock, env_poisoned, remove_var, set_var};
+
+mod exec;
+#[allow(unused_imports)]
+pub use exec::{copy_exec, write_exec};
 
 /// The lock's token as a rig keeps it: its own, taken for the rig's life, or lent by a
 /// holder that outlives the rig, for one built inside another (#1132).
@@ -43,39 +44,48 @@ impl Held<'_> {
     }
 }
 
-fn beside(path: &Path, ext: &str) -> PathBuf {
-    let mut s = path.as_os_str().to_owned();
-    s.push(ext);
-    PathBuf::from(s)
+/// #2718: the shell function `listed` for a stand-in tmux's list-panes arm, with the rows on
+/// stdin and the call's arguments. When the format, the last argument, ends with the server's pid,
+/// as `data::pane_listing`'s does, each row comes back as that listing prints it: `1` (the popup
+/// test) and `\x1f` first, `\x1f4242` last. Any other format gets the rows as they are. With
+/// `STUB_CUTS` set to n and `STUB_CUTN` naming a file that counts the listings, each row of the
+/// first n listings stops after its second field, as tmux's format time limit leaves a row: in either
+/// format, so a reader that checks no row's end reads what is left of it.
+#[allow(dead_code)]
+pub const LISTED: &str = r##"listed() {
+    n=0
+    if [ -n "${STUB_CUTN:-}" ]; then
+        n=$(($(cat "$STUB_CUTN" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STUB_CUTN"
+    fi
+    cut=0; [ "$n" -ge 1 ] && [ "$n" -le "${STUB_CUTS:-0}" ] && cut=1
+    end=0; case "$*" in *'#{pid}') end=1 ;; esac
+    awk -v cut="$cut" -v end="$end" '{
+        r = end ? "1\037" $0 "\0374242" : $0
+        if (cut) { split(r, f, "\037"); r = f[1] "\037" f[2] "\037" }
+        print r
+    }'
 }
-
-/// `body` as an executable at `path`, replacing whatever was there.
-pub fn write_exec(path: &Path, body: &str) {
-    let src = beside(path, ".src");
-    std::fs::write(&src, body).unwrap();
-    copy_exec(&src, path);
-    std::fs::remove_file(&src).unwrap();
-}
+"##;
 
 /// A stub `tmux` at `path` running `body` in sh. cockpit-tui runs tmux with `-u` after the
 /// COCKPIT_TMUX words (`data::split_tmux_argv`); the stub drops it first, so `$1` is the tmux
-/// command each stub reads.
+/// command each stub reads. `workdir`'s read ends in `data::workdir_tail`: the stub answers it
+/// with the row `body` gives and, as tmux would, that row's cwd once more at its end (#2467).
 #[allow(dead_code)]
 pub fn stub_tmux(path: &Path, body: &str) {
-    write_exec(path, &format!("#!/bin/sh\n[ \"$1\" = -u ] && shift\n{body}"));
-}
-
-/// A copy of `from` as an executable at `to`, replacing whatever was there: a `cp`
-/// child writes it beside `to`, and it is renamed in, so this process never opens
-/// the file that runs for writing (#541, #1339).
-#[allow(dead_code)]
-pub fn copy_exec(from: &Path, to: &Path) {
-    let new = beside(to, ".new");
-    let st = std::process::Command::new("cp").arg(from).arg(&new).status().unwrap();
-    assert!(st.success(), "cp {} {}: {st}", from.display(), new.display());
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A new file under the old name: a fake still running keeps the one it had.
-    std::fs::rename(&new, to).unwrap();
+    let tail = cockpit_tui::data::workdir_tail();
+    let k = Field::Path.i() + 1;
+    write_exec(
+        path,
+        &format!(
+            "#!/bin/sh\n[ \"$1\" = -u ] && shift\n\
+             if [ \"$1\" = display-message ] && [ -z \"${{STUB_TAILED-}}\" ]; then\n\
+             case ${{5-}} in *'{tail}')\n\
+             r=$(STUB_TAILED=1 \"$0\" \"$@\") || exit $?\n\
+             [ -z \"$r\" ] || printf '%s\\n' \"$r\" | awk -F '\\037' -v OFS='\\037' '{{ print $0, ${k} }}'\n\
+             exit 0 ;;\nesac\nfi\n{body}"
+        ),
+    );
 }
 
 /// This thread's count of bytes written, wchar in /proc/thread-self/io: a row reads
@@ -1486,18 +1496,32 @@ fn canary_files(var: &str) -> &'static [&'static str] {
 /// where a test fails there. Returns what the child touched, as `<var>: <path>`:
 /// nothing, where no test reads or writes the caller's copy (#1066). In that
 /// child it returns nothing at once, so the row that calls it starts no other.
+/// The canaries sit outside the parent's TMPDIR, in [`canary_home`], and the
+/// child gets a TMPDIR of its own, a fresh folder under the parent's, so a test
+/// that walks either TMPDIR never opens them (#2454). That holds only while the
+/// target is not under TMPDIR. tests/clean-run.sh does not see the canary folder,
+/// and Scratch removes it. What the child leaves in its TMPDIR is returned too, as
+/// `TMPDIR: <path>`, and Scratch removes that folder after the scan.
 #[allow(dead_code)]
 pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
+    tests_leave_alone_with(vars, &[])
+}
+
+/// [`tests_leave_alone`] with `set` in the child's environment too.
+#[allow(dead_code)]
+pub fn tests_leave_alone_with(vars: &[&str], set: &[(&str, &str)]) -> Vec<String> {
     if in_a_whole_child() {
         return vec![];
     }
     // one folder per call: two such rows of one binary run at once
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let at = std::env::temp_dir().join(format!("ccan-{}-{n}", std::process::id()));
-    let at = Scratch::fresh(at);
+    let me = std::process::id();
+    let at = Scratch::fresh(canary_home().join(format!("ccan-{me}-{n}")));
+    let tmp = Scratch::fresh(std::env::temp_dir().join(format!("ccan-tmp-{me}-{n}")));
     let mut c = Command::new(std::env::current_exe().unwrap());
-    c.env(WHOLE_CHILD, "1");
+    c.env(WHOLE_CHILD, "1").env("TMPDIR", &tmp.0).envs(set.iter().copied());
+    let walk = |d: &Path| std::fs::read_dir(d).unwrap().flatten().map(|e| e.path());
     let mut folders = vec![];
     for v in vars {
         let dir = at.join(v);
@@ -1507,7 +1531,6 @@ pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
             std::fs::write(dir.join(f), "canary #1066 {{\n").unwrap();
         }
         c.env(v, if *v == "COCKPIT_LOG" { dir.join("log") } else { dir.clone() });
-        let walk = |d: &Path| std::fs::read_dir(d).unwrap().flatten().map(|e| e.path());
         let mut todo = vec![dir.clone()];
         while let Some(d) = todo.pop() {
             todo.extend(walk(&d).filter(|p| p.is_dir()));
@@ -1550,9 +1573,43 @@ pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
     }
     // SAFETY: closes this call's own fd.
     unsafe { libc::close(fd) };
+    // the child's own TMPDIR, which its Scratch removes after this scan;
+    // clean-run chmods first; here a file, an empty folder, or a folder this
+    // cannot read is named by itself, and any other folder by what it holds
+    let mut todo = vec![tmp.0.clone()];
+    while let Some(d) = todo.pop() {
+        for p in walk(&d) {
+            let full = std::fs::read_dir(&p).is_ok_and(|mut r| r.next().is_some());
+            if p.symlink_metadata().is_ok_and(|m| m.is_dir()) && full {
+                todo.push(p);
+            } else {
+                touched.push(format!("TMPDIR: {}", p.strip_prefix(&tmp.0).unwrap().display()));
+            }
+        }
+    }
     touched.sort();
     touched.dedup();
     touched
+}
+
+/// The target's tmp folder, where [`tests_leave_alone`] puts its canaries alone,
+/// the child's TMPDIR being a folder of its own under the parent's (#2454): no
+/// test walks it, tests/clean-run.sh does not see it, and Scratch removes each
+/// canary folder. A killed run's folder is cleared only by the next run of the
+/// same name. A test binary is `<target>/<profile>/deps/<bin>` and an example
+/// `<target>/<profile>/examples/<bin>`, so the target is three folders up.
+#[allow(dead_code)]
+pub fn canary_home() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let Some(target) = exe.ancestors().nth(3) else {
+        panic!(
+            "{} is not <target>/<profile>/<deps or examples>/<bin>: no target folder for the canaries",
+            exe.display()
+        );
+    };
+    let tmp = target.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    tmp
 }
 
 // --- pane start-up waits for the basket_claude tests (#1056) ---
@@ -1562,6 +1619,48 @@ pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
 fn tmux_on(sock: &str, args: &[&str]) -> String {
     let out = std::process::Command::new("tmux").args(["-L", sock]).args(args).output().unwrap();
     String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+}
+
+/// Waits until tmux can read the folder of every pane of session `target` on the private
+/// server `sock` (#2076). tmux 3.8 enters the pane's folder before it forks the pane's process
+/// (spawn.c:469, `if (chdir(new_wp->cwd) == 0)`, before the fork at :478), and reads
+/// `pane_current_path` from the /proc cwd of the process that holds the pane's terminal: the
+/// folder is empty until the child has taken that terminal, which can come after the command
+/// that made the pane has returned, and then it is the pane's folder. If tmux cannot enter the
+/// folder, the child starts in HOME or "/" (spawn.c:471-474), so this waits only for a folder,
+/// and the caller's own assert checks its value. Polled `tries` times, 20 ms apart; `Err` names
+/// the panes whose folder it still cannot read, or says that tmux listed none: [`tmux_on`]
+/// drops a failed listing's error, so an empty one is no answer.
+#[allow(dead_code)]
+pub fn folders_within(sock: &str, target: &str, tries: usize) -> Result<(), String> {
+    let f = "#{window_index}.#{pane_index}#{?pane_current_path,,-}";
+    let mut out = String::new();
+    for _ in 0..tries {
+        out = tmux_on(sock, &["list-panes", "-s", "-t", target, "-F", f]);
+        if !out.is_empty() && !out.lines().any(|l| l.ends_with('-')) {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let ms = tries * 20;
+    let left: Vec<&str> = out.lines().filter_map(|l| l.strip_suffix('-')).collect();
+    let why = if out.is_empty() {
+        format!("tmux listed no pane of {target} in {ms} ms (#2076)")
+    } else {
+        format!(
+            "panes {} of {target} have no folder after {ms} ms: tmux cannot read their process's cwd yet (#2076)",
+            left.join(" ")
+        )
+    };
+    Err(why)
+}
+
+/// [`folders_within`] for 10 s, red with its `Err`.
+#[allow(dead_code)]
+pub fn folders(sock: &str, target: &str) {
+    if let Err(e) = folders_within(sock, target, 500) {
+        panic!("{e}");
+    }
 }
 
 /// As a basket_claude test's `Server::pane`, a new window on the private server

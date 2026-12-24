@@ -16,9 +16,9 @@
 //!
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
-//! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's, shows its
-//! stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and returns 0 on an exit 0
-//! alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
+//! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's and session's
+//! (#2672), shows its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
+//! returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
 //! to stdout but `--abi`'s number and the line a plugin plans ([`dispatch::sub`]).
 //!
 //! A verb runs in four steps: [`input`] reads the payload under its bounds, [`mod@env`] reads the
@@ -36,7 +36,7 @@
 //! reads both with one tmux call. `acct-note`'s writes come from [`plan::note`], and its edge also
 //! reads the file of the pane's account, after tmux names that account. The session plugin writes
 //! tmux options, not files, by the rules [`session`] holds.
-use crate::data::{Launch, acts, options_and_reads};
+use crate::data::{Fault, Kind, Launch, acts, options_and_reads};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -53,16 +53,20 @@ mod session;
 pub mod subs;
 mod trace;
 
+pub(crate) use review::queued;
+
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in
 /// `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two. A change to how a
 /// verb is called, its arguments or what it writes raises both in one PR. It was 6 from a sub verb
 /// whose plugin faults or drops a write appending a line to the hook's `trace/` folder (#2119). It
 /// was 7 from Stop's session id moving from review-gate's `session-id`, gone, into the session
 /// plugin under `sub-reconcile` (#2112). It is 8 since `sub-idle` writes TeammateIdle's wake on
-/// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112). It is 9
-/// since a dispatched verb prints on stdout the one line of hook JSON a plugin plans
-/// ([`plugin::Effects`]), which `hook_run` hands to Claude Code for `sub-reconcile` alone (#2112).
-pub const ABI: u32 = 9;
+/// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112). It was 9
+/// from a dispatched verb printing on stdout the one line of hook JSON a plugin plans
+/// ([`plugin::Effects`]), which `hook_run` handed to Claude Code for `sub-reconcile` (#2112). It
+/// is 10 since `hook_run` hands it on for `session` too, the start note of a resume or a /clear
+/// (#2672).
+pub const ABI: u32 = 10;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,8 +197,9 @@ impl Call {
 /// The first of the hook's folders in `root`, the state folder's `tmux-cockpit/`, that
 /// [`crate::store::present_dir`] refuses, as it words the refusal. The hook writes nothing in a
 /// refused `subs/`, `accounts/` or `trace/`, and the readers of the first two take nothing from
-/// it. `writes/` holds it too, as its writer is the hook's writes plugin (#1936), and `review/`,
-/// whose writer is the review-gate plugin, which keeps no rewake count in a refused one (#2112).
+/// it. `writes/` holds it too, as its writer is the hook's writes plugin (#1936), `review/`,
+/// whose writer is the review-gate plugin, which keeps no rewake count in a refused one (#2112),
+/// and `msg/`, where the session plugin makes no /clear link in a refused one (#2676).
 /// The board puts the line on its footer (#1921). None while each one is private or missing.
 pub fn refused_dir(root: &std::path::Path) -> Option<String> {
     let me = crate::store::euid();
@@ -242,9 +247,9 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
             };
             match v {
                 Ok(v) => match gate(v, crate::data::launch) {
-                    Ok(true) => ends(edge(v, None, out)),
+                    Ok(true) => ends(verb, edge(v, None, out)),
                     Ok(false) => Exit::Nested,
-                    Err(why) => ends(edge(v, Some(why), out)),
+                    Err(why) => ends(verb, edge(v, Some(why), out)),
                 },
                 Err(why) => refuse(&why),
             }
@@ -270,15 +275,32 @@ fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
     acts(launch())
 }
 
-/// How a verb's work ends: done, or failed with why on stderr.
-fn ends(done: Result<(), String>) -> Exit {
+/// How `verb`'s work ends: done, or failed with why on stderr and one line in the log
+/// ([`crate::data::log`], #2699): `hook <verb> <pane>: failed, <kind>`, the pane TMUX_PANE when
+/// [`env::pane`] takes it and `-` when it does not, and the fault's [`crate::data::Kind`] word,
+/// or `hook <verb> <pane>: failed` for a kind with no word. The line holds none of the why's
+/// words, which can name a pane or a folder. A fault of [`Kind::NoServer`] writes no line: the
+/// hook had no work to do and nobody to tell, and with the scrub off it would make the state
+/// folder only to hold that line (#2119).
+fn ends(verb: &str, done: Result<(), Fault>) -> Exit {
     match done {
         Ok(()) => Exit::Done,
-        Err(why) => {
-            crate::out::err_line(format_args!("cockpit-tui: hook: {why}"));
+        Err(f) => {
+            crate::out::err_line(format_args!("cockpit-tui: hook: {}", f.why));
+            if f.kind != Kind::NoServer {
+                let pane = env::pane(std::env::var_os("TMUX_PANE").as_deref()).ok().flatten();
+                let kind = f.kind.word().map(|w| format!(", {w}")).unwrap_or_default();
+                crate::data::log(&format!("hook {verb} {}: failed{kind}", pane.as_deref().unwrap_or("-")));
+            }
             Exit::Failed
         }
     }
+}
+
+/// The dispatcher's one read ([`options_and_reads`]), named `hook read` in the log's line for a
+/// cut answer (#2699).
+fn hook_read(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<String>, Vec<String>, u32), Fault> {
+    options_and_reads("hook read", names, pane, reads)
 }
 
 /// A verb at the edge, once `gate` let it run or faulted, `fault` its why: stdin and the
@@ -297,43 +319,35 @@ fn ends(done: Result<(), String>) -> Exit {
 /// on one line or several (#2340, #2112), under the verb's [`input::bounds`]. acct-note's is
 /// agent-context's line, a pane id and a reading, which no JSON parse takes. A sub verb's planned
 /// line goes to `out`.
-fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), String> {
+fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Fault> {
     let start = Instant::now();
     let (wait, max, end) = match (c, &fault) {
         (Call::Sub(v @ Verb::SubReconcile), Some(_)) => input::bounds(Some(v)),
-        (_, Some(why)) => return Err(why.clone()),
+        (_, Some(why)) => return Err(why.clone().into()),
         (Call::Launch, None) => return Ok(()),
         (Call::Sub(v), None) => input::bounds(Some(v)),
         (Call::AcctNote, None) => input::bounds(None),
     };
     let payload = input::read(input::stdin(), wait, max, end);
     if let Some(why) = fault {
-        let armed = env::read().and_then(|env| {
+        let armed = env::read().map_err(Fault::from).and_then(|env| {
             let ev = event::read(Verb::SubReconcile, &payload)?;
             ev.agrees()?;
             let cut = input::cut(&payload, max);
-            dispatch::sub(&env, &ev, plugins::FAULTED, start, cut, true, options_and_reads, out)
+            dispatch::sub(&env, &ev, plugins::FAULTED, start, cut, true, hook_read, out)
         });
         return Err(match armed {
             Ok(()) => why,
             Err(e) => format!("{why}; {e}"),
-        });
+        }
+        .into());
     }
     let env = env::read()?;
     match c {
         Call::Sub(v) => {
             let ev = event::read(v, &payload)?;
             ev.agrees()?;
-            dispatch::sub(
-                &env,
-                &ev,
-                plugins::ALL,
-                start,
-                input::cut(&payload, max),
-                false,
-                options_and_reads,
-                out,
-            )
+            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), false, hook_read, out)
         }
         Call::AcctNote => {
             let mut edge = None;
@@ -346,7 +360,7 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Strin
                 });
                 Ok(op.into_iter().collect())
             })?;
-            edge.map_or(Ok(()), |(pane, name)| auto_edge(&pane, &name))
+            edge.map_or(Ok(()), |(pane, name)| auto_edge(&pane, &name)).map_err(Fault::from)
         }
         Call::Launch => Ok(()),
     }
@@ -361,13 +375,14 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Strin
 /// loaded has no `@cockpit_state_cmd`, and starts nothing. A mode it does not know is an error,
 /// which hook_run shows: the reading is kept by then. So is an `if-shell` tmux refuses, as for a
 /// pane gone since the reading: the edge comes once, so a start that did not happen must not be
-/// silent. An account's name is letters, digits, `-`
+/// silent. One tmux does not answer says it may still start
+/// ([`WriteError`](crate::data::WriteError)). An account's name is letters, digits, `-`
 /// and `_` (accounts::find), so it needs no quoting in tmux's command or sh's.
 fn auto_edge(pane: &str, name: &str) -> Result<(), String> {
     if crate::data::accounts::switch_mode()? {
         let run = format!("run-shell -b \"exec #{{@cockpit_state_cmd}} account-auto-all {name}\"");
         crate::data::tmux_write_said(&["if-shell", "-F", "-t", pane, "#{@cockpit_state_cmd}", &run])
-            .map_err(|e| format!("tmux started no account-auto-all for {name}: {e}"))?;
+            .map_err(|e| e.refused_as(|e| format!("tmux started no account-auto-all for {name}: {e}")))?;
     }
     Ok(())
 }
@@ -415,8 +430,11 @@ mod tests {
     /// done, and never 2, which Claude Code reads as a block.
     #[test]
     fn a_verbs_failure_exits_1() {
-        assert_eq!(ends(Ok(())), Exit::Done);
-        assert_eq!(ends(Err("cannot read the environment of claude 8".into())), Exit::Failed);
+        assert_eq!(ends("session", Ok(())), Exit::Done);
+        assert_eq!(
+            ends("session", Err("cannot read the environment of claude 8".to_string().into())),
+            Exit::Failed
+        );
         assert_eq!(Exit::Failed.code(), 1);
     }
 
@@ -447,7 +465,7 @@ mod tests {
     fn a_faulted_walk_fails_the_verb_with_its_why() {
         let why = "cannot read the environment of claude 8".to_string();
         for c in [Call::Launch, Call::AcctNote, Call::Sub(Verb::Session), Call::Sub(Verb::SubStop)] {
-            assert_eq!(edge(c, Some(why.clone()), &mut std::io::sink()), Err(why.clone()), "{c:?}");
+            assert_eq!(edge(c, Some(why.clone()), &mut std::io::sink()), Err(why.clone().into()), "{c:?}");
         }
     }
 
