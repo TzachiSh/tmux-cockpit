@@ -301,12 +301,14 @@ Claude would lose track of it. Restart anyway?", and `y` restarts it. A fresh cl
 had no prompt yet is asked about too, as cockpit cannot tell it from one whose turn Esc cut. The
 switch by hand restarts one only with `--yes`, and without it says why, exits 1 and changes
 nothing. A restart ends the processes in claude's own process group; a command started in a
-group of its own, or with `setsid`, outlives it, and claude loses track of it. A claude that
-tasks hold (`@cockpit_bg`) stays, `--yes` or not. Otherwise it moves nothing and says why, and
-what to do next. The reasons include no pool, the pane's account left out of it, no other account
-open or logged in, a login check with no answer, a reading it cannot read, a pane that is busy,
-still runs background subagents or has subagent files it cannot read, runs no claude or has no
-account (`?`), and a folder tmux could not enter.
+group of its own, or with `setsid`, outlives it, and claude loses track of it. A claude whose
+last `Stop` counted tasks that hold its turn (`@cockpit_bg`) stays whatever its state, `done`
+included, and `--yes` does not move it: that work is known to run, so the switch refuses with
+`%N has background tasks that hold its turn: switch it once they are done`. Otherwise it moves
+nothing and says why, and what to do next. The reasons include no pool, the pane's account left
+out of it, no other account open or logged in, a login check with no answer, a reading it cannot
+read, a pane that is busy, still runs background subagents or has subagent files it cannot read,
+runs no claude or has no account (`?`), and a folder tmux could not enter.
 
 The board's `m` runs the same switch on the selected agent. Its footer lists the key only on a
 claude the switch would not refuse by that rule, and a refusal stays on the footer until a key.

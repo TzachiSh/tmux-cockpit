@@ -124,8 +124,7 @@ id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
 root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
 subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
-role, allow: Option<Allowance>, account: Option<String>, bg: Count, bill_mod, bill_said,
-ask: Option<Ask>
+role, allow: Option<Allowance>, account: Option<String>, bg: Count, ask: Option<Ask>
 ```
 
 Derives `Default, Clone, PartialEq`. `Hash` is written by hand and skips the three ages
@@ -298,12 +297,6 @@ to it alone redraws a settled board (#1738).
 `Stop`, as a `Count`: `Unset` when empty, `Held` for a count above 0, as the hook writes it, and
 `Bad` with the value as read for anything else. Every row reads it. Only `Pane::busy` uses it
 (#2671).
-
-**`bill_mod`, `bill_said`:** `@cockpit_bill_mod` and `@cockpit_bill_said` as read (FIELDS'
-`Field::BillMod` and `Field::BillSaid`), the account mod's mark and what it said. Only
-`fleet::restarts` uses them, the board's foretelling of whether `m` restarts the claude, by
-`accounts switch`'s own `switch_way`; `board::switch_ask` asks before such a restart of a claude
-`Pane::busy` doubts (#2671).
 
 ### Signatures and the transcript reader
 
