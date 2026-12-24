@@ -33179,7 +33179,9 @@ avk_hook() {                  # <verb> <payload>: one hook on the pane, through 
     feed "$2"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$AVKC" TMUX="$AVT" TMUX_PANE="$AVP" \
         "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
 avk_stop() {                  # <task json|""> [buffer]: a prompt, then a Stop that lists shell b1
-    # and the task, with a review queued in the buffer between the two
+    # and the task, with a review queued in the buffer between the two. The ids an earlier row set
+    # by hand go first, so a tree whose hooks never touch them starts each row the same.
+    av_tm set-option -pu -t "$AVP" @cockpit_bg_ids
     avk_hook session '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}'
     if [ -n "${2:-}" ]; then
         printf 'Code review from the human\n\nAVKQ\n' | av_tm load-buffer -b "$2" -

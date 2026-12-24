@@ -134,7 +134,8 @@ and the line was
 measured once, on 2.1.358, for a background Bash command and a Monitor
 (#1565). A line of another shape names no task, so the pane stays held until
 the next prompt, as before. With `@cockpit_bg_poll off` no poller runs, and
-such a pane stays held the same way. A stopped background agent fires a
+such a pane stays held the same way. A running poller keeps the code it started
+with, so after an update this works once the poller has restarted. A stopped background agent fires a
 `UserPromptSubmit` and a `Stop` in the same run, which clear the pane. A
 workflow was not measured. A `Stop` that lists a subagent, a workflow, a task
 of a type cockpit does not know or a task with no type records no ids, as that
