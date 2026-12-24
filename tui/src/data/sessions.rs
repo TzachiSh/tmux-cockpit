@@ -241,7 +241,8 @@ pub fn needs(v: Vec<Sess>) -> (Vec<Sess>, bool) {
 /// same rules as `clean()` in scripts/tm, which checks again before it acts:
 /// each drops every character `pick::breaks_line` names (tm through
 /// `plain_name`, the shell's copy of that rule), turns `.`, `:` and a space
-/// into `_`, and strips a leading `-` (#1888).
+/// into `_`, and strips a leading `-` (#1888). A name that starts with `$`
+/// is refused by `clean()` alone, as it acts on the name (#2746).
 pub fn clean_name(s: &str) -> String {
     let n: String = s
         .chars()

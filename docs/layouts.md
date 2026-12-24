@@ -44,6 +44,14 @@ outside, and checks `session_attached` rather than `$TMUX` to tell the
 difference: anything launched from a pane inherits `$TMUX`, so a terminal
 opened inside tmux still carries it after the session is detached.
 
+**Names.** `tm` goes to a session by its exact name (`-t =<name>`), and tmux reads a name that
+starts with `$` there as a session id: `=$3` is the session whose id is `$3`, whatever its name.
+So `tm` refuses a name that starts with `$` wherever you type one: `tm <name>`, `tm -k <name>`,
+the name prompt, and a new name or a rename in the picker. It says why with a `✕`, exits 1 and
+changes nothing. A session that already has such a name is still in the picker, which acts on
+it by id (#2746). After it makes a new session, `tm` goes to it by that name, and tmux's exit
+alone says whether it was made.
+
 `tm` acts on what the picker wrote only after checking it again: the target must
 be a session id, and the name the picker showed must still be the session's live
 name, so a kill never lands on a session renamed or replaced since the screen was
@@ -284,9 +292,9 @@ against `^[$][0-9]+$` by the caller, never a name) or `-`:
 | line | side files | caller does |
 |------|-----------|-------------|
 | `switch $N` | none | `switch-client` / `attach-session` |
-| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then switch. With that folder gone, or one that can't be entered, create none and say why (#1796) |
+| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then switch. With that folder gone, or one that can't be entered, create none and say why (#1796). A name that starts with `$` is refused (#2746) |
 | `kill-session $N` | `.expect`: the name that was shown | kill `$N` if its live name is still `.expect` |
-| `rename-session $N` | `.text`: the new name; `.expect`: the old name | rename `$N` if its live name is still `.expect` |
+| `rename-session $N` | `.text`: the new name; `.expect`: the old name | rename `$N` if its live name is still `.expect` and the new name does not start with `$` |
 
 Free-form text never rides on the action line. `.text` and `.expect` are one line,
 mode 0600, created new with `O_NOFOLLOW` and written before the action line, like

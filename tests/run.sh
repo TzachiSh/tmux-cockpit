@@ -7574,7 +7574,7 @@ cat > "$TMF/tmux" <<'FAKETMUX'
 . "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TMF_LOG"
 case "$1" in
-  list-sessions)   echo '$4 target' ;;   # the session already exists, so go() skips creation
+  has-session)     exit 0 ;;   # the session already exists, so go() skips creation
   display-message) echo 1; exit 0 ;;
   *)               exit 0 ;;
 esac
@@ -7584,8 +7584,8 @@ TMF_LOG="$TMF/log"; export TMF_LOG
 env -u TMUX -u TMUX_PANE TMF_LOG="$TMF_LOG" PATH="$TMF:$PATH" "$DIR/scripts/tm" \
     target >/dev/null 2>&1
 tmfline=$(grep '^attach-session' "$TMF_LOG" 2>/dev/null | head -1)
-is "tm attaches with -d so the newest client takes the session" \
-    "attach-session -d -t \$4" "$tmfline"
+is "tm attaches with -d so the newest client takes the session, by its exact name (#2746)" \
+    "attach-session -d -t =target" "$tmfline"
 rm -rf "$TMF"
 # A socket of a given name left in a folder: the file is looked at, and no tmux call is
 # made. The last row asks this of /tmp/tmux-<uid>, which may hold the user's own server,
@@ -7609,6 +7609,72 @@ is "the block's own socket file is gone once its server is killed" "none" \
 tc_up() { "$TMUX_REAL" -S "$1" has-session 2>/dev/null && echo up || echo none; }
 is "no server is left on the block's socket, in SOCKDIR or in /tmp" "none none" \
    "$(tc_up "$SOCKDIR/$TC") $(tc_left "/tmp/tmux-$(id -u)" "$TC")"
+fi
+
+echo "== tm: a new session whose answer tmux's format clock cuts (#2746) =="
+# tm made a session with new-session -P -F '#{session_id}' and read its id from that answer. tmux's
+# 100 ms format time limit can cut the answer while the session is made: tm said it could not
+# create the session, exited 1 and did not go to it. Now new-session's exit alone says whether it
+# was made, and tm goes to the session by its exact name. cut_server's clock is armed at J for tm's
+# new-session alone (the stand-in tmux counts its calls in tcxn), and J walks every one of them.
+# The attach needs a terminal, so the stand-in answers it with has-session on the same target. At
+# each J tm's exit and the session agree: 0 when a session of that name is there, else 1. A cut on
+# the format of -s makes the session under another name, and tm then finds none of its name.
+if need_tmux "tm with a cut new-session"; then :; else
+TCX="cockpit-tmcut-$$"; SOCKS="$SOCKS $TCX"; TCXD=$(mktmpd); mkdir -p "$TCXD/bin" "$TCXD/w"
+cut_server "$TCXD" "$TCX" -d -s base -x 80 -y 24 -c "$TCXD/w" 'exec sleep 300'; tcxr=$?
+if [ "$tcxr" = 2 ]; then skip_ "#2746: tm with a cut new-session ($CUT_WHY)"
+elif [ "$tcxr" != 0 ]; then
+    bad "#2746: the tm cut block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
+else
+"$TMUX_REAL" -L "$TCX" set -g default-command 'exec sleep 300'
+tcxbase=$("$TMUX_REAL" -L "$TCX" display-message -p -t base: '#{session_id}')
+cat > "$TCXD/bin/tmux" <<TCXSTUB
+#!/bin/sh
+case " \$* " in
+    *" new-session "*)
+        : > $(tq "$TCXD/log")
+        $(tq "$TCXD/cutarm") "\$(cat $(tq "$TCXD/j"))"
+        $(tq "$TMUX_REAL") -L $(tq "$TCX") "\$@"; rc=\$?
+        $(tq "$TCXD/cutarm") 0; wc -l < $(tq "$TCXD/log") | tr -d ' ' > $(tq "$TCXD/tcxn")
+        exit \$rc ;;
+    *" attach-session "*)
+        printf '%s\n' "\$*" > $(tq "$TCXD/attach")
+        shift \$((\$# - 1)); exec $(tq "$TMUX_REAL") -L $(tq "$TCX") has-session -t "\$1" ;;
+esac
+exec $(tq "$TMUX_REAL") -L $(tq "$TCX") "\$@"
+TCXSTUB
+chmod +x "$TCXD/bin/tmux"
+tcx_run() {                   # <J>: tm cut<J>, its new-session cut at J: "<rc>|<made|none>|<attach>"
+    local rc
+    printf '%s\n' "$1" > "$TCXD/j"; rm -f "$TCXD/attach"
+    (cd "$TCXD/w" && env -u TMUX -u TMUX_PANE -u TM_PANE -u TM_CLIENT PATH="$TCXD/bin:$PATH" \
+        "$DIR/scripts/tm" "cut$1" </dev/null >/dev/null 2>&1); rc=$?
+    printf '%s|%s|%s' "$rc" "$("$TMUX_REAL" -L "$TCX" has-session -t "=cut$1" 2>/dev/null &&
+        echo made || echo none)" "$(cat "$TCXD/attach" 2>/dev/null)"
+    # every session but base goes, a cut one of another name too
+    "$TMUX_REAL" -L "$TCX" list-sessions -F '#{session_id}' 2>/dev/null | grep -vxF -- "$tcxbase" |
+        while read -r s; do "$TMUX_REAL" -L "$TCX" kill-session -t "$s"; done
+}
+tcxg=$(tcx_run 1000000); TCXN=$(cat "$TCXD/tcxn" 2>/dev/null)
+is "#2746: tm NAME makes the new session and goes to it by its exact name" \
+   "0|made|attach-session -d -t =cut1000000" "$tcxg"
+tcxb=0 tcx1=""
+for tcxj in $(seq 1 "${TCXN:-0}"); do
+    tcxg=$(tcx_run "$tcxj")
+    case $tcxg in
+        "0|made|"*|"1|none|"*) ;;
+        *) tcxb=$((tcxb + 1)); [ -n "$tcx1" ] || tcx1="J=$tcxj [$tcxg]" ;;
+    esac
+done
+tcxg="bad=$tcxb${tcx1:+, first $tcx1}"
+[ "${TCXN:-0}" -gt 0 ] || tcxg="no clock call counted in the new-session"
+is "#2746: a tm new-session the clock cuts at any J: tm exits 0 if and only if the session is there" \
+   "bad=0" "$tcxg"
+unset -f tcx_run; unset TCXN tcxb tcx1 tcxj tcxg
+fi
+"$TMUX_REAL" -L "$TCX" kill-server >/dev/null 2>&1
+unset tcxr tcxbase
 fi
 
 echo "== fmt.sh: folder_fault tells a folder that is gone from one that can't be entered (#1796) =="
@@ -8230,7 +8296,15 @@ STUB
 feed '-weird name'$'\n' env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" \
     TM_LOG="$TMS/log" "$DIR/scripts/tm" >/dev/null 2>&1
 is "a leading dash never reaches tmux" \
-    "NEW new-session -d -P -F #{session_id} -s weird_name -c $PWD" "$(cat "$TMS/log")"
+    "NEW new-session -d -s weird_name -c $PWD" "$(cat "$TMS/log")"
+# #2746: tmux reads "=$x" as the session whose id is $x, so a name typed at the prompt that starts
+# with $ is refused, with why, and no session is made.
+: > "$TMS/log"
+out=$(feed '$x'$'\n' env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" \
+    TM_LOG="$TMS/log" "$DIR/scripts/tm" 2>&1 >/dev/null); rc=$?
+is "#2746: a name typed at the prompt that starts with \$ is refused: exit 1, why, nothing made" \
+   "1|✕ '\$x': tmux reads a session name that starts with \$ as a session id; pick another name, or use the picker to reach an existing one|" \
+   "$rc|${out##*$'\n'}|$(cat "$TMS/log")"
 # A bidi, line or paragraph separator or C1 character typed in the name is dropped, as the
 # board's clean_name drops it (#1888). C.UTF-8: [[:cntrl:]] holds C1 only in a UTF-8 locale.
 for row in "U+202E|\xe2\x80\xae" "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9" "U+0085|\xc2\x85"; do
@@ -8238,7 +8312,7 @@ for row in "U+202E|\xe2\x80\xae" "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9" "U+
     feed "$(printf 'a%bb' "${row#*|}")"$'\n' env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" \
         LC_ALL=C.UTF-8 TM_LOG="$TMS/log" "$DIR/scripts/tm" >/dev/null 2>&1
     is "a typed ${row%%|*} is dropped from the name" \
-        "NEW new-session -d -P -F #{session_id} -s ab -c $PWD" "$(cat "$TMS/log")"
+        "NEW new-session -d -s ab -c $PWD" "$(cat "$TMS/log")"
 done
 # Cancelling the prompt used to create a session named "": ask_name's exit
 # only left its $(...) subshell, so go ran with an empty name (#132).
@@ -8253,7 +8327,7 @@ rm -rf "$TMS"
 echo "== tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5) =="
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
 # attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
-# server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
+# server it starts, and has-session finds no session tm names. show-options -g answers TM_OPTS once a server is
 # up: TM_SERVER, or a new session logged. A stub cockpit-tui answers --version with TUI_MIN,
 # or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
@@ -8275,12 +8349,12 @@ case "$1" in
   show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } && [ -z "${TM_OPTS_FAIL:-}" ] || exit 1
                   [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
+  has-session)    exit 1 ;;
   new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG"
                   for v in CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET \
                       CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_EFFORT \
                       CLAUDE_CONFIG_DIR; do [ -z "${!v+x}" ] || printf '%s\n' "$v"
-                  done > "$TM_LOG.env"
-                  [ "$2 $3" != '-d -P' ] || printf '$9\n' ;;
+                  done > "$TM_LOG.env" ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
   set-option)     printf 'SET %s\n' "$*" >> "$TM_LOG" ;;
   attach-session|switch-client) printf 'ATTACH %s\n' "$*" >> "$TM_LOG"
@@ -8573,7 +8647,7 @@ unset tm_int
 feed 'piped'$'\n' env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
     COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$DIR/scripts/tm" >/dev/null 2>&1
 is "without a terminal there is no offer, and the piped name makes the session" \
-   "NEW new-session -d -P -F #{session_id} -s piped -c $PWD claudecode=unset" "$(sed -n 1p "$TMR/log")"
+   "NEW new-session -d -s piped -c $PWD claudecode=unset" "$(sed -n 1p "$TMR/log")"
 # No decision was made, so the first client is still told of a save from before the start.
 is "and nothing marks the restore decided" "" "$(grep '@cockpit_restore_decided' "$TMR/log")"
 # #1791: the server a new session starts takes none of one Claude session's variables, and a
@@ -8619,7 +8693,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
     is "and ↵ restores it" "TUI layout pinned action=
 TUI layout restore 1795951160000-manual.json action=set" "$(grep '^TUI layout' "$TMR/log")"
     tmo 'n\nfresh\n' >/dev/null
-    is "n goes on to the name prompt" "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+    is "n goes on to the name prompt" "NEW new-session -d -s fresh -c $PWD claudecode=unset" \
        "$(grep '^NEW' "$TMR/log")"
     is "and restores nothing" "" "$(grep '^TUI layout restore' "$TMR/log")"
     # The answer was the decision: the client tm attaches is not told of the save again.
@@ -8647,7 +8721,7 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     esac
     unset tm_row
     is "...and goes on to the name prompt" \
-       "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+       "NEW new-session -d -s fresh -c $PWD claudecode=unset" \
        "$(grep '^NEW' "$TMR/log")"
     # A layout pinned that gives no answer, as on a slow or stuck drive under the state folder
     # (#2688): the offer asks it within TUI_LOCK_BOUND, says so, offers nothing and goes on to the
@@ -8662,7 +8736,7 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
         *) tm_pins=$out ;;
     esac
     is "a layout pinned that does not answer within its bound: tm says so, offers nothing and asks for a name" \
-       "said|0|fast|NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+       "said|0|fast|NEW new-session -d -s fresh -c $PWD claudecode=unset" \
        "$tm_pins|$(grep -c Restore <<< "$out")|$tm_pinf|$(grep '^NEW' "$TMR/log")"
     is "and the server tm then starts is not marked decided" "" \
        "$(grep '@cockpit_restore_decided' "$TMR/log")"
@@ -15973,24 +16047,32 @@ esac
 fi
 
 echo "== tm: a name tmux cannot target, and the popup's own client =="
-# tmux reads "=\$5x" as a session id, so every -t "=NAME" missed such a session
-# and tm made a duplicate (review of #210). A fake tmux logs what tm asks for.
+# tm goes to a session by its exact name, -t "=NAME", and tmux reads "=$5x" as the session whose
+# id is $5x, whatever its name: a typed name that starts with $ is refused with why, and tm asks
+# tmux nothing about it (#2746). A fake tmux logs what tm asks for, and has every session.
 TF=$(mktmpd)
 cat > "$TF/tmux" <<'STUB'
 #!/bin/sh
 . "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TF_LOG"
 case "$1" in
-  list-sessions)   printf '%s\n' '$7 $5x' '$8 plain' ;;
   display-message) echo 1 ;;
 esac
 exit 0
 STUB
 chmod +x "$TF/tmux"
 tfrun() { : > "$TF/log"; env -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" "$@" >/dev/null 2>&1; }
-tfrun env -u TMUX "$DIR/scripts/tm" '$5x'
-is "tm \$5x attaches the existing session by id, creating nothing" "attach-session -d -t \$7|0" \
-   "$(grep '^attach' "$TF/log")|$(grep -c '^new-session' "$TF/log")"
+# tfout <tm args...> -- tm with no client, a fresh log: "<rc>|<its last line>"
+tfout() {
+    local out rc
+    : > "$TF/log"
+    out=$(env -u TMUX -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" "$DIR/scripts/tm" "$@" \
+        </dev/null 2>&1); rc=$?
+    printf '%s|%s' "$rc" "${out##*$'\n'}"
+}
+tfwhy="✕ '\$5x': tmux reads a session name that starts with \$ as a session id; pick another name, or use the picker to reach an existing one"
+is "#2746: tm \$5x is refused with why: exit 1, nothing made, attached or asked of tmux" \
+   "1|$tfwhy|" "$(tfout '$5x')|$(grep -E '^(has-session|new-session|attach-session|switch-client)' "$TF/log")"
 # tm's num counts ASCII digits: in a UTF-8 locale [0-9] also matches ² and ١ (#842).
 if TMLOC=$(utf8_loc); then
     is "in en_US.UTF-8 tm's num: 12 is a number, 1² and 1١ are not" "0 1 1" \
@@ -16001,13 +16083,16 @@ else
     bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
-tfrun env -u TMUX "$DIR/scripts/tm" -k '$5x'
-is "and tm -k \$5x kills it by id" "kill-session -t \$7" "$(grep '^kill' "$TF/log")"
+is "#2746: tm -k plain \$5x kills plain by its exact name, refuses \$5x the same way, exits 1" \
+   "1|$tfwhy|kill-session -t =plain" "$(tfout -k plain '$5x')|$(grep '^kill' "$TF/log")"
 # From the popup, the switch names the client that pressed prefix+s: a phone
 # on the same session must not be the one that moves.
 tfrun env TMUX=/tmp/fake,1,8 TM_CLIENT=/dev/pts/9 "$DIR/scripts/tm" plain
-is "the popup's switch goes to its own client" "switch-client -c /dev/pts/9 -t \$8" \
+is "the popup's switch goes to its own client" "switch-client -c /dev/pts/9 -t =plain" \
     "$(grep '^switch' "$TF/log")"
+tfrun env TMUX=/tmp/fake,1,8 TM_CLIENT=/dev/pts/9 "$DIR/scripts/tm" 'semi;'
+is "#2746: a name that ends in ; keeps it in the exact target, as \\; (#1795)" \
+    'switch-client -c /dev/pts/9 -t =semi\;' "$(grep '^switch' "$TF/log")"
 
 echo "== install.sh --hooks merges additively =="
 # --hooks also installs the mod through claude's plugin CLI (#1420), and the suite's own claude
@@ -37949,6 +38034,18 @@ is "a relative ~/NAME starts the session in that folder, read from where tm ran 
    "$("$TMUX_REAL" -L "$SVS" display-message -p -t rel: '#{pane_current_path}' 2>/dev/null)"
 "$TMUX_REAL" -L "$SVS" kill-session -t rel
 unset svh
+# #2746: tm goes to a new session by its exact name, and tmux reads "=$x" as the session whose id
+# is $x: a new name or a rename the picker hands tm that starts with $ is refused, with why.
+svx="✕ '\$x': tmux reads a session name that starts with \$ as a session id"
+svrun SV_LINE="new-session -" SV_TEXT='$x'
+case $SVERR in *"$svx"*) svsaid=said ;; *) svsaid=$SVERR ;; esac
+is "#2746: new-session - with a .text that starts with \$ is refused: exit 1, why, nothing made" \
+   "1 said alpha beta gamma " "$SVRC $svsaid $(sv_names)"
+svrun SV_LINE="rename-session $SVG" SV_EXPECT=gamma SV_TEXT='$x'
+case $SVERR in *"no name to rename"*) svsaid=twice ;; *"$svx"*) svsaid=said ;; *) svsaid=$SVERR ;; esac
+is "#2746: a rename to a name that starts with \$ is refused: exit 1, why, nothing renamed" \
+   "1 said alpha beta gamma " "$SVRC $svsaid $(sv_names)"
+unset svx svsaid
 for bad_line in "switch beta" 'kill-session $1x' 'kill-session beta' 'kill-session $1;x' \
     'switch $' 'new-session beta' 'frob $1'; do
     svrun SV_LINE="$bad_line" SV_EXPECT=beta
@@ -37967,6 +38064,15 @@ is "tm will not kill the session it was run from, whatever the picker says" \
 case "$SVERR" in *"the session you are in"*) ok "and says why" ;;
     *) bad "and says why" "the session you are in" "$SVERR" ;;
 esac
+# #2746: a session already named with a leading $, which tm refuses to make, is still reached
+# from the picker, which hands tm its id.
+svx=$("$TMUX_REAL" -L "$SVS" new-session -d -P -F '#{session_id}' -s '$x' 'exec sleep 300')
+mkdir -p "$SVD/tmp"; sv_tm "$SVD" TMPDIR="$SVD/tmp" COCKPIT_TUI_BIN="$SVD/picker" \
+    SV_ONCE="$SVD/once" SV_LINE="switch $svx" --
+until_out '?*' "$TMUX_REAL" -L "$SVS" list-clients -F '#{session_id}'
+is "#2746: the picker's switch reaches a session named \$x by its id" "$svx" \
+   "$("$TMUX_REAL" -L "$SVS" list-clients -F '#{session_id}' 2>/dev/null)"
+rm -f "$SVD/once"; unset svx
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 fi
