@@ -27,8 +27,9 @@ esac
 # The seconds cockpit-tui has to answer --version: the board's in tui_check (#2152), and a release
 # binary's in tui-fetch before it installs one (#2166). It prints a constant (tui/src/main.rs), so
 # an answer takes as long as a process start. hook_abi_ok's hook --abi at the load has the same
-# bound (#2666).
-TUI_BOUND=2
+# bound (#2666). COCKPIT_TUI_BOUND is a test seam: tests/run.sh raises it, so a stub board's start
+# on a loaded runner never meets it, and the rows about the bound set 2 (#2804).
+TUI_BOUND=${COCKPIT_TUI_BOUND:-2}
 # The seconds a board call that takes the saves folder's lock has: LOCK_WAIT (2 s,
 # tui/src/layout.rs), the board's own wait for a lock another layout command holds, plus
 # TUI_BOUND's 2 s that any board call gets. So the board's "another layout command held" answer
@@ -133,9 +134,9 @@ pinned_fields() {
 # entry: never an exec, the binary's stdout dropped, but sub-reconcile's and session's, which go on
 # to the caller's stdout through fd 3 as the one line of Claude Code's hook JSON a plugin planned
 # (tui/src/hook/dispatch.rs, #2112, #2672), and its stderr read into a variable. The rule of which
-# verb's stdout passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb did its work,
-# 4 when the claude above the hook is nested, a claude -p that the pane's claude runs, and 1 on any
-# fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
+# verb's stdout passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb
+# did its work, 4 when the claude above the hook is nested, a claude -p that the pane's claude runs,
+# and 1 on any fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
 # hook's exit 2 as a block. Any other exit but 0 is shown on the client on each call in tmux: until
 # it is dealt with the verb writes nothing. From a binary that meets TUI_MIN, exit 3, another ABI or
 # verb, gets TUI_ABI_MSG. An exit above 128 that kill -l names is a death by that signal, as the

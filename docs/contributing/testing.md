@@ -90,7 +90,9 @@ The suite drops what its caller's environment could hand to a script under test
 `COCKPIT_REVIEW_BASE`, `COCKPIT_PROC_DIR`, `COCKPIT_MANAGED_DIR`,
 `COCKPIT_POLL_KEY`, `REVDIFF_CONFIG`, `REVDIFF_EXCLUDE`, `CLAUDE_CODE_SESSION_KIND`,
 `CLAUDE_JOB_DIR` and `COCKPIT_ACTION`. It drops the programs `COCKPIT_TMUX` and
-`COCKPIT_CLAUDE`. A block that needs one sets it itself.
+`COCKPIT_CLAUDE`. A block that needs one sets it itself. It sets `COCKPIT_TUI_BOUND` to 30
+itself, so a stub board's start on a loaded runner never meets the scripts' 2 s bound on
+the board (#2804), and a row about that bound sets 2.
 
 It also drops every exported `GIT_` name (#1099), by prefix: `GIT_DIR`,
 `GIT_WORK_TREE`, `GIT_INDEX_FILE` and their kin point git at another
