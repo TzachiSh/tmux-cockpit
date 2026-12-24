@@ -965,6 +965,8 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 ///   Prompt is running after [`bg_clear`]. SubagentStart is running, refused over needs-input that
 ///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403). PreTool and
 ///   PostTool are running that ends such an ask only on its key ([`keyed`], [`ask_test`]).
+///   Running, wake, PreTool and PostTool also unset the held task ids ([`ids_clear`]), as each
+///   shows a turn under way (#1565).
 /// - needs-input is the poller's call ([`needs_call`]): refused when already waiting, with the
 ///   stamp. A Notification's Notice is that call too.
 /// - A Notification's Idle is off's unset, refused on done, needs-input and error, and while a task
