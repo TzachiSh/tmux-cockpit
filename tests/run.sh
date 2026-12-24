@@ -44770,7 +44770,8 @@ mkdir -p "$PRD/bin" "$PRD/st" "$PRD/r"
     git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$PRD/r" \
     'exec sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$PRS" set -g @cockpit_popup_width 500 >/dev/null 2>&1
+"$TMUX_REAL" -L "$PRS" set -g @cockpit_popup_width 500 \; \
+    set-environment -g COCKPIT_TUI_BIN "$PRD/bin/cockpit-tui" >/dev/null 2>&1
 PRP=$("$TMUX_REAL" -L "$PRS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
 # The click line names two files of the repo, so the click opens the picker.
 "$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see f and g' >/dev/null 2>&1
@@ -44779,21 +44780,28 @@ printf '#!/bin/sh\nexec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$PRS")" > "
 # folder before any popup, and nothing else. workdir goes to the real board, as the outcome-line
 # block's stand-in does: since #2793 an exit other than the board's 4 (a pane gone) reads as an
 # older board's answer, status 5, "did not answer as the plugin needs", and no popup is asked for.
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n[ "$1" = workdir ] && exec %s "$@"\nexit 1\n' \
-    "$(tq "$COCKPIT_TUI_BIN")" > "$PRD/bin/cockpit-tui"
+# Its view, the markdown viewer a popup that opens runs, notes the call and closes at once with
+# nothing printed, a plain close. The popup's command reads the server's environment, so the
+# stand-in goes there too.
+{ printf '#!/bin/sh\ncase $1 in\n    --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '    workdir) exec %s "$@" ;;\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '    view) echo x >> %s ;;\n' "$(tq "$PRD/viewed")"
+  printf '    *) exit 1 ;;\nesac\n'; } > "$PRD/bin/cockpit-tui"
 chmod +x "$PRD/bin/tmux" "$PRD/bin/cockpit-tui"
 rc_host "$PRS" "$PRO" 80x24 s || bad "a real client attaches to the #2629 server" "1 client" \
     "$(rc_count "$PRS") clients"
 PRC=${RC_CLIENTS[0]:-}
 pr_log() { "$TMUX_REAL" -L "$PRS" show-messages 2>/dev/null; }
 # <script> <arg>... -> its exit|how many lines tmux logged on PRC since the run began that are
-# tmux's refusal, said by cockpit. Its stderr is kept in err.
+# tmux's refusal, said by cockpit. Its stderr is kept in err. Each run is bounded: a popup tmux
+# opens where the row wanted a refusal would wait for its command, and timeout's 124 is the got.
 pr_run() {
     local s=$1 n0 rc l n
     shift
     l=$(pr_log); n0=$(grep -c '' <<< "$l")
     env -u TMUX -u TMUX_PANE PATH="$PRD/bin:$PATH" COCKPIT_TUI_BIN="$PRD/bin/cockpit-tui" \
-        XDG_STATE_HOME="$PRD/st" "$DIR/scripts/$s" "$@" </dev/null >/dev/null 2>"$PRD/err"; rc=$?
+        XDG_STATE_HOME="$PRD/st" timeout 30 "$DIR/scripts/$s" "$@" </dev/null >/dev/null 2>"$PRD/err"
+    rc=$?
     l=$(pr_log); n=$(grep -c '' <<< "$l")
     l=$(head -n "$((n - n0))" <<< "$l")
     printf '%s|%s' "$rc" \
@@ -44809,18 +44817,33 @@ is "#2629: --request's popup tmux refuses exits 1 with tmux's words as its last 
    "1|0|tmux-review: tmux opened no popup: width too large|0" \
    "$pr_o|$(tail -n 1 "$PRD/err")|$(find "$PRD/st" -name comments.md | grep -c .)"
 # The viewer a lone markdown file opens in is a popup the size of the pane, at the pane. With
-# window-size manual the window is 200 wide on the 80-column client, so that width is refused.
+# window-size manual the window is 200 wide on the 80-column client. Whether tmux refuses that
+# width is tmux's own: 3.8 reads -w against the client's size (cmd-display-menu.c:602, :612) and
+# refuses 200 as "width too large", while master at a73616d7 reads it against the window's
+# (cmd-display-menu.c:492, :502), which a pane always fits, and opens the popup. So the block asks
+# tmux once, with a popup of its own as wide as the window, and the row wants what this tmux does:
+# the refusal said on the client, or the popup opened and its viewer run to its end, exit 0 and
+# nothing said. The got: the pane's width, the exit, the refusal lines, the viewer's runs.
 printf '# n\n' > "$PRD/r/n.md"
 "$TMUX_REAL" -L "$PRS" set -g window-size manual >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" resize-window -t =s: -x 200 -y 10 >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see n.md' >/dev/null 2>&1
-is "#2629: the markdown viewer's popup tmux refuses is said on the client that clicked, with tmux's words" \
-   "200|0|1" "$("$TMUX_REAL" -L "$PRS" display-message -p -t "$PRP" '#{pane_width}' 2>/dev/null)|$(
-       pr_run tmux-open-path "$PRC" "$PRP")"
+pr_bound=$(timeout 10 "$TMUX_REAL" -L "$PRS" display-popup -c "$PRC" -t "$PRP" -w 200 -h 5 -E true \
+    2>&1 </dev/null; echo "rc=$?")
+case $pr_bound in
+    *"width too large"*) pr_w="200|0|1|0" ;;   # bound by the client
+    rc=0) pr_w="200|0|0|1" ;;                  # bound by the window: it opened and ran
+    *) pr_w="a refusal or a popup that ran, not [$pr_bound]" ;;
+esac
+: > "$PRD/viewed"
+pr_o=$(pr_run tmux-open-path "$PRC" "$PRP")
+is "#2629: the markdown viewer's popup is said refused where tmux refuses it, and runs where tmux opens it" \
+   "$pr_w" "$("$TMUX_REAL" -L "$PRS" display-message -p -t "$PRP" '#{pane_width}' 2>/dev/null)|$pr_o|$(
+       grep -c . "$PRD/viewed")"
 unset -f pr_log pr_run
 "$TMUX_REAL" -L "$PRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" kill-server >/dev/null 2>&1
-rm -rf "$PRD"; unset PRS PRO PRD PRP PRC pr_o
+rm -rf "$PRD"; unset PRS PRO PRD PRP PRC pr_o pr_bound pr_w
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
