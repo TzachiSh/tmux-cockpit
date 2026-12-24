@@ -12839,7 +12839,7 @@ rp set-environment -gu COCKPIT_TUI_BIN \; set-environment -g HOME "$RPD/h" \; \
     set -p -t t: @cockpit_cfg "$RPD/cfg"
 rp_put "$RPD/b/cockpit-tui"
 rp_sweep "$RPD/b/cockpit-tui"
-until_out yes rp_up; RPK=$(rp_key); until_out yes rp_up "@cockpit_poll_pid_$RPK"
+until_out yes rp_up; until_out '?*' rp_key; RPK=$(rp_key); until_out yes rp_up "@cockpit_poll_pid_$RPK"
 RP1=$(rp_slot); RPD1=$(rp_slot "@cockpit_poll_pid_$RPK")
 # R1: the update, then the next sweep, by the new board
 rp_put "$RPD/b/cockpit-tui"
