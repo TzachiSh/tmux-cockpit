@@ -17807,9 +17807,10 @@ echo "== tmux-review --request opens its popup on the pane's most recent client 
 # Three real clients from rc_host, C0 and C1 on session s and C2 on session t, and later a
 # control-mode client on s. The pane of s sits in a git repo, and session u has no client. tmux
 # is a shim that logs each display-popup and runs nothing, so --request returns at once and the
-# log names the client (-c) the popup was for. Every other call goes to the block's server. A key
-# typed on a client makes it the most recent: each row waits until tmux's best client, which
-# compares the same activity time, names it.
+# log names the client (-c) the popup was for. It leaves the review's rc empty, as a popup that
+# ran and was closed early does: no rc is a popup that never ran (#2768). Every other call goes
+# to the block's server. A key typed on a client makes it the most recent: each row waits until
+# tmux's best client, which compares the same activity time, names it.
 if need_tmux "--request's popup client"; then :; else
 PCS="cockpit-pc2630-$$"; PCO="cockpit-pc2630o-$$"; SOCKS="$SOCKS $PCS"; PCD=$(mktmpd)
 mkdir -p "$PCD/bin" "$PCD/st" "$PCD/r"
@@ -17833,7 +17834,8 @@ is "the block's pane is session s's, named by an exact target" "s" \
 cat > "$PCD/bin/tmux" <<PCEOF
 #!/bin/sh
 case "\$1" in
-    display-popup) printf '%s\n' "\$*" >> $(tq "$PCD/popups"); exit 0 ;;
+    display-popup) printf '%s\n' "\$*" >> $(tq "$PCD/popups")
+        for r in $(tq "$PCD/st")/tmux-cockpit/review/*/; do : > "\${r}rc"; done; exit 0 ;;
     list-clients) [ -z "\$PC_LCFAIL" ] || { echo "stand-in: list-clients failed" >&2; exit 1; } ;;
 esac
 exec $(tq "$TMUX_REAL") -L $(tq "$PCS") "\$@"
@@ -18891,14 +18893,15 @@ esac
 # (the suite's own shim technique) that answers `display-popup` by writing the
 # exit code the loop would have left behind -- 20 is ^S deliver -- and doing
 # nothing else. The human's whole review is then whatever the store already
-# holds when the popup "closes"; RQ_NO_RC=1 writes no rc at all, which is esc's
-# `leave` and a dropped popup alike.
+# holds when the popup "closes"; RQ_NO_RC=1 leaves rc empty, as the popup's script makes it
+# before the loop runs: a dropped popup.
 RQSESS="$RQSTATE/tmux-cockpit/review/${RQAP#%}-$(printf '%s' "$RQDIR" | cksum | cut -d' ' -f1)"
 RQSHIM=$(mktmpd)
 cat > "$RQSHIM/tmux" <<SHIMEOF
 #!/bin/sh
 case "\$1" in
-    display-popup) [ -n "\${RQ_NO_RC:-}" ] || printf '%s\n' "\${RQ_RC:-20}" > "$RQSESS/rc"; exit 0 ;;
+    display-popup) : > "$RQSESS/rc"; [ -n "\${RQ_NO_RC:-}" ] || printf '%s\n' "\${RQ_RC:-20}" > "$RQSESS/rc"
+        exit 0 ;;
     list-clients) echo '0 c1'; exit 0 ;;
 esac
 exec "$TMUX_REAL" -L "$RQ" "\$@"
@@ -44871,6 +44874,94 @@ unset -f pr_log pr_run
 "$TMUX_REAL" -L "$PRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$PRS" kill-server >/dev/null 2>&1
 rm -rf "$PRD"; unset PRS PRO PRD PRP PRC pr_o
+fi
+
+echo "== a review asked for while a popup is already open is said, never dropped (#2768) =="
+# tmux opens no popup and says nothing, with exit 0, where one is already up: on the client in
+# 3.8, where display-popup only modifies it (cmd-display-menu.c:692-694), and in the target pane's
+# window on tmux master, where a popup is a modal pane (cmd-display-menu.c:475-476 at a73616d7).
+# --request read that as a popup the human closed, exit 0 and nothing said. One real client from
+# rc_host; a popup of the block's own stays up on it, over the agent pane, which on master puts it
+# in that pane's window too. A --request then wants exit 1, the line, and nothing of its own left,
+# and a store that was there before it stays. Once the staying popup is closed, a --request
+# opens: the pane's repo is clean, so the loop in its popup says so on the client and ends, exit
+# 0. Last, with the repo dirty, a review popup closed while revdiff runs is a popup that ran.
+if need_tmux "--request with a popup already open"; then :; else
+BZS="cockpit-bz2768-$$"; BZO="cockpit-bz2768o-$$"; SOCKS="$SOCKS $BZS"; BZD=$(mktmpd)
+mkdir -p "$BZD/bin" "$BZD/st" "$BZD/r"
+( cd "$BZD/r" && git init -q -b main . && printf 'a\n' > f && git add f &&
+    git -c user.name=t -c user.email=t@e commit -q -m i ) >/dev/null 2>&1
+# revdiff marks that it runs, then waits, at most 15 s, for its popup to be closed.
+printf '#!/bin/sh\necho x > %s\ni=0\nwhile [ "$i" -lt 150 ]; do sleep 0.1; i=$((i + 1)); done\n' \
+    "$(tq "$BZD/ran")" > "$BZD/bin/revdiff"
+# The staying popup's command: it marks that it runs, then waits for go, at most 60 s.
+printf '#!/bin/sh\necho x > %s\ni=0\nwhile [ ! -e %s ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done\n' \
+    "$(tq "$BZD/up")" "$(tq "$BZD/go")" > "$BZD/stay"
+chmod +x "$BZD/bin/revdiff" "$BZD/stay"
+"$TMUX_REAL" -L "$BZS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$BZD/r" \
+    'exec sleep 300' >/dev/null 2>&1
+BZP=$("$TMUX_REAL" -L "$BZS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
+# The review's folder for the pane and its repo, as session_dir names it.
+BZSESS="$BZD/st/tmux-cockpit/review/${BZP#%}-$(printf '%s' "$(git -C "$BZD/r" rev-parse \
+    --show-toplevel)" | cksum | cut -d' ' -f1)"
+# The loop in --request's popup runs with the server's environment.
+"$TMUX_REAL" -L "$BZS" set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" \; \
+    set-environment -g XDG_STATE_HOME "$BZD/st" \; \
+    set-environment -g PATH "$BZD/bin:$PATH" >/dev/null 2>&1
+rc_host "$BZS" "$BZO" 80x24 s || bad "a real client attaches to the #2768 server" "1 client" \
+    "$(rc_count "$BZS") clients"
+BZC=${RC_CLIENTS[0]:-}
+bz_log() { "$TMUX_REAL" -L "$BZS" show-messages 2>/dev/null; }
+bz_run() {                    # one --request on the pane, under timeout 20, its stderr in err
+    env TMUX="$SOCKDIR/$BZS,0,0" XDG_STATE_HOME="$BZD/st" PATH="$BZD/bin:$PATH" \
+        timeout 20 "$DIR/scripts/tmux-review" --request "$BZP" </dev/null >/dev/null 2>"$BZD/err"
+}
+# -> --request's exit|its last stderr line|how many lines tmux logged on BZC since the run began
+# that are the loop's "no uncommitted changes". timeout 20: a popup that opens and waits is a red
+# row with 124, never a hung block.
+bz_req() {
+    local rc l n0 n
+    l=$(bz_log); n0=$(grep -c '' <<< "$l")
+    bz_run; rc=$?
+    l=$(bz_log); n=$(grep -c '' <<< "$l"); l=$(head -n "$((n - n0))" <<< "$l")
+    printf '%s|%s|%s' "$rc" "$(tail -n 1 "$BZD/err")" \
+        "$(grep -cF -- "$BZC message: cockpit: no uncommitted changes in" <<< "$l")"
+}
+bz_line="tmux-review: no review popup ran, most likely because a popup is already open where it would show. Ask the human to close it, or to finish it if it is this review, and run this again only when they say so"
+# run-shell -b opens it, so nothing here waits on it. display-popup returns once the popup
+# closes (CMD_RETURN_WAIT in both), and then the run-shell's shell writes closed.
+"$TMUX_REAL" -L "$BZS" run-shell -b "$(tq "$TMUX_REAL") -L $(tq "$BZS") display-popup \
+-c $(tq "$BZC") -t $(tq "$BZP") -w 40 -h 8 -E $(tq "$BZD/stay"); echo x > $(tq "$BZD/closed")" \
+    >/dev/null 2>&1
+until_file "$BZD/up" x || bad "the #2768 block's own popup comes up" "x in up" "nothing"
+if popup_overlay; then bz_where="on the client (tmux 3.8)"; else
+    bz_where="in the pane's window (tmux master)"; fi
+bz_o=$(bz_req)
+is "#2768: --request with a popup already up $bz_where exits 1 saying so, and leaves no store" \
+   "1|$bz_line|0|0|0" "$bz_o|$(find "$BZD/st" -name comments.md | grep -c .)|$(
+       find "$BZD/st" -path '*/review/*' -type d | grep -c .)"
+# A review still open in a popup whose launcher died: the agent runs --request again, with the
+# same pane and repo, and its store is still empty. This call made neither, so both stay.
+mkdir -p "$BZSESS"; : > "$BZSESS/comments.md"
+bz_o=$(bz_req)
+is "#2768: --request saying so leaves an empty store that was already there, and its folder" \
+   "1|$bz_line|0|yes" "$bz_o|$([ -e "$BZSESS/comments.md" ] && echo yes || echo no)"
+echo x > "$BZD/go"
+until_file "$BZD/closed" x || bad "the #2768 block's own popup closes" "x in closed" "nothing"
+is "#2768: once that popup is closed, --request opens its popup and the loop runs there, exit 0" \
+   "0||1" "$(bz_req)"
+# The popup's script makes rc before the loop runs, so a review popup closed while revdiff runs
+# leaves rc empty: a popup that ran and ended early, exit 0 and nothing said.
+printf 'b\n' >> "$BZD/r/f"
+bz_run & bz_bg=$!
+until_file "$BZD/ran" x || bad "the #2768 block's revdiff runs in the review popup" "x in ran" "nothing"
+"$TMUX_REAL" -L "$BZS" display-popup -C -c "$BZC" -t "$BZP" >/dev/null 2>&1
+wait "$bz_bg"; bz_rc=$?
+is "#2768: a review popup closed while revdiff runs is one that ran: exit 0, nothing said" \
+   "0|" "$bz_rc|$(cat "$BZD/err")"
+unset -f bz_log bz_run bz_req
+end_block "$BZD" -L "$BZO" -L "$BZS"
+unset BZS BZO BZD BZP BZC BZSESS bz_o bz_where bz_line bz_bg bz_rc
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
