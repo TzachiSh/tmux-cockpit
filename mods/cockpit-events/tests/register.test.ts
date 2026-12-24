@@ -11,6 +11,8 @@ import { register } from '../hooks/register.js'
 const SID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 const HEX = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const SECRET = 'SECRET-ANSWER-7f3'
+// What a start whose line did not run says (register.js)
+const NOT_RUNNING = 'cockpit: the turn.start line did not run, so the pane may read done while this turn runs'
 const KEYS_END = ['agent', 'at', 'kind', 'outcome', 'pane', 'schema_version', 'session']
 const KEYS_ENDED = ['agent', 'at', 'kind', 'pane', 'schema_version', 'session']
 const UTC = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?Z$/
@@ -24,7 +26,8 @@ const REFUSED = { isError: true, result: undefined, text: 'The user refused this
 type Run = { argv: readonly string[]; stdin: string; timeoutMs: number | undefined }
 type World = {
   pane?: string | undefined
-  run?: 'ok' | 'throw' | 'hang' // how the core's process.run answers
+  run?: 'ok' | 'throw' | 'throw-once' | 'hang' // how the core's process.run answers
+  id?: 'throw' // the session id read rejects
 }
 
 // The world beneath the mod: pane %7, one session, the core's runs, and tool calls
@@ -35,10 +38,18 @@ function world($: Engine, on: On, w: World = {}) {
   const answers: string[] = []
   const approvals: boolean[] = []
   const pane = { now: 'pane' in w ? w.pane : '%7' }
+  const how = { run: w.run, id: w.id } // w's answers, which a test may change between events
   const held = { release: () => {}, settled: false } // a hung run, until the test lets it go
   const marks: (readonly string[])[] = [] // what the account mod told agent-state (account.js)
+  const logs: { text: string; to: string }[] = [] // what the mod said with $.ui.log
+  on('ui.log', (_, e) => {
+    logs.push({ text: e.text, to: e.to })
+  })
   on('env.get', (_, e) => ({ value: e.name === 'TMUX_PANE' ? pane.now : undefined }))
-  on('session.id', () => ({ value: SID }))
+  on('session.id', () => {
+    if (how.id === 'throw') throw new Error('no session id here')
+    return { value: SID }
+  })
   on('process.run', (_, e) => {
     if (e.argv[0]?.endsWith('/scripts/agent-state')) {
       marks.push(e.argv.slice(1))
@@ -48,8 +59,12 @@ function world($: Engine, on: On, w: World = {}) {
     if (e.argv[0] === 'tmux') return { value: { ...OK, stdout: '\x1f\n' } }
     runs.push({ argv: e.argv, stdin: e.init?.stdin ?? '', timeoutMs: e.init?.timeoutMs })
     for (const [n, done] of waits) if (runs.length >= n) done()
-    if (w.run === 'throw') throw new Error('no core here')
-    if (w.run !== 'hang') return { value: OK }
+    if (how.run === 'throw-once') {
+      how.run = 'ok'
+      throw new Error('no core here')
+    }
+    if (how.run === 'throw') throw new Error('no core here')
+    if (how.run !== 'hang') return { value: OK }
     return new Promise<{ value: typeof OK }>(done => {
       held.release = () => {
         held.settled = true
@@ -75,7 +90,7 @@ function world($: Engine, on: On, w: World = {}) {
   const lines = () => runs.map(r => JSON.parse(r.stdin))
   const outcomes = () => lines().map(l => l.outcome)
   const kinds = () => lines().map(l => l.kind)
-  return { runs, marks, answers, approvals, pane, held, until, lines, outcomes, kinds }
+  return { runs, marks, logs, how, answers, approvals, pane, held, until, lines, outcomes, kinds }
 }
 
 let turns = 0
@@ -233,6 +248,44 @@ test('a refused process.run still ends the turn', { timeoutMs: 2000 }, async ($,
   await $.turn.complete(end('error'))
   await w.until(2)
   expect(w.outcomes()).toEqual(['aborted', 'error'])
+})
+
+// A main turn's start whose line did not run leaves the pane done while the turn runs, where m or
+// auto mode may restart it: its run is tried once more, and a second failure is said, on the
+// transcript once and then in the debug log until a start's line runs again (#2799). Each test
+// first runs a start that lands, so the mod's said-once mark starts clear.
+test('a turn.start run refused twice says the pane may read done, once until a start lands', async ($, on) => {
+  const w = world($, on)
+  await $.turn.start({ text: '', turnId: 't-ok-1' })
+  w.how.run = 'throw'
+  await $.turn.start({ text: '', turnId: 't-lost-1' })
+  expect(w.kinds()).toEqual(['turn.start', 'turn.start', 'turn.start'])
+  await $.turn.start({ text: '', turnId: 't-lost-2' })
+  w.how.run = 'ok'
+  await $.turn.start({ text: '', turnId: 't-ok-2' })
+  w.how.run = 'throw'
+  await $.turn.start({ text: '', turnId: 't-lost-3' })
+  expect(w.logs).toEqual([
+    { text: NOT_RUNNING, to: 'transcript' },
+    { text: NOT_RUNNING, to: 'debug' },
+    { text: NOT_RUNNING, to: 'transcript' },
+  ])
+})
+
+test('a turn.start whose line was never queued says the pane may read done', async ($, on) => {
+  const w = world($, on)
+  await $.turn.start({ text: '', turnId: 't-ok-3' })
+  w.how.id = 'throw'
+  await $.turn.start({ text: '', turnId: 't-unread' })
+  expect(w.runs).toHaveLength(1)
+  expect(w.logs).toEqual([{ text: NOT_RUNNING, to: 'transcript' }])
+})
+
+test('a turn.start run refused once runs again and says nothing', async ($, on) => {
+  const w = world($, on, { run: 'throw-once' })
+  await $.turn.start({ text: '', turnId: 't-again' })
+  expect(w.kinds()).toEqual(['turn.start', 'turn.start'])
+  expect(w.logs).toEqual([])
 })
 
 // A hook that waited for the run would never return here: the test's 2000 ms bound

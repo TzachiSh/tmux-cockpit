@@ -1,8 +1,9 @@
 # The Claude mod
 
 `mods/cockpit-events` is a Claude Code mod: a plugin of hooks that runs inside
-Claude Code. It tells the cockpit what the settings hooks never hear: a turn
-that was interrupted, and an ask the person left with Esc. It is the Claude
+Claude Code. It tells the cockpit what the settings hooks never hear: a main
+turn's start, which lifts a pane a queued prompt left `done`, a turn that was
+interrupted, and an ask the person left with Esc. It is the Claude
 adapter of the agent-event schema
 ([cli.md](reference/cli.md#the-agent-event-line-v2)). `install.sh --hooks`
 installs it beside the settings hooks (see Installing it). It also holds the
@@ -60,7 +61,13 @@ Known limits (#1332):
   `input.ended` or `aborted` lands before the next turn starts. That holds
   unless a run outlasts its 1500 ms bound: the mod's run is killed then, and
   the API types do not say whether the kill reaches agent-state and the board
-  under it (#2799).
+  under it (#2799). A start's run that rejects is tried once more at once. A
+  start whose line still did not run says `cockpit: the turn.start line did
+  not run, so the pane may read done while this turn runs`, as `m` or auto
+  mode may then restart a claude that works: on the transcript once, then in
+  the debug log until a start's line runs again. The other lines get one try:
+  nothing waits for them, and the settings hooks write outside the mod's queue,
+  so a late second try could write over a newer state.
 - While the lead waits on its own prompt, a teammate's prompt forwarded to the
   same pane shares its ▲, and Esc on the lead's prompt clears both (the
   two-asks limit of #1403).
@@ -68,10 +75,10 @@ Known limits (#1332):
   for a forwarded teammate request with no `agent_id`, its key would read as the
   lead's, and the lead's turn end would clear that teammate's ▲.
 
-What the tests do not cover: the `.catch(() => {})` around the push. The test
-kit skips a hook that rejects, so no test can pin that catch. The test "the
-hook does not wait for the push" does pin that `turn.complete`'s run is never
-awaited.
+What the tests do not cover: the `.catch(() => {})` around the end's push.
+The test kit skips a hook that rejects, so no test can pin that catch. The
+test "the hook does not wait for the push" does pin that `turn.complete`'s run
+is never awaited.
 
 ## Wake limit
 
@@ -749,8 +756,7 @@ mode leaves: nobody can tell whether someone types there.
 
 ## How it runs
 
-- `register.js` hooks `turn.start` and `turn.complete`, and keeps no state
-  between those events.
+- `register.js` hooks `turn.start` and `turn.complete`.
   At a main turn's end it first awaits `account.js`'s mark for that turn.
   It also holds the mod's one `session.start` hook: a second one with no
   matcher is refused at load, "a repeat throws" (API types, On). That hook
@@ -783,8 +789,8 @@ mode leaves: nobody can tell whether someone types there.
   `turn.complete` hook never waits for its run and returns `next(e)`'s result.
   The `turn.start` hook waits for its own run, so the pane reads `running`
   before the turn's first model call. A missing core or a dead tmux server
-  cannot fail a turn. It holds a turn's start up to 1500 ms for its own run
-  and up to 1500 ms more for each run queued before it. Each
+  cannot fail a turn. It holds a turn's start up to 3 s for its own run, two
+  tries, and up to 1500 ms more for each run queued before it. Each
   hook also waits for two local lookups: the pane and the session id.
 
 ## Installing it
