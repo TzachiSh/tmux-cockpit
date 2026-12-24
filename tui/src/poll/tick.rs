@@ -572,7 +572,7 @@ fn sig_news(sig: &[(String, String)], last: &[(String, String)]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{RETRY, job_seen, job_state, list_title, pane_fmt, sig_news};
+    use super::{RETRY, job_seen, job_state, list_title, pane_fmt, sig_news, unsaid};
 
     /// lib/job.sh's job_mark for `id`.
     fn mark(id: &str) -> String {
