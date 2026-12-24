@@ -282,6 +282,7 @@ mod tests {
             rec: Some("the safe one".into()),
             risk: Some(Risk::Medium),
             undo: Some(false),
+            qty: None,
         };
         for n in 0..6 {
             let (mut pool, mut k, mut order) = (TAGS.to_vec(), n, Vec::new());

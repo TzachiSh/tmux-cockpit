@@ -1103,7 +1103,8 @@ fn bars_line_up_at_40_columns() {
 #[test]
 fn a_long_name_puts_every_bar_on_its_own_line() {
     let name = "a_quantity_name_this_long";
-    let p = sized(&[&format!("[qty: {name} 8s]"), &format!("[qty: {name} 1s]")]);
+    let (big, small) = (format!("[qty: {name} 8s]"), format!("[qty: {name} 1s]"));
+    let p = sized(&[big.as_str(), small.as_str()]);
     let s = draw(40, 24, &Theme::fixed(), &p);
     for l in s.lines().filter(|l| l.contains(name)) {
         assert!(!l.contains('█'), "{s}");
@@ -1119,7 +1120,8 @@ fn a_long_name_puts_every_bar_on_its_own_line() {
 #[test]
 fn a_name_wider_than_the_line_wraps_whole() {
     let name = "estimated_monthly_storage_cost";
-    let p = sized(&[&format!("[qty: {name} 8s]"), &format!("[qty: {name} 1s]")]);
+    let (big, small) = (format!("[qty: {name} 8s]"), format!("[qty: {name} 1s]"));
+    let p = sized(&[big.as_str(), small.as_str()]);
     let s = draw(40, 24, &Theme::fixed(), &p);
     let flat: String = s.lines().map(|l| l.trim_matches(['"', '│', ' '])).collect();
     assert_eq!(flat.matches(name).count(), 2, "{s}");
