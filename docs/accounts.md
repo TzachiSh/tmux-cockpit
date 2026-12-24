@@ -463,7 +463,9 @@ such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the
 opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
 and a restart then ends the editor with that text. A prompt sent while a turn runs reads `1` until a
 turn starts with its text and that start's line has set the pane `running`, or until 10 s after a
-main turn's end with no turn started since (#2806).
+main turn's end with no turn started since (#2806). The start's line goes through cockpit-event,
+which always exits 0 and drops agent-state's result, so a write tmux refused looks like one that
+ran.
 A prompt that went into the running turn holds the `1` for those 10 s. A queued `!` command starts
 no model turn and raises no event the mod reads, so a prompt queued behind one that runs longer than
 10 s loses its `1` while the command runs. Whether a turn's end reaches the mod before or after its

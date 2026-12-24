@@ -928,6 +928,31 @@ test("a start whose line was never pushed, or that an unload overtook, keeps the
   expect(u.marks()).toEqual(['0', '1', '-'])
 })
 
+test("a start whose line did not run puts the prompt back, and that turn's end lets it go", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, 'go', Promise.resolve(false))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  w.end()
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test("a session start after an unload lets a start's line write its 0 again", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '-', '0', '1', '0'])
+})
+
 test('a reload during the wait ends the count, and the wait asks for no auto run', async () => {
   const w = world()
   await draftStart(w.$)

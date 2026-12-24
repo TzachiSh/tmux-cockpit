@@ -735,9 +735,10 @@ turn takes none: in Claude Code's logs 21 of 23 queued prompts' turns held
 their text unchanged. The prompt goes off the count at the start, but the mark
 keeps its `1` until the start's own `turn.start` line has run, as that line
 sets the pane `running`: a `0` that landed first, with the pane still `done`,
-would let the Stop's auto run restart the turn the prompt just started. A line
-the mod could not push, or an unload meanwhile, keeps the `1` until the next
-edit. A main turn's end with one counted notes the turns
+would let the Stop's auto run restart the turn the prompt just started. A start
+whose line did not run puts the prompt back on the count, so the `1` stays and
+that turn's own end waits and lets it go, as below. An unload meanwhile keeps
+the `1`. A main turn's end with one counted notes the turns
 started so far and, once the hooks beneath it ran, waits 10 s
 (`$.clock.after`) for the turn the prompt starts: in the logs the queue went
 out after the Stop hooks, a queued prompt's turn 0.04 to 2.82 s after them.

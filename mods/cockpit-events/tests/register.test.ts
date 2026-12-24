@@ -581,3 +581,55 @@ test("a main turn start's 0 waits for its turn.start line's run", async () => {
   await settled(3)
   expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1', '%9 draft 0'])
 })
+
+// #2806: a counted prompt's turn start whose turn.start run is refused twice leaves the pane done,
+// so the mark keeps its 1 and the start says so: a 0 then would let auto restart that turn.
+test("a counted start whose turn.start run is refused twice writes no 0 and says so", async () => {
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register((event: string, ...rest: unknown[]) => {
+    if (['session.start', 'prompt.submit', 'turn.start'].includes(event)) {
+      hooks[event] = rest[rest.length - 1] as Hook
+    }
+    return { catch: () => undefined }
+  })
+  const store: Record<string, unknown> = {}
+  const runs: (readonly string[])[] = []
+  const logs: string[] = []
+  const mod = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => (name === 'TMUX_PANE' ? '%9' : undefined) },
+    session: { id: async () => SID },
+    store: {
+      get: async (key: string) => store[key],
+      set: async (key: string, value: unknown) => void (store[key] = value),
+    },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    prompt: { read: async () => ({ text: '', cursor: 0 }) },
+    clock: { after: () => ({ cancel: () => {} }) },
+    ui: { log: (text: string) => void logs.push(text) },
+    process: {
+      hookEnv: async () => ({ CLAUDE_PID: '42' }),
+      run: async (argv: readonly string[]) => {
+        runs.push(argv)
+        if (argv[0]!.endsWith('/cockpit-event')) throw new Error('timed out')
+        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\n' : '' }
+      },
+    },
+  }
+  const drafts = () =>
+    runs.filter(a => a[1] === 'account-mod' && a[3] === 'draft').map(a => a.slice(2).join(' '))
+  const settled = async (n: number) => {
+    for (let i = 0; i < 1000 && drafts().length < n; i++) await Promise.resolve()
+  }
+  await hooks['session.start']!(mod, { cwd: '/' }, async (x: unknown) => x)
+  await settled(1)
+  const sent = { text: 'go', turnId: 't-run', origin: { kind: 'composer' } }
+  await hooks['prompt.submit']!(mod, sent, async (e: { text: string }) => ({ text: e.text }))
+  await settled(2)
+  await hooks['turn.start']!(mod, { text: 'go', turnId: 't-next' }, async () => ({}))
+  for (let i = 0; i < 1000; i++) await Promise.resolve()
+  expect(runs.filter(a => a[0]!.endsWith('/cockpit-event'))).toHaveLength(2)
+  expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1'])
+  expect(logs).toEqual([NOT_RUNNING])
+})
