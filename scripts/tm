@@ -398,12 +398,14 @@ marked_read() {  # marked_read ARGS... FORMAT
   return 2
 }
 
-# Not has-session -t "=NAME": tmux reads "=$5x" as a session id and finds nothing.
+# Not has-session -t "=NAME": tmux reads "=$5x" as a session id and finds nothing. tmux stores
+# each backslash of a name doubled (clean_name's VIS_CSTYLE in tmux.c), so a\b is listed as a\\b.
 sid_of() {  # sid_of NAME -- that session's id, empty when there is none; marked_read's 1 and 2
-  local rows id n
+  local rows id n bs=\\ want
   rows=$(marked_read list-sessions -F '#{session_id} #{session_name}') || return
+  want=${1//"$bs"/"$bs$bs"}
   while IFS=' ' read -r id n; do
-    [ "$n" = "$1" ] && { printf '%s' "$id"; return 0; }
+    [ "$n" = "$want" ] && { printf '%s' "$id"; return 0; }
   done <<< "$rows"
   return 0
 }
@@ -487,21 +489,29 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     (cd / && fresh_tmux new-session -d -s "$(fesc "$name")" -c "$(fesc "$dir")") ||
       die "cockpit: could not create session '$name'"
     [ -z "$DECIDED" ] || decided
-    # Its id from the session list. A cut of -s's format makes the session under another name:
-    # tm then finds none of this name, and says it could not create it.
-    id=$(sid_of "$name") || die "cockpit: made session '$name' but could not read the session" \
-      "list to go to it; it is in the picker"
-    [ -n "$id" ] || die "cockpit: could not create session '$name'"
+    # Its id from the session list. A cut of -s's format makes the session under another name, an
+    # empty one too, and a session whose shell exits at once is gone by then: either way tmux made
+    # a session that the list does not name.
+    id=$(sid_of "$name"); rc=$?
+    [ "$rc" != 1 ] || die "cockpit: made session '$name' but could not read the session list:" \
+      "tmux did not answer, or the session has closed"
+    [ "$rc" != 2 ] || die "cockpit: made session '$name' but could not read the session list" \
+      "to go to it; it is in the picker"
+    [ -n "$id" ] ||
+      die "cockpit: tmux made a session but lists none named '$name'; look in the picker"
   fi
   enter "$id"
 }
 
-kill_one() {  # kill_one NAME
+kill_one() {  # kill_one NAME -- 2 when tmux cut each of three session lists, which it says
   local id
   [ -n "$1" ] || return 0
   id=$(sid_of "$1")
-  [ $? != 2 ] ||
-    die "cockpit: could not read the session list: tmux cut each of three answers; nothing killed"
+  [ $? != 2 ] || {
+    printf "cockpit: could not read the session list: tmux cut each of three answers, so '%s'%s\n" \
+      "$1" " is not killed" >&2
+    return 2
+  }
   [ -n "$id" ] && tmux kill-session -t "$id" 2>/dev/null && printf 'killed: %s\n' "$1" >&2
 }
 
@@ -723,14 +733,16 @@ case "${1:-}" in
   -k|--kill)
     shift
     if [ $# -gt 0 ]; then
-      for s in "$@"; do kill_one "$(clean "$s")"; done
-      exit 0
+      # A name whose list tmux cut is said and left: the next names are still killed.
+      krc=0
+      for s in "$@"; do kill_one "$(clean "$s")" || [ $? != 2 ] || krc=1; done
+      exit "$krc"
     fi
     [ -n "$(list)" ] || die "cockpit: no tmux sessions to kill"
     # In the picker ^X kills the highlighted session, twice to confirm.
     if can_pick; then pick; exit; fi
     printf 'Kill which session?\n' >&2; list >&2
-    kill_one "$(ask_name 'Name (empty cancels): ')"
+    kill_one "$(ask_name 'Name (empty cancels): ')" || [ $? != 2 ] || exit 1
     exit 0 ;;
 esac
 # An internal piece that failed part-way must never reach the name below:

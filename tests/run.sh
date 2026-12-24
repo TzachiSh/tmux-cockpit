@@ -7520,6 +7520,14 @@ tc_gone env -u TMUX_PANE TM_PANE=%99999 TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" timeou
 is "tm still goes to a session that is there from a folder that is gone (#1796)" \
    "made here" "${out#* } $("$TMUX_REAL" -L "$TC" list-clients -F '#{session_name}' 2>/dev/null |
        head -1)"
+# #2746: tmux stores each backslash of a session name doubled, so tm finds a\b as a\\b in the list.
+tcsid=$("$TMUX_REAL" -L "$TC" display-message -p -t here: '#{session_id}')
+( cd "$TCD/a" &&
+    env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" timeout 3 "$DIR/scripts/tm" 'a\b' \
+    </dev/null >/dev/null 2>&1 )
+is "#2746: tm 'a\b' makes that session and moves the client to it" 'a\\b|1' \
+   "$("$TMUX_REAL" -L "$TC" list-clients -F '#{session_name}' 2>/dev/null | head -1)|$(
+       "$TMUX_REAL" -L "$TC" list-sessions -F '#{session_name}' 2>/dev/null | grep -cxF 'a\\b')"
 # tm starts the tmux server from / (#1796): tmux 3.8 starts every later pane in the server's own
 # folder when that folder was deleted, whatever -c says. Each row runs tm with no server, from a
 # folder removed first, through a tmux that aims tm at the row's own socket, with no config. tm's
@@ -7619,9 +7627,10 @@ echo "== tm: a new session whose answer tmux's format clock cuts (#2746) =="
 # when a row comes back cut. cut_server's clock is armed at J from tm's new-session on, over that
 # list-sessions too, until the attach (the stand-in tmux counts the calls in tcxn), and J walks
 # every one of them. The attach needs a terminal, so the stand-in answers it with has-session on
-# the same target. At each J: tm exits 0 and went to the session's id, or the clock cut the
-# create (no session of that name: none, or one under another name) and tm says it could not
-# create it, or tmux cut three reads and tm says it made the session but could not read the list.
+# the same target. At each J: tm exits 0 and went to the session's id; or the clock cut the
+# create, no session is left and tm says it could not create it; or the clock cut -s's name, one
+# session of another name is left and tm says tmux made one it lists under no such name; or tmux
+# cut three reads and tm says it made the session but could not read the list.
 if need_tmux "tm with a cut new-session"; then :; else
 TCX="cockpit-tmcut-$$"; SOCKS="$SOCKS $TCX"; TCXD=$(mktmpd); mkdir -p "$TCXD/bin" "$TCXD/w"
 cut_server "$TCXD" "$TCX" -d -s base -x 80 -y 24 -c "$TCXD/w" 'exec sleep 300'; tcxr=$?
@@ -7645,36 +7654,40 @@ esac
 exec $(tq "$TMUX_REAL") -L $(tq "$TCX") "\$@"
 TCXSTUB
 chmod +x "$TCXD/bin/tmux"
-# <J>: tm cut<J>, the clock armed at J from its new-session on: "<rc>|<id|none>|<attach>|<said>",
-# <id> the id of the session named cut<J>, <attach> "id" when tm attached to that id, <said> tm's
-# last line when it exits non-zero
+# <J>: tm cut<J>, the clock armed at J from its new-session on:
+# "<rc>|<id|none>|<attach>|<left>|<said>", <id> the id of the session named cut<J>, <attach> "id"
+# when tm attached to that id, <left> how many sessions other than base and cut<J> there are,
+# <said> tm's last line when it exits non-zero
 tcx_run() {
-    local rc out sid
+    local rc out sid left
     printf '%s\n' "$1" > "$TCXD/j"; rm -f "$TCXD/attach"
     out=$(cd "$TCXD/w" && env -u TMUX -u TMUX_PANE -u TM_PANE -u TM_CLIENT PATH="$TCXD/bin:$PATH" \
         "$DIR/scripts/tm" "cut$1" </dev/null 2>&1 >/dev/null); rc=$?
     "$TCXD/cutarm" 0; wc -l < "$TCXD/log" | tr -d ' ' > "$TCXD/tcxn"
     sid=$("$TMUX_REAL" -L "$TCX" list-sessions -F '#{session_id} #{session_name}' 2>/dev/null |
         awk -v n="cut$1" '$2 == n { print $1 }')
+    left=$("$TMUX_REAL" -L "$TCX" list-sessions -F '#{session_id}' 2>/dev/null |
+        grep -cvxF -e "$tcxbase" -e "${sid:-none}")
     out=${out##*$'\n'}
     [ "$rc" != 0 ] || out=""
-    printf '%s|%s|%s|%s' "$rc" "${sid:-none}" \
+    printf '%s|%s|%s|%s|%s' "$rc" "${sid:-none}" \
         "$([ -n "$sid" ] && [ "$(cat "$TCXD/attach" 2>/dev/null)" = "attach-session -d -t $sid" ] &&
-            echo id || cat "$TCXD/attach" 2>/dev/null)" "$out"
+            echo id || cat "$TCXD/attach" 2>/dev/null)" "$left" "$out"
     # every session but base goes, a cut one of another name too
     "$TMUX_REAL" -L "$TCX" list-sessions -F '#{session_id}' 2>/dev/null | grep -vxF -- "$tcxbase" |
         while read -r s; do "$TMUX_REAL" -L "$TCX" kill-session -t "$s"; done
 }
 tcxg=$(tcx_run 1000000); TCXN=$(cat "$TCXD/tcxn" 2>/dev/null)
 is "#2746: tm NAME makes the new session and goes to the id it reads in the session list" \
-   "0|id|" "${tcxg%%|*}|${tcxg#*|*|}"   # the id itself left out
+   "0|id|0|" "${tcxg%%|*}|${tcxg#*|*|}"   # the id itself left out
 tcxb=0 tcx1=""
 for tcxj in $(seq 1 "${TCXN:-0}"); do
     tcxg=$(tcx_run "$tcxj")
     case $tcxg in
-        "0|\$"*"|id|") ;;
-        "1|none||cockpit: could not create session 'cut$tcxj'") ;;
-        "1|\$"*"||cockpit: made session 'cut$tcxj' but could not read the session list"*) ;;
+        "0|\$"*"|id|0|") ;;
+        "1|none||0|cockpit: could not create session 'cut$tcxj'") ;;
+        "1|none||1|cockpit: tmux made a session but lists none named 'cut$tcxj'; look in the picker") ;;
+        "1|\$"*"||0|cockpit: made session 'cut$tcxj' but could not read the session list to go to it; it is in the picker") ;;
         *) tcxb=$((tcxb + 1)); [ -n "$tcx1" ] || tcx1="J=$tcxj [$tcxg]" ;;
     esac
 done
@@ -16059,16 +16072,25 @@ echo "== tm: a name tmux cannot target, and the popup's own client =="
 # tmux reads "=\$5x" as a session id, so every -t "=NAME" missed such a session
 # and tm made a duplicate (review of #210). A fake tmux logs what tm asks for. Its list-sessions
 # rows end in \037 and a pid, as tm asks: without it, as when tmux's format time limit cuts a row
-# (#2746), for the first TF_CUT answers, and for every answer after a new-session with TF_CUT_NEW.
+# (#2746), for the answers after the first TF_CUT_FROM up to the TF_CUT-th, and for every answer
+# after a new-session with TF_CUT_NEW. With TF_CUT_EMPTY such an answer is $5x's row whole and
+# plain's cut to nothing. With TF_FAIL_NEW each list-sessions after a new-session fails.
 TF=$(mktmpd)
 cat > "$TF/tmux" <<'STUB'
 #!/bin/sh
 . "$TMUX_STUB_FLAGS"
 printf '%s\n' "$*" >> "$TF_LOG"
 case "$1" in
-  list-sessions)   if [ "$(grep -c '^list-sessions' "$TF_LOG")" -le "${TF_CUT:-0}" ] ||
+  list-sessions)   n=$(grep -c '^list-sessions' "$TF_LOG")
+                   if [ -n "${TF_FAIL_NEW:-}" ] && grep -q '^new-session' "$TF_LOG"; then
+                       exit 1
+                   elif { [ "$n" -gt "${TF_CUT_FROM:-0}" ] && [ "$n" -le "${TF_CUT:-0}" ]; } ||
                        { [ -n "${TF_CUT_NEW:-}" ] && grep -q '^new-session' "$TF_LOG"; }; then
-                       printf '%s\n' '$7 $5x' '$8 plain'
+                       if [ -n "${TF_CUT_EMPTY:-}" ]; then
+                           printf '%s\037%s\n\n' '$7 $5x' 1
+                       else
+                           printf '%s\n' '$7 $5x' '$8 plain'
+                       fi
                    else
                        printf '%s\037%s\n' '$7 $5x' 1 '$8 plain' 1
                    fi ;;
@@ -16113,11 +16135,28 @@ is "#2746: three cut session lists stop tm NAME: exit 1, says so, nothing made" 
    "$(tfout env -u TMUX TF_CUT=3 "$DIR/scripts/tm" plain)|$(grep -c '^list-sessions' "$TF/log")|$(
        grep -c '^new-session' "$TF/log")"
 is "#2746: and stop tm -k NAME: exit 1, says so, nothing killed" \
-   "1|cockpit: could not read the session list: tmux cut each of three answers; nothing killed|0" \
+   "1|cockpit: could not read the session list: tmux cut each of three answers, so 'plain' is not killed|0" \
    "$(tfout env -u TMUX TF_CUT=3 "$DIR/scripts/tm" -k plain)|$(grep -c '^kill' "$TF/log")"
+# The list's last row cut to nothing is a cut answer too, though $() drops a last empty line.
+tfrun env -u TMUX TF_CUT=2 TF_CUT_EMPTY=1 "$DIR/scripts/tm" plain
+is "#2746: a session list whose last row is cut to nothing is read again, and the third finds plain" \
+   "attach-session -d -t \$8|3|0" \
+   "$(grep '^attach' "$TF/log")|$(grep -c '^list-sessions' "$TF/log")|$(grep -c '^new-session' "$TF/log")"
+is "#2746: tm -k a b c with b's three lists cut: kills a and c, says b is not killed, exits 1" \
+   "killed: plain|cockpit: could not read the session list: tmux cut each of three answers, so 'nosuch' is not killed|killed: \$5x|1|kill-session -t \$8 kill-session -t \$7" \
+   "$(: > "$TF/log"; env -u TMUX -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" TF_CUT_FROM=1 TF_CUT=4 \
+       "$DIR/scripts/tm" -k plain nosuch '$5x' </dev/null 2>&1 | tr '\n' '|'; echo "${PIPESTATUS[0]}")|$(
+       grep '^kill' "$TF/log" | paste -sd ' ')"
 is "#2746: a new session whose three lists come back cut: exit 1, says it is made and where, no attach" \
    "1|cockpit: made session 'fresh' but could not read the session list to go to it; it is in the picker|0" \
    "$(tfout env -u TMUX TF_CUT_NEW=1 "$DIR/scripts/tm" fresh)|$(grep -c '^attach' "$TF/log")"
+is "#2746: a new session whose list read then fails: exit 1, says tmux did not answer or it closed, no attach" \
+   "1|cockpit: made session 'fresh' but could not read the session list: tmux did not answer, or the session has closed|0" \
+   "$(tfout env -u TMUX TF_FAIL_NEW=1 "$DIR/scripts/tm" fresh)|$(grep -c '^attach' "$TF/log")"
+# The stand-in's list never names a new session, as when the clock cuts -s's name.
+is "#2746: a new session the list does not name: exit 1, says tmux made one, look in the picker, no attach" \
+   "1|cockpit: tmux made a session but lists none named 'fresh'; look in the picker|0" \
+   "$(tfout env -u TMUX "$DIR/scripts/tm" fresh)|$(grep -c '^attach' "$TF/log")"
 
 echo "== install.sh --hooks merges additively =="
 # --hooks also installs the mod through claude's plugin CLI (#1420), and the suite's own claude
