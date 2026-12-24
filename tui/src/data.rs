@@ -1730,10 +1730,11 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
 /// #1330 A3: Esc fires no hook (#1332), so the hooks' running outlives an interrupted turn. When
 /// `interrupted` says the interrupt is the newest turn row, `p` shows idle, as an unset state
 /// does; nothing is written to tmux. A newer prompt, assistant row, tool_result or harness row that
-/// starts a turn (a <task-notification>, #1333) clears it, and needs-input, error and done stay the
-/// hooks'. Known gap: between Enter and Claude Code writing the prompt row, a fresh running still
-/// reads idle. The one rule of it, for the board's fetch ([`read_transcript`]) and the switch's
-/// reads ([`agent_at`], #2671); `interrupted` is asked only for a running pane with no job.
+/// starts a turn (a `<task-notification>`, #1333) clears it, and needs-input, error and done stay
+/// the hooks'. Known gap: between Enter and Claude Code writing the prompt row, a fresh running
+/// still reads idle. The one rule of it, for the board's fetch ([`read_transcript`]) and the
+/// switch's reads ([`agent_at`], #2671); `interrupted` is asked only for a running pane with no
+/// job.
 fn esc_cut(p: &mut Pane, interrupted: impl FnOnce() -> bool) {
     if p.state == State::Running && p.job.is_empty() && interrupted() {
         p.state = State::Unknown;
