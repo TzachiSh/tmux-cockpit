@@ -521,7 +521,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the ask popup](#the-ask-popup). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
-| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. There it leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
+| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed as `--seen`, so a pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. Anywhere else the key is not offered. There it leaves the note `switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -558,8 +558,10 @@ Each entry is in the footer on an agent it is offered on (never a header), in
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
 `%N @W` (the pane and its window's id) as `.expect`, and is scoped to the pane.
 `o` → `resume` has no confirm and the session id as `.expect`. `m` → `switch`
-has no confirm and no `.expect`: `cockpit-tui accounts switch` reads the pane
-again at the key. An entry with no `confirm` exits at once.
+has no confirm and the account the tile showed as `.expect`, which
+`cockpit-board` passes as `accounts switch --seen` (#2695). A pane the board
+names no account for is refused with `✕ nothing done: <sess:idx> has no account
+to check, switch not sent`. An entry with no `confirm` exits at once.
 
 **The confirm.** An entry with a `confirm` opens one frame, the focus frame,
 over the foot of the list or the tiles: the action and the target in its title,
@@ -593,11 +595,17 @@ line still runs the board once more to show it, and the next action is one-way a
 The note is the action's last line. For `panel` it is what `cockpit-panel`
 would have put in the status line (`cockpit: sent to api:0 · server`, the pane by its
 label, #1407); `review` writes
-none. `i` never leaves the board: it draws the info card in-process. A line that starts with
+none, except when the board was opened with no client, where it runs no review and its `✕`
+note says so, as `jump` does. The review's own lines go to the board's client
+(#2630). `i` never leaves the board: it draws the info card in-process. A line that starts with
 `✕` reports a failure or a refusal and stays until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
-`✓ cockpit: killed <label>`, the label read before the kill. An extra-action key
+`✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
+after the kill fails (#2718), the note is
+`✕ cockpit: could not tell if <label> closed: look for it on the board`, and the board's log
+line has the listing's words, or `cockpit-tui is older than the plugin: run make tui` for a
+board with no listing. An extra-action key
 pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 
@@ -611,13 +619,15 @@ space, and control, bidi, line separator and paragraph separator characters are
 dropped, #1887). A note that fails those rules is logged and not shown.
 
 A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`,
-`accounts/`, `trace/` (#2119) and `review/` (#2112) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
+`accounts/`, `trace/` (#2119), `review/` (#2112) and `msg/` (#2676) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
 `trace/` that is a link, another user's or open to others gets no hook write, and nothing reads it:
 not the board, `cockpit-tui accounts` or the doctor (#1921, #1946).
 `writes/` holds that rule for the hook's write since #1936 moved its writer into the hook, and
 scripts/lib/writes.sh still reads it as it finds it. A `review/` that is a link, another user's or
 open to others gets no concession: `cockpit-tui concede` says why and records nothing (#2112).
-The board puts the first of the five that the store refuses on its footer as `✕ hooks:` and the
+A `msg/` that is a link, another user's or open to others gets no /clear link, and cockpit-msg
+refuses to use it (#2676).
+The board puts the first of the six that the store refuses on its footer as `✕ hooks:` and the
 store's line, with what to do, once per run and never over another note (`hook::refused_dir`):
 
 ```
@@ -756,10 +766,13 @@ popup reads no transcript and starts no process. It is read-only: the footer say
 The top line lists each question's header, then `check`. The one on screen is marked by `▎`
 (`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
 "question k of N" when there are several, and its options as the panel draws them, each
-option's description wrapped in full under its label. Each option has a mark: `[ ]` on a
-multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is picked
-when it opens. The picks stay in the popup only and fill the check step, which lists every
-question by its digit with its picks, or `— not answered`.
+option's description wrapped in full under its label. The option under the cursor also shows
+the preview its agent gave it, if any, under its description after a `│` gutter (`|` in
+ascii): at most half the popup's rows, from 2 to 12, each line cut to the width by `…`, then
+`… N more lines` for the rest. A tab in it shows as one space. Each option has a mark: `[ ]`
+on a multi-select question, `( )` on another, and `[x]` or `(x)` once picked. Nothing is
+picked when it opens. The picks stay in the popup only and fill the check step, which lists
+every question by its digit with its picks, or `— not answered`.
 
 | key | does |
 |-----|------|
@@ -827,42 +840,66 @@ keys.
 `{"dir":"<path>","source":"<source>"}`: the work dir by the board's rule (`dir` in
 [data::Pane](contributing/tui-code.md#datapane)) and its source as `workdir --source` prints
 it (#1355), for scripts. The screen's root, base and review dir follow that work dir (#500),
-as `prefix r` does since it asks `workdir` for its tree (#470). For an agent's pane, the screen and
-`info --json` name the folder and source `workdir --source` prints, off the board's own
-row and candidates, never a `claude agents` lookup (#1355). `workdir` exits 1 where
-that folder is not on disk, and the screen still shows it. For a pane the board does
-not count, `workdir` exits 1 and the screen reads the folder as goto does:
-`@cockpit_dir`, else `@cockpit_cwd`, else its cwd. The `doing`, `said` and `asked`
-rows may still ask `claude agents` for the transcript.
+as `prefix r` does since it asks `workdir` for its tree (#470). For every pane, the
+screen and `info --json` name the folder and source `workdir --source` prints, by
+the one rule (`pane_work`, #2467): an agent's off the board's own row and
+candidates, never a
+`claude agents` lookup (#1355), and a pane the board does not count, or an agent's
+whose folder is not on disk, its `@cockpit_dir` when that is a folder, else its cwd.
+The `doing`, `said` and `asked` rows may still ask `claude agents` for the transcript.
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the
 line, exit 1 and nothing on stdout when the pane is not there, and exit 2 for a
 missing or malformed pane id.
 
-**`cockpit-tui workdir %N`** (#500) prints the board's `dir` for that pane, the
-path alone on one line, for tmux-review and goto. `workdir --source %N` (#1343)
-prints `dir`, a tab and the source that named it: `declared`, `active-in`,
-`session` or `pane-cwd`. A transcript's cwd may hold a tab, so split at the last
-one. It reads the pane with one `display-message` of the board's own format and
-runs the fetch's per-row code (`row_pane`, `work_candidates`, `workdir::choose`),
-so its agent test and its order are the board's. Unlike the fetch it never runs
-`claude agents`: a pane with no `@cockpit_session` and no bound job's
-`@cockpit_job_session` (#448) has no transcript to read, so its dir is
-`@cockpit_dir`, else `@cockpit_cwd`, else its launch dir. The panel's capture
-carries the same answer as `Capture.work`, and `pane-cwd` with the pane's cwd where
-`workdir` would exit 1. Lossy UTF-8, as above. Exit 0 with the
-line. Exit 1 and nothing on stdout when the pane is not there, is not an
-agent's, or its dir is not on disk (#507): a removed launch dir, or a name that is
-not UTF-8, which the lossy decode turns into a path that does not exist. The board
-still draws that path. A script gets no dir to cd into. Exit 2 for a missing or
+**`cockpit-tui workdir %N`** (#500) prints the folder a pane works in, the
+path alone and a newline, for tmux-review and every shell reader (goto reads
+`pane_dirs`, its own list): the board's
+`dir` for an agent's pane, and for any other pane its `@cockpit_dir` when that is
+a folder, else its cwd (#2467). `workdir --source %N` (#1343) prints `dir`, a tab
+and the source that named it: `declared`, `active-in`, `session` or
+`pane-cwd`. A transcript's cwd may hold a tab, so split at the last one. It reads
+the pane with one `display-message` of the board's own format, which holds its id,
+`@cockpit_dir` and cwd, and the cwd once more at its end with only a `\x1f` made a
+space, so a tab or a newline in a folder's name stays (#1189). A failed or short
+read is exit 3, never a pane taken for no agent's. It runs the fetch's per-row code
+(`row_pane`, `work_candidates`, `workdir::choose`), so its agent test and its order
+are the board's. Unlike the fetch it never runs `claude agents`: a pane with no
+`@cockpit_session` and no bound job's `@cockpit_job_session` (#448) has no
+transcript to read, so its dir is `@cockpit_dir`, else `@cockpit_cwd`, else its
+launch dir. An agent's dir that is
+not on disk (#507), a removed launch dir or a name that is not UTF-8, which the
+lossy decode turns into a path that does not exist, gives way to the rule of any
+other pane: the board still draws that path, and a script gets the folder every
+shell reader names. That rule never reads `@cockpit_cwd`, a claude's hook cwd that
+is stale once that claude is gone. Its last answer, the cwd, is not checked, as
+tmux may give a pane a folder since removed. The panel's capture, the info screen
+and the window `accounts start` opens take the same rule (`pane_work`), and so do
+the branch popup's goto and `msg who` for each pane. While tmux does not answer the
+read of the agent list, a pane with no `@panestate` that the test takes for no
+agent's may run one the list would name, so the panel's capture, the info screen and
+`accounts` say why instead of a folder: the info screen and `info` show the error,
+the panel neither opens nor sends, `accounts start` opens no window and `accounts
+switch` restarts nothing (#2467). So do they when tmux does not answer the read of
+the pane itself. A pane with `@panestate` is an agent's without the list, and keeps
+its folder. Goto and `msg who` read every pane in one list and still give such a
+pane the plain folder (#2683). Lossy
+UTF-8, as above. Exit 0 with the line. Exit 4 and nothing on stdout when the pane
+is not there, an exit no board before #2467 gives, and exit 3, a line on stderr and
+nothing on stdout when tmux does not answer the read, or the read of the agent list,
+without which an agent's pane would pass for no agent's. Exit 2 for a missing or
 malformed pane id, with the usage on stderr only. Every shell reader of a pane's
-folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane, a
-holding `@cockpit_dir` or not, since a fresh `active-in` tree outranks a
-hook-written one (#462), and its test of an agent pane is the only one (#2168);
-on its exit 1 it takes `@cockpit_dir`, else the pane's cwd. A call past its 3 s
-bound gives status 4 and no folder, and any other non-zero exit status 5 and no
-folder, and `pane_no_dir` says `cockpit-tui workdir took over 3 s for the pane
-%N` or `cockpit-tui workdir failed for the pane %N` (#2640). A board
+folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane and takes
+its answer, with no rule of its own (#2168, #2467): exit 4 is status 1, a gone pane,
+and exit 3 status 2. A call past its 3 s bound gives status 4 and no folder, and
+`pane_no_dir` says
+`cockpit-tui workdir took over 3 s for the pane %N` (#2640). Any other exit, exit 1
+included, and an answer that is neither empty nor starts with `/`, give status 5
+and no folder: a board that does not answer as the plugin needs, as an older one
+answers exit 1 for a pane it does not count. `pane_no_dir` says `cockpit-tui
+workdir did not answer as the plugin needs for the pane %N: cockpit-tui is older
+than the plugin: run make tui`, stale_fix's fix (#1987), never that the pane is
+gone. A board
 `tui_state` refuses is not asked: for every pane `pane_workdir` then gives
 status 3 and no folder (#2146).
 
@@ -898,8 +935,9 @@ past its bound. A board `tui_state` refuses is not asked, and a caller that says
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
-**`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the
-sessions that can receive one. A send runs only as `scripts/cockpit-msg send`, which names
+**`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
+session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
+receive one. A send runs only as `scripts/cockpit-msg send`, which names
 cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
@@ -913,7 +951,8 @@ the store and the exit codes.
 **Row cells.** The list draws, between the message and the age: the diff stat
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
-count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only untracked files changed, `clean`,
+count nowhere (#454), an untracked nested repo one of them (#2402); `?N new` alone when only
+untracked files changed, `clean`,
 `no repo`, `unresolved`, `git slow`, `git timed out` (#2367), `git wait failed`
 (#2459), or blank while a folder's first scan is
 under 1 s old (#2363, below). The stat of a repo with untracked files needs git
@@ -935,41 +974,45 @@ whole: neither the repo nor the branch is cut to fit, past a cap of 16 cells
 each. With the detail panel open the list is narrow, so most rows show
 `⑂branch` alone. `--rows` and `--json` carry the same string as `loc`:
 `repo⑂branch`, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
-the branch when HEAD is detached.
+the branch when HEAD is detached. The branch, the sha and the worktree come from
+the HEAD and `commondir` files of the git dir `rev-parse` finds (#2467): an
+unborn HEAD names its branch, a detached one its sha cut to 7 characters, and a
+reftable repo, whose HEAD file names `refs/heads/.invalid`, asks git instead.
 
 A folder in a repo whose git dir or common dir, as `rev-parse` printed them, does
 not resolve reads `unresolved` (#2094), as after a worktree removed between the
-two reads. So does a folder whose `rev-parse` answer is not one of the two
-shapes the board can read, as when a printed path holds a newline (#2328).
+two reads. So does a folder whose `rev-parse` answer is not the three lines the
+board can read, as when a printed path holds a newline (#2328), and one whose
+HEAD file cannot be read or holds neither a ref nor a sha (#2467).
 Which repo it is in, and whether it is a linked worktree, are then not known, so
 the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
 diff scan runs for it. The next read of the folder, within 10 s, or later for a
 slow repo (below), looks again.
 
 One slow repo holds up no read (#2363). A folder's scan has two steps: one
-`git rev-parse`, which finds its repo and branch, then the diff scan, which
-counts. Each read runs the rev-parse of every folder it scans before any diff
-scan, so a slow count holds up no other folder's repo and branch. The board's
-reads wait for no scan, so its first paint does not wait on git. A new folder's
-counts reach the board one tick after they land. A one-shot read (`--json`,
-`--rows`, `info`) waits up to 1 s (`GIT_WAIT`) for the scans it starts, as its
-output is final, with no next read to fill in counts. A folder whose scan is
-still running then keeps the facts it had. One with no counts yet has a blank
-diff while its scan is under 1 s old, and reads `git slow` past it. Either
-way it shows its repo and branch, `loc` and the branch cell, once its
-rev-parse answered, and an empty `loc` and no branch cell while that has not
-answered either. A one-shot read waits that 1 s, so it never shows the blank.
-The read does not kill the scan: its facts land at a later read, and no second
-scan of that folder starts while it runs.
+`git rev-parse`, which finds its repo, with a read of its HEAD for the branch,
+then the diff scan, which counts. Each read runs the rev-parse of every folder
+it scans before any diff scan, so a slow count holds up no other folder's repo
+and branch. The board's reads wait for no scan, so its first paint does not wait
+on git. A new folder's counts reach the board one tick after they land. A
+one-shot read (`--json`, `--rows`, `info`) waits up to 1 s (`GIT_WAIT`) for the
+scans it starts, as its output is final, with no next read to fill in counts. A
+folder whose scan is still running then keeps the facts it had. One with no
+counts yet has a blank diff while its scan is under 1 s old, and reads
+`git slow` past it. Either way it shows its repo and branch, `loc` and the
+branch cell, once its rev-parse answered, and an empty `loc` and no branch cell
+while that has not answered either. A one-shot read waits that 1 s, so it never
+shows the blank. The read does not kill the scan: its facts land at a later
+read, and no second scan of that folder starts while it runs.
 
-Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`
-(`PROBE_WAIT`), and 20 s for all of the diff scan's git together
-(`SCAN_WAIT`). A git past it is killed with its process group, and the folder
-reads `git timed out` in place of its facts, with no `loc` when the `rev-parse`
-timed out, until its next scan. A git whose exit cannot be waited for reads
-`git wait failed` the same way. A git that writes, such as the branch picker's
-switch, has no limit: a kill in the middle of a write can leave `index.lock` or
-a half-written index.
+Each git a scan runs has a limit (#2367): 2 s for the `rev-parse`, and a
+reftable repo's reads of HEAD after it, together (`PROBE_WAIT`), and 20 s for
+all of the diff scan's git together (`SCAN_WAIT`). A git past it is killed with
+its process group, and the folder reads `git timed out` in place of its facts,
+with no `loc` when the `rev-parse` or a reftable read timed out, until its next
+scan. A git whose exit cannot be waited for reads `git wait failed` the same
+way. A git that writes, such as the branch picker's switch, has no limit: a kill
+in the middle of a write can leave `index.lock` or a half-written index.
 
 A diff scan works on a copy of the repo's index in a private folder under
 `TMPDIR`, `cockpit-tui-idx.<pid>.<hex>`, and removes it when the scan ends. An
