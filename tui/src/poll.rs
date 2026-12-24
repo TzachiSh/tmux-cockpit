@@ -220,8 +220,8 @@ const KEY_CLASH: &str = "config dirs share a poller key:";
 /// 1 while @cockpit_poll_err holds nothing, so a write under it
 /// replaces no other writer's message.
 pub(crate) const EMPTY: &str = "#{?#{@cockpit_poll_err},0,1}";
-/// @cockpit_poll_err's take-back, under a test that says whose.
-pub(crate) const ERR_UNSET: &str = "set-option -gu @cockpit_poll_err";
+/// @cockpit_poll_err's take-back, under a test that says whose. With -q, as [`err_write`] says why.
+pub(crate) const ERR_UNSET: &str = "set-option -gqu @cockpit_poll_err";
 
 /// The interval read, one as the poller starts and one a tick: tmux's clock in seconds, @cockpit_bg_poll,
 /// @cockpit_layout_interval and @cockpit_layout_last, each ended by a US. The record is last: its
@@ -416,9 +416,14 @@ pub(crate) fn equals(option: &str, value: &str) -> String {
     format!("#{{==:#{{{option}}},{value}}}")
 }
 
-/// The set-option that writes `why`, one of ours with no ' in it, to @cockpit_poll_err.
+/// The set-option that writes `why`, one of ours with no ' in it, to @cockpit_poll_err. With -q
+/// (#2774): tmux expands the option name as a format, and a cut name failed a plain set. In the
+/// hook's own part (crate::panestate::own_part) that exited its whole call 1, so the hook read its
+/// state write as refused. A cut now loses this write alone, and the next hook of a pane tests and
+/// writes the scrub's note again. In the poller's own calls ([`err`], [`take_back`]) each write is
+/// a call of its own, so a cut loses it with or without -q.
 pub(crate) fn err_write(why: &str) -> String {
-    format!("set-option -g @cockpit_poll_err '{why}'")
+    format!("set-option -gq @cockpit_poll_err '{why}'")
 }
 
 /// Says `why` once in a message, after E_SAY.
@@ -579,7 +584,7 @@ pub fn ensure() {
 /// the pass too, so it starts nothing and takes nothing back, and a poller that runs goes on. The
 /// dir is raw: its one writer records no dir with a control character (`panestate::Own::from_env`).
 fn ensure_dirs() {
-    let listed = match pane_listing("#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
+    let listed = match pane_listing("poll dirs", "#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
         Ok(l) => l,
         Err(why) => {
             said(format_args!("cannot list the panes' config dirs: {why}"));
@@ -638,9 +643,10 @@ pub(crate) fn ensure_one(dir: Option<&str>) -> Result<(), String> {
 /// one is published with this dir, a trailing `;` kept (#1908). The start writes no pid: the
 /// claim does, and the release takes it back. A run-shell that does not run, as tmux refused it
 /// or COCKPIT_READONLY is set, is Err with why, tmux's words for a refusal, and one tmux does not
-/// answer is Err that says it may still run ([`WriteError`](crate::data::WriteError)). The dir
-/// option this start published then goes back, while the slot holds no pid: a poller that claimed
-/// it meanwhile keeps it (#2421).
+/// answer is Err that says it may still run ([`WriteError`](crate::data::WriteError)). After a
+/// refusal the dir option this start published goes back, while the slot holds no pid: a poller
+/// that claimed it meanwhile keeps it (#2421). After no answer it stays, as the run-shell may still
+/// start the poller, whose claim reads it (#2695).
 ///
 /// The board it runs is COCKPIT_TUI_BIN, the path lib/tui.sh resolves and agent-state passes to
 /// cockpit-tui, never this process's own file: a make tui moves a new board over the old one, and
@@ -675,7 +681,9 @@ fn start(dir: Option<&str>) -> Result<(), String> {
         }
     };
     if let Err(e) = tmux_write_said(&["run-shell", "-b", &cmd]) {
-        if let Some(key) = published {
+        // #2695: a run-shell tmux did not answer may still start the poller, whose claim needs the
+        // option, so only a refused one takes it back
+        if let (Some(key), crate::data::WriteError::Refused(_)) = (published, &e) {
             let drop = format!("set-option -gu {}", dir_opt_of(&key));
             tmux_set(&["if-shell", "-F", &equals(&slot_of(&key), ""), &drop]);
         }

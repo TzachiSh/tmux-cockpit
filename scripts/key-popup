@@ -15,38 +15,42 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
-. "$d/lib/fmt.sh" || exit 1   # dmsg, popup_client_size, popup_cells, popup_fits, popup_open
-# shellcheck source=lib/pane.sh
-. "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal
+. "$d/lib/fmt.sh" || exit 1   # say_to, popup_client_size, popup_cells, popup_fits, popup_open
 
 pane=${2:-} client=${1:-}
 # run-shell -b sends the job's stderr nowhere (tmux 3.8 job.c, as in #2552), so a refusal is
-# said on the client's status line too, when there is a client to say it to. With none, a
-# display-message would go to the most recently active client (#296).
-say() { printf '%s\n' "$1" >&2; [ -z "$client" ] || dmsg -c "$client" "$1" 2>/dev/null; }
+# said on the client's status line, by lib/fmt.sh's say_to; with no client, as in a run by hand,
+# say_to writes it to stderr. Each exits 0 after it: run-shell -b shows a job that exits non-zero
+# in the pressed pane's view mode, "returned 1", and that mode takes the user's keys until q
+# (#493, #2765). Only a missing lib/fmt.sh exits 1: there is no say_to to say it with.
+say() { say_to "$client" "$1"; }
+# shellcheck source=lib/pane.sh
+. "$d/lib/pane.sh" ||   # is_pane, pane_refusal
+    { say "cockpit: key-popup cannot load lib/pane.sh, so no popup opened"; exit 0; }
 # The pane and the client are required, checked as tmux-jump checks its own (#2591, #2590).
-is_pane "$pane" || { say "$(pane_refusal key-popup "$pane" "no popup opened")"; exit 1; }
+is_pane "$pane" || { say "$(pane_refusal key-popup "$pane" "no popup opened")"; exit 0; }
 [ -n "$client" ] ||
-    { say "cockpit: key-popup needs the client the key was pressed in, so no popup opened"; exit 1; }
+    { say "cockpit: key-popup needs the client the key was pressed in, so no popup opened"; exit 0; }
 [ $# -ge 9 ] || {
     say "cockpit: key-popup needs the client's size, a width, a height, their source, a title and a script"
-    exit 1
+    exit 0
 }
 cw=$3 ch=$4 w=$5 h=$6 from=$7 title=$8 script=$9
 shift 9
 # Each script's words are built here, the one place that builds them. cockpit-board takes the
-# client as -c, and tmux-branch as --client, since its -c is the pane's command: renaming
-# either flag would put a rename inside this change. cockpit-info and cockpit-panel take the
-# pane alone, and their popup still opens on the client with -c. cockpit-agents lists every pane
-# and takes neither.
+# client alone, as -c, and cockpit-panel the pane and the client, for their outcome line (#2619,
+# #2667). tmux-branch takes the client as --client, since its -c is the pane's command: renaming
+# that flag would put a rename inside this change. cockpit-info takes the pane alone, and its
+# popup still opens on the client with -c. cockpit-agents lists every pane and takes neither.
 case ${script##*/} in
-    cockpit-board) words=("$script" -p "$pane" -c "$client") ;;
+    cockpit-board) words=("$script" -c "$client") ;;
+    cockpit-panel) words=("$script" -p "$pane" -c "$client") ;;
     tmux-branch) words=("$script" -p "$pane" --client "$client") ;;
-    cockpit-info|cockpit-panel) words=("$script" -p "$pane") ;;
+    cockpit-info) words=("$script" -p "$pane") ;;
     cockpit-agents) words=("$script") ;;
     *) say "cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info, cockpit-panel or\
  cockpit-agents, not $script"
-       exit 1 ;;
+       exit 0 ;;
 esac
 # The popup's size in cells, as tmux reads -w and -h (#2627). tmux opens nothing under 3 cells
 # and says nothing, so key-popup says it first. A size that is not N or N% is refused here, as
@@ -54,16 +58,16 @@ esac
 # @cockpit_popup_height: wh, h, or - for a fixed size. The hint names an option for a short side
 # it set, where 100% of the client's side would be 3 cells or more, and says to make the window
 # bigger for any other short side: a fixed one, or one whose client side is itself under 3.
-popup_client_size "$cw" "$ch" || { say "cockpit: key-popup $REPLY, so no popup opened"; exit 1; }
+popup_client_size "$cw" "$ch" || { say "cockpit: key-popup $REPLY, so no popup opened"; exit 0; }
 case $from in
     wh|h|-) ;;
-    *) say "cockpit: key-popup takes wh, h or - for the sides the size options set, not $from"; exit 1 ;;
+    *) say "cockpit: key-popup takes wh, h or - for the sides the size options set, not $from"; exit 0 ;;
 esac
 cells_w='' cells_h=''
 popup_cells cells_w "$w" "$cw" ||
-    { say "cockpit: the popup's width is $w, not N or N%, so no popup opened"; exit 1; }
+    { say "cockpit: the popup's width is $w, not N or N%, so no popup opened"; exit 0; }
 popup_cells cells_h "$h" "$ch" ||
-    { say "cockpit: the popup's height is $h, not N or N%, so no popup opened"; exit 1; }
+    { say "cockpit: the popup's height is $h, not N or N%, so no popup opened"; exit 0; }
 if ! popup_fits "$cells_w" "$cells_h"; then
     hint='' big=''
     if [ "$cells_w" -lt 3 ]; then
@@ -76,9 +80,9 @@ if ! popup_fits "$cells_w" "$cells_h"; then
     if [ -n "$hint" ]; then hint="raise $hint${big:+ and make the window bigger}"
     else hint="make the window bigger"; fi
     say "cockpit: $REPLY, so $hint"
-    exit 1
+    exit 0
 fi
 tenv=()
 for e in "$@"; do tenv+=(-e "$e"); done
 popup_open "$client" "$pane" "$w" "$h" "$title" ${tenv[@]+"${tenv[@]}"} -- "${words[@]}" ||
-    { say "cockpit: $REPLY"; exit 1; }
+    { say "cockpit: $REPLY"; exit 0; }

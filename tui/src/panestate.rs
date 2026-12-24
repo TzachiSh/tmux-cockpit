@@ -19,7 +19,7 @@
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::{all_digits, mark_gone, proc_root};
-use crate::data::{GLOB_FIELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{GLOB_FIELD, Launch, NOT_POPUP, TmuxError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -134,13 +134,16 @@ fn defs() -> String {
 /// One sum's clause on target `t`: `opt` in scope `scope` becomes the expansion of the format
 /// `name`, written only when it differs. `num` compares as numbers, so an unset sum reads 0. A
 /// window's sum that expands empty is unset. The write is tested again and made once more if that
-/// fails, so a cut costs one more write.
+/// fails, so a cut costs one more write. Every set and unset carries -q: tmux expands the option
+/// name as a format, a cut reads it as "", and without -q that set would fail, drop the retest
+/// after it and exit the client 1, so the state's mark would go unread (#810). The -q also hides a
+/// pane gone before the call, which the mark tells instead ([`mark_clause`]).
 fn put(t: &str, scope: &str, opt: &str, name: &str, num: bool) -> String {
     let e = if num { "e|" } else { "" };
     let test = format!("#{{?#{{{e}==:#{{E:@cockpit_fmt_{name}}},#{{{opt}}}}},1,0}}");
-    let mut set = format!("set {scope}F -t {t} {opt} '#{{E:@cockpit_fmt_{name}}}'");
+    let mut set = format!("set {scope}qF -t {t} {opt} '#{{E:@cockpit_fmt_{name}}}'");
     if scope == "-w" {
-        set = format!("if -F -t {t} '#{{E:@cockpit_fmt_{name}}}' {{ {set} }} {{ set -wu -t {t} {opt} }}");
+        set = format!("if -F -t {t} '#{{E:@cockpit_fmt_{name}}}' {{ {set} }} {{ set -wqu -t {t} {opt} }}");
     }
     format!(" ; if -F -t {t} '{test}' {{}} {{ {set} ; if -F -t {t} '{test}' {{}} {{ {set} }} }}")
 }
@@ -182,7 +185,7 @@ fn sess_sums(t: &str) -> String {
 fn fleet_sums(t: &str) -> String {
     put(t, "-g", "@cockpit_fleet_nb", "nb", false)
         + &put(t, "-g", "@cockpit_fleet_ne", "ne", false)
-        + &put(t, "-gq", "@cockpit_fleet", "fleet", false)
+        + &put(t, "-g", "@cockpit_fleet", "fleet", false)
 }
 
 /// The call that writes `body` on `pane` only when the format `when` reads 1: an if-shell whose
@@ -217,7 +220,7 @@ pub fn off_unset(pane: &str) -> String {
 
 /// The clause that clears `@panestate_since` (#225) when it is set, for any state but NeedsInput.
 pub fn since_clear(pane: &str) -> String {
-    format!(" ; if -F -t {pane} '#{{?#{{@panestate_since}},0,1}}' {{}} {{ set-option -pu -t {pane} @panestate_since }}")
+    format!(" ; if -F -t {pane} '#{{?#{{@panestate_since}},0,1}}' {{}} {{ set-option -pqu -t {pane} @panestate_since }}")
 }
 
 /// The clause that drops the ask and its key (#1403).
@@ -281,12 +284,25 @@ struct Mark<'a> {
 }
 
 /// The mark's clause, right after a guarded body's `@panestate` set and before anything else in
-/// it (#2719): `display-message -p` of [`MARK`], the call's place, `@panestate` as it now stands
-/// and the server's pid, `:` apart. A guard that refuses prints nothing, a whole mark ends in the
-/// pid, and a mark the format time limit cut has none. None with no mark.
+/// it (#2719): `display-message -p` of [`MARK`], the call's place, `@panestate` as it now stands,
+/// the pane's id and the server's pid, `:` apart. A guard that refuses prints nothing. The mark
+/// holds plain keys only, which tmux 3.8 looks up with no time check (format.c:6589-6597), but the
+/// format time limit is checked where format_expand1 starts (format.c:6717), and format_expand1
+/// calls format_skip1 at each `#{` (format.c:6799, :4834), which checks it too. So a cut can land
+/// at any field: the mark prints empty, or cut after a field, as `cockpit-mark:0:`,
+/// `cockpit-mark:0:running:` or `cockpit-mark:0:running:%3:`, or whole, ending in the pid. The
+/// pid is last, so a mark that has its pid had each field before it read whole, and only such a
+/// mark is read for its state or its pane id. display-message takes a pane that is gone
+/// (CMD_FIND_CANFAIL, cmd-display-message.c:46, cmd-find.c:1263) and prints it with every pane
+/// field empty and the pid there, so a whole mark with no pane id says the pane is gone, never a
+/// cut (#810). The mark must hold no nested expansion (`E:`, `#{?`, an inner `#{`): one could be
+/// cut while the pid still prints. None with no mark.
 fn mark_clause(pane: &str, mark: Option<Mark>) -> String {
     match mark {
-        Some(m) => format!(" ; display-message -p -t {pane} '{MARK}{}:#{{@panestate}}:#{{pid}}'", m.at),
+        Some(m) => format!(
+            " ; display-message -p -t {pane} '{MARK}{}:#{{@panestate}}:#{{pane_id}}:#{{pid}}'",
+            m.at
+        ),
         None => String::new(),
     }
 }
@@ -303,7 +319,9 @@ fn mark_clause(pane: &str, mark: Option<Mark>) -> String {
 /// write of the same state the mark showed, as done over running and running again, is covered,
 /// and the next hook puts that right. The resend carries no `@cockpit_fg` refresh, as the first
 /// call's body, where only the set was cut, already wrote it: a cut on `@cockpit_fg`'s own name
-/// in that body is left to the next hook, as the ask text's is.
+/// in that body ends only that set, which carries -q, and is left to the next hook, as the ask
+/// text's is. The own part's set of `@cockpit_fg` carries -q too ([`own_part`]): without it a cut
+/// there would exit the client 1 and leave the mark unread, so no resend could follow.
 fn resend(pane: &str, when: &str, held: &str, body: &str) -> Vec<String> {
     let held_test = format!("#{{==:#{{@panestate}},{held}}}");
     let held_test = if held == "needs-input" {
@@ -359,16 +377,24 @@ pub fn write(pane: &str, st: State) {
     tmux_set(&poll_call(pane, st, now).iter().map(String::as_str).collect::<Vec<_>>());
 }
 
-/// The recount of `pane`: the guarded call with a test that always reads 1 and the tail alone as
-/// its body, so its window's, session's and the fleet's sums are written and every board woken,
-/// whatever the pane's state. It writes nothing of the pane's own.
+/// The recount of `pane`: the guarded call with a test that always reads 1 and as its body the
+/// mark ([`mark_clause`]) and the tail, so its window's, session's and the fleet's sums are written
+/// and every board woken, whatever the pane's state, and a pane that is gone is told (#810). It
+/// writes nothing of the pane's own.
 pub fn recount_call(pane: &str) -> Vec<String> {
-    guard(pane, "1", &tail(pane)[" ; ".len()..])
+    let mark = mark_clause(pane, Some(Mark { at: 0, held: None }));
+    guard(pane, "1", &format!("{}{}", &mark[" ; ".len()..], tail(pane)))
 }
 
-/// [`recount_call`] sent, with why it failed when tmux refuses it or does not answer.
-pub fn recount(pane: &str) -> Result<(), WriteError> {
-    tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>()).map(|_| ())
+/// [`recount_call`] sent, with why it failed: tmux refused it or did not answer, or its mark says
+/// the pane is gone ([`pane_gone`]).
+pub fn recount(pane: &str) -> Result<(), String> {
+    let said = tmux_write_said(&recount_call(pane).iter().map(String::as_str).collect::<Vec<_>>())
+        .map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))?;
+    if pane_gone(&mark_of(&said, 0, pane)) {
+        return Err(crate::data::no_pane(pane));
+    }
+    Ok(())
 }
 
 /// A request with a pane argument (#2112): `cockpit-tui state <verb> %N`, which cockpit-event
@@ -551,7 +577,8 @@ pub enum End {
     Back(String),
     /// The record names no folder: the folder and its name go.
     Bare,
-    /// No record, as a session begun before #323 leaves: the folder and its name go only when the
+    /// No record, `@cockpit_dir_before` unset, as a session begun before #323 leaves, and as a
+    /// second SessionEnd finds once the first dropped it: the folder and its name go only when the
     /// folder is the hooks' own, `@cockpit_cwd`, as the hooks write the two together.
     Unrecorded,
 }
@@ -567,7 +594,11 @@ pub fn ended_unset(pane: &str) -> String {
 /// A SessionEnd's folder clauses for `end`, each ending with tmux's `;`, ahead of off's guard, as
 /// agent-state off wrote them (#323, #2116, #1817). [`End::Keep`] has none. A record drops
 /// `@cockpit_dir` and `@cockpit_folder`, and no record drops them only when `@cockpit_dir` is
-/// `@cockpit_cwd`, a test that reads 1 only when whole. Then `@cockpit_cwd`, the record and
+/// `@cockpit_cwd`, a test that reads 1 only when whole. Each of the two goes twice with -q in
+/// either case ([`crate::data::twice_q`]), as tmux expands an option's name as a format: a cut name
+/// failed a plain unset and exited the call 1, and with one -q unset it kept the ended claude's
+/// folder while `@cockpit_cwd` still went, so the pane read that folder as set by hand and the next
+/// claude recorded and restored it (#2774). Then `@cockpit_cwd`, the record and
 /// `@cockpit_claude_pid` go (#2711: a mark left behind would outlive the claude it names), and
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod.
@@ -575,9 +606,12 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
     let mut c = match end {
         End::Keep => return Vec::new(),
-        End::Back(_) | End::Bare => [unset("@cockpit_dir"), unset("@cockpit_folder")].concat(),
+        End::Back(_) | End::Bare => {
+            let folder = crate::data::twice_q(pane, &[("@cockpit_dir", None), ("@cockpit_folder", None)]);
+            folder.into_iter().chain([";"]).map(String::from).collect()
+        }
         End::Unrecorded => {
-            let undo = format!("set-option -pu -t {pane} @cockpit_dir ; set-option -pu -t {pane} @cockpit_folder");
+            let undo = crate::data::twice_q(pane, &[("@cockpit_dir", None), ("@cockpit_folder", None)]).join(" ");
             [
                 "if-shell",
                 "-F",
@@ -602,16 +636,22 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
 
 /// The call that sets the count option `opt` of `pane` to `n` only when it differs, or unsets it
 /// at 0 only when it is set, as every set redraws, with `more` after the set. It ends with tmux's `;`.
+/// Its test reads 1 only when the count already holds, read whole, so a cut test writes. tmux
+/// expands the option name as a format, and a cut reads it as "": without -q that set fails and
+/// drops `more`, the formats' write and the fleet's sums with it (#2774). So the set carries -q and
+/// is tested again after it, and made once more when the count does not hold. One pause cuts one
+/// expansion, so a cut set leaves its retest to write, and an uncut one makes no second set. Do not
+/// drop the -q or the retest. The -q also hides a pane gone before the call, the hook's own or the
+/// request's, which has no count to keep.
 fn count(pane: &str, opt: &str, n: u32, more: &str) -> Vec<String> {
-    let (test, set) = if n > 0 {
-        (
-            format!("#{{!=:#{{{opt}}},{n}}}"),
-            format!("set-option -p -t {pane} {opt} {n}{more}"),
-        )
+    let (want, set) = if n > 0 {
+        (n.to_string(), format!("set-option -pq -t {pane} {opt} {n}"))
     } else {
-        (format!("#{{{opt}}}"), format!("set-option -pu -t {pane} {opt}{more}"))
+        (String::new(), format!("set-option -pqu -t {pane} {opt}"))
     };
-    ["if-shell", "-F", "-t", pane, test.as_str(), set.as_str(), ";"]
+    let holds = format!("#{{?#{{==:#{{{opt}}},{want}}},1,0}}");
+    let body = format!("{set} ; if -F -t {pane} '{holds}' {{}} {{ {set} }}{more}");
+    ["if-shell", "-F", "-t", pane, holds.as_str(), "", body.as_str(), ";"]
         .map(String::from)
         .into()
 }
@@ -696,46 +736,66 @@ impl Own {
 /// session, written outside the guard, so a pane already in the state gets it too. Each clause ends
 /// with tmux's `;`:
 /// - the agent view's mark unset when set, as the pane runs a plain session again;
-/// - `@cockpit_fg` set to `now` when unset, with the job marks unset, so the poller binds the pane to
-///   no background job of the same name;
+/// - when `@cockpit_fg` is unset, the job marks unset, then `@cockpit_fg` set to `now` last, only
+///   when all four read empty, so the poller binds the pane to no background job of the same name.
+///   Each carries -q: tmux expands an option name as a format, a cut reads it as "", and without -q
+///   that set would fail, drop the rest of its body and exit the client 1, the state's mark unread
+///   (#810). A cut name, or a cut test, leaves `@cockpit_fg` unset, and [`own_call`]'s refresh
+///   makes the same test ([`fg_set`]), so the next hook does it all again. The agent view's unset
+///   carries -q too, and its own test retests it at the next hook. The scrub's note has a retest
+///   of its own too, but its write and take-back, the poller's own
+///   ([`crate::poll`]), carry no -q yet (#2774). The config dir's clauses and
+///   `@cockpit_cfg_unseen` have no test of their own: each sets or unsets with -q at every hook;
 /// - the config dir recorded with tmux's `;` rule ([`semi_esc`]) and `@cockpit_cfg_any` set, or unset
 ///   with none, and [`CFG_BAD`] said for a dir that cannot be one;
 /// - the scrub's note: [`SCRUB_MSG`] into an empty `@cockpit_poll_err` with the scrub on and no dir,
 ///   else that message taken back, by the poller's own rules ([`crate::poll`]);
 /// - `@cockpit_cfg_unseen`: `1` when the scrub hid the dir, `bad` for a dir not recorded, else unset.
 pub fn own_part(pane: &str, config: &Config, scrub: bool, now: u64) -> Vec<String> {
-    let jobs = ["", "_name", "_state", "_session"]
-        .map(|o| format!(" ; set-option -pu -t {pane} @cockpit_job{o}"))
-        .concat();
-    let fg = [
-        "#{?#{@cockpit_fg},0,1}".to_string(),
-        format!("set-option -p -t {pane} @cockpit_fg {now}{jobs}"),
-    ];
+    let unset: String = JOB_MARKS.iter().map(|j| format!("set-option -pqu -t {pane} {j} ; ")).collect();
+    let fg = ["#{?#{@cockpit_fg},0,1}".to_string(), format!("{unset}{}", fg_set(pane, now))];
     own_part_with(pane, config, scrub, &unview(pane), &fg)
+}
+
+/// The job marks the poller binds a pane with ([`crate::poll`]), which `@cockpit_fg` is set over
+/// only when they all read empty ([`fg_set`]).
+const JOB_MARKS: [&str; 4] = ["@cockpit_job", "@cockpit_job_name", "@cockpit_job_state", "@cockpit_job_session"];
+
+/// `@cockpit_fg` set to `now` with -q, only when the job marks ([`JOB_MARKS`]) all read empty, as
+/// the own part's set when it was unset and [`own_call`]'s refresh with a state change: a cut
+/// unset leaves a job mark, a cut test reads "", and either leaves `@cockpit_fg` as it was, so a
+/// pane whose job marks a cut kept never gets `@cockpit_fg` over them (#810).
+fn fg_set(pane: &str, now: u64) -> String {
+    let none: String = JOB_MARKS.iter().map(|j| format!("#{{{j}}}")).collect();
+    format!("if -F -t {pane} '#{{?#{{==:{none},}},1,0}}' {{ set-option -pq -t {pane} @cockpit_fg {now} }}")
 }
 
 /// The agent view's mark unset, when set: the own part's first clause.
 fn unview(pane: &str) -> [String; 2] {
     [
         "#{@cockpit_agentview}".to_string(),
-        format!("set-option -pu -t {pane} @cockpit_agentview"),
+        format!("set-option -pqu -t {pane} @cockpit_agentview"),
     ]
 }
 
 /// `@cockpit_fg` unset, when set, so the pane may show a job next (#448): a SessionEnd's and the
-/// agent view's.
+/// agent view's. With -q (#2774): tmux expands the option name as a format, and a cut name failed
+/// a plain unset, so the client exited 1 and the hook read its whole call as refused, the states
+/// sent on their own skipped. A cut now keeps `@cockpit_fg` alone: the poller's scan drops it once
+/// the pane runs no agent after a SessionEnd (`Tick::scan`), and the next relay unsets it again.
 fn unfg(pane: &str) -> [String; 2] {
-    ["#{@cockpit_fg}".to_string(), format!("set-option -pu -t {pane} @cockpit_fg")]
+    ["#{@cockpit_fg}".to_string(), format!("set-option -pqu -t {pane} @cockpit_fg")]
 }
 
 /// The pane's view part (#174, #194, #1429, #1601), for a notification the agent view relays: the
 /// agent view's mark set when unset, and `@cockpit_fg` unset when set, as the view shows jobs now
 /// whatever session ran in the pane before. Then the config dir's clauses and the scrub's note,
-/// the own part's ([`own_part_with`]). Each clause ends with tmux's `;`.
+/// the own part's ([`own_part_with`]). Each clause ends with tmux's `;`. The mark's set carries -q,
+/// as [`unfg`] does: a cut name keeps the mark unset for the next relay to set, and fails nothing.
 fn view_part(pane: &str, own: &Own) -> Vec<String> {
     let view = [
         "#{!=:#{@cockpit_agentview},1}".to_string(),
-        format!("set-option -p -t {pane} @cockpit_agentview 1"),
+        format!("set-option -pq -t {pane} @cockpit_agentview 1"),
     ];
     own_part_with(pane, &own.config, own.scrub, &view, &unfg(pane))
 }
@@ -807,9 +867,10 @@ fn owns(r: &Req) -> bool {
 /// The hook's state call for its own pane (#2112): a PermissionRequest's ask ([`ask_writes`]) or a
 /// Notification's text ([`msg_writes`]), then
 /// [`own_part`], then [`request_call`] for `r` with `@cockpit_fg` set to `now` inside the guard, as
-/// each state change refreshes it. `now` is the dispatch's second, which a clock before 1970 has
-/// already made the verb's error (crate::hook's now), so there is no second to stand
-/// in for it. A SessionEnd's [`Req::Ended`] is its own part with `@cockpit_fg` unset when set, then
+/// each state change refreshes it, only when the job marks read empty ([`fg_set`]). `now` is the
+/// dispatch's second, which a clock before 1970 has already made the verb's error (crate::hook's
+/// now), so there is no second to stand in for it. A SessionEnd's [`Req::Ended`] is its own part
+/// with `@cockpit_fg` unset when set, then
 /// its folder clauses ([`end_part`]), then off's call, with no refresh: the session is over. A
 /// relay's [`Req::Relayed`] is its text, then the view part when it marks ([`view_part`]), then
 /// needs-input's call for agent_needs_input, with no own part and no refresh, as the poller owns
@@ -836,7 +897,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
         }
         return c;
     }
-    let fg = format!(" ; set-option -pq -t {pane} @cockpit_fg {now}");
+    let fg = format!(" ; {}", fg_set(pane, now));
     let ask = match &r {
         Req::Asked(a) => ask_writes(pane, a),
         Req::Notice(m) => msg_writes(pane, m),
@@ -1048,9 +1109,15 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent as
 /// [`send`] sends a request, then each state sent alone as a tmux call of its own, in order. With
 /// `own`, the hook's pane is its own, with the dispatch's second, and a state that [`owns`] the
-/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there, so a pane gone since
-/// the event is said once and gets no state. Nothing to send makes no call. When the first call
-/// fails, its words are the error, and no state sent alone is sent. Each state that sets
+/// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. Each set and unset
+/// of the sums ([`put`]) carries -q, so tmux refuses none of them for a pane gone since the event: a
+/// state that sets `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with
+/// no mark (off, interrupted, input-ended, idle, a held Stop, a relayed agent_completed with no
+/// text) writes nothing and usually says
+/// nothing. Its plain -pu ([`off_unset`]) carries no -q, and with a client on another
+/// pane tmux can still say "no such pane" there. Nothing to send
+/// makes no call. When the first call fails, its words are the error, and no state sent alone is
+/// sent. Each state that sets
 /// `@panestate` ([`sets`]) carries a mark, its place in the call, which [`settle`] reads (#2719).
 /// A write the marks say may not have landed ends nothing: the states sent alone still go, and the
 /// first such [`Report`] comes back once they are sent.
@@ -1112,7 +1179,8 @@ fn sets(r: &Req) -> Option<&'static str> {
 }
 
 /// The `at`th mark in `said`, tmux's answer to a state write ([`mark_clause`]): the state it
-/// shows and whether the mark is whole, its last field the server's pid. A mark the format time
+/// shows, whether the mark is whole, its last field the server's pid, and whether its pane id is
+/// `pane`'s, by [`crate::data::pane_answer`]'s rule. A mark the format time
 /// limit cut whole prints an empty line, and no other command of a state call prints one on a clean
 /// run, so with no such mark an empty line is a cut mark that shows no state. Each of these was
 /// checked to print nothing:
@@ -1126,60 +1194,72 @@ fn sets(r: &Req) -> Option<&'static str> {
 ///
 /// None when the call printed neither, as a guard that refused prints nothing. In a call with two
 /// marks, one refused and one cut whole, the refused one reads as cut too.
-fn mark_of(said: &str, at: usize) -> Option<(String, bool)> {
+fn mark_of(said: &str, at: usize, pane: &str) -> Option<(String, bool, bool)> {
     let head = format!("{MARK}{at}:");
     let Some(rest) = said.lines().find_map(|l| l.strip_prefix(head.as_str())) else {
-        return said.lines().any(str::is_empty).then(|| (String::new(), false));
+        return said.lines().any(str::is_empty).then(|| (String::new(), false, true));
     };
-    let (state, pid) = rest.rsplit_once(':').unwrap_or((rest, ""));
-    Some((state.to_string(), !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())))
+    let (rest, pid) = rest.rsplit_once(':').unwrap_or((rest, ""));
+    let (state, id) = rest.rsplit_once(':').unwrap_or((rest, ""));
+    let whole = !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+    Some((state.to_string(), whole, crate::data::pane_answer(pane, id).is_some()))
+}
+
+/// Whether a mark ([`mark_of`]) is whole with another pane id than its own: an empty one, as
+/// display-message prints for a pane that is gone ([`mark_clause`]).
+fn pane_gone(mark: &Option<(String, bool, bool)>) -> bool {
+    matches!(mark, Some((_, true, false)))
 }
 
 /// The state write of `r` on `pane` checked by its mark in `said`, its place `at` (#2719). No
 /// mark: the guard refused, and that is done. A whole mark with the state `r` sets: done. Any
 /// other mark, a state the set did not leave or a mark tmux's format time limit cut, is a cut: it
-/// writes one line in the log and sends the guarded call alone again ([`resend`]), never the
-/// pane writes, the own part or the rest of the list, under a test that also needs `@panestate` to hold what
-/// the mark showed, so a newer hook's write of a different state stays ([`resend`]). A set that
-/// did land and only lost its mark is refused by its own guard, which never passes over the state
-/// it sets. A cut mark that shows no state cannot tell whether the set landed: two cuts in one
-/// call, or a mark cut whole, which is the verb's error, a false alarm when only the mark was cut,
-/// and is not sent again. Up to
+/// writes one line in the log ([`crate::data::cut_line`], `state write`) and sends the guarded
+/// call alone again ([`resend`]), never the pane writes, the own part or the rest of the list,
+/// under a test that also needs `@panestate` to hold what the mark showed, so a newer hook's
+/// write of a different state stays ([`resend`]). A set that did land and only lost its mark is
+/// refused by its own guard, which never passes over the state it sets. A cut mark that shows no
+/// state cannot tell whether the set landed: two cuts in one call, or a mark cut whole, which is
+/// the verb's error, a false alarm when only the mark was cut, and is not sent again. Up to
 /// [`crate::data::READ_TRIES`] calls in all, and a cut on the last one is the error. A mark whose
 /// state is neither empty nor a word a state write leaves is the error at once, as it never goes
 /// into a guard's format. A resend tmux refuses or does not answer is the error too, and like the
-/// others it ends no list ([`Report`]).
+/// others it ends no list ([`Report`]). A whole mark with no pane id, a recount's too, says the pane
+/// is gone ([`pane_gone`]), and nothing is sent again (#810).
 fn settle(pane: &str, r: &Req, now: Option<u64>, said: &str, at: usize) -> Report {
-    let want = sets(r)?;
     let tries = crate::data::READ_TRIES;
-    let mut seen = mark_of(said, at);
+    let mut seen = mark_of(said, at, pane);
     for n in 1..=tries {
+        if pane_gone(&seen) {
+            return Some(crate::data::no_pane(pane));
+        }
+        let want = sets(r)?;
         let shown = match seen {
             None => return None,
-            Some((s, true)) if s == want => return None,
-            Some((s, false)) if s.is_empty() => {
+            Some((s, true, _)) if s == want => return None,
+            Some((s, false, _)) if s.is_empty() => {
                 return Some(format!(
                     "tmux cut the state write of {pane} and its report, so it may not have landed"
                 ));
             }
-            Some((s, _)) => s,
+            Some((s, _, _)) => s,
         };
         if !["", "running", "needs-input", "done", "error"].contains(&shown.as_str()) {
             return Some(format!(
                 "the state write of {pane} found @panestate holding {shown:?}, which no state write leaves"
             ));
         }
+        crate::data::cut_line("state write", Some(pane), n);
         if n == tries {
             return Some(format!("tmux cut the state write of {pane} {tries} times"));
         }
-        crate::data::log(&format!("tmux cut the state write {pane}, try {n} of {tries}"));
         let mark = Some(Mark {
             at: 0,
             held: Some(shown.as_str()),
         });
         // the first call's body already refreshed the own part's @cockpit_fg, so the resend has no more
         match sent(&call_with(pane, r, now, "", mark)) {
-            Ok(said) => seen = mark_of(&said, 0),
+            Ok(said) => seen = mark_of(&said, 0, pane),
             Err(e) => return Some(e),
         }
     }
@@ -1319,7 +1399,7 @@ pub enum Swept {
 /// `@cockpit_sweep_seq` meanwhile, so the newest one of a burst walks, after the last event. A
 /// window list tmux fails is no server, and walks nothing. One that tmux gives no answer to
 /// within `TMUX_WAIT` is refused, so the sweep says it, and a batch it gives no answer to may
-/// still land, which the sweep says instead ([`WriteError`]). Each batch is sent even after one is
+/// still land, which the sweep says instead ([`crate::data::WriteError`]). Each batch is sent even after one is
 /// refused. No lock: a sweep that dies leaves the counts stale until the next event, never stuck.
 /// A session id goes quoted, as tmux's parser leaves `$<digit>` alone today and the id need not
 /// rely on it.
@@ -1379,7 +1459,6 @@ pub fn main(args: &[String]) -> i32 {
         [v, pane] if v == "recount" && is_pane_id(pane) => match recount(pane) {
             Ok(()) => 0,
             Err(e) => {
-                let e = e.refused_as(|said| format!("tmux refused the call: {said}"));
                 out::err_line(format_args!("cockpit-tui state recount: {e}"));
                 1
             }
@@ -1460,9 +1539,33 @@ mod tests {
         assert!(!e.contains("#{pid}"), "{e}");
     }
 
+    /// #810: a mark is read by its last two fields: the pid makes it whole, and a whole mark with
+    /// another pane id than its own, the empty one display-message prints for a pane that is gone,
+    /// says the pane is gone. A mark with no pid, cut or a resend's else, never does.
+    #[test]
+    fn a_whole_mark_with_no_pane_id_says_the_pane_is_gone() {
+        let m = |s: &str| mark_of(s, 0, "%3");
+        assert_eq!(m("cockpit-mark:0:running:%3:42\n"), Some(("running".into(), true, true)));
+        assert_eq!(m("cockpit-mark:0:::42\n"), Some((String::new(), true, false)));
+        assert_eq!(m("cockpit-mark:0:running:\n"), Some(("running".into(), false, false)));
+        assert_eq!(m("\n"), Some((String::new(), false, true)));
+        // cut after its pane id: the id but no pid, so not whole, and no gone pane either
+        assert_eq!(m("cockpit-mark:0:running:%3:\n"), Some(("running".into(), false, true)));
+        assert!(pane_gone(&m("cockpit-mark:0:::42\n")) && pane_gone(&m("cockpit-mark:0:running:%4:42\n")));
+        assert!(!pane_gone(&m("cockpit-mark:0:running:\n")) && !pane_gone(&m("cockpit-mark:0:running:%3:42\n")));
+        assert!(!pane_gone(&m("cockpit-mark:0:running:%3:\n")) && !pane_gone(&m("cockpit-mark:0:running:%4:\n")));
+        // a gone pane is said at once, a recount's mark too, and nothing is sent again
+        let no = Some("tmux has no pane %3".to_string());
+        assert_eq!(settle("%3", &Req::Running, None, "cockpit-mark:0:::42\n", 0), no);
+        assert_eq!(settle("%3", &Req::Recount, None, "cockpit-mark:0:::42\n", 0), no);
+        assert_eq!(settle("%3", &Req::Recount, None, "cockpit-mark:0::%3:42\n", 0), None);
+    }
+
     /// #2719: the mark adds under 100 bytes to a state call, and the largest marked call a hook
-    /// sends for its own pane stays under 12000 bytes, so the pane writes before it keep room
-    /// under the 16384 bytes tmux's client takes (`MAX_IMSGSIZE`).
+    /// sends for its own pane stays under 12200 bytes. A Stop's is the largest, 12113 bytes with
+    /// each Stop count's retest (#2774) and each sum's -q (#810). The pane writes before it keep
+    /// 4164 bytes under the 16364 argv bytes tmux 3.8's client takes: `MAX_IMSGSIZE`, 16384, less
+    /// the 16-byte imsg header and the 4-byte msg_command, each word counted with its NUL.
     #[test]
     fn a_marked_state_call_leaves_room_under_tmux_s_limit() {
         let size = |c: &[String]| c.iter().map(|w| w.len() + 1).sum::<usize>();
@@ -1481,11 +1584,11 @@ mod tests {
                 own_call("%3", r.clone(), 7, &own, None),
             );
             assert!(size(&with) - size(&without) < 100, "{r:?}: {} over {}", size(&with), size(&without));
-            assert!(size(&with) < 12_000, "{r:?}: {} bytes", size(&with));
+            assert!(size(&with) < 12_200, "{r:?}: {} bytes", size(&with));
         }
         for r in [Req::Running, Req::Wake, Req::Done, Req::Error, Req::NeedsInput] {
             let c = request_call("%3", r.clone(), Some(7), Some(0));
-            assert!(size(&c) < 12_000, "{r:?}: {} bytes", size(&c));
+            assert!(size(&c) < 12_200, "{r:?}: {} bytes", size(&c));
         }
     }
 
@@ -1509,13 +1612,24 @@ mod tests {
     fn a_sum_tests_again_after_its_write() {
         let c = put("%1", "-g", "@cockpit_fleet_nb", "nb", false);
         let test = "'#{?#{==:#{E:@cockpit_fmt_nb},#{@cockpit_fleet_nb}},1,0}'";
-        let set = "set -gF -t %1 @cockpit_fleet_nb '#{E:@cockpit_fmt_nb}'";
+        let set = "set -gqF -t %1 @cockpit_fleet_nb '#{E:@cockpit_fmt_nb}'";
         assert_eq!(
             c,
             format!(" ; if -F -t %1 {test} {{}} {{ {set} ; if -F -t %1 {test} {{}} {{ {set} }} }}")
         );
-        assert!(put("%1", "-", "@cockpit_ctx_all", "cells", true).contains("#{e|==:"));
-        assert!(put("%1", "-w", "@cockpit_win_state", "state", false).contains("{ set -wu -t %1 @cockpit_win_state }"));
+        let cells = put("%1", "-", "@cockpit_ctx_all", "cells", true);
+        assert!(
+            cells.contains("#{e|==:") && cells.contains("{ set -qF -t %1 @cockpit_ctx_all "),
+            "{cells}"
+        );
+        // #810: every set and unset carries -q, so a cut name ends only itself, and its exit 1
+        // never drops the retest or the state's mark after it
+        let win = put("%1", "-w", "@cockpit_win_state", "state", false);
+        assert!(
+            win.contains("{ set -wqF -t %1 @cockpit_win_state ") && win.contains("{ set -wqu -t %1 @cockpit_win_state }"),
+            "{win}"
+        );
+        assert!(fleet_sums("%1").contains("set -gqF -t %1 @cockpit_fleet '"), "{}", fleet_sums("%1"));
     }
 
     /// The poller's call for each state: the state set, or unset for Off over a set one, the review
@@ -1531,7 +1645,7 @@ mod tests {
             assert!(!inner.contains("@cockpit_review "), "{st:?} keeps the review mark");
             assert_eq!(inner.contains("@panestate_since 1000"), st == State::NeedsInput, "{st:?}");
             assert_eq!(inner.contains("-pqu -t %3 @panestate_ask"), st != State::NeedsInput, "{st:?}");
-            assert_eq!(inner.contains("-pu -t %3 @panestate_since"), st != State::NeedsInput, "{st:?}");
+            assert_eq!(inner.contains("-pqu -t %3 @panestate_since"), st != State::NeedsInput, "{st:?}");
             // the body, before the tail: the tail reads @cockpit_subs for the fleet's sum (NS), so
             // only a set in the body would be a write of a count
             let body = &inner[..inner.len() - tail("%3").len() - 1];
@@ -1639,8 +1753,8 @@ mod tests {
         let j = view.join(" ");
         assert!(
             j.starts_with(
-                "if-shell -F -t %3 #{!=:#{@cockpit_agentview},1} set-option -p -t %3 @cockpit_agentview 1 ; \
-                 if-shell -F -t %3 #{@cockpit_fg} set-option -pu -t %3 @cockpit_fg ; \
+                "if-shell -F -t %3 #{!=:#{@cockpit_agentview},1} set-option -pq -t %3 @cockpit_agentview 1 ; \
+                 if-shell -F -t %3 #{@cockpit_fg} set-option -pqu -t %3 @cockpit_fg ; \
                  set-option -pq -t %3 @cockpit_cfg /c ;"
             ),
             "{j}"
@@ -1653,9 +1767,12 @@ mod tests {
     #[test]
     fn a_recount_is_the_tail_under_a_test_that_reads_1() {
         let c = recount_call("%3");
-        assert_eq!(c, guard("%3", "1", &tail("%3")[3..]));
+        let mark = "display-message -p -t %3 'cockpit-mark:0:#{@panestate}:#{pane_id}:#{pid}'";
+        assert_eq!(c, guard("%3", "1", &format!("{mark}{}", tail("%3"))));
         assert_eq!(c[4], "#{?#{==:1,1},0,1}");
-        assert!(c[6].starts_with("if -F -t %3 '#{?#{==:1,1},0,1}' '' \"if -F '#{?#{==:#{@cockpit_fmt_v},"));
+        assert!(c[6].starts_with(&format!(
+            "if -F -t %3 '#{{?#{{==:1,1}},0,1}}' '' \"{mark} ; if -F '#{{?#{{==:#{{@cockpit_fmt_v}},"
+        )));
         assert!(!c[6].contains("@panestate "), "a recount writes no state");
         assert!(!c[6].contains("@cockpit_fg"), "a recount writes no fg mark");
     }
@@ -1680,8 +1797,8 @@ mod tests {
     fn a_prompt_clears_the_held_count_first_and_a_subagent_start_keeps_a_keyed_ask() {
         let run = request_call("%3", Req::Running, None, None);
         let prompt = request_call("%3", Req::Prompt, None, None);
-        assert_eq!(prompt[..7], bg_clear("%3")[..], "the unset comes first");
-        assert_eq!(prompt[7..], run[..]);
+        assert_eq!(prompt[..8], bg_clear("%3")[..], "the unset comes first");
+        assert_eq!(prompt[8..], run[..]);
         assert_eq!(
             bg_clear("%3"),
             [
@@ -1689,8 +1806,9 @@ mod tests {
                 "-F",
                 "-t",
                 "%3",
-                "#{@cockpit_bg}",
-                "set-option -pu -t %3 @cockpit_bg",
+                "#{?#{==:#{@cockpit_bg},},1,0}",
+                "",
+                "set-option -pqu -t %3 @cockpit_bg ; if -F -t %3 '#{?#{==:#{@cockpit_bg},},1,0}' {} { set-option -pqu -t %3 @cockpit_bg }",
                 ";"
             ]
         );
@@ -1772,21 +1890,25 @@ mod tests {
     }
 
     /// #2112, #323, #448, #1817: a SessionEnd's call is its own part with `@cockpit_fg` unset when
-    /// set, then its folder clauses, then off's call with no refresh. clear and resume keep the
-    /// folder, the record and the bill. A record drops the folder and its name, no record drops them
-    /// only when the folder is the hooks' own, and either then drops the hooks' folder, the record
-    /// and the bill.
+    /// set, then its folder clauses, then off's call with no refresh. The live session's own part
+    /// unsets the job marks with -q and sets `@cockpit_fg` last, with -q, only when they read empty
+    /// (#810). clear and resume keep the folder, the record and the bill. A record drops the folder
+    /// and its name, no record drops them only when the folder is the hooks' own, and either then
+    /// drops the hooks' folder, the record and the bill.
     #[test]
     fn a_session_ends_call_is_its_own_part_its_folder_and_offs_call() {
         let own = Own::default();
         let call = |e: End| own_call("%3", Req::Ended(e, None), 7, &own, None).join(" ");
-        let jobs = ["", "_name", "_state", "_session"]
-            .map(|o| format!(" ; set-option -pu -t %3 @cockpit_job{o}"))
-            .concat();
-        let refresh = format!("#{{?#{{@cockpit_fg}},0,1}} set-option -p -t %3 @cockpit_fg 7{jobs}");
+        let refresh = concat!(
+            "#{?#{@cockpit_fg},0,1} set-option -pqu -t %3 @cockpit_job ; ",
+            "set-option -pqu -t %3 @cockpit_job_name ; set-option -pqu -t %3 @cockpit_job_state ; ",
+            "set-option -pqu -t %3 @cockpit_job_session ; if -F -t %3 ",
+            "'#{?#{==:#{@cockpit_job}#{@cockpit_job_name}#{@cockpit_job_state}#{@cockpit_job_session},},1,0}' ",
+            "{ set-option -pq -t %3 @cockpit_fg 7 } ;"
+        );
         let part = own_part("%3", &own.config, own.scrub, 7).join(" ");
-        assert!(part.contains(&refresh), "{part}");
-        let part = part.replace(&refresh, "#{@cockpit_fg} set-option -pu -t %3 @cockpit_fg");
+        assert!(part.contains(refresh), "{part}");
+        let part = part.replace(refresh, "#{@cockpit_fg} set-option -pqu -t %3 @cockpit_fg ;");
         let off = request_call("%3", Req::Off(None), Some(7), None).join(" ");
         let tail = [
             "@cockpit_cwd",
@@ -1799,11 +1921,11 @@ mod tests {
         ]
         .map(|o| format!(" set-option -pqu -t %3 {o} ;"))
         .concat();
-        let dropped = "set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ;";
+        let dropped = "set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ; set-option -pqu -t %3 @cockpit_folder ;";
         assert_eq!(call(End::Keep), format!("{part} {off}"));
         assert_eq!(call(End::Back("/w".into())), format!("{part} {dropped}{tail} {off}"));
         assert_eq!(call(End::Bare), format!("{part} {dropped}{tail} {off}"));
-        let hooks = "if-shell -F -t %3 #{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0} set-option -pu -t %3 @cockpit_dir ; set-option -pu -t %3 @cockpit_folder ;";
+        let hooks = "if-shell -F -t %3 #{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0} set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ; set-option -pqu -t %3 @cockpit_folder ;";
         assert_eq!(call(End::Unrecorded), format!("{part} {hooks}{tail} {off}"));
         assert!(!off.contains("@cockpit_fg"), "{off}");
     }
@@ -1837,24 +1959,41 @@ mod tests {
         want.extend([";", "if-shell", "-F", "-t", "%3", on, run].map(String::from));
         assert_eq!(request_call("%3", Req::Stopped, Some(9), None), want);
         let more = format!(" ; {}{}", defs(), fleet_sums("%3"));
-        let subs = format!("set-option -p -t %3 @cockpit_subs 2{more}");
-        let want: Vec<String> = ["if-shell", "-F", "-t", "%3", "#{!=:#{@cockpit_subs},2}", subs.as_str(), ";"]
-            .into_iter()
-            .chain([
-                "if-shell",
-                "-F",
-                "-t",
-                "%3",
-                "#{!=:#{@cockpit_bg},3}",
-                "set-option -p -t %3 @cockpit_bg 3",
-            ])
-            .map(String::from)
-            .collect();
+        let subs_set = "set-option -pq -t %3 @cockpit_subs 2";
+        let subs = format!("{subs_set} ; if -F -t %3 '#{{?#{{==:#{{@cockpit_subs}},2}},1,0}}' {{}} {{ {subs_set} }}{more}");
+        let want: Vec<String> = [
+            "if-shell",
+            "-F",
+            "-t",
+            "%3",
+            "#{?#{==:#{@cockpit_subs},2},1,0}",
+            "",
+            subs.as_str(),
+            ";",
+        ]
+        .into_iter()
+        .chain([
+            "if-shell",
+            "-F",
+            "-t",
+            "%3",
+            "#{?#{==:#{@cockpit_bg},3},1,0}",
+            "",
+            "set-option -pq -t %3 @cockpit_bg 3 ; if -F -t %3 '#{?#{==:#{@cockpit_bg},3},1,0}' {} { set-option -pq -t %3 @cockpit_bg 3 }",
+        ])
+        .map(String::from)
+        .collect();
         assert_eq!(request_call("%3", Req::Held(2, 3), Some(9), None), want);
         let none = request_call("%3", Req::Held(0, 1), Some(9), None);
         assert_eq!(
-            none[4..6],
-            ["#{@cockpit_subs}".to_string(), format!("set-option -pu -t %3 @cockpit_subs{more}")]
+            none[4..7],
+            [
+                "#{?#{==:#{@cockpit_subs},},1,0}".to_string(),
+                String::new(),
+                format!(
+                    "set-option -pqu -t %3 @cockpit_subs ; if -F -t %3 '#{{?#{{==:#{{@cockpit_subs}},}},1,0}}' {{}} {{ set-option -pqu -t %3 @cockpit_subs }}{more}"
+                )
+            ]
         );
         assert!(!none.iter().any(|w| w.contains("@panestate ")), "a held Stop writes no state");
         // #2112: a Stop that changes the ◆ recounts the pane's sums, with no state of its own
@@ -1898,20 +2037,24 @@ mod tests {
         let c = own_call("%3", Req::Prompt, 7, &Own::default(), None);
         assert_eq!(c[..own.len()], own[..]);
         let (rest, run) = (&c[own.len()..], request_call("%3", Req::Prompt, Some(7), None));
-        let fg = " ; set-option -pq -t %3 @cockpit_fg 7";
+        let fg = concat!(
+            " ; if -F -t %3 '#{?#{==:#{@cockpit_job}#{@cockpit_job_name}#{@cockpit_job_state}#{@cockpit_job_session},},1,0}' ",
+            "{ set-option -pq -t %3 @cockpit_fg 7 }"
+        );
         assert_eq!(
-            (rest.len(), &rest[..13]),
-            (14, &run[..13]),
+            (rest.len(), &rest[..14]),
+            (15, &run[..14]),
             "the held count's unset, then the guard"
         );
-        assert!(rest[13].contains(&format!("@panestate_ask{fg} ; ")), "{rest:?}");
-        assert_eq!(rest[13].replace(fg, ""), run[13]);
+        assert!(rest[14].contains(&format!("@panestate_ask{fg} ; ")), "{rest:?}");
+        assert_eq!(rest[14].replace(fg, ""), run[14]);
         let joined = own.join(" ");
         for w in [
             "set-option -pqu -t %3 @cockpit_cfg ;",
             "set-option -pqu -t %3 @cockpit_cfg_unseen ;",
             "#{==:#{@cockpit_poll_err},with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
-            "set-option -p -t %3 @cockpit_fg 7 ; set-option -pu -t %3 @cockpit_job ;",
+            "if-shell -F -t %3 #{@cockpit_agentview} set-option -pqu -t %3 @cockpit_agentview ;",
+            "set-option -pqu -t %3 @cockpit_job_session ; if -F -t %3 '#{?#{==:#{@cockpit_job}",
         ] {
             assert!(joined.contains(w), "{w}: {joined}");
         }
@@ -1922,6 +2065,42 @@ mod tests {
             bad.contains(&format!("@cockpit_poll_err {CFG_BAD} ;")) && bad.contains("@cockpit_cfg_unseen bad ;"),
             "{bad}"
         );
+    }
+
+    /// #2774: tmux expands each set's option name as a format, and a stall can cut it to "". A plain
+    /// set then fails, and the client exits 1, so the hook read its whole call as refused and skipped
+    /// the states sent on their own. So every set and unset of the own part, of a SessionEnd's own
+    /// part and of the relay's view part carries -q: the agent view's mark, the `@cockpit_fg` unset
+    /// and the scrub's note and its take-back among them, for each config and scrub.
+    #[test]
+    fn every_set_of_the_own_and_view_parts_carries_q() {
+        let plain = |c: &[String]| -> Vec<String> {
+            let j = c.join(" ");
+            let w: Vec<&str> = j.split(' ').collect();
+            w.windows(2)
+                .enumerate()
+                .filter(|(_, s)| s[0] == "set-option" && !s[1].contains('q'))
+                .map(|(i, _)| w[i..(i + 5).min(w.len())].join(" "))
+                .collect()
+        };
+        for config in [Config::None, Config::Bad, Config::Dir("/c".into())] {
+            for scrub in [false, true] {
+                let own = Own {
+                    config: config.clone(),
+                    scrub,
+                };
+                for (what, c) in [
+                    ("own part", own_part("%3", &config, scrub, 7)),
+                    (
+                        "SessionEnd's own part",
+                        own_part_with("%3", &config, scrub, &unview("%3"), &unfg("%3")),
+                    ),
+                    ("view part", view_part("%3", &own)),
+                ] {
+                    assert_eq!(plain(&c), Vec::<String>::new(), "{what}, {config:?}, scrub {scrub}");
+                }
+            }
+        }
     }
 
     /// Each of the eight verbs names its request, and any other word, a hook-only verb included,
@@ -1998,8 +2177,8 @@ mod tests {
             }
         }
         let done = request_call("%3", Req::Done, None, None);
-        assert_eq!(done[..14], subs_clear("%3")[..], "done clears the counts first");
-        assert_eq!(done.len(), 21);
+        assert_eq!(done[..16], subs_clear("%3")[..], "done clears the counts first");
+        assert_eq!(done.len(), 23);
     }
 
     /// A request exits 0 when tmux took its call, 4 for a nested claude's, which wrote nothing, and

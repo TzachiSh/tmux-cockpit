@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Right-hand status: the pane's path and branch, or its ssh host instead.
+# Right-hand status: the pane's path, or its ssh host instead. The branch is cockpit-tui
+# bar-branch's, in @cockpit_branch (#2467).
 #   tmux-where path   <pane_pid> <pane_id>            -- cockpit.tmux's #() job, ssh panes only
-#   tmux-where branch <pane_pid> <path> -              -- cockpit.tmux's #() job, non-ssh panes
 #   tmux-where path   <pane_pid> <path> <command>      -- direct call: tests, manual use
-#   tmux-where branch <pane_pid> <path> <command>
-#   tmux-where branch --set <pane_id>                  -- the hooks' push into @cockpit_branch: the
-#                                                         branch of the pane's work folder (#2247)
 set -u
 
 mode="${1:-path}"
@@ -37,128 +34,9 @@ case "$arg3" in
         ;;
 esac
 
-# This script's folder, links followed (#1283), into lib: its libs sit in lib/ there. Asked
-# only where a lib is loaded: the redraw path reads no file it does not need (#522).
-lib_dir() {
-    lib=${BASH_SOURCE[0]}; case $lib in (*/*) ;; (*) lib=./$lib ;; esac
-    [ -L "$lib" ] && lib=$(n=0
-        while [ -L "$lib" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$lib"); do
-            case $t in (/*) lib=$t ;; (*) lib=${lib%/*}/$t ;; esac; done; printf %s "$lib")
-    lib=${lib%/*}
-}
-
-# " main", or " main ⑂feat-x" in a linked worktree. Reads .git without forking,
-# since this runs per pane on every redraw; it ignores safe.directory on purpose.
-git_label() {
-    local d=$path gd head br wt lib
-
-    while [ -n "$d" ] && [ "$d" != / ]; do
-        [ -e "$d/.git" ] && break
-        [ "${d%/*}" != "$d" ] || break   # no slash left (a relative path): the top (#488)
-        d=${d%/*}
-    done
-    [ -n "$d" ] && [ "$d" != / ] && [ -e "$d/.git" ] || return 0
-
-    if [ -d "$d/.git" ]; then
-        gd=$d/.git
-    else
-        # "gitdir: <path>", possibly relative (worktree or submodule).
-        read -r _ gd 2>/dev/null < "$d/.git" || return 0
-        gd=${gd%$'\r'}                       # a repo checked out on Windows
-        [ -n "$gd" ] || return 0
-        case "$gd" in /*) ;; *) gd=$d/$gd ;; esac
-    fi
-    [ -r "$gd/HEAD" ] || return 0
-    read -r head 2>/dev/null < "$gd/HEAD" || return 0
-    # read never strips \r, which would land raw in the status line.
-    head=${head%$'\r'}
-
-    case "$head" in
-        'ref: refs/heads/'*) br=${head#ref: refs/heads/} ;;
-        'ref: '*)            br=${head#ref: } ;;
-        *)
-            # Detached: git picks the short-hash width. The repo is the agent's,
-            # so its config must not get to run a command. tmux's environment may
-            # hold a dotfiles setup's GIT_DIR, which would print another repo's
-            # hash. The lib is read here, not at the top, on purpose: the redraw
-            # path reads no file it does not need (#522). Unloaded: no hash.
-            lib_dir
-            # shellcheck source=lib/git-env.sh
-            . "$lib/lib/git-env.sh" || return 0
-            br=$(git -c core.fsmonitor= -c core.hooksPath=/dev/null -C "$path" rev-parse --short HEAD 2>/dev/null) || return 0
-            [ -n "$br" ] || return 0
-            br="@$br" ;;
-    esac
-    [ -n "$br" ] || return 0
-
-    case "$gd" in
-        */worktrees/*) wt=${gd##*/worktrees/}; printf ' %s ⑂%s' "${br:0:20}" "${wt:0:14}" ;;
-        *)             printf ' %s' "${br:0:24}" ;;
-    esac
-}
-
-# The bar reads the branch from a pane option, so no redraw runs a shell. Hooks call
-# this on focus changes and prompts; the write is compare-then-set, since every
-# set-option redraws. The format blanks it for an ssh pane. The folder is the pane's work
-# folder, the one the board's row names: lib/workdir.sh's pane_workdir (#2247).
-if [ "$mode" = branch ] && [ "$pid" = --set ]; then
-    # lib/pane.sh's is_pane first (#2530): a value it refuses, %1x too, would reach -t below. The
-    # hooks pass #{pane_id}, which is_pane always takes, so only a call by hand meets the refusal:
-    # it goes to stderr for that caller, and the exit stays 0. A lib/pane.sh that cannot load is
-    # said on the client through lib/fmt.sh's load_fault, as agent-context's ctx_fault says one:
-    # fmt.sh is loaded for that fault alone, and one without fmt.sh says nothing.
-    lib_dir
-    # shellcheck source=lib/pane.sh
-    . "$lib/lib/pane.sh" 2>/dev/null || {
-        # shellcheck source=lib/fmt.sh
-        . "$lib/lib/fmt.sh" 2>/dev/null &&
-            load_fault "tmux-where branch --set" pane.sh "@cockpit_branch is unchanged"
-        exit 0
-    }
-    is_pane "$arg3" || {
-        pane_refusal "tmux-where branch --set" "$arg3" "@cockpit_branch is unchanged" >&2
-        exit 0
-    }
-    # lib/workdir.sh after is_pane, so a refused id forks no board. One that cannot load is said
-    # on the client as pane.sh's is. Its lib/tui.sh loads lib/fmt.sh, which the write below needs.
-    # shellcheck source=lib/workdir.sh
-    . "$lib/lib/workdir.sh" 2>/dev/null || {
-        # shellcheck source=lib/fmt.sh
-        . "$lib/lib/fmt.sh" 2>/dev/null &&
-            load_fault "tmux-where branch --set" workdir.sh "@cockpit_branch is unchanged"
-        exit 0
-    }
-    # NUL-read: a worktree's name in the label may hold a newline.
-    IFS= read -r -d '' cur < <(tmux display-message -p -t "$arg3" '#{@cockpit_branch}' 2>/dev/null)
-    cur=${cur%$'\n'}
-    path=$(pane_workdir "$arg3"); rc=$?
-    case $rc in
-        0) ;;
-        # A board tui_state refuses gives no pane a folder: the branch is cleared, compare-then-set,
-        # and nothing is said, since the load hint names the refusal (#2247). A cockpit-tui workdir
-        # that ran past its bound or failed (4, 5) gives no folder either, and is cleared the same
-        # way, unsaid: this runs on every focus change (#2640).
-        3|4|5) [ -z "$cur" ] || tmux set-option -pu -t "$arg3" @cockpit_branch 2>/dev/null; exit 0 ;;
-        # The pane went between the hook and the read, or tmux failed the read: nothing is written.
-        *) exit 0 ;;
-    esac
-    [ -n "$path" ] || exit 0
-    b=$(git_label); b=${b# }
-    [ "$b" = "$cur" ] && exit 0
-    if [ -n "$b" ]; then
-        # A label that ends in ; (a branch cut at 24, a worktree name at 14) keeps it through
-        # lib/fmt.sh's cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
-        # command, and the label then never read back the same, so each hook wrote it again
-        # (#1908).
-        tmux set-option -p -t "$arg3" @cockpit_branch "$(cockpit_key_arg "$b")" 2>/dev/null
-    else tmux set-option -pu -t "$arg3" @cockpit_branch 2>/dev/null; fi
-    exit 0
-fi
-
 if [ -n "$cmd" ] && [ "$cmd" != ssh ]; then
     case "$mode" in
         path)   tildify "$path"; printf ' %s' "$shown" ;;
-        branch) git_label ;;
     esac
     exit 0
 fi
@@ -237,17 +115,15 @@ ssh_target() {
 if ssh_cmd; then
     case "$mode" in
         path)   printf ' 󰢹 '; ssh_target ;;
-        branch) printf '' ;;                # local branch is meaningless here
     esac
     exit 0
 fi
 
 # No /proc or the pid exited, but tmux says ssh: never fall back to
-# this machine's path and branch.
+# this machine's path.
 if [ "$cmd" = ssh ]; then
     case "$mode" in
         path)   printf ' 󰢹 ssh' ;;
-        branch) printf '' ;;
     esac
     exit 0
 fi
@@ -256,6 +132,5 @@ case "$mode" in
     path)
         tildify "$path"; printf ' %s' "$shown"
         ;;
-    branch) git_label ;;
 esac
 exit 0

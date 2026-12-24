@@ -321,7 +321,7 @@ fn snap_of(fresh: bool, fail: Option<ReadFail>) -> Snapshot {
 }
 
 fn failed(word: &str, err: TmuxError) -> ReadFail {
-    ReadFail { word: word.into(), err }
+    ReadFail::Call { word: word.into(), err }
 }
 
 /// #2378: the reads keep how the newest fetch failed, for the lost card to name. A capture reads

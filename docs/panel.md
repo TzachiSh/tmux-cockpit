@@ -318,9 +318,8 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   `:(exclude,literal)` pathspec matches. `tmux-review`, its diff engine and
   `tmux-branch` unset both lists through `scripts/lib/git-env.sh`, a copy
   that `tui/tests/gitsafe_env.rs` pins, so a popup reads the repo the row
-  counts (#730). `tmux-where` does too before the status line's detached
-  hash, and `tui-fetch` before it reads the origin gh downloads from
-  (#522). Then
+  counts (#730). `tui-fetch` does too before it reads the origin gh
+  downloads from (#522). Then
   the root is kept only if it holds the pane's folder and its own `.git`, a
   folder or a `gitdir:` file, is the repo's git dir. Otherwise it is the
   pane's folder. A linked worktree, a submodule and a separate git dir pass.
@@ -1155,9 +1154,9 @@ offered: without it `?` leaves a note and the viewer stays, so a launcher that
 reads only `edit` never loses the screen to it. `tmux-open-path` sets it on the
 viewer's command alone, checks the line (`ask`, then two numbers from 1 with no
 leading zero, the first not past the second, and nothing else), and runs
-`cockpit-panel -p <pane> --ask <file> <a> <b>` by its own path in the same
-popup, with the file and the pane its own, never the viewer's. When the panel
-closes, the viewer opens again at line `a`. See
+`cockpit-panel -p <pane> -c <client> --ask <file> <a> <b>` by its own path in
+the same popup, with the file, the pane and the client its own, never the
+viewer's. When the panel closes, the viewer opens again at line `a`. See
 [Asking about code](#asking-about-code).
 `esc` clears the selection before the matches, and the help moved from `?` to
 `h` and `F1`. A tap and a release, then a press, a drag and a release, select
