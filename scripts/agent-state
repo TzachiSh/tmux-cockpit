@@ -61,7 +61,8 @@
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
 #                                          acct-note has run-shell run when the account closes
 #          agent-state account-mod <pane-id> loaded|held|on <account>|refused <account> <why>
-#                                          what the account mod saw (#1817)
+#                                          what the account mod saw (#1817); also draft 0|1|-,
+#                                          its draft mark (#2673)
 #          agent-state dir <path> [pane-id]   <path> as the pane's folder set by hand, and its
 #                                          name published with it: cockpit-tui's workdir --set
 #                                          (#2118)
@@ -248,23 +249,28 @@ account-auto|account-auto-all)
 # So does an answer tui_stale reads as a board older than the plugin, one with no --set (#2118).
 # Else the verb's stderr and exit are handed on: 2 and one line for a <path> that is not an
 # absolute path to a folder that is there, or holds a control character. It prints no stdout.
-# account-mod <pane> loaded|held|on <account>|refused <account> <why>: what the cockpit-events mod's
-# account module (mods/cockpit-events/hooks/account.js, #1817) saw, on that pane alone. loaded and
-# held are @cockpit_bill_mod: the mod got the engine's requests, or Claude Code's built-in guard
-# keeps them from it (#2331). loaded names the claude it was written for (#2290), as
-# "loaded <pid>:<start>": the claude the CLAUDE_PID in its environment names, which the mod hands
-# it from $.process.hookEnv() (#2646), as cockpit-tui's accounts claude prints it. accounts switch
-# takes the mod's way only while the pane runs that claude. With no CLAUDE_PID, or one that names
-# no process, it writes no loaded mark: it says why and exits 1, and the switch restarts the pane,
-# whose mark names no claude. An answer of accounts claude that tui_stale reads as a board older
-# than the plugin, and any other exit of it, write no mark, say so and exit 2. held
-# also unsets the pane's bill, its file and what the mod said, as no request goes out on that bill.
+# account-mod <pane> loaded|held|on <account>|refused <account> <why>|draft 0|1|-: what the
+# cockpit-events mod's account module (mods/cockpit-events/hooks/account.js, #1817) saw, on that
+# pane alone. loaded and held are @cockpit_bill_mod: the mod got the engine's requests, or Claude
+# Code's built-in guard keeps them from it (#2331). loaded names the claude it was written for
+# (#2290), as "loaded <pid>:<start>": the claude the CLAUDE_PID in its environment names, which
+# the mod hands it from $.process.hookEnv() (#2646), as cockpit-tui's accounts claude prints it.
+# accounts switch takes the mod's way only while the pane runs that claude. With no CLAUDE_PID, or
+# one that names no process, it writes no loaded mark: it says why and exits 1, and the switch
+# restarts the pane, whose mark names no claude. An answer of accounts claude that tui_stale reads
+# as a board older than the plugin, and any other exit of it, write no mark, say so and exit 2.
+# held also unsets the pane's bill, its file and what the mod said, as no request goes out on that
+# bill.
 # It writes first, each of the four sets twice with -q, then checks the write through tui_panes
 # (#2774): 0 when the pane holds held and none of the bill, 1 when tmux lists no such pane or the
 # pane's options did not take the write, naming those options and no value, and 4 when the check
 # cannot run: a lib that did not load, or a listing the board refuses or fails, an older board's
 # among them. on and refused are @cockpit_bill_said: a request went out on the account's token, or
-# the mod refused that token and why.
+# the mod refused that token and why. draft 0 and draft 1 are @cockpit_draft (#2673), the mod's
+# draft mark: the prompt box empty or holding text, as "<0|1> <pid>:<start>" for the claude the
+# CLAUDE_PID names, as loaded names it, with loaded's exits 1 and 2; draft - unsets it. Its sets
+# go twice with -q in one call that reads the mark back: a tmux that fails, or a mark that is not
+# the one written, says what it reads and exits 4.
 # Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
 # then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
 # TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing
@@ -285,10 +291,12 @@ account-mod)
         4:on) am_opt=@cockpit_bill_said am_val="on $am_acct" ;;
         5:refused) am_opt=@cockpit_bill_said am_val="refused $am_acct $5"
             case $5 in ''|*[[:cntrl:]]*) am_acct= ;; esac ;;
+        4:draft) am_opt=@cockpit_draft am_val=$4
+            case $4 in 0|1|-) ;; *) am_opt= ;; esac ;;
         *) am_opt= ;;
     esac
     if [ -z "$pane" ] || [ -z "$am_opt" ] || { [ $# -gt 3 ] && [ -z "$am_acct" ]; }; then
-        printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>\n' >&2
+        printf 'agent-state account-mod: usage: account-mod %%N loaded|held|on <account>|refused <account> <why>|draft 0|1|-\n' >&2
         exit 1
     fi
     # #2797: a claude -p that a turn's Bash runs inherits the pane's TMUX_PANE and loads the mod
@@ -320,22 +328,45 @@ account-mod)
            printf 'agent-state account-mod: %s, so %s was not written\n' "$REPLY" "$3" >&2
            exit 2 ;;
     esac
-    if [ "$am_val" = loaded ]; then
+    # loaded, and draft's 0 and 1 (#2673), name the claude they were written for.
+    if [ "$am_val" = loaded ] || { [ "$3" = draft ] && [ "$am_val" != - ]; }; then
         am_cl=$("$COCKPIT_TUI_BIN" accounts claude 2>&1)
         am_rc=$?
         if tui_stale "$am_rc" /dev/stdin <<< "$am_cl"; then
             stale_fix
-            printf 'agent-state account-mod: %s, so loaded was not written\n' "$REPLY" >&2
+            printf 'agent-state account-mod: %s, so %s was not written\n' "$REPLY" "$3" >&2
             exit 2
         fi
         case $am_rc in
-            0) am_val="loaded $am_cl" ;;
-            1) printf 'agent-state account-mod: %s, so loaded was not written\n' "${am_cl%%$'\n'*}" >&2
+            0) am_val="$am_val $am_cl" ;;
+            1) printf 'agent-state account-mod: %s, so %s was not written\n' "${am_cl%%$'\n'*}" "$3" >&2
                exit 1 ;;
-            *) printf 'agent-state account-mod: cockpit-tui accounts claude exited %s: %s, so loaded was not written\n' \
-                   "$am_rc" "${am_cl%%$'\n'*}" >&2
+            *) printf 'agent-state account-mod: cockpit-tui accounts claude exited %s: %s, so %s was not written\n' \
+                   "$am_rc" "${am_cl%%$'\n'*}" "$3" >&2
                exit 2 ;;
         esac
+    fi
+    # #2673: the draft mark, each set twice with -q in one call, as tmux's format time limit can cut
+    # an option's name and lose that set while one call takes one cut (#2774). - unsets it. -q also
+    # hides a set that both cuts lost, so the same call reads the mark back, and a mark that is not
+    # the one written exits 4: the mod then takes it as not written.
+    if [ "$3" = draft ]; then
+        am_want=$am_val
+        if [ "$am_val" = - ]; then
+            am_want=
+            am_got=$(tmux set-option -pqu -t "$pane" "$am_opt" \; set-option -pqu -t "$pane" "$am_opt" \; \
+                display-message -p -t "$pane" "#{$am_opt}")
+        else
+            am_got=$(tmux set-option -pq -t "$pane" "$am_opt" "$am_val" \; \
+                set-option -pq -t "$pane" "$am_opt" "$am_val" \; display-message -p -t "$pane" "#{$am_opt}")
+        fi
+        am_rc=$?
+        if [ "$am_rc" != 0 ] || [ "$am_got" != "$am_want" ]; then
+            printf 'agent-state account-mod: tmux exited %s and reads [%s] on %s, so draft %s was not written\n' \
+                "$am_rc" "$am_got" "$pane" "$4" >&2
+            exit 4
+        fi
+        exit 0
     fi
     if [ "$am_val" = held ]; then
         # #2774: tmux expands an option's name as a format, and its format time limit can cut it,

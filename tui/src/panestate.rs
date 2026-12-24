@@ -625,7 +625,9 @@ fn held_unset(pane: &str) -> String {
 /// claude recorded and restored it (#2774). Then `@cockpit_cwd`, the record and
 /// `@cockpit_claude_pid` go (#2711: a mark left behind would outlive the claude it names), and
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
-/// them again, and a loaded mark left behind would bill a new claude without the mod.
+/// them again, and a loaded mark left behind would bill a new claude without the mod. Its draft
+/// mark goes too (#2673): a `0` left behind would let auto mode restart a new claude without the
+/// mod while someone types in it.
 fn end_part(pane: &str, end: &End) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
     let mut c = match end {
@@ -651,7 +653,7 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
     };
     for o in ["@cockpit_cwd", "@cockpit_dir_before", "@cockpit_claude_pid"]
         .into_iter()
-        .chain(crate::data::BILL)
+        .chain(crate::data::MOD_RECORD)
     {
         c.extend(unset(o));
     }
@@ -2045,6 +2047,7 @@ mod tests {
             "@cockpit_bill_file",
             "@cockpit_bill_mod",
             "@cockpit_bill_said",
+            "@cockpit_draft",
         ]
         .map(|o| format!(" set-option -pqu -t %3 {o} ;"))
         .concat();
