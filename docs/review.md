@@ -24,15 +24,15 @@ bound, exits with any status but 0, 3 and 4 (an older board's exit 1 among them)
 or prints anything but an absolute path, tmux-review reviews nothing and
 says `cockpit-tui workdir took over 3 s for the pane %N` or `cockpit-tui workdir
 did not answer as the plugin needs for the pane %N: cockpit-tui is older than the
-plugin: run make tui`: in a message for `r`, on stderr with exit 1 for
+plugin: run make tui`: in a message on the board's client for `r`, on stderr with exit 1 for
 `--request` and with exit 4 for `--dir` (#2640). A binary that is missing, will
 not run, does not answer
 `--version` within 2 s or is below `TUI_MIN` is not asked, nor is any with no `timeout` on PATH:
 tmux-review says `tui_refusal`'s
 line on stderr and exits 5 in every mode that reads a pane (none, `--delta`, `--request`,
 `--dir`, and `--loop` when it has a pane), and reviews nothing. `--deliver` exits 5
-too, and says the line in a message that names where the comments are kept, as its other
-refusals do. The
+too, and says the line to its client in a message that names where the comments are kept, as
+its other refusals do. The
 call is bounded by `timeout 3`. An
 agent pane with no session id is the one case left apart: `workdir` does not run
 `claude agents` to find its transcript, so it gets its launch dir, where the
@@ -98,9 +98,9 @@ pane's tree still differs from its review base, in the same tmux call as the tur
 16384 bytes tmux's client takes. A `Stop` that hands a queued review over flags nothing, and the
 pane ends `running`, as the review starts another turn. The same plugin drains the queue in the
 same process, before the `◆`: it knows a queued review by `@cockpit_review_queued` in its one
-read, and its one drain call decides inside tmux, so no other hook reads the option between the
-drain and the `◆`. A buffer gone while the option is still set is a lost hand-over: the plugin
-says so and flags the pane as for a `Stop` with nothing queued. The plugin's grant is the
+read, and the drain's first call decides inside tmux whether the option still names that
+review. A buffer gone while the option is still set is a lost hand-over: the plugin says so and
+flags the pane as for a `Stop` with nothing queued. The plugin's grant is the
 `Stop`'s, on the pane's options, the sums, the board's wake and `review/`. When tmux refuses
 the first call, the hook fails with tmux's words and sends no recount, which only reads what
 that call wrote. A `--delta` that cannot tell, or gives no answer within 4 s, leaves the mark
@@ -295,19 +295,26 @@ still reachable by a keypress instead of by memory. The mark clears the
 moment the agent starts working again (pressing Enter is what fires the
 prompt's hook, which writes `running`), so it never outlives the thing it describes.
 
-**A delivery into a busy pane is queued, not refused.** When the target is
-running or sitting on a permission prompt, nothing is pasted: the composed review waits in a tmux
-buffer, `cockpit-review-N` for pane `%N`, and the pane is armed with `@cockpit_review_queued`, which
-names it. The review-gate plugin under `agent-state sub-reconcile` hands that text to the agent at
-its next turn end as `hookSpecificOutput.additionalContext` on stdout, which the transcript shows as
-Stop hook feedback rather than a hook error, and the option is disarmed before the hook speaks, so a
+**A delivery into a busy pane is queued, not refused.** When the target is running or sitting on a
+permission prompt, nothing is pasted: the composed review waits in a tmux buffer, `cockpit-review-N`
+for pane `%N`, and the pane is armed with `@cockpit_review_queued`, which names it. The review-gate
+plugin under `agent-state sub-reconcile` hands that text to the agent at its next turn end as
+`hookSpecificOutput.additionalContext` on stdout, which the transcript shows as Stop hook feedback
+rather than a hook error. The hook hands it over only once tmux deleted the drain's copy of it, so a
 queued review is handed over once and never repeated. A review of over 2048 bytes is pasted as a
 pointer to a file, but the queued text is the whole review. It costs no keystrokes: no paste, no
 Enter, no focus change, and the turn boundary is the hook itself. A queued review whose buffer is
 gone by then, as a `delete-buffer` or a server's restart leaves it, is lost: the drain says so on
-the pane's client, by the pane's label, or its id and why tmux gave no label. The drain checks the
-option and takes the buffer in one tmux call, so a review that a paste or a newer queue takes
-meanwhile is neither said lost nor deleted.
+the pane's client, by the pane's label, or its id and why tmux gave no label. The drain takes the
+review in two tmux calls (#2817). The take checks the option and, in the same call, points it at a
+copy of the buffer named for this drain and prints it, so a review that a paste or a newer queue
+takes meanwhile is neither said lost nor deleted. The release deletes that copy, then unsets the
+option while it still names the copy, so a review queued since keeps its option. The text is handed
+over only when tmux answered the release. A take tmux does not answer within 2 s leaves the review
+for the next Stop, even when tmux runs it late. A release tmux does not answer hands nothing over,
+and the line names `delivered.md`, as tmux may still run it and delete the copy. When another Stop
+or a session's end took the copy first, the Stop says so and hands nothing over.
+[Troubleshooting](troubleshooting.md) lists each line.
 
 That drain is the hook's job and nothing else does it. An observed or `off` review-gate plugin,
 or `COCKPIT_READONLY`, drains nothing. Without `agent-state sub-reconcile` installed
@@ -341,9 +348,11 @@ A queue mark left with no buffer under it and no staged buffer, as when cuts end
 both of its unsets in a paste, cannot be told either: the mark goes and the
 message is the same. That message
 and a refusal keep the batch: the comment store is left on disk, and the message names it
-along with the `--deliver <pane> <store>` that re-sends it, spelled with the
+along with the `--deliver '' <pane> <store>` that re-sends it, spelled with the
 script's own resolved path, not a bare `tmux-review`, so it pastes back even
-from a plugin-only install where nothing is on `$PATH` yet.
+from a plugin-only install where nothing is on `$PATH` yet. Each of `--deliver`'s lines goes to
+the client its first word names, the one whose key ran the review (#2630); the `''` the
+message spells is no client, so a delivery run by hand says its lines on the terminal's stderr.
 
 The paste is gated a second time inside tmux, in the same command-queue item,
 because the shell's own check is a ~50 ms-stale snapshot: a pane that stops
