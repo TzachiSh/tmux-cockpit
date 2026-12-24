@@ -584,7 +584,8 @@ pub enum End {
     Back(String),
     /// The record names no folder: the folder and its name go.
     Bare,
-    /// No record, as a session begun before #323 leaves: the folder and its name go only when the
+    /// No record, `@cockpit_dir_before` unset, as a session begun before #323 leaves, and as a
+    /// second SessionEnd finds once the first dropped it: the folder and its name go only when the
     /// folder is the hooks' own, `@cockpit_cwd`, as the hooks write the two together.
     Unrecorded,
 }
@@ -600,7 +601,11 @@ pub fn ended_unset(pane: &str) -> String {
 /// A SessionEnd's folder clauses for `end`, each ending with tmux's `;`, ahead of off's guard, as
 /// agent-state off wrote them (#323, #2116, #1817). [`End::Keep`] has none. A record drops
 /// `@cockpit_dir` and `@cockpit_folder`, and no record drops them only when `@cockpit_dir` is
-/// `@cockpit_cwd`, a test that reads 1 only when whole. Then `@cockpit_cwd`, the record and
+/// `@cockpit_cwd`, a test that reads 1 only when whole. Each of the two goes twice with -q in
+/// either case ([`crate::data::twice_q`]), as tmux expands an option's name as a format: a cut name
+/// failed a plain unset and exited the call 1, and with one -q unset it kept the ended claude's
+/// folder while `@cockpit_cwd` still went, so the pane read that folder as set by hand and the next
+/// claude recorded and restored it (#2774). Then `@cockpit_cwd`, the record and
 /// `@cockpit_claude_pid` go (#2711: a mark left behind would outlive the claude it names), and
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod. Its draft
@@ -610,9 +615,12 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
     let mut c = match end {
         End::Keep => return Vec::new(),
-        End::Back(_) | End::Bare => [unset("@cockpit_dir"), unset("@cockpit_folder")].concat(),
+        End::Back(_) | End::Bare => {
+            let folder = crate::data::twice_q(pane, &[("@cockpit_dir", None), ("@cockpit_folder", None)]);
+            folder.into_iter().chain([";"]).map(String::from).collect()
+        }
         End::Unrecorded => {
-            let undo = format!("set-option -pu -t {pane} @cockpit_dir ; set-option -pu -t {pane} @cockpit_folder");
+            let undo = crate::data::twice_q(pane, &[("@cockpit_dir", None), ("@cockpit_folder", None)]).join(" ");
             [
                 "if-shell",
                 "-F",
@@ -780,19 +788,23 @@ fn unview(pane: &str) -> [String; 2] {
 }
 
 /// `@cockpit_fg` unset, when set, so the pane may show a job next (#448): a SessionEnd's and the
-/// agent view's.
+/// agent view's. With -q (#2774): tmux expands the option name as a format, and a cut name failed
+/// a plain unset, so the client exited 1 and the hook read its whole call as refused, the states
+/// sent on their own skipped. A cut now keeps `@cockpit_fg` alone: the poller's scan drops it once
+/// the pane runs no agent after a SessionEnd (`Tick::scan`), and the next relay unsets it again.
 fn unfg(pane: &str) -> [String; 2] {
-    ["#{@cockpit_fg}".to_string(), format!("set-option -pu -t {pane} @cockpit_fg")]
+    ["#{@cockpit_fg}".to_string(), format!("set-option -pqu -t {pane} @cockpit_fg")]
 }
 
 /// The pane's view part (#174, #194, #1429, #1601), for a notification the agent view relays: the
 /// agent view's mark set when unset, and `@cockpit_fg` unset when set, as the view shows jobs now
 /// whatever session ran in the pane before. Then the config dir's clauses and the scrub's note,
-/// the own part's ([`own_part_with`]). Each clause ends with tmux's `;`.
+/// the own part's ([`own_part_with`]). Each clause ends with tmux's `;`. The mark's set carries -q,
+/// as [`unfg`] does: a cut name keeps the mark unset for the next relay to set, and fails nothing.
 fn view_part(pane: &str, own: &Own) -> Vec<String> {
     let view = [
         "#{!=:#{@cockpit_agentview},1}".to_string(),
-        format!("set-option -p -t {pane} @cockpit_agentview 1"),
+        format!("set-option -pq -t {pane} @cockpit_agentview 1"),
     ];
     own_part_with(pane, &own.config, own.scrub, &view, &unfg(pane))
 }
@@ -1114,7 +1126,8 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. Each set and unset
 /// of the sums ([`put`]) carries -q, so tmux refuses none of them for a pane gone since the event: a
 /// state that sets `@panestate` says the pane is gone by its mark ([`settle`], #810), and one with
-/// no mark (off, interrupted, input-ended, idle, a held Stop) writes nothing and usually says
+/// no mark (off, interrupted, input-ended, idle, a held Stop, a relayed agent_completed with no
+/// text) writes nothing and usually says
 /// nothing. Its plain -pu ([`off_unset`]) carries no -q, and with a client on another
 /// pane tmux can still say "no such pane" there. Nothing to send
 /// makes no call. When the first call fails, its words are the error, and no state sent alone is
@@ -1756,8 +1769,8 @@ mod tests {
         let j = view.join(" ");
         assert!(
             j.starts_with(
-                "if-shell -F -t %3 #{!=:#{@cockpit_agentview},1} set-option -p -t %3 @cockpit_agentview 1 ; \
-                 if-shell -F -t %3 #{@cockpit_fg} set-option -pu -t %3 @cockpit_fg ; \
+                "if-shell -F -t %3 #{!=:#{@cockpit_agentview},1} set-option -pq -t %3 @cockpit_agentview 1 ; \
+                 if-shell -F -t %3 #{@cockpit_fg} set-option -pqu -t %3 @cockpit_fg ; \
                  set-option -pq -t %3 @cockpit_cfg /c ;"
             ),
             "{j}"
@@ -1912,7 +1925,7 @@ mod tests {
         );
         let part = own_part("%3", &own.config, own.scrub, 7).join(" ");
         assert!(part.contains(refresh), "{part}");
-        let part = part.replace(refresh, "#{@cockpit_fg} set-option -pu -t %3 @cockpit_fg ;");
+        let part = part.replace(refresh, "#{@cockpit_fg} set-option -pqu -t %3 @cockpit_fg ;");
         let off = request_call("%3", Req::Off(None), Some(7), None).join(" ");
         let tail = [
             "@cockpit_cwd",
@@ -1926,11 +1939,11 @@ mod tests {
         ]
         .map(|o| format!(" set-option -pqu -t %3 {o} ;"))
         .concat();
-        let dropped = "set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ;";
+        let dropped = "set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ; set-option -pqu -t %3 @cockpit_folder ;";
         assert_eq!(call(End::Keep), format!("{part} {off}"));
         assert_eq!(call(End::Back("/w".into())), format!("{part} {dropped}{tail} {off}"));
         assert_eq!(call(End::Bare), format!("{part} {dropped}{tail} {off}"));
-        let hooks = "if-shell -F -t %3 #{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0} set-option -pu -t %3 @cockpit_dir ; set-option -pu -t %3 @cockpit_folder ;";
+        let hooks = "if-shell -F -t %3 #{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0} set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_dir ; set-option -pqu -t %3 @cockpit_folder ; set-option -pqu -t %3 @cockpit_folder ;";
         assert_eq!(call(End::Unrecorded), format!("{part} {hooks}{tail} {off}"));
         assert!(!off.contains("@cockpit_fg"), "{off}");
     }
@@ -2070,6 +2083,42 @@ mod tests {
             bad.contains(&format!("@cockpit_poll_err {CFG_BAD} ;")) && bad.contains("@cockpit_cfg_unseen bad ;"),
             "{bad}"
         );
+    }
+
+    /// #2774: tmux expands each set's option name as a format, and a stall can cut it to "". A plain
+    /// set then fails, and the client exits 1, so the hook read its whole call as refused and skipped
+    /// the states sent on their own. So every set and unset of the own part, of a SessionEnd's own
+    /// part and of the relay's view part carries -q: the agent view's mark, the `@cockpit_fg` unset
+    /// and the scrub's note and its take-back among them, for each config and scrub.
+    #[test]
+    fn every_set_of_the_own_and_view_parts_carries_q() {
+        let plain = |c: &[String]| -> Vec<String> {
+            let j = c.join(" ");
+            let w: Vec<&str> = j.split(' ').collect();
+            w.windows(2)
+                .enumerate()
+                .filter(|(_, s)| s[0] == "set-option" && !s[1].contains('q'))
+                .map(|(i, _)| w[i..(i + 5).min(w.len())].join(" "))
+                .collect()
+        };
+        for config in [Config::None, Config::Bad, Config::Dir("/c".into())] {
+            for scrub in [false, true] {
+                let own = Own {
+                    config: config.clone(),
+                    scrub,
+                };
+                for (what, c) in [
+                    ("own part", own_part("%3", &config, scrub, 7)),
+                    (
+                        "SessionEnd's own part",
+                        own_part_with("%3", &config, scrub, &unview("%3"), &unfg("%3")),
+                    ),
+                    ("view part", view_part("%3", &own)),
+                ] {
+                    assert_eq!(plain(&c), Vec::<String>::new(), "{what}, {config:?}, scrub {scrub}");
+                }
+            }
+        }
     }
 
     /// Each of the eight verbs names its request, and any other word, a hook-only verb included,

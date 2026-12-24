@@ -138,7 +138,8 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 /// grant or when observed. The dispatcher prints it once the writes are made, whatever they
 /// returned ([`super::dispatch::sub`]). `note` is the start note the dispatcher makes for it then, once
 /// the writes are in, and prints as its line, kept by the same rule (#2672). `calls` counts the tmux calls the plugin made itself that
-/// the trace line counts: review-gate's drain, the one write a plugin makes ([`Plugin`], #2112).
+/// the trace line counts: review-gate's drain, the one write a plugin makes ([`Plugin`], #2112), its
+/// take and its release (#2817).
 #[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
@@ -181,9 +182,9 @@ pub struct Ctx<'a> {
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans
-/// its writes and makes none, but for one: review-gate's drain, one tmux call that takes a queued
-/// review out of tmux, as the text it hands over on stdout comes from that call (#2112). Its error
-/// is its fault, and the verb is still done (#2119). The error carries no text, as the trace line
+/// its writes and makes none, but for one: review-gate's drain, which takes a queued review out of
+/// tmux and then claims it, as the text it hands over on stdout comes from its calls (#2112,
+/// #2817). Its error is its fault, and the verb is still done (#2119). The error carries no text, as the trace line
 /// names a fault by its kind alone (#2233). A panic in it is caught ([`crate::panics::in_plugin`]),
 /// so a plugin is `RefUnwindSafe`: it holds no `Cell` that panic could leave half written.
 pub trait Plugin: Sync + RefUnwindSafe {

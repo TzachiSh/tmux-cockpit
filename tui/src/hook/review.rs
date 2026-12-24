@@ -2,22 +2,28 @@
 //! pane's rewake count and concession are named by, which the review-gate plugin reads and writes
 //! at a Stop, and `cockpit-tui concede`, the write behind `review-gate --concede` (#52, #2112).
 //! The buffer a queued review waits in has one name ([`queued`]), the one
-//! scripts/lib/review-deliver.sh gives it, and the rewake cap one option ([`REWAKE_CAP`]).
+//! scripts/lib/review-deliver.sh gives it, or a drain's copy of it ([`queued_named`]), and the
+//! rewake cap one option ([`REWAKE_CAP`]).
 use super::plan::Dir;
 
 /// The tmux buffer a review queued for `pane` waits in: `cockpit-review-N`, N the pane's number,
 /// the name scripts/lib/review-deliver.sh gives it (#2112). The drain compares the pane's
-/// `@cockpit_review_queued` with it inside tmux, so the option's value never enters a command.
+/// `@cockpit_review_queued` with it, or with a drain's copy of it that [`queued_named`] checked,
+/// inside tmux, so no other value enters a command.
 pub fn queued(pane: &str) -> String {
     format!("cockpit-review-{}", pane.strip_prefix('%').unwrap_or(pane))
 }
 
-/// The pane's queued buffer when `value`, its `@cockpit_review_queued`, names it ([`queued`]), and
-/// none for any other value, so no hand-set value reaches a command (#2112). A session's end and a
-/// SessionStart off delete it by this name.
+/// The pane's queued buffer when `value`, its `@cockpit_review_queued`, names it ([`queued`]) or a
+/// drain's copy of it: that name, `-drain-` and the drain's pid in digits, which review-gate's take
+/// leaves the option naming (#2817). None for any other value, so no hand-set value reaches a
+/// command (#2112). The drain takes from it, and a session's end and a SessionStart off delete it
+/// by this name.
 pub fn queued_named(pane: &str, value: &str) -> Option<String> {
     let name = queued(pane);
-    (value == name).then_some(name)
+    let pid = value.strip_prefix(name.as_str()).and_then(|t| t.strip_prefix("-drain-"));
+    let copy = pid.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    (value == name || copy).then(|| value.to_string())
 }
 
 /// The option that caps a /goal rewake chain: the turn ends at that many Stops sent back in a row
@@ -116,6 +122,22 @@ mod tests {
         assert_eq!(queued_named("%7", "cockpit-review-7").as_deref(), Some("cockpit-review-7"));
         assert_eq!(queued_named("%7", "cockpit-review-70"), None);
         assert_eq!(queued_named("%7", ""), None);
+    }
+
+    /// #2817: a drain's copy of the pane's buffer, its name, -drain- and the drain's pid in digits,
+    /// is named too, as review-gate's take leaves the option naming it. Any other tail is not.
+    #[test]
+    fn a_drains_copy_of_the_queued_buffer_is_named_too() {
+        let named = |v: &str| queued_named("%7", v);
+        assert_eq!(named("cockpit-review-7-drain-42").as_deref(), Some("cockpit-review-7-drain-42"));
+        for v in [
+            "cockpit-review-7-drain-",
+            "cockpit-review-7-drain-4a",
+            "cockpit-review-70-drain-4",
+            "cockpit-review-7-drain-4 x",
+        ] {
+            assert_eq!(named(v), None, "{v}");
+        }
     }
 
     /// #52: the line's first 400 characters land under the pane's key in a private review/.
