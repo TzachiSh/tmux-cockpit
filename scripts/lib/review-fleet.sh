@@ -47,7 +47,7 @@ $(shq "$pane") $(shq "$store") $(shq "$dir"); then $(shq "$SELF") --done $(shq "
 # reads. A timed-out launcher leaves the popup running; running it again resumes
 # the pinned comments.
 request() {                   # <pane>
-    local pane=$1 dir root sess store pw ph rc t client
+    local pane=$1 dir root sess store pw ph rc t client why='' had=''
     is_pane "$pane" || { usage; exit 2; }
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
@@ -69,12 +69,17 @@ request() {                   # <pane>
            exit 1 ;;
     esac
     sess=$(session_dir "$pane" "$root"); store="$sess/comments.md"
+    # A folder already there may be a review still open in a popup whose launcher died, which the
+    # agent asks for again, with or without a store (after "unpin? y" it has none): a call that
+    # opens no popup removes only what it made (#2768).
+    [ ! -e "$sess" ] || had=1
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
         printf 'tmux-review: could not create %s\n' "$sess" >&2; exit 1; }
     pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
     ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
     # A killed launcher's popup still writes rc when closed: clear it first, so
-    # the rc read below is this popup's.
+    # the rc read below is this popup's. The popup's script makes rc before anything else, so
+    # an rc left empty is a popup that ended early, and no rc is no popup run (#2768).
     rm -f -- "$sess/rc"
     # -T is a tmux format, so a # in the path would expand: fesc. The command is
     # not a format (measured on 3.8). /bin/sh runs the loop's script, with the values as $1 on,
@@ -82,13 +87,23 @@ request() {                   # <pane>
     # the popup's client, so its lines are said there (say_to, #2630). popup_open judges the popup
     # by tmux's words: a refusal is said on stderr, which the agent reads, and exits 1 (#2629).
     t=${root/#"$HOME/"/\~/}
-    popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " review · requested · $t ")" -- \
-        /bin/sh -c 'REVIEW_PANE_ID=$1 REVIEW_CLIENT=$6 "$2" --loop "$3" "$4"; echo $? > "$5"' sh \
-        "$pane" "$SELF" "$root" "$store" "$sess/rc" "$client" ||
-        { printf 'tmux-review: %s\n' "$REPLY" >&2
-          # the store made above, when nothing is pinned in it, and then its folder
-          [ -s "$store" ] || rm -f -- "$store"
-          rmdir -- "$sess" 2>/dev/null; exit 1; }
+    popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " review · requested · $t ")" -- /bin/sh -c \
+        ': > "$5"; REVIEW_PANE_ID=$1 REVIEW_CLIENT=$6 "$2" --loop "$3" "$4"; echo $? > "$5"' \
+        sh "$pane" "$SELF" "$root" "$store" "$sess/rc" "$client" || why=$REPLY
+    # tmux says nothing, with exit 0, when a popup is already up where this one would open: on
+    # the client in 3.8 (cmd-display-menu.c:692-694), in the pane's window on tmux master, where
+    # the popup is a modal pane (cmd-display-menu.c:475-476 at a73616d7). No rc is no popup run,
+    # and an open popup only its likely cause, so the line names neither and says it is a guess.
+    # The agent must not close the human's popup: it asks them (#2768).
+    [ -n "$why" ] || [ -e "$sess/rc" ] || why="no review popup ran, most likely because a popup \
+is already open where it would show. Ask the human to close it, or to finish it if it is this \
+review, and run this again only when they say so"
+    [ -z "$why" ] || {
+        printf 'tmux-review: %s\n' "$why" >&2
+        # the store made above, when nothing is pinned in it, and then its folder; a folder
+        # that was already there stays, with what it holds
+        [ -n "$had" ] || { [ -s "$store" ] || rm -f -- "$store"; rmdir -- "$sess" 2>/dev/null; }
+        exit 1; }
     rc=$(cat -- "$sess/rc" 2>/dev/null); rm -f -- "$sess/rc"
     case "$rc" in
         126) printf 'tmux-review: revdiff failed\n' >&2
