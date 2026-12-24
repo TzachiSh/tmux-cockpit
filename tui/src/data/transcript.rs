@@ -274,24 +274,38 @@ fn ppid(pid: i64) -> Option<i64> {
     super::agents::stat_field(&stat, 1)?.parse().ok()
 }
 
-/// #1565: the ids of the background tasks that the transcript at `opt`, a pane's
-/// `@cockpit_transcript`, says were killed, from its last lines ([`last_lines`]) by
-/// [`killed_in`]. The path must pass the hook's rule under a projects dir ([`roots`], [`under`]),
-/// as [`file`]'s first step reads it. None when it does not, or the file cannot be read: no other
-/// lookup stands in, as a session id or a folder could name another session's file.
-pub fn killed(opt: &str) -> Option<Vec<String>> {
+/// #1565: how long the transcript must stand unwritten before the poller reads its task
+/// notifications. In the measured run Claude Code took the queued notifications into a turn of
+/// its own about 3 s after the last stop, and that turn's prompt and Stop clear the pane
+/// themselves. 5 s lets that turn come first, and stays under one tick at the poller's default
+/// 10 s: a turn that starts writes the transcript, so the poller waits again.
+const QUIET: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// #1565: the task notifications that the transcript at `opt`, a pane's `@cockpit_transcript`,
+/// queued, as (task id, status), from its last lines ([`last_lines`]) by [`task_notes_in`]. The
+/// path must pass the hook's rule under a projects dir ([`roots`], [`under`]), as [`file`]'s first
+/// step reads it. None when it does not, when the file cannot be read, and while it was written in
+/// the last [`QUIET`]: no other lookup stands in, as a session id or a folder could name another
+/// session's file.
+pub fn task_notes(opt: &str) -> Option<Vec<(String, String)>> {
     let path = roots(&super::accounts::listed()).iter().find_map(|r| under(r, opt))?;
-    Some(killed_in(&last_lines(&path)?))
+    let written = std::fs::metadata(&path).ok()?.modified().ok()?;
+    let age = SystemTime::now().duration_since(written).unwrap_or_default();
+    if age < QUIET {
+        return None;
+    }
+    Some(task_notes_in(&last_lines(&path)?))
 }
 
-/// The task ids of the killed task notifications in `tail` (#1565). Claude Code does not document
-/// this line. Measured once on 2.1.358 for a background Bash and a Monitor stopped in /tasks, which
-/// fire no hook: Claude Code queues the notification for the next turn and writes the queueing to
-/// the transcript as one line, a JSON object with `type` `queue-operation`, `operation` `enqueue`
-/// and a string `content` that starts with `<task-notification>` and holds `<task-id>ID</task-id>`
-/// and `<status>killed</status>`, the id the Stop's `background_tasks` gave the task. A line of any
-/// other shape, a dequeue or a removal, or another status names nothing.
-fn killed_in(tail: &str) -> Vec<String> {
+/// The task id and status of each queued task notification in `tail` (#1565). Claude Code calls
+/// its transcript format internal, and documents no such line. Measured once on 2.1.358 for a
+/// background Bash and a Monitor stopped in /tasks, which fire no hook: Claude Code queues the
+/// notification for the next turn and writes the queueing to the transcript as one line, a JSON
+/// object with `type` `queue-operation`, `operation` `enqueue` and a string `content` that starts
+/// with `<task-notification>` and holds `<task-id>ID</task-id>` and `<status>killed</status>`, the
+/// id the Stop's `background_tasks` gave the task. A line of any other shape, a dequeue or a
+/// removal names nothing.
+fn task_notes_in(tail: &str) -> Vec<(String, String)> {
     tail.lines()
         .filter_map(|l| {
             let v: Value = serde_json::from_str(l).ok()?;
@@ -301,9 +315,9 @@ fn killed_in(tail: &str) -> Vec<String> {
             let c = v["content"].as_str()?.strip_prefix("<task-notification>")?;
             let tag = |t: &str| {
                 let (_, from) = c.split_once(&format!("<{t}>"))?;
-                from.split_once(&format!("</{t}>")).map(|(text, _)| text)
+                from.split_once(&format!("</{t}>")).map(|(text, _)| text.to_string())
             };
-            (tag("status")? == "killed").then(|| tag("task-id").map(String::from))?
+            Some((tag("task-id")?, tag("status")?))
         })
         .collect()
 }
@@ -1257,11 +1271,11 @@ mod tests {
         }
     }
 
-    /// #1565: a killed task notification names its task, in the shape measured on Claude Code
-    /// 2.1.358 (hand-made lines). Another status, a dequeue or a removal, content that is no
+    /// #1565: a queued task notification names its task and status, in the shape measured on
+    /// Claude Code 2.1.358 (hand-made lines). A dequeue or a removal, content that is no
     /// notification or no string, and a line that is no JSON name nothing.
     #[test]
-    fn a_killed_task_notification_names_its_task_and_nothing_else_does() {
+    fn a_queued_task_notification_names_its_task_and_status_and_nothing_else_does() {
         let note = |op: &str, id: &str, status: &str| {
             let content = format!(
                 "<task-notification>\n<task-id>{id}</task-id>\n<status>{status}</status>\n<summary>s</summary>\n</task-notification>"
@@ -1281,7 +1295,8 @@ mod tests {
             r#"{"type":"queue-operation","operation":"enqueue","content":"<task-notification><task-id>b9</task-id><status>killed"#.into(),
         ]
         .join("\n");
-        assert_eq!(killed_in(&tail), ["b1", "m1"]);
-        assert_eq!(killed_in(""), Vec::<String>::new());
+        let want = [("b1", "killed"), ("b2", "completed"), ("m1", "killed")];
+        assert_eq!(task_notes_in(&tail), want.map(|(i, s)| (i.to_string(), s.to_string())));
+        assert_eq!(task_notes_in(""), Vec::<(String, String)>::new());
     }
 }

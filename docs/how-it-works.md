@@ -106,15 +106,32 @@ background shell and a monitor the poller ends the hold instead. A held `Stop`
 whose tasks are all shells and monitors records their ids in
 `@cockpit_bg_ids`. At each tick the poller reads the end of the pane's
 transcript, `@cockpit_transcript`, for a `queue-operation` line that enqueues a
-`<task-notification>` with `<status>killed</status>` and the task's id. Once
-every recorded id has one, it writes what a `Stop` with nothing held writes:
-`done`, the count and the ids unset, and auto mode's `account-auto`. The write
-runs only while the pane still holds those ids and is not `done`, `needs-input`
-or `error`, so a prompt or a `Stop` that came since keeps the pane as it is.
-Claude Code does not document that line: it was measured once, on 2.1.358, for
-a background Bash command and a Monitor (#1565). A stopped background agent
-fires a `UserPromptSubmit` and a `Stop` in the same run, which clear the pane.
-A workflow was not measured. A `Stop` that holds a subagent or a workflow
+`<task-notification>` with `<status>killed</status>` and the task's id. The
+status says the task was killed, not who killed it: a kill of Claude Code's own,
+as on low memory, ends the task the same way. The poller reads the transcript
+only once it has stood unwritten for 5 s. In the measured run Claude Code took
+the queued notifications into a turn of its own about 3 s after a stop, and that
+turn's prompt and `Stop` set the pane themselves. Once every recorded id has a
+killed line, the poller writes what a `Stop` with nothing held writes: `done`,
+the count and the ids unset, and auto mode's `account-auto`. The write runs
+only while the pane still holds those ids and is not `done`, `needs-input` or
+`error`, so a prompt or a `Stop` that came since keeps the pane as it is. A
+held id with a line of another status leaves the pane `running`, and the
+poller logs it in `tui.log` once.
+
+The poller's `done` runs no review check: the held `Stop` skipped
+`tmux-review --delta` (see the `Stop` row in
+[states.md](reference/states.md#hooks)), and the poller has no hook payload to
+run it with, so a finished diff gets its `◆` at the next `Stop`.
+
+Claude Code calls its transcript format internal
+(https://code.claude.com/docs/en/sessions) and documents no such line: it was
+measured once, on 2.1.358, for a background Bash command and a Monitor
+(#1565). A line of another shape names no task, so the pane stays held until
+the next prompt, as before. With `@cockpit_bg_poll off` no poller runs, and
+such a pane stays held the same way. A stopped background agent fires a
+`UserPromptSubmit` and a `Stop` in the same run, which clear the pane. A
+workflow was not measured. A `Stop` that holds a subagent or a workflow
 records no ids, so such a pane stays held until the next prompt, as before.
 
 The board softens a `done` that comes while a subagent or teammate still works

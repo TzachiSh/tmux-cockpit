@@ -33104,18 +33104,27 @@ avk_held() {                  # <state>: as a held Stop of shell b1 and monitor 
     : > "$AVKT"
     av_tm set-option -p -t "$AVP" @panestate "$1" \; set-option -p -t "$AVP" @cockpit_bg 2 \
         \; set-option -p -t "$AVP" @cockpit_bg_ids b1.m1; }
-avk_is() {                    # <name> <want state|count|ids>: one poll, then the pane
-    av_once none.json CLAUDE_CONFIG_DIR="$AVKC" >/dev/null
+AVKL="${AVKC%/*}/tui.log"
+avk_is() {                    # <name> <want state|count|ids> [fresh]: one poll, then the pane
+    # the poller waits for a transcript unwritten 5 s, so the lines are dated 10 s back
+    [ "${3:-}" = fresh ] || touch -d "@$(( $(date +%s) - 10 ))" "$AVKT"
+    av_once none.json CLAUDE_CONFIG_DIR="$AVKC" COCKPIT_LOG="$AVKL" >/dev/null
     is "$1" "$2" "$(avo @panestate)|$(avo @cockpit_bg)|$(avo @cockpit_bg_ids)"; }
 avk_held running; avk_note enqueue b1 killed
 avk_is "#1565: one of two held tasks stopped: the pane stays running" "running|2|b1.m1"
 avk_note enqueue m1 killed
+avk_is "#1565: both stopped in a transcript written under 5 s ago: the pane waits for claude's own turn" \
+    "running|2|b1.m1" fresh
 avk_is "#1565: both stopped: done, the count and the ids gone, as a Stop with none held" "done||"
 avk_held running
 avk_note enqueue b1 completed; avk_note enqueue x9 killed; avk_note remove b1 killed
 avk_note dequeue b1 killed; printf 'not json {\n' >> "$AVKT"; avk_note enqueue m1 killed
 avk_is "#1565: another status, a foreign id, a dequeue, a removal or a broken line ends nothing" \
     "running|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 lost; : > "$AVKL"
+avk_is "#1565: an unknown status on a held id: the pane stays running" "running|2|b1.m1"
+is "#1565: ...and the poller logs it" "1" \
+    "$(grep -cF "poll: $AVP: held task m1 has status lost, which ends no hold" "$AVKL")"
 avk_held done; avk_note enqueue b1 killed; avk_note enqueue m1 killed
 avk_is "#1565: a pane done since is refused in the server: no second done, its counts kept" \
     "done|2|b1.m1"
@@ -33129,7 +33138,7 @@ avk_is "#1565: a pane with no state is left with none" "|2|b1.m1"
 avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
 av_tm set-option -pu -t "$AVP" @cockpit_transcript
 avk_is "#1565: no transcript recorded: the pane stays running" "running|2|b1.m1"
-unset -f avk_note avk_held avk_is
+unset -f avk_note avk_held avk_is; unset AVKL
 av_tm kill-server >/dev/null 2>&1
 fi
 

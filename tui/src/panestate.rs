@@ -458,8 +458,8 @@ pub enum Req {
     /// not the work, only the subagent count, the held count and the held ids, in that order
     /// ([`counts`]). The ids are [`crate::hook::subs::Held::ids`], empty for none (#1565).
     Held(u32, u32, String),
-    /// A pane held only by shells and monitors that were each stopped in /tasks (#1565), the
-    /// poller's ([`killed`]): [`Req::Stopped`]'s writes, the held count and ids unset, done and
+    /// A pane held only by shells and monitors that were each killed (#1565), the poller's
+    /// ([`killed`]): [`Req::Stopped`]'s writes, the held count and ids unset, done and
     /// auto mode's account-auto, in one body that runs only while `@cockpit_bg_ids` still holds
     /// these ids and done's own guard passes, both read whole ([`guard_whole`]). A prompt or a Stop
     /// that came since unset or rewrote the ids, so the poller never writes done twice or over
@@ -597,15 +597,22 @@ pub enum End {
 /// option, the subagent count (#313), the held count (#1561) and the held ids (#1565). An idle
 /// body keeps them.
 pub fn ended_unset(pane: &str) -> String {
-    [
-        "@cockpit_review",
-        "@cockpit_review_queued",
-        "@cockpit_subs",
-        "@cockpit_bg",
-        "@cockpit_bg_ids",
-    ]
-    .map(|o| format!(" ; set-option -pqu -t {pane} {o}"))
-    .concat()
+    ["@cockpit_review", "@cockpit_review_queued", "@cockpit_subs"]
+        .map(|o| format!(" ; set-option -pqu -t {pane} {o}"))
+        .concat()
+        + &held_unset(pane)
+}
+
+/// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
+/// ids, `@cockpit_bg_ids` (#1565). Every clear of the one clears the other, through this list:
+/// [`held_unset`] inside a guarded body, [`bg_clear`] ahead of a prompt's guard, and [`counts`]
+/// with nothing held.
+const HELD: [&str; 2] = ["@cockpit_bg", "@cockpit_bg_ids"];
+
+/// The clauses that unset [`HELD`] inside a guarded body: off's and gone's ([`ended_unset`]) and
+/// the poller's done ([`Req::Killed`]). Each starts with tmux's ` ; `.
+fn held_unset(pane: &str) -> String {
+    HELD.map(|o| format!(" ; set-option -pqu -t {pane} {o}")).concat()
 }
 
 /// A SessionEnd's folder clauses for `end`, each ending with tmux's `;`, ahead of off's guard, as
@@ -684,10 +691,7 @@ fn kept(pane: &str, opt: &str, want: &str, more: &str) -> Vec<String> {
 /// Outside the guard, as a held pane already reads running and the guard refuses it. Each ends with
 /// tmux's `;`.
 pub fn bg_clear(pane: &str) -> Vec<String> {
-    count(pane, "@cockpit_bg", 0, "")
-        .into_iter()
-        .chain(kept(pane, "@cockpit_bg_ids", "", ""))
-        .collect()
+    HELD.iter().flat_map(|o| kept(pane, o, "", "")).collect()
 }
 
 /// A Stop's counts on `pane` (#313, #1561): `@cockpit_subs`, the subagents in flight, with the
@@ -696,10 +700,11 @@ pub fn bg_clear(pane: &str) -> Vec<String> {
 /// `ids`, which the poller reads ([`killed`], #1565). Each ends with tmux's `;`.
 fn counts(pane: &str, subs: u32, held: u32, ids: &str) -> Vec<String> {
     let more = format!(" ; {}{}", defs(), fleet_sums(pane));
+    let [bg, bg_ids] = HELD;
     count(pane, "@cockpit_subs", subs, &more)
         .into_iter()
-        .chain(count(pane, "@cockpit_bg", held, ""))
-        .chain(kept(pane, "@cockpit_bg_ids", ids, ""))
+        .chain(count(pane, bg, held, ""))
+        .chain(kept(pane, bg_ids, ids, ""))
         .collect()
 }
 
@@ -1020,7 +1025,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::Done | Req::Stopped => (DONE_WHEN.into(), set("done")),
         Req::Killed(ids) => (
             format!("#{{&&:#{{==:#{{@cockpit_bg_ids}},{ids}}},{DONE_WHEN}}}"),
-            set("done") + &format!(" ; set-option -pqu -t {pane} @cockpit_bg ; set-option -pqu -t {pane} @cockpit_bg_ids"),
+            set("done") + &held_unset(pane),
         ),
         Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
         Req::Gone(m) => (
@@ -1401,27 +1406,39 @@ pub fn gone(root: &Path, pane: &str, mark: &str, glob: &str, cmd: &str) -> Optio
     (!runs_agent(glob, cmd) && mark_gone(root, mark)).then(|| call_with(pane, &Req::Gone(mark.into()), None, "", None))
 }
 
-/// #1565: the call that ends the hold of `pane` when each task it holds for was stopped in /tasks,
-/// which fires no hook. `ids` is its `@cockpit_bg_ids` and `transcript` its `@cockpit_transcript`,
-/// as the poller's scan read them. The transcript's killed task notifications
-/// ([`crate::data::transcript::killed`]) must name every id: then the call is [`Req::Killed`]'s,
-/// whose guard reads the ids again in the server. None for no ids, which leaves a pane that a
-/// subagent or a workflow holds as it was, for a transcript the hook's rule refuses or that cannot
-/// be read, and while any id has no such line.
-pub fn killed(pane: &str, ids: &str, transcript: &str) -> Option<Vec<String>> {
+/// #1565: the call that ends the hold of `pane` when each task it holds for was killed, which fires
+/// no hook, and the lines the poller logs. `ids` is its `@cockpit_bg_ids` and `transcript` its
+/// `@cockpit_transcript`, as the poller's scan read them. The transcript's task notifications
+/// ([`crate::data::transcript::task_notes`]) must name every id killed: then the call is
+/// [`Req::Killed`]'s, whose guard reads the ids again in the server. No call for no ids, which
+/// leaves a pane that a subagent or a workflow holds as it was, for a transcript the hook's rule
+/// refuses, that cannot be read or that was written too lately, and while any id has no such line.
+pub fn killed(pane: &str, ids: &str, transcript: &str) -> (Option<Vec<String>>, Vec<String>) {
     if ids.is_empty() {
-        return None;
+        return (None, Vec::new());
     }
-    held_ended(pane, ids, &crate::data::transcript::killed(transcript)?)
+    crate::data::transcript::task_notes(transcript).map_or((None, Vec::new()), |n| held_ended(pane, ids, &n))
 }
 
-/// [`killed`]'s call when `stopped`, the ids the transcript says were killed, holds each of `ids`,
-/// which are plain ids ([`crate::hook::subs::plain`]) `.` apart, as only those go into a format.
-fn held_ended(pane: &str, ids: &str, stopped: &[String]) -> Option<Vec<String>> {
-    let each = ids
-        .split('.')
-        .all(|i| crate::hook::subs::plain(i) && stopped.iter().any(|s| s == i));
-    each.then(|| call_with(pane, &Req::Killed(ids.into()), None, "", None))
+/// [`killed`]'s call when `notes`, the transcript's task notifications as (task id, status), name
+/// each of `ids` killed, which are plain ids ([`crate::hook::subs::plain`]) `.` apart, as only
+/// those go into a format. Killed says the task ended, not who ended it: a stop in /tasks and a kill
+/// of Claude Code's own write the same status. The lines are one per notification of another
+/// status for a held id with no killed one: the pane stays running, and the poller logs it.
+fn held_ended(pane: &str, ids: &str, notes: &[(String, String)]) -> (Option<Vec<String>>, Vec<String>) {
+    use crate::hook::subs::plain;
+    let killed = |i: &str| notes.iter().any(|(n, s)| n == i && s == "killed");
+    let held = |n: &str| plain(n) && ids.split('.').any(|i| i == n);
+    let odd = notes
+        .iter()
+        .filter(|(n, _)| held(n) && !killed(n))
+        .map(|(n, s)| {
+            let s = if plain(s) { s.as_str() } else { "that is not plain" };
+            format!("{pane}: held task {n} has status {s}, which ends no hold")
+        })
+        .collect();
+    let each = ids.split('.').all(|i| plain(i) && killed(i));
+    (each.then(|| call_with(pane, &Req::Killed(ids.into()), None, "", None)), odd)
 }
 
 /// The heal (#2711): [`gone`]'s call for each pane with a state and a mark whose claude is gone
@@ -1634,10 +1651,12 @@ mod tests {
     }
 
     /// #2719: the mark adds under 100 bytes to a state call, and the largest marked call a hook
-    /// sends for its own pane stays under 12200 bytes. A Stop's is the largest, 12113 bytes with
-    /// each Stop count's retest (#2774) and each sum's -q (#810). The pane writes before it keep
-    /// 4164 bytes under the 16364 argv bytes tmux 3.8's client takes: `MAX_IMSGSIZE`, 16384, less
-    /// the 16-byte imsg header and the 4-byte msg_command, each word counted with its NUL.
+    /// sends for its own pane stays under 12400 bytes. A Stop's is the largest, 12301 bytes with
+    /// each Stop count's retest (#2774), each sum's -q (#810) and the held ids' unset, 188 bytes
+    /// (#1565). The pane writes before it keep about 4060 bytes under the 16364 argv bytes tmux
+    /// 3.8's client takes: `MAX_IMSGSIZE`, 16384, less the 16-byte imsg header and the 4-byte
+    /// msg_command, each word counted with its NUL. A held Stop with the most ids, 16 of 81 bytes,
+    /// and the poller's done over them stay under it too (#1565).
     #[test]
     fn a_marked_state_call_leaves_room_under_tmux_s_limit() {
         let size = |c: &[String]| c.iter().map(|w| w.len() + 1).sum::<usize>();
@@ -1656,12 +1675,20 @@ mod tests {
                 own_call("%3", r.clone(), 7, &own, None),
             );
             assert!(size(&with) - size(&without) < 100, "{r:?}: {} over {}", size(&with), size(&without));
-            assert!(size(&with) < 12_200, "{r:?}: {} bytes", size(&with));
+            assert!(size(&with) < 12_400, "{r:?}: {} bytes", size(&with));
         }
         for r in [Req::Running, Req::Wake, Req::Done, Req::Error, Req::NeedsInput] {
             let c = request_call("%3", r.clone(), Some(7), Some(0));
-            assert!(size(&c) < 12_200, "{r:?}: {} bytes", size(&c));
+            assert!(size(&c) < 12_400, "{r:?}: {} bytes", size(&c));
         }
+        let ids = (0..crate::hook::subs::IDS_MAX)
+            .map(|i| format!("{i:0>w$}", w = crate::hook::subs::ID_MAX))
+            .collect::<Vec<_>>()
+            .join(".");
+        let held = own_call("%3", Req::Held(0, 16, ids.clone()), 7, &own, Some(0));
+        assert!(size(&held) < 12_400, "a held Stop with the most ids: {} bytes", size(&held));
+        let done = request_call("%3", Req::Killed(ids), None, None);
+        assert!(size(&done) < 12_400, "the poller's done over them: {} bytes", size(&done));
     }
 
     /// POSIX cksum's own check values: the empty text, and 123456789 as `printf` hands it over.
@@ -2112,14 +2139,41 @@ mod tests {
     /// or rewrote the ids or wrote done, keeps the pane as it is.
     #[test]
     fn a_held_pane_leaves_running_only_when_each_held_task_was_killed() {
-        let killed = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(held_ended("%3", "b1.m1", &killed(&["b1"])), None, "one still runs");
-        assert_eq!(held_ended("%3", "b1.m1", &killed(&["x9", "b1"])), None, "a foreign id ends nothing");
-        assert_eq!(held_ended("%3", "b1.m1", &killed(&[])), None);
+        let notes = |n: &[(&str, &str)]| n.iter().map(|(i, s)| (i.to_string(), s.to_string())).collect::<Vec<_>>();
+        let killed = |ids: &[&str]| notes(&ids.iter().map(|i| (*i, "killed")).collect::<Vec<_>>());
+        let call = |ids: &str, n: &[(String, String)]| held_ended("%3", ids, n).0;
+        assert_eq!(call("b1.m1", &killed(&["b1"])), None, "one still runs");
+        assert_eq!(call("b1.m1", &killed(&["x9", "b1"])), None, "a foreign id ends nothing");
+        assert_eq!(call("b1.m1", &killed(&[])), None);
         let odd = "b1}#(touch x)";
-        assert_eq!(held_ended("%3", odd, &killed(&[odd])), None, "an id that is not plain");
-        assert_eq!(held_ended("%3", "", &killed(&[""])), None, "no ids");
-        let c = held_ended("%3", "b1.m1", &killed(&["m1", "x9", "b1"])).expect("both were killed");
+        assert_eq!(call(odd, &killed(&[odd])), None, "an id that is not plain");
+        assert_eq!(call("", &killed(&[""])), None, "no ids");
+        assert_eq!(
+            call("b1.m1", &notes(&[("b1", "killed"), ("m1", "completed")])),
+            None,
+            "only killed ends"
+        );
+        // another status on a held id with no killed line is logged, a foreign id's is not
+        let (c, said) = held_ended(
+            "%3",
+            "b1.m1",
+            &notes(&[("b1", "killed"), ("m1", "lost"), ("x9", "lost"), ("m1", "a b")]),
+        );
+        assert_eq!(c, None);
+        assert_eq!(
+            said,
+            [
+                "%3: held task m1 has status lost, which ends no hold",
+                "%3: held task m1 has status that is not plain, which ends no hold"
+            ]
+        );
+        assert_eq!(
+            held_ended("%3", "b1.m1", &notes(&[("b1", "completed"), ("b1", "killed")])).1,
+            Vec::<String>::new()
+        );
+        let (c, said) = held_ended("%3", "b1.m1", &killed(&["m1", "x9", "b1"]));
+        assert!(said.is_empty());
+        let c = c.expect("both were killed");
         assert_eq!(c, call_with("%3", &Req::Killed("b1.m1".into()), None, "", None));
         let when = format!("#{{&&:#{{==:#{{@cockpit_bg_ids}},b1.m1}},{DONE_WHEN}}}");
         let run = format!("#{{?#{{==:{when},1}},1,0}}");

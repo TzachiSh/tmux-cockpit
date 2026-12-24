@@ -95,6 +95,8 @@ struct Scan {
     /// Each claude pane and its marker's session id, empty for none, and each one's title.
     sig: Vec<(String, String)>,
     nt: HashMap<String, String>,
+    /// The lines [`panestate::killed`] gave for held tasks of a status that ends no hold (#1565).
+    odd: Vec<String>,
     /// A pane holds a mark or a job, so a read error is said. The screens could not be read.
     serious: bool,
     skip: bool,
@@ -123,6 +125,8 @@ pub(super) struct Tick {
     lastsig: Vec<(String, String)>,
     lt: HashMap<String, String>,
     idle: u32,
+    /// The last scan's [`Scan::odd`]: a line is logged on the first tick that gives it (#1565).
+    lastodd: Vec<String>,
 }
 
 impl Tick {
@@ -137,6 +141,7 @@ impl Tick {
             lastsig: Vec::new(),
             lt: HashMap::new(),
             idle: 0,
+            lastodd: Vec::new(),
         }
     }
 
@@ -225,6 +230,10 @@ impl Tick {
         match self.scan() {
             Ok(s) => {
                 self.serious = s.serious;
+                for l in unsaid(&s.odd, &self.lastodd) {
+                    crate::data::log(&format!("poll: {l}"));
+                }
+                self.lastodd = s.odd.clone();
                 Ok(s)
             }
             Err(e) => {
@@ -253,8 +262,8 @@ impl Tick {
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
     /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
     /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
-    /// tasks that were each stopped in /tasks, as its transcript says, leaves running
-    /// ([`panestate::killed`], #1565).
+    /// tasks that were each killed, as its transcript says, leaves running, and a held task of
+    /// another status is kept for the log ([`panestate::killed`], #1565).
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
         let mut s = Scan::default();
@@ -318,10 +327,12 @@ impl Tick {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
                 r.pstate.clear();
             }
-            if !r.pstate.is_empty()
-                && let Some(c) = panestate::killed(id, ids, transcript)
-            {
-                tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+            if !r.pstate.is_empty() {
+                let (call, odd) = panestate::killed(id, ids, transcript);
+                if let Some(c) = call {
+                    tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                }
+                s.odd.extend(odd);
             }
             if r.marked {
                 s.live.push(r.id.clone());
@@ -498,6 +509,12 @@ impl Tick {
     }
 }
 
+/// The lines of `odd` that `last`, the tick before's, did not hold: a held task's odd status is
+/// logged once, not at each tick while the pane stays held (#1565).
+fn unsaid<'a>(odd: &'a [String], last: &[String]) -> Vec<&'a String> {
+    odd.iter().filter(|l| !last.contains(l)).collect()
+}
+
 /// claude's job state as the pane's state.
 fn job_state(s: &str) -> State {
     match s {
@@ -639,6 +656,16 @@ mod tests {
         assert!(sig_news(&v(&[("%2", "c")]), &last));
         assert!(sig_news(&v(&[("%3", "")]), &last));
         assert!(!sig_news(&[], &last));
+    }
+
+    /// #1565: a held task's odd status is logged on the tick that first gives it, and again only
+    /// after a tick without it.
+    #[test]
+    fn an_odd_held_status_is_logged_once() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(unsaid(&l(&["a", "b"]), &l(&["a"])), [&"b".to_string()]);
+        assert!(unsaid(&l(&["a"]), &l(&["a", "b"])).is_empty());
+        assert_eq!(unsaid(&l(&["a"]), &[]), [&"a".to_string()]);
     }
 
     #[test]

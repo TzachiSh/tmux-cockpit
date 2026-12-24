@@ -395,8 +395,8 @@ const SHELL: &str = r#""shell""#;
 const MONITOR: &str = r#""monitor""#;
 
 /// The most ids [`Held::ids`] keeps: a Stop that holds more shells and monitors records none, so
-/// the ids stay well inside the 16384 bytes tmux's client takes for the held Stop's call and the
-/// poller's (`panestate::killed`), which hold them up to three times.
+/// the ids stay well inside the 16384 bytes tmux's client takes for the held Stop's call, which
+/// holds them four times, and the poller's (`panestate::killed`), which holds them twice.
 pub const IDS_MAX: usize = 16;
 
 /// The types a Stop's `background_tasks` names, each as its JSON string, the ones
