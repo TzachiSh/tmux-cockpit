@@ -1080,6 +1080,13 @@ fn the_bar_takes_the_accent_and_no_color_none() {
     assert_eq!(colour_sets(&bytes), Vec::<String>::new());
 }
 
+/// #1505: a question whose only tags are qtys drawn as bars has the line about tags too.
+#[test]
+fn a_bar_alone_brings_the_tags_note() {
+    let s = draw(80, 24, &Theme::fixed(), &sized(&["[qty: size 8s]", "[qty: size 3s]"]));
+    assert_eq!(s.matches("tags are the agent's own, not checked").count(), 1, "{s}");
+}
+
 /// #1505: a question of three sizes at 80 columns.
 #[test]
 fn bar_golden() {
