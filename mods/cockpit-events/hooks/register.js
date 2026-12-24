@@ -16,17 +16,23 @@ import { countAtStart, wakes } from './wakes.js'
 // The repo's scripts, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const SCRIPTS = '/../../scripts/'
 const MSG = SCRIPTS + 'cockpit-msg'
+// What a main turn's start says when its line was never queued or its run failed twice: the pane
+// still reads done, so m or auto mode may restart this claude while it works. Through $.ui.log, a
+// line "drawn like a system line" (API types, 2.1.339), on the transcript once, then in the
+// debug log until a start's line runs again, as draft.js says a failed write. A fixed text, so no
+// redact.
+const NOT_RUNNING = 'cockpit: the turn.start line did not run, so the pane may read done while this turn runs'
 
 // A line depends only on its event. A main turn's start lifts the pane to running: a prompt
 // queued while the last turn ran had its UserPromptSubmit at Enter, before that turn's Stop wrote
 // done (#2799). Its hook waits for its run, so the state is written before the turn's first model
-// call. The account
-// mod's mark for a main turn's end lands before the end goes on (account.js, accountTurn), which
-// says its own failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send
-// tool's tool.run hook is send.js's. A main turn's start, with its text, and end also go to the
-// draft mark's count of queued prompts (draft.js): draftTurn as the start's line is pushed, with
-// that line's run, so its 0 lands only once the line wrote running, draftEnd before the end's
-// account mark, and draftWait once the end's hooks beneath it ran.
+// call, and a start whose line did not run says so (NOT_RUNNING). The account mod's mark for a
+// main turn's end lands before the end goes on (account.js, accountTurn), which says its own
+// failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send tool's
+// tool.run hook is send.js's. A main turn's start, with its text, and end also go to the draft
+// mark's count of queued prompts (draft.js): draftTurn as the start's line is pushed, with that
+// line's run, so its 0 lands only once the line wrote running, draftEnd before the end's account
+// mark, and draftWait once the end's hooks beneath it ran.
 export const register = on => {
   on('turn.complete', async ($, e, next) => {
     const seen = e.agentId === undefined ? draftEnd() : null
@@ -40,9 +46,14 @@ export const register = on => {
   })
   // map.js gives a subagent's start no line, so the push needs no test of its own.
   on('turn.start', async ($, e, next) => {
-    const ran = push($, 'turn.start', e).then(p => p.ran).then(() => true, () => false)
-    if (e.agentId === undefined) draftTurn($, e.text, ran)
-    await ran
+    const out = push($, 'turn.start', e).then(p => p.ran, () => false)
+    if (e.agentId === undefined) draftTurn($, e.text, out.then(r => r !== false))
+    const ran = await out
+    if (ran === false) {
+      $.ui.log(NOT_RUNNING, { to: warned ? 'debug' : 'transcript' })
+      warned = true
+    }
+    if (ran === true) warned = false
     return next(e)
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
@@ -68,9 +79,18 @@ export const register = on => {
 // The core's runs, one after another: each line changes the pane's state, so a turn's end must
 // not land before its start, nor a start before the end of the turn before it (#2799).
 let runs = Promise.resolve()
+// NOT_RUNNING was said on the transcript since the last start whose line ran.
+let warned = false
 
 // Nothing runs outside tmux. The pane is read per event: no session.start follows /clear.
-// Resolves once the line is queued, with `ran`, which resolves once its run ended either way.
+// Resolves once the line is queued, with `ran`, which resolves once its run ended: true when
+// $.process.run fulfilled, false when it rejected (killed at its bound, not started or refused),
+// undefined when no line goes out. The core always exits 0 (scripts/cockpit-event), so only a
+// rejection fails, and the chain swallows it for the next line. A turn.start run that rejects is
+// tried once more at once, as a loaded box, where a run misses its bound, is when a lost start
+// lets the pane read done: its hook waits for the run, so the second try still lands before the
+// turn runs. The other lines get one try: nothing waits for them, and the settings hooks write
+// outside this queue, so a late second try could write over a newer state.
 async function push($, name, e) {
   const pane = await $.env.get('TMUX_PANE')
   if (!pane) return { ran: undefined }
@@ -80,9 +100,11 @@ async function push($, name, e) {
   if (line === null) return { ran: undefined }
   const stdin = JSON.stringify(line) + '\n'
   const core = $.plugin.root + SCRIPTS + 'cockpit-event'
-  runs = runs.then(() => $.process.run([core], { stdin, timeoutMs: 1500 })).then(
-    () => {},
-    () => {},
+  const run = () => $.process.run([core], { stdin, timeoutMs: 1500 })
+  const tries = name === 'turn.start' ? () => run().catch(run) : run
+  runs = runs.then(tries).then(
+    () => true,
+    () => false,
   )
   return { ran: runs }
 }
