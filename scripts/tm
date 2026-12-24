@@ -124,17 +124,10 @@ USAGE
 # tmux forbids '.' and ':' in session names, and reads a leading '-' as an option. The board's
 # copy is clean_name in tui/src/data/sessions.rs: both drop each control, bidi, line and
 # paragraph separator character, by plain_name's rule here and pick::breaks_line's there (#1888).
-# tm reaches a session by its exact name, -t "=NAME", and tmux reads "=$x" as the session whose
-# id is $x: a name that starts with $ is refused here alone, for every name typed to tm, the
-# picker's included (#2746). It runs in $(...), so it says why and fails, and its caller stops.
 clean() {
   local n="${1//[.: ]/_}"
   n=$(plain_name "$n")     # an Escape pressed at the prompt is a byte, not a cancel
   while [ "${n#-}" != "$n" ]; do n="${n#-}"; done
-  case $n in
-    '$'*) refuse "'$n': tmux reads a session name that starts with \$ as a session id; pick another name, or use the picker to reach an existing one"
-          return 1 ;;
-  esac
   printf '%s' "$n"
 }
 
@@ -361,7 +354,7 @@ ask_name() {
   # cancel go() reads.
   local n
   read -r -p "${1:-New session name (empty cancels): }" n || return 0
-  n=$(clean "$n") || return 1
+  n=$(clean "$n")
   [ -n "$n" ] || return 0
   printf '%s' "$n"
 }
@@ -382,12 +375,40 @@ in_client() {
 # [0123456789], not [0-9]: in a UTF-8 locale [0-9] also matches ² and ١ (#842)
 num() { [[ ${1:-} =~ ^[0123456789]+$ ]]; }
 
-# A session by its exact name, as -t takes it: = for no prefix match, and cockpit_key_arg for a name
-# that ends in ; (#1795). clean refused a name that starts with $ (#2746).
-exact() { printf '=%s' "$(cockpit_key_arg "$1")"; }
+# One tmux read whose answer tm can trust whole: ARGS are the read (list-sessions -F, or
+# display-message -p), its format last. tmux's 100 ms format time limit cuts the rest of a row to
+# "" (#2746), so each row ends in \037 and the server's pid, as lib/review-deliver.sh's check and
+# cockpit-tui's READ_END do, and an answer with a row without that end is read again, up to three
+# reads in all. Prints the rows without their end. 1: tmux failed, as with no server. 2: tmux cut
+# each of three answers. Either prints nothing, and the caller says what it could not do.
+marked_read() {  # marked_read ARGS... FORMAT
+  local out l rows tries=0
+  while [ $((tries += 1)) -le 3 ]; do
+    # The . keeps a last row that the cut left empty, which $() would drop.
+    out=$(name_tmux "${@:1:$#-1}" "${!#}$US#{pid}" 2>/dev/null; r=$?; printf .; exit "$r") ||
+      return 1
+    rows=''
+    while IFS= read -r l; do
+      [[ $l =~ ^(.*)${US}[0123456789]+$ ]] || continue 2
+      rows+=${BASH_REMATCH[1]}$'\n'
+    done < <(printf '%s' "${out%.}")
+    printf '%s' "$rows"
+    return 0
+  done
+  return 2
+}
 
-# TARGET is a session id, or exact's target for a name.
-enter() {  # enter TARGET [LINE] -- LINE is shown on the client once it is there
+# Not has-session -t "=NAME": tmux reads "=$5x" as a session id and finds nothing.
+sid_of() {  # sid_of NAME -- that session's id, empty when there is none; marked_read's 1 and 2
+  local rows id n
+  rows=$(marked_read list-sessions -F '#{session_id} #{session_name}') || return
+  while IFS=' ' read -r id n; do
+    [ "$n" = "$1" ] && { printf '%s' "$id"; return 0; }
+  done <<< "$rows"
+  return 0
+}
+
+enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is there
   local -a say=()
   # Chained after the attach, so not through dmsg. As the load hint does (#1216), the line
   # waits in an option with each # doubled, as dmsg sends it, and a fixed format shows it:
@@ -422,9 +443,13 @@ home_repo() {
 }
 
 go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work folder) if missing
-  local name=$1 dir=${2:-} pane='' fault rc
+  local name=$1 dir=${2:-} id pane='' fault rc
   [ -n "$name" ] || exit 0    # a cancelled prompt, or a name clean() emptied
-  if ! tmux has-session -t "$(exact "$name")" 2>/dev/null; then
+  # A failed read, as with no server, finds no session, and go makes one.
+  id=$(sid_of "$name")
+  [ $? != 2 ] ||
+    die "cockpit: could not read the session list: tmux cut each of three answers; nothing changed"
+  if [ -z "$id" ]; then
     # In a popup $PWD is the session's start dir, not the pane's (#41): the key passes its pane
     # as TM_PANE, as on tmux master the popup is the session's active pane (#494). Else the pane
     # tm runs in, never a session's active pane, which can be another pane (#1885). The pane's
@@ -458,18 +483,26 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     # From /, which is always there: this call can start the tmux server, and tmux 3.8 starts every
     # later pane in the server's own folder when that folder was deleted, whatever -c says (#1796).
     # And through fresh_tmux, for the server's environment (#1791). Its exit alone says whether
-    # the session was made: tmux's format time limit can cut a -P answer while the session is made
-    # (#2746), so tm reads none and goes to the session by name.
+    # it made one: tmux's format time limit can cut a -P answer while the session is made (#2746).
     (cd / && fresh_tmux new-session -d -s "$(fesc "$name")" -c "$(fesc "$dir")") ||
       die "cockpit: could not create session '$name'"
     [ -z "$DECIDED" ] || decided
+    # Its id from the session list. A cut of -s's format makes the session under another name:
+    # tm then finds none of this name, and says it could not create it.
+    id=$(sid_of "$name") || die "cockpit: made session '$name' but could not read the session" \
+      "list to go to it; it is in the picker"
+    [ -n "$id" ] || die "cockpit: could not create session '$name'"
   fi
-  enter "$(exact "$name")"
+  enter "$id"
 }
 
 kill_one() {  # kill_one NAME
+  local id
   [ -n "$1" ] || return 0
-  tmux kill-session -t "$(exact "$1")" 2>/dev/null && printf 'killed: %s\n' "$1" >&2
+  id=$(sid_of "$1")
+  [ $? != 2 ] ||
+    die "cockpit: could not read the session list: tmux cut each of three answers; nothing killed"
+  [ -n "$id" ] && tmux kill-session -t "$id" 2>/dev/null && printf 'killed: %s\n' "$1" >&2
 }
 
 # The pane tm runs in: $TMUX_PANE when that pane's tty is ours, else none. A moved pane keeps
@@ -638,8 +671,7 @@ pick() {
       new-session)
         [ "$arg" = - ] || die "cockpit: new-session takes '-', not '$arg'"
         typed=$(side "$d/act.text"); rm -rf "$PICK_DIR"  # gone before go's attach waits
-        new=$(clean "$typed") || return 1
-        go "$new" "$(home_repo "$typed")"; return ;;
+        new=$(clean "$typed"); go "$new" "$(home_repo "$typed")"; return ;;
       kill-session)
         live=$(confirm "$arg" "$(side "$d/act.expect")") || return 1
         own
@@ -648,7 +680,7 @@ pick() {
         printf 'killed: %s\n' "$live" >&2 ;;
       rename-session)
         live=$(confirm "$arg" "$(side "$d/act.expect")") || return 1
-        new=$(clean "$(side "$d/act.text")") || return 1
+        new=$(clean "$(side "$d/act.text")")
         [ -n "$new" ] || { refuse "no name to rename $live to; nothing changed"; return 1; }
         tmux rename-session -t "$arg" -- "$(fesc "$new")" 2>/dev/null || { refuse "could not rename $live to '$new'"; return 1; }
         printf 'renamed: %s -> %s\n' "$live" "$new" >&2 ;;
@@ -691,19 +723,14 @@ case "${1:-}" in
   -k|--kill)
     shift
     if [ $# -gt 0 ]; then
-      rc=0
-      for s in "$@"; do
-        name=$(clean "$s") || { rc=1; continue; }
-        kill_one "$name"
-      done
-      exit "$rc"
+      for s in "$@"; do kill_one "$(clean "$s")"; done
+      exit 0
     fi
     [ -n "$(list)" ] || die "cockpit: no tmux sessions to kill"
     # In the picker ^X kills the highlighted session, twice to confirm.
     if can_pick; then pick; exit; fi
     printf 'Kill which session?\n' >&2; list >&2
-    name=$(ask_name 'Name (empty cancels): ') || exit 1
-    kill_one "$name"
+    kill_one "$(ask_name 'Name (empty cancels): ')"
     exit 0 ;;
 esac
 # An internal piece that failed part-way must never reach the name below:
@@ -711,8 +738,7 @@ esac
 case "${1:-}" in -*) die "cockpit: unknown option: $1 · try tm -h" ;; esac
 
 if [ $# -gt 0 ] && [ -n "$1" ]; then
-  name=$(clean "$1") || exit 1
-  go "$name"
+  go "$(clean "$1")"
   exit
 fi
 
@@ -721,14 +747,12 @@ sessions=$(list)
 if [ -z "$sessions" ]; then
   offer
   printf 'cockpit: No tmux sessions running.\n' >&2
-  name=$(ask_name) || exit 1
-  go "$name"
+  go "$(ask_name)"
   exit
 fi
 if ! can_pick; then
   printf 'Sessions:\n%s\n' "$sessions" >&2
-  name=$(ask_name 'Session (a new name creates it, empty cancels): ') || exit 1
-  go "$name"
+  go "$(ask_name 'Session (a new name creates it, empty cancels): ')"
   exit
 fi
 pick
