@@ -1414,14 +1414,15 @@ impl Pane {
     /// by tasks `@cockpit_bg` counts, or by a value there that is no count, and, unless the hooks
     /// say done, by a background job the pane shows.
     pub fn busy(&self, by: Asker) -> Verdict {
-        let hooks_said = !self.state_from_transcript;
-        let doubt = match self.state {
+        match self.state {
             State::Running => return Verdict::Busy(Busy::Running),
             State::NeedsInput => return Verdict::Busy(Busy::Asking),
-            State::Done if hooks_said => None,
-            State::Error if hooks_said => (by == Asker::Person).then_some(Doubt::Error),
-            _ if by == Asker::Auto => return Verdict::Busy(Busy::NoState),
-            _ => Some(Doubt::NoState),
+            _ => {}
+        }
+        let doubt = match by {
+            Asker::Auto if self.doubt() == Some(Doubt::NoState) => return Verdict::Busy(Busy::NoState),
+            Asker::Auto => None,
+            Asker::Person => self.doubt(),
         };
         if by == Asker::Person {
             if doubt.is_some() && !self.job.is_empty() {
@@ -1437,6 +1438,18 @@ impl Pane {
             return Verdict::Busy(Busy::Subagents);
         }
         doubt.map_or(Verdict::Free, Verdict::Ask)
+    }
+
+    /// #2671: why a claude that runs no turn and waits for no answer may still run a background
+    /// command, from its state alone: none for the hooks' `done`, [`Doubt::Error`] for their
+    /// `error`, and [`Doubt::NoState`] for no state from the hooks or one only the transcript
+    /// gave. The one place the doubt is decided; [`Pane::busy`] asks it.
+    pub(crate) fn doubt(&self) -> Option<Doubt> {
+        match self.state {
+            State::Done if !self.state_from_transcript => None,
+            State::Error if !self.state_from_transcript => Some(Doubt::Error),
+            _ => Some(Doubt::NoState),
+        }
     }
 
     /// #1984: how many of this pane's background subagents run: none once the pane has ended
