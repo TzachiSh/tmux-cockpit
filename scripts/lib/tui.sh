@@ -144,25 +144,25 @@ pinned_fields() {
 # entry: never an exec, the binary's stdout dropped, but sub-reconcile's and session's, which go on
 # to the caller's stdout through fd 3 as the one line of Claude Code's hook JSON a plugin planned
 # (tui/src/hook/dispatch.rs, #2112, #2672), and its stderr read into a variable. The rule of which
-# verb's stdout passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb
-# did its work, 4 when the claude above the hook is nested, a claude -p that the pane's claude runs,
-# and 1 on any fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude
-# Code reads a hook's exit 2 as a block. Any other exit but 0 is shown on the client on each call in
-# tmux: until it is dealt with the verb writes nothing. From a binary that meets TUI_MIN, exit 3,
-# another ABI or verb, gets TUI_ABI_MSG. An exit above 128 that kill -l names is a death by that
-# signal, as the verb's exit set is closed (tui/src/hook.rs): it is shown with the signal's number
-# and name and the first line of its stderr, when there is one (#2120). kill -l runs in a subshell,
-# on that path alone. An exit 2 that tui_stale reads as an older board's gets stale_fix's line, make
-# tui (#1987). Any other exit, exit 1 the verb's own failure (Exit::Failed) among them, is shown
-# with that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
+# verb's stdout passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb did its work,
+# 4 when the claude above the hook is nested, a claude -p that the pane's claude runs, and 1 on any
+# fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
+# hook's exit 2 as a block. Any other exit but 0 is shown on the client on each call in tmux: until
+# it is dealt with the verb writes nothing. From a binary that meets TUI_MIN, exit 3, another ABI or
+# verb, gets TUI_ABI_MSG. An exit above 128 that kill -l names is a death by that signal, as the
+# verb's exit set is closed (tui/src/hook.rs): it is shown with the signal's number and name and
+# the first line of its stderr, when there is one (#2120). kill -l runs in a subshell, on that
+# path alone. An exit 2 that tui_stale reads as an older board's gets stale_fix's line, make tui
+# (#1987). Any other exit, exit 1 the verb's own failure (Exit::Failed) among them, is shown with
+# that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
 # err_line makes that line's control characters spaces, so it stays one line. Every exit from a
 # binary tui_state refuses gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
 # TUI_MIN (0.6.0 to 0.8.3 on ABI 10), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
 # otherwise. The verb runs with COCKPIT_LOG set to the log lib/hook.sh's hook_log names, so its
-# faults and cut reads go there (#2699). For this call alone: with no log named COCKPIT_LOG stays as
-# it was.
+# faults and cut reads go there (#2699). For this call alone: with no log named COCKPIT_LOG stays
+# as it was.
 hook_run() {
     local rc said err msg sig
     if hook_log; then local -x COCKPIT_LOG=$REPLY; fi
