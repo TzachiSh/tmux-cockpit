@@ -44720,8 +44720,9 @@ PRP=$("$TMUX_REAL" -L "$PRS" list-panes -t =s: -F '#{pane_id}' 2>/dev/null)
 "$TMUX_REAL" -L "$PRS" set -p -t "$PRP" @cockpit_click_line 'see f and g' >/dev/null 2>&1
 printf '#!/bin/sh\nexec %s -L %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$PRS")" > "$PRD/bin/tmux"
 # A board that runs. Each script asks it --version (tui_ready), then workdir for the pane's
-# folder before any popup, and since #2793 a workdir exit 1 is a pane gone, so workdir goes to the
-# real board, as the outcome-line block's stand-in does. Nothing else is asked before a popup.
+# folder before any popup, and nothing else. workdir goes to the real board, as the outcome-line
+# block's stand-in does: since #2793 an exit other than the board's 4 (a pane gone) reads as an
+# older board's answer, status 5, "did not answer as the plugin needs", and no popup is asked for.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n[ "$1" = workdir ] && exec %s "$@"\nexit 1\n' \
     "$(tq "$COCKPIT_TUI_BIN")" > "$PRD/bin/cockpit-tui"
 chmod +x "$PRD/bin/tmux" "$PRD/bin/cockpit-tui"
