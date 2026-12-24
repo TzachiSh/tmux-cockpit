@@ -3,6 +3,7 @@
 //! answer is given in the pane. The ask comes from the board's snapshot ([`crate::data::Pane::ask`]),
 //! so the popup reads no transcript and starts no process.
 use crate::ask::model::Ask;
+use crate::ask::tags::{self, Risk, Tags};
 use crate::chrome;
 use crate::panel::view::many;
 use crate::pick::{clean, clean_lines};
@@ -81,6 +82,49 @@ fn mark(multi: bool, picked: bool) -> &'static str {
         (false, true) => "(x)",
     }
 }
+
+/// An option's tags as the popup shows them (#1505): the badge after its label, then the sets of
+/// parts under its description, each on lines of its own: the risk and the undo first, then the
+/// agent's reason, a line break in it a space. The star goes only on an option the agent did not
+/// tag `risk: high` or `undo: no`, and whose `text` holds no `[risk:` or `[undo:`, in any
+/// case, the parse left there; a starred option with no risk tag says so. `risk: high` takes the
+/// warning colour. Every word the popup shows for a tag is here; a `qty` stays in the text.
+fn tag_words(th: &Theme, t: &Tags, text: &str) -> (Option<String>, Vec<Vec<Span<'static>>>) {
+    let dim = Style::new().fg(th.meta);
+    let low = text.to_ascii_lowercase();
+    let unread = low.contains("[risk:") || low.contains("[undo:");
+    let starred = t.rec.is_some() && !unread && t.risk != Some(Risk::High) && t.undo != Some(false);
+    let badge = starred.then(|| format!("{} recommended", th.g.star));
+    let mut risk = vec![];
+    match t.risk {
+        Some(r) => {
+            let (word, fg) = match r {
+                Risk::Low => ("low", th.meta),
+                Risk::Medium => ("medium", th.meta),
+                Risk::High => ("high", th.needs),
+            };
+            risk.push(Span::styled(format!("risk: {word}"), Style::new().fg(fg)));
+        }
+        None if starred => risk.push(Span::styled("risk not given", dim)),
+        None => {}
+    }
+    if let Some(yes) = t.undo {
+        risk.push(Span::styled(if yes { "can be undone" } else { "can't be undone" }, dim));
+    }
+    let mut meta = vec![];
+    if !risk.is_empty() {
+        meta.push(risk);
+    }
+    if let Some(why) = &t.rec {
+        let why = clean(&why.replace('\n', " "));
+        meta.push(vec![Span::styled(format!("agent suggests: {why}"), dim)]);
+    }
+    (badge, meta)
+}
+
+/// The line under a question whose options carry tags the popup shows (#1505): the agent wrote
+/// them, and nothing checks them.
+const TAGS_NOTE: &str = "tags are the agent's own, not checked";
 
 /// The rows a focused option's preview may take (#2665): half of the `rows` under the step line,
 /// at least 2 and at most 12, so a long one costs few key presses and the cursor's neighbours
@@ -281,13 +325,24 @@ impl Popup {
             .options
             .iter()
             .enumerate()
-            .map(|(i, o)| chrome::Row {
-                label: clean(&o.label),
-                note: clean_lines(&o.description),
-                mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
+            .map(|(i, o)| {
+                let (text, t) = tags::option_tags(&o.description);
+                let (badge, meta) = tag_words(th, &t, &text);
+                chrome::Row {
+                    label: clean(&o.label),
+                    note: clean_lines(&text),
+                    mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
+                    badge,
+                    meta,
+                }
             })
             .collect();
         let (mut lines, options) = chrome::question(th, &clean_lines(&q.text), (s + 1, n), &rows, self.cur[s], w, 0);
+        if rows.iter().any(|r| !r.meta.is_empty()) {
+            // under the question's text, before the blank line that ends the head
+            let at = lines.len() - 1;
+            lines.splice(at..at, many(TAGS_NOTE, w, "", Style::new().fg(th.meta)));
+        }
         let mut at = vec![];
         for (i, mut o) in options.into_iter().enumerate() {
             if i == self.cur[s]
