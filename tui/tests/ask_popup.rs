@@ -749,7 +749,7 @@ fn tagged() -> Ask {
             vec![
                 choice(
                     "Merge",
-                    "squash-merge it at the head [rec: CI green at the head] [risk: high] [undo: no] [easiest] [qty: files 3]",
+                    "squash-merge it at the head [rec: CI green at the head] [risk: high] [undo: no] [qty: files 3]",
                 ),
                 choice("Wait", "hold until CI is green [risk: low] [undo: yes]"),
                 choice("Close", "close the PR unmerged"),
@@ -758,41 +758,53 @@ fn tagged() -> Ask {
     }
 }
 
-/// #1505: a tagged option shows its text without the tags, its badges on its label's line, and
-/// why, risk and undo on one line under the text, at the text's column. An untagged option shows
-/// neither.
+/// #1505: a tagged option shows its text without the tags, then under the text, at its column,
+/// the risk and the undo on one line and the agent's reason on the next. The option tagged
+/// `risk: high` and `undo: no` takes no star, though the agent recommends it. One line under the
+/// question says the tags are the agent's own. An untagged option shows none of it.
 #[test]
-fn a_tagged_option_shows_its_badges_and_the_line_under_it() {
+fn a_tagged_option_shows_its_lines_under_it() {
     let s = draw(80, 24, &Theme::fixed(), &Popup::open(tagged()));
-    for tag in ["[rec", "[risk", "[undo", "[easiest", "[qty", "files 3"] {
+    for tag in ["[rec", "[risk", "[undo", "[qty", "files 3"] {
         assert!(!s.contains(tag), "{tag:?} is drawn:\n{s}");
     }
-    assert!(line_of(&s, "( ) Merge").contains("( ) Merge  ★ recommended · easiest"), "{s}");
-    let meta = "why: CI green at the head · risk: high · can't be undone";
-    assert!(line_of(&s, meta).contains(meta), "{s}");
-    assert_eq!(column(&s, meta), column(&s, "squash-merge it at the head"), "{s}");
+    assert!(line_of(&s, "( ) Merge").trim_end_matches(['"', ' ', '│']).ends_with("Merge"), "{s}");
+    assert!(!s.contains("recommended"), "{s}");
+    let (risk, why) = ("risk: high · can't be undone", "agent suggests: CI green at the head");
+    for part in [risk, why] {
+        assert_eq!(column(&s, part), column(&s, "squash-merge it at the head"), "{part}:\n{s}");
+    }
+    assert!(s.find(risk) < s.find(why), "the risk before the reason:\n{s}");
     assert!(line_of(&s, "( ) Wait").trim_end_matches(['"', ' ', '│']).ends_with("Wait"), "{s}");
     assert_eq!(column(&s, "risk: low · can be undone"), column(&s, "hold until CI is green"), "{s}");
-    assert!(!line_of(&s, "( ) Close").contains("recommended"), "{s}");
-    assert_eq!(s.matches("why:").count(), 1, "{s}");
+    assert_eq!(s.matches("agent suggests:").count(), 1, "{s}");
+    assert_eq!(s.matches("tags are the agent's own, not checked").count(), 1, "{s}");
+    assert!(
+        s.find("tags are the agent's own") < s.find("( ) Merge"),
+        "the note above the options:\n{s}"
+    );
 }
 
-/// #1505: each tag alone shows only its own part, and a `qty` alone draws the option exactly as
-/// an untagged one.
+/// #1505: each tag alone shows only its own lines, and a `qty` alone draws the option exactly as
+/// an untagged one. A recommendation alone takes the star, says no risk was given and gives the
+/// agent's reason.
 #[test]
 fn each_tag_alone_shows_only_its_part() {
     let th = Theme::fixed();
     let plain = draw(80, 24, &th, &single("Go", "go on"));
-    let rows: [(&str, Option<&str>, Option<&str>); 9] = [
-        ("[rec: the safe one]", Some("★ recommended"), Some("why: the safe one")),
-        ("[easiest]", Some("easiest"), None),
-        ("[risk: low]", None, Some("risk: low")),
-        ("[risk: medium]", None, Some("risk: medium")),
-        ("[risk: high]", None, Some("risk: high")),
-        ("[undo: yes]", None, Some("can be undone")),
-        ("[undo: no]", None, Some("can't be undone")),
-        ("[qty: files 3]", None, None),
-        ("", None, None),
+    let rows: [(&str, Option<&str>, &[&str]); 8] = [
+        (
+            "[rec: the safe one]",
+            Some("★ recommended"),
+            &["risk not given", "agent suggests: the safe one"],
+        ),
+        ("[risk: low]", None, &["risk: low"]),
+        ("[risk: medium]", None, &["risk: medium"]),
+        ("[risk: high]", None, &["risk: high"]),
+        ("[undo: yes]", None, &["can be undone"]),
+        ("[undo: no]", None, &["can't be undone"]),
+        ("[qty: files 3]", None, &[]),
+        ("", None, &[]),
     ];
     for (tag, badge, meta) in rows {
         let s = draw(80, 24, &th, &single("Go", &format!("go on {tag}")));
@@ -801,15 +813,38 @@ fn each_tag_alone_shows_only_its_part() {
             Some(b) => assert!(label.ends_with(&format!("Go  {b}")), "{tag}:\n{s}"),
             None => assert!(label.ends_with("Go"), "{tag}:\n{s}"),
         }
-        match meta {
-            Some(m) => {
-                let l = line_of(&s, m).trim_end_matches(['"', ' ', '│']);
-                assert!(l.ends_with(&format!("       {m}")) && !l.contains('·'), "{tag}:\n{s}");
-                assert_eq!(column(&s, m), column(&s, "go on"), "{tag}:\n{s}");
-            }
-            // a badge alone changes its label's line only
-            None => assert_eq!(s.replace("  easiest", &" ".repeat(9)), plain, "{tag} changed the option"),
+        for m in meta {
+            let l = line_of(&s, m).trim_end_matches(['"', ' ', '│']);
+            assert!(l.ends_with(&format!("       {m}")) && !l.contains('·'), "{tag}:\n{s}");
+            assert_eq!(column(&s, m), column(&s, "go on"), "{tag}:\n{s}");
         }
+        if meta.is_empty() {
+            assert_eq!(s, plain, "{tag} changed the option");
+        }
+    }
+}
+
+/// #1505: no star on an option the agent tagged `risk: high` or `undo: no`, and no "risk not
+/// given" on it, though it keeps the agent's reason.
+#[test]
+fn a_risky_or_final_option_takes_no_star() {
+    for tags in ["[rec: x] [risk: high]", "[rec: x] [undo: no]"] {
+        let s = draw(80, 24, &Theme::fixed(), &single("Go", &format!("go on {tags}")));
+        assert!(
+            line_of(&s, "( ) Go").trim_end_matches(['"', ' ', '│']).ends_with("Go"),
+            "{tags}:\n{s}"
+        );
+        assert!(!s.contains("recommended") && !s.contains("risk not given"), "{tags}:\n{s}");
+        assert!(s.contains("agent suggests: x"), "{tags}:\n{s}");
+    }
+}
+
+/// #1505: a question with no tag the popup shows has no line about tags.
+#[test]
+fn an_untagged_question_has_no_tags_note() {
+    for d in ["go on", "go on [qty: files 3]", "go on [Risk: low]"] {
+        let s = draw(80, 24, &Theme::fixed(), &single("Go", d));
+        assert!(!s.contains("tags are the agent's own"), "{d}:\n{s}");
     }
 }
 
@@ -855,31 +890,26 @@ fn the_ascii_tier_shows_the_ascii_star() {
         g: Glyphs::ascii(),
         ..Theme::fixed()
     };
-    let s = draw(80, 24, &th, &Popup::open(tagged()));
-    assert!(line_of(&s, "( ) Merge").contains("Merge  * recommended . easiest"), "{s}");
-    assert!(s.contains("why: CI green at the head . risk: high . can't be undone"), "{s}");
+    let s = draw(80, 24, &th, &single("Go", "go on [rec: the safe one] [risk: low] [undo: yes]"));
+    assert!(line_of(&s, "( ) Go").contains("Go  * recommended"), "{s}");
+    assert!(s.contains("risk: low . can be undone"), "{s}");
     assert!(!s.contains('★') && !s.contains('·'), "{s}");
 }
 
 /// #1505: at 45 columns a badge that does not fit after a long label goes under it, at the
-/// text's column; parts that do not fit one line beside each other start the next, and a reason
-/// wider than the line wraps whole.
+/// text's column; the reason starts its own line under the risk and the undo, and a reason wider
+/// than the line wraps whole.
 #[test]
 fn badges_and_parts_wrap_at_45_columns() {
     let th = Theme::fixed();
     let label = "a label long enough to fill most";
-    let s = draw(
-        45,
-        24,
-        &th,
-        &single(label, "go on [rec: CI green at the head] [risk: high] [undo: no] [easiest]"),
-    );
+    let s = draw(45, 24, &th, &single(label, "go on [rec: CI green] [risk: low] [undo: yes]"));
     assert!(!line_of(&s, label).contains("recommended"), "{s}");
-    assert_eq!(column(&s, "★ recommended · easiest"), column(&s, "go on"), "{s}");
-    assert!(!line_of(&s, "why: CI green at the head").contains("risk"), "{s}");
-    assert!(line_of(&s, "risk: high").contains("risk: high · can't be undone"), "{s}");
+    assert_eq!(column(&s, "★ recommended"), column(&s, "go on"), "{s}");
+    assert!(line_of(&s, "risk: low").contains("risk: low · can be undone"), "{s}");
+    assert!(!line_of(&s, "agent suggests: CI green").contains("risk"), "{s}");
     let s = draw(45, 24, &th, &single("Go", &format!("go on [rec: {}] [undo: yes]", words(12))));
-    for word in ["why: word01", "word12", "can be undone"] {
+    for word in ["agent suggests: word01", "word12", "risk not given · can be undone"] {
         assert!(s.contains(word), "no {word:?}:\n{s}");
     }
     assert!(!line_of(&s, "word12").contains("can be undone"), "{s}");
@@ -1022,16 +1052,13 @@ fn walking_every_shape_keeps_the_scroll_rules() {
                 }
                 let mut d = note.join("\n");
                 // one option in three carries tags: the reason holds the letter, and with at most
-                // one of risk and undo beside it the line under the description fits every width
+                // one of risk and undo the lines under the description fit every width
                 if r.range(0, 2) == 0 {
                     let mut tags = vec![format!("[rec: {l}r{l}]")];
                     match r.range(0, 2) {
                         0 => tags.push("[risk: medium]".to_string()),
                         1 => tags.push("[undo: no]".to_string()),
                         _ => {}
-                    }
-                    if r.range(0, 1) == 1 {
-                        tags.push("[easiest]".to_string());
                     }
                     for t in tags {
                         if !d.is_empty() {

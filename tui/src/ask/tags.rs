@@ -1,23 +1,21 @@
 //! The option tags (#1505, D2 in docs/ask.md "Tags"): read off the end of an option's
 //! description, so the popup can show the text apart from the agent's recommendation, risk,
-//! undo, easiest mark and quantity.
+//! undo and quantity.
 //!
 //! The parse is strict and guesses nothing. Each tag has the one form the doc's table gives:
-//! `[easiest]`, or the lower-case name, a colon, exactly one space and the value, as in
-//! `[risk: low]`. So `[Risk: low]`, `[risk:low]`, `[risk:  low]`, `[ risk: low]` and an
+//! the lower-case name, a colon, exactly one space and the value, as in `[risk: low]`. So `[Risk: low]`, `[risk:low]`, `[risk:  low]`, `[ risk: low]` and an
 //! unknown name are not tags. Only `rec`'s reason is trimmed, and it must not be empty after
 //! that. No tag value holds `[` or `]`, since a group runs from its last `[` to the closing `]`.
 //! A `qty` is a name, one space, then the number and the unit with nothing between them.
 //! A group follows one or more spaces (not a tab), or starts the description, and the spaces
 //! between groups and after the last one are not text.
 
-/// An option's tags. A tag the agent did not give is `None`, or `false` for `easiest`.
+/// An option's tags. A tag the agent did not give is `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tags {
     pub rec: Option<String>,
     pub risk: Option<Risk>,
     pub undo: Option<bool>,
-    pub easiest: bool,
     pub qty: Option<Qty>,
 }
 
@@ -57,11 +55,6 @@ pub fn option_tags(description: &str) -> (String, Tags) {
 
 /// Reads one group's inside into `t`: false when it is not a tag or `t` already holds it.
 fn take(t: &mut Tags, inner: &str) -> bool {
-    if inner == "easiest" {
-        let fresh = !t.easiest;
-        t.easiest = true;
-        return fresh;
-    }
     let Some((name, value)) = inner.split_once(": ") else {
         return false;
     };
@@ -218,13 +211,6 @@ mod tests {
                 },
             ),
             (
-                "[easiest]",
-                Tags {
-                    easiest: true,
-                    ..Tags::default()
-                },
-            ),
-            (
                 "[qty: p-95_ms 12.5ms]",
                 Tags {
                     qty: Some(q("p-95_ms", 12.5, "ms")),
@@ -251,24 +237,17 @@ mod tests {
         }
     }
 
-    /// #1505: the five tags together are read in each of their 120 orders.
+    /// #1505: the four tags together are read in each of their 24 orders.
     #[test]
-    fn all_five_tags_read_in_any_order() {
-        const TAGS: [&str; 5] = [
-            "[rec: the safe one]",
-            "[risk: medium]",
-            "[undo: no]",
-            "[easiest]",
-            "[qty: lines 120]",
-        ];
+    fn all_four_tags_read_in_any_order() {
+        const TAGS: [&str; 4] = ["[rec: the safe one]", "[risk: medium]", "[undo: no]", "[qty: lines 120]"];
         let want = Tags {
             rec: Some("the safe one".into()),
             risk: Some(Risk::Medium),
             undo: Some(false),
-            easiest: true,
             qty: Some(q("lines", 120.0, "")),
         };
-        for n in 0..120 {
+        for n in 0..24 {
             let (mut pool, mut k, mut order) = (TAGS.to_vec(), n, Vec::new());
             while !pool.is_empty() {
                 let len = pool.len();
@@ -280,7 +259,8 @@ mod tests {
         }
     }
 
-    /// #1505: a description with no tags comes back whole, with no tags.
+    /// #1505: a description with no tags comes back whole, with no tags. `[easiest]` is no tag:
+    /// the owner dropped it, as an easiest option claims a low risk the agent did not tag.
     #[test]
     fn text_with_no_tags_is_kept_whole() {
         for d in [
@@ -289,6 +269,7 @@ mod tests {
             "Merge it, then [see] why",
             "ends with a bracket ]",
             "rec: risk: low",
+            "Go [easiest]",
         ] {
             assert_eq!(option_tags(d), (d.to_string(), Tags::default()), "{d:?}");
         }
@@ -308,9 +289,6 @@ mod tests {
             "[rec:    ]",
             "[rec: a]b]",
             "[rec: see [1]]",
-            "[easiest ]",
-            "[ easiest]",
-            "[easiest)",
             "[qty: 9x 5s]",
             "[qty: Size 5s]",
             "[qty: a.b 5s]",
@@ -345,8 +323,8 @@ mod tests {
             "Go[undo: yes]",
             "[risk: low][undo: yes]",
             "Go [risk: low][undo: yes]",
-            "Go\t[easiest]",
-            "中文[easiest]",
+            "Go\t[undo: yes]",
+            "中文[undo: yes]",
         ] {
             assert_eq!(option_tags(d), (d.to_string(), Tags::default()), "{d:?}");
         }
@@ -369,8 +347,8 @@ mod tests {
             "[risk : low]",
             "[ risk: low]",
         ] {
-            let d = format!("Go [easiest] {bad} [risk: high]");
-            assert_eq!(option_tags(&d), (format!("Go [easiest] {bad}"), want.clone()), "{d}");
+            let d = format!("Go [undo: yes] {bad} [risk: high]");
+            assert_eq!(option_tags(&d), (format!("Go [undo: yes] {bad}"), want.clone()), "{d}");
         }
     }
 
@@ -403,14 +381,6 @@ mod tests {
                 },
             ),
             (
-                "[easiest]",
-                "[easiest]",
-                Tags {
-                    easiest: true,
-                    ..Tags::default()
-                },
-            ),
-            (
                 "[qty: a 1s]",
                 "[qty: a 2s]",
                 Tags {
@@ -428,12 +398,12 @@ mod tests {
     /// #1505: tags in the middle of the text are text; only the ones at the end are read.
     #[test]
     fn brackets_in_the_middle_are_text() {
-        let d = "Pick [risk: high] only if [easiest] fails [undo: yes]";
+        let d = "Pick [risk: high] only if [rec: fast] fails [undo: yes]";
         let want = Tags {
             undo: Some(true),
             ..Tags::default()
         };
-        assert_eq!(option_tags(d), ("Pick [risk: high] only if [easiest] fails".to_string(), want));
+        assert_eq!(option_tags(d), ("Pick [risk: high] only if [rec: fast] fails".to_string(), want));
     }
 
     /// #1505: a description of tags alone leaves empty text.
@@ -441,10 +411,10 @@ mod tests {
     fn a_description_of_only_tags_leaves_no_text() {
         let want = Tags {
             risk: Some(Risk::Low),
-            easiest: true,
+            undo: Some(true),
             ..Tags::default()
         };
-        assert_eq!(option_tags("[easiest] [risk: low]"), (String::new(), want));
+        assert_eq!(option_tags("[undo: yes] [risk: low]"), (String::new(), want));
         assert_eq!(
             option_tags("[undo: no]"),
             (
@@ -461,10 +431,10 @@ mod tests {
     #[test]
     fn trailing_spaces_are_trimmed() {
         let want = Tags {
-            easiest: true,
+            undo: Some(true),
             ..Tags::default()
         };
-        assert_eq!(option_tags("Go   [easiest]   "), ("Go".to_string(), want));
+        assert_eq!(option_tags("Go   [undo: yes]   "), ("Go".to_string(), want));
         assert_eq!(option_tags("Go  "), ("Go".to_string(), Tags::default()));
     }
 
@@ -508,10 +478,6 @@ mod tests {
                 let yes = r.range(0, 1) == 1;
                 want.undo = Some(yes);
                 groups.push(format!("[undo: {}]", if yes { "yes" } else { "no" }));
-            }
-            if r.range(0, 1) == 1 {
-                want.easiest = true;
-                groups.push("[easiest]".to_string());
             }
             if r.range(0, 1) == 1 {
                 let name = r.pick(&["size", "p-95", "cost_usd"]);

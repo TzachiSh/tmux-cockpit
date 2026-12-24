@@ -48,7 +48,6 @@ spaces:
 | `[rec: <why>]` | recommended, with a one-line reason, no `[` or `]` in it |
 | `[risk: low]`, `[risk: medium]`, `[risk: high]` | the risk of picking it |
 | `[undo: yes]`, `[undo: no]` | whether it can be undone |
-| `[easiest]` | the easiest or lowest-risk option |
 | `[qty: <name> <number><unit>]` | a quantity, `<name>` `[a-z][a-z0-9_-]*`, `<number>` `[0-9]+(\.[0-9]+)?`, `<unit>` `[a-z%]*` |
 
 - The parser reads tags from the end. It stops at the first group that is not a well-formed
@@ -212,8 +211,9 @@ The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the 
 tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
 `golden_tablet_question` pins the tablet question. The ask popup (#1506) passes its
 pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. It
-passes the description's text without its tags as `note`, `★ recommended` and `easiest` as
-`badges`, and `why`, `risk` and the undo as `meta`, all worded in `ask::popup`'s `tag_words`.
+passes the description's text without its tags as `note`, `★ recommended` as `badges`, and
+two sets as `meta`, the risk and the undo, then `agent suggests: <why>`, each set on lines of
+its own, all worded in `ask::popup`'s `tag_words`.
 
 ## Defaults
 

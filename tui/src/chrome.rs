@@ -163,14 +163,14 @@ pub fn more(th: &Theme, n: usize) -> Line<'static> {
 
 /// One option as [`question`] draws it: the label, the note wrapped in full
 /// under it, and the mark before it (the panel's ★, or a blank). The badges go
-/// after the label, and the meta parts on a dim line under the note, each set
-/// joined by a dot; the panel passes none of either.
+/// after the label, joined by a dot, and each set of meta parts on its own dim
+/// lines under the note, its parts joined by a dot; the panel passes none of either.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
     pub badges: Vec<String>,
-    pub meta: Vec<Span<'static>>,
+    pub meta: Vec<Vec<Span<'static>>>,
 }
 
 /// What comes before a [`tile`]'s text: the cursor, the number and `mark`. A text under the
@@ -251,30 +251,33 @@ pub fn question(
             if !r.note.is_empty() {
                 out.extend(many(&r.note, tw, &pad, dim));
             }
-            // the meta parts fill a line each in turn, and a part wider than a line wraps alone
+            // each set starts a line; its parts fill a line each in turn, and a part wider than a
+            // line wraps alone
             let room = tw.saturating_sub(pad.width());
-            let (mut line, mut used): (Vec<Span<'static>>, usize) = (vec![], 0);
-            for part in &r.meta {
-                let pw = part.width();
-                if !line.is_empty() && used + sep.width() + pw > room {
-                    out.push(Line::from(std::mem::take(&mut line)));
-                    used = 0;
+            for set in &r.meta {
+                let (mut line, mut used): (Vec<Span<'static>>, usize) = (vec![], 0);
+                for part in set {
+                    let pw = part.width();
+                    if !line.is_empty() && used + sep.width() + pw > room {
+                        out.push(Line::from(std::mem::take(&mut line)));
+                        used = 0;
+                    }
+                    if pw > room {
+                        out.extend(many(&part.content, tw, &pad, part.style));
+                        continue;
+                    }
+                    if line.is_empty() {
+                        line.push(Span::raw(pad.clone()));
+                    } else {
+                        line.push(Span::styled(sep.clone(), dim));
+                        used += sep.width();
+                    }
+                    used += pw;
+                    line.push(part.clone());
                 }
-                if pw > room {
-                    out.extend(many(&part.content, tw, &pad, part.style));
-                    continue;
+                if !line.is_empty() {
+                    out.push(Line::from(line));
                 }
-                if line.is_empty() {
-                    line.push(Span::raw(pad.clone()));
-                } else {
-                    line.push(Span::styled(sep.clone(), dim));
-                    used += sep.width();
-                }
-                used += pw;
-                line.push(part.clone());
-            }
-            if !line.is_empty() {
-                out.push(Line::from(line));
             }
             out
         })
