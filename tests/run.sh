@@ -16151,7 +16151,7 @@ is "#2746: tm -k a b c with b's three lists cut: kills a and c, says b is not ki
 # of the name it reads are cut.
 is "#2746: tm -k with no name and a typed name whose three lists are cut: exit 1, says so, nothing killed" \
    "1|cockpit: could not read the session list: tmux cut each of three answers, so 'plain' is not killed|0" \
-   "$(: > "$TF/log"; out=$(printf 'plain\n' | env -u TMUX -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" \
+   "$(: > "$TF/log"; out=$(feed $'plain\n' env -u TMUX -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" \
        TF_CUT_FROM=2 TF_CUT=5 "$DIR/scripts/tm" -k 2>&1); printf '%s|%s' "$?" "${out##*$'\n'}")|$(
        grep -c '^kill' "$TF/log")"
 is "#2746: a new session whose three lists come back cut: exit 1, says it is made and where, no attach" \
