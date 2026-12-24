@@ -280,11 +280,11 @@ while `@cockpit_cwd` went, so the pane read it as set by hand and the next claud
 to three loads, as `load-buffer` expands its path `-` as a format and a cut path loads nothing. It
 unsets a queued review's option twice with `-q` before it deletes that buffer in a paste, and its
 check after the paste ends each row and its option line in the server's pid and reads again while
-one comes cut, up to three reads. A third cut ends as a check that cannot tell: the message says the
-review may already be in the pane or queued for it, to look there before sending it again, the store
-keeps the comments, a queued review stays in place, and the notice says "pasted" only after a whole
-read. A mark left with no buffer and no staged buffer, as after cuts on both unsets, cannot be told
-either (#2774). These stay as they are:
+one comes cut, up to three reads. A third cut ends as a check that cannot tell: the message, on the
+client whose key ran the review, says the review may already be in the pane or queued for it, to
+look there before sending it again, the store keeps the comments, a queued review stays in place,
+and the notice says "pasted" only after a whole read. A mark left with no buffer and no staged
+buffer, as after cuts on both unsets, cannot be told either (#2774). These stay as they are:
 - `defs` in `tui/src/panestate.rs`, the stored formats: the stamp is set last, so after a cut
   the next call sets them all again. With `-q` a cut would leave one of them missing.
 - `Poller::release` in `tui/src/poll.rs` and `Tick::apply` in `tui/src/poll/tick.rs`, the

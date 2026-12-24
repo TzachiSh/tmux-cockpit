@@ -24,15 +24,15 @@ bound, exits with any status but 0, 3 and 4 (an older board's exit 1 among them)
 or prints anything but an absolute path, tmux-review reviews nothing and
 says `cockpit-tui workdir took over 3 s for the pane %N` or `cockpit-tui workdir
 did not answer as the plugin needs for the pane %N: cockpit-tui is older than the
-plugin: run make tui`: in a message for `r`, on stderr with exit 1 for
+plugin: run make tui`: in a message on the board's client for `r`, on stderr with exit 1 for
 `--request` and with exit 4 for `--dir` (#2640). A binary that is missing, will
 not run, does not answer
 `--version` within 2 s or is below `TUI_MIN` is not asked, nor is any with no `timeout` on PATH:
 tmux-review says `tui_refusal`'s
 line on stderr and exits 5 in every mode that reads a pane (none, `--delta`, `--request`,
 `--dir`, and `--loop` when it has a pane), and reviews nothing. `--deliver` exits 5
-too, and says the line in a message that names where the comments are kept, as its other
-refusals do. The
+too, and says the line to its client in a message that names where the comments are kept, as
+its other refusals do. The
 call is bounded by `timeout 3`. An
 agent pane with no session id is the one case left apart: `workdir` does not run
 `claude agents` to find its transcript, so it gets its launch dir, where the
@@ -348,9 +348,11 @@ A queue mark left with no buffer under it and no staged buffer, as when cuts end
 both of its unsets in a paste, cannot be told either: the mark goes and the
 message is the same. That message
 and a refusal keep the batch: the comment store is left on disk, and the message names it
-along with the `--deliver <pane> <store>` that re-sends it, spelled with the
+along with the `--deliver '' <pane> <store>` that re-sends it, spelled with the
 script's own resolved path, not a bare `tmux-review`, so it pastes back even
-from a plugin-only install where nothing is on `$PATH` yet.
+from a plugin-only install where nothing is on `$PATH` yet. Each of `--deliver`'s lines goes to
+the client its first word names, the one whose key ran the review (#2630); the `''` the
+message spells is no client, so a delivery run by hand says its lines on the terminal's stderr.
 
 The paste is gated a second time inside tmux, in the same command-queue item,
 because the shell's own check is a ~50 ms-stale snapshot: a pane that stops

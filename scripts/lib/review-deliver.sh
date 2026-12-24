@@ -56,14 +56,18 @@ compose() {
 # is refused: a shell would execute the text. A running or prompting agent gets
 # it queued (a tmux buffer, @cockpit_review_queued) for the review-gate plugin to hand
 # over at its next Stop.
-# Every refusal names the store: after one, it is the only copy of the review.
+# Every line goes to <client>, the client whose key ran the review (lib/fmt.sh's say_to,
+# #2630), and with an empty <client>, as in a run by hand, to stderr. Every refusal names the
+# store: after one, it is the only copy of the review.
 keep_hint() {
     local pane=$1 store=$2
     [ -n "$store" ] && [ -s "$store" ] || return 0
     # A visible placeholder, not a missing argument in a command meant for pasting.
     [ -n "$pane" ] || pane='<pane>'
-    # $SELF, not "tmux-review": that is on $PATH only after install.sh.
-    printf '; comments kept at %s — deliver later with: %s --deliver %s %s && %s --done %s' \
+    # $SELF, not "tmux-review": that is on $PATH only after install.sh. The client is '': the
+    # command is pasted into a terminal later, where the client the refusal went to may be gone,
+    # and where its answer is read on stderr.
+    printf "; comments kept at %s — deliver later with: %s --deliver '' %s %s && %s --done %s" \
         "$store" "$(shq "$SELF")" "$pane" "$(shq "$store")" "$(shq "$SELF")" "$(shq "$store")"
 }
 
@@ -98,21 +102,21 @@ deliver_stage() {             # <buffer> <text>
     done
 }
 
-deliver() {
-    local pane=$1 store=$2 root=$3
+deliver() {                   # <client> <pane> <store> [root]
+    local client=$1 pane=$2 store=$3 root=$4
 
     # tmux prefix-matches -t against session names: a non-%N id could resolve
     # onto someone else's pane.
     is_pane "$pane" || {
-        dmsg "cockpit: not a pane id, refusing to deliver$(keep_hint '' "$store")" 2>/dev/null
+        say_to "$client" "cockpit: not a pane id, refusing to deliver$(keep_hint '' "$store")"
         return 1; }
 
-    # A board tui_state refuses is said in a message that names the store, as each refusal here
-    # is, not on stderr: review_pane runs this from run-shell -b inside an if, which reads only
-    # its status. 5, as in each mode of tmux-review that reads a pane (#2146).
+    # A board tui_state refuses is said to the client in a line that names the store, as each
+    # refusal here is: review_pane runs this from run-shell -b inside an if, which reads only its
+    # status. 5, as in each mode of tmux-review that reads a pane (#2146).
     tui_state || {
         tui_refusal "$TUI_RC" "$TUI_VER"
-        dmsg "cockpit: refusing to deliver: $REPLY$(keep_hint "$pane" "$store")" 2>/dev/null
+        say_to "$client" "cockpit: refusing to deliver: $REPLY$(keep_hint "$pane" "$store")"
         return 5; }
 
     local is_agent
@@ -121,13 +125,13 @@ deliver() {
         2>/dev/null)
     [ "$is_agent" = 1 ] || {
         # the pane by its label (#1407); the command to deliver later keeps its id
-        dmsg "cockpit: $(label_ask "$pane") is not an agent pane, refusing to deliver$(
-            keep_hint "$pane" "$store")" 2>/dev/null
+        say_to "$client" "cockpit: $(label_ask "$pane") is not an agent pane, refusing to deliver$(
+            keep_hint "$pane" "$store")"
         return 1
     }
 
     [ -n "$store" ] && [ -s "$store" ] || {
-        tmux display-message "cockpit: nothing to deliver" 2>/dev/null
+        say_to "$client" "cockpit: nothing to deliver"
         return 1
     }
 
@@ -150,8 +154,8 @@ deliver() {
         runtime=${XDG_RUNTIME_DIR:-/tmp}
         own_tmpfile file "$runtime/tmux-cockpit-review-${pane#%}-XXXXXX" || {
             why="own_tmpfile: $own_tmpfile_why"
-            dmsg "cockpit: could not create the review file ($why), refusing to deliver$(
-                keep_hint "$pane" "$store")" 2>/dev/null
+            say_to "$client" "cockpit: could not create the review file ($why), refusing to deliver$(
+                keep_hint "$pane" "$store")"
             return 1
         }
         printf '%s' "$payload" > "$file"
@@ -175,16 +179,16 @@ deliver() {
     local bufname qbuf='' queued="cockpit-review-${pane#%}"
     bufname="$queued-$$"
     if ! deliver_stage "$bufname" "$payload"; then
-        dmsg "cockpit: could not stage the review, refusing to deliver$(
-            keep_hint "$pane" "$store")" 2>/dev/null
+        say_to "$client" \
+            "cockpit: could not stage the review, refusing to deliver$(keep_hint "$pane" "$store")"
         return 1
     fi
     if [ "$bytes" -gt 2048 ]; then
         qbuf="$bufname-q"
         if ! deliver_stage "$qbuf" "$whole"; then
             tmux delete-buffer -b "$bufname" 2>/dev/null
-            dmsg "cockpit: could not stage the review, refusing to deliver$(
-                keep_hint "$pane" "$store")" 2>/dev/null
+            say_to "$client" \
+                "cockpit: could not stage the review, refusing to deliver$(keep_hint "$pane" "$store")"
             return 1
         fi
     fi
@@ -196,7 +200,7 @@ deliver() {
 
     # Where it landed: the pane's label, read now against the target (#1407). The notice
     # carries no -t, so a format left in it would name the reader's window. The notice goes
-    # through dmsg, so the label is shown as written, quotes and # included (#1096). A read
+    # through say_to's dmsg, so the label is shown as written, quotes and # included (#1096). A read
     # that fails gives "the pane", which still reads as a sentence.
     local where
     where=$(label_ask "$pane")
@@ -288,18 +292,18 @@ deliver() {
     fi
     if [ -n "$why" ]; then
         for b in "$bufname" ${qbuf:+"$qbuf"}; do tmux delete-buffer -b "$b" 2>/dev/null; done
-        dmsg "cockpit: tmux $why the review for $where, so it cannot be checked, and it may already be in the pane or queued for it: look there before sending it again$(
-            keep_hint "$pane" "$store")" 2>/dev/null
+        say_to "$client" "cockpit: tmux $why the review for $where, so it cannot be checked, and it may already be in the pane or queued for it: look there before sending it again$(
+            keep_hint "$pane" "$store")"
         return 1
     fi
     if [ -n "$failed" ]; then
-        dmsg "cockpit: tmux neither pasted nor queued the review for $where, refusing to deliver$(
-            keep_hint "$pane" "$store")" 2>/dev/null
+        say_to "$client" "cockpit: tmux neither pasted nor queued the review for $where, refusing to deliver$(
+            keep_hint "$pane" "$store")"
         return 1
     fi
     # Which arm ran, told by the option the queue arm set and the paste arm unset, in the read above
     # (#1102: the notice is no longer a format inside the arms, so it is shown here).
-    if [ "$opt" = "$queued" ]; then dmsg -d 0 "$notice_queue" 2>/dev/null
-    else dmsg -d 0 "$notice_paste" 2>/dev/null; fi
+    if [ "$opt" = "$queued" ]; then say_to -d 0 "$client" "$notice_queue"
+    else say_to -d 0 "$client" "$notice_paste"; fi
     return 0
 }
