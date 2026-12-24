@@ -37,10 +37,11 @@ fn a_failed_agent_list_read_is_read_again() {
     fake::stub_tmux(
         &dir.join("bin/tmux"),
         &format!(
-            "case \"$*\" in\n\
+            "{listed}case \"$*\" in\n\
              *@cockpit_agents_glob*) [ -e {d}/up ] || exit 1; printf '|claude|' ;;\n\
-             *list-panes*) cat {d}/rows ;;\n\
-             esac\n"
+             *list-panes*) listed \"$@\" < {d}/rows ;;\n\
+             esac\n",
+            listed = fake::LISTED
         ),
     );
     // no claude in the pane's process tree: only the list can name it

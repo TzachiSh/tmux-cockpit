@@ -42,7 +42,9 @@ fn row(id: &str, cmd: &str, state: &str, sess: &str, cwd: &str, pid: &str, opt: 
     ])
 }
 
-/// A repo `r` on main, its linked tree `w` holding `held`, and a fake tmux and ps.
+/// A repo `r` on main, its linked tree `w` holding `held`, and a fake tmux and ps. The tmux
+/// answers list-panes with the file `rows` as the listing asks ([`fake::LISTED`]), cut in the first
+/// `STUB_CUTS` listings, and fails it with words of its own under `STUB_NOLIST` (#2718).
 struct Rig {
     t: Scratch,
     held: EnvHeld,
@@ -66,13 +68,15 @@ impl Rig {
         fake::stub_tmux(
             &t.join("bin/tmux"),
             &format!(
-                "( IFS=$(printf '\\037'); printf '%s\\n' \"$*\" ) >> '{s}/calls'\n\
+                "{listed}( IFS=$(printf '\\037'); printf '%s\\n' \"$*\" ) >> '{s}/calls'\n\
                  case \"$1\" in\n\
-                 list-panes) cat '{s}/rows' ;;\n\
+                 list-panes) [ -z \"${{STUB_NOLIST:-}}\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
+                   listed \"$@\" < '{s}/rows' ;;\n\
                  show-option) printf '|claude|codex|' ;;\n\
                  display-message) cat \"{s}/win$4\" 2>/dev/null || exit 1 ;;\n\
                  new-window) [ ! -e '{s}/slow' ] || sleep 3; [ ! -e '{s}/fail' ] ;;\n\
-                 esac\n"
+                 esac\n",
+                listed = fake::LISTED
             ),
         );
         fake::write_exec(&t.join("bin/ps"), &format!("#!/bin/sh\necho 1 >> '{s}/ps-calls'\ncat '{s}/ps'\n"));
@@ -86,7 +90,12 @@ impl Rig {
             fake::set_var(&held, "HOME", s.to_string());
             fake::set_var(&held, "CLAUDE_CONFIG_DIR", format!("{s}/.claude"));
             fake::set_var(&held, "COCKPIT_PROC_DIR", format!("{s}/proc"));
+            fake::set_var(&held, "COCKPIT_LOG", format!("{s}/tui.log"));
             fake::remove_var(&held, "COCKPIT_READONLY");
+            // #2718: the listing's count, no cut and no failed list until a test asks
+            fake::set_var(&held, "STUB_CUTN", format!("{s}/cutn"));
+            fake::remove_var(&held, "STUB_CUTS");
+            fake::remove_var(&held, "STUB_NOLIST");
         }
         Rig { t, held }
     }
@@ -114,6 +123,23 @@ impl Rig {
         let _ = std::fs::remove_file(self.t.join("calls"));
         branch::goto(&self.p("r"), path, from)
     }
+
+    /// #2718: the tmux cuts each row of its first `n` listings, as tmux's format time limit does.
+    fn cuts(&self, n: &str) {
+        // SAFETY: under the lock this rig holds for the test's life
+        unsafe { fake::set_var(&self.held, "STUB_CUTS", n) };
+    }
+
+    /// #2718: the tmux fails each list-panes, saying `zz no list`.
+    fn no_list(&self) {
+        // SAFETY: under the lock this rig holds for the test's life
+        unsafe { fake::set_var(&self.held, "STUB_NOLIST", "1") };
+    }
+
+    /// How many list-panes calls goto made.
+    fn listings(&self) -> usize {
+        self.calls().iter().filter(|a| a[0] == "list-panes").count()
+    }
 }
 
 fn sel(id: &str) -> Vec<Vec<String>> {
@@ -125,8 +151,9 @@ fn sel(id: &str) -> Vec<Vec<String>> {
     ]
 }
 
-/// #1248: goto's one pane scan skips cockpit's own popups, with the board's filter: its
-/// `list-panes` carries `-f` and `data::NOT_POPUP`, and no other scan runs.
+/// #1248: goto's one pane scan skips cockpit's own popups, by the board's popup test: its
+/// `list-panes` format starts with `data::NOT_POPUP` (the one pane listing, #2718), and no other
+/// scan runs.
 #[test]
 fn the_pane_scan_skips_cockpits_popups() {
     let r = Rig::new("popup");
@@ -134,7 +161,53 @@ fn the_pane_scan_skips_cockpits_popups() {
     assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
     let scans: Vec<Vec<String>> = r.calls().into_iter().filter(|a| a[0] == "list-panes").collect();
     assert_eq!(scans.len(), 1, "{scans:?}");
-    assert_eq!(scans[0][1..4], ["-a", "-f", cockpit_tui::data::NOT_POPUP], "{scans:?}");
+    assert_eq!(scans[0][1..3], ["-a", "-F"], "{scans:?}");
+    assert!(scans[0][3].starts_with(cockpit_tui::data::NOT_POPUP), "{scans:?}");
+}
+
+/// #2718: goto's list of the panes is read through the one pane listing, so a listing tmux's format
+/// time limit cut is read again, and the pane working in the tree is still the one selected.
+/// Before, the cut row was left out, and goto opened a second window in a tree a pane works in.
+/// The cut writes one line in the log, with the listing's label (#2699).
+#[test]
+fn a_listing_cut_once_is_read_again_and_the_pane_in_the_tree_is_selected() {
+    let r = Rig::new("cutonce");
+    r.rows(&[row("%2", "bash", "-", "-", &r.p("w"), "102", "")]);
+    r.cuts("1");
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
+    assert_eq!((r.writes(), r.listings()), (sel("%2"), 2));
+    let logged = std::fs::read_to_string(r.t.join("tui.log")).unwrap_or_default();
+    let cuts: Vec<&str> = logged
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
+        .filter(|t| t.starts_with("tmux cut "))
+        .collect();
+    assert_eq!(cuts, ["tmux cut pane dirs -, try 1 of 3"], "{logged}");
+}
+
+/// #2718: a listing tmux cut at each of its three reads leaves goto no list of the panes: it
+/// writes nothing and says why, in the listing's own words. Before, it went on with no pane, and
+/// opened a second window in a tree a pane works in.
+#[test]
+fn a_listing_cut_at_each_read_opens_no_window_and_says_why() {
+    let r = Rig::new("cutall");
+    r.rows(&[row("%2", "bash", "-", "-", &r.p("w"), "102", "")]);
+    r.cuts("3");
+    let why = "cockpit: cannot list the panes: tmux cut the pane listing three times, press the key again";
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Err(why.to_string()));
+    assert_eq!((r.writes(), r.listings()), (Vec::<Vec<String>>::new(), 3));
+}
+
+/// #2718: a list-panes that tmux fails leaves goto no list of the panes either: it writes nothing
+/// and says why in tmux's words. Before, it went on with no pane, as for a cut listing.
+#[test]
+fn a_listing_tmux_fails_opens_no_window_and_says_tmux_words() {
+    let r = Rig::new("nolist");
+    r.rows(&[row("%2", "bash", "-", "-", &r.p("w"), "102", "")]);
+    r.no_list();
+    let why = "cockpit: cannot list the panes: zz no list, press the key again";
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Err(why.to_string()));
+    assert_eq!(r.writes(), Vec::<Vec<String>>::new());
 }
 
 #[test]
@@ -190,6 +263,25 @@ fn at_cockpit_dir_names_the_tree_whatever_the_cwd() {
     assert_eq!(r.writes(), sel("%7"), "goto w");
     assert_eq!(r.goto(&r.p("r"), &fake::here()), Ok(String::new()));
     assert_eq!(r.writes(), sel("%8"), "goto main skips it");
+}
+
+/// #2467: a shell pane is placed by the one rule, @cockpit_dir when it is a folder, else its cwd,
+/// never @cockpit_cwd, a claude's hook cwd that stays once that claude is gone. Here the claude
+/// that ran in the pane worked in the tree, and the shell is back in main with no @cockpit_dir.
+/// Before, goto took the stale cwd and picked the pane for the tree.
+#[test]
+fn a_shell_panes_old_hook_cwd_does_not_place_it() {
+    let r = Rig::new("hookcwd");
+    let shell = row("%5", "bash", "-", "-", &r.p("r"), "105", "");
+    let mut f: Vec<&str> = shell.split(US).collect();
+    let tree = r.p("w");
+    f[Field::Cwd.i()] = tree.as_str();
+    r.rows(&[f.join(&US.to_string())]);
+    assert_eq!(r.goto(&r.p("r"), &fake::here()), Ok(String::new()));
+    assert_eq!(r.writes(), sel("%5"), "goto main picks it, by its cwd");
+    assert_eq!(r.goto(&r.p("w"), &fake::here()), Ok(String::new()));
+    let picked = r.writes().iter().any(|a| a[0] == "select-pane");
+    assert!(!picked, "goto the tree does not pick it: {:?}", r.writes());
 }
 
 /// Session s1's transcript, launched in main: `pad` rows of about 1 KiB with no cwd,

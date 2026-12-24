@@ -1,12 +1,13 @@
 //! The rules of resuming a Claude Code session in a new pane (#1691 task 2): whether the session
 //! runs already, which sessions run, and the command that resumes one. The board's `o`
 //! (scripts/cockpit-board `resume)`) calls `running` and `command` through `cockpit-tui resume`,
-//! and keeps its own checks on the pane, the split and the notes. `live` is the list that
-//! `scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so "a session
-//! runs" is one rule (#1719). [`in_folder`] is what a pane runs to start a program in a folder
-//! (#1796). [`account`] and [`run_as`] are the account a session resumes under, for the board's
-//! `o` and a layout restore alike (#1746). [`resume_line`] is the whole line a layout restore's
-//! pane runs to resume its session (#2671).
+//! and keeps its own checks on the pane, the split and the notes. No script calls `live`:
+//! `scripts/lib/writes.sh`'s `writes_elsewhere` reads `cockpit-tui panes id,session,agent`,
+//! whose agent is [`data::runs_agent`], so "a session runs" is still two rules (#1719, #2718).
+//! [`in_folder`] is what a pane runs to start a program in a folder (#1796). [`account`] and
+//! [`run_as`] are the account a session resumes under, for the board's `o` and a layout restore
+//! alike (#1746). [`resume_line`] is the whole line a layout restore's pane runs to resume its
+//! session (#2671).
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
@@ -58,8 +59,8 @@ pub(crate) fn running(id: &str) -> Result<Option<String>, String> {
     Ok(running_in(&panes()?, id))
 }
 
-/// Every session that runs now, each id once, in the order of its first pane: the list #1719
-/// moves `writes_elsewhere` onto. `Err` as for [`running`].
+/// Every session that runs now, each id once, in the order of its first pane. No script reads it
+/// (#1719). `Err` as for [`running`].
 pub(crate) fn live() -> Result<Vec<String>, String> {
     Ok(live_in(&panes()?))
 }
@@ -69,12 +70,14 @@ pub(crate) fn live() -> Result<Vec<String>, String> {
 /// that runs would read as none, so the board's `o` and a layout restore would resume a second
 /// copy of it. Then the agent list's read: while that is unread, [`data::agentish`] names no
 /// command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
-/// version-shaped one. A listing cut at each read says to run it again.
+/// version-shaped one. A listing cut at each read says why ([`data::listing_why`]) and to run it
+/// again. A failed call says tmux is not reachable, resume's own rule: "run it again" is no fix for
+/// a server that is gone, and the board's `o` and `cockpit-tui resume` name a gone server so.
 fn panes() -> Result<String, String> {
-    let rows = data::pane_listing(PANES, SEP).map_err(|e| match e {
-        data::Reread::Cut(_) => format!("{}: run it again", data::LISTING_CUT),
+    let rows = data::pane_listing("resume check", PANES, SEP).map_err(|e| match e {
         data::Reread::Tmux(_) => data::UNREACHABLE.to_string(),
-        data::Reread::Bad(why) => why,
+        e @ data::Reread::Cut(_) => format!("{}: run it again", data::listing_why(e)),
+        e => data::listing_why(e),
     })?;
     data::agents_read()?;
     data::agents_named()?;

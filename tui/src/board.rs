@@ -47,8 +47,9 @@ pub struct View<'a> {
     pub lost: bool,
     /// no read has worked since the board opened: no age, no tiles to vouch for
     pub never: bool,
-    /// the tmux call the newest fetch failed on, which the lost card names (#2378); `None`
-    /// while no fetch has failed since the last good one
+    /// why the newest fetch gave no panes, which the lost card names: the tmux call it failed on
+    /// (#2378), or a listing tmux cut at each read (#2718); `None` while no fetch has failed since
+    /// the last good one
     pub cause: Option<&'a ReadFail>,
     /// the grouped list and its selection; `None` draws the tiles (`v`)
     pub list: Option<&'a Nav>,
@@ -808,8 +809,10 @@ fn empty(f: &mut Frame, area: Rect, th: &Theme) {
     );
 }
 
-/// D16's second stage, over the last good read's tiles. It names the tmux call the newest
-/// fetch failed on (#2378), or says tmux is not answering while a read hangs with none failed.
+/// D16's second stage, over the last good read's tiles. It names why the newest fetch gave no
+/// panes, the tmux call it failed on (#2378) or a listing tmux cut at each read (#2718), or says
+/// tmux is not answering while a read hangs with none failed. Only a failed call or a hang may
+/// mean the server exited: tmux answered every read of a cut listing.
 fn lost_card(f: &mut Frame, area: Rect, v: &View) {
     let d = v.th.g.dot;
     let cause = v.cause.map_or_else(|| "tmux is not answering".to_string(), ReadFail::to_string);
@@ -818,7 +821,10 @@ fn lost_card(f: &mut Frame, area: Rect, v: &View) {
         return card(f, area, v.th, "board", &["", &body, ""], &[("^L", "retry"), ("q", "close")]);
     }
     let age = fmt_dur(v.stale.unwrap_or(0));
-    let read = format!("last good read {age} ago {d} the server may have exited.");
+    let read = match v.cause {
+        Some(ReadFail::Listing(_)) => format!("last good read {age} ago."),
+        _ => format!("last good read {age} ago {d} the server may have exited."),
+    };
     card(
         f,
         area,
@@ -3581,6 +3587,8 @@ pub struct Extra {
     pub confirm: Option<fn(&Pane) -> String>,
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
     pub expect: Option<fn(&Pane) -> String>,
+    /// what `expect` holds, for the note when it is empty
+    pub checks: &'static str,
     /// whether the agent is offered the key at all: the footer lists it, and
     /// the key acts, only where this holds (#301)
     pub offered: fn(&Pane) -> bool,
@@ -3610,6 +3618,7 @@ pub static EXTRAS: &[Extra] = &[
                 String::new()
             }
         }),
+        checks: "window id",
         offered: |_| true,
         not_here: "",
     },
@@ -3621,6 +3630,7 @@ pub static EXTRAS: &[Extra] = &[
         confirm: None,
         // the session the row showed; the wrapper resumes only if the pane holds it still
         expect: Some(|p| p.sess.clone()),
+        checks: "session id",
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
     },
@@ -3630,8 +3640,10 @@ pub static EXTRAS: &[Extra] = &[
         help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
         confirm: None,
-        // `accounts switch` reads the pane's state, account and pool again at the key
-        expect: None,
+        // the account the tile showed: `accounts switch --seen` leaves a pane that has moved off it
+        // since, as after a switch tmux answered late (#2695), and reads its state and pool again
+        expect: Some(|p| p.account.clone().unwrap_or_default()),
+        checks: "account",
         offered: switchable,
         not_here: "switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running",
     },
@@ -3677,7 +3689,7 @@ pub fn refused(e: &Extra, p: &Pane) -> Option<String> {
     let f = e.expect?;
     f(p).trim()
         .is_empty()
-        .then(|| format!("✕ nothing done: {} has no window id to check, {} not sent", p.wher, e.verb))
+        .then(|| format!("✕ nothing done: {} has no {} to check, {} not sent", p.wher, e.checks, e.verb))
 }
 
 /// What the board exits with: the action line and, when the action names one,
@@ -4302,8 +4314,8 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
     work(&mut rx, want, |fresh, want| {
         let t0 = Instant::now();
         if fresh {
-            // an Err is a list-panes tmux failed; keep the last good tile list
-            // rather than blanking the board on one failed read
+            // an Err is a list-panes tmux failed, or a listing it cut at each read; keep the
+            // last good tile list rather than blanking the board on one failed read
             // the board waits for no git scan: the next read takes what lands
             match list_fleet(Duration::ZERO) {
                 Ok(got) => (fleet, fail) = (got, None),
