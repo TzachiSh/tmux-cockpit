@@ -1112,11 +1112,13 @@ fn bg_of(raw: &str) -> Count {
     }
 }
 
-/// #2671: who asks whether a pane's turn is over ([`Pane::busy`]): a person at a key, or a path
-/// that runs with no person, which takes only the hooks' done or error.
+/// #2671: who asks whether a pane's turn is over ([`Pane::busy`]): a person at a key, with `yes`
+/// when they said yes to a restart that may cut off a background command (the board's question or
+/// `accounts switch --yes`), or a path that runs with no person, which takes only the hooks' done
+/// or error and has no yes to give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
-    Person,
+    Person { yes: bool },
     Auto,
 }
 
@@ -1415,9 +1417,9 @@ impl Pane {
         let doubt = match by {
             Asker::Auto if self.doubt() == Some(Doubt::NoState) => return Verdict::Busy(Busy::NoState),
             Asker::Auto => None,
-            Asker::Person => self.doubt(),
+            Asker::Person { .. } => self.doubt(),
         };
-        if by == Asker::Person {
+        if matches!(by, Asker::Person { .. }) {
             if doubt.is_some() && !self.job.is_empty() {
                 return Verdict::Busy(Busy::Job);
             }
@@ -3624,7 +3626,10 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, a running turn Esc
 /// cut read as the fetch reads it ([`esc_cut`], #2671), and the account
 /// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `None` for
-/// a pane that is not there or not an agent's.
+/// a pane that is not there or not an agent's. Known gap, `esc_cut`'s own: between Enter and
+/// Claude Code writing the prompt row, a claude that has started a new turn after an interrupt
+/// still reads as no state, so a yes given in that gap lets the last look pass and the restart cut
+/// the new prompt off. The gap lasts until Claude Code writes the row.
 pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
@@ -5597,6 +5602,9 @@ mod tests {
         assert_eq!(PASS.get(), 0, "outside both passes a use asks tmux again");
     }
 
+    /// #2671: a person who gave no yes, which the rule does not read.
+    const PERSON: Asker = Asker::Person { yes: false };
+
     /// #2671: a claude the hooks set no state for, as from its SessionStart to its first prompt and
     /// after Esc: no job, no task holds its turn.
     fn unstated() -> Pane {
@@ -5612,7 +5620,7 @@ mod tests {
     #[test]
     fn a_claude_with_no_state_is_asked_about_for_a_person_and_busy_for_auto() {
         let p = unstated();
-        assert_eq!(p.busy(Asker::Person), Verdict::Ask(Doubt::NoState), "a person is asked");
+        assert_eq!(p.busy(PERSON), Verdict::Ask(Doubt::NoState), "a person is asked");
         assert_eq!(
             p.busy(Asker::Auto),
             Verdict::Busy(Busy::NoState),
@@ -5624,7 +5632,7 @@ mod tests {
             ..unstated()
         };
         assert_eq!(
-            guessed.busy(Asker::Person),
+            guessed.busy(PERSON),
             Verdict::Ask(Doubt::NoState),
             "a person: the transcript's done"
         );
@@ -5634,11 +5642,7 @@ mod tests {
             "auto: the transcript's done"
         );
         let subs = Pane { subs_n: 1, ..unstated() };
-        assert_eq!(
-            subs.busy(Asker::Person),
-            Verdict::Busy(Busy::Subagents),
-            "a person: its subagent runs"
-        );
+        assert_eq!(subs.busy(PERSON), Verdict::Busy(Busy::Subagents), "a person: its subagent runs");
         assert_eq!(
             subs.busy(Asker::Auto),
             Verdict::Busy(Busy::NoState),
@@ -5654,7 +5658,7 @@ mod tests {
             state: State::Error,
             ..unstated()
         };
-        assert_eq!(p.busy(Asker::Person), Verdict::Ask(Doubt::Error), "a person is asked");
+        assert_eq!(p.busy(PERSON), Verdict::Ask(Doubt::Error), "a person is asked");
         assert_eq!(p.busy(Asker::Auto), Verdict::Free, "auto moves it");
     }
 
@@ -5668,21 +5672,13 @@ mod tests {
                 bg: bg_of("2"),
                 ..unstated()
             };
-            assert_eq!(
-                held.busy(Asker::Person),
-                Verdict::Busy(Busy::BgHeld),
-                "{state:?}: two tasks hold the turn"
-            );
+            assert_eq!(held.busy(PERSON), Verdict::Busy(Busy::BgHeld), "{state:?}: two tasks hold the turn");
             let bad = Pane {
                 state,
                 bg: bg_of("x"),
                 ..unstated()
             };
-            assert_eq!(
-                bad.busy(Asker::Person),
-                Verdict::Busy(Busy::BgBad("x".into())),
-                "{state:?}: no count"
-            );
+            assert_eq!(bad.busy(PERSON), Verdict::Busy(Busy::BgBad("x".into())), "{state:?}: no count");
         }
         let done = Pane {
             state: State::Done,
@@ -5713,21 +5709,21 @@ mod tests {
                 job: "build".into(),
                 ..unstated()
             };
-            assert_eq!(p.busy(Asker::Person), Verdict::Busy(Busy::Job), "{state:?}: a job viewer");
+            assert_eq!(p.busy(PERSON), Verdict::Busy(Busy::Job), "{state:?}: a job viewer");
         }
         let done = Pane {
             state: State::Done,
             job: "build".into(),
             ..unstated()
         };
-        assert_eq!(done.busy(Asker::Person), Verdict::Free, "the hooks' done");
+        assert_eq!(done.busy(PERSON), Verdict::Free, "the hooks' done");
     }
 
     /// #1725, #2671: the hooks' running and waiting hold a claude alike for both askers, and their
     /// done frees it unless a subagent runs.
     #[test]
     fn the_hooks_states_hold_or_free_a_claude_alike_for_both() {
-        for by in [Asker::Person, Asker::Auto] {
+        for by in [PERSON, Asker::Auto] {
             for (state, want) in [
                 (State::Running, Verdict::Busy(Busy::Running)),
                 (State::NeedsInput, Verdict::Busy(Busy::Asking)),

@@ -3646,7 +3646,7 @@ pub static EXTRAS: &[Extra] = &[
         expect: Some(|p| p.account.clone().unwrap_or_default()),
         checks: "account",
         offered: switchable,
-        not_here: "a turn or background work holds it: switch it once it is done",
+        not_here: "switch needs a claude with no turn or background work running",
     },
 ];
 
@@ -3660,7 +3660,7 @@ pub fn resumable(p: &Pane) -> bool {
 /// [`Pane::busy`] does not hold for a person (#2671), the one rule `accounts switch` moves a pane
 /// by: free, or doubted, which [`switch_ask`] asks about.
 pub fn switchable(p: &Pane) -> bool {
-    crate::data::agentid::is_claude(&p.cmd, true) && !matches!(p.busy(Asker::Person), Verdict::Busy(_))
+    crate::data::agentid::is_claude(&p.cmd, true) && !matches!(p.busy(Asker::Person { yes: false }), Verdict::Busy(_))
 }
 
 /// #2671: `m`'s confirm: [`ask_before_restart`] with the switch's own first pick for the pane
@@ -3674,7 +3674,7 @@ pub fn switch_ask(p: &Pane) -> Option<String> {
 /// switch through the account mod ends nothing and asks nothing. A yes passes `--yes` to
 /// `accounts switch` ([`Exit::confirmed`]).
 pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool) -> Option<String> {
-    let asks = matches!(p.busy(Asker::Person), Verdict::Ask(_)) && restarts();
+    let asks = matches!(p.busy(Asker::Person { yes: false }), Verdict::Ask(_)) && restarts();
     asks.then(|| "A background command may still be running. Claude would lose track of it. Restart anyway?".to_string())
 }
 

@@ -364,8 +364,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
 fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: bool, managed: &Path) -> i32 {
     match accounts_switch(
         pane,
-        Asker::Person,
-        yes,
+        Asker::Person { yes },
         &stderr_note,
         managed,
         &mut Logins::new(),
@@ -597,8 +596,8 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// on one account (#1817). Refused, with
 /// why: a pane that runs no claude ([`is_claude`](crate::data::agentid::is_claude)), one that
 /// [`Pane::busy`] holds, each with its reason ([`busy_line`]), a restart of one it doubts
-/// ([`Verdict::Ask`]: no state from its hooks, or an error) without `yes`, the board's yes or
-/// `--yes`, as a background command may still run ([`doubt_line`]), one whose
+/// ([`Verdict::Ask`]: no state from its hooks, or an error) without a person's yes
+/// (`Asker::Person { yes }`, the board's yes or `--yes`), as a background command may still run ([`doubt_line`]), one whose
 /// subagent files it cannot all read or whose `@cockpit_subs` is not a count (#2029)
 /// ([`take_unread`](crate::data::subagents::take_unread)), one
 /// the board names no account for (with the pool's note when the pool cannot be read, #2714), no
@@ -640,7 +639,6 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 fn accounts_switch(
     pane: &str,
     by: Asker,
-    yes: bool,
     note: &dyn Fn(&str),
     managed: &Path,
     asked: &mut Logins,
@@ -696,7 +694,8 @@ fn accounts_switch(
             Way::Clear => break (next, Go::Clear),
             Way::Restart(why) => why,
         };
-        // #2671: a restart of a claude the rule doubts goes only on a yes
+        // #2671: a restart of a claude the rule doubts goes only on a person's yes
+        let yes = matches!(by, Asker::Person { yes: true });
         if let Some(doubt) = doubt.filter(|_| !yes) {
             return Err(doubt_line(pane, doubt).into());
         }
@@ -1251,7 +1250,7 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
     };
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
-    match accounts_switch(pane, Asker::Auto, false, &note, managed, asked, &[], &|_| {}) {
+    match accounts_switch(pane, Asker::Auto, &note, managed, asked, &[], &|_| {}) {
         Ok(Moved {
             to,
             label,

@@ -2456,7 +2456,7 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     let mut shell = pane("%5", "api:0", "server", "done");
     shell.cmd = "bash".into();
     assert!(!(e.offered)(&shell) && !listed(&shell), "a pane whose claude is gone");
-    assert_eq!(e.not_here, "a turn or background work holds it: switch it once it is done");
+    assert_eq!(e.not_here, "switch needs a claude with no turn or background work running");
 }
 
 /// #2671: `m`'s question, the owner's words.

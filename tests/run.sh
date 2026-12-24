@@ -30615,6 +30615,45 @@ amso=$(ams_run "$amsp")
 is "a claude with no state from its hooks moves through the account mod with no --yes (#2671)" \
     "$amspid|2|cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
     "$(ams_pid)|$(ams_bill | cut -d'|' -f1)|$amso"
+# #2671: the real board asks before a restart from the switch's own first pick. The pane, on its
+# login main again with no state from its hooks, would go on to 2: with 2's setup-token file in
+# place the mod moves it, so m asks nothing and the board exits with switch %N; with the file moved
+# away the pick is a restart, so m shows the owner's question. The file comes back after.
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill \; set -pu -t "$amsp" @cockpit_bill_file \; \
+    set -pu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+ams_board() {                 # <action-dir> -> amsbw, a board on the pane
+    amsbw=$("$TMUX_REAL" -L "$AMS" new-window -d -P -F '#{pane_id}' -t t: \
+        "env HOME=$(tq "$amsh") XDG_STATE_HOME=$(tq "$amsd/state") XDG_CONFIG_HOME=$(tq "$amsd/cfg") \
+COCKPIT_READONLY=1 COCKPIT_ACTION=$(tq "$1/act") $(tq "$COCKPIT_TUI_BIN") board --select $amsp" 2>/dev/null)
+    until_cap "$AMS" "$amsbw" '*board ·*'
+}
+ams_board_gone() {
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        "$TMUX_REAL" -L "$AMS" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$amsbw" || return 0
+        sleep 0.1
+    done
+    return 1
+}
+amsa=$(mktmpd)
+ams_board "$amsa" || bad "the board opens on the pane" "board ·" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
+    "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
+mv "$amstok" "$amstok.away"
+amsb=$(mktmpd)
+ams_board "$amsb" || bad "the board opens on the pane" "board ·" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+if until_cap "$AMS" "$amsbw" '*A background command may still be running*'; then
+    ok "m on the same claude, 2's token file moved away, shows the owner's question (#2671)"
+else
+    bad "m on the same claude, 2's token file moved away, shows the owner's question (#2671)" \
+        "A background command may still be running" \
+        "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
     set -p -t "$amsp" @cockpit_bill 2 \; set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
