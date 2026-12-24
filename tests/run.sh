@@ -27156,6 +27156,8 @@ KBW0=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[0]}" '#{window_id}')
 KBW1=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[1]}" '#{window_id}')
 is "and the pane and its window id, not the shared name, as .expect, 0600" "${KBP[0]} $KBW0 600" \
     "$(cat "$KA/act.expect" 2>/dev/null) $(stat -c %a "$KA/act.expect" 2>/dev/null)"
+is "and the confirm's yes as .yes, 0600 (#2671)" "yes 600" \
+    "$(cat "$KA/act.yes" 2>/dev/null) $(stat -c %a "$KA/act.yes" 2>/dev/null)"
 is "which tells it from the other window named claude" "yes" \
     "$([ -n "$KBW0" ] && [ "$KBW0" != "$KBW1" ] && echo yes)"
 is "and the board killed nothing itself" "${KBP[0]}" \
