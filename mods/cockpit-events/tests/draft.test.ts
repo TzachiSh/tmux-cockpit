@@ -261,12 +261,14 @@ test('a box read that rejects writes no 0, leaves the 1, and says so in the debu
 })
 
 // The lines a write that fails says, by the mark it could not write (draft.js), before its why.
-const SAID_1 = 'cockpit: the draft mark could not say you are typing, and this Claude has written no mark yet, so auto mode leaves it'
+const SAID_1 =
+  'cockpit: the draft mark could not say you are typing, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude with your unsent text'
 const REMOVED = 'cockpit: the draft mark could not say you are typing, so the mark was removed and auto mode leaves this Claude'
 const KEPT =
   'cockpit: the draft mark could not say you are typing, and removing it failed too, so auto mode may restart this Claude with your unsent text'
 const SAID_0 = 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude'
 const SAID_UNSET = 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it'
+const UNSET_GONE = 'cockpit: the draft mark could not be removed through agent-state as the plugin unloads, so tmux removed it itself'
 const FAIL = { ...OK, exitCode: 1 }
 // what a FAIL says as its why
 const WHY = 'agent-state account-mod exited 1: nothing on stderr'
@@ -299,7 +301,21 @@ test('a removal that fails, or that tmux does not keep, is said', async () => {
     await mark(w.$, true)
     expect(w.seq).toEqual(['0', '1', '1', 'unset', ...(how === 'kept' ? [] : ['read'])])
     expect(w.logs).toEqual([{ text: `${KEPT}: ${WHY}`, to: 'transcript' }])
+    const u = world(n => (n === 1 ? OK : FAIL))
+    u.tm.unset = how
+    await draftStart(u.$)
+    await u.hooks['session.end'](u.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+    expect(u.seq).toEqual(['0', '-', '-', 'unset', ...(how === 'kept' ? [] : ['read'])])
+    expect(u.logs).toEqual([{ text: `${SAID_UNSET}: ${WHY}`, to: 'transcript' }])
   }
+})
+
+test('an unset that fails twice at an unload after a landed write removes the mark with tmux', async () => {
+  const w = world(n => (n === 1 ? OK : FAIL))
+  await draftStart(w.$)
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  expect(w.seq).toEqual(['0', '-', '-', 'unset'])
+  expect(w.logs).toEqual([{ text: `${UNSET_GONE}: ${WHY}`, to: 'transcript' }])
 })
 
 test('a 0 asked while the removal runs lands after it', async () => {
@@ -396,7 +412,7 @@ test('a 0 and an unset that fail twice each say what they leave', async () => {
   await mark(w.$, false)
   await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
   expect(w.marks()).toEqual(['0', '1', '1', '0', '0', '-', '-'])
-  expect(w.logs.map(l => l.text)).toEqual([`${REMOVED}: ${WHY}`, `${SAID_0}: ${WHY}`, `${SAID_UNSET}: ${WHY}`])
+  expect(w.logs.map(l => l.text)).toEqual([`${REMOVED}: ${WHY}`, `${SAID_0}: ${WHY}`, `${UNSET_GONE}: ${WHY}`])
 })
 
 test('a nested claude, whose write agent-state answers 3, writes no more marks', async () => {

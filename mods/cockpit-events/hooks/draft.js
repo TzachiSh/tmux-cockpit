@@ -51,11 +51,12 @@ const US = String.fromCharCode(31)
 // What a failed write leaves, by the mark it could not write and, for a 1, what came of removing
 // the pane's mark (unset).
 const NOT_WRITTEN = {
-  1: 'cockpit: the draft mark could not say you are typing, and this Claude has written no mark yet, so auto mode leaves it',
+  1: 'cockpit: the draft mark could not say you are typing, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude with your unsent text',
   removed: 'cockpit: the draft mark could not say you are typing, so the mark was removed and auto mode leaves this Claude',
   kept: 'cockpit: the draft mark could not say you are typing, and removing it failed too, so auto mode may restart this Claude with your unsent text',
   0: 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude',
   '-': 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it',
+  gone: 'cockpit: the draft mark could not be removed through agent-state as the plugin unloads, so tmux removed it itself',
 }
 // What a line says in place of its why for a run of agent-state that rejects (refused by a hook,
 // not started, or still running at RUN_MS: API types, $.process.run), as account.js says it.
@@ -77,11 +78,13 @@ export function mark($, has) {
 
 // write: the verb run for value v (0, 1 or - to unset), tried once more at once when it fails: one
 // paste is one edit, and no edit may follow to try it again. A 1 that fails twice leaves the older
-// 0, on which auto mode restarts the pane with the unsent text, so once a 0 or 1 of this claude has
-// landed the pane's mark is removed (unset): no mark is one auto mode cannot tell, and it leaves
-// the pane. It needs no board, and as it waits in the queue a 0 or a "-" asked for meanwhile lands
-// after it. A failed 0 leaves the 1, on which auto mode leaves the pane. A failed write's mark is
-// then unknown to the mod, so the next edit writes it again, and the failure is said (say).
+// 0, on which auto mode restarts the pane with the unsent text, and a "-" that fails twice at an
+// unload leaves the 0 for the next load of the mod, whose own writes may fail too. So once a 0 or
+// 1 of this claude has landed, either removes the pane's mark (unset): no mark is one auto mode
+// cannot tell, and it leaves the pane. It needs no board, and as it waits in the queue a 0 or a
+// "-" asked for meanwhile lands after it. A failed 0 leaves the 1, on which auto mode leaves the
+// pane. A failed write's mark is then unknown to the mod, so the next edit writes it again, and
+// the failure is said (say).
 async function write($, v) {
   let r = await run($, v)
   if (!r.ok) r = await run($, v)
@@ -92,9 +95,10 @@ async function write($, v) {
   if (v !== '-' && typed === (v === '1')) typed = undefined
   let what = v
   let auto
-  if (v === '1' && landed) {
+  if (v !== '0' && landed) {
     const u = await unset($)
-    what = u.gone ? 'removed' : 'kept'
+    if (v === '1') what = u.gone ? 'removed' : 'kept'
+    else if (u.gone) what = 'gone'
     auto = u.auto
   }
   await say($, v, `${NOT_WRITTEN[what]}: ${r.why}`, NOT_WRITTEN[what], auto)
@@ -102,8 +106,8 @@ async function write($, v) {
 
 // run: one run of agent-state's account-mod draft, `{ ok }`, ok when it wrote, had nothing to
 // write, or answered as a nested claude's, else with `why`: the exit and the first line of stderr,
-// NO_HOOK_ENV for a hookEnv that rejects, or REJECTED for a run that rejects, as the types give a rejection no shape and a hook's deny is
-// any text (account.js, tell). Outside tmux there is no pane to mark. Its CLAUDE_PID names this
+// NO_HOOK_ENV for a hookEnv that rejects, or REJECTED for a run that rejects, as the types give a
+// rejection no shape and a hook's deny is any text (account.js, tell). Outside tmux there is no pane to mark. Its CLAUDE_PID names this
 // claude: an env value is "set over the host process's own environment" (API types,
 // ProcessRunInit), so it replaces one this claude inherited.
 async function run($, v) {

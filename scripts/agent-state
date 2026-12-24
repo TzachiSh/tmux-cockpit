@@ -268,8 +268,9 @@ account-auto|account-auto-all)
 # among them. on and refused are @cockpit_bill_said: a request went out on the account's token, or
 # the mod refused that token and why. draft 0 and draft 1 are @cockpit_draft (#2673), the mod's
 # draft mark: the prompt box empty or holding text, as "<0|1> <pid>:<start>" for the claude the
-# CLAUDE_PID names, as loaded names it and with its exits; draft - unsets it. Its sets go twice
-# with -q, unchecked.
+# CLAUDE_PID names, as loaded names it, with loaded's exits 1 and 2; draft - unsets it. Its sets
+# go twice with -q in one call that reads the mark back: a tmux that fails, or a mark that is not
+# the one written, says what it reads and exits 4.
 # Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
 # then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
 # TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing

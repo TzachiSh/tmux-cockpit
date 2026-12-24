@@ -720,9 +720,12 @@ exits 4. The mod writes only when the mark changes, one write at a time in the
 order the edits came, so a late `1` never lands after a `0`, and no keystroke
 waits for it. A write the verb refuses, or a run that rejects, is tried once
 more at once, as one paste is one edit and no edit may follow. A `1` that
-fails twice would leave the older `0`, so once a `0` or `1` of this claude
-has landed since its session start, the mod unsets `@cockpit_draft` with tmux
-itself, twice in one call, and reads it back with `@cockpit_switch`. No mark
+fails twice would leave the older `0`, and so would an unload's `-` that
+fails twice, for the next load. So once a `0` or `1` of this claude has
+landed since its session start, either makes the mod unset `@cockpit_draft`
+with tmux itself, twice in one call, and read it back with `@cockpit_switch`.
+Before any write landed it removes nothing, so a mark from before a reload can
+still stand. No mark
 is one auto mode cannot tell, so it leaves the pane. A nested claude never
 lands a write, so it never removes the mark of the pane it inherited. The
 removal waits in the queue, so a `0` or an unload asked for meanwhile lands
