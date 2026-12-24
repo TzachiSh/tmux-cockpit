@@ -395,7 +395,7 @@ export function draft(on) {
     void markRead($)
     return r
   })
-  on('session.compact', async ($, e, next) => {
+  on('session.compact', async (_, e, next) => {
     if (e.agentId !== undefined) return next(e)
     compacting += 1
     try {
