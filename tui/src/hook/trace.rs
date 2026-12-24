@@ -19,9 +19,10 @@ use std::time::Duration;
 
 /// The trace's folder in `tmux-cockpit/`.
 pub const DIR: &str = "trace";
-/// The contract's version, each line's `schema_version`: 4 since `review` names review-gate's
-/// folder among a plugin's effects, its rewake count and concession (#2112).
-pub const VERSION: u32 = 4;
+/// The contract's version, each line's `schema_version`: 5 since `msg` names the session
+/// plugin's folder among a plugin's effects, where a /clear links the new session's inbox to the
+/// old one's (#2676).
+pub const VERSION: u32 = 5;
 /// The longest built-in tool name a line writes: the schema's `[A-Z][A-Za-z]{0,63}`.
 const TOOL_MAX: usize = 64;
 /// The most digits a line's pane holds: the schema's `^%[0-9]{1,10}$`.
@@ -646,6 +647,11 @@ pub(in crate::hook) mod tests {
             switch: Switch::Observe,
             ..ran("subagent-log", 4, &[], &[Dir::Subs], None)
         };
+        let cleared = format!(r#"{{"session_id":"{SESSION}","hook_event_name":"SessionStart","source":"clear"}}"#);
+        let linked = Ran {
+            kept: vec![Scope::Files(Dir::Msg), Scope::PaneOpts],
+            ..ran("session", 41, &[], &[], None)
+        };
         let cases = [
             (
                 include_str!("../../../contracts/examples/trace-line/valid-clean.json"),
@@ -725,6 +731,10 @@ pub(in crate::hook) mod tests {
                 include_str!("../../../contracts/examples/trace-line/valid-switch-observe.json"),
                 built(Verb::SubStart, &said, Some("%5"), (false, 2140, 1), &[observed]),
             ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-session-clear.json"),
+                built(Verb::Session, &cleared, Some("%5"), (false, 3310, 2), &[linked]),
+            ),
         ];
         for (file, got) in cases {
             assert_eq!(got, Some(compact(file)));
@@ -736,6 +746,17 @@ pub(in crate::hook) mod tests {
     fn the_line_names_the_schemas_version() {
         let schema: Value = serde_json::from_str(include_str!("../../../contracts/trace-line.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["properties"]["schema_version"]["const"], json!(VERSION));
+    }
+
+    /// #2676: each of the hook's folders is a name the schema's `effect` enum holds, so no line
+    /// names a folder the contract refuses.
+    #[test]
+    fn each_hook_folder_is_an_effect_the_schema_holds() {
+        let schema: Value = serde_json::from_str(include_str!("../../../contracts/trace-line.schema.json")).expect("the schema is JSON");
+        let names = schema["$defs"]["effect"]["enum"].as_array().expect("an enum");
+        for d in Dir::ALL {
+            assert!(names.contains(&json!(d.name())), "{}", d.name());
+        }
     }
 
     /// #2119: an `off` plugin's entry names its switch with no time, folder or fault, an observed
@@ -894,7 +915,8 @@ pub(in crate::hook) mod tests {
     }
 
     /// #2119: the reader keeps each valid example, and skips a line of another schema_version
-    /// (invalid-version-1.json, and invalid-version-2.json since #2112) and one with a key the
+    /// (invalid-version-1.json, invalid-version-2.json since #2112, and invalid-version-4.json
+    /// since #2676) and one with a key the
     /// schema does not hold (invalid-tool-input.json, whose `tool_input` the closed key set
     /// refuses).
     #[test]
@@ -914,12 +936,14 @@ pub(in crate::hook) mod tests {
             include_str!("../../../contracts/examples/trace-line/valid-taskstop.json"),
             include_str!("../../../contracts/examples/trace-line/valid-teammate-idle-wake.json"),
             include_str!("../../../contracts/examples/trace-line/valid-tool-failure.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-session-clear.json"),
         ] {
             assert!(parsed(&compact(file)).is_some(), "{file}");
         }
         for file in [
             include_str!("../../../contracts/examples/trace-line/invalid-version-1.json"),
             include_str!("../../../contracts/examples/trace-line/invalid-version-2.json"),
+            include_str!("../../../contracts/examples/trace-line/invalid-version-4.json"),
             include_str!("../../../contracts/examples/trace-line/invalid-tool-input.json"),
         ] {
             assert!(parsed(&compact(file)).is_none(), "{file}");

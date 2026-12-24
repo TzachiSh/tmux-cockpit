@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # tmux-review — review an agent's uncommitted diff, one comment at a time, and
 # hand the finished review back to the agent's pane.
-#   tmux-review [-p pane_id]               no args: review that pane -- or,
-#                                          without -p, the CLIENT's active
-#                                          pane (what r on a board row runs)
+#   tmux-review -p pane_id -c client       review that pane, its lines said to
+#                                          that client (what r on a board row
+#                                          runs)
 #   tmux-review --loop <dir> <store>       the review: revdiff, then a one-key
 #                                          prompt; exits 20 (deliver), 21
 #                                          (approved), 127 (no revdiff), else
 #                                          leaves the batch pinned
 #   tmux-review --compose <store>          the composed review, ready to deliver
-#   tmux-review --deliver <pane> <store>   one bracketed paste, typed-but-unsent
+#   tmux-review --deliver <client> <pane> <store>  one bracketed paste, typed-but-unsent
 #
 # --compose touches no tmux.
 set -uo pipefail
@@ -49,9 +49,6 @@ LIBDIR=${d%/*}/lib
 . "$LIBDIR/fmt.sh" || exit 3
 # shellcheck source=lib/workdir.sh
 . "$LIBDIR/workdir.sh" || exit 3
-# version_cmd, which lib/writes.sh's writes_elsewhere calls to tell a live session (#1658).
-# shellcheck source=lib/cmdname.sh
-. "$LIBDIR/cmdname.sh" || exit 3
 # How a message or the prompt names a pane (#1407): label_ask, cockpit-tui's label.
 # shellcheck source=lib/label.sh
 . "$LIBDIR/label.sh" || exit 3
@@ -73,20 +70,24 @@ git_root() {
 usage() {
     cat >&2 <<'USAGE'
 tmux-review — review an agent's uncommitted diff, one comment at a time.
-  tmux-review [-p pane_id]                review that pane (or, without -p, the
-                                          client's active pane); prefix r opens
-                                          the board, where r on a row runs this
+  tmux-review -p pane_id -c client        review that pane, its lines said on
+                                          the client; prefix r opens the board,
+                                          where r on a row runs this; with no -p
+                                          or no -c, exit 2
   tmux-review --loop <dir> <store>       the review: revdiff, then a one-key prompt
                                           (deliver, approve, review again, base,
                                           discard, leave); needs revdiff
   tmux-review --compose <store>          the composed review, ready to deliver
-  tmux-review --deliver <pane> <store>   paste it typed-but-unsent into <pane>; a busy pane gets it queued for its next Stop
+  tmux-review --deliver <client> <pane> <store>
+                                        paste it typed-but-unsent into <pane>; a busy pane gets it
+                                        queued for its next Stop; its lines go to <client>, and
+                                        with '' to stderr
   tmux-review --done <store>            after a by-hand --deliver: archive the batch, drop the scratch
   tmux-review --delta <pane>            exit 0 when <pane>'s tree differs from its review base,
                                         1 when not, or when every changed file is only another
                                         live session's (lib/writes.sh), 2 when it cannot
                                         tell (no work dir, a repo git refuses, or the diff
-                                        cannot be read),
+                                        or the pane list cannot be read),
                                         3 when it cannot load: bash older than 4, or a library,
                                         4 when there is no state folder (lib/xdg.sh), or under
                                         Claude Code's env scrub no tmux server answered
@@ -95,7 +96,10 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         0 when nothing comes back (none pinned, approved,
                                         discarded or left for later),
                                         1 when the popup cannot open (no client on the
-                                        pane's session, or only control-mode ones, the pane
+                                        pane's session, or only control-mode ones, tmux
+                                        refuses it, as for a size over the client, no review
+                                        popup ran, most likely as a popup is already open
+                                        where it would show, the pane
                                         gone, cockpit-tui workdir timed out or failed, no
                                         session dir), revdiff is missing or failed, git
                                         refuses the repo, or no review opened,
@@ -112,7 +116,8 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
 A mode that reads a pane (none, --delta, --request, --dir, and --loop with -p) exits 5 with the
 reason on stderr when cockpit-tui is missing, will not run, does not answer --version or is
 older than the plugin needs, or when there is no timeout on PATH to ask it with.
---deliver exits 5 too, with the reason in a message that says where the comments are kept.
+--deliver exits 5 too, with the reason said to its client, or on stderr, with where the comments
+are kept.
 In revdiff: its own keys (? lists them); q saves the comments, Q discards.
 After it: d deliver   a approve (no comments)   r review again   b base   x discard   l leave
 USAGE
@@ -127,20 +132,34 @@ session_dir() {               # <pane-id> <root>
         "${1#%}" "$(printf '%s' "$2" | cksum | cut -d' ' -f1)"
 }
 
-# -p pane_id. Defaulted, not reset: review_pane exports it around its --loop
-# re-invocation for the prompt's label.
-: "${REVIEW_PANE_ID:=}"
+# -p pane_id and -c client. Defaulted, not reset: review_pane exports both around its --loop
+# re-invocation, the pane for the prompt's label and the client its lines are said to
+# (lib/fmt.sh's say_to, #2630). With no client a line goes to stderr.
+: "${REVIEW_PANE_ID:=}" "${REVIEW_CLIENT:=}"
 while [ $# -gt 0 ]; do
     case "$1" in
         -p) REVIEW_PANE_ID="${2:-}"; shift 2 || break ;;
+        -c) REVIEW_CLIENT="${2:-}"; shift 2 || break ;;
         *)  break ;;
     esac
 done
 [ -z "$REVIEW_PANE_ID" ] || is_pane "$REVIEW_PANE_ID" || { usage; exit 2; }
+# No mode and no -p: no pane is guessed. A bare display-message -p would read the most recently
+# active client's pane, which may be another device's (#2630).
+[ -n "${1:-}" ] || [ -n "$REVIEW_PANE_ID" ] || {
+    printf 'tmux-review: no pane: give -p, the pane the key was pressed in, and -c, its client\n' >&2
+    usage; exit 2
+}
+# A pane and no client: the review's lines would go to stderr, which the popup drops, and
+# nobody would see them (#2630).
+[ -n "${1:-}" ] || [ -z "$REVIEW_PANE_ID" ] || [ -n "$REVIEW_CLIENT" ] || {
+    printf 'tmux-review: no client: give -c, the client the key was pressed in, with -p\n' >&2
+    usage; exit 2
+}
 # The modes that read a pane's folder or its label ask the board first (#2146): for a board
 # tui_state refuses they say tui_refusal's line on stderr and exit 5, so none goes on with a
 # folder the board did not give. --loop names its pane in the prompt when it has one
-# (REVIEW_PANE_ID), and checks then. --deliver checks in deliver, which says it in a message, as
+# (REVIEW_PANE_ID), and checks then. --deliver checks in deliver, which says it to its client, as
 # its other refusals do. --compose and --done read no pane.
 case "${1:-}:$REVIEW_PANE_ID" in --delta:*|--request:*|--dir:*|:*|--loop:?*)
     if ! tui_state; then
@@ -180,7 +199,7 @@ case "${1:-}" in
     --compose)
         shift; compose "${1:-}" "${2:-}" ;;
     --deliver)
-        shift; deliver "${1:-}" "${2:-}" "${3:-}" ;;
+        shift; deliver "${1:-}" "${2:-}" "${3:-}" "${4:-}" ;;
     --done)
         shift; done_store "${1:-}" ;;
     --delta)

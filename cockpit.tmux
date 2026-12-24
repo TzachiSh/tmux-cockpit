@@ -106,28 +106,36 @@ tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 # value reaches sh as it is, where a tmux "..." string would eat shq()'s backslashes.
 tmux set-option -g @cockpit_where_cmd "$(shq "$DIR/scripts/tmux-where")"
 tmux source-file "$(gesc "$DIR/scripts/lib/statusbar.conf")"
-# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's).
+# NO_COLOR: every slot is the terminal's default colour (the slots are the bar's). tmux expands
+# each set's option name as a format, and a stall can cut it to "": a plain set then fails and
+# drops the rest of the call, so the later slots kept their colour until the next load (#2774).
+# Each set goes twice with -q: a cut name ends only its own copy, and the other one lands.
 if [ -n "${NO_COLOR:-}" ] && [ "$(tmux show-option -gqv @cockpit_statusbar)" != off ]; then
     set --
     for slot in black white dark-grey light-grey blue red cyan yellow green magenta; do
-        set -- "$@" set-option -s "dark-theme-$slot" default ';' set-option -s "light-theme-$slot" default ';'
+        for th in dark light; do
+            set -- "$@" set-option -sq "$th-theme-$slot" default ';' set-option -sq "$th-theme-$slot" default ';'
+        done
     done
     tmux "$@"
 fi
-# The branch is a pane option these hooks push (a shell per event, never per
-# redraw). Index 9 leaves a user's own hook at [0]; OSC 133 shells add a push per
-# prompt, which catches a `git switch` typed in place.
+# The branch is a pane option these hooks push (a cockpit-tui bar-branch per event, never per
+# redraw, #2467). Index 9 leaves a user's own hook at [0]; OSC 133 shells add a push per
+# prompt, which catches a `git switch` typed in place. A missing or old board runs no push, and
+# its output is dropped, so the load below says it once and clears every pane's branch.
 for h in window-pane-changed session-window-changed client-session-changed \
          after-new-window after-split-window pane-shell-prompt pane-command-finished; do
-    tmux set-hook -g "${h}[9]" 'run-shell -b "exec #{@cockpit_where_cmd} branch --set #{pane_id}"'
+    tmux set-hook -g "${h}[9]" 'run-shell -b "#{@cockpit_tui_cmd} bar-branch #{pane_id} >/dev/null 2>&1 || :"'
 done
 # Moving, killing or closing changes the summaries without a state transition, so
 # these hooks recount every window and session (agent-state sweep). Debounced (#258):
 # each event bumps @cockpit_sweep_seq in the server, no fork, and hands its sweep the
-# new value; a sweep that finds a newer one after its pause leaves the work to it.
+# new value; a sweep that finds a newer one after its pause leaves the work to it. The bump's
+# set carries -q: a cut on its name (docs/troubleshooting.md) then ends only that set, and the
+# sweep runs with the seq as it was, which its test still reads as its own (#2774).
 tmux set-option -g @cockpit_state_cmd "$(shq "$DIR/scripts/agent-state")"
 for h in window-linked window-unlinked pane-exited after-kill-pane session-closed; do
-    tmux set-hook -g "${h}[9]" 'set-option -gF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
+    tmux set-hook -g "${h}[9]" 'set-option -gqF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
 done
 # The poller's wake (#2255): a title that moves, a pane or window that comes or goes, a layout
 # change or a resize can change what a background job's pane shows, so the poller reads now, not
@@ -141,9 +149,10 @@ done
 # cells (@cockpit_ctx_all, the tab budget). No shell: the state call's cells format, in the
 # shape of put in tui/src/panestate.rs (#713): tmux 3.7+ cuts a format past 100 ms to "", so the
 # test reads 1 only for an equal compare read whole, anything else writes, and the write is tested
-# once more.
+# once more. The set carries -q: a cut on its name then ends only that set, and the retest still
+# runs (#2479).
 ct='#{?#{e|==:#{E:@cockpit_fmt_cells},#{@cockpit_ctx_all}},1,0}'
-cs='set-option -F @cockpit_ctx_all "#{E:@cockpit_fmt_cells}"'
+cs='set-option -qF @cockpit_ctx_all "#{E:@cockpit_fmt_cells}"'
 tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {} { $cs } }"
 # Panes and windows that predate the hooks (a reload), in the background: run-shell
 # waits on this script's output, so the job must not hold it open. The sweep also
@@ -151,7 +160,10 @@ tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {}
 {
     "$DIR/scripts/agent-state" sweep
     tmux list-panes -a -F '#{pane_id}' 2>/dev/null | while IFS= read -r p; do
-        "$DIR/scripts/tmux-where" branch --set "$p"
+        # bar-branch exits 0 for every pane id it takes, so a missing board, or one built before
+        # bar-branch, fails it: then the pane's branch is cleared, as no push can keep it right
+        # until the build (#2467). No label is made here.
+        "$COCKPIT_TUI_BIN" bar-branch "$p" || tmux set-option -pu -t "$p" @cockpit_branch
     done
 } >/dev/null 2>&1 &
 # Stock overflow markers, rewritten: "< " and " >" on desktop; touch has ‹ › instead.
@@ -449,7 +461,12 @@ tv=$(tui_check); tui_rc=$?
 case $tui_rc in
     0) hook_abi_ok
        case $? in
-           0) ;;
+           # The hooks run bar-branch with its output dropped (#2467), so a board that meets
+           # TUI_MIN but was built before bar-branch is said here, once a load: a bare call
+           # gives its usage, and an older board's is tui_stale's "unknown screen". This call
+           # can go once TUI_MIN names a release that has bar-branch.
+           0) bb=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" bar-branch 2>&1 >/dev/null)
+              ! tui_stale "$?" /dev/stdin <<< "$bb" || lhint "tmux-cockpit: $TUI_BUILD_MSG" ;;
            3) tui_silent "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
            4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
            *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
@@ -524,7 +541,9 @@ fi
 # status change after it marks the whole switch done. Going in says how to get out, since the
 # bar that would show it is gone. The text waits in an option, as the load hint does, so no
 # shell variable sits on the display-message line. #{@...} does not expand the value again,
-# so the key goes in as written, and a key of # draws as #.
+# so the key goes in as written, and a key of # draws as #. Each window's set goes twice with
+# -q: tmux expands its option name as a format, and a cut name failed a plain set and dropped
+# the later windows' sets, whose borders then stayed until two more presses (#2774).
 if [ -n "$fsk" ]; then
     tmux set-option -g @cockpit_fs_hint \
         "tmux-cockpit: full screen · prefix $fsk brings the status line back"
@@ -532,11 +551,11 @@ if [ -n "$fsk" ]; then
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
         cat <<'EOF'
     if -F "#{@cockpit_fs}" {
-        run-shell -C "#{W:set -uw -t #{window_id} pane-border-status ;}"
+        run-shell -C "#{W:set -quw -t #{window_id} pane-border-status ; set -quw -t #{window_id} pane-border-status ;}"
         set -u @cockpit_fs
         set -u status
     } {
-        run-shell -C "#{W:set -w -t #{window_id} pane-border-status off ;}"
+        run-shell -C "#{W:set -qw -t #{window_id} pane-border-status off ; set -qw -t #{window_id} pane-border-status off ;}"
         set @cockpit_fs 1
         set status off
         display-message "#{@cockpit_fs_hint}"
@@ -612,8 +631,11 @@ fi
 # Its one-shot shows it only while @cockpit_restore_decided is unset: tm sets that once it has
 # restored or its offer was declined, and the client it attaches is not told again. On the paths
 # that skip the offer, the first client being shown this line is the restore decision: the one-shot
-# sets the option once it has shown it. Every board that meets TUI_MIN has the verb (#1898): an
-# older one set the stale line above, and does not get here.
+# sets the option once it has shown it. It sets it twice with -q: a cut on the name ends only that
+# copy, and the other lands (docs/troubleshooting.md). One plain set failed on a cut and dropped
+# the rest of the hook, so the restore stayed undecided and every automatic save skipped until the
+# next session change (#2774). Every board that meets TUI_MIN has the verb (#1898): an older one
+# set the stale line above, and does not get here.
 # The line does not say the save is from before the start: on a server with no session
 # `layout pinned` counts the server's own saves too (#1891), and the newest may be one of them.
 # An answer that is not a save line is refused by pinned_fields' words, as a refused one is by
@@ -635,7 +657,8 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            elif pinned_fields "$lh_pin"; then
                lh_line="tmux-cockpit: $PIN_SAVE holds the layout to restore: $PIN_WHAT"
                lhint "$lh_line$(cockpit_saves_key)"
-               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; set-option -g @cockpit_restore_decided 1"
+               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; \
+set-option -gq @cockpit_restore_decided 1 ; set-option -gq @cockpit_restore_decided 1"
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
@@ -774,7 +797,9 @@ fi
 # pinned save keep it (layout pinned passes over an exit save that lost panes). tmux puts an
 # option's value into a format as it is, unexpanded, so the levels are the ones the bump had
 # inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
-# set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The
+# set, and ## keeps the rest for after the second. The seq's set carries -q: a cut on its name
+# ends only that set, and the delayed test still matches the seq as it was, so the save runs
+# (#2774). -b, so no client's command waits on it. The
 # last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as one shell word. A
 # board that is missing or older than TUI_MIN gets no bumps (#1899): the load unsets both
 # options, and the hooks' `run-shell -C ''` runs nothing, where an old one would print its usage
@@ -782,7 +807,7 @@ fi
 ls_bump() {                   # <trigger> -> the bump whose save is `layout save --auto <trigger>`
     local i="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
 'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto $1\\\"'"
-    printf '%s' "set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
+    printf '%s' "set-option -gqF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
 run-shell -b -d 1 -C \"$i\""
 }
 if [ "$tui_rc" = 0 ]; then

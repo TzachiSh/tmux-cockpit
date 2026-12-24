@@ -65,7 +65,8 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 /// Rows, in order on one server: with only cockpit's popup working in the tree, goto opens
-/// a window there; then with a user's modal pane there too, goto selects that pane.
+/// a window there; then with a user's modal pane there too, goto selects that pane, once tmux has
+/// its folder: a new pane's reads empty until its process has taken the pane's terminal (#2690).
 #[test]
 fn a_cockpit_popup_is_no_pane_to_goto_and_a_users_modal_pane_is() {
     // first, before the rig's folder: the runner unset the caller's
@@ -117,6 +118,7 @@ fn a_cockpit_popup_is_no_pane_to_goto_and_a_users_modal_pane_is() {
     let win = s.windows(3);
     assert_eq!((win.len(), win.last()), (3, Some(&format!("2 {w}"))), "{win:?}");
     let mine = s.modal("exec sleep 60", &w);
+    fake::folders(&s.sock, "=t");
     // a pane in the tree moves the client goto is given, and with none it writes nothing (#2590)
     assert_eq!(branch::goto(&r, &w, &fake::here()), Ok(String::new()), "with a user's");
     let active = s.tmux(&["display-message", "-p", "-t", "t:", "#{pane_id}"]);

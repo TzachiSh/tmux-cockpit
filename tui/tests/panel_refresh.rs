@@ -54,6 +54,7 @@ impl Rig {
         // each call logged; the pane is a bash in the scratch dir showing NEW
         let tmux = format!(
             "echo \"$1\" >> '{q}/calls'\ncase \"$1 $*\" in\n\
+             display-message*|show-option*) ;;\n\
              display*window_name*) printf 'w\\tbash\\t%s\\n' '{q}' ;;\n\
              capture-pane*) printf '%s\\n' '{NEW}' ;;\n*) exit 1 ;;\nesac\n"
         );
