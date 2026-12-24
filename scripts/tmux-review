@@ -9,7 +9,7 @@
 #                                          (approved), 127 (no revdiff), else
 #                                          leaves the batch pinned
 #   tmux-review --compose <store>          the composed review, ready to deliver
-#   tmux-review --deliver <pane> <store>   one bracketed paste, typed-but-unsent
+#   tmux-review --deliver <client> <pane> <store>  one bracketed paste, typed-but-unsent
 #
 # --compose touches no tmux.
 set -uo pipefail
@@ -78,7 +78,10 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                           (deliver, approve, review again, base,
                                           discard, leave); needs revdiff
   tmux-review --compose <store>          the composed review, ready to deliver
-  tmux-review --deliver <pane> <store>   paste it typed-but-unsent into <pane>; a busy pane gets it queued for its next Stop
+  tmux-review --deliver <client> <pane> <store>
+                                        paste it typed-but-unsent into <pane>; a busy pane gets it
+                                        queued for its next Stop; its lines go to <client>, and
+                                        with '' to stderr
   tmux-review --done <store>            after a by-hand --deliver: archive the batch, drop the scratch
   tmux-review --delta <pane>            exit 0 when <pane>'s tree differs from its review base,
                                         1 when not, or when every changed file is only another
@@ -111,7 +114,8 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
 A mode that reads a pane (none, --delta, --request, --dir, and --loop with -p) exits 5 with the
 reason on stderr when cockpit-tui is missing, will not run, does not answer --version or is
 older than the plugin needs, or when there is no timeout on PATH to ask it with.
---deliver exits 5 too, with the reason in a message that says where the comments are kept.
+--deliver exits 5 too, with the reason said to its client, or on stderr, with where the comments
+are kept.
 In revdiff: its own keys (? lists them); q saves the comments, Q discards.
 After it: d deliver   a approve (no comments)   r review again   b base   x discard   l leave
 USAGE
@@ -153,7 +157,7 @@ done
 # The modes that read a pane's folder or its label ask the board first (#2146): for a board
 # tui_state refuses they say tui_refusal's line on stderr and exit 5, so none goes on with a
 # folder the board did not give. --loop names its pane in the prompt when it has one
-# (REVIEW_PANE_ID), and checks then. --deliver checks in deliver, which says it in a message, as
+# (REVIEW_PANE_ID), and checks then. --deliver checks in deliver, which says it to its client, as
 # its other refusals do. --compose and --done read no pane.
 case "${1:-}:$REVIEW_PANE_ID" in --delta:*|--request:*|--dir:*|:*|--loop:?*)
     if ! tui_state; then
@@ -193,7 +197,7 @@ case "${1:-}" in
     --compose)
         shift; compose "${1:-}" "${2:-}" ;;
     --deliver)
-        shift; deliver "${1:-}" "${2:-}" "${3:-}" ;;
+        shift; deliver "${1:-}" "${2:-}" "${3:-}" "${4:-}" ;;
     --done)
         shift; done_store "${1:-}" ;;
     --delta)

@@ -91,9 +91,14 @@ dmsg() {                      # [--bound <secs>] [display-message flags...] <tex
 # another device (#296, #2619). With no client named, as in a run by hand, the line goes to
 # stderr and no client is guessed. A client gone since is not an error to display-message -c
 # (tmux 3.8 cmd-display-message.c, CMD_CLIENT_CANFAIL) and the line posts nowhere. Any other
-# failure, such as a server that is gone, puts the line on stderr, without tmux's error.
-say_to() {                    # <client> <text>
-  if [ -z "$1" ] || ! dmsg -c "$1" "$2" 2>/dev/null; then printf '%s\n' "$2" >&2; fi
+# failure, such as a server that is gone, puts the line on stderr, without tmux's error. -d N holds
+# the line N ms on the status line, 0 until a key (display-message -d); on stderr it has no effect.
+say_to() {                    # [-d <ms>] <client> <text>
+  local ms=''
+  [ "$1" != -d ] || { ms=$2; shift 2; }
+  if [ -z "$1" ] || ! dmsg ${ms:+-d "$ms"} -c "$1" "$2" 2>/dev/null; then
+    printf '%s\n' "$2" >&2
+  fi
   return 0
 }
 

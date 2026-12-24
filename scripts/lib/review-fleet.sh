@@ -3,7 +3,8 @@
 # Sourced by tmux-review, never run. Bash 4+.
 
 # The loop is re-exec'd, not called: it ends in `exit`, and rc 20 is handed to
-# --deliver via `run-shell -b` because a popup kills its children as it closes.
+# --deliver via `run-shell -b` because a popup kills its children as it closes. --deliver gets
+# the client too, as run-shell -b drops its stderr (#2630).
 review_pane() {
     local pane=$1 dir=$2 store rc
     local sess
@@ -22,8 +23,8 @@ review_pane() {
         # job exits 0 on a refusal, which tmux would otherwise show in view-mode.
         # run-shell hands this to `sh -c`; every path is shq-quoted and the
         # whole string fesc'd.
-        tmux run-shell -b "$(fesc "if $(shq "$SELF") --deliver $(shq "$pane") $(shq "$store") \
-$(shq "$dir"); then $(shq "$SELF") --done $(shq "$store"); fi")"
+        tmux run-shell -b "$(fesc "if $(shq "$SELF") --deliver $(shq "$REVIEW_CLIENT") \
+$(shq "$pane") $(shq "$store") $(shq "$dir"); then $(shq "$SELF") --done $(shq "$store"); fi")"
     elif [ "$rc" -eq 21 ]; then
         # Approved (the loop wrote the ref). clear_sess, not rm -rf: a review
         # already queued for a busy pane must survive the approval.
