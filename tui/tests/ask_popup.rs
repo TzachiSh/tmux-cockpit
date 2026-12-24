@@ -1121,7 +1121,7 @@ fn a_name_wider_than_the_line_wraps_whole() {
     let name = "estimated_monthly_storage_cost";
     let p = sized(&[&format!("[qty: {name} 8s]"), &format!("[qty: {name} 1s]")]);
     let s = draw(40, 24, &Theme::fixed(), &p);
-    let flat: String = s.lines().map(|l| l.trim_matches(['│', ' '])).collect();
+    let flat: String = s.lines().map(|l| l.trim_matches(['"', '│', ' '])).collect();
     assert_eq!(flat.matches(name).count(), 2, "{s}");
     let starts: Vec<usize> = s.lines().filter_map(|l| l.find('█').map(|at| l[..at].chars().count())).collect();
     assert_eq!(starts, vec![column(&s, "go"); 2], "{s}");

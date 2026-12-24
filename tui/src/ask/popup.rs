@@ -101,10 +101,10 @@ type Words = (Option<String>, Vec<Vec<Span<'static>>>, Vec<Span<'static>>);
 /// tag `risk: high` or `undo: no`, and whose `text` holds no `[risk:` or `[undo:`, in any
 /// case, the parse left there; a starred option with no risk tag says so. `risk: high` takes the
 /// warning colour. When the question's quantities compare (`eighths` is this option's bar from
-/// [`tags::bars`]), the bar line's parts follow: the qty's name, the bar in the text's own colour,
+/// [`tags::bars`]), the bar line's parts follow: the qty's name, the bar in the label's colour,
 /// one for every option, and the number and unit as the tag wrote them. The bar takes no accent,
-// a 0, or under a whole cell in the ascii tier, draws no bar, and the number follows
-// the name
+/// since the accent marks the agent's advice and the longest bar may be on the riskiest option.
+/// Every word the popup shows for a tag is here.
 fn tag_words(th: &Theme, t: &Tags, text: &str, eighths: Option<u16>) -> Words {
     let dim = Style::new().fg(th.meta);
     let low = text.to_ascii_lowercase();
