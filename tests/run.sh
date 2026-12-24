@@ -977,16 +977,20 @@ until_out() {                 # <pattern> <cmd...>
     done
     return 1
 }
-# accounts_shut <socket> <outer target>: prints shut once tm's accounts popup is gone from the
-# outer pane that shows the client: its border, titled " accounts " (scripts/tm), has left the
-# screen. A key the closing popup takes is lost (#2776), and the picker's own rows are no sign:
-# it leaves its alternate screen as it exits, and the popup stays open until tm's last line ran.
-accounts_shut() {
-    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null) in
-        *" accounts "*) ;;
+# popup_shut <socket> <outer target> <title>: prints shut once the popup with that border title is
+# gone from the outer pane that shows the client. A key the closing popup takes is lost (#2776),
+# and what the popup's command drew is no sign: a picker leaves its alternate screen as it exits,
+# and the popup stays open until the command's last line ran. Lines that hold "cockpit: " are left
+# out: a status-line message says that and can hold the title's word, as "the board exited" holds
+# board, and no border line does. accounts_shut is tm's accounts popup, titled " accounts "
+# (scripts/tm).
+popup_shut() {
+    case $("$TMUX_REAL" -L "$1" capture-pane -p -J -t "$2" 2>/dev/null | grep -vF 'cockpit: ') in
+        *"$3"*) ;;
         *) echo shut ;;
     esac
 }
+accounts_shut() { popup_shut "$1" "$2" ' accounts '; }   # <socket> <outer target>
 # Real tmux clients for a block's own server (#2627). rc_host <inner> <outer> <WxH> <session>...
 # attaches one real client to each <session> of the caller's server <inner>: client N runs in
 # window N of session rc on <outer>, a private server started here (-f /dev/null) and added to
@@ -29203,6 +29207,9 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account's auth status reads profiles from the empty anthropic-none (#2541)" \
         "$akh/.claude-4|$aknone" "$(grep -F "$akh/.claude-4|" "$akd/out.acd" 2>&1)"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    # The new window prints its line at the top while the closing popup still covers the middle,
+    # so that line is no sign the popup is gone: the next prefix y waits for it (#2780).
+    until_out shut accounts_shut "$AKO" o
     # #2541: with a file in anthropic-none's place, Add account's check has no answer. The window
     # says why, keeps the folder, puts no hooks in it and runs no auth status.
     rmdir "$aknone" && : > "$aknone"
@@ -29233,6 +29240,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "Add account whose anthropic-none is refused says why and keeps the folder, no step run (#2541)" \
         "said|kept|no hooks|no check line|0" "$akr|$(( $(wc -l < "$akd/out.acd") - akn0 ))"
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    until_out shut accounts_shut "$AKO" o
     rm -rf "$akh/.claude-4"
     rm -f "$aknone"
     # #2606: akadd <why> runs Add account and prints whether the window said there is no word on
@@ -29261,6 +29269,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         esac
         printf '%s|%s' "$r" "$(( $(grep -c -F "$akh/.claude-4|" "$akd/out.acd") - n0 ))"
         "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+        until_out shut accounts_shut "$AKO" o
         rm -rf "$akh/.claude-4"
     }
     # #2606: the login leaves a settings.json that sets apiKeyHelper in the new folder (AKHELPER
@@ -38519,7 +38528,11 @@ until_cap "$TQO" o: '*session> two*1/1 of 3*'
 until_out "$tqc two" "$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}'
 is "enter on a row switches the popup's own client, and nests nothing" "$tqc two" \
    "$("$TMUX_REAL" -L "$TQI" list-clients -F '#{client_name} #{session_name}' 2>/dev/null)"
-# From "two" the popup marks two as here, and ^X on it refuses.
+# From "two" the popup marks two as here, and ^X on it refuses. The first popup is gone first,
+# so the keys below reach the new popup and not the closing one (#2776).
+until_out shut popup_shut "$TQO" o: ' sessions ' ||
+    bad "the first sessions popup closes" "no ' sessions ' border on the screen" \
+        "$("$TMUX_REAL" -L "$TQO" capture-pane -p -t o: 2>/dev/null)"
 tqs=$("$TMUX_REAL" -L "$TQI" display-message -p -t two: '#{session_id}')
 tqpop
 until_cap "$TQO" o: '*session>*two (here)*'
@@ -42188,7 +42201,7 @@ if need_tmux "popup client theme"; then :; else
 CT="cockpit-ct-$$"; CTO="cockpit-cto-$$"; SOCKS="$SOCKS $CT $CTO"; CTD=$(mktmpd)
 printf 'alpha\talpha\nbeta\tbeta\n' > "$CTD/rows"
 "$TMUX_REAL" -L "$CT" -f /dev/null new-session -d -s t -x 100 -y 30 'exec sleep 300' >/dev/null 2>&1
-"$TMUX_REAL" -L "$CT" bind -n F5 display-popup -E -w 60 -h 16 \
+"$TMUX_REAL" -L "$CT" bind -n F5 display-popup -E -w 60 -h 16 -T ' theme ' \
     "$(printf '%q pick < %q' "$COCKPIT_TUI_BIN" "$CTD/rows")"
 "$TMUX_REAL" -L "$CTO" -f /dev/null new-session -d -s o -x 100 -y 32 \
     'exec sleep 300' >/dev/null 2>&1
@@ -42211,14 +42224,10 @@ ct_set() {                    # <light|dark> (the client) <theme option>: the se
         sleep 0.1
     done
     "$TMUX_REAL" -L "$CTO" send-keys -t o Escape
-    # A popup still up would hand its colours to the next case: fail this one.
-    for i in $(seq 1 "$POLLS"); do
-        case "$("$TMUX_REAL" -L "$CTO" capture-pane -p -t o)" in
-            *'pick>'*) sleep 0.1 ;;
-            *) printf %s "$got"; return ;;
-        esac
-    done
-    printf 'stuck: the popup did not close'
+    # A popup still up would hand its colours to the next case: fail this one. Its border title
+    # tells, not the picker's prompt, which goes as the picker leaves its screen (#2776).
+    if until_out shut popup_shut "$CTO" o ' theme '; then printf %s "$got"
+    else printf 'stuck: the popup did not close'; fi
 }
 until_out '?*' "$TMUX_REAL" -L "$CT" list-clients -F '#{client_name}'
 is "a client reported light gets the light set" "light" "$(ct_set light detect)"
@@ -44560,6 +44569,11 @@ ol_row() {
 }
 is "#2667: a board that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row w 'cockpit: the board exited 3')"
+# cockpit-board says the line, then exits, and its popup closes as it exits: prefix f waits for
+# the board's popup to leave client 0 (#2780).
+until_out shut popup_shut "$OLO" rc:0 ' board ' ||
+    bad "the board's popup closes on client 0" "no ' board ' border on the screen" \
+        "$("$TMUX_REAL" -L "$OLO" capture-pane -p -t rc:0 2>/dev/null)"
 is "#2619: a panel that fails says so on the client that pressed its key, not the most recent one" \
     "C0:1 C1:0" "$(ol_row f 'cockpit: the panel exited 3')"
 # A client gone by the time the line is said is no error to display-message -c (tmux 3.8
