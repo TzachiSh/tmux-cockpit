@@ -97,8 +97,9 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         discarded or left for later),
                                         1 when the popup cannot open (no client on the
                                         pane's session, or only control-mode ones, tmux
-                                        refuses it, as for a size over the client, a popup
-                                        is already open where it would show, the pane
+                                        refuses it, as for a size over the client, no review
+                                        popup ran, most likely as a popup is already open
+                                        where it would show, the pane
                                         gone, cockpit-tui workdir timed out or failed, no
                                         session dir), revdiff is missing or failed, git
                                         refuses the repo, or no review opened,

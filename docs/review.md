@@ -411,10 +411,15 @@ paste. The popup opens, by name, on the most recently active client attached
 to the agent's session that is not in control mode (#2630). tmux 3.8's
 `list-clients -O activity` sorts the clients by activity time to the microsecond,
 and an exact tie goes to the first by name. With no such client, `--request` says
-so and exits 1. So it does when tmux refuses the popup, as for a size over the client,
-with tmux's words (#2629), and when a popup is already open where the review would show,
-which tmux turns down with no words (#2768): close it, then ask again. `a` there approves as anywhere else. `tmux-review -h` lists each exit
-code of `--request`, and the skill says what the agent does on each.
+so and exits 1. So it does when tmux refuses the popup, as for a size over
+the client, with tmux's words (#2629), and when no review popup ran, most
+likely because a popup is already open where it would show, which tmux turns
+down with no words (#2768). Then the agent asks the human to close that popup,
+or to finish it if it is this review, and runs `--request` again only when
+they say so. A call that opens no popup leaves a store that was already there,
+as a review still open whose launcher died. `a` there approves as anywhere
+else. `tmux-review -h` lists each exit code of `--request`, and the skill
+says what the agent does on each.
 
 You can also leave a requested review for later: `l` at the prompt keeps the
 comments pinned and `--request` returns 0, so the agent carries on with nothing
