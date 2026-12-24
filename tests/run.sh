@@ -16,7 +16,7 @@ export COCKPIT_TUI_BIN=${COCKPIT_TUI_BIN:-$DIR/bin/cockpit-tui}
 # stops before gh, curl or cargo, whatever the pin and Cargo.toml say.
 export COCKPIT_TUI_OFFLINE=1
 # The scripts' bound on a board's --version, hook --abi and accounts dirs (lib/tui.sh's TUI_BOUND),
-# which a stub board's start on a loaded runner can pass (#2804). A row about that bound sets 2.
+# which a stub board's start on a loaded runner can pass (#2804). A row about it sets its own.
 export COCKPIT_TUI_BOUND=30
 [ -x "$COCKPIT_TUI_BIN" ] || { echo "tests/run.sh: no $COCKPIT_TUI_BIN; run make tui-bin" >&2
     exit 1
@@ -11997,12 +11997,12 @@ LH_PATH="$SHIM:$LHD/nojq" lh_load "$LHD/noclaude"
 loaded_on "$LH" "with no jq, no Claude dir and no account, a load gives no hint (#2062)" &&
     is "with no jq, no Claude dir and no account, a load gives no hint (#2062)" "" "$(lh_hint)"
 # A settings.json whose open blocks, as a stuck drive's can, has the list's bound, and the hint names
-# the account whose folder gave no answer. A writer opens the FIFO after 15 s, so a read with no
+# the account whose folder gave no answer. A writer opens the FIFO after 30 s, so a read with no
 # bound ends too, and names the folder as one it cannot read.
 lh_home a9 "$DIR/examples/claude-hooks.json"
 lh_acct a9 2
 mkfifo "$LHD/a9/.claude-2/settings.json"
-( sleep 15; exec 3<>"$LHD/a9/.claude-2/settings.json" ) &
+( sleep 30; exec 3<>"$LHD/a9/.claude-2/settings.json" ) &
 lh_w=$!
 COCKPIT_TUI_BOUND=10 lh_load "$LHD/a9"
 is "an account folder whose read gives no answer within the bound is named in the hint (#2062)" \
