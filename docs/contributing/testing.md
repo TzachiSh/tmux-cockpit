@@ -118,7 +118,7 @@ names a place to write (#1100): `NO_COLOR`, `COCKPIT_GLYPHS`,
 `COCKPIT_PANEL_KEY`, `COCKPIT_VIEW_ASK`, `COCKPIT_VIEW_BACK`,
 `COCKPIT_BASKET_PANE`, `COCKPIT_FILES_STATE`, `COCKPIT_GITHUB`,
 `COCKPIT_TUI_RELEASES`, `COCKPIT_TUI_REPO`, `TM_SID`, `TM_CLIENT`, `TM_PANE`,
-`TM_POPUP`, `TM_NEEDS`, `MD_EDIT`, `REVIEW_PANE_ID`, and
+`TM_POPUP`, `TM_NEEDS`, `MD_EDIT`, `REVIEW_PANE_ID`, `REVIEW_CLIENT`, and
 `COCKPIT_TEST_TMUX_GUARD`, the tui tests' own guard, which `.cargo/config.toml`
 sets for cargo and the suite clears for itself alone. With them go
 `TERMUX_VERSION` and `PREFIX` (#1115): the board reads either one, the second

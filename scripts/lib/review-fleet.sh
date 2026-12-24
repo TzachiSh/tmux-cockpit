@@ -11,10 +11,10 @@ review_pane() {
     # umask in the subshell, so the parents and the store are born private.
     # [ ! -L ]: a store path is derivable, so a planted symlink is refused.
     (umask 077; mkdir -p -- "$sess" && [ ! -L "$store" ] && : >> "$store") || {
-        dmsg "cockpit: could not create $sess" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: could not create $sess"
         return 1
     }
-    REVIEW_PANE_ID=$pane "$SELF" --loop "$dir" "$store"
+    REVIEW_PANE_ID=$pane REVIEW_CLIENT=$REVIEW_CLIENT "$SELF" --loop "$dir" "$store"
     rc=$?
     if [ "$rc" -eq 20 ]; then
         # The store goes only when --deliver succeeds: a refusal comes after the
@@ -30,8 +30,8 @@ $(shq "$dir"); then $(shq "$SELF") --done $(shq "$store"); fi")"
         tmux set-option -pu -t "$pane" @cockpit_review 2>/dev/null
         "$(dirname "$SELF")/agent-state" recount "$pane"
         clear_sess "$sess"
-        tmux display-message \
-            "cockpit: review approved · the next one shows only what changed" 2>/dev/null
+        say_to "$REVIEW_CLIENT" \
+            "cockpit: review approved · the next one shows only what changed"
     else
         rm -f -- "$sess/revdiff.err"
         rmdir -- "$sess" 2>/dev/null   # empty after a discard; a kept store keeps it
@@ -77,13 +77,13 @@ request() {                   # <pane>
     rm -f -- "$sess/rc"
     # -T is a tmux format, so a # in the path would expand: fesc. The command is
     # not a format (measured on 3.8). /bin/sh runs the loop's script, with the values as $1 on,
-    # so a fish default-shell runs the loop and gets its status too (#1441, #1456). popup_open
-    # judges the popup by tmux's words: a refusal is said on stderr, which the agent reads, and
-    # exits 1 (#2629).
+    # so a fish default-shell runs the loop and gets its status too (#1441, #1456). The loop gets
+    # the popup's client, so its lines are said there (say_to, #2630). popup_open judges the popup
+    # by tmux's words: a refusal is said on stderr, which the agent reads, and exits 1 (#2629).
     t=${root/#"$HOME/"/\~/}
     popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " review · requested · $t ")" -- \
-        /bin/sh -c 'REVIEW_PANE_ID=$1 "$2" --loop "$3" "$4"; echo $? > "$5"' sh \
-        "$pane" "$SELF" "$root" "$store" "$sess/rc" ||
+        /bin/sh -c 'REVIEW_PANE_ID=$1 REVIEW_CLIENT=$6 "$2" --loop "$3" "$4"; echo $? > "$5"' sh \
+        "$pane" "$SELF" "$root" "$store" "$sess/rc" "$client" ||
         { printf 'tmux-review: %s\n' "$REPLY" >&2
           # the store made above, when nothing is pinned in it, and then its folder
           [ -s "$store" ] || rm -f -- "$store"
@@ -117,24 +117,19 @@ request() {                   # <pane>
     esac
 }
 
-# The pane is REVIEW_PANE_ID (-p), else the client's: a bare `display-message -p`
-# inside a popup falls back to the most recently active client.
+# The pane is REVIEW_PANE_ID (-p), which the board's r passes with its client; tmux-review
+# refuses a run with neither -p nor a mode before it gets here.
 main_entry() {
-    local pane dir rc root
-    pane=${REVIEW_PANE_ID:-$(tmux display-message -p '#{pane_id}' 2>/dev/null)}
-    if [ -z "$pane" ]; then
-        printf 'tmux-review: no tmux client to resolve a pane from\n' >&2
-        exit 1
-    fi
+    local pane=$REVIEW_PANE_ID dir rc root
     dir=$(pane_workdir "$pane"); rc=$?
     # A cockpit-tui workdir that ran past its bound or failed gives no folder, and is said (#2640).
-    case $rc in 4|5) dmsg "cockpit: $(pane_no_dir "$rc" "$pane")" 2>/dev/null; return 0 ;; esac
+    case $rc in 4|5) say_to "$REVIEW_CLIENT" "cockpit: $(pane_no_dir "$rc" "$pane")"; return 0 ;; esac
     if [ -z "$dir" ]; then
-        dmsg "cockpit: the pane is gone" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: the pane is gone"
         return 0
     fi
     root=$(git_root "$dir") || [ "$?" -eq 1 ] || {
-        dmsg "cockpit: git could not read the repo at $dir" 2>/dev/null
+        say_to "$REVIEW_CLIENT" "cockpit: git could not read the repo at $dir"
         return 0
     }
     review_pane "$pane" "$root"
