@@ -42988,10 +42988,11 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     : > "$CQD/reasons"
     w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
     # #1703: one extra clock call in the count's run moves its CQN and CQW, and so every J the walk
-    # places by them. The count is taken again until two runs agree on both, up to three runs, and
-    # with none agreeing the walk ends in its own words.
+    # places by them. The count is taken again until two runs agree on both, up to five runs: the
+    # first run after new formats or sums also rewrites the sums once, so it never agrees with the
+    # next. With none agreeing the walk ends in its own words.
     CQN="" CQW=""
-    while [ $((k += 1)) -le 3 ]; do
+    while [ $((k += 1)) -le 5 ]; do
         cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"; n=$(cqcount "$run")
         nw=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
         case " $counted " in *" $n/$nw "*) CQN=$n CQW=$nw; break ;; esac
@@ -43000,7 +43001,7 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
     if [ -n "$CQN" ]; then
         js=$(cqjs "$CQN" "${CQW:-$((CQN + 1))}")
     else
-        CQNOREAD="no two of 3 counts of $run agree on its calls and its write's call [$counted]"
+        CQNOREAD="no two of 5 counts of $run agree on its calls and its write's call [$counted]"
         echo "$CQNOREAD" >> "$CQD/reasons"
     fi
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
@@ -43052,16 +43053,13 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
         # so a name is cut at its second clock call, as the #2785 block's list-buffers row and the
         # #2704 rows' "at J=2" find. ask_writes (tui/src/panestate.rs) puts the key's set first in
         # the write, so a hit is J two past the write's own count, c. An extra clock call inside
-        # the write itself is not seen. With CQKEYLOG naming a file, each run adds a line there:
-        # the walk, J, base, c, CQW, CQN, hit and the key it left.
+        # the write itself is not seen.
         b=$(cat "$CQD/base")
         hit=$(awk -v w="$w" -v j="$j" -v b="$b" '
             { m = !f && index($0, w) > 0; if (m) { f = 1; c = $1 - b } }
             $1 - b < j { h = m && j - ($1 - b) == 2 }
             END { print h + 0, c }' "$CQD/inv")
         c=${hit#* } hit=${hit%% *}
-        [ -z "${CQKEYLOG:-}" ] || printf '%s J=%s base=%s c=%s CQW=%s CQN=%s hit=%s key=%s\n' \
-            "$run" "$j" "$b" "$c" "$CQW" "$CQN" "$hit" "$ask" >> "$CQKEYLOG"
         if [ "$hit" = 1 ]; then
             CQHIT=$((CQHIT + 1)) CQHITJ="${CQHITJ:+$CQHITJ,}$j/$c"
             [ "$ask" = a1/Bash ] ||
