@@ -42979,7 +42979,12 @@ cqreset() {
     cqt "${a[@]}"
 }
 # <J> <run>: the run with the clock armed at J, then disarmed (see the block above).
-cqat() { local j=$1; shift; "$CQD/cutarm" "$j"; "$@"; "$CQD/cutarm" 0; }
+# The log's count goes to base just before the arm, so a walk can place each run's cut by its own
+# count (#1703): the log grows only while the clock is armed.
+cqat() {
+    local j=$1; shift
+    wc -l < "$CQD/log" | tr -d ' ' > "$CQD/base"; "$CQD/cutarm" "$j"; "$@"; "$CQD/cutarm" 0
+}
 # <J> <run>: cqat with every read of the run cut at J, the one the hook takes again too (#2704).
 cqevery() { printf '%s\n' "$1" > "$CQD/every"; cqat "$@"; rm -f "$CQD/every"; }
 cqcount() {                   # <run>: the clock calls it makes
@@ -43008,12 +43013,12 @@ cqread() {
 # state, or unsets it for a session's end. A J in the write lands the transition when the state and
 # the window's sum are the new ones. It is the cut on @panestate's own name when both are the old
 # state and the tail, a later set of the same list, still ran: the message went (msg), the stamp
-# came (since) or went (unstamp). For needs-input only that cut may lose the ask's key a1/Bash
-# (CQLOST). A J before the write lands, or it spoils an answer of the hook's joined read, and the
-# hook writes nothing: the pane keeps its state and message, with no stamp and no key. Then
-# hook_fault's display-message says why: a read with no answer does (#2400), and so does a read
-# whose last field, the server's pid, a cut left empty, a cut #{pane_id} or record among them
-# (#2414). CQREASONS holds its words with the pane's id as %P. A J that writes nothing and says
+# came (since) or went (unstamp). For needs-input only the cut on the key's own name may lose the
+# ask's key a1/Bash (CQHIT below). A J before the write lands, or it spoils an answer of the hook's
+# joined read, and the hook writes nothing: the pane keeps its state and message, with no stamp and
+# no key. Then hook_fault's display-message says why: a read with no answer does (#2400), and so
+# does a read whose last field, the server's pid, a cut left empty, a cut #{pane_id} or record among
+# them (#2414). CQREASONS holds its words with the pane's id as %P. A J that writes nothing and says
 # nothing, as a gone pane does (an empty #{pane_id} with the pid whole, #1769), puts "gone pane,
 # nothing said" in CQREASONS, which a walk on a live pane no longer gives.
 # CQREASONS is the sorted set of those outcomes, with no count, so it does not follow the read's
@@ -43040,17 +43045,34 @@ cqjs() {
     } | sort -nu
 }
 cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail: msg|since|unstamp> [new window] [dir record] [ask key]
-    local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} k0=${9:-} j g st win msg since ask tl t0="" w arm
-    CQBAD=0 CQOWN=0 CQ1="" CQLOST=0 CQRB=0 CQR1="" CQRJ="" CQKEPT=0 CQNOREAD=""
+    local run=$1 verb=$2 s0=$3 m0=$4 s1=$5 tail=$6 w1=${7:-$5} rec=${8:-=/b} k0=${9:-} j g st win msg since ask tl t0="" w arm hit
+    local b c n nw counted="" k=0 js=""
+    CQHIT=0 CQHITJ="" CQHITLOST=0 CQHITLOSTJ="" CQMISS=0 CQMISSJ="" CQOWNJ=""
+    CQBAD=0 CQOWN=0 CQ1="" CQRB=0 CQR1="" CQRJ="" CQKEPT=0 CQNOREAD=""
     # unstamp: the run starts stamped, and the tail ran when the stamp is gone, as done leaves the
     # message as it is.
     [ "$tail" != unstamp ] || t0=1000
     : > "$CQD/reasons"
-    cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"; CQN=$(cqcount "$run")
     w="@panestate $s1"; [ -n "$s1" ] || w="set-option -pu -t $CQP @panestate"
-    CQW=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+    # #1703: one extra clock call in the count's run moves its CQN and CQW, and so every J the walk
+    # places by them. The count is taken again until two runs agree on both, up to five runs: the
+    # first run after new formats or sums also rewrites the sums once, so it never agrees with the
+    # next. With none agreeing the walk ends in its own words.
+    CQN="" CQW=""
+    while [ $((k += 1)) -le 5 ]; do
+        cqreset "$s0" "$rec" "$m0" "$k0" "$t0"; : > "$CQD/inv"; n=$(cqcount "$run")
+        nw=$(awk -v w="$w" 'index($0, w) { print $1 + 1; exit }' "$CQD/inv")
+        case " $counted " in *" $n/$nw "*) CQN=$n CQW=$nw; break ;; esac
+        counted="${counted:+$counted }$n/$nw"
+    done
+    if [ -n "$CQN" ]; then
+        js=$(cqjs "$CQN" "${CQW:-$((CQN + 1))}")
+    else
+        CQNOREAD="no two of 5 counts of $run agree on its calls and its write's call [$counted]"
+        echo "$CQNOREAD" >> "$CQD/reasons"
+    fi
     CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
-    for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
+    for j in $js; do
         # a J before the write cuts each read the hook takes (#2704), one in the write cuts once
         arm=cqat; [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || arm=cqevery
         # a run that meets tmux's own bound three times, or a check read that never comes whole,
@@ -43082,17 +43104,45 @@ cqwalk_hook() {               # <run> <verb> <state> <message> <new state> <tail
         fi
         if [ "$st" = "$s1" ] && [ "$win" = "$w1" ]; then :
         elif [ "$st" = "$s0" ] && [ "$win" = "$s0" ] && [ -n "$tl" ]; then
-            CQOWN=$((CQOWN + 1))
+            CQOWN=$((CQOWN + 1)) CQOWNJ="${CQOWNJ:+$CQOWNJ,}$j"
         else
             CQBAD=$((CQBAD + 1)); [ -n "$CQ1" ] || CQ1="J=$j [$g]"
         fi
         [ -z "$m0" ] || [ "$msg" != "$m0" ] || CQKEPT=$((CQKEPT + 1))
-        [ "$verb" != needs-input ] || [ "$ask" = a1/Bash ] || CQLOST=$((CQLOST + 1))
+        [ "$verb" = needs-input ] || continue
+        # #1703: whether this run's cut hit the ask key's own name. tests/cutclock.c counts the
+        # server's clock calls from the arm and cuts the J-th, so an extra call earlier in one run
+        # moves that run's cut (CI's key=2). Each run is placed by its own inv: cqat wrote the
+        # log's count to base just before the arm, and the cut call is the last whose count less
+        # base is below J. set-option expands its name with format_expand, which reads the clock
+        # once at its start (tmux 3.8 format.c:6912) and again in format_expand1's
+        # format_check_time (format.c:6717). A cut on the start moves both reads and cuts nothing,
+        # so a name is cut at its second clock call, as the #2785 block's list-buffers row and the
+        # #2704 rows' "at J=2" find. ask_writes (tui/src/panestate.rs) puts the key's set first in
+        # the write, so a hit is J two past the write's own count, c. An extra clock call inside
+        # the write itself is not seen.
+        b=$(cat "$CQD/base")
+        hit=$(awk -v w="$w" -v j="$j" -v b="$b" '
+            { m = !f && index($0, w) > 0; if (m) { f = 1; c = $1 - b } }
+            $1 - b < j { h = m && j - ($1 - b) == 2 }
+            END { print h + 0, c }' "$CQD/inv")
+        c=${hit#* } hit=${hit%% *}
+        if [ "$hit" = 1 ]; then
+            CQHIT=$((CQHIT + 1)) CQHITJ="${CQHITJ:+$CQHITJ,}$j/$c"
+            [ "$ask" = a1/Bash ] ||
+                CQHITLOST=$((CQHITLOST + 1)) CQHITLOSTJ="${CQHITLOSTJ:+$CQHITLOSTJ,}$j/$c"
+        elif [ "$ask" != a1/Bash ]; then
+            CQMISS=$((CQMISS + 1)) CQMISSJ="${CQMISSJ:+$CQMISSJ,}$j/$c"
+        fi
     done
     CQREASONS=$(sort -u "$CQD/reasons" | paste -sd'|')
 }
+# [extra] [own wanted]: a walk's counts, own's Js when own is not the count the row wants
 cqsum() {
-    printf '%sbad=%s own=%s%s%s' "${CQNOREAD:+$CQNOREAD, }" "$CQBAD" "$CQOWN" "$1" "${CQ1:+, first $CQ1 of $CQN calls}"
+    local oj=""
+    [ -z "${2:-}" ] || [ "$CQOWN" = "$2" ] || oj=" at J=$CQOWNJ"
+    printf '%sbad=%s own=%s%s%s%s' "${CQNOREAD:+$CQNOREAD, }" "$CQBAD" "$CQOWN" "$oj" "$1" \
+        "${CQ1:+, first $CQ1 of $CQN calls}"
 }
 # The setup of each of the three blocks of these walks, once its cut server runs: the hook's
 # inputs, the format a walk's check read takes and the words a cut read says. It ends in the
@@ -43129,16 +43179,16 @@ cqwalk_hook cqB sub-end needs-input ask "" msg idle =
 is "the cut walks cut option names: some J leaves @panestate_msg as it was" "yes" \
     "$([ "$CQKEPT" -gt 0 ] && echo yes || echo "none of $CQN calls")"
 is "#2112: SessionEnd's sub-end, with a refused config dir and an empty dir record: a cut name loses no more than its own set" \
-    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=1" "$(cqsum "" 1)${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and so does a cut record or pane id (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqC sub-end needs-input ask "" msg idle =/b
 is "#2112: SessionEnd's sub-end, with no config dir and a dir record: the same" "bad=0 own=1" \
-    "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "$(cqsum "" 1)${CQ1:+, calls [$CQCALLS]}"
 cqwalk_hook cqA error needs-input ask running msg
 is "a failed tool's running with a config dir, in the hook's write: a cut on @panestate's own name is written again (#2719)" \
-    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0" "$(cqsum "" 0)${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing: a lost answer says so, and a cut pane id is no gone pane (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
@@ -43206,8 +43256,14 @@ is "#810: a state write cut at any clock call leaves no session, fleet or window
 is "#810: tmux exits 0 on a state write cut at any clock call, so the hook never says it refused the call" \
     "0" "$cq8r${cq8r1:+, first $cq8r1 of the $CQ8N Js of put from J $CQW of $CQN}"
 cqwalk_hook cqD needs-input running "" needs-input since
+# #1703: each run's cut is placed in its own run (cqwalk_hook's CQHIT), so a run with a clock call
+# more than the count's run still loses the key only when its cut hits the key's name.
+cqkey="each cut on its name lost it, no other cut did"
+[ "$CQHIT" -ge 1 ] && [ "$CQHITLOST" = "$CQHIT" ] && [ "$CQMISS" = 0 ] ||
+    cqkey="hit=$CQHIT at J/c=$CQHITJ, lost on a hit=$CQHITLOST at J/c=$CQHITLOSTJ, lost elsewhere=$CQMISS at J/c=$CQMISSJ, CQW=$CQW of $CQN calls, calls [$CQCALLS]"
 is "a PermissionRequest's write: a cut on @panestate's own name is written again (#2719), and only a cut on the ask key's own name loses the key" \
-    "bad=0 own=0 key=1" "$(cqsum " key=$CQLOST")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0, key: each cut on its name lost it, no other cut did" \
+    "$(cqsum ", key: $cqkey" 0)${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
@@ -43237,7 +43293,7 @@ cqsetup
 cqt set -g @cockpit_plugin_review-gate off
 cqwalk_hook cqE sub-reconcile running "" done unstamp
 is "a Stop's done in the hook's write: a cut on @panestate's own name is written again (#2719)" \
-    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0" "$(cqsum "" 0)${CQ1:+, calls [$CQCALLS]}"
 is "and a cut in its read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, Js [$CQRJ], calls [$CQCALLS]}"
@@ -43325,13 +43381,13 @@ unset -f cqI cqJ cq2774 cqdirreset cqwalk_count cqsum27
 cqt set -gu @cockpit_plugin_review-gate
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2112: a Notification's idle in the hook's write: the same" \
-    "bad=0 own=1" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=1" "$(cqsum "" 1)${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in the idle's read writes nothing, the same way" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
 cqwalk_hook cqG notify running "" needs-input since
 is "#2112: a Notification's needs-input in the hook's write: a cut on @panestate's own name is written again (#2719)" \
-    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0" "$(cqsum "" 0)${CQ1:+, calls [$CQCALLS]}"
 is "#2112: and a cut in its read writes nothing, the same way, a cut wait test too (#2414)" \
     "$cqopt|$cqcut|$cqrw, bad=0" \
     "$CQREASONS, bad=$CQRB${CQR1:+, first $CQR1, calls [$CQCALLS]}"
@@ -43340,7 +43396,7 @@ is "#2112: and a cut in its read writes nothing, the same way, a cut wait test t
 # the guarded call is sent again.
 cqwalk_hook cqH post-tool needs-input ask running msg running =/b a1/Bash
 is "#2719: a PostToolUse's running over a keyed ▲: a cut on @panestate's own name is written again" \
-    "bad=0 own=0" "$(cqsum "")${CQ1:+, calls [$CQCALLS]}"
+    "bad=0 own=0" "$(cqsum "" 0)${CQ1:+, calls [$CQCALLS]}"
 # #2719: the resend writes only while @panestate still holds the state its mark showed. Over done,
 # each J of the write that sends the state again finds needs-input written just before the
 # resend, as a newer hook's (the shim's between file), and the ▲ stays. Each step goes through
@@ -43582,7 +43638,7 @@ CQSTAND=$CQD/stand
 echo once > "$CQD/empty"; : > "$CQD/checks"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read that comes back empty once is read again: the walk runs as with none" \
-    "bad=0 own=1, 0" "$(cqsum ""), $CQRB${CQR1:+, first $CQR1}"
+    "bad=0 own=1, 0" "$(cqsum "" 1), $CQRB${CQR1:+, first $CQR1}"
 echo all > "$CQD/empty"; : > "$CQD/checks"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read that never comes whole ends the walk in its own words, at three reads" \
@@ -43592,7 +43648,7 @@ rm -f "$CQD/empty"
 echo once > "$CQD/fail"; : > "$CQD/checks"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read whose call fails once is read again: the walk runs as with none" \
-    "bad=0 own=1, 0" "$(cqsum ""), $CQRB${CQR1:+, first $CQR1}"
+    "bad=0 own=1, 0" "$(cqsum "" 1), $CQRB${CQR1:+, first $CQR1}"
 echo all > "$CQD/fail"; : > "$CQD/checks"
 cqwalk_hook cqF notify running ask "" msg idle
 is "#2489: a walk's check read whose call always fails ends the walk in its own words, at three reads" \
