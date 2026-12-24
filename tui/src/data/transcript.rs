@@ -298,13 +298,13 @@ pub fn task_notes(opt: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// The task id and status of each queued task notification in `tail` (#1565). Claude Code calls
-/// its transcript format internal, and documents no such line. Measured once on 2.1.358 for a
-/// background Bash and a Monitor stopped in /tasks, which fire no hook: Claude Code queues the
-/// notification for the next turn and writes the queueing to the transcript as one line, a JSON
-/// object with `type` `queue-operation`, `operation` `enqueue` and a string `content` that starts
-/// with `<task-notification>` and holds `<task-id>ID</task-id>` and `<status>killed</status>`, the
-/// id the Stop's `background_tasks` gave the task. A line of any other shape, a dequeue or a
-/// removal names nothing.
+/// its transcript format internal (code.claude.com/docs/en/sessions), and documents no such
+/// line. Measured once on 2.1.358 for a background Bash and a Monitor stopped in /tasks, which
+/// fire no hook: Claude Code queues the notification for the next turn and writes the queueing to
+/// the transcript as one line, a JSON object with `type` `queue-operation`, `operation`
+/// `enqueue` and a string `content` that starts with `<task-notification>` and holds
+/// `<task-id>ID</task-id>` and `<status>killed</status>`, the id the Stop's `background_tasks` gave
+/// the task. A line of any other shape, a dequeue or a removal names nothing.
 fn task_notes_in(tail: &str) -> Vec<(String, String)> {
     tail.lines()
         .filter_map(|l| {

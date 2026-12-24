@@ -418,11 +418,13 @@ const TYPES: [(&str, bool); 7] = [
 ];
 
 /// What a Stop's `background_tasks` lists in flight (#310, #313, #1561): its subagents, the
-/// tasks that hold the pane ([`TYPES`]), and `ids`, the held tasks' ids `.` apart when each of
-/// them is a shell or a monitor with a plain id ([`plain_id`]), at most [`IDS_MAX`], else empty
-/// (#1565). A stop of such a task in /tasks fires no hook, and the poller ends the hold once the
-/// transcript says each of them was killed (`panestate::killed`). A subagent or a workflow among
-/// them records none, so that pane waits for its next prompt as before.
+/// tasks that hold the pane ([`TYPES`]), and `ids`, the held tasks' ids `.` apart when each
+/// entry is a shell or a monitor with a plain id ([`plain_id`]) or of a type that holds nothing,
+/// at most [`IDS_MAX`], else empty (#1565). A stop of such a task in /tasks fires no hook, and the
+/// poller ends the hold once the transcript says each of them was killed (`panestate::killed`).
+/// Any other entry, a subagent, a workflow, a type [`TYPES`] does not name or no type, may still
+/// run once the shells are killed, so it records none, and that pane waits for its next prompt as
+/// before.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Held {
     pub subs: u32,
@@ -445,9 +447,13 @@ pub fn held(e: &Stop) -> Held {
     for t in entries {
         let m = Members::of(t.get().as_bytes());
         let ty = m.get("type").map(RawValue::get);
-        if TYPES.iter().any(|&(w, holds)| holds && Some(w) == ty) {
+        let holds = TYPES.iter().find(|&&(w, _)| Some(w) == ty).map(|&(_, holds)| holds);
+        if holds == Some(true) {
             h.held += 1;
             h.subs += u32::from(ty == Some(SUBAGENT));
+        }
+        // #1565: only a type known to hold nothing leaves the ids as they are
+        if holds != Some(false) {
             let id = m.id("id").filter(|_| matches!(ty, Some(SHELL | MONITOR)));
             ids = ids.zip(id).map(|(mut v, i)| {
                 v.push(i);
@@ -603,7 +609,8 @@ mod tests {
     }
 
     /// #1565: a held Stop records the ids of its shells and monitors, `.` apart, and none when a
-    /// subagent or a workflow holds beside them, when one has no plain id, or past [`IDS_MAX`].
+    /// subagent, a workflow, a type no row of [`TYPES`] names or an entry with no type is listed
+    /// beside them, when one has no plain id, or past [`IDS_MAX`].
     #[test]
     fn a_stop_records_its_shell_and_monitor_ids_only_when_they_alone_hold() {
         let ids = |tasks: &str| super::held(&stop_of(&stop(tasks))).ids;
@@ -614,6 +621,11 @@ mod tests {
         assert_eq!(ids(&format!("{b1},{mate}")), "b1", "a teammate holds nothing");
         assert_eq!(ids(&format!(r#"{b1},{{"id":"w1","type":"workflow"}}"#)), "");
         assert_eq!(ids(&format!(r#"{{"id":"a1","type":"subagent"}},{m1}"#)), "");
+        let odd = format!(r#"{b1},{{"id":"x1","type":"some new kind"}}"#);
+        assert_eq!(super::held(&stop_of(&stop(&odd))).held, 1, "an unknown type holds nothing");
+        assert_eq!(ids(&odd), "", "but it may still run");
+        assert_eq!(ids(&format!(r#"{b1},{{"id":"x1"}}"#)), "", "no type");
+        assert_eq!(ids(&format!(r#"{b1},"x1""#)), "", "no object");
         let dotted = r#"{"id":"m.1","type":"monitor"}"#;
         assert_eq!(ids(&format!("{b1},{dotted}")), "", "an id that is not plain");
         assert_eq!(ids(r#"{"type":"shell"}"#), "", "no id");

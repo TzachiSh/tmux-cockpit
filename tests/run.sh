@@ -33138,7 +33138,26 @@ avk_is "#1565: a pane with no state is left with none" "|2|b1.m1"
 avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
 av_tm set-option -pu -t "$AVP" @cockpit_transcript
 avk_is "#1565: no transcript recorded: the pane stays running" "running|2|b1.m1"
-unset -f avk_note avk_held avk_is; unset AVKL
+# #1565: a held Stop that lists a subagent, a workflow or a task of a type cockpit does not know
+# beside the shell records no ids, as that task may still run once the shell is killed. The Stop
+# goes through the hook, and the shell's killed line then ends nothing.
+avk_stop() {                  # <task json>: a prompt, then a Stop that lists shell b1 and the task
+    local p
+    for p in 'session {"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}' \
+        'sub-reconcile {"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false,'\
+'"background_tasks":[{"id":"b1","type":"shell","status":"running"},'"$1"']}'; do
+        feed "${p#* }"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$AVKC" TMUX="$AVT" TMUX_PANE="$AVP" \
+            "$DIR/scripts/agent-state" "${p%% *}" >/dev/null 2>&1
+    done
+    : > "$AVKT"; av_tm set-option -p -t "$AVP" @cockpit_transcript "$AVKT"; }
+avk_stop '{"id":"a1","type":"subagent","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a subagent held, the shell stopped: the pane stays running" "running|2|"
+avk_stop '{"id":"w1","type":"workflow","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a workflow held, the shell stopped: the pane stays running" "running|2|"
+avk_stop '{"id":"x1","type":"some new kind","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a task of an unknown type, the shell stopped: the pane stays running" \
+    "running|1|"
+unset -f avk_note avk_held avk_is avk_stop; unset AVKL
 av_tm kill-server >/dev/null 2>&1
 fi
 

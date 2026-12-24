@@ -124,15 +124,18 @@ The poller's `done` runs no review check: the held `Stop` skipped
 [states.md](reference/states.md#hooks)), and the poller has no hook payload to
 run it with, so a finished diff gets its `◆` at the next `Stop`.
 
-Claude Code calls its transcript format internal
-(https://code.claude.com/docs/en/sessions) and documents no such line: it was
+Claude Code calls its transcript format internal: it "can break on any
+release" (https://code.claude.com/docs/en/sessions). It documents no such line,
+and the line was
 measured once, on 2.1.358, for a background Bash command and a Monitor
 (#1565). A line of another shape names no task, so the pane stays held until
 the next prompt, as before. With `@cockpit_bg_poll off` no poller runs, and
 such a pane stays held the same way. A stopped background agent fires a
 `UserPromptSubmit` and a `Stop` in the same run, which clear the pane. A
-workflow was not measured. A `Stop` that holds a subagent or a workflow
-records no ids, so such a pane stays held until the next prompt, as before.
+workflow was not measured. A `Stop` that lists a subagent, a workflow, a task
+of a type cockpit does not know or a task with no type records no ids, as that
+task may still run once the shells are killed, so such a pane stays held until
+the next prompt, as before.
 
 The board softens a `done` that comes while a subagent or teammate still works
 in what it draws, not in the state (#454): a lead whose @panestate is `done`

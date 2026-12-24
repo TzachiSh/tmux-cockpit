@@ -1411,7 +1411,8 @@ pub fn gone(root: &Path, pane: &str, mark: &str, glob: &str, cmd: &str) -> Optio
 /// `@cockpit_transcript`, as the poller's scan read them. The transcript's task notifications
 /// ([`crate::data::transcript::task_notes`]) must name every id killed: then the call is
 /// [`Req::Killed`]'s, whose guard reads the ids again in the server. No call for no ids, which
-/// leaves a pane that a subagent or a workflow holds as it was, for a transcript the hook's rule
+/// leaves a pane whose held Stop listed a subagent, a workflow or a task of an unknown type as it
+/// was ([`crate::hook::subs::Held`]), for a transcript the hook's rule
 /// refuses, that cannot be read or that was written too lately, and while any id has no such line.
 pub fn killed(pane: &str, ids: &str, transcript: &str) -> (Option<Vec<String>>, Vec<String>) {
     if ids.is_empty() {

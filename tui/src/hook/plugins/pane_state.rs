@@ -26,9 +26,9 @@
 //!   names that agent, or an `agent_id` the plain rule refuses (#1704).
 //! - Stop under `sub-reconcile`: the turn's end. With a task in flight that holds the pane, a
 //!   subagent, a shell, a monitor or a workflow, the turn ends and not the work, so only the two
-//!   counts are written, with the ids of its shells and monitors when they alone hold
-//!   ([`Req::Held`], #310, #313, #1561, #1565). With none, done with auto mode's account-auto
-//!   ([`Req::Stopped`], #1604). The count and the ids are [`subs::held`]'s.
+//!   counts are written, with the ids of its shells and monitors when nothing else that may run
+//!   is listed ([`Req::Held`], #310, #313, #1561, #1565). With none, done with auto mode's
+//!   account-auto ([`Req::Stopped`], #1604). The count and the ids are [`subs::held`]'s.
 //! - SessionStart under `session`: a new session, off with the review marks and the counts dropped
 //!   ([`Req::Off`]), for a `source` of startup, resume or clear, the matcher of the off line it took
 //!   over (#157, #2112). fork and compact keep the pane's state and its marks, and so does a source
