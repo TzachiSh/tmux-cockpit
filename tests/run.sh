@@ -16147,6 +16147,13 @@ is "#2746: tm -k a b c with b's three lists cut: kills a and c, says b is not ki
    "$(: > "$TF/log"; env -u TMUX -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" TF_CUT_FROM=1 TF_CUT=4 \
        "$DIR/scripts/tm" -k plain nosuch '$5x' </dev/null 2>&1 | tr '\n' '|'; echo "${PIPESTATUS[0]}")|$(
        grep '^kill' "$TF/log" | paste -sd ' ')"
+# tm -k with no name lists the sessions twice, then asks: its two reads come whole, and the three
+# of the name it reads are cut.
+is "#2746: tm -k with no name and a typed name whose three lists are cut: exit 1, says so, nothing killed" \
+   "1|cockpit: could not read the session list: tmux cut each of three answers, so 'plain' is not killed|0" \
+   "$(: > "$TF/log"; out=$(printf 'plain\n' | env -u TMUX -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" \
+       TF_CUT_FROM=2 TF_CUT=5 "$DIR/scripts/tm" -k 2>&1); printf '%s|%s' "$?" "${out##*$'\n'}")|$(
+       grep -c '^kill' "$TF/log")"
 is "#2746: a new session whose three lists come back cut: exit 1, says it is made and where, no attach" \
    "1|cockpit: made session 'fresh' but could not read the session list to go to it; it is in the picker|0" \
    "$(tfout env -u TMUX TF_CUT_NEW=1 "$DIR/scripts/tm" fresh)|$(grep -c '^attach' "$TF/log")"

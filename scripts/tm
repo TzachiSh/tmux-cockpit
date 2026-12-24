@@ -399,7 +399,8 @@ marked_read() {  # marked_read ARGS... FORMAT
 }
 
 # Not has-session -t "=NAME": tmux reads "=$5x" as a session id and finds nothing. tmux stores
-# each backslash of a name doubled (clean_name's VIS_CSTYLE in tmux.c), so a\b is listed as a\\b.
+# each backslash of a name doubled (clean_name in tmux.c leaves out VIS_NOSLASH), so a\b is
+# listed as a\\b.
 sid_of() {  # sid_of NAME -- that session's id, empty when there is none; marked_read's 1 and 2
   local rows id n bs=\\ want
   rows=$(marked_read list-sessions -F '#{session_id} #{session_name}') || return
