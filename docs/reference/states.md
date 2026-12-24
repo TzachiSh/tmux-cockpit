@@ -503,8 +503,9 @@ next prompt: rewritten whole at every `Stop`, unset at 0, and unset at
 the turn writes it again. With in-process teammates, a lead that a teammate's
 idle message wakes opens its turn with no `UserPromptSubmit` (see
 [Deliberately unwired](#deliberately-unwired)), so it keeps the count until
-that `Stop`. `SessionStart`
-and `SessionEnd` clear it too, and the idle notification keeps it. A turn cut
+that `Stop`. `SessionStart`,
+`SessionEnd` and a restart by `accounts switch` clear it too, and the
+idle notification keeps it. A turn cut
 with Esc fires no `Stop`, so nothing writes the count again after that
 prompt. Its one reader is the idle notification (`idle_prompt`): while
 `@cockpit_bg` is set it leaves the pane as it is, where it would otherwise go
@@ -519,7 +520,8 @@ gives the held tasks, `.` apart, when every one of them is a `shell` or a
 `workflow`, a type cockpit does not know or one with no type, leaves it unset.
 A `teammate`, a `cloud session` and an `MCP task` hold nothing and leave the
 ids as they are. It is unset with `@cockpit_bg` at every prompt, a
-`done`, `SessionStart` and `SessionEnd`, and rewritten at every `Stop`. It is
+`done`, `SessionStart`, `SessionEnd` and a switch's restart, and
+rewritten at every `Stop`. It is
 also unset alone when a turn runs that started with no prompt: at each tool
 call, a teammate's wake, each `running` request and the `running` a held
 `Stop` writes as it hands over a queued review. So the ids never outlive their

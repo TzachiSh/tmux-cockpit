@@ -19,7 +19,7 @@
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::{all_digits, mark_gone, proc_root};
-use crate::data::{GLOB_FIELD, Launch, NOT_POPUP, TmuxError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{GLOB_FIELD, HELD, Launch, NOT_POPUP, TmuxError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -602,12 +602,6 @@ pub fn ended_unset(pane: &str) -> String {
         .concat()
         + &held_unset(pane)
 }
-
-/// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
-/// ids, `@cockpit_bg_ids` (#1565). Every clear of the count clears the ids, through this list:
-/// [`held_unset`] inside a guarded body, [`bg_clear`] ahead of a prompt's guard, and [`counts`]
-/// with nothing held. A turn under way with no prompt clears the ids alone ([`ids_clear`]).
-const HELD: [&str; 2] = ["@cockpit_bg", "@cockpit_bg_ids"];
 
 /// The clauses that unset [`HELD`] inside a guarded body: off's and gone's ([`ended_unset`]) and
 /// the poller's done ([`Req::Killed`]). Each starts with tmux's ` ; `.

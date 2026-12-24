@@ -2799,6 +2799,8 @@ fn forgot(pane: &str) -> String {
         "@cockpit_review_err",
         "@cockpit_title",
         "@cockpit_claude_pid",
+        "@cockpit_bg",
+        "@cockpit_bg_ids",
         "@cockpit_bill",
         "@cockpit_bill_file",
         "@cockpit_bill_mod",

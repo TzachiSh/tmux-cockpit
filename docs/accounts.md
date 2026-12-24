@@ -280,8 +280,9 @@ option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@p
 `@panestate_since`, `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`,
 `@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
 `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
-`@cockpit_title`, `@cockpit_claude_pid`, `@cockpit_bill`, `@cockpit_bill_file`,
-`@cockpit_bill_mod`, `@cockpit_bill_said` and the account mod's draft mark `@cockpit_draft`.
+`@cockpit_title`, `@cockpit_claude_pid`, the held count `@cockpit_bg` and ids `@cockpit_bg_ids`
+(#1565), `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod`, `@cockpit_bill_said` and the
+account mod's draft mark `@cockpit_draft`.
 tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
 folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, stay,
 and the new claude starts in that folder. Until the new claude's hooks run, the tile shows no state
