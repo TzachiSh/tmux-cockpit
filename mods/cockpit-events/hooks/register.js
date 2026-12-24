@@ -24,8 +24,9 @@ const MSG = SCRIPTS + 'cockpit-msg'
 // mod's mark for a main turn's end lands before the end goes on (account.js, accountTurn), which
 // says its own failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send
 // tool's tool.run hook is send.js's. A main turn's start, with its text, and end also go to the
-// draft mark's count of queued prompts (draft.js): draftTurn before the start's line is pushed,
-// draftEnd before the end's account mark, and draftWait once the end's hooks beneath it ran.
+// draft mark's count of queued prompts (draft.js): draftTurn as the start's line is pushed, with
+// that line's run, so its 0 lands only once the line wrote running, draftEnd before the end's
+// account mark, and draftWait once the end's hooks beneath it ran.
 export const register = on => {
   on('turn.complete', async ($, e, next) => {
     const seen = e.agentId === undefined ? draftEnd() : null
@@ -39,8 +40,9 @@ export const register = on => {
   })
   // map.js gives a subagent's start no line, so the push needs no test of its own.
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) draftTurn($, e.text)
-    await push($, 'turn.start', e).then(p => p.ran).catch(() => {})
+    const ran = push($, 'turn.start', e).then(p => p.ran).then(() => true, () => false)
+    if (e.agentId === undefined) draftTurn($, e.text, ran)
+    await ran
     return next(e)
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat

@@ -462,7 +462,8 @@ the prompt the person sends writes the box as it stands at `prompt.submit`, once
 such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the external editor
 opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
 and a restart then ends the editor with that text. A prompt sent while a turn runs reads `1` until a
-turn starts with its text, or until 10 s after a main turn's end with no turn started since (#2806).
+turn starts with its text and that start's line has set the pane `running`, or until 10 s after a
+main turn's end with no turn started since (#2806).
 A prompt that went into the running turn holds the `1` for those 10 s. A queued `!` command starts
 no model turn and raises no event the mod reads, so a prompt queued behind one that runs longer than
 10 s loses its `1` while the command runs. Whether a turn's end reaches the mod before or after its
@@ -475,16 +476,16 @@ too. So once a `0` or `1` of that claude has landed, the mod removes the pane's 
 itself after either: no mark is one auto mode cannot tell, and it leaves the pane. A `0` that fails
 leaves the `1`, and the pane stays. A claude none of whose writes has landed removes nothing, so a
 mark from before a reload of the mod can still stand. The mod says each failed write with its
-reason, `cockpit: the draft mark could not say you are typing, so the mark was removed and auto mode
-leaves this Claude: ...`, once on the transcript and then in the debug log alone until a write of
-that mark lands, and the next edit writes the mark again. While `@cockpit_switch` is not `auto` it
-goes to the debug log alone. Two gaps remain. Between the first failed try and the removal the older
-`0` still stands, and a restart then loses the text. A tmux that answers nothing at all can neither
-take the mark nor remove it, and the line says the removal failed too. A box read that fails, which
-Claude Code's API types say never happens, writes nothing, leaves the mark as it was and says so in
-the debug log. A
-restart and a `SessionEnd` unset the mark, but for a `/clear` or a resume, after which the same
-claude goes on and its mark stays right, and so does an unload of the mod.
+reason, `cockpit: the draft mark could not say this pane holds your text, typed or queued, so the
+mark was removed and auto mode leaves this Claude: ...`, once on the transcript and then in the
+debug log alone until a write of that mark lands, and the next edit writes the mark again. While
+`@cockpit_switch` is not `auto` it goes to the debug log alone. Two gaps remain. Between the first
+failed try and the removal the older `0` still stands, and a restart then loses the text. A tmux
+that answers nothing at all can neither take the mark nor remove it, and the line says the removal
+failed too. A box read that fails, which Claude Code's API types say never happens, writes nothing,
+leaves the mark as it was and says so in the debug log. A restart and a `SessionEnd` unset the mark,
+but for a `/clear` or a resume, after which the same claude goes on and its mark stays right, and so
+does an unload of the mod.
 
 A claude with background subagents moves only once they are done. At the turn end, the hook that
 writes which subagents are still in flight runs beside the one that runs auto mode, so a subagent

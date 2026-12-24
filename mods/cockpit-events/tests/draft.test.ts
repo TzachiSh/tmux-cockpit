@@ -18,6 +18,8 @@ const settle = async () => {
 type Hook = (...args: unknown[]) => unknown
 type Init = { env?: Record<string, string>; timeoutMs?: number }
 const US = String.fromCharCode(31)
+// A main turn start's line that ran, for draftTurn
+const RAN = Promise.resolve(true)
 
 // A pane %3 whose verb keeps each run's argv and init and answers with `answer` (OK when it gives
 // none), a box that holds `box` at the start, in `state` so a test can change it, the hooks
@@ -289,10 +291,10 @@ test('a box read that rejects writes no 0, leaves the 1, and says so in the debu
 
 // The lines a write that fails says, by the mark it could not write (draft.js), before its why.
 const SAID_1 =
-  'cockpit: the draft mark could not say you are typing, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude with your unsent text'
-const REMOVED = 'cockpit: the draft mark could not say you are typing, so the mark was removed and auto mode leaves this Claude'
+  'cockpit: the draft mark could not say this pane holds your text, typed or queued, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude and lose that text'
+const REMOVED = 'cockpit: the draft mark could not say this pane holds your text, typed or queued, so the mark was removed and auto mode leaves this Claude'
 const KEPT =
-  'cockpit: the draft mark could not say you are typing, and removing it failed too, so auto mode may restart this Claude with your unsent text'
+  'cockpit: the draft mark could not say this pane holds your text, typed or queued, and removing it failed too, so auto mode may restart this Claude and lose that text'
 const SAID_0 = 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude'
 const SAID_UNSET = 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it'
 const UNSET_GONE = 'cockpit: the draft mark could not be removed through agent-state as the plugin unloads, so tmux removed it itself'
@@ -545,7 +547,7 @@ test('a prompt sent over a running turn writes 1 with the box empty, and its tur
   await w.send('t1')
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
@@ -570,10 +572,10 @@ test('a turn start of another text, a notification or a peer, keeps the 1', asyn
   const w = world()
   await draftStart(w.$)
   await w.send('t1')
-  draftTurn(w.$, '<task-notification>')
+  draftTurn(w.$, '<task-notification>', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
@@ -583,10 +585,10 @@ test('two prompts sent over a running turn: the first start keeps the 1, the sec
   await draftStart(w.$)
   await w.send('t1')
   await w.send('t1', 'more')
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
-  draftTurn(w.$, 'more')
+  draftTurn(w.$, 'more', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
@@ -596,10 +598,10 @@ test('a prompt sent at idle while one is counted is counted too, as it may queue
   await draftStart(w.$)
   await w.send('t1')
   await w.send(undefined, 'next')
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
-  draftTurn(w.$, 'next')
+  draftTurn(w.$, 'next', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
@@ -641,7 +643,7 @@ test('a queued prompt: its turn starts before the wait ends, and the wait asks f
   await draftStart(w.$)
   await w.send('t1')
   w.end()
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   w.waits[0]!.fn()
   await settle()
@@ -654,7 +656,7 @@ test("a turn started during a turn end's wait keeps the count that wait would le
   await w.send('t1')
   await w.send('t1', 'more')
   w.end()
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   w.waits[0]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1'])
@@ -785,10 +787,10 @@ test('two counted prompts of the same text: each start takes one off', async () 
   await draftStart(w.$)
   await w.send('t1')
   await w.send('t1')
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
@@ -798,10 +800,10 @@ test('a prompt a hook beneath rewrote is counted by the text its turn proceeds w
   await draftStart(w.$)
   const e = { text: 'go', turnId: 't1', origin: { kind: 'composer' } }
   await w.hooks['prompt.submit'](w.$, e, async () => ({ text: 'go, with context' }))
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
-  draftTurn(w.$, 'go, with context')
+  draftTurn(w.$, 'go, with context', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
@@ -856,6 +858,76 @@ test('a TMUX_PANE read that rejects at the let-go asks for no auto run, and says
   expect(w.logs[0]!.text).toContain('auto mode was not asked to move the pane')
 })
 
+test('while @cockpit_switch is not auto a failed auto request goes to the debug log alone', async () => {
+  const w = world(n => {
+    if ([4, 5, 8, 9].includes(n)) throw new Error('timed out')
+    return OK
+  })
+  w.tm.sw = 'key'
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.logs.map(s => s.to)).toEqual(['debug'])
+  w.tm.sw = 'auto'
+  await w.send('t2')
+  w.end()
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto', 'auto', '1', '0', 'auto', 'auto'])
+  expect(w.logs.map(s => s.to)).toEqual(['debug', 'transcript'])
+  expect(w.logs[1]!.text).toContain('auto mode was not asked to move %3')
+})
+
+test('a subagent compaction alone inside the wait leaves it one wait', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  const sub = { trigger: 'auto', agentId: 'a1', messages: [] }
+  await w.hooks['session.compact'](w.$, sub, async () => ({ messages: [] }))
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.waits).toHaveLength(1)
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2806: a counted prompt's turn start takes it off the count at once, but its 0 waits for the
+// start's line, which writes running: a 0 that landed first, with the pane still done, would let
+// the Stop's auto run restart the turn the prompt just started.
+test("a counted prompt's turn start writes its 0 only once the start's line ran", async () => {
+  let ran = (_: boolean) => {}
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, 'go', new Promise<boolean>(r => (ran = r)))
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: '', cursor: 0 }))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  ran(true)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test("a start whose line was never pushed, or that an unload overtook, keeps the 1", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, 'go', Promise.resolve(false))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  let ran = (_: boolean) => {}
+  const u = world()
+  await draftStart(u.$)
+  await u.send('t1')
+  draftTurn(u.$, 'go', new Promise<boolean>(r => (ran = r)))
+  await u.hooks['session.end'](u.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  ran(true)
+  await settle()
+  expect(u.marks()).toEqual(['0', '1', '-'])
+})
+
 test('a reload during the wait ends the count, and the wait asks for no auto run', async () => {
   const w = world()
   await draftStart(w.$)
@@ -900,7 +972,7 @@ test('text in the box keeps the 1 when the counted prompt starts its turn', asyn
   await w.send('t1')
   w.state.box = 'more'
   await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'more', cursor: 4 }))
-  draftTurn(w.$, 'go')
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
 })

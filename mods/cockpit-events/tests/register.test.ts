@@ -354,9 +354,10 @@ test('register() starts the draft mark at the session start and hooks the edits'
 })
 
 // #2806: register.js's turn hooks hand the draft mark a main turn's start and end, and a
-// subagent's start nothing: a prompt the person sent over a running turn holds the 1 through a
-// subagent's start, the main turn's end asks for its wait, and the main start it began writes 0.
-test('a main turn start ends the 1 of a prompt sent over the turn, and a subagent start keeps it',
+// subagent's start and end nothing: a prompt the person sent over a running turn holds the 1
+// through a subagent's start of the same text, a subagent's end asks for no wait, the main turn's
+// end asks for its wait, and the main start it began writes 0.
+test('a main turn start ends the 1 of a prompt sent over the turn, and a subagent start and end keep it',
   async () => {
     type Hook = (...args: unknown[]) => Promise<unknown>
     const hooks: Record<string, Hook> = {}
@@ -404,7 +405,10 @@ test('a main turn start ends the 1 of a prompt sent over the turn, and a subagen
     const sent = { text: 'go', turnId: 't-run', origin: { kind: 'composer' } }
     await hooks['prompt.submit']!(mod, sent, async (e: { text: string }) => ({ text: e.text }))
     await settled(2)
-    await hooks['turn.start']!(mod, { text: '', turnId: 't-sub', agentId: 'a-sub' }, async () => ({}))
+    await hooks['turn.start']!(mod, { text: 'go', turnId: 't-sub', agentId: 'a-sub' }, async () => ({}))
+    const subEnd = end('aborted', { turnId: 't-sub', agentId: 'a-sub' })
+    await hooks['turn.complete']!(mod, subEnd, async () => ({ text: '' }))
+    expect(waits).toEqual([])
     await hooks['turn.complete']!(mod, end('aborted', { turnId: 't-run' }), async () => ({ text: '' }))
     expect(waits).toEqual([10000])
     for (let i = 0; i < 1000; i++) await Promise.resolve()
@@ -466,4 +470,61 @@ test("a main turn's end asks for its wait only once the hooks beneath it ran", a
   ran()
   await done
   expect(waits).toEqual([10000])
+})
+
+// #2806: a counted prompt's turn start writes its 0 only once the turn.start line's run ended, as
+// that run writes running: a 0 that landed while the pane still read done would let the Stop's
+// auto run restart the turn the prompt just started.
+test("a main turn start's 0 waits for its turn.start line's run", async () => {
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register((event: string, ...rest: unknown[]) => {
+    if (['session.start', 'prompt.submit', 'turn.start'].includes(event)) {
+      hooks[event] = rest[rest.length - 1] as Hook
+    }
+    return { catch: () => undefined }
+  })
+  const store: Record<string, unknown> = {}
+  const runs: (readonly string[])[] = []
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const mod = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => (name === 'TMUX_PANE' ? '%9' : undefined) },
+    session: { id: async () => SID },
+    store: {
+      get: async (key: string) => store[key],
+      set: async (key: string, value: unknown) => void (store[key] = value),
+    },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    prompt: { read: async () => ({ text: '', cursor: 0 }) },
+    clock: { after: () => ({ cancel: () => {} }) },
+    ui: { log: () => {} },
+    process: {
+      hookEnv: async () => ({ CLAUDE_PID: '42' }),
+      run: async (argv: readonly string[]) => {
+        runs.push(argv)
+        if (argv[0]!.endsWith('/cockpit-event')) await held
+        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\n' : '' }
+      },
+    },
+  }
+  const drafts = () =>
+    runs.filter(a => a[1] === 'account-mod' && a[3] === 'draft').map(a => a.slice(2).join(' '))
+  const settled = async (n: number) => {
+    for (let i = 0; i < 1000 && drafts().length < n; i++) await Promise.resolve()
+  }
+  await hooks['session.start']!(mod, { cwd: '/' }, async (x: unknown) => x)
+  await settled(1)
+  const sent = { text: 'go', turnId: 't-run', origin: { kind: 'composer' } }
+  await hooks['prompt.submit']!(mod, sent, async (e: { text: string }) => ({ text: e.text }))
+  await settled(2)
+  const started = hooks['turn.start']!(mod, { text: 'go', turnId: 't-next' }, async () => ({}))
+  for (let i = 0; i < 1000; i++) await Promise.resolve()
+  expect(runs.filter(a => a[0]!.endsWith('/cockpit-event'))).toHaveLength(1)
+  expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1'])
+  release()
+  await started
+  await settled(3)
+  expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1', '%9 draft 0'])
 })

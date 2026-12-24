@@ -26,8 +26,9 @@
 // waits may queue behind it too. The mark counts such prompts by their text, held in memory alone,
 // never written, logged or kept, and reads 1 while one is counted, whatever the box holds, written
 // before the prompt goes down. A main turn's start whose text is a counted one's takes that one
-// off: a notification's or a peer's turn takes none. A main turn's end with one counted notes the
-// starts, and once its hooks beneath it ran waits SETTLE_MS for the turn the prompt starts. With no
+// off, and its 0 waits for the start's line (draftTurn): a notification's or a peer's turn takes
+// none. A main turn's end with one counted notes the starts, and once its hooks beneath it ran
+// waits SETTLE_MS for the turn the prompt starts. With no
 // main turn started by then the count goes: one that went into the turn starts no turn, and no
 // row of the mods API tells it from a notification that went in (the API types,
 // PromptAttachmentOrigin, name both the engine's). A wait that ends with a compaction of the main
@@ -49,11 +50,12 @@ const NESTED = 3
 // wait may start before them: twice the slowest of 119,047 Stop hook runs in Claude Code's logs
 // on 2026-12-23, 5.02 s (11 over 4 s, 6 over 5 s, the 99.9th percentile 1.63 s).
 const SETTLE_MS = 10000
-// What letGo says when it could not ask for the auto run, once on the transcript
-// and then in the debug log alone, as account.js says a mark it could not write.
+// What letGo says when its TMUX_PANE read rejected or agent-state request auto failed twice, once
+// on the transcript while @cockpit_switch reads auto, and then in the debug log alone, as
+// account.js says a mark it could not write.
 const NO_LET_GO = pane =>
   `cockpit: auto mode was not asked to move ${pane} after its queued prompt went: ` +
-  "the draft mark's write or agent-state request auto failed"
+  'the pane could not be read or agent-state request auto failed twice'
 
 // What the pane's mark was last asked for: true for 1, false for 0, undefined before a write or
 // after one that failed and was the last asked for, so the next edit writes again.
@@ -67,6 +69,11 @@ let compacting = 0
 let compacted = 0
 // The prompts counted so far, for a wait to see one counted during it.
 let sent = 0
+// The counted prompts whose main turn started while its start's line still runs: the mark reads 1
+// for them until that line ran, so their 0 never lands while the pane still reads done (draftTurn).
+let starting = 0
+// An unload came: a start's line that ends after it writes nothing.
+let unloaded = false
 // The writes, one at a time in the order the edits came, so a late 1 never lands after a 0.
 let queue = Promise.resolve()
 // This claude is a nested one: agent-state answered 3, and no more draft mark is written.
@@ -92,9 +99,9 @@ const US = String.fromCharCode(31)
 // What a failed write leaves, by the mark it could not write and, for a 1, what came of removing
 // the pane's mark (unset).
 const NOT_WRITTEN = {
-  1: 'cockpit: the draft mark could not say you are typing, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude with your unsent text',
-  removed: 'cockpit: the draft mark could not say you are typing, so the mark was removed and auto mode leaves this Claude',
-  kept: 'cockpit: the draft mark could not say you are typing, and removing it failed too, so auto mode may restart this Claude with your unsent text',
+  1: 'cockpit: the draft mark could not say this pane holds your text, typed or queued, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude and lose that text',
+  removed: 'cockpit: the draft mark could not say this pane holds your text, typed or queued, so the mark was removed and auto mode leaves this Claude',
+  kept: 'cockpit: the draft mark could not say this pane holds your text, typed or queued, and removing it failed too, so auto mode may restart this Claude and lose that text',
   0: 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude',
   '-': 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it',
   gone: 'cockpit: the draft mark could not be removed through agent-state as the plugin unloads, so tmux removed it itself',
@@ -108,10 +115,10 @@ const NO_HOOK_ENV = "Claude Code's hookEnv was refused or failed, so no CLAUDE_P
 // The box read failed: the mark is left as it was.
 const NO_READ = why => `cockpit: the draft mark was left as it was, as the prompt box could not be read: ${why}`
 
-// mark: the mark for a box that holds text (has) or not, 1 also while a prompt is counted, queued
-// when it differs from the last one written.
+// mark: the mark for a box that holds text (has) or not, 1 also while a prompt is counted or its
+// start's line runs, queued when it differs from the last one written.
 export function mark($, has) {
-  const v = has || waiting.length > 0
+  const v = has || waiting.length > 0 || starting > 0
   if (nested || typed === v) return queue
   typed = v
   queue = queue.then(() => write($, v ? '1' : '0'))
@@ -234,6 +241,7 @@ export async function draftStart($) {
   nested = false
   waiting = []
   failed = false
+  unloaded = false
   landed = false
   failing.clear()
   await markRead($)
@@ -256,11 +264,23 @@ function without(list, t) {
 }
 
 // draftTurn: a main turn's start, from register.js's turn.start hook, with the text it proceeds
-// with: the counted prompt of that text off (above).
-export function draftTurn($, text) {
+// with and `ran`, which resolves true once the start's line ran and false when it was never
+// pushed. The start counts at once, and the counted prompt of that text goes off the count at
+// once (above), but its 0 waits for that line, which writes running: a 0 that landed first, with
+// the pane still done, would let the Stop's auto run restart the turn the prompt just started.
+// A line never pushed keeps the 1 until the next mark, and so does an unload meanwhile.
+export function draftTurn($, text, ran) {
   starts += 1
   const rest = without(waiting, text)
-  if (rest !== waiting) void recount($, rest)
+  if (rest === waiting) return
+  waiting = rest
+  starting += 1
+  void ran.then(ok => {
+    starting -= 1
+    if (!ok || unloaded) return
+    edits += 1
+    return markRead($)
+  })
 }
 
 // draftEnd: a main turn's end, from register.js's turn.complete hook before the hooks beneath it:
@@ -312,7 +332,7 @@ async function letGo($) {
     failed = false
     return
   }
-  sayLetGo($, pane)
+  await sayLetGo($, pane)
 }
 
 // ask: one run of agent-state's request auto for pane, true when it exited 0.
@@ -326,10 +346,13 @@ async function ask($, pane) {
   }
 }
 
-// sayLetGo: NO_LET_GO for pane, on the transcript the first time, then in the debug log.
-function sayLetGo($, pane) {
-  $.ui.log(NO_LET_GO(pane ?? 'the pane'), { to: failed ? 'debug' : 'transcript' })
-  failed = true
+// sayLetGo: NO_LET_GO for pane, on the transcript the first time while @cockpit_switch reads auto
+// (autoOn), then in the debug log. While the switch is off no auto run was due, so the debug log
+// alone, and the next failure with auto on is said on the transcript.
+async function sayLetGo($, pane) {
+  const to = !failed && (await autoOn($)) ? 'transcript' : 'debug'
+  if (to === 'transcript') failed = true
+  $.ui.log(NO_LET_GO(pane ?? 'the pane'), { to })
 }
 
 // markRead: the box as $.prompt.read() gives it, marked unless an edit, a change but a clear, or
@@ -406,6 +429,7 @@ export function draft(on) {
     }
   })
   on('session.end', { reason: 'unload' }, async ($, e, next) => {
+    unloaded = true
     typed = undefined
     waiting = []
     edits += 1

@@ -725,7 +725,12 @@ and writes its `1` before the prompt goes down, as its turn may start first. A
 prompt the hooks beneath dropped is taken off. A main turn's start whose text
 is a counted prompt's takes that one off, and a notification's or a peer's
 turn takes none: in Claude Code's logs 21 of 23 queued prompts' turns held
-their text unchanged. A main turn's end with one counted notes the turns
+their text unchanged. The prompt goes off the count at the start, but the mark
+keeps its `1` until the start's own `turn.start` line has run, as that line
+sets the pane `running`: a `0` that landed first, with the pane still `done`,
+would let the Stop's auto run restart the turn the prompt just started. A line
+the mod could not push, or an unload meanwhile, keeps the `1` until the next
+edit. A main turn's end with one counted notes the turns
 started so far and, once the hooks beneath it ran, waits 10 s
 (`$.clock.after`) for the turn the prompt starts: in the logs the queue went
 out after the Stop hooks, a queued prompt's turn 0.04 to 2.82 s after them.
@@ -753,8 +758,9 @@ is written, and only when the mark reads `0`, the mod runs
 (`panestate::auto_part`), started by tmux's `run-shell -b` outside this
 claude, which a restart ends, while the switch is set and the pane reads
 `done` or `error` in that same tmux call, as a turn may have started since. A
-request that fails is tried once more at once. A second failure is said
-through `$.ui.log`: on the transcript the first time, and again after a request
+request that fails is tried once more at once. A second failure, or a
+`TMUX_PANE` read that rejects, is said through `$.ui.log`: on the transcript
+the first time while `@cockpit_switch` reads `auto`, and again after a request
 that went through or a new session, else in the debug log. A `0` write that
 fails twice, or a box read that rejects, asks for nothing, and is said as any
 failed write or box read of the mark is.
