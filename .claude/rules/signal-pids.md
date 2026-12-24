@@ -19,7 +19,10 @@ check its command line or start time.
 
 `@cockpit_poll_pid` and each `@cockpit_poll_pid_<key>` are checked by name in
 `alive` (`tui/src/poll.rs`), which the claim and the poller's start both
-call. Its check has this shape:
+call. `current` adds one check for those two: a live poller whose
+`/proc/<pid>/exe` names a file with no name left, while the board path holds
+the file the caller runs, is a replaced board, and the start replaces it with
+no signal (#2844). `alive`'s check has this shape:
 
 ```rust
 all_digits(pid)
