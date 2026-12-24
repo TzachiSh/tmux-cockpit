@@ -99,9 +99,23 @@ stay out until the owner rules on them (D2 on #1560). The list is
 `TYPES` in `tui/src/hook/subs.rs`, the one copy since #2112's S4 moved the `◆` into the hook.
 
 The cost of holding: a task that never ends, such as a dev server, holds the
-pane `running` until the session ends, and `SessionEnd` clears it. A task
-stopped from the tasks dialog fires no hook, so the pane stays held until the
-next prompt (measured, #1565).
+pane `running` until the session ends, and `SessionEnd` clears it.
+
+A task stopped from the tasks dialog fires no hook (measured, #1565). For a
+background shell and a monitor the poller ends the hold instead. A held `Stop`
+whose tasks are all shells and monitors records their ids in
+`@cockpit_bg_ids`. At each tick the poller reads the end of the pane's
+transcript, `@cockpit_transcript`, for a `queue-operation` line that enqueues a
+`<task-notification>` with `<status>killed</status>` and the task's id. Once
+every recorded id has one, it writes what a `Stop` with nothing held writes:
+`done`, the count and the ids unset, and auto mode's `account-auto`. The write
+runs only while the pane still holds those ids and is not `done`, `needs-input`
+or `error`, so a prompt or a `Stop` that came since keeps the pane as it is.
+Claude Code does not document that line: it was measured once, on 2.1.358, for
+a background Bash command and a Monitor (#1565). A stopped background agent
+fires a `UserPromptSubmit` and a `Stop` in the same run, which clear the pane.
+A workflow was not measured. A `Stop` that holds a subagent or a workflow
+records no ids, so such a pane stays held until the next prompt, as before.
 
 The board softens a `done` that comes while a subagent or teammate still works
 in what it draws, not in the state (#454): a lead whose @panestate is `done`

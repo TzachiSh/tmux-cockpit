@@ -274,6 +274,40 @@ fn ppid(pid: i64) -> Option<i64> {
     super::agents::stat_field(&stat, 1)?.parse().ok()
 }
 
+/// #1565: the ids of the background tasks that the transcript at `opt`, a pane's
+/// `@cockpit_transcript`, says were killed, from its last lines ([`last_lines`]) by
+/// [`killed_in`]. The path must pass the hook's rule under a projects dir ([`roots`], [`under`]),
+/// as [`file`]'s first step reads it. None when it does not, or the file cannot be read: no other
+/// lookup stands in, as a session id or a folder could name another session's file.
+pub fn killed(opt: &str) -> Option<Vec<String>> {
+    let path = roots(&super::accounts::listed()).iter().find_map(|r| under(r, opt))?;
+    Some(killed_in(&last_lines(&path)?))
+}
+
+/// The task ids of the killed task notifications in `tail` (#1565). Claude Code does not document
+/// this line. Measured once on 2.1.358 for a background Bash and a Monitor stopped in /tasks, which
+/// fire no hook: Claude Code queues the notification for the next turn and writes the queueing to
+/// the transcript as one line, a JSON object with `type` `queue-operation`, `operation` `enqueue`
+/// and a string `content` that starts with `<task-notification>` and holds `<task-id>ID</task-id>`
+/// and `<status>killed</status>`, the id the Stop's `background_tasks` gave the task. A line of any
+/// other shape, a dequeue or a removal, or another status names nothing.
+fn killed_in(tail: &str) -> Vec<String> {
+    tail.lines()
+        .filter_map(|l| {
+            let v: Value = serde_json::from_str(l).ok()?;
+            if v["type"] != "queue-operation" || v["operation"] != "enqueue" {
+                return None;
+            }
+            let c = v["content"].as_str()?.strip_prefix("<task-notification>")?;
+            let tag = |t: &str| {
+                let (_, from) = c.split_once(&format!("<{t}>"))?;
+                from.split_once(&format!("</{t}>")).map(|(text, _)| text)
+            };
+            (tag("status")? == "killed").then(|| tag("task-id").map(String::from))?
+        })
+        .collect()
+}
+
 /// `tail -n 300`: a final line with no newline still counts as a line.
 fn last_lines(path: &Path) -> Option<String> {
     const N: usize = 300;
@@ -1221,5 +1255,33 @@ mod tests {
             let it = serde_json::json!({"name": c[0], "input": c[1]});
             assert!(!tlabel(&it).trim_end().ends_with(':'), "{l}");
         }
+    }
+
+    /// #1565: a killed task notification names its task, in the shape measured on Claude Code
+    /// 2.1.358 (hand-made lines). Another status, a dequeue or a removal, content that is no
+    /// notification or no string, and a line that is no JSON name nothing.
+    #[test]
+    fn a_killed_task_notification_names_its_task_and_nothing_else_does() {
+        let note = |op: &str, id: &str, status: &str| {
+            let content = format!(
+                "<task-notification>\n<task-id>{id}</task-id>\n<status>{status}</status>\n<summary>s</summary>\n</task-notification>"
+            );
+            serde_json::json!({"type": "queue-operation", "operation": op, "timestamp": "t", "content": content}).to_string()
+        };
+        let tail = [
+            note("enqueue", "b1", "killed"),
+            note("enqueue", "b2", "completed"),
+            note("dequeue", "b3", "killed"),
+            note("remove", "b4", "killed"),
+            note("enqueue", "m1", "killed"),
+            r#"{"type":"queue-operation","operation":"enqueue","content":"<status>killed</status><task-id>b5</task-id>"}"#.into(),
+            r#"{"type":"queue-operation","operation":"enqueue","content":["<task-notification><task-id>b6</task-id><status>killed</status>"]}"#.into(),
+            r#"{"type":"user","operation":"enqueue","content":"<task-notification><task-id>b7</task-id><status>killed</status>"}"#.into(),
+            "<task-notification><task-id>b8</task-id><status>killed</status>".into(),
+            r#"{"type":"queue-operation","operation":"enqueue","content":"<task-notification><task-id>b9</task-id><status>killed"#.into(),
+        ]
+        .join("\n");
+        assert_eq!(killed_in(&tail), ["b1", "m1"]);
+        assert_eq!(killed_in(""), Vec::<String>::new());
     }
 }

@@ -25,10 +25,12 @@ const US: &str = "\x1f";
 /// The scan's fields for [`pane_listing`], tab-separated, the title last: the pane, its command,
 /// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
 /// state and session, @panestate, the poller slot `slot`, the pane's dir, its claude's mark,
-/// `@cockpit_claude_pid`, and its title. A newline left in a row splits it, and [`pane_listing`]
-/// reads a split row as cut at each read (#2718), so the job's name and session and the dir turn a
-/// newline, a tab and a `\037` into a space, in one bracket class: tmux keeps an option's value as
-/// it was set. tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
+/// `@cockpit_claude_pid`, the ids of the tasks that hold it, `@cockpit_bg_ids`, its transcript,
+/// `@cockpit_transcript` (#1565), and its title. A newline left in a row splits it, and
+/// [`pane_listing`] reads a split row as cut at each read (#2718), so the job's name and session,
+/// the dir, the held ids and the transcript turn a newline, a tab and a `\037` into a space, in one
+/// bracket class: tmux keeps an option's value as it was set, and an agent can set the last two.
+/// tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
 /// [`GLOB_FIELD`] prints 1 or 0, the view mark is 1 (`panestate::view_part`), the foreground mark a
 /// time (`panestate::own_part`), the job's id scrubbed (`scrub` in tui/src/poll.rs) and its state a
 /// word (`Tick::apply`), @panestate a state word (`panestate::poll_call`), the slot a pid (`claim`
@@ -54,6 +56,8 @@ fn pane_fmt(slot: &str) -> String {
         &owner,
         clean_option!("@cockpit_cfg"),
         "#{@cockpit_claude_pid}",
+        clean_option!("@cockpit_bg_ids"),
+        clean_option!("@cockpit_transcript"),
         "#{pane_title}",
     ]
     .join("\t")
@@ -248,15 +252,35 @@ impl Tick {
     /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
     /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
-    /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711).
+    /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
+    /// tasks that were each stopped in /tasks, as its transcript says, leaves running
+    /// ([`panestate::killed`], #1565).
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
         let root = proc_root();
         for l in &rows {
-            let f: Vec<&str> = l.splitn(14, '\t').collect();
-            let [id, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, mark, title] = f[..] else {
+            let f: Vec<&str> = l.splitn(16, '\t').collect();
+            let [
+                id,
+                cmd,
+                glob,
+                view,
+                fg,
+                job,
+                jname,
+                jstate,
+                jsess,
+                pstate,
+                owner,
+                cfg,
+                mark,
+                ids,
+                transcript,
+                title,
+            ] = f[..]
+            else {
                 continue;
             };
             if id.is_empty() {
@@ -293,6 +317,11 @@ impl Tick {
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
                 r.pstate.clear();
+            }
+            if !r.pstate.is_empty()
+                && let Some(c) = panestate::killed(id, ids, transcript)
+            {
+                tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
             }
             if r.marked {
                 s.live.push(r.id.clone());
@@ -613,12 +642,14 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_reads_fourteen_fields_the_claude_mark_and_the_title_last() {
+    fn the_scan_reads_sixteen_fields_the_claude_mark_the_held_ids_and_the_title_last() {
         // a tab inside a field is in its strip's class, followed by no #
         let f = pane_fmt("@cockpit_poll_pid_7");
-        assert_eq!(f.split("\t#").count(), 14);
+        assert_eq!(f.split("\t#").count(), 16);
         assert_eq!(f.split("\t#").nth(10), Some("{@cockpit_poll_pid_7}"));
         assert_eq!(f.split("\t#").nth(12), Some("{@cockpit_claude_pid}"));
+        assert!(f.split("\t#").nth(13).is_some_and(|s| s.contains("{@cockpit_bg_ids}")), "{f}");
+        assert!(f.split("\t#").nth(14).is_some_and(|s| s.contains("{@cockpit_transcript}")), "{f}");
         assert!(f.ends_with("\t#{pane_title}"));
     }
 
