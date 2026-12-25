@@ -766,7 +766,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   `already there, claude <id8> runs in <pane>`, the live pane's id, such as `%7`. Once the pane
   holds a session id, the argv is not read: after a `/clear` it still names the conversation
   before. The limit: a claude with its hooks off that was moved to another conversation still
-  counts as the one its argv names.
+  counts as the one its argv names. `-r` is not read: a restore always writes `--resume`, and
+  that claude is the one this is about. With `--fork-session` the argv names no conversation, as
+  that claude runs a new one.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now. Not live, it is added at its saved index, or at the
   first free one above when another window holds it.

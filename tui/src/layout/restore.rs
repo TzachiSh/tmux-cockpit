@@ -206,7 +206,8 @@ fn conversation(p: &LayoutPane) -> Option<&str> {
 /// restore does not resume its conversation again. Once the pane holds a session id the argv is
 /// not read: after a `/clear` it still names the conversation before. The limit: a claude whose
 /// hooks are off and that was moved to another conversation still counts as the one its argv
-/// names.
+/// names. A pane still in `sh` or `env` before the exec runs no claude yet, so the argv rule does
+/// not cover it.
 fn unmarked(p: &LayoutPane) -> Option<&str> {
     let (crate::data::Runs::Claude(Some(argv)), None) = (&p.runs, &p.claude_session) else {
         return None;
@@ -1875,6 +1876,15 @@ mod tests {
                 ("s".into(), 1, add(2, Some(("zsh", false)), false))
             ]
         );
+    }
+
+    /// #2859: a saved window whose two claudes run in two live windows, one marked by its hook and
+    /// one found by its argv alone, is split as when both are marked.
+    #[test]
+    fn a_window_whose_claudes_run_marked_and_unmarked_in_two_windows_is_split() {
+        let s = save(json!([{ "name": "s", "windows": [ran(0, &[ID, ID2])] }]));
+        let l = [runs(1, ID), resuming(2, Some(&["claude", "--resume", ID2][..]))];
+        assert_eq!(fates(&s, &l), [("s".into(), 0, WindowFate::Split { at: vec![1, 2] })]);
     }
 
     /// #2453: a saved window whose two claudes run in two live windows is neither: it is not made,
