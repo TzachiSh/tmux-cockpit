@@ -1358,11 +1358,15 @@ test("a 1 typed while a retry's run is held is written at once", async () => {
   await typeIn(w, '')
   await settle()
   await fire(w)
-  await typeIn(w, 'x')
-  await settle()
-  expect(w.order()).toEqual(['0', '1', '0', 'retry', '1'])
-  release()
-  await settle()
+  // the run is let go in a finally, so a red here leaves no held run for the rows after
+  try {
+    await typeIn(w, 'x')
+    await settle()
+    expect(w.order()).toEqual(['0', '1', '0', 'retry', '1'])
+  } finally {
+    release()
+    await settle()
+  }
   expect(w.order()).toEqual(['0', '1', '0', 'retry', '1'])
 })
 

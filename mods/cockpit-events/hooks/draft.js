@@ -156,11 +156,11 @@ export function mark($, has, edit = false) {
 
 // settle: SETTLE_MS after an edit's 0 landed over a 1, the retry, only while no edit, change, count
 // change or unload came since that 0 was asked for (seen, edits) and the mark still reads 0 for
-// the mod (typed). A person who
-// empties the box to type something new holds a new 1, which a restart would lose (#2673). It runs
-// outside the write queue, so a 1 typed while the retry's run is held is written at once. The wait
-// also covers a spent mark auto mode writes after its gate read the 1 (tui/src/fleet.rs,
-// auto_pane): a box emptied in between finds the mark written by the time the retry runs.
+// the mod (typed). A person who empties the box to type something new holds a new 1, which a
+// restart would lose (#2673). It runs outside the write queue, so a 1 typed while the retry's run
+// is held is written at once. The wait also covers a spent mark auto mode writes after its gate
+// read the 1 (tui/src/fleet.rs, auto_pane): a box emptied in between finds the mark written by the
+// time the retry runs.
 function settle($, seen) {
   $.clock.after(SETTLE_MS, () => {
     if (edits !== seen || typed !== false) return
