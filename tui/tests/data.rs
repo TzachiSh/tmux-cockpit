@@ -3,7 +3,7 @@
 //! fixture is a literal, so a failure names one behaviour and not the box.
 mod fake;
 
-use cockpit_tui::data::{Field, Pane, git_facts, list_panes, screen};
+use cockpit_tui::data::{Field, Pane, git_facts, list_panes};
 use fake::write_exec;
 
 use std::path::PathBuf;
