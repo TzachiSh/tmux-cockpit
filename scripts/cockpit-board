@@ -94,7 +94,7 @@ tui_glyphs
 while :; do
     : > "$f" || exit 0
     # The binary creates its sidecars new and refuses a stale one: a kill's
-    # .expect or .yes from the last trip must not stand in for the next action's.
+    # .expect or a switch's .yes from the last trip must not stand in for the next action's.
     rm -f -- "$f.expect" "$f.yes"
     # The popup closes on exit, so log stderr. The binary starts with none of one Claude
     # session's variables (claude_unset_session, #2096). A subshell sets the variables and
@@ -352,18 +352,31 @@ while :; do
         # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
         # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
         # the account the tile showed, passed as --seen: a pane that has moved off it since, as
-        # after a switch tmux answered late, is left alone. $f.yes is the person's yes to the
-        # board's question before a restart that may cut off a background command, passed as
-        # --yes (#2671).
+        # after a switch tmux answered late, is left alone. $f.yes is what the person said yes to
+        # on the board's question before a restart (#2671, #2673): text (unsent text in the prompt
+        # box), background (a background command claude would lose track of) or both, passed as
+        # --yes=text, --yes=background or --yes. A .yes that is there but holds none of those, or is
+        # a link, is refused, never taken for a yes to both.
         # An account name is letters, digits, - and _; any other value, or none, is refused.
         switch)
             lbl=$(label_ask "$target")
             want=
             [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
             case $want in *[!A-Za-z0-9_-]*) want= ;; esac
-            yes=()
-            [ -f "$f.yes" ] && [ ! -L "$f.yes" ] && yes=(--yes)
-            if [ -z "$want" ]; then
+            yes=() yesbad=
+            if [ -e "$f.yes" ] || [ -L "$f.yes" ]; then
+                ywords=
+                [ -L "$f.yes" ] || ywords=$(head -c 64 -- "$f.yes" 2>/dev/null | head -n 1)
+                case $ywords in
+                    'text background') yes=(--yes) ;;
+                    text) yes=(--yes=text) ;;
+                    background) yes=(--yes=background) ;;
+                    *) yesbad=1 ;;
+                esac
+            fi
+            if [ -n "$yesbad" ]; then
+                printf '✕ cockpit: not switched: the board wrote a yes the switch does not know\n' > "$note"
+            elif [ -z "$want" ]; then
                 printf '✕ cockpit: not switched: the board named no account to check\n' > "$note"
             elif { why=$("$BIN" accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
