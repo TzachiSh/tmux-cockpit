@@ -129,9 +129,9 @@ or a harm users feel in normal use blocks.
 5. **No dead code.** Every function, option and helper the PR leaves behind
    has a caller, and every test it adds runs in CI. No commented-out code.
 6. **Proof.** The PR shows its change working from the outside, once. It adds a
-   test only for a claim above or a main user flow that has no check, after
-   looking for one to extend. No mutants. No test for a rare case, wording, a
-   log line, the tests, the harness or CI.
+   test only for a claim above or a main user flow that has no check, after looking for one
+   to extend, and adds its line to the table in docs/contributing/testing.md. No mutants.
+   No test for a rare case, wording, a log line, the tests, the harness or CI.
 7. **Small.** The reviewer can read the whole diff in one sitting. A PR that
    only deletes or trims tests is exempt, and lists the blocks and files it removes.
 
