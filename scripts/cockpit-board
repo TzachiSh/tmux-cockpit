@@ -353,8 +353,8 @@ while :; do
         # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
         # the account the tile showed, passed as --seen: a pane that has moved off it since, as
         # after a switch tmux answered late, is left alone. $f.yes is what the person said yes to
-        # on the board's question before a restart (#2671, #2673): text (unsent text in the prompt
-        # box), background (a background command claude would lose track of) or both, passed as
+        # on the board's question before a restart (#2671, #2673): text (unsent or queued
+        # text), background (a background command claude would lose track of) or both, passed as
         # --yes=text, --yes=background or --yes. A .yes that is there but holds none of those, or is
         # a link, is refused, never taken for a yes to both.
         # An account name is letters, digits, - and _; any other value, or none, is refused.

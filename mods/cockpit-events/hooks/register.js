@@ -5,9 +5,10 @@
 // It also holds the receiving half of the wake limit (wakes.js, #1583) and the send tool, which
 // wakes another session (send.js, #1583). The account mod sends the pane's model requests on the
 // account the cockpit bills it to (account.js, #1817), and the draft mark tells auto mode whether
-// the person has text in the prompt box (draft.js, #2673).
+// the pane holds text of the person's that a restart would lose, typed or queued (draft.js,
+// #2673, #2806).
 import { account, accountStart, accountTurn } from './account.js'
-import { draft, draftStart } from './draft.js'
+import { draft, draftEnd, draftStart, draftTurn, draftWait } from './draft.js'
 import { toEvent } from './map.js'
 import { send, sendTool } from './send.js'
 import { countAtStart, wakes } from './wakes.js'
@@ -28,18 +29,27 @@ const NOT_RUNNING = 'cockpit: the turn.start line did not run, so the pane may r
 // call, and a start whose line did not run says so (NOT_RUNNING). The account mod's mark for a
 // main turn's end lands before the end goes on (account.js, accountTurn), which says its own
 // failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send tool's
-// tool.run hook is send.js's.
+// tool.run hook is send.js's. A main turn's start, with its text, and end also go to the draft
+// mark's count of queued prompts (draft.js): draftTurn as the start's line is pushed, with that
+// line's run, so its 0 lands only once the line wrote running, draftEnd before the end's account
+// mark, and draftWait once the end's hooks beneath it ran.
 export const register = on => {
   on('turn.complete', async ($, e, next) => {
+    const seen = e.agentId === undefined ? draftEnd() : null
     if (e.agentId === undefined) {
       await accountTurn($, e)
       await push($, 'turn.complete', e).catch(() => {})
     }
-    return next(e)
+    const r = await next(e)
+    draftWait($, seen)
+    return r
   })
-  // map.js gives a subagent's start no line, so this hook needs no test of its own.
+  // map.js gives a subagent's start no line, so the push needs no agentId test of its own. The
+  // draft count's start is the main turn's alone (draftTurn).
   on('turn.start', async ($, e, next) => {
-    const ran = await push($, 'turn.start', e).then(p => p.ran, () => false)
+    const out = push($, 'turn.start', e).then(p => p.ran, () => false)
+    if (e.agentId === undefined) draftTurn($, e.text, out.then(r => r !== false))
+    const ran = await out
     if (ran === false) {
       $.ui.log(NOT_RUNNING, { to: warned ? 'debug' : 'transcript' })
       warned = true

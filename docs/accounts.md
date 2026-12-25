@@ -301,14 +301,14 @@ at once. Before a restart the board's `m` asks "A background command may still b
 Claude would lose track of it. Restart anyway?", and `y` restarts it. A fresh claude that has
 had no prompt yet is asked about too, as cockpit cannot tell it from one whose turn Esc cut. The
 switch by hand restarts one only with `--yes=background` or `--yes`, and without either says why,
-exits 1 and changes nothing. It asks the same way when a restart could lose text typed in the prompt box and not sent
-(#2673): `Unsent text in its prompt box would be lost. Restart anyway?` when the account mod's draft
-mark (below) reads `1`, and `It may have unsent text in its prompt box. Restart anyway?` when it
+exits 1 and changes nothing. It asks the same way when a restart could lose unsent or queued text
+(#2673): `Unsent or queued text would be lost. Restart anyway?` when the account mod's draft
+mark (below) reads `1`, and `It may have unsent or queued text. Restart anyway?` when it
 names another claude or there is none, as on a claude without the account mod, which is so asked
-about on every restart. With a background command that may still run as well, it asks `Unsent text
+about on every restart. With a background command that may still run as well, it asks `Unsent or queued text
 may be lost, and Claude would lose track of a background command that may still be running.
 Restart anyway?`. Without `--yes=text` or `--yes` the switch by hand refuses with
-`%N was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass
+`%N was not restarted: it holds unsent or queued text, and a restart loses any such text: pass
 --yes=text to restart it anyway`, before it asks claude for a login, and its restart then runs only
 while the mark still reads `0`, tested in the restart's own tmux call. That call also wants
 `@panestate` to read `done` or `error`, as auto mode's restart does, or after a yes to the
@@ -320,7 +320,8 @@ and `--yes` too, as the other's flag alone would drop the first, so `m` asks aga
 `--yes=` value is a usage error.
 The question goes by the draft mark alone, and the mark has limits. Its `1` lands one write of the
 mod's after the key, so a switch that reads the pane before that write sees the older `0`. A prompt
-sent while a turn runs writes its `0` at once, so it reads as sent while it waits for its own turn.
+sent while a turn runs reads `1` until a turn starts with it, or for 10 s after a turn's end when
+none does, so one Claude Code holds longer reads as sent.
 A claude without the account mod has no mark, so `m` asks before every restart of it. `--yes` and
 `--yes=text` restart whatever the mark reads. [Auto mode](#auto-mode) lists the other gaps.
 A restart ends the processes in claude's own process group; a command started in a
@@ -479,13 +480,15 @@ reaches 100% before a turn fails on its limit. If it does not, the turn stops on
 the reading does not close the account, and auto mode leaves the pane: the log then says that the
 turn failed on `rate_limit` and what the reading said.
 
-Auto mode restarts no pane someone may be typing in (#2673). The account mod writes `@cockpit_draft`
-on its pane, never the text: `0 <pid>:<start>` while the prompt box is empty and `1 <pid>:<start>`
-while it holds text, each naming the claude the mod runs in as `@cockpit_claude_pid` does. Auto mode
-restarts a pane only while the mark reads `0` for the claude in `@cockpit_claude_pid` and
-`@panestate` reads `done` or `error`, all read in the same tmux call as the restart. Anything else
-leaves the pane, and the log says why: `... was not restarted under <b>: a prompt is being typed in
-it; auto mode restarts no pane someone may be typing in, and m restarts it by hand`. The other
+Auto mode restarts no pane that may hold unsent or queued text (#2673, #2806). The account mod
+writes `@cockpit_draft` on its pane, never the text: `1 <pid>:<start>` while the prompt box holds
+text or a prompt the person sent while a turn ran waits in Claude Code's queue, and
+`0 <pid>:<start>` when neither does, each naming the claude the mod runs in as `@cockpit_claude_pid`
+does. Auto mode restarts a pane only while the mark reads `0` for the claude in
+`@cockpit_claude_pid` and `@panestate` reads `done` or `error`, all read in the same tmux call as
+the restart. Anything else leaves the pane, and the log says why: `... was not restarted under <b>:
+it holds unsent or queued text; auto mode
+restarts no pane that may hold unsent or queued text, and m restarts it by hand`. The other
 reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
 ended with no `SessionEnd` leaves, and a turn that started. Its next turn end, or the next closing
 edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
@@ -517,25 +520,33 @@ the prompt the person sends writes the box as it stands at `prompt.submit`, once
 `1` until the next edit, and its pane stays. So does a box a built-in command that asks no model,
 such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the external editor
 opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
-and a restart then ends the editor with that text. A prompt sent while a turn runs writes its `0` at
-once, so from that turn's end to the start of the prompt's own turn the pane reads `done` with a `0`
-(#2799). A write is tried twice. One that tmux's format time limit cuts on both of its copies reads
-back wrong in the same call, so agent-state exits 4 and the mod counts it as failed. A `1` that
-fails twice would leave the older `0`, and so would the unset an unload of the mod writes, for a
-next load whose own writes may fail too. So once a `0` or `1` of that claude has landed, the mod
-removes the pane's mark with tmux itself after either: no mark is one auto mode cannot tell, and
-it leaves the pane. A `0` that fails leaves the `1`, and the pane stays. A claude none of whose
-writes has landed removes nothing, so a mark from before a reload of the mod can still stand.
-The mod says each failed write with its reason, `cockpit: the draft mark could not say you are
-typing, so the mark was removed and auto mode leaves this Claude: ...`, once on the transcript
-and then in the debug log alone until a write of that mark lands, and the next edit writes the
-mark again. While `@cockpit_switch` is not `auto` it goes to the debug log alone. Two gaps
-remain. Between the first failed try and the removal the older `0` still stands, and a restart
-then loses the text. A tmux that answers nothing at all can neither take the mark nor remove it,
-and the line says the removal failed too. A box read that fails, which Claude Code's API types
-say never happens, writes nothing, leaves the mark as it was and says so in the debug log. A
-restart and a `SessionEnd` unset the mark, but for a `/clear` or a resume, after which the same
-claude goes on and its mark stays right, and so does an unload of the mod.
+and a restart then ends the editor with that text. A prompt sent while a turn runs reads `1` until a
+turn starts with its text and that start's line has set the pane `running`, or until 10 s after a
+main turn's end with no turn started since (#2806). The start's line goes through cockpit-event,
+which always exits 0 and drops agent-state's result, so a write tmux refused looks like one that
+ran.
+A prompt that went into the running turn holds the `1` for those 10 s. A queued `!` command starts
+no model turn and raises no event the mod reads, so a prompt queued behind one that runs longer than
+10 s loses its `1` while the command runs. Whether a turn's end reaches the mod before or after its
+`Stop` hooks is not in Claude Code's logs. The queue goes out after them, and the slowest of 119,047
+runs took 5.02 s, so a `Stop` hook slower than 10 s leaves the same gap. A write is tried twice. One
+that tmux's format time limit cuts on both of its copies reads back wrong in the same call, so
+agent-state exits 4 and the mod counts it as failed. A `1` that fails twice would leave the older
+`0`, and so would the unset an unload of the mod writes, for a next load whose own writes may fail
+too. So once a `0` or `1` of that claude has landed, the mod removes the pane's mark with tmux
+itself after either: no mark is one auto mode cannot tell, and it leaves the pane. A `0` that fails
+leaves the `1`, and the pane stays. A claude none of whose writes has landed removes nothing, so a
+mark from before a reload of the mod can still stand. The mod says each failed write with its
+reason, `cockpit: the draft mark could not say this pane holds your text, typed or queued, so the
+mark was removed and auto mode leaves this Claude: ...`, once on the transcript and then in the
+debug log alone until a write of that mark lands, and the next edit writes the mark again. While
+`@cockpit_switch` is not `auto` it goes to the debug log alone. Two gaps remain. Between the first
+failed try and the removal the older `0` still stands, and a restart then loses the text. A tmux
+that answers nothing at all can neither take the mark nor remove it, and the line says the removal
+failed too. A box read that fails, which Claude Code's API types say never happens, writes nothing,
+leaves the mark as it was and says so in the debug log. A restart and a `SessionEnd` unset the mark,
+but for a `/clear` or a resume, after which the same claude goes on and its mark stays right, and so
+does an unload of the mod.
 
 A claude with background subagents moves only once they are done. At the turn end, the hook that
 writes which subagents are still in flight runs beside the one that runs auto mode, so a subagent

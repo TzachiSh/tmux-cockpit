@@ -2221,7 +2221,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          if-shell) case \"$5\" in *'#{{==:#{{@cockpit_bill}},'*) printf 'if-shell %s | %s | %s\\n' \"$5\" \"$6\" \"$7\" >> '{d}/sets'; exit 0 ;; esac\n\
            st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
            case \"$5\" in\n\
-           *'#{{||:'*) case $st in done|error) ok=1 ;; esac ;;\n\
+           *'#{{m/r:^(done|error)$,#{{@panestate}}}}'*) case $st in done|error) ok=1 ;; esac ;;\n\
            *) w=$(printf '%s' \"$5\" | sed 's/.*#{{@panestate}},//; s/}}.*//'); [ \"$st\" != \"$w\" ] || ok=1 ;;\n\
            esac\n\
            [ -n \"$ok\" ] && [ \"$(cat '{d}/draft' 2>/dev/null || echo '0 4:5')\" = '0 4:5' ] || {{ echo cockpit-draft-left; exit 0; }}\n\
@@ -2944,7 +2944,7 @@ fn gated(lines: &str) -> String {
     lines.trim_end_matches('\n').split('\n').map(word).collect::<Vec<_>>().join(" ") + "\n"
 }
 
-/// #2673: auto mode restarts no pane whose draft mark reads `1`, a prompt being typed, none, a
+/// #2673: auto mode restarts no pane whose draft mark reads `1`, text typed or queued, none, a
 /// claude without the mod's mark, or `0` of another claude, one the pane no longer runs, read in
 /// the restart's own tmux call, and logs why with the rule. A pane the stub's mark gives `0` moves
 /// ([`accounts_auto_moves_a_pane_whose_account_is_closed`]).
@@ -2952,16 +2952,16 @@ fn gated(lines: &str) -> String {
 fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
     let f = fixture("acct-auto-draft");
     let (env, _) = auto_rig(&f, Some("auto"), true);
-    let rule = "; auto mode restarts no pane someone may be typing in, and m restarts it by hand";
+    let rule = "; auto mode restarts no pane that may hold unsent or queued text, and m restarts it by hand";
     for (mark, why) in [
-        ("1 4:5", "a prompt is being typed in it"),
+        ("1 4:5", "it holds unsent or queued text"),
         (
             "",
-            "its claude has no draft mark from the account mod, so nobody can tell whether someone types in it",
+            "its claude has no draft mark from the account mod, so nobody can tell whether it holds unsent or queued text",
         ),
         (
             "0 4:6",
-            "its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it",
+            "its draft mark is from another claude than the one it runs, so nobody can tell whether it holds unsent or queued text",
         ),
     ] {
         std::fs::write(f.0.join("draft"), mark).unwrap();
@@ -3075,9 +3075,9 @@ fn a_hand_switch_with_yes_restarts_whatever_the_draft_mark_reads() {
 fn a_hand_switch_asks_before_a_restart_that_could_lose_unsent_text() {
     let f = fixture("acct-switch-unsent");
     let (env, _) = switch_rig(&f);
-    let nobody = "nobody can tell whether someone types in it";
+    let nobody = "nobody can tell whether it holds unsent or queued text";
     for (mark, why) in [
-        ("1 4:5", "a prompt is being typed in it".to_string()),
+        ("1 4:5", "it holds unsent or queued text".to_string()),
         ("", format!("its claude has no draft mark from the account mod, so {nobody}")),
         (
             "0 4:6",
@@ -3085,7 +3085,7 @@ fn a_hand_switch_asks_before_a_restart_that_could_lose_unsent_text() {
         ),
     ] {
         std::fs::write(f.0.join("draft"), mark).unwrap();
-        let line = format!("%5 was not restarted: {why}, and a restart loses any unsent text: pass --yes=text to restart it anyway");
+        let line = format!("%5 was not restarted: {why}, and a restart loses any such text: pass --yes=text to restart it anyway");
         switch_refused(&f, &env, &line);
         assert!(auth_log(&f).is_empty(), "{mark:?}: no login asked");
     }
@@ -3099,7 +3099,7 @@ fn a_hand_restart_leaves_a_pane_whose_draft_mark_turns_1() {
     let f = fixture("acct-switch-flip");
     let (env, _) = switch_rig(&f);
     std::fs::write(f.0.join("flip-draft"), "1 4:5").unwrap();
-    let why = "%5 was not restarted under 2: a prompt is being typed in it: pass --yes=text to restart it anyway";
+    let why = "%5 was not restarted under 2: it holds unsent or queued text: pass --yes=text to restart it anyway";
     refused_after(&f, &env, &["2"], why);
 }
 
@@ -3114,7 +3114,7 @@ fn a_yes_covers_only_what_it_names() {
     let (env, mut row) = switch_rig(&f);
     row[Field::State.i()] = "error".into();
     put_row(&f, &row);
-    let typed = "a prompt is being typed in it, and a restart loses any unsent text";
+    let typed = "it holds unsent or queued text, and a restart loses any such text";
     let bg = "it ended its turn in an error, so a background command may still be running, and claude would lose track of it";
     for (mark, flag, why) in [
         ("1 4:5", None, format!("{typed}, and {bg}: pass --yes to restart it anyway")),
@@ -3144,7 +3144,7 @@ fn a_yes_to_the_background_alone_keeps_the_draft_gate() {
     row[Field::State.i()] = "error".into();
     put_row(&f, &row);
     std::fs::write(f.0.join("flip-draft"), "1 4:5").unwrap();
-    let why = "%5 was not restarted under 2: a prompt is being typed in it: pass --yes to restart it anyway";
+    let why = "%5 was not restarted under 2: it holds unsent or queued text: pass --yes to restart it anyway";
     let line = format!("{}cockpit-tui: accounts: {why}\n", checked(&["2"]));
     assert_eq!(accounts_on(&["switch", "%5", "--yes=background"], &env), (Some(1), line));
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");

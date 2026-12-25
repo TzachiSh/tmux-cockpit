@@ -641,10 +641,10 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 ///
 /// #2673: the restart runs only while the pane's draft mark reads `0` for its claude
 /// ([`when_no_draft`](crate::data::when_no_draft)), read in the restart's own tmux call, unless a
-/// person said yes to unsent text (`yes.text`): the owner's rule that auto mode never restarts a
-/// pane someone is typing in, and that `m` asks when unsent text may be lost (2026-12-24). A mark
-/// that reads `1`, none, or another value leaves the pane, and the error says which: for auto mode
-/// [`draft_left`], by hand [`hand_left`]. The switch by hand reads the mark once before that too
+/// person said yes to unsent or queued text (`yes.text`): the owner's rule that auto mode never
+/// restarts a pane that may hold it, and that `m` asks when such text may be lost (2026-12-24). A
+/// mark that reads `1`, none, or another value leaves the pane, and the error says which: for auto
+/// mode [`draft_left`], by hand [`hand_left`]. The switch by hand reads the mark once before that too
 /// ([`restart_asks`]), with the doubt above, so it says why before it asks claude for a login,
 /// and refuses with [`yes_line`], which names each the yes does not cover. A claude without the
 /// account mod writes no mark, so its hand restart needs a yes to text every time. A yes to text
@@ -711,8 +711,8 @@ fn accounts_switch(
             Way::Restart(why) => why,
         };
         // #2671, #2673: a hand restart goes only on a person's yes to each thing it may lose, a
-        // background command the rule doubts and unsent text, and the refusal names each the yes
-        // does not cover
+        // background command the rule doubts and unsent or queued text, and the refusal names each
+        // the yes does not cover
         if let Asker::Person { yes } = by {
             let doubt = doubt.filter(|_| !yes.background);
             let look = if yes.text { None } else { Some(draft_read(pane)) };
@@ -796,8 +796,8 @@ fn accounts_switch(
         Go::Restart { why, set, none, path, .. } => {
             let mut args = switch_args(pane, &next, &path, set, &crate::panel::request::claude_path(), &none)?;
             args.extend(crate::data::forget_claude(pane));
-            // #2673: auto mode's restart, and a hand one with no yes to unsent text, behind the
-            // draft gate
+            // #2673: auto mode's restart, and a hand one with no yes to unsent or queued text, behind
+            // the draft gate
             let gate = !matches!(by, Asker::Person { yes } if yes.text);
             // auto mode, and a hand restart with no yes to the background, hold the restart to a
             // turn that is over; one a person said yes to the background for, to the @panestate its
@@ -977,14 +977,14 @@ fn doubt_why(doubt: Doubt) -> String {
 
 /// #2671, #2673: the switch's refusal to restart `pane` by hand, for each thing the restart may
 /// lose that the person's yes does not cover: a background command [`Pane::busy`] doubts for
-/// `doubt` ([`doubt_why`]), and unsent text in its prompt box for `unsent`'s reason
+/// `doubt` ([`doubt_why`]), and unsent or queued text for `unsent`'s reason
 /// ([`restart_asks`]). It says why, then the flag that covers what it names: the board's question,
 /// asked again. After a `yes` that names one of the two, only the other is left, and its flag alone
 /// would drop the first, so it names `--yes`. `None` when neither is there: nothing to ask.
 fn yes_line(pane: &str, yes: crate::data::Yes, doubt: Option<Doubt>, unsent: Option<&str>) -> Option<String> {
     let (why, flag) = match (unsent, doubt) {
-        (Some(u), Some(d)) => (format!("{u}, and a restart loses any unsent text, and {}", doubt_why(d)), "--yes"),
-        (Some(u), None) => (format!("{u}, and a restart loses any unsent text"), "--yes=text"),
+        (Some(u), Some(d)) => (format!("{u}, and a restart loses any such text, and {}", doubt_why(d)), "--yes"),
+        (Some(u), None) => (format!("{u}, and a restart loses any such text"), "--yes=text"),
         (None, Some(d)) => (doubt_why(d), "--yes=background"),
         (None, None) => return None,
     };
@@ -1498,7 +1498,7 @@ const TURN_STARTED: &str = "its turn started when tmux was to restart it";
 /// #2673: why auto mode's restart left a pane ([`draft_why`]), with the rule.
 fn draft_left(read: Option<&str>) -> String {
     format!(
-        "{}; auto mode restarts no pane someone may be typing in, and m restarts it by hand",
+        "{}; auto mode restarts no pane that may hold unsent or queued text, and m restarts it by hand",
         draft_why(read, None)
     )
 }
@@ -1530,19 +1530,19 @@ fn draft_fields(read: Option<&str>) -> Option<(&str, &str, &str)> {
 }
 
 /// #2673: what the switch says when tmux gave no draft mark to read.
-const NO_DRAFT_WORD: &str = "tmux did not say whether a prompt is typed in it";
+const NO_DRAFT_WORD: &str = "tmux did not say whether it holds unsent or queued text";
 
-/// #2673: why a restart could lose unsent text in a pane whose draft mark is `mark` and whose
-/// claude is `claude`, as [`draft_of`](crate::data::draft_of) reads them. None for an empty
-/// prompt box. A `1` is a prompt being typed. None is a claude without the account mod's draft
+/// #2673: why a restart could lose unsent or queued text in a pane whose draft mark is `mark` and
+/// whose claude is `claude`, as [`draft_of`](crate::data::draft_of) reads them. None for a `0` of
+/// its claude. A `1` is unsent or queued text. None is a claude without the account mod's draft
 /// mark, where nobody can tell (the owner ruled on 2026-12-24 that auto mode leaves such a pane,
 /// and `m` asks). A `0` of another claude is a mark its claude outlived.
 fn unsent_why(mark: &str, claude: &str) -> Option<String> {
     use crate::data::Draft;
-    let nobody = "so nobody can tell whether someone types in it";
+    let nobody = "so nobody can tell whether it holds unsent or queued text";
     Some(match crate::data::draft_of(mark, claude) {
         Draft::Empty => return None,
-        Draft::Typed => "a prompt is being typed in it".to_string(),
+        Draft::Typed => "it holds unsent or queued text".to_string(),
         Draft::Other => format!("its draft mark is from another claude than the one it runs, {nobody}"),
         Draft::Unknown if mark.is_empty() => format!("its claude has no draft mark from the account mod, {nobody}"),
         Draft::Unknown => format!("its draft mark reads {mark:?}, not 0 or 1 and a claude"),
@@ -1569,13 +1569,14 @@ fn draft_why(read: Option<&str>, want: Option<&str>) -> String {
 }
 
 /// #2673: why the switch by hand asks before it restarts a pane read as `read` ([`draft_read`]):
-/// [`unsent_why`], or that tmux gave no mark to read. None for an empty prompt box.
+/// [`unsent_why`], or that tmux gave no mark to read. None for a `0` of its claude: no unsent or
+/// queued text.
 fn restart_asks(read: Option<&str>) -> Option<String> {
     draft_fields(read).map_or_else(|| Some(NO_DRAFT_WORD.to_string()), |(mark, claude, _)| unsent_why(mark, claude))
 }
 
-/// #2673: what the board's `m` asks about `pane`'s prompt box, by one read of its draft mark
-/// ([`draft_read`], [`draft_in`]).
+/// #2673: what the board's `m` asks about `pane`'s unsent or queued text, by one read of its draft
+/// mark ([`draft_read`], [`draft_in`]).
 pub(crate) fn draft_now(pane: &str) -> crate::data::Draft {
     draft_in(draft_read(pane).as_deref())
 }
@@ -2336,10 +2337,10 @@ mod tests {
     /// ends with the rule and the way by hand.
     #[test]
     fn a_left_restart_says_why_by_the_draft_mark() {
-        let tail = "; auto mode restarts no pane someone may be typing in, and m restarts it by hand";
-        let nobody = "nobody can tell whether someone types in it";
+        let tail = "; auto mode restarts no pane that may hold unsent or queued text, and m restarts it by hand";
+        let nobody = "nobody can tell whether it holds unsent or queued text";
         for (read, why) in [
-            (Some("1 4:5\u{1f}4:5\u{1f}done\n"), "a prompt is being typed in it".to_string()),
+            (Some("1 4:5\u{1f}4:5\u{1f}done\n"), "it holds unsent or queued text".to_string()),
             (
                 Some("\u{1f}4:5\u{1f}done\n"),
                 format!("its claude has no draft mark from the account mod, so {nobody}"),
@@ -2364,8 +2365,8 @@ mod tests {
                 Some("x\u{1f}4:5\u{1f}done\n"),
                 "its draft mark reads \"x\", not 0 or 1 and a claude".into(),
             ),
-            (Some("1 4:5\n"), "tmux did not say whether a prompt is typed in it".into()),
-            (None, "tmux did not say whether a prompt is typed in it".into()),
+            (Some("1 4:5\n"), "tmux did not say whether it holds unsent or queued text".into()),
+            (None, "tmux did not say whether it holds unsent or queued text".into()),
         ] {
             assert_eq!(draft_left(read), format!("{why}{tail}"), "{read:?}");
         }
@@ -2377,9 +2378,9 @@ mod tests {
     #[test]
     fn a_hand_restart_asks_unless_the_mark_reads_0_for_its_claude() {
         assert_eq!(restart_asks(Some("0 4:5\u{1f}4:5\u{1f}done\n")), None);
-        let nobody = "nobody can tell whether someone types in it";
+        let nobody = "nobody can tell whether it holds unsent or queued text";
         for (read, why) in [
-            (Some("1 4:5\u{1f}4:5\u{1f}done\n"), "a prompt is being typed in it".to_string()),
+            (Some("1 4:5\u{1f}4:5\u{1f}done\n"), "it holds unsent or queued text".to_string()),
             (
                 Some("\u{1f}4:5\u{1f}done\n"),
                 format!("its claude has no draft mark from the account mod, so {nobody}"),
@@ -2392,31 +2393,31 @@ mod tests {
                 Some("x\u{1f}4:5\u{1f}done\n"),
                 "its draft mark reads \"x\", not 0 or 1 and a claude".into(),
             ),
-            (Some("0 4:5\n"), "tmux did not say whether a prompt is typed in it".into()),
-            (None, "tmux did not say whether a prompt is typed in it".into()),
+            (Some("0 4:5\n"), "tmux did not say whether it holds unsent or queued text".into()),
+            (None, "tmux did not say whether it holds unsent or queued text".into()),
         ] {
             assert_eq!(restart_asks(read), Some(why), "{read:?}");
         }
     }
 
     /// #2671, #2673: the hand switch's refusal names each thing the yes does not cover, and the flag
-    /// that covers what it names: unsent text alone `--yes=text`, a background command alone
-    /// `--yes=background`, both `--yes`, and the one a yes did not name `--yes`, as its own flag
+    /// that covers what it names: unsent or queued text alone `--yes=text`, a background command
+    /// alone `--yes=background`, both `--yes`, and the one a yes did not name `--yes`, as its own flag
     /// would drop what the yes named. With neither there is nothing to ask.
     #[test]
     fn a_refusal_names_what_the_yes_does_not_cover() {
-        let typed = "a prompt is being typed in it";
+        let typed = "it holds unsent or queued text";
         let bg = "so a background command may still be running, and claude would lose track of it";
         assert_eq!(
             yes_line("%5", Yes::default(), None, Some(typed)).as_deref(),
             Some(
-                "%5 was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes=text to restart it anyway"
+                "%5 was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway"
             )
         );
         assert_eq!(
             yes_line("%5", Yes::default(), Some(Doubt::Error), Some(typed)),
             Some(format!(
-                "%5 was not restarted: {typed}, and a restart loses any unsent text, and it ended its turn in an error, {bg}: pass --yes to restart it anyway"
+                "%5 was not restarted: {typed}, and a restart loses any such text, and it ended its turn in an error, {bg}: pass --yes to restart it anyway"
             ))
         );
         let background = Yes {
@@ -2426,7 +2427,7 @@ mod tests {
         assert_eq!(
             yes_line("%5", background, None, Some(typed)),
             Some(format!(
-                "%5 was not restarted: {typed}, and a restart loses any unsent text: pass --yes to restart it anyway"
+                "%5 was not restarted: {typed}, and a restart loses any such text: pass --yes to restart it anyway"
             ))
         );
         let text = Yes {
@@ -2452,7 +2453,7 @@ mod tests {
         };
         assert_eq!(
             hand_left(Some("1 4:5\u{1f}4:5\u{1f}done\n"), None, Yes::default()),
-            "a prompt is being typed in it: pass --yes=text to restart it anyway"
+            "it holds unsent or queued text: pass --yes=text to restart it anyway"
         );
         // a turn started: @panestate moved off what the switch read, an unset one here
         assert_eq!(

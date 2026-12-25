@@ -2482,8 +2482,8 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
         None,
         "done: no pick read"
     );
-    // #2673: a done claude whose prompt box holds text, or may, asks before a restart and names it
-    // and a yes to it covers the text alone
+    // #2673: a done claude that holds unsent or queued text, or may, asks before a restart and
+    // names it, and a yes to it covers the text alone
     for (draft, ask) in [(Draft::Typed, UNSENT_ASK), (Draft::Unknown, MAYBE_ASK), (Draft::Other, MAYBE_ASK)] {
         assert_eq!(
             board::ask_before_restart(&done, || true, || draft),
@@ -2521,7 +2521,7 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
             None,
             "{what}: through the mod"
         );
-        // #2673: with text in its prompt box too, or maybe, the question names both, and so
+        // #2673: with unsent or queued text too, or maybe, the question names both, and so
         // does what a yes covers
         for draft in [Draft::Typed, Draft::Unknown] {
             assert_eq!(
@@ -2549,10 +2549,10 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
 /// #2671: `m`'s question, the owner's words.
 const SWITCH_ASK: &str = "A background command may still be running. Claude would lose track of it. Restart anyway?";
 
-/// #2673: `m`'s question for a prompt box that holds text, one that may, and that with a
-/// background command that may still run.
-const UNSENT_ASK: &str = "Unsent text in its prompt box would be lost. Restart anyway?";
-const MAYBE_ASK: &str = "It may have unsent text in its prompt box. Restart anyway?";
+/// #2673: `m`'s question for a claude that holds unsent or queued text, one that may, and that
+/// with a background command that may still run.
+const UNSENT_ASK: &str = "Unsent or queued text would be lost. Restart anyway?";
+const MAYBE_ASK: &str = "It may have unsent or queued text. Restart anyway?";
 /// #2673: the question `text` and what a yes to it covers, `words`, as `$COCKPIT_ACTION.yes` holds it.
 fn asked(text: &str, words: &'static str) -> Option<board::ConfirmAsk> {
     Some(board::ConfirmAsk {
@@ -2562,10 +2562,10 @@ fn asked(text: &str, words: &'static str) -> Option<board::ConfirmAsk> {
 }
 
 const BOTH_ASK: &str =
-    "Unsent text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?";
+    "Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?";
 
-/// #2673: `m`'s question with unsent text and a background command wraps to three lines and
-/// shows whole at 76 columns, at the 8-row floor too, where the card fills the body, with its `y`
+/// #2673: `m`'s question with unsent or queued text and a background command wraps to three lines
+/// and shows whole at 76 columns, at the 8-row floor too, where the card fills the body, with its `y`
 /// and `n` keys on the bar. Its yes covers both.
 #[test]
 fn the_unsent_and_background_question_shows_whole_at_76_columns() {
@@ -2583,9 +2583,9 @@ fn the_unsent_and_background_question_shows_whole_at_76_columns() {
     };
     assert_eq!(c.exit().yes, Some("text background"));
     let lines = [
-        "Unsent text may be lost, and Claude would lose track of a",
-        "background command that may still be running. Restart",
-        "anyway?",
+        "Unsent or queued text may be lost, and Claude would lose",
+        "track of a background command that may still be running.",
+        "Restart anyway?",
     ];
     for h in [8u16, 24] {
         let v = confirm_view(&ps, &th, &nav, &c);
