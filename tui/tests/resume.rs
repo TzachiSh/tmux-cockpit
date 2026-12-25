@@ -709,9 +709,8 @@ impl Rig {
 }
 
 /// #2671: `resume restart` resumes the pane's session in the same pane, with `--resume` and the id,
-/// and once the new claude's mark is there it unsets the `remain-on-exit` and
-/// `remain-on-exit-format` it set for the start, so a later exit of that claude closes the pane as
-/// before.
+/// and once the new claude's mark is there it unsets the `remain-on-exit` it set for the start, so a
+/// later exit of that claude closes the pane as before.
 #[test]
 fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
     let Some(r) = Rig::start("restart") else {
@@ -732,9 +731,11 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
     let resumed = std::fs::read_to_string(r.dir.join("resumed")).unwrap_or_default();
     assert_eq!(resumed, format!("--resume\n{ID}\n"));
     assert_ne!(r.pid(&pane), was, "the same pane runs a new process");
-    // without -v, as an empty remain-on-exit-format that is still set prints as ""
-    let kept = r.tmux(&["show-options", "-p", "-t", &pane]);
-    assert!(!kept.contains("remain-on-exit"), "both unset once the claude is there: {kept}");
+    assert_eq!(
+        r.tmux(&["show-options", "-pv", "-t", &pane, "remain-on-exit"]),
+        "",
+        "unset once the claude is there"
+    );
     assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_session"]), ID);
 }
 
@@ -835,6 +836,7 @@ fn a_failed_resume_keeps_the_pane_with_claudes_words() {
     assert_eq!(r.tmux(&["display-message", "-p", "-t", &pane, "#{pane_dead}"]), "1");
     let screen = r.tmux(&["capture-pane", "-p", "-t", &pane]);
     assert!(screen.contains("No conversation found with that session ID"), "{screen}");
+    assert!(screen.contains("Pane is dead (status 1"), "{screen}");
 }
 
 /// #2671: a new claude that never shows in 30 s leaves whether it resumed unknown: exit 4, and the
@@ -1122,9 +1124,8 @@ fn a_resume_a_signal_ends_names_the_signal() {
     assert_eq!(r.tmux(&["display-message", "-p", "-t", &pane, "#{pane_dead}"]), "1");
 }
 
-/// #2671: a new claude that showed, whose `remain-on-exit` and `remain-on-exit-format` tmux would
-/// not unset, resumed: exit 4, and the line says a later exit of its claude leaves the pane open,
-/// with tmux's words.
+/// #2671: a new claude that showed, whose `remain-on-exit` tmux would not unset, resumed: exit 4,
+/// and the line says a later exit of its claude leaves the pane open, with tmux's words.
 #[test]
 fn a_restart_that_cannot_unset_remain_on_exit_says_so() {
     let Some(r) = Rig::start("restartkeep") else {
@@ -1134,11 +1135,11 @@ fn a_restart_that_cannot_unset_remain_on_exit_says_so() {
     let p = claude_pane(&r, ID);
     // the shim sees the -u that every COCKPIT_TMUX call starts with (data::split_tmux_argv)
     let shim = r.shim(&format!(
-        "  \"-u set-option -pu -t {p} remain-on-exit ; set-option -pu -t {p} remain-on-exit-format\") echo 'refused by the test' >&2; exit 1 ;;"
+        "  \"-u set-option -pu -t {p} remain-on-exit\") echo 'refused by the test' >&2; exit 1 ;;"
     ));
     let (code, out, err) = r.restart_by(&shim, &[&p]);
     let head = format!(
-        "cockpit-tui: resume: {p} resumed 0b5e7c1a, but tmux did not unset its remain-on-exit and remain-on-exit-format, so a later exit of its claude leaves the pane open: "
+        "cockpit-tui: resume: {p} resumed 0b5e7c1a, but tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: "
     );
     assert_eq!((code, out.as_str()), (Some(4), ""), "{err}");
     assert!(err.starts_with(&head) && err.contains("refused by the test"), "{err}");
