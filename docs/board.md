@@ -608,8 +608,9 @@ not tried: <labels>`, each count only when it is not 0 (`not`, `did not resume`,
 comes first. A restarted pane's line that says what it went without ends either note as `api:2
 without the env PATH` or `api:2 without its wrapper x`. Past five failed lines, or five panes that
 went without something, the note names the first five and then `and 2 more, see the log`, and
-it cuts each of those past 200 characters with `...`, as the board reads at most 4 KiB of a note.
-The log keeps every pane's line. A
+it cuts each of those past 300 characters with `...`, as the board reads at most 4 KiB of a note.
+The log keeps every pane's line, and after a stop at exit 3 or 4 it names the panes not tried,
+as a note on one row may not reach them. A
 HUP, INT or TERM (the popup closed, or Ctrl-C) lets the running restart end, as it runs with the
 three ignored, so no pane is left respawned with its `remain-on-exit` still set. It tries no
 other, logs the ones not tried, and the board does not come back.

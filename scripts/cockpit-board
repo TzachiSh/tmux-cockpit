@@ -137,13 +137,13 @@ join_by() {
 }
 
 # #2671: <item>...: the items with " · " between them, past five only the first five and "and N
-# more, see the log", each item past 200 characters cut to 197 and "...". The board reads at most
-# NOTE_MAX bytes of a note and shows nothing of a longer one, a refusal's line can run to 200
+# more, see the log", each item past 300 characters cut to 297 and "...". The board reads at most
+# NOTE_MAX bytes of a note and shows nothing of a longer one, a refusal's line can run to 300
 # bytes, and what a restart went without names every variable it lost.
 join_cut() {
     local c=$# it items=()
     for it in "${@:1:5}"; do
-        [ "${#it}" -le 200 ] || it="${it:0:197}..."
+        [ "${#it}" -le 300 ] || it="${it:0:297}..."
         items+=("$it")
     done
     join_by ' · ' ${items[@]+"${items[@]}"}
@@ -157,7 +157,7 @@ join_cut() {
 # (a closed popup, Ctrl-C) waits for the running restart, tries no other, logs the rest and ends
 # the board. The failure that stopped the loop goes first in the note, so a cut past five keeps it.
 restart_all() {
-    local k t lbl sig='' halt='' ok=() failed=() left=() lost=() nref=0 nend=0 nunk=0 counts='' wo=''
+    local k t lbl rest sig='' halt='' ok=() failed=() left=() lost=() nref=0 nend=0 nunk=0 counts='' wo=''
     trap 'sig=${sig:-HUP}' HUP
     trap 'sig=${sig:-INT}' INT
     trap 'sig=${sig:-TERM}' TERM
@@ -177,18 +177,24 @@ restart_all() {
         case $? in
             0)
                 ok+=("$RLINE")
-                # what it went without (resume.rs's ", without"), which the note keeps
-                if [[ $RLINE == *', without '* ]]; then lost+=("$lbl without ${RLINE#*, without }"); fi
+                # what it went without (resume.rs's ", without"), which the note keeps, read after
+                # the label, as a pane's title may hold the same words
+                rest=${RLINE#"$lbl"}
+                if [[ $rest == *', without '* ]]; then lost+=("$lbl without ${rest#*, without }"); fi
                 ;;
             1) failed+=("$RLINE") nref=$((nref + 1)) ;;
-            3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nend=$((nend + 1)) halt=1 ;;
-            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nunk=$((nunk + 1)) halt=1 ;;
+            3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nend=$((nend + 1)) halt="it did not resume" ;;
+            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nunk=$((nunk + 1)) halt="whether it resumed is not known" ;;
         esac
     done
     cleanup_traps board_rm
     if [ -n "$sig" ]; then
         log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: the popup closed.${left[0]+ Not tried: $(join_by ', ' "${left[@]}")}"
         kill -s "$sig" "$BASHPID"
+    fi
+    # the note on one row may not reach the panes not tried, so the log names them too
+    if [ -n "$halt" ] && [ "${#left[@]}" != 0 ]; then
+        log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: $halt. Not tried: $(join_by ', ' "${left[@]}")"
     fi
     [ "$nref" = 0 ] || counts+=", $nref not"
     [ "$nend" = 0 ] || counts+=", $nend did not resume"
