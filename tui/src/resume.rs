@@ -60,8 +60,8 @@ fn usage() -> i32 {
 }
 
 /// The pane that runs session `id` now, or `None`. `Err` when tmux or the agent list cannot be
-/// read, the list is empty, or tmux cut the pane listing at each read, as no answer is no "not
-/// running".
+/// read, the list is empty, tmux cut the pane listing at each read, or the listing left out a pane
+/// whose row did not parse ([`all_read`]), as no answer is no "not running".
 pub(crate) fn running(id: &str) -> Result<Option<String>, String> {
     Ok(running_in(&panes()?, id).map(String::from))
 }

@@ -3036,7 +3036,7 @@ pub struct LayoutPane {
 /// Why [`pane_listing`] gave no rows, in words: [`cut_words`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
 /// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the fleet's
-/// ([`list_fleet`]), the sessions list (`sessions::fetch`), the sweep's list of config dirs
+/// ([`list_fleet`]), the sessions list (`sessions::fetch`), and the sweep's list of config dirs
 /// (`poll::ensure_dirs`) pass it on. A caller with a rule of its own for one arm takes that arm
 /// first and hands the rest here. The poller's tick (`poll::tick`) words the same errors its own
 /// way: a cut keeps the parse's words, `tmux cut the pane listing`, not [`cut_words`], and each

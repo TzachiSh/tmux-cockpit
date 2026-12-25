@@ -1152,7 +1152,10 @@ refuses a session that runs in another pane too. See the
   When tmux or the agent list cannot be read, or the list is empty (#2066), it refuses, exit 1
   with one line on stderr: no answer is no "not running". The listing is `data::pane_listing`'s,
   which reads a listing tmux's format time limit cut again, up to three times (#2718). Cut at each
-  read, it refuses with `tmux cut the pane listing three times: run it again`.
+  read, it refuses with `tmux cut the pane listing three times: run it again`. A listing that
+  left out a pane whose row did not parse, one a `\037` in a field shifted, refuses too, as that
+  pane may run the session: `the pane listing left out 1 pane whose row did not parse: what runs
+  cannot be told` (#2860).
 - **live** prints, one per line, each session id that `running` would name a pane for, once,
   in the order of its first pane. It refuses as `running` does.
 - **command** (#1796) prints the line that resumes the session in `<folder>`,
