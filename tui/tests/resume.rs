@@ -288,7 +288,7 @@ fn command_refuses_anything_but_a_session_id_a_folder_and_a_pane() {
             .unwrap();
         (out.status.code(), text(&out.stdout), text(&out.stderr))
     };
-    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <session-id>] [--yes]\n";
+    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <session-id>] [--yes[=text|=background]]\n";
     for args in [
         &["command", "x; rm", "/w", "%1"][..],
         &["command", ID, "w", "%1"],
@@ -527,7 +527,8 @@ fn a_listing_cut_at_each_read_makes_running_and_live_refuse() {
 /// #2671: a pane for `resume restart`: a copy of bash named claude running a script, so its argv
 /// holds no flag a save would refuse, with the session `id`, the hooks' done, the account
 /// `.claude-2` under the rig's folder (its HOME in [`Rig::restart`]) holding the session's
-/// transcript for the rig's folder, that folder as its start folder, and the claude mark `1:1`.
+/// transcript for the rig's folder, that folder as its start folder, the claude mark `1:1`, and the
+/// draft mark that says its prompt box is empty.
 /// The pane is waited for until its process runs so.
 fn claude_pane(r: &Rig, id: &str) -> String {
     let bin = r.dir.join("claude");
@@ -565,6 +566,8 @@ fn claude_pane(r: &Rig, id: &str) -> String {
         ("@cockpit_cfg", cfg.to_str().unwrap()),
         ("@cockpit_resume_dir", d.as_str()),
         ("@cockpit_claude_pid", "1:1"),
+        // #2673: the account mod's draft mark for that claude: its prompt box is empty
+        ("@cockpit_draft", "0 1:1"),
     ] {
         r.tmux(&["set-option", "-p", "-t", &pane, o, v]);
     }
@@ -658,6 +661,27 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
     assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_session"]), ID);
 }
 
+/// #2673: a yes to unsent text restarts a pane whose draft mark says a prompt is being typed, with no
+/// draft gate around the restart: the person said yes to losing it.
+#[test]
+fn restart_with_a_yes_to_text_goes_past_a_typed_prompt() {
+    let Some(r) = Rig::start("restarttext") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    r.tmux(&["set-option", "-p", "-t", &pane, "@cockpit_draft", "1 1:1"]);
+    let (code, out, err) = r.restart(&[&pane, "--yes=text"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            Some(0),
+            format!("cockpit: {pane} restarted and resumed session 0b5e7c1a\n").as_str()
+        ),
+        "{err}"
+    );
+}
+
 /// #2671: a resume that claude ends in an error keeps the pane, dead, with claude's words on it, and
 /// the restart says so with claude's exit status. It never starts a new conversation in its place.
 #[test]
@@ -735,10 +759,21 @@ fn restart_refuses_before_any_write_and_says_why() {
         &p,
         &[],
         format!(
-            "{p} was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes to restart it anyway"
+            "{p} was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes=background to restart it anyway"
         ),
     );
     r.tmux(&["set-option", "-p", "-t", &p, "@panestate", "done"]);
+
+    // #2673: unsent text, as the account mod's draft mark says, needs a yes to it
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_draft", "1 1:1"]);
+    refused(
+        &p,
+        &[],
+        format!(
+            "{p} was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes=text to restart it anyway"
+        ),
+    );
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_draft", "0 1:1"]);
 
     r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_bill", "3"]);
     refused(
@@ -769,8 +804,8 @@ fn restart_refuses_before_any_write_and_says_why() {
     refused(&p, &[], format!("{p} is gone or runs no claude, so there is nothing to restart"));
 }
 
-/// #2671: `resume restart` takes a pane id, then `--seen` with a session id, then `--yes`, each at
-/// most once, and nothing else. None of these reads tmux.
+/// #2671: `resume restart` takes a pane id, then `--seen` with a session id, then one of `--yes`,
+/// `--yes=text` or `--yes=background`, each at most once, and nothing else. None of these reads tmux.
 #[test]
 fn restart_takes_a_pane_then_seen_then_yes() {
     let run = |args: &[&str]| {
@@ -790,6 +825,7 @@ fn restart_takes_a_pane_then_seen_then_yes() {
         &["restart", "%5", "--yes", "--seen", ID],
         &["restart", "%5", "--yes", "--yes"],
         &["restart", "%5", "--now"],
+        &["restart", "%5", "--yes=now"],
     ] {
         assert_eq!(run(args), Some(2), "{args:?}");
     }

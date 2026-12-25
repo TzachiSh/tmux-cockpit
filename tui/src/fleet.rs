@@ -678,7 +678,7 @@ fn accounts_switch(
     // Only between turns: a restart would lose the turn and end the subagents, and through the
     // account mod one turn's requests go out on one account.
     let doubt = match p.busy(by) {
-        Verdict::Busy(busy) => return Err(busy_line(pane, busy).into()),
+        Verdict::Busy(busy) => return Err(busy_line(pane, busy, "switch").into()),
         Verdict::Ask(doubt) => Some(doubt),
         Verdict::Free => None,
     };
@@ -734,7 +734,7 @@ fn accounts_switch(
     if let Go::Restart { dir, set: Some(_), .. } = &go {
         trust_said(&next, dir, note);
     }
-    crate::data::unchanged(pane, &seen)?;
+    crate::data::unchanged(pane, crate::data::Act::Switch, &seen)?;
     match go {
         Go::Mod => {
             let file = accounts_token::path_for(&next)?;
@@ -793,7 +793,7 @@ fn accounts_switch(
 /// yes to the background, [`gated_launch`] restarts the pane only while it still reads that.
 /// `Ok(None)` when there was no read: auto mode ([`Asker::Auto`]) asks no yes, and a yes to unsent
 /// text needs no look at the mark.
-fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>) -> Result<Option<String>, String> {
+pub(crate) fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>) -> Result<Option<String>, String> {
     let Asker::Person { yes } = by else {
         return Ok(None);
     };
@@ -814,7 +814,7 @@ fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>) -> Result<Option<String
 /// `restart <pane>` in each refusal: ` under <account>` for the switch. `Err` when tmux refused or
 /// did not answer the call, and when the gate left the pane, with why ([`draft_left`],
 /// [`hand_left`]).
-fn gated_launch(pane: &str, by: Asker, mut args: Vec<String>, state_seen: Option<&str>, under: &str) -> Result<(), Unswitched> {
+pub(crate) fn gated_launch(pane: &str, by: Asker, mut args: Vec<String>, state_seen: Option<&str>, under: &str) -> Result<(), Unswitched> {
     let gate = !matches!(by, Asker::Person { yes } if yes.text);
     // auto mode, and a hand restart with no yes to the background, hold the restart to a
     // turn that is over; one a person said yes to the background for, to the @panestate its
@@ -956,18 +956,19 @@ fn passed_words(passed: &[String]) -> String {
     format!("; passed over {}, not logged in: {}", passed.join(", "), log_in(passed))
 }
 
-/// #2671: the switch's refusal of `pane`, which [`Pane::busy`] holds for `busy`, with what to do
-/// next where there is something to do.
-fn busy_line(pane: &str, busy: Busy) -> String {
+/// #2671: the refusal of `pane`, which [`Pane::busy`] holds for `busy`, with what to do next where
+/// there is something to do, `verb` naming the act: `switch` for `accounts switch`, `restart`
+/// for `resume restart`.
+pub(crate) fn busy_line(pane: &str, busy: Busy, verb: &str) -> String {
     match busy {
-        Busy::Running => format!("{pane} is running a turn: switch it once it is done"),
-        Busy::Asking => format!("{pane} waits for an answer in its turn: switch it once it is done"),
-        Busy::Subagents => format!("{pane} has background subagents still running: switch it once they are done"),
-        Busy::NoState => format!("{pane} has no state from its hooks yet, so a turn may be running: switch it once it is done"),
-        Busy::Job => format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to switch"),
-        Busy::BgHeld => format!("{pane} has background tasks that hold its turn: switch it once they are done"),
+        Busy::Running => format!("{pane} is running a turn: {verb} it once it is done"),
+        Busy::Asking => format!("{pane} waits for an answer in its turn: {verb} it once it is done"),
+        Busy::Subagents => format!("{pane} has background subagents still running: {verb} it once they are done"),
+        Busy::NoState => format!("{pane} has no state from its hooks yet, so a turn may be running: {verb} it once it is done"),
+        Busy::Job => format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to {verb}"),
+        Busy::BgHeld => format!("{pane} has background tasks that hold its turn: {verb} it once they are done"),
         Busy::BgBad(v) => format!(
-            "send {pane} a prompt, which clears @cockpit_bg, then switch it once its turn is done: @cockpit_bg reads {v:?}, not a count of tasks"
+            "send {pane} a prompt, which clears @cockpit_bg, then {verb} it once its turn is done: @cockpit_bg reads {v:?}, not a count of tasks"
         ),
     }
 }
@@ -1106,10 +1107,10 @@ pub(crate) fn restarts(pane: &str) -> bool {
         .is_ok_and(|(_, way)| matches!(way, Way::Restart(_)))
 }
 
-/// #2671: `accounts switch %N`'s flags after the pane: `--seen <account>`, then one of `--yes`
+/// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s: `--seen <account>`, then one of `--yes`
 /// (text and background), `--yes=text` or `--yes=background` (#2673), each at most once. `None`
 /// for any other words, another `--yes=` value included.
-fn switch_flags<'a>(rest: &[&'a str]) -> Option<(Option<&'a str>, crate::data::Yes)> {
+pub(crate) fn switch_flags<'a>(rest: &[&'a str]) -> Option<(Option<&'a str>, crate::data::Yes)> {
     use crate::data::Yes;
     let (seen, yes) = match rest {
         ["--seen", acct, yes @ ..] => (Some(*acct), yes),
@@ -1146,8 +1147,9 @@ struct Moved {
 }
 
 /// #2695: why [`accounts_switch`] moved nothing: its tmux write's error in `Write`, which may be
-/// one tmux did not answer and may still make, or any other refusal in `Not`.
-enum Unswitched {
+/// one tmux did not answer and may still make, or any other refusal in `Not`. `resume restart`
+/// takes it from [`gated_launch`] (#2671).
+pub(crate) enum Unswitched {
     Write(crate::data::WriteError),
     Not(String),
     /// #2774: the switch wrote the bill but could not read it back, so the pane may have moved, as
@@ -1173,7 +1175,7 @@ impl std::fmt::Display for Unswitched {
 impl Unswitched {
     /// `accounts switch`'s exit for it: 4 for a write tmux did not answer and for a bill it could
     /// not read back, each of which may still have moved the pane, 1 for the rest.
-    fn exit(&self) -> i32 {
+    pub(crate) fn exit(&self) -> i32 {
         match self {
             Unswitched::Write(crate::data::WriteError::Late(_)) | Unswitched::Unsure(_) => 4,
             Unswitched::Write(crate::data::WriteError::Refused(_)) | Unswitched::Not(_) => 1,
@@ -2462,7 +2464,7 @@ mod tests {
             ),
         ];
         for (busy, state, first, second) in rows {
-            assert_eq!(busy_line("%5", busy.clone()), first, "{busy:?} at the first read");
+            assert_eq!(busy_line("%5", busy.clone(), "switch"), first, "{busy:?} at the first read");
             assert_eq!(busy.now(state), second, "{busy:?} at the second read");
         }
     }

@@ -12,7 +12,7 @@ use crate::data::{self, SEP};
 use crate::layout::restore::short;
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <session-id>] [--yes]";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <session-id>] [--yes[=text|=background]]";
 /// One row per pane: its id, `@cockpit_session`, `@panestate` and command, the command last as the
 /// free-form field.
 const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@panestate}\u{1f}#{pane_current_command}";
@@ -276,9 +276,10 @@ impl From<String> for Unrestarted {
     }
 }
 
-/// #2671: `cockpit-tui resume restart %N [--seen <session-id>] [--yes]`: exit 0 restarted, with
-/// [`restart`]'s line on stdout, 1 refused or failed, 4 not known, each with one line on stderr.
-fn restart_main(pane: &str, seen: Option<&str>, yes: bool) -> i32 {
+/// #2671: `cockpit-tui resume restart %N [--seen <session-id>] [--yes[=text|=background]]`: exit 0
+/// restarted, with [`restart`]'s line on stdout, 1 refused or failed, 4 not known, each with one
+/// line on stderr.
+fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
     match restart(pane, seen, yes) {
         Ok(said) => {
             crate::out::line(said);
@@ -297,24 +298,26 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: bool) -> i32 {
 
 /// #2671: restarts pane `pane`'s claude in the same pane and resumes its session there, in the
 /// session's start folder, under the account its hooks recorded, with the flags a layout save
-/// keeps ([`resume_line`]). `seen` is the session the board's row showed, and `yes` the
-/// person's yes to a restart of a claude [`Pane::busy`](data::Pane::busy) doubts.
+/// keeps ([`resume_line`]). `seen` is the session the board's row showed, and `yes` what the person
+/// said yes to: a background command [`Pane::busy`](data::Pane::busy) doubts, unsent text, or both,
+/// as for the switch (#2673).
 ///
 /// Before any write it refuses a pane that is gone, runs no claude (as one whose claude ended) or a
 /// job's session, holds no session id, whose subagents cannot be read, that the one idle rule
-/// holds, or doubts without `yes`, that the account mod bills, whose session runs in another pane too, and as the account
-/// ([`account`]), the start folder ([`folder_reason`](crate::layout::restore::folder_reason)),
+/// holds, that may lose what `yes` does not cover ([`hand_yes`](crate::fleet::hand_yes)), that
+/// the account mod bills, whose session runs in another pane too, and as the account ([`account`]), the start folder ([`folder_reason`](crate::layout::restore::folder_reason)),
 /// the transcript and the flags ([`check_flags`](crate::layout::restore::check_flags)) refuse, in
 /// that order. Right before the write it reads the pane again ([`data::unchanged`]).
 ///
 /// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error keeps
-/// its pane and its words, then [`respawn_args`]. It then waits up to
+/// its pane and its words, then [`respawn_args`], behind the switch's draft gate unless the person
+/// said yes to unsent text ([`gated_launch`](crate::fleet::gated_launch)). It then waits up to
 /// [`START_WAIT`](crate::layout::restore::START_WAIT) for the pane's new claude, which its
 /// SessionStart names in `@cockpit_claude_pid` (hook/session.rs): set, and not the claude the pane
 /// ran. `@cockpit_session` is no sign, as the resume keeps it. Then it unsets `remain-on-exit`, so
 /// a later exit of that claude closes the pane as before. A pane that died first failed, and says
 /// claude's exit status. `Ok` says what was done, and what the resume left out.
-fn restart(pane: &str, seen: Option<&str>, yes: bool) -> Result<String, Unrestarted> {
+fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unrestarted> {
     use data::{Asker, Seen, Verdict};
     let found = data::accounts::read()?;
     // an ended claude's pane is no agent's: restart_read gives none for it (row_pane)
@@ -334,12 +337,13 @@ fn restart(pane: &str, seen: Option<&str>, yes: bool) -> Result<String, Unrestar
         return Err(format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}").into());
     }
     let by = Asker::Person { yes };
-    let free = match p.busy(by) {
+    let doubt = match p.busy(by) {
         Verdict::Busy(busy) => return Err(crate::fleet::busy_line(pane, busy, "restart").into()),
-        Verdict::Ask(doubt) if !yes => return Err(crate::fleet::doubt_line(pane, doubt).into()),
-        Verdict::Ask(_) => false,
-        Verdict::Free => true,
+        Verdict::Ask(doubt) => Some(doubt),
+        Verdict::Free => None,
     };
+    // #2673: a yes to each thing the restart may lose, the switch's own rule
+    let state_seen = crate::fleet::hand_yes(pane, by, doubt)?;
     let refused = |why: &str| format!("{pane} was not restarted: {why}");
     if !read.bill.is_empty() {
         let bill = &read.bill;
@@ -391,7 +395,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: bool) -> Result<String, Unrestar
         data::Act::Restart,
         &[
             Seen::Claude(data::claude_id(p)),
-            Seen::Idle { by, free },
+            Seen::Idle { by, free: doubt.is_none() },
             Seen::Session(seen.unwrap_or(&id).to_string()),
         ],
     )?;
@@ -399,10 +403,9 @@ fn restart(pane: &str, seen: Option<&str>, yes: bool) -> Result<String, Unrestar
         .map(String::from)
         .to_vec();
     args.extend(respawn_args(pane, &folder, &line));
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    data::tmux_write_said(&args).map_err(|e| match e {
-        data::WriteError::Late(_) => Unrestarted::Unsure(format!("{pane}: {e}, and then claude resumes {} there", short(&id))),
-        e => Unrestarted::Refused(e.refused_as(|said| format!("tmux did not restart {pane}: {said}"))),
+    crate::fleet::gated_launch(pane, by, args, state_seen.as_deref(), "").map_err(|e| match e.exit() {
+        4 => Unrestarted::Unsure(e.to_string()),
+        _ => Unrestarted::Refused(e.to_string()),
     })?;
     awaited(pane, &id, &claude)?;
     let left = if left_out.is_empty() {
