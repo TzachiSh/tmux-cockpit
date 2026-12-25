@@ -38276,6 +38276,13 @@ if [ "\$1 \${2:-}" = "accounts switch" ]; then
     if [ -n "\${SW_MOD:-}" ]; then
         echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod" >&2; exit 0
     fi
+    # #2671: a line that names the pane and a longer id that starts with it
+    if [ -n "\${SW_LONG:-}" ]; then
+        echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod, as \${3}2 is" >&2; exit 0
+    fi
+    if [ -n "\${SW_LONGNO:-}" ]; then
+        echo "cockpit-tui: accounts: \$3 is running a turn, and its session runs in \${3}2 too" >&2; exit 1
+    fi
     if [ -n "\${SW_LATE:-}" ]; then
         echo "cockpit-tui: accounts: tmux did not answer set-option in 2 s; it may still do it" >&2; exit 4
     fi
@@ -38327,6 +38334,18 @@ case $swo in
         ok "a switch through the account mod comes back as a ✓ note naming the account (#1817)" ;;
     *) bad "a switch through the account mod comes back as a ✓ note naming the account (#1817)" \
            "board --select $SWP --note <file>, then $swmod" "$swo" ;;
+esac
+# #2671: the label takes the place of the pane's whole id only, in the ✓ note and the ✕ one alike:
+# the pane's id followed by a digit, a longer id, stays as it is.
+swlong="✓ cockpit: lbl${SWP#%} is billed to 2 through the account mod, as ${SWP}2 is"
+swlongno="✕ cockpit: not switched: lbl${SWP#%} is running a turn, and its session runs in ${SWP}2 too"
+swo=$(SW_ENV=SW_LONG=1 sw_run)
+swo2=$(SW_ENV=SW_LONGNO=1 sw_run)
+case "$swo|$swo2" in
+    "board --select $SWP --note "*$'\n'"$swlong|board --select $SWP --note "*$'\n'"$swlongno")
+        ok "#2671: a switch's note puts the label for its own pane id, not inside a longer one" ;;
+    *) bad "#2671: a switch's note puts the label for its own pane id, not inside a longer one" \
+           "... $swlong | ... $swlongno" "$swo|$swo2" ;;
 esac
 is "switch %N runs accounts switch on the pane the board named, with the account its tile showed (#1725, #2695)" \
     "accounts switch $SWP --seen main" "$(cat "$SWD/sargv" 2>/dev/null)"
