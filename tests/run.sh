@@ -3287,6 +3287,37 @@ until_cap "$PN" "$PNA" '*panel says hi*'
 is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
 PNENV=$PNENV0
+# #2875: a text the panel did not send is kept. Every way out of the panel loads each text left
+# into a tmux buffer of its own name.
+pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
+pn_unsent() {                 # the unsent buffers of PNA, one name a line
+    "$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x "cockpit-unsent-${PNA#%}-[0-9-]*"
+}
+# a send refused as the folder moved
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (a refused send)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+pn_insert >/dev/null
+PNU=$(pn_unsent)
+is "#2875: a refused send's text lands in a tmux buffer of its own" "0|panel says hi" \
+    "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# the popup torn down while the send is still checked
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = panel-claude ] && [ "$#" -eq 3 ]; then' \
+    "    : > $(tq "$PND/asked"); exec sleep 6" 'fi' \
+    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/heldtui"
+chmod +x "$PND/heldtui"
+rm -f "$PND/asked"
+PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/heldtui")"
+pn_hooked_go "$PND/flip-u"
+PNENV=$PNENV0
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_out '?*' ls -- "$PND/asked" >/dev/null
+"$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
+until_out '?*' pn_unsent >/dev/null
+PNU=$(pn_unsent)
+is "#2875: a popup torn down while the send is checked keeps the text in a tmux buffer" \
+    "0|panel says hi" \
+    "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
 pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "i insert" "$(pn_cap)"
