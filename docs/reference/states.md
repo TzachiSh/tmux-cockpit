@@ -526,8 +526,9 @@ ids as they are. It is unset with `@cockpit_bg` at every prompt, a
 `done`, `SessionStart`, `SessionEnd` and a switch's restart, and
 rewritten at every `Stop`. It is
 also unset alone when a turn runs that started with no prompt: at each tool
-call, a teammate's wake, each `running` request and the `running` a held
-`Stop` writes as it hands over a queued review. So the ids never outlive their
+call, a teammate's wake, a main turn's start with the mod (`turn-start`,
+#2799), each `running` request and the `running` a held `Stop` writes as it
+hands over a queued review. So the ids never outlive their
 hold into a turn, where a task's kill would read as the turn's end. The count
 stays, as a subagent's tool calls run while it holds the pane. Its reader is
 the poller, which ends the hold once the transcript says each of those tasks

@@ -1090,6 +1090,8 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
     match r {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
         Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
+        // SubagentStart stays out: a teammate beside a held shell fires it too, and unsetting the
+        // ids there would leave the pane on running once that shell is stopped (#1565).
         Req::Running | Req::Wake | Req::TurnStart | Req::PreTool(_) | Req::PostTool(..) => {
             call.into_iter().chain(ids_clear(pane)).collect()
         }
@@ -2161,7 +2163,8 @@ mod tests {
     }
 
     /// #1565: a running that shows a turn under way with no prompt, a review a held Stop handed
-    /// over, a teammate's wake or a tool call, unsets the held ids after its guarded call, in the
+    /// over, a teammate's wake, a main turn's start (turn-start, #2799) or a tool call, unsets the
+    /// held ids after its guarded call, in the
     /// hook's own call too, so the poller never takes a task's kill for that turn's end. The count
     /// stays: a subagent's tool calls run while it holds the pane.
     #[test]
