@@ -1093,15 +1093,6 @@ polls_on() {                  # <socket name> <proc dir>... -> the count
 # bs_pinned <dir> <PIN> <tarball> [<PIN> <tarball>...]: <dir>/p/bootstrap.sh, a copy whose
 # <PIN>= line holds that tarball's own sha256, beside install.sh and a link to the scripts. A
 # row whose curl serves a stub tarball runs it, so the stub passes the pin and the build goes on.
-gt()    { "$GD/w/tmux" "$@" >/dev/null 2>&1; printf '%s ' "$?"; }
-ms() {                        # <pane> <args...> -> "<rc>|<stderr>", stdout in $MS/o; MS_TMUX: TMUX
-    local e rc
-    e=$(cd "$MS" && env XDG_STATE_HOME="$MS/state" TMUX="${MS_TMUX:-$MSSOCK,0,0}" TMUX_PANE="$1" \
-        timeout 20 "$DIR/scripts/cockpit-msg" "${@:2}" </dev/null 2>&1 >"$MS/o"); rc=$?
-    printf '%s|%s' "$rc" "$e"
-}
-nt() { tmux set -p -t "$PANE" @panestate "$3" >/dev/null 2>&1
-    feed "$(printf '{"message":"%s","notification_type":"%s"}' "$2" "$1")" stn; sv; }
 echo "== the menu is not a way for a directory name to run tmux commands =="
 # display-menu expands an item's command as a format and THEN parses it as
 # tmux syntax, so a live #{pane_current_path} inside an item let a directory
@@ -1923,8 +1914,6 @@ else
         "rc $rc, $n lines"
 fi
 
-top() { "$TMUX_REAL" -L "$PO" capture-pane -p -e -t o | head -1; }
-away() { "$TMUX_REAL" -L "$EW" display-message -p -t "$1" '#{E:@cockpit_away}'; }
 echo "== a sweep ends the state of a pane whose claude is gone (#2711) =="
 # A claude that crashed, or whose SessionEnd hook was killed, left @panestate behind in a pane
 # that now runs no agent. Its @cockpit_claude_pid, pid:start as SessionStart wrote it, names a pid
@@ -1966,12 +1955,6 @@ is "#2711: a sweep ends the state of a pane that runs no agent and whose mark na
 gn kill-server >/dev/null 2>&1
 fi
 
-tfout() {
-    local out rc
-    : > "$TF/log"
-    out=$(env -u TMUX_PANE TF_LOG="$TF/log" PATH="$TF:$PATH" "$@" </dev/null 2>&1); rc=$?
-    printf '%s|%s' "$rc" "${out##*$'\n'}"
-}
 echo "== install.sh --hooks merges additively =="
 # --hooks also installs the mod through claude's plugin CLI (#1420), and the suite's own claude
 # fails every call. A row that reads the exit of a run about the hooks puts this claude first on
@@ -2152,8 +2135,6 @@ else
     skip_ "install.sh --hooks and the statusLine (jq not installed)"
 fi
 
-fleet() { "$TMUX_REAL" -L "$FC" display-message -p -t "$FCP1" \
-            "$("$TMUX_REAL" -L "$FC" show-option -gv status-right)" | plain; }
 echo "== tree_diff never writes the agent's index =="
 # Every diff runs against a COPY of the index (git add -N -A on the copy folds
 # untracked files into the same diff). An `add -N` against the real index would
@@ -2985,12 +2966,6 @@ is "tui-fetch, unpinned: a board at the floor's rc is not current, so the releas
 unset -f sv_ge sv_board sv_fetch
 unset SV SV_MIN sv_r sv_h sv_w sv_want
 
-ss_hook() {                   # <srv|none|log> <scrub> <command...>: a hook, its stdin passed on
-    local b=$1 v=$2; shift 2
-    (cd "$SSD/cwd" && env -u XDG_STATE_HOME PATH="$SSD/$b-bin:$PATH" HOME="$SSD/home" \
-        TMUX="$SSS,1,0" TMUX_PANE="$SSP" COCKPIT_NO_AUTOSTART=1 \
-        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="$v" "$@")
-}
 echo "== cockpit-tui --json: a tmux call that does not answer in 2 s ends the read (#2364) =="
 if need_tmux "cockpit-tui --json tmux wait"; then :; else
 # A server with one agent pane, and a COCKPIT_TMUX stand-in that sleeps 10 s for list-panes and
@@ -3874,27 +3849,9 @@ printf '%s\n' "\$*" >> "\$AV_TICKLOG"
 exec "$TMUX_REAL" "\$@"
 AVTKEOF
     chmod +x "$AVREC/tick/tmux"
-    # av_mk's pane: the screen cleared, the job marker of session $1 drawn as a worker's status
-    # line draws it (none for ""), then text $5, wait-for channel $2 signalled through tmux $4,
-    # then $3 runs.
-    cat > "$AVREC/np" <<'AVNPEOF'
-printf '\033[H\033[2J'
-[ -z "$1" ] || printf '\033]8;;cockpit-job:%s\033\\\302\267\033]8;;\033\\' "$1"
-[ -z "$5" ] || printf '%s' "$5"
-"$4" wait-for -S "$2"
-exec -a "$3" sleep 300
-AVNPEOF
 }
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
     local i; for i in $(seq 1 300); do eval "$1" && return 0; sleep 0.1; done; return 1
-}
-av_gone() {                   # av_gone <pid>: dead; no pid, or no /proc entry to read, is not gone
-    # A killed process whose reaper is slow stays a zombie, and kill -0 succeeds on it. Counted
-    # as gone here on the hypothesis that one reaper stall made four runs miss at once (#386).
-    [ -n "${1:-}" ] || return 1
-    kill -0 "$1" 2>/dev/null || return 0
-    local st; st=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
-    st=${st##*) }; [ "${st:0:1}" = Z ]
 }
 av_term() {                   # av_term <pid> <socket name>: TERM it if it is that server's poller
     # A pid read from @cockpit_poll_pid outlives its poller, and the kernel hands the number on
@@ -3911,18 +3868,6 @@ av_term() {                   # av_term <pid> <socket name>: TERM it if it is th
     done 2>/dev/null < "/proc/$p/environ"
     [ -n "$on" ] || { printf 'no signal: not on [%s]' "${2:-}"; return 1; }
     kill -TERM "$p" 2>/dev/null || { printf 'no signal: kill TERM'; return 1; }
-}
-av_bg() {                     # av_bg <script> [args] -> "<rc> <tmux calls>", payload on stdin
-    : > "$AVLOG"
-    env -u TMUX -u TMUX_PANE CLAUDE_CODE_SESSION_KIND=bg CLAUDE_JOB_DIR="$AVREC/job" \
-        PATH="$AVREC:$PATH" \
-        XDG_STATE_HOME="$AVREC/state" "$@" >/dev/null 2>&1
-    printf '%s %s' "$?" "$(wc -l < "$AVLOG" | tr -d ' ')"
-}
-avctx() {                     # avctx [args]: agent-context in a worker, the payload on stdin
-    : > "$AVLOG"
-    env -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$AVREC/job" PATH="$AVREC:$PATH" \
-        XDG_STATE_HOME="$AVREC/state" "$DIR/scripts/agent-context" "$@" 2>/dev/null
 }
 av_srv() {                    # av_srv <tag>: a private server; sets AV AVT AVP
     AV="cockpit-av-$$-$1"; SOCKS="$SOCKS $AV"
@@ -3941,31 +3886,6 @@ av_srv() {                    # av_srv <tag>: a private server; sets AV AVT AVP
 }
 av_tm() { "$TMUX_REAL" -L "$AV" "$@"; }
 avo()   { av_tm show-option -pqv -t "${2:-$AVP}" "$1"; }
-av_once() {                   # av_once <fixture.json> [env NAME=value...]: one poll, its exit code
-    local j=$1; shift
-    env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$AVT" PATH="$AVBIN:$PATH" \
-        AV_JSON="$AVF/$j" "$@" timeout 20 "$COCKPIT_TUI_BIN" poll --once \
-            </dev/null >/dev/null 2>&1
-    echo $?
-}
-av_mk() {                     # av_mk <sid|""> [command] [pane] [text]
-    local p=${3:-} c
-    AVMKN=$((${AVMKN:-0} + 1))
-    c="exec bash $(tq "$AVREC/np") $(tq "$1") avmk$BASHPID-$AVMKN $(tq "${2:-claude}")"
-    c="$c $(tq "$TMUX_REAL") $(tq "${4:-}")"
-    if [ -n "$p" ]; then av_tm respawn-pane -k -t "$p" "$c"
-    else p=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' "$c"); fi
-    timeout 10 "$TMUX_REAL" -L "$AV" wait-for "avmk$BASHPID-$AVMKN"
-    printf '%s' "$p"
-}
-av_bindrow() {                # av_bindrow <label> <command> <want>
-    local p
-    p=$(av_mk s-aa "$2")
-    av_once bind.json >/dev/null
-    is "$1" "$3" "$(printf '%s|%s|%s' "$(avo @cockpit_job "$p")" \
-        "$(avo @cockpit_job_name "$p")" "$(avo @panestate "$p")")"
-    av_tm kill-pane -t "$p"
-}
 echo "== agent-view: agent_needs_input / agent_completed mark the pane, start one poller (#174) =="
 av_setup
 if need_tmux "agent-view hook" || [ ! -d /proc/self ]; then :; else
@@ -3998,8 +3918,6 @@ is "...which is sent a TERM, its pid checked at the kill (#1213)" "" \
 av_tm kill-server >/dev/null 2>&1
 fi
 
-av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
-av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
 av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
 av_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
 av_published() {
@@ -4070,7 +3988,6 @@ is "approve exits 0 and runs no gitlink's clean filter" "0|" \
 rm -rf "$GD"
 unset -f ds_subs ds_redirty ap_run ap_unref
 
-lb() { PATH="$LBD/bin:$PATH" env -u TMUX -u TMUX_PANE "$@"; }
 echo "== cockpit-board: kill %N re-checks the pane's window id, kills the pane only (#301); request %N is unknown (#288) =="
 # The wrapper half of the two verbs, driven by writing the action file directly
 # (a stub binary does the writing). A real private server, real windows; the
@@ -4345,12 +4262,6 @@ is "the same kill with the name unchanged goes through" "alpha beta " "$(sv_name
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 fi
 
-svrun() {
-    mkdir -p "$SVD/tmp"; sv_tm "$SVD" TMPDIR="$SVD/tmp" COCKPIT_TUI_BIN="$SVD/picker" \
-        SV_ONCE="$SVD/once" SV_TMUX="$TMUX_REAL" SV_SOCK="$SVS" SV_ARGS="$SVD/args" "$@" --
-    until_file "$SVD/rc" '?*'
-    rm -f "$SVD/once"
-}
 echo "== revdiff: the doctor grades it and bootstrap.sh fetches it, verified =="
 # Fake box and a file:// release host: no network, no real HOME, no live tmux.
 if ! command -v curl >/dev/null 2>&1; then skip_ "revdiff install (no curl)"
@@ -4539,17 +4450,6 @@ git -C "$BRR" switch -q main
 rm -rf "$BRR" "$BRM"
 fi
 
-hr_new() {    # hr_new <typed name> -> the new-session argv tm logged
-    : > "$HR/log"
-    (cd "$HR/cwd" &&
-        env -u TMUX_PANE "${HR_TENV[@]}" PATH="$HR:$PATH" HOME="$HR/home" HR_LOG="$HR/log" \
-        HR_NAME="$1" HR_PANE="$HR/pane" \
-        COCKPIT_TUI_BIN="$HR/ct" script -qec "$DIR/scripts/tm" /dev/null </dev/null >/dev/null 2>&1)
-    cat "$HR/log"
-}
-hr_c() {       # hr_c <typed name> -> the -c field of new-session, whole
-    local l; l=$(hr_new "$1"); printf '%s' "${l##* -c }"
-}
 echo "== a name, path or error line never runs as a tmux format (#289) =="
 # tmux expands #{...} and #(...) in display-message, run-shell and -T text,
 # so a directory, branch or session name like x#(cmd) ran cmd. Every site goes
@@ -4630,10 +4530,6 @@ line() {                      # <name>: the pane's options set by hand, then a s
     CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 PATH="$NH_TB:$PATH" \
         "$NH_DIR/scripts/agent-context" > "$NH_MARK.out" \
         <<< "$(printf '{"session_name":"%s","context_window":{"used_percentage":42}}' "$1")"
-}
-sc_raw() { ( cd "$SCD" &&
-        env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX="$SCTM" \
-            "$DIR/scripts/agent-state" session "$SCP" )
 }
 echo "== git.sh refusal is shown by tmux-review (#330) =="
 # Every tmux call goes through a shim onto a private socket: never the user's server.
@@ -5039,11 +4935,6 @@ unset -f nt_run
 unset NT NTS NTP NTK nt_w nt_r nt_f nt_d nt_p nt_path nt_n nt_s nt_l nt_bm nt_bf nt_line
 fi
 
-wr_run() {                    # <script> <args...>: one run from $WR, tui.args and title reset
-    rm -f "$WR/tui.args" "$WR/title"
-    ( cd "$WR" && env PATH="$WR/bin:$PATH" COCKPIT_TUI_BIN="$WR/bin/cockpit-tui" \
-        TMUX="$WRSOCK,0,0" timeout 20 "$DIR/scripts/$1" "${@:2}" </dev/null >/dev/null 2>&1 )
-}
 
 flop_left
 feed_left
