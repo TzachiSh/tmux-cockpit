@@ -934,7 +934,7 @@ fn a_failed_resume_keeps_the_pane_with_claudes_words() {
     let why = format!(
         "cockpit-tui: resume: {pane} did not resume 0b5e7c1a: claude exited with status 1. The pane stays open with claude's words: read them, then close it with x on the board\n"
     );
-    assert_eq!((code, out, err), (Some(1), String::new(), why));
+    assert_eq!((code, out, err), (Some(3), String::new(), why));
     assert_eq!(r.tmux(&["display-message", "-p", "-t", &pane, "#{pane_dead}"]), "1");
     let screen = r.tmux(&["capture-pane", "-p", "-t", &pane]);
     assert!(screen.contains("No conversation found with that session ID"), "{screen}");
@@ -1200,7 +1200,7 @@ fn a_restart_whose_pane_closes_says_it_did_not_resume() {
     let why = format!(
         "cockpit-tui: resume: {pane} closed before its new claude showed, so session 0b5e7c1a did not resume in it: a claude that exits with status 0 closes its pane\n"
     );
-    assert_eq!(r.restart(&[&pane]), (Some(1), String::new(), why));
+    assert_eq!(r.restart(&[&pane]), (Some(3), String::new(), why));
     assert_eq!(
         r.tmux(&["list-panes", "-a", "-F", "#{pane_id}"])
             .lines()
@@ -1222,7 +1222,7 @@ fn a_resume_a_signal_ends_names_the_signal() {
     let why = format!(
         "cockpit-tui: resume: {pane} did not resume 0b5e7c1a: claude was killed by signal 9. The pane stays open with claude's words: read them, then close it with x on the board\n"
     );
-    assert_eq!(r.restart(&[&pane]), (Some(1), String::new(), why));
+    assert_eq!(r.restart(&[&pane]), (Some(3), String::new(), why));
     assert_eq!(r.tmux(&["display-message", "-p", "-t", &pane, "#{pane_dead}"]), "1");
 }
 

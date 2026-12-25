@@ -261,13 +261,15 @@ pub(crate) fn resume_line(
     Ok(Some(in_folder(folder, "", &words)))
 }
 
-/// #2671: why `resume restart` did not restart a pane: `Refused`, it was not restarted, by a
-/// refusal before any write or a resume that failed (exit 1), or `Unsure`, tmux took the restart,
-/// or may still, and whether claude resumed, or whether its pane closes after it, is not known
-/// (exit 4).
+/// #2671: why `resume restart` did not restart a pane: `Refused`, a refusal with nothing
+/// written (exit 1), `Ended`, a resume that failed after the old claude ended (exit 3), or
+/// `Unsure`, tmux took the restart, or may still, and whether claude resumed, or whether its pane
+/// closes after it, is not known (exit 4).
 #[derive(Debug, PartialEq)]
 enum Unrestarted {
     Refused(String),
+    /// the old claude is ended and the new one ended before it showed: the session did not resume
+    Ended(String),
     Unsure(String),
 }
 
@@ -279,8 +281,9 @@ impl From<String> for Unrestarted {
 
 /// #2671: `cockpit-tui resume restart %N`, after `--seen <pid>/<session-id>` if given
 /// ([`pressed_claude`]), with a plain `--yes`, or any of `--yes=text`, `--yes=background` and
-/// `--yes=dropped`: exit 0 restarted, with [`restart`]'s line on stdout, 1
-/// refused or failed, 4 not known, each with one line on stderr.
+/// `--yes=dropped`: exit 0 restarted, with [`restart`]'s line on stdout, 1 refused with nothing
+/// written, 3 did not resume (the old claude ended, and the new one ended before it showed), 4 not
+/// known, each with one line on stderr.
 fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
     match restart(pane, seen, yes) {
         Ok(said) => {
@@ -290,6 +293,10 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
         Err(Unrestarted::Refused(why)) => {
             crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
             1
+        }
+        Err(Unrestarted::Ended(why)) => {
+            crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
+            3
         }
         Err(Unrestarted::Unsure(why)) => {
             crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
@@ -483,7 +490,7 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
         let read = match crate::layout::pane_read("restart wait", pane, field) {
             Ok(Some(read)) => read,
             Ok(None) => {
-                return Err(Unrestarted::Refused(format!(
+                return Err(Unrestarted::Ended(format!(
                     "{pane} closed before its new claude showed, so session {} did not resume in it: a claude that exits with status 0 closes its pane",
                     short(id)
                 )));
@@ -499,7 +506,7 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
             } else {
                 format!("exited with status {status}")
             };
-            return Err(Unrestarted::Refused(format!(
+            return Err(Unrestarted::Ended(format!(
                 "{pane} did not resume {}: claude {ended}. The pane stays open with claude's words: read them, then close it with x on the board",
                 short(id)
             )));
