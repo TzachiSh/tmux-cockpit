@@ -321,15 +321,16 @@ fn restart_main(pane: &str, yes: data::Yes) -> i32 {
 /// account too.
 ///
 /// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error
-/// keeps its pane and its words, then [`respawn_args`], then the unset of the old claude's account
-/// mod marks ([`MOD_RECORD`](data::MOD_RECORD)), behind the switch's draft gate unless the person
-/// said yes to unsent or queued text ([`gated_launch`](crate::fleet::gated_launch)). It then
+/// keeps its pane and its words, and an empty `remain-on-exit-format`, so tmux draws no line below
+/// those words that scrolls them off, then [`respawn_args`], then the unset of the old claude's
+/// account mod marks ([`MOD_RECORD`](data::MOD_RECORD)), behind the switch's draft gate unless the
+/// person said yes to unsent or queued text ([`gated_launch`](crate::fleet::gated_launch)). It then
 /// waits up to [`START_WAIT`](crate::layout::restore::START_WAIT) for the pane's new claude, which
 /// its SessionStart names in `@cockpit_claude_pid` (hook/session.rs): set, and not the claude the
-/// pane ran. `@cockpit_session` is no sign, as the resume keeps it. Then it unsets
-/// `remain-on-exit`, so a later exit of that claude closes the pane as before. A pane that died
-/// first failed, and says claude's exit status or signal, and one that closed did not resume
-/// ([`awaited`]). `Ok` says what was done, and what the resume left out.
+/// pane ran. `@cockpit_session` is no sign, as the resume keeps it. Then it unsets `remain-on-exit`
+/// and `remain-on-exit-format`, so a later exit of that claude closes the pane as before. A pane
+/// that died first failed, and says claude's exit status or signal, and one that closed did not
+/// resume ([`awaited`]). `Ok` says what was done, and what the resume left out.
 fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
     use data::{Asker, Seen, Verdict};
     let found = data::accounts::read()?;
@@ -433,9 +434,29 @@ fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
             Seen::Account(read.on.clone()),
         ],
     )?;
-    let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]
-        .map(String::from)
-        .to_vec();
+    // tmux(1): remain-on-exit-format is "the text shown at the bottom of exited panes when
+    // remain-on-exit is enabled". tmux's server_destroy_pane (server-fn.c) draws it only when it is
+    // not empty, and first moves the cursor to the pane's last line and writes a linefeed there,
+    // which scrolls the screen's top line into the history: a claude that printed one line and
+    // exited would show an empty pane. Empty, the dead pane keeps claude's words on its screen.
+    let mut args: Vec<String> = [
+        "set-option",
+        "-p",
+        "-t",
+        pane,
+        "remain-on-exit",
+        "failed",
+        ";",
+        "set-option",
+        "-p",
+        "-t",
+        pane,
+        "remain-on-exit-format",
+        "",
+        ";",
+    ]
+    .map(String::from)
+    .to_vec();
     args.extend(respawn_args(pane, &folder, &line));
     // the account mod's marks were the old claude's: a new claude's mod writes its own at its
     // start, after this call, and one with no mod leaves none that names the old claude
@@ -461,9 +482,10 @@ fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
 /// dead, its exit status or signal and the mark ([`pane_read`](crate::layout::pane_read)). A pane
 /// that is gone ends the wait: `remain-on-exit failed` closes it when claude exits 0, so the
 /// session did not resume there. A dead pane is a resume that failed: it stays, with claude's
-/// words. A mark set and not `claude` is the new claude, and `remain-on-exit` is unset. An unset
-/// mark is no start yet: the new claude's SessionStart may not have written it, and the old
-/// claude's SessionEnd unsets the old one. A read tmux cut or did not answer is read again.
+/// words. A mark set and not `claude` is the new claude, and `remain-on-exit` and
+/// `remain-on-exit-format` are unset in one call. An unset mark is no start yet: the new claude's
+/// SessionStart may not have written it, and the old claude's SessionEnd unsets the old one. A read
+/// tmux cut or did not answer is read again.
 fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
     use crate::layout::restore::{START_POLL, START_WAIT};
     let reads = START_WAIT.as_millis() / START_POLL.as_millis();
@@ -495,9 +517,22 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
             )));
         }
         if !now.is_empty() && now != claude {
-            return data::tmux_write_said(&["set-option", "-pu", "-t", pane, "remain-on-exit"]).map(drop).map_err(|e| {
+            let unset = [
+                "set-option",
+                "-pu",
+                "-t",
+                pane,
+                "remain-on-exit",
+                ";",
+                "set-option",
+                "-pu",
+                "-t",
+                pane,
+                "remain-on-exit-format",
+            ];
+            return data::tmux_write_said(&unset).map(drop).map_err(|e| {
                 Unrestarted::Unsure(format!(
-                    "{pane} resumed {}, but tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: {e}",
+                    "{pane} resumed {}, but tmux did not unset its remain-on-exit and remain-on-exit-format, so a later exit of its claude leaves the pane open: {e}",
                     short(id)
                 ))
             });
