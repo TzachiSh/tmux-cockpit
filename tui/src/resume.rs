@@ -434,10 +434,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         data::Act::Restart,
         &[
             // the board's claude at the key press, else this restart's first read
-            Seen::Claude {
-                id: seen.map_or_else(|| data::claude_id(p), str::to_string),
-                pressed: seen.is_some(),
-            },
+            Seen::Claude(seen.map_or_else(|| data::claude_id(p), str::to_string)),
             Seen::Idle { by, free: doubt.is_none() },
             Seen::Account(read.on.clone()),
         ],

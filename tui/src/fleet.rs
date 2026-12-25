@@ -696,10 +696,7 @@ fn accounts_switch(
     let read = Read::new(pane, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
-        crate::data::Seen::Claude {
-            id: claude,
-            pressed: false,
-        },
+        crate::data::Seen::Claude(claude),
         crate::data::Seen::Idle { by, free: doubt.is_none() },
         crate::data::Seen::Account(Some(on.clone())),
     ];

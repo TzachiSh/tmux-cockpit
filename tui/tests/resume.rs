@@ -1157,7 +1157,7 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
     let p = claude_pane(&r, ID);
     let was = r.pid(&p);
     let other = format!("{}/{ID}", u32::MAX);
-    let why = format!("cockpit-tui: resume: {p} runs another claude than when you pressed the key: nothing changed\n");
+    let why = format!("cockpit-tui: resume: {p} runs another claude than when it was read: nothing changed\n");
     assert_eq!(r.restart(&[&p, "--seen", &other]), (Some(1), String::new(), why));
     assert_eq!(r.pid(&p), was, "nothing restarted");
     let seen = format!("{was}/{ID}");

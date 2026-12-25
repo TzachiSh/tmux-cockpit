@@ -2458,7 +2458,7 @@ fn accounts_switch_leaves_a_pane_another_run_restarted_during_the_login_check() 
     let f = fixture("acct-switch-twice");
     let (env, row) = switch_rig(&f);
     flip_at_check(&f, &row, Field::Pid, "999999999");
-    let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
+    let why = "%5 runs another claude than when it was read: nothing changed";
     refused_after(&f, &env, &["2"], why);
 }
 
@@ -2485,7 +2485,7 @@ fn accounts_switch_names_a_restart_whose_hooks_have_not_run_yet() {
     let (env, mut row) = switch_rig(&f);
     row[Field::Pid.i()] = "999999999".into();
     flip_at_check(&f, &row, Field::State, "");
-    let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
+    let why = "%5 runs another claude than when it was read: nothing changed";
     refused_after(&f, &env, &["2"], why);
 }
 
