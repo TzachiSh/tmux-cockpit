@@ -426,15 +426,19 @@ that is refused with no box says so as the panel closes. ^C closes the panel, an
 keeps the text. When the last send went through and an earlier text was not sent, the way out
 says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not sent twice.
 
-A typed draft is kept when the panel leaves with no action (#2900): Esc at Home, q, ^C, a HUP or
-TERM, or a terminal that hangs up. The binary writes it once, created fresh at 0600, as
-`$COCKPIT_ACTION.keep`, the hidden panel's body on Compose, or as `$COCKPIT_ACTION.draft`, the
-text alone, when an ask opened beside a hidden panel or the body tops the hidden panel's cap. A
-hangup writes the draft the loop last held in memory, so no key press writes anything. The
-wrapper moves `.keep` to the pane's hidden slot and says `draft kept · prefix f · ^U Esc drops`,
-and the next panel key brings it back in Compose. A `.draft`, or a `.keep` the slot cannot
-take, goes to a tmux buffer as an unsent text does. A draft that a write or a fix has asked is
-not kept, and neither is one ^U emptied.
+Typed text is kept when the panel leaves with no action (#2900), on Esc at Home, q, ^C, a HUP
+or TERM, or a terminal that hangs up. That is a draft no write or fix has had back, and a one-line
+box's text. The binary writes it once, each file created fresh at 0600, as `$COCKPIT_ACTION.draft`,
+the text, and beside it `$COCKPIT_ACTION.keep`, the hidden panel's body on that box or on
+Compose, each cursor at its end, unless an ask opened beside a hidden panel or the body tops the
+hidden panel's cap. The body is stamped at the write. A hangup writes the text the loop last
+held in memory, so no key press writes anything. A write that fails removes what it made, and
+the binary exits 1, so the wrapper says the panel failed. The wrapper moves `.keep` to the
+pane's hidden slot, drops `.draft` and says
+`cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next panel key brings it
+back. When the slot cannot take it, `.draft` goes to a tmux buffer as an unsent text does. The
+body records whether a write or a fix has had the draft back, so a resumed panel keeps only an
+unsent one.
 
 ## Exit codes
 

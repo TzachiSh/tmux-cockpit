@@ -1465,7 +1465,9 @@ pub fn run(app: &mut App) {
     crate::backend::exit_on_hangup(|| {
         let _ = crate::backend::mouse(false);
         // #2900: the draft the loop holds in memory, in one bounded write
-        let _ = super::action::keep_once();
+        if let Some(Err(e)) = super::action::keep_once() {
+            crate::data::log(&format!("the draft could not be kept at the hangup, so it is lost: {e}"));
+        }
     });
     let th = Theme::load();
     // SAFETY: on_stop only stores an atomic and raises a signal.
@@ -1495,14 +1497,15 @@ pub fn run(app: &mut App) {
         app.launch(&call);
         app.poll();
         // held in memory when it changes, written only by a hangup or the exit
-        let unsent = app.unsent_draft().then_some(app.draft.as_str());
-        if unsent != held.as_deref() {
-            held = unsent.map(String::from);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            let k = super::action::draft_keep(app, now);
-            super::action::keep_set(keep_to.clone().zip(k).map(|(p, (kind, b))| (p, kind, b)));
+        let typed = super::action::keep_text(app);
+        if typed != held {
+            held = typed;
+            let k = super::action::draft_keep(app);
+            let k = keep_to
+                .clone()
+                .zip(k)
+                .map(|(path, (body, text))| super::action::Keep { path, body, text });
+            super::action::keep_set(k);
         }
         if app.quit {
             break;

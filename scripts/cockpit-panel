@@ -171,24 +171,22 @@ panel_rm() {
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
     [ -n "$d" ] || return 0
     # #2900: a draft the binary kept as it left with no action (Esc at Home, q, ^C, a hangup).
-    # Its hidden body goes to the pane's hidden slot, which the next panel key brings back. The
-    # draft alone, as when another panel holds the slot, or a body the slot cannot take, is kept
-    # as an unsent text below.
+    # Its hidden body goes to the pane's hidden slot, which the next panel key brings back, and
+    # the text beside it goes. When the slot cannot take the body, or there is none, as another
+    # panel holds the slot, the text is kept as an unsent text below.
     if [ -n "${f:-}" ] && [ -s "$f.keep" ] && [ -n "$saved" ] &&
         ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
         chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
         hidden_beside
-        # the way back and the way to drop it, short enough for 40 columns
+        rm -f -- "$f.draft"
+        # the way back, on the pane by its label as the ^Z line names it, and the way to drop it
         hk=${pkey:+prefix $pkey}
-        dline="draft kept · ${hk:-the panel key} · ^U Esc drops"
+        dline="cockpit: draft kept · ${hk:-the panel key} on $(label_ask "$PANE") · ^U Esc drops"
     fi
-    if [ -n "${f:-}" ]; then
-        for x in "$f.keep" "$f.draft"; do
-            [ -s "$x" ] || continue
-            unsent_k=$((unsent_k + 1))
-            mv -f -- "$x" "$d/unsent.$unsent_k" &&
-                unsent_why[unsent_k]="a draft the panel could not keep for its next open"
-        done
+    if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
+        unsent_k=$((unsent_k + 1))
+        mv -f -- "$f.draft" "$d/unsent.$unsent_k" &&
+            unsent_why[unsent_k]="a draft the panel could not keep for its next open"
     fi
     for x in "$d"/unsent.* ${textkeep:+"$textkeep"}; do
         [ -s "$x" ] || continue
@@ -233,7 +231,7 @@ panel_rm() {
         x="cockpit: not sent, the text is in tmux buffer $kept_buf: $copied_why${panel_exit:+; $panel_exit}"
     fi
     if [ -n "$where" ] || [ -n "$copied_why" ]; then
-        [ -z "$dline" ] || x="$x; $dline"
+        [ -z "$dline" ] || x="$x; ${dline#cockpit: }"
         if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
             log "not said, as tmux did not answer: $x"
         else
