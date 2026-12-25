@@ -3440,15 +3440,18 @@ fn a_yes_to_the_background_restarts_a_fresh_claude_and_a_cut_turn() {
     }
 }
 
-/// #2673: a hand restart whose `@panestate` the draft gate cannot put in its test as it is, as one
-/// set by hand to something no hook writes, refuses after the login check and restarts nothing.
+/// #2673: a hand restart with a yes to the background whose `@panestate` is no state a hook writes,
+/// as one set by hand, refuses after the login check and restarts nothing: the draft gate puts no
+/// such value in its test.
 #[test]
 fn a_hand_restart_refuses_a_state_the_gate_cannot_test() {
     let f = fixture("acct-switch-oddstate");
     let (env, _) = switch_rig(&f);
     std::fs::write(f.0.join("panestate"), "a,b").unwrap();
     let why = "%5 was not restarted under 2: its @panestate reads \"a,b\", which the draft gate cannot test";
-    refused_after(&f, &env, &["2"], why);
+    let line = format!("{}cockpit-tui: accounts: {why}\n", checked(&["2"]));
+    assert_eq!(accounts_on(&["switch", "%5", "--yes=background"], &env), (Some(1), line));
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
 /// #2673: a yes to text covers no background command: a claude read as done whose turn ends in an

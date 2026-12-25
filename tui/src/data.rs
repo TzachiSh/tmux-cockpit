@@ -3682,8 +3682,9 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// restart passes the `@panestate` its last look read, as a person may restart a claude with no
 /// state from its hooks, or one whose turn Esc cut, which tmux still holds `running`; a turn that
 /// starts since then moves it off that value, but for a cut turn's `running`, which a new prompt
-/// keeps. `None` back for a `state` other than lowercase letters and `-`, which the format
-/// cannot hold as it is. A `0` of a claude that ended with no SessionEnd, or of
+/// keeps. Only a state the hooks write goes into the format, `State`'s words or `""` for unset
+/// (`#{==:#{@panestate},}`, which an option set to `""` by hand, as no hook does, reads the same),
+/// so a `,`, `}` or `#` set by hand cannot change the test: `None` back for any other. A `0` of a claude that ended with no SessionEnd, or of
 /// a mod since turned off, names a claude the pane no longer runs, and a prompt sent since the
 /// switch read the pane has made it `running`. The test is an `if-shell -F` that picks its `1`
 /// after every compare, so a test tmux's format time limit cuts reads "" and runs nothing, as an
@@ -3704,7 +3705,7 @@ pub(crate) fn when_no_draft(pane: &str, args: &[String], state: Option<&str>) ->
     let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
     let over = match state {
         None => "#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}".to_string(),
-        Some(s) if s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') => format!("#{{==:#{{@panestate}},{s}}}"),
+        Some(s) if State::from(s).as_str() == s => format!("#{{==:#{{@panestate}},{s}}}"),
         Some(_) => return None,
     };
     let test = format!("#{{?#{{&&:{mine},{over}}},1,0}}");
@@ -5267,8 +5268,8 @@ mod tests {
     }
 
     /// #2673: a hand restart's gate wants the `@panestate` the switch read, an unset one and a cut
-    /// turn's `running` included, in place of auto mode's done or error. A state the format cannot
-    /// hold as it is gives no call.
+    /// turn's `running` included, in place of auto mode's done or error. A state no hook writes
+    /// gives no call.
     #[test]
     fn the_hand_gate_wants_the_state_the_switch_read() {
         let args = ["respawn-pane".to_string()];
@@ -5277,7 +5278,7 @@ mod tests {
             let got = when_no_draft("%5", &args, Some(state)).expect("a state the format holds");
             assert_eq!(got[4], format!("#{{?#{{&&:{mine},{over}}},1,0}}"), "{state:?}");
         }
-        for odd in ["a,b", "x}", "#{e}", "Done"] {
+        for odd in ["a,b", "x}", "#{e}", "Done", "idle"] {
             assert_eq!(when_no_draft("%5", &args, Some(odd)), None, "{odd:?}");
         }
     }

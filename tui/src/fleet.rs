@@ -791,11 +791,14 @@ fn accounts_switch(
             // #2673: auto mode's restart, and a hand one with no yes to unsent text, behind the
             // draft gate
             let gate = !matches!(by, Asker::Person { yes } if yes.text);
-            // auto mode holds the restart to a turn that is over, a hand one to the @panestate its
+            // auto mode, and a hand restart with no yes to the background, hold the restart to a
+            // turn that is over; one a person said yes to the background for, to the @panestate its
             // look read, which a claude with no state or a cut turn holds too
             let refused = |why: String| format!("{pane} was not restarted under {next}: {why}");
             let want = match by {
-                Asker::Person { .. } if gate => Some(state_seen.as_deref().ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?),
+                Asker::Person { yes } if gate && yes.background => {
+                    Some(state_seen.as_deref().ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?)
+                }
                 _ => None,
             };
             if gate {

@@ -30830,6 +30830,10 @@ is "#2673: a hand switch with --yes=background restarts a claude with no state f
     "$aswbg" "$(asw_hand '0 7:7' '' '' --yes=background -)"
 is "#2673: a hand switch with --yes=background restarts a claude whose turn Esc cut" \
     "$aswbg" "$(asw_hand '0 7:7' '' '' --yes=background cut)"
+# a state that changes right before the respawn's own call, as a prompt sent then, leaves the pane
+is "#2673: a hand switch with --yes=background leaves a claude whose state changed before the restart's call" \
+    "kept|rc=1|$aswlogin was not restarted under main: its turn started when tmux was to restart it: switch it once it is done" \
+    "$(asw_hand '0 7:7' @panestate running --yes=background -)"
 end_block "$aswd" -L "$ASWO" -L "$ASW"
 unset -f asw_run asw_draft asw_mark asw_kept asw_hand
 fi
