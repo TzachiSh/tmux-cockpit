@@ -152,7 +152,7 @@ Each request runs as `agent-state request <request> <pane>`, which runs
 
 | kind | request | guard |
 |------|---------|-------|
-| `turn.start` | `turn-start` | Lifts `done`, `error` or an unset state to `running` (`Req::TurnStart`), never a waiting ask, and drops the review mark, as the agent works again. `error` too: Claude Code starts a turn on its own after a failed one, an auto continuation once a usage limit resets, with no prompt hook (#2799). TeammateIdle's wake (`Req::Wake`) is a different call, which keeps an error and the mark. |
+| `turn.start` | `turn-start` | Lifts `done`, `error` or an unset state to `running` (`Req::TurnStart`), never a waiting ask, and drops the review mark, as the agent works again. It also unsets the task ids a held `Stop` wrote (`@cockpit_bg_ids`) and keeps the count, as a turn under way does (#1565), in a call it makes even when its guard refuses. `error` too: Claude Code starts a turn on its own after a failed one, an auto continuation once a usage limit resets, with no prompt hook (#2799). TeammateIdle's wake (`Req::Wake`) is a different call, which keeps an error and the mark. |
 | `tool.start` | `running` | Refused when already `running` (`Req::Running`). Entering `running` clears the review mark. |
 | `tool.end` | `running` | The same as `tool.start`, whether `failed` is true, false or absent: a tool's failure is not the turn's. |
 | `input.needed` | `needs-input` | Refused when already `needs-input` (`Req::NeedsInput`, the poller's call, `poll_call`), and stamps `@panestate_since`. |

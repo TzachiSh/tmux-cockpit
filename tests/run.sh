@@ -50491,6 +50491,13 @@ ceset ""; ce "$(cel turn.start)" >/dev/null
 is "#2799: turn.start lifts no state to running" "running" "$(cev)"
 ceset needs-input; ce "$(cel turn.start)" >/dev/null
 is "#2799: turn.start leaves a waiting ask" "needs-input" "$(cev)"
+# #2799: a held Stop's ids (#1565) must not outlive it into the queued turn, which may call no
+# tool, where the poller would take a held task's kill for the turn's end. turn.start over
+# running unsets them and keeps the count, as running and wake do.
+ceset running; cemark @cockpit_bg 1; cemark @cockpit_bg_ids b1; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start unsets a held Stop's ids and keeps the count" "running||1" \
+    "$(cev)|$(ceo @cockpit_bg_ids)|$(ceo @cockpit_bg)"
+"$TMUX_REAL" -L "$CE" set-option -pu -t "$CEP" @cockpit_bg >/dev/null 2>&1
 ceset ""; ce "$(cel tool.start)" >/dev/null
 is "tool.start is running" "running" "$(cev)"
 ceset done; ce "$(cel tool.end ',"failed":false')" >/dev/null

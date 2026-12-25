@@ -690,8 +690,9 @@ fn kept(pane: &str, opt: &str, want: &str, more: &str) -> Vec<String> {
 }
 
 /// The calls after the guarded call of a running that shows a turn under way with no prompt
-/// (#1565): a review a held Stop handed over ([`Req::Running`]), a teammate's wake ([`Req::Wake`])
-/// and each tool call ([`Req::PreTool`], [`Req::PostTool`]). The ids a held Stop wrote ([`HELD`])
+/// (#1565): a review a held Stop handed over ([`Req::Running`]), a teammate's wake ([`Req::Wake`]),
+/// a main turn's start ([`Req::TurnStart`], which may call no tool, #2799) and each tool call
+/// ([`Req::PreTool`], [`Req::PostTool`]). The ids a held Stop wrote ([`HELD`])
 /// must not outlive it into that turn, where the poller would take a task's kill for the turn's
 /// end ([`held_ended`]). The ids alone: a subagent's tool calls run while the count holds its pane
 /// against the idle prompt. Outside the guard, as a held pane reads running and the guard refuses
@@ -969,8 +970,8 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 ///   Prompt is running after [`bg_clear`]. SubagentStart is running, refused over needs-input that
 ///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403). PreTool and
 ///   PostTool are running that ends such an ask only on its key ([`keyed`], [`ask_test`]).
-///   Running, wake, PreTool and PostTool also unset the held task ids ([`ids_clear`]), as each
-///   shows a turn under way (#1565).
+///   Running, wake, turn-start, PreTool and PostTool also unset the held task ids ([`ids_clear`]),
+///   as each shows a turn under way (#1565).
 /// - needs-input is the poller's call ([`needs_call`]): refused when already waiting, with the
 ///   stamp. A Notification's Notice is that call too.
 /// - A Notification's Idle is off's unset, refused on done, needs-input and error, and while a task
@@ -1089,7 +1090,9 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
     match r {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
         Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
-        Req::Running | Req::Wake | Req::PreTool(_) | Req::PostTool(..) => call.into_iter().chain(ids_clear(pane)).collect(),
+        Req::Running | Req::Wake | Req::TurnStart | Req::PreTool(_) | Req::PostTool(..) => {
+            call.into_iter().chain(ids_clear(pane)).collect()
+        }
         Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
         Req::Stopped => subs_clear(pane).into_iter().chain(call).chain(auto_part(pane, false)).collect(),
         Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
@@ -2180,6 +2183,7 @@ mod tests {
         for r in [
             Req::Running,
             Req::Wake,
+            Req::TurnStart,
             Req::PreTool(Caller::Main),
             Req::PostTool(Caller::Main, "Bash".into()),
         ] {
@@ -2382,10 +2386,10 @@ mod tests {
     fn turn_start_lifts_done_error_or_none_and_drops_the_review_mark() {
         let body = format!("{}{}{}", running("%3", None), since_clear("%3"), ask_unset("%3"));
         let when = "#{?#{@panestate},#{m/r:^(done|error)$,#{@panestate}},1}";
-        assert_eq!(
-            request_call("%3", Req::TurnStart, None, None),
-            guard("%3", when, &format!("{}{}", quoted(&body), tail("%3")))
-        );
+        let c = request_call("%3", Req::TurnStart, None, None);
+        let g = guard("%3", when, &format!("{}{}", quoted(&body), tail("%3")));
+        assert_eq!(c[..g.len()], g[..]);
+        assert_eq!(c[g.len()..], ids_clear("%3")[..], "then the held ids' unset (#1565)");
         assert!(body.contains("set-option -pqu -t %3 @cockpit_review"), "{body}");
     }
 
