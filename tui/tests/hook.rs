@@ -2187,7 +2187,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          display-message) case \"$*\" in\n\
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *'#{{@cockpit_draft}}'*) printf '%s\\0374:5\\037%s\\n' \"$(cat '{d}/draft' 2>/dev/null)\" \"$(cat '{d}/panestate' 2>/dev/null || echo done)\" ;;\n\
+           *'#{{@cockpit_draft}}'*) printf '%s\\037%s\\037%s\\n' \"$(cat '{d}/draft' 2>/dev/null)\" \"$(cat '{d}/claude' 2>/dev/null || echo 4:5)\" \"$(cat '{d}/panestate' 2>/dev/null || echo done)\" ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *'#{{@cockpit_bill_mod}}'*) cat '{d}/marks' 2>/dev/null || printf '\\037\\037\\n' ;;\n\
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
@@ -2839,6 +2839,18 @@ fn fake_procs(f: &Fix, procs: &[(&str, &str, &str, &str)]) -> String {
 /// #2838: [`auto_rig`]'s processes, as [`fake_procs`] takes them.
 const AUTO_PROCS: [(&str, &str, &str, &str); 2] = [("4242", "4243 ", "claude", "4242"), ("4243", "", "node", "4242")];
 
+/// #2838: [`AUTO_PROCS`] with one more child of claude, 4244, a shell that leads its own session,
+/// as Claude Code's backgrounded one does.
+const BG_PROCS: [(&str, &str, &str, &str); 3] = [
+    ("4242", "4243 4244 ", "claude", "4242"),
+    ("4243", "", "node", "4242"),
+    ("4244", "", "bash", "4244"),
+];
+
+/// #2838: the claude of [`AUTO_PROCS`] as `@cockpit_claude_pid` names it, its pid and the start
+/// time [`fake_procs`] writes.
+const AUTO_CLAUDE: &str = "4242:987654";
+
 /// #1604: [`switch_rig`] for `accounts auto`: `@cockpit_switch` is `mode`, or unset for none, the
 /// log is the file `tui.log`, and `main`, the pane's account, has a kept reading that keeps it
 /// closed or not. The pane is named `t:1 · l#[i]ne`, whose `#[` a tmux message reads as a style.
@@ -2987,42 +2999,53 @@ fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
     }
 }
 
-/// #2838: auto mode restarts no pane whose claude still runs a background command, a process under
-/// it that leads its own session, nor one whose processes it cannot read, and logs why with the
-/// rule. The rig's helper in claude's session restarts
+/// #2838: after a turn that ended in an error, auto mode restarts no pane whose claude still runs a
+/// background command, a child of it that leads its own session, nor one whose processes it cannot
+/// read or whose claude is not the one its `@cockpit_claude_pid` names, and logs why with the rule.
+/// The rig's helper in claude's session restarts
 /// ([`accounts_auto_moves_a_pane_whose_account_is_closed`]).
 #[test]
 fn accounts_auto_leaves_a_claude_that_may_still_run_a_background_command() {
     let f = fixture("acct-auto-bg");
-    let (env, _) = auto_rig(&f, Some("auto"), true);
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
     let rule = "; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand";
-    let running = [
-        ("4242", "4243 4244 ", "claude", "4242"),
-        ("4243", "", "node", "4242"),
-        ("4244", "", "bash", "4244"),
-    ];
     let no_claude = [("4242", "4243 ", "bash", "4242"), ("4243", "", "node", "4242")];
-    for (procs, gone, why) in [
+    let cannot = "cannot tell whether a background command it started still runs";
+    for (procs, named, unreadable, why) in [
         (
-            &running[..],
-            None,
-            "a background command it started is still running (1), and a restart would lose track of it",
+            &BG_PROCS[..],
+            AUTO_CLAUDE,
+            false,
+            "a background command it started is still running (1), and a restart would lose track of it".to_string(),
         ),
         (
             &no_claude[..],
-            None,
-            "cannot tell whether a background command it started still runs: no claude was found in its process tree",
+            AUTO_CLAUDE,
+            false,
+            format!("{cannot}: no claude was found in its process tree"),
         ),
         (
             &AUTO_PROCS[..],
-            Some("proc/4243/stat"),
-            "cannot tell whether a background command it started still runs: the stat of process 4243 under its claude cannot be read",
+            AUTO_CLAUDE,
+            true,
+            format!("{cannot}: the stat of process 4243 under its claude cannot be read"),
+        ),
+        (
+            &AUTO_PROCS[..],
+            "4:5",
+            false,
+            format!("{cannot}: the claude in its process tree is not the one its hooks named"),
         ),
     ] {
         let _ = std::fs::remove_dir_all(f.0.join("proc"));
         fake_procs(&f, procs);
-        if let Some(g) = gone {
-            std::fs::remove_file(f.0.join(g)).unwrap();
+        std::fs::write(f.0.join("claude"), named).unwrap();
+        if unreadable {
+            // a folder where the stat goes: a read error that is not the process's end
+            std::fs::remove_file(f.0.join("proc/4243/stat")).unwrap();
+            std::fs::create_dir(f.0.join("proc/4243/stat")).unwrap();
         }
         let _ = std::fs::remove_file(f.0.join("tui.log"));
         assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "{why}");
@@ -3035,6 +3058,17 @@ fn accounts_auto_leaves_a_claude_that_may_still_run_a_background_command() {
             "{why}: {log:?}"
         );
     }
+}
+
+/// #2838: after a turn that ended well, a `Stop` counted the claude's background shells, so auto
+/// mode reads no processes, and a claude with a child that leads its own session restarts.
+#[test]
+fn accounts_auto_reads_no_processes_after_a_turn_that_ended_well() {
+    let f = fixture("acct-auto-bg-done");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    fake_procs(&f, &BG_PROCS);
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(f.0.join("respawn-pane").exists(), "the pane restarts");
 }
 
 /// #2673: a hand switch with `--yes` restarts a pane whatever its draft mark reads, with no

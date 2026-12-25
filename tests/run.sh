@@ -30973,20 +30973,28 @@ is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane
 is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
     "$(asw_draft '0 7:7' @panestate running)"
-# #2838: auto mode restarts no pane whose claude still runs a background command, read in the real
-# /proc: the pane's shell starts a sleep in a session of its own, as Claude Code's backgrounded
-# shell is, writes its pid to bgpid and becomes the claude, whose child the sleep stays. Then that
+# #2838: after a turn that ended in an error, auto mode restarts no pane whose claude still runs a
+# background command, read in the real /proc: the pane's shell starts a sleep in a session of its
+# own, as Claude Code's backgrounded shell is, writes its pid to bgpid and becomes the claude, whose
+# child the sleep stays. The pane is then set to error, and its @cockpit_claude_pid and its draft
+# mark's 0 name that claude by its pid and start time, as the hooks and the mod write them. Then that
 # child is stopped, which this test started and checks first (a sleep, its own session's leader, the
 # claude's child), and auto mode restarts the pane. The sleep ends after 300 s on its own whatever
 # happens here. The claude reaps no child, so the stopped one stays a zombie under it, which runs
 # nothing.
 aswbgrule="; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand"
 rm -f "$aswd/bgpid"
-is "#2838: auto mode restarts no pane whose claude still runs a background command, and logs why" \
-    "kept|$aswleft a background command it started is still running (1), and a restart would lose track of it$aswbgrule" \
-    "$(ASW_CMD="setsid sleep 300 & printf '%s\n' \$! > $(tq "$aswd/bgpid"); $aswpane" asw_draft '0 7:7')"
+ASW_CMD="setsid sleep 300 & printf '%s\n' \$! > $(tq "$aswd/bgpid"); $aswpane" asw_mark '0 7:7'
+until_out '[0-9]*' cat "$aswd/bgpid" >/dev/null
 aswbg=$(cat "$aswd/bgpid" 2>/dev/null)
 aswbgp=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+# the claude as @cockpit_claude_pid names it: its pid and its stat's start time, field 22
+aswbgm=$aswbgp:$(sed 's/.*) //' "/proc/$aswbgp/stat" 2>/dev/null | cut -d' ' -f20)
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate error \; set -p -t "$aswp" @cockpit_claude_pid "$aswbgm" \; \
+    set -p -t "$aswp" @cockpit_draft "0 $aswbgm" >/dev/null 2>&1
+is "#2838: auto mode restarts no pane whose claude still runs a background command, and logs why" \
+    "kept|$aswleft a background command it started is still running (1), and a restart would lose track of it$aswbgrule" \
+    "$(asw_auto)"
 # the state of aswbg while it is still that sleep, the claude's child leading its own session, else gone
 asw_bgstate() {
     local s
@@ -31009,7 +31017,7 @@ case $aswgot in
             "$aswgot" ;;
 esac
 unset -f asw_bgstate
-unset aswbg aswbgp aswgot aswbgrule
+unset aswbg aswbgp aswbgm aswgot aswbgrule
 # #2673: m asks when a restart could lose unsent or queued text, and so does accounts switch by hand. On a
 # mark of 1 it restarts nothing and says how to restart anyway, before it asks claude for a login.
 # With --yes it restarts. A mark that turns 1 before the restart's own tmux call leaves the pane.

@@ -1883,12 +1883,7 @@ fn proc_tree(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
             continue;
         }
         if d < MAX_DEPTH {
-            let tasks = root.join(&p).join("task");
-            let mut kids = vec![];
-            for t in std::fs::read_dir(&tasks).ok()? {
-                let s = std::fs::read_to_string(t.ok()?.path().join("children")).ok()?;
-                kids.extend(s.split_whitespace().map(str::to_string));
-            }
+            let mut kids = proc_children(root, &p)?;
             // ps lists siblings by pid, the kernel by creation: find_session takes the first hit
             kids.sort_by_key(|k| k.parse::<u64>().unwrap_or(0));
             q.extend(kids.into_iter().map(|c| (c, d + 1)));
@@ -1896,6 +1891,19 @@ fn proc_tree(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
         out.push(p);
     }
     Some(out)
+}
+
+/// #2838: the children of process `pid` under `root`, from each of its threads' `children` files,
+/// unsorted. `None` when its task folder or a children file cannot be read, as for a process that
+/// ended during the read. The one read of a process's children, which [`proc_tree`] and
+/// [`bg_under`] take.
+fn proc_children(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
+    let mut kids = vec![];
+    for t in std::fs::read_dir(root.join(pid).join("task")).ok()? {
+        let s = std::fs::read_to_string(t.ok()?.path().join("children")).ok()?;
+        kids.extend(s.split_whitespace().map(str::to_string));
+    }
+    Some(kids)
 }
 
 /// `pid` and everything under it with each name, in [`tree`] order: from
@@ -3190,33 +3198,49 @@ pub enum BgTree {
 }
 
 /// #2838: whether the claude in the pane whose process is `pane_pid` still runs a background
-/// command: a process under it, to [`proc_tree`]'s depth, that leads its own session (its stat's
-/// session, [`agents::stat_field`] 3, is its own pid), as a shell Claude Code backgrounds or a
-/// command monitor does; its MCP servers and helpers stay in its session. One that ended and that
-/// its claude has not reaped yet (state Z) runs nothing. The claude is the one
-/// [`tree_claude`] finds in the same walk the pane's tree takes, so its pid is read fresh, never
-/// taken from an option such as `@cockpit_claude_pid` (AGENTS.md's rule for a published pid), and
-/// it is only read, never signalled. Linux's /proc alone, under [`agents::proc_root`]: no claude
-/// in the tree, no children file, a process gone mid-walk or a stat that cannot be read is
+/// command: a child of it that leads its own session (its stat's session, [`agents::stat_field`]
+/// 3, is its own pid), as a shell Claude Code backgrounds or a command monitor does; its MCP
+/// servers and helpers stay in its session. Only its children count, as a process one of those
+/// starts in a session of its own (a browser an MCP server opens) is not Claude Code's background
+/// command. A child that ended, gone from /proc ([`agents::proc_ended`]) or not yet reaped (state Z),
+/// runs nothing. The claude is the one [`tree_claude`] finds in the pane's tree, read fresh, and
+/// it must be the one `published` names, the pane's `@cockpit_claude_pid`
+/// ([`agents::proc_mark`]): two claudes in one tree, or one its hooks did not name, cannot be told
+/// about. The published pid is compared, never trusted on its own (AGENTS.md's rule), and nothing
+/// is signalled. Two walks of /proc, the pane's tree and the claude's children, under
+/// [`agents::proc_root`]: Linux's alone. A children list that cannot be read after a few tries,
+/// or a child's stat that cannot be read for another cause than its end, is
 /// [`BgTree::CannotTell`].
-pub fn bg_tree(pane_pid: &str) -> BgTree {
-    match tree_claude(pane_pid, &mut None) {
-        Some(claude) => bg_under(&agents::proc_root(), &claude),
-        None => BgTree::CannotTell("no claude was found in its process tree".into()),
+pub fn bg_tree(pane_pid: &str, published: &str) -> BgTree {
+    let Some(claude) = tree_claude(pane_pid, &mut None) else {
+        return BgTree::CannotTell("no claude was found in its process tree".into());
+    };
+    let root = agents::proc_root();
+    if agents::proc_mark(&root, &claude).as_deref() != Some(published) {
+        return BgTree::CannotTell("the claude in its process tree is not the one its hooks named".into());
     }
+    bg_under(&root, &claude)
 }
 
-/// #2838: [`bg_tree`]'s count under process `claude`, read under `root`.
+/// #2838: how many times [`bg_under`] reads a claude's children list before it cannot tell, as a
+/// thread that ends during the read takes its children file with it.
+const BG_READS: usize = 3;
+
+/// #2838: [`bg_tree`]'s count of the children of process `claude`, read under `root`.
 fn bg_under(root: &std::path::Path, claude: &str) -> BgTree {
-    let Some(under) = proc_tree(root, claude) else {
+    if !root.join("self/task").is_dir() {
+        return BgTree::CannotTell("there is no /proc to read".into());
+    }
+    let Some(kids) = (0..BG_READS).find_map(|_| proc_children(root, claude)) else {
         return BgTree::CannotTell("the processes under its claude cannot be read".into());
     };
     let mut n = 0;
-    for p in under.iter().filter(|p| *p != claude) {
-        let Ok(stat) = std::fs::read_to_string(root.join(p).join("stat")) else {
-            return BgTree::CannotTell(format!("the stat of process {p} under its claude cannot be read"));
+    for p in &kids {
+        let stat = match std::fs::read_to_string(root.join(p).join("stat")) {
+            Ok(s) => s,
+            Err(e) if agents::proc_ended(&e) => continue,
+            Err(_) => return BgTree::CannotTell(format!("the stat of process {p} under its claude cannot be read")),
         };
-        // an ended process its claude has not reaped yet, state Z, runs nothing
         match (agents::stat_field(&stat, 0), agents::stat_field(&stat, 3)) {
             (Some("Z"), _) => {}
             (_, Some(s)) if s == p => n += 1,
@@ -4953,12 +4977,28 @@ mod tests {
     }
 
     /// #2838: a child that leads its own session, as a backgrounded shell or a command monitor does,
-    /// is a background command, and so is a grandchild, to the walk's depth.
+    /// is a background command. A grandchild in a session of its own, as a browser an MCP server
+    /// opens, is not Claude Code's: only the children count.
     #[test]
-    fn bg_under_counts_each_process_that_leads_its_own_session() {
-        let r = fake_proc(&[("10", &["11 12 "]), ("11", &[""]), ("12", &["13 "]), ("13", &[""])]);
-        fake_stat(&r, &[("10", "9"), ("11", "11"), ("12", "9"), ("13", "13")]);
+    fn bg_under_counts_each_child_that_leads_its_own_session() {
+        let r = fake_proc(&[
+            ("10", &["11 12 14 "]),
+            ("11", &[""]),
+            ("12", &["13 "]),
+            ("13", &[""]),
+            ("14", &[""]),
+        ]);
+        fake_stat(&r, &[("10", "9"), ("11", "11"), ("12", "9"), ("13", "13"), ("14", "14")]);
         assert_eq!(bg_at(&r, "10"), BgTree::Running(2));
+    }
+
+    /// #2838: a child that ended between the children list and its stat, gone from /proc, runs
+    /// nothing, as auto mode's main case is a command that just ended.
+    #[test]
+    fn bg_under_counts_no_child_gone_from_proc() {
+        let r = fake_proc(&[("10", &["11 12 "]), ("11", &[""])]);
+        fake_stat(&r, &[("10", "9"), ("11", "11")]);
+        assert_eq!(bg_at(&r, "10"), BgTree::Running(1));
     }
 
     /// #2838: a background command that ended, a zombie its claude has not reaped yet, runs nothing.
@@ -4970,7 +5010,8 @@ mod tests {
         assert_eq!(bg_at(&r, "10"), BgTree::None);
     }
 
-    /// #2838: a claude with no children file, or one gone mid-walk, cannot be told about.
+    /// #2838: a claude whose children cannot be read, as one gone during the read, cannot be told
+    /// about, and neither can a box with no /proc.
     #[test]
     fn bg_under_cannot_tell_without_a_children_file() {
         let r = fake_proc(&[("11", &[""])]);
@@ -4978,14 +5019,18 @@ mod tests {
             bg_at(&r, "10"),
             BgTree::CannotTell("the processes under its claude cannot be read".into())
         );
+        let r = fake_proc(&[("10", &[""])]);
+        std::fs::remove_dir_all(r.join("self")).unwrap();
+        assert_eq!(bg_at(&r, "10"), BgTree::CannotTell("there is no /proc to read".into()));
     }
 
-    /// #2838: a process under the claude whose stat cannot be read, or names no session, cannot be
-    /// told about either.
+    /// #2838: a child whose stat cannot be read for another cause than its end (here a folder where
+    /// the file goes), or names no session, cannot be told about.
     #[test]
     fn bg_under_cannot_tell_a_stat_it_cannot_read() {
         let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);
         fake_stat(&r, &[("10", "10")]);
+        std::fs::create_dir(r.join("11/stat")).unwrap();
         let why = "the stat of process 11 under its claude cannot be read";
         assert_eq!(bg_at(&r, "10"), BgTree::CannotTell(why.into()));
         let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);

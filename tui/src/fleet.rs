@@ -651,10 +651,11 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// restarts whatever the mark reads. The ways through the account mod restart nothing and read no
 /// mark.
 ///
-/// #2838: auto mode's restart also leaves a claude that may still run a background command, read
-/// from /proc after the second read and right before the restart ([`crate::data::bg_tree`],
-/// [`bg_left`]): a hook state says nothing of one after a turn that failed on a limit. A command
-/// started between that read and respawn-pane is not seen. A person's restart reads no tree.
+/// #2838: after a turn that ended in an error, auto mode's restart also leaves a claude that may
+/// still run a background command, read from /proc after the second read and right before the
+/// restart ([`crate::data::bg_tree`], [`bg_left`]): no `Stop` counted them, as one does after a
+/// turn that ended well. A command started between that read and respawn-pane is not seen. A
+/// person's restart reads no tree.
 fn accounts_switch(
     pane: &str,
     by: Asker,
@@ -781,9 +782,13 @@ fn accounts_switch(
             let mut args = switch_args(pane, &next, &path, set, &crate::panel::request::claude_path(), &none)?;
             args.extend(crate::data::forget_claude(pane));
             // #2838: auto mode leaves a claude that may still run a background command, read from
-            // /proc right before the restart. The account mod's ways restart nothing and read none.
+            // /proc right before the restart, after a turn that ended in an error alone: after a
+            // Stop its hooks' count of background shells holds it (Pane::busy). The claude must be
+            // the one its @cockpit_claude_pid names. The account mod's ways restart nothing and read
+            // none.
             if by == Asker::Auto
-                && let Some(why) = bg_left(&crate::data::bg_tree(&p.pid))
+                && p.doubt() == Some(Doubt::Error)
+                && let Some(why) = bg_left(&crate::data::bg_tree(&p.pid, claude_named(pane).as_deref().unwrap_or("")))
             {
                 return Err(format!("{pane} was not restarted under {next}: {why}").into());
             }
@@ -1490,6 +1495,12 @@ fn draft_left(read: Option<&str>) -> String {
 fn draft_read(pane: &str) -> Option<String> {
     let read = format!("#{{{}}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{@panestate}}", crate::data::DRAFT);
     crate::data::tmux(&["display-message", "-p", "-t", pane, read.as_str()])
+}
+
+/// #2838: the claude `pane`'s `@cockpit_claude_pid` names, from one [`draft_read`], or `None` when
+/// tmux gave no answer.
+fn claude_named(pane: &str) -> Option<String> {
+    draft_fields(draft_read(pane).as_deref()).map(|(_, claude, _)| claude.to_string())
 }
 
 /// #2673: the three fields of `read` ([`draft_read`]), or `None` for no answer or fewer fields.
