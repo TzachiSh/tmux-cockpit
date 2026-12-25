@@ -2404,50 +2404,63 @@ fn the_footer_and_the_help_list_the_extras() {
     );
 }
 
-/// #1725: the switch is offered, and on the footer, only on a claude whose turn is over, done or
-/// error, the rule `accounts switch` moves a pane by. It exits at once with `switch %N`, with no
-/// confirm, and with the account the tile showed for the wrapper to pass as `--seen` (#2695). A
-/// pane the board names no account for is refused with a note. Anywhere else it is not listed, and
-/// the key leaves its note.
+/// #1725, #2671: the switch is offered, and on the footer, only on a claude that `Pane::busy` does
+/// not hold for a person, the rule `accounts switch` moves a pane by. On a done claude it exits at
+/// once with `switch %N`, with no confirm, and with the account the tile showed for the wrapper to
+/// pass as `--seen` (#2695). One it doubts, with an error, no state from its hooks (a fresh claude
+/// that has had no prompt, or one after Esc) or a done only the transcript gave, asks the owner's
+/// question first when the switch's first pick is a restart, and asks nothing when it is not, as
+/// through the account mod. A pane the board names no account for is refused with a note. Anywhere
+/// else it is not listed, and the key leaves its note.
 #[test]
 fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     let e = EXTRAS.iter().find(|e| e.verb == "switch").unwrap();
     let g = Glyphs::unicode();
     let listed = |p: &Pane| board::hints_on(&g, false, Focus::Agent(false), p).contains(&(e.key.to_string(), e.label.to_string()));
-    for state in ["done", "error"] {
-        let mut p = pane("%5", "api:0", "server", state);
-        p.account = Some("2".into());
-        assert!((e.offered)(&p) && listed(&p), "{state}");
-        assert!(board::Confirm::open(e, &p).is_none(), "{state}: no confirm");
-        assert_eq!(board::refused(e, &p), None, "{state}");
-        let want = board::Exit {
-            line: "switch %5".into(),
-            expect: Some("2".into()),
-        };
-        assert_eq!(board::at_once(e, &p), want, "{state}");
+    let mut done = pane("%5", "api:0", "server", "done");
+    done.account = Some("2".into());
+    assert!((e.offered)(&done) && listed(&done), "done");
+    assert!(board::Confirm::open(e, &done).is_none(), "done: no confirm");
+    assert_eq!(board::ask_before_restart(&done, || unreachable!()), None, "done: no pick read");
+    assert_eq!(board::refused(e, &done), None, "done");
+    let want = board::Exit {
+        line: "switch %5".into(),
+        expect: Some("2".into()),
+        confirmed: false,
+    };
+    assert_eq!(board::at_once(e, &done), want, "done");
+    let mut guessed = done.clone();
+    guessed.state_from_transcript = true;
+    for (p, what) in [
+        (pane("%5", "api:0", "server", "error"), "an error"),
+        (pane("%5", "api:0", "server", ""), "no state from its hooks"),
+        (guessed, "a done the hooks did not set"),
+    ] {
+        assert!((e.offered)(&p) && listed(&p), "{what}");
+        assert_eq!(
+            board::ask_before_restart(&p, || true).as_deref(),
+            Some(SWITCH_ASK),
+            "{what}: a restart"
+        );
+        assert_eq!(board::ask_before_restart(&p, || false), None, "{what}: through the mod");
     }
     let none = pane("%5", "api:0", "server", "done");
     assert_eq!(
         board::refused(e, &none).as_deref(),
         Some("✕ nothing done: api:0 has no account to check, switch not sent")
     );
-    for state in ["running", "needs-input", ""] {
+    for state in ["running", "needs-input"] {
         let p = pane("%5", "api:0", "server", state);
         assert!(!(e.offered)(&p) && !listed(&p), "{state:?}");
     }
     let mut shell = pane("%5", "api:0", "server", "done");
     shell.cmd = "bash".into();
     assert!(!(e.offered)(&shell) && !listed(&shell), "a pane whose claude is gone");
-    // the transcript gave this done, not the hooks: `accounts switch` does not read the pane's own
-    // session transcript
-    let mut guessed = pane("%5", "api:0", "server", "done");
-    guessed.state_from_transcript = true;
-    assert!(!(e.offered)(&guessed) && !listed(&guessed), "a done the hooks did not set");
-    assert_eq!(
-        e.not_here,
-        "switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running"
-    );
+    assert_eq!(e.not_here, "switch needs a claude with no turn or background work running");
 }
+
+/// #2671: `m`'s question, the owner's words.
+const SWITCH_ASK: &str = "A background command may still be running. Claude would lose track of it. Restart anyway?";
 
 /// #1984: `m` is not offered on a claude whose background subagents still run, which a restart
 /// would end, by the rule the badge counts running ones by: a subagent file that says one runs,
@@ -2542,7 +2555,8 @@ fn y_writes_the_verb_and_the_expected_name() {
         c.exit(),
         board::Exit {
             line: "kill %3".into(),
-            expect: Some("%3 @3".into())
+            expect: Some("%3 @3".into()),
+            confirmed: true,
         }
     );
     // #288: `R` is gone; an entry with no confirm still exits at once
@@ -2552,7 +2566,7 @@ fn y_writes_the_verb_and_the_expected_name() {
         label: "zap",
         help: "",
         verb: "zap",
-        confirm: None,
+        confirm: |_| None,
         expect: None,
         checks: "",
         offered: |_| true,
@@ -2563,7 +2577,8 @@ fn y_writes_the_verb_and_the_expected_name() {
         board::at_once(&r, &id(&ps, "%3")),
         board::Exit {
             line: "zap %3".into(),
-            expect: None
+            expect: None,
+            confirmed: false,
         }
     );
     // the expected value lands beside the action file, as one line
@@ -3357,8 +3372,8 @@ fn a_refresh_while_asked_holds_ended() {
 }
 
 /// #1725: D18 holds where a state came from with the state. A `done` the transcript gave stays the
-/// transcript's when the hooks set `running` under the confirm, so the held row is not offered `m`,
-/// which `accounts switch` would refuse, while it shows after `n` or esc.
+/// transcript's when the hooks set `running` under the confirm, so `m` on the held row asks first,
+/// as `accounts switch` doubts it (#2671), while it shows after `n` or esc.
 #[test]
 fn a_refresh_while_asked_holds_where_the_state_came_from() {
     let mut old = named();
@@ -3374,9 +3389,14 @@ fn a_refresh_while_asked_holds_where_the_state_came_from() {
         ..held.clone()
     };
     assert!(board::switchable(&hooks), "the held row is a claude whose turn is over");
+    assert_eq!(
+        board::ask_before_restart(&hooks, || true),
+        None,
+        "a done the hooks set asks nothing"
+    );
     assert!(
-        !board::switchable(&held),
-        "the held done is the transcript's, which the switch refuses"
+        board::switchable(&held) && board::ask_before_restart(&held, || true).is_some(),
+        "the held done is the transcript's, which the switch doubts: m asks before a restart"
     );
 }
 
@@ -3437,7 +3457,8 @@ fn o_writes_resume_and_the_session_id() {
         board::at_once(o, &p),
         board::Exit {
             line: "resume %3".into(),
-            expect: Some(SID.into())
+            expect: Some(SID.into()),
+            confirmed: false,
         }
     );
     let mut live = p.clone();

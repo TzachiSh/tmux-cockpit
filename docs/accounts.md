@@ -261,9 +261,10 @@ no word on whether <b> is logged in, as <why>`, and no other account is tried. T
 after the restart's other refusals and before the switch writes anything. Each account asked can
 take up to 10 s, and the board's `m` shows `cockpit: checking the login of <b> (up to 10 s)` while
 it waits. Since the pane can change in that time, the switch reads it once more right before it
-writes, and moves nothing when its claude started working, was restarted by another switch, or
-is on another account than when the switch first read it. Its line then says which, and ends
-`nothing changed`.
+writes, and moves nothing when its claude started working, by the same between-turns rule and for
+the same asker as the first read, a claude it first read as done that has no state or `error`
+by then included (#2671), was restarted by another switch, or is on another account than when the
+switch first read it. Its line then says which, and ends `nothing changed`.
 
 A restart, a start from the picker, the board's `o` and a layout restore refuse an account whose
 `settings.json`, or Claude Code's managed settings in `/etc/claude-code/`
@@ -288,20 +289,32 @@ folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpi
 and the new claude starts in that folder. Until the new claude's hooks run, the tile shows no state
 and names no account, and a layout save records no config dir for the pane.
 
-It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
-hits its limit ends, and none of whose background subagents still runs, since a restart would
-lose a turn still running and end those subagents, and through the account mod one turn's
-requests go out on one account. Otherwise it moves nothing and says why. The
-reasons include no pool, the pane's account left out of it, no other account open or logged in,
-a login check with no answer, a reading it cannot read, a pane that is busy, still runs
-background subagents or has subagent files it cannot read, runs no claude or has no account
-(`?`), and a folder tmux could not enter.
+It moves only a claude between turns, and none of whose background subagents still runs, since
+a restart would lose a turn still running and end those subagents, and through the account mod
+one turn's requests go out on one account. Its hooks' `done` is between turns, and so, for auto
+mode, is their `error`, which is how a turn that hits its limit ends. Auto mode moves nothing
+else. For the switch by hand and the board's `m`, a claude whose hooks set no state, or `error`,
+may still run a background command: Esc fires no `Stop` to count them in `@cockpit_bg`, nor
+does a claude that has had no prompt yet, and a turn that ends in an error fires `StopFailure`,
+which counts none either (#2671). Such a claude moves through the account mod, which ends nothing,
+at once. Before a restart the board's `m` asks "A background command may still be running.
+Claude would lose track of it. Restart anyway?", and `y` restarts it. A fresh claude that has
+had no prompt yet is asked about too, as cockpit cannot tell it from one whose turn Esc cut. The
+switch by hand restarts one only with `--yes`, and without it says why, exits 1 and changes
+nothing. A restart ends the processes in claude's own process group; a command started in a
+group of its own, or with `setsid`, outlives it, and claude loses track of it. A claude whose
+last `Stop` counted tasks that hold its turn (`@cockpit_bg`) stays whatever its state, `done`
+included, and `--yes` does not move it: that work is known to run, so the switch refuses with
+`%N has background tasks that hold its turn: switch it once they are done`. Otherwise it moves
+nothing and says why, and what to do next. The reasons include no pool, the pane's account left
+out of it, no other account open or logged in, a login check with no answer, a reading it cannot
+read, a pane that is busy, still runs background subagents or has subagent files it cannot read,
+runs no claude or has no account (`?`), and a folder tmux could not enter.
 
-The board's `m` runs the same switch on the selected agent. Its footer lists the key only
-on a claude whose hooks say its turn is over, as the switch does not read the pane's own session
-transcript, and a refusal stays on the footer until a key. The pane keeps its id, and the board
-comes back with it selected. The board's note is the last line the switch wrote on stderr, with
-the pane's label in place of its id:
+The board's `m` runs the same switch on the selected agent. Its footer lists the key only on a
+claude the switch would not refuse by that rule, and a refusal stays on the footer until a key.
+The pane keeps its id, and the board comes back with it selected. The board's note is the last
+line the switch wrote on stderr, with the pane's label in place of its id:
 
 - `✓ cockpit: <label> is billed to <b> through the account mod` after a bill.
 - `✓ cockpit: <label> is billed to its login account <b> again` for a pick that is the pane's

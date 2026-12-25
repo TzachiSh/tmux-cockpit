@@ -507,9 +507,10 @@ that `Stop`. `SessionStart`,
 `SessionEnd` and a restart by `accounts switch` clear it too, and the
 idle notification keeps it. A turn cut
 with Esc fires no `Stop`, so nothing writes the count again after that
-prompt. Its one reader is the idle notification (`idle_prompt`): while
+prompt. It has two readers. The idle notification (`idle_prompt`): while
 `@cockpit_bg` is set it leaves the pane as it is, where it would otherwise go
-idle. Claude Code sends that notification 60 s after a `Stop` while a shell
+idle. And the account switch by hand and the board's `m`, through `Field::Bg`
+(#2671): a claude is moved only while the count is unset. Claude Code sends that notification 60 s after a `Stop` while a shell
 still runs (measured), and the shell's end wakes the session after it. Since the count
 takes subagents too, a pane that background subagents hold stays `running`
 through the idle notification as well. Before #1561 it went idle after 60 s.
@@ -535,7 +536,9 @@ The known cost: a prompt typed while a shell still runs, then Esc, leaves no
 count, so the idle notification sends the pane idle while the shell runs on,
 and the shell's end wakes the session and turns it `running` again. That is
 how such a pane behaved before #1561. It shows less than is true, never a pane
-stuck on `running`.
+stuck on `running`. For the switch the missing count would read as no task at
+all, so before it restarts a claude with no state the board asks, and the
+switch by hand restarts one only with `--yes` (#2671).
 
 The bar's fleet summary, `#{E:@cockpit_fleet}`, ends with `✦N`, the sum over
 every agent pane, in the running colour. It is empty at 0 and hidden in touch
