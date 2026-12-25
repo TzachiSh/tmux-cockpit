@@ -886,7 +886,8 @@ starts from `agent-state sweep`: the config load runs one, and so does every win
 pane change (`window-linked`, `pane-exited`, `session-closed` and the rest), after the
 debounce, so a burst starts one. An agent-view notification starts it too. A start is a
 compare-and-set on the slot, so a second one exits. It stays for as long as the server
-does and leaves when the server goes. It does not leave when no job exists, because
+does and leaves when the server goes, unless a start replaces it (below). It does not leave
+when no job exists, because
 nothing a job does can start it again, and an agent that begins a viewer in a shell
 fires no window event. `@cockpit_bg_poll` is the seconds between its ticks, 10 when
 unset. An empty, invalid or `0` value, or one past 2^64 - 1, is 10. `@cockpit_bg_poll off`
@@ -900,6 +901,21 @@ holds it, else `tmux-cockpit/tui.log` in the server's state folder (#2544). With
 or no state folder, it runs no poller and says why in `@cockpit_poll_err` (below).
 The default poller also runs the timed layout save every `@cockpit_layout_interval` minutes
 (docs/layouts.md, "Layout saves"), from the same one tmux read a tick.
+A start also replaces a poller that runs a board an update replaced (#2844). Such a poller's
+`/proc/<pid>/exe` names a file with no name left on disk, as the update put a new file at the
+board's path. The start counts it only when the file at `COCKPIT_TUI_BIN` is
+the one the start itself runs, so a board still being written, or a path that names no file,
+replaces nothing. A board at another path, as another checkout's, leaves a poller alone while
+its file is still on disk. No signal is sent: the new poller's claim takes the slot, and the old
+one sees another pid there at its next tick and leaves, within `@cockpit_bg_poll` seconds.
+Its release leaves the new poller's slot and wake FIFO alone, and takes back a read error it
+wrote, which the new poller never wrote (#2009). That take-back is the old binary's own code, so
+it holds from the update after this one on. The two can overlap for longer than those seconds.
+A tick whose interval read or pane list gets no answer from tmux ends before it reads the slot,
+so an old poller whose reads keep getting no answer runs on until one is answered. The leaving
+holds for a poller built since #2361, whose tick reads its slot. A board on a file system that
+keeps an open file's name after its removal, as NFS does with its `.nfs` files, keeps a link,
+so a poller of it is not seen as replaced.
 
 **One poller per config dir.** A pane's hooks run with the `CLAUDE_CONFIG_DIR` its `claude`
 uses, so each hook records it on the pane as `@cockpit_cfg`, and a pane on another dir is
@@ -1035,9 +1051,9 @@ cause end, and only while the option holds that exact text, so no writer takes b
 
 - A read error goes at the next good read of a poller that holds it, the one that said it or one
   that started while it was set and took it on so as not to say it again, and when that poller
-  leaves while the slot is still its own (#2009). A poller whose read still fails puts its read
-  error back, not said again, at its next failing tick if the slot is empty then, and never over
-  another writer's message (#1997). So a read error whose cause lasts comes back at the next
+  leaves after a tick, the slot its own or another's (#2009, #2844). A poller whose read still
+  fails puts its read error back, not said again, at its next failing tick if the slot is empty
+  then, and never over another writer's message (#1997). So a read error whose cause lasts comes back at the next
   failing tick when another poller takes the same text back, by a good read or by leaving, a dir
   poller that took on the default poller's at its start among them. One left by a poller killed
   with no release stays until a poller started later takes it on and reads well. A read error
