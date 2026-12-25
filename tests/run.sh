@@ -1371,7 +1371,8 @@ is "#2774: a check whose o: answer keeps its end but loses the mark at each read
 # test's own: the test's && stops at its first false operand (format.c format_bool_op_n), so in
 # a needs-input pane every operand is read, the last false, and the queue arm sets one option:
 # that if-shell's count less 2 is the test's own. The real arm, cut at the same J, must deliver
-# once. A tmux on which no cut of the control lands skips both rows and says so.
+# once. When no cut of the control lands, both rows are red on tmux 3.8, the floor, and skip,
+# saying so, on any other tmux.
 dqstep 1000000 dqwalk needs-input cnin
 dqq=$(awk '$2 == "if-shell" { print $1; exit }' "$DQD/wcl")
 dqstep 1000000 dqwalk done cdone
