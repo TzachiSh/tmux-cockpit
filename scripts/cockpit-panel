@@ -109,7 +109,7 @@ spid=$(tmux display -p '#{pid}' 2>/dev/null) saved='' dropped=''
 case "$spid" in ''|*[!0-9]*) ;; *) saved="$HDIR/$spid-${PANE#%}.state" ;; esac
 if [ -n "$saved" ] && [ -d "$HDIR" ]; then
     # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it
-    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' \) -mmin +1440 \
+    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' \) -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
     # This server's other panes: one that is gone can never be brought back.
     for s in "$HDIR/$spid-"*.state; do
@@ -128,7 +128,7 @@ if [ -n "$saved" ] && [ -d "$HDIR" ]; then
             124) log "label %$n gave no answer within its bound; its hidden panel stays"
                  continue ;;
         esac
-        rm -f "$s" "${s%.state}.wd" && dropped="$dropped %$n"
+        rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" && dropped="$dropped %$n"
     done
 fi
 # A private 0700 directory: a name beside a mktemp file in a shared /tmp is
@@ -146,7 +146,7 @@ buf="cockpit-panel-$$"
 # The action, run the way the binary asked; `last` says how it went, for a resume.
 act() {
     # One line, `<verb> <pane-id>`; see cockpit-board for why the read is shaped so.
-    local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' err n i rc
+    local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
     [ -z "$rest" ] || bad=1
@@ -167,36 +167,53 @@ act() {
         last="failed:COCKPIT_READONLY is set; nothing sent"
         return 0
     fi
-    # The answer was written for what the pane ran at capture time; a Claude Code
-    # that exited since would take the prose as shell input.
-    read -r want 2>/dev/null < "$f.cmd"
-    now=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
-    if [ -z "$want" ] || [ "$now" != "$want" ]; then
-        said fail "cockpit: the pane now runs ${now:-nothing}, not ${want:-?}; nothing sent"
-        log "$target now runs [$now], not [$want]; nothing sent"
-        last="failed:the pane now runs ${now:-nothing}, not ${want:-?}"
-        return 0
-    fi
-    # The same command in another folder is another session or repo (#1344). The folder is the
-    # pane's work folder, the board's (pane_workdir, #2247). A pane gone since the check above
-    # has none, and is named as gone; a cockpit-tui workdir that timed out or failed is named so
-    # (#2640).
-    nwd=$(pane_workdir "$target"); rc=$?
-    if [ "$rc" -ne 0 ]; then
-        why=$(pane_no_dir "$rc" "$target")
-        said fail "cockpit: $why; nothing sent"
-        log "$target: $why; nothing sent"
-        last="failed:$why"
-        return 0
-    fi
-    if [ "$nwd" != "$wd" ]; then
-        said fail "cockpit: the pane's folder is now ${nwd:-?}, not ${wd:-?}; nothing sent"
-        log "$target folder is now [$nwd], not [$wd]; nothing sent"
-        last="failed:the pane's folder is now ${nwd:-?}, not ${wd:-?}"
-        return 0
+    n=$(strip | wc -m)
+    if [ -n "$cid" ]; then
+        # #2875: the panel opened on a claude its hooks named and in front of its terminal, so it
+        # pastes into that claude in the same session while it is still in front, whatever its
+        # folder now: a working claude moves its folder with each cd.
+        how='same claude'
+        why=$(claude_ask "$target" "$cid"); rc=$?
+        [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc" "$target")
+        if [ "$rc" -ne 0 ]; then
+            said fail "cockpit: $why; nothing sent"
+            sent_log "$why; nothing sent"
+            last="failed:$why"
+            return 0
+        fi
+    else
+        how='old checks'
+        # The answer was written for what the pane ran at capture time; a Claude Code
+        # that exited since would take the prose as shell input.
+        read -r want 2>/dev/null < "$f.cmd"
+        now=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
+        if [ -z "$want" ] || [ "$now" != "$want" ]; then
+            said fail "cockpit: the pane now runs ${now:-nothing}, not ${want:-?}; nothing sent"
+            sent_log "it now runs [$now], not [$want]; nothing sent"
+            last="failed:the pane now runs ${now:-nothing}, not ${want:-?}"
+            return 0
+        fi
+        # The same command in another folder is another session or repo (#1344). The folder is the
+        # pane's work folder, the board's (pane_workdir, #2247). A pane gone since the check above
+        # has none, and is named as gone; a cockpit-tui workdir that timed out or failed is named so
+        # (#2640).
+        nwd=$(pane_workdir "$target"); rc=$?
+        if [ "$rc" -ne 0 ]; then
+            why=$(pane_no_dir "$rc" "$target")
+            said fail "cockpit: $why; nothing sent"
+            sent_log "$why; nothing sent"
+            last="failed:$why"
+            return 0
+        fi
+        if [ "$nwd" != "$wd" ]; then
+            said fail "cockpit: the pane's folder is now ${nwd:-?}, not ${wd:-?}; nothing sent"
+            sent_log "its folder is now [$nwd], not [$wd]; nothing sent"
+            last="failed:the pane's folder is now ${nwd:-?}, not ${wd:-?}"
+            return 0
+        fi
     fi
     if ! err=$(strip | tmux load-buffer -b "$buf" - 2>&1); then
-        log "load-buffer failed for $target: ${err:-no error text}"
+        sent_log "load-buffer failed: ${err:-no error text}"
         said fail "cockpit: could not load the paste buffer; nothing sent to $(label_ask "$target")"
         last="failed:could not load the paste buffer"
         return 0
@@ -205,20 +222,20 @@ act() {
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
     if ! err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1); then
         tmux delete-buffer -b "$buf" 2>/dev/null
-        log "paste-buffer failed for $target: ${err:-no error text}"
+        sent_log "paste-buffer failed: ${err:-no error text}"
         lbl=$(label_ask "$target")
         said fail "cockpit: could not paste into $lbl; nothing sent"
         last="failed:could not paste into $lbl"
         return 0
     fi
     last=ok
+    sent_log ok
     # #365 child 5: the refs went with this text, so the basket is spent; cleared
     # only when it still holds what was sent (a viewer may have added since)
     if [ -s "$f.basket" ] && ! basket_clear "$target" "$f.basket"; then
         log "the basket of $target changed since the send; kept"
     fi
     if [ "$verb" != send ]; then
-        n=$(strip | wc -m)
         said ok "cockpit: inserted $((n)) chars into $(label_ask "$target")"
         return 0
     fi
@@ -235,6 +252,33 @@ act() {
 }
 # Stripped again on the way: the binary already did, but this is what reaches the pane.
 strip() { LC_ALL=C tr -d '\000-\010\013-\037\177' < "$f.text"; }
+# #2875: cockpit-tui panel-claude, bounded as workdir is: the claude the pane runs as the panel
+# opens, or with that line, whether it still runs it at the send, its why on stdout when not.
+PANEL_CLAUDE_BOUND=3
+claude_ask() {                # <pane> [<seen>]
+    bound "$PANEL_CLAUDE_BOUND" "$BIN" panel-claude "$@" </dev/null 2>/dev/null
+}
+# Why claude_ask gave no answer, from its status: past its bound is a refusal, never a yes.
+claude_no() {                 # <status> <pane>
+    case $1 in
+        4) printf 'the pane %s is gone' "$2" ;;
+        3) printf 'tmux did not say which claude the pane %s runs' "$2" ;;
+        124) printf 'cockpit-tui panel-claude took over %s s for the pane %s' \
+                 "$PANEL_CLAUDE_BOUND" "$2" ;;
+        # as pane_no_dir's 5: a board at TUI_MIN built before panel-claude exits 2 for it
+        *) stale_fix
+           printf 'cockpit-tui panel-claude did not answer as the plugin needs for the pane %s: %s' \
+               "$2" "$REPLY" ;;
+    esac
+}
+# #2875: one log line per send: the pane, the verb, the characters, which test it took, and ok or
+# why. Never the text.
+# Control characters in a folder's name are written as escapes, so the line stays one line.
+sent_log() {
+    local s=${1//\\/\\\\}
+    s=${s//$'\n'/\\n}; s=${s//$'\t'/\\t}; s=${s//$'\r'/\\r}
+    log "send $target: $verb, $n chars, $how: $(printf '%s' "$s" | LC_ALL=C tr '\000-\037\177' '?')"
+}
 
 # Steps stay open across actions: the binary leaves $f.state beside the action
 # line and is run again on it, in this same popup, until it exits with none.
@@ -258,6 +302,20 @@ else
     [ "${#resume[@]}" -eq 0 ] || log "no folder kept with the hidden panel of $PANE; taking now's"
     wd=$(pane_workdir "$PANE"); rc=$?
     [ "$rc" -eq 0 ] || { tell "cockpit: $(pane_no_dir "$rc" "$PANE")"; exit 0; }
+fi
+# #2875: the claude the answer is for, read before the panel's first paint: a resumed panel's is
+# the one it was opened on, kept beside its state as its folder is. A hide from before #2875
+# keeps none, so its send takes the checks of the command and the folder, as a pane does whose
+# claude its hooks did not name.
+cid='' cidf=${saved:+${saved%.state}.claude}
+if [ "${#resume[@]}" -gt 0 ]; then
+    if [ -f "$cidf" ] && mv -f "$cidf" "$d/resume.claude" 2>/dev/null; then
+        IFS= read -r cid < "$d/resume.claude"
+    fi
+    [ -n "$cid" ] || log "no claude kept with the hidden panel of $PANE; its send takes the old checks"
+else
+    cid=$(claude_ask "$PANE"); rc=$?
+    [ "$rc" -eq 0 ] || { tell "cockpit: $(claude_no "$rc" "$PANE")"; exit 0; }
 fi
 # the pane keeps one hidden panel: an ask opened beside it is told, so its ^Z refuses
 taken=''; [ "${#ask[@]}" -gt 0 ] && [ -n "$kept" ] && taken=1
@@ -297,6 +355,9 @@ while :; do
         fi
         if [ -n "$saved" ] && mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && mv -f "$f.state" "$saved"; then
             # the folder it was opened on goes with it (#1344)
+            rm -f "$cidf"
+            [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
+                log "could not keep the claude of the hidden panel of $PANE at [$cidf]"
             printf '%s' "$wd" > "$wdf" 2>/dev/null ||
                 log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
             # The key bound with the note "cockpit: panel", read from the binding as the
