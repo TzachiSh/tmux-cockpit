@@ -4,7 +4,7 @@
 //! No tmux and no sleep: every instant is an offset from one `Instant::now()`.
 use cockpit_tui::board::{self, Ask, Gone, Inbox, Job, Kind, PUSH_GAP, Pace, Reads, Sched};
 use cockpit_tui::board::{Snapshot, TICK, Turn, Want};
-use cockpit_tui::data::{ReadFail, TmuxError};
+use cockpit_tui::data::{Parts, ReadFail, TmuxError};
 use ratatui::layout::Rect;
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -312,6 +312,7 @@ fn snap_of(fresh: bool, fail: Option<ReadFail>) -> Snapshot {
         panes,
         pvs,
         took: ms(40),
+        parts: Parts::default(),
         fail,
         sessions,
         poll_err: String::new(),
@@ -357,11 +358,16 @@ fn a_failed_fetch_and_two_selections_are_one_failure() {
     assert!(!reads.lost(t + ms(30)), "no lost card after one failed read");
 }
 
+/// #2876: of fetches drained together the slowest is logged, with its own parts, not a faster
+/// fetch's after it.
 #[test]
 fn a_capture_drained_with_a_slow_fetch_does_not_hide_it() {
     let t = Instant::now();
-    let rest = [snap(false, true, 3)].into_iter();
-    let d = board::drain(snap(true, true, 900), rest, &mut Reads::new(t), t);
-    assert_eq!(d.fetched, Some(ms(900)));
+    let (mut first, mut fast) = (snap(true, true, 900), snap(true, true, 40));
+    (first.parts.options, fast.parts.rows) = (ms(700), ms(30));
+    let slow = first.parts;
+    let rest = [fast, snap(false, true, 3)].into_iter();
+    let d = board::drain(first, rest, &mut Reads::new(t), t);
+    assert_eq!(d.fetched, Some((ms(900), slow)), "the slow fetch's time and parts");
     assert!(!d.snap.fresh, "the newest snapshot is the one drawn");
 }
