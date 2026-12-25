@@ -94,7 +94,7 @@ reads. The lines:
   hook failed.
 - The same two lines for cockpit-tui's other reads, each named by its own words:
   `option read`, `poll scan`, `poll dirs`, `layout listing` (a save's, a
-  plan's or a restore's pane listing), `resume check`, `pane dirs` (goto's and
+  plan's, a restore's or `resume`'s pane listing), `pane dirs` (goto's and
   msg's list), `account panes` (the panes of one account), `fleet listing`
   (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
   which tmux-jump and agent-state's account-mod held read), `sessions listing`
