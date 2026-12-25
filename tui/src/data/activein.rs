@@ -266,8 +266,6 @@ pub(crate) fn repo_at(dir: &str) -> Option<(String, PathBuf)> {
     if !p.is_absolute() {
         return None;
     }
-    #[cfg(test)]
-    WALKS.with(|n| n.set(n.get() + 1));
     loop {
         if let Some(found) = git_dir(&p.join(".git")) {
             let g = found?;
@@ -285,8 +283,6 @@ fn toplevel(dir: &str) -> Option<String> {
 thread_local! {
     /// [`toplevel`]'s answers by folder, each with when it was found.
     static TOPS: RefCell<HashMap<String, (Instant, Option<String>)>> = RefCell::new(HashMap::new());
-    #[cfg(test)]
-    static WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// [`toplevel`] through the memory, at `now`: an answer younger than [`TTL`] stands.

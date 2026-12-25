@@ -7,29 +7,14 @@
 #[allow(dead_code)] // for its Scratch guard and write_exec only
 mod fake;
 
-use cockpit_tui::branch::{self, Ui};
-use cockpit_tui::data::branches::{self, Branch};
-use cockpit_tui::pick::Outcome;
-use cockpit_tui::theme::Theme;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
+use cockpit_tui::branch;
+use cockpit_tui::data::branches;
+
 use fake::Scratch;
-use ratatui::Terminal;
-use ratatui::backend::TestBackend;
-use ratatui::layout::Rect;
+
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-fn golden(name: &str, got: &str) {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
-    let path = format!("{dir}/{name}.txt");
-    if std::env::var("COCKPIT_BLESS").as_deref() == Ok("1") {
-        std::fs::write(&path, got).unwrap();
-        return;
-    }
-    let want = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing golden {path}; run COCKPIT_BLESS=1 cargo test"));
-    assert_eq!(want, got, "\n{name} changed:\n--- want ---\n{want}\n--- got ---\n{got}");
-}
 
 static N: AtomicUsize = AtomicUsize::new(0);
 
@@ -62,93 +47,6 @@ fn git(dir: &Path, date: &str, args: &[&str]) {
         .output()
         .unwrap();
     assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
-}
-
-/// main (newest) and, older, old, held and a shell-metacharacter name; a bare remote holding
-/// main and `only-remote`, fetched; a linked worktree on `held`.
-fn repo() -> (Scratch, Scratch, Scratch) {
-    let (r, rm, wt) = (Scratch::new(), Scratch::new(), Scratch::new());
-    git(&r.0, "2020-01-01T00:00:00Z", &["init", "-q", "-b", "main", "."]);
-    git(&r.0, "2020-01-01T00:00:00Z", &["commit", "-q", "--allow-empty", "-m", "init"]);
-    git(&r.0, "2020-01-02T00:00:00Z", &["branch", "old"]);
-    git(&r.0, "2020-01-02T00:00:00Z", &["branch", "feat/$(touch${IFS}x);`id`"]);
-    git(&r.0, "2020-01-02T00:00:00Z", &["branch", "held"]);
-    git(&r.0, "2020-01-03T00:00:00Z", &["commit", "-q", "--allow-empty", "-m", "second"]);
-    git(&rm.0, "2020-01-01T00:00:00Z", &["init", "-q", "--bare", "."]);
-    git(&r.0, "2020-01-01T00:00:00Z", &["remote", "add", "origin", rm.s()]);
-    git(&r.0, "2020-01-01T00:00:00Z", &["branch", "only-remote"]);
-    git(&r.0, "2020-01-01T00:00:00Z", &["push", "-q", "origin", "main", "only-remote"]);
-    git(&r.0, "2020-01-01T00:00:00Z", &["branch", "-q", "-D", "only-remote"]);
-    git(&r.0, "2020-01-01T00:00:00Z", &["fetch", "-q", "origin"]);
-    std::fs::remove_dir_all(&wt.0).unwrap();
-    git(&r.0, "2020-01-01T00:00:00Z", &["worktree", "add", "-q", wt.s(), "held"]);
-    (r, rm, wt)
-}
-
-fn names(bs: &[Branch]) -> Vec<&str> {
-    bs.iter().map(|b| b.name.as_str()).collect()
-}
-
-fn b(name: &str, remote: bool, age: &str) -> Branch {
-    Branch {
-        name: name.into(),
-        remote,
-        age: age.into(),
-        current: false,
-        elsewhere: None,
-    }
-}
-
-fn fixture() -> Vec<Branch> {
-    let mut v = vec![
-        b("main", false, "2 hours ago"),
-        b("feat/246-branch", false, "3 hours ago"),
-        b("fix/Left-Click", false, "2 days ago"),
-        b("wip/長い名前", false, "3 weeks ago"),
-        b("origin/release/0.2", true, "5 weeks ago"),
-    ];
-    v[0].current = true;
-    v[2].elsewhere = Some("/work/wt-fix".into());
-    v
-}
-
-fn ui(bs: Vec<Branch>) -> Ui {
-    Ui::new(".", bs, "on main · repo", &Theme::fixed().g, None)
-}
-
-const BIG: Rect = Rect::new(0, 0, 80, 24);
-
-fn press(u: &mut Ui, code: KeyCode, m: KeyModifiers) -> Outcome {
-    u.key(KeyEvent::new(code, m), BIG)
-}
-
-fn type_str(u: &mut Ui, s: &str) {
-    for c in s.chars() {
-        press(u, KeyCode::Char(c), KeyModifiers::NONE);
-    }
-}
-
-fn choose(u: &mut Ui) -> String {
-    match press(u, KeyCode::Enter, KeyModifiers::NONE) {
-        Outcome::Choose(k) => String::from_utf8(k).unwrap(),
-        o => panic!("not chosen: {o:?}"),
-    }
-}
-
-fn draw(w: u16, h: u16, u: &Ui) -> String {
-    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-    t.draw(|f| branch::draw(f, f.area(), u, &Theme::fixed())).unwrap();
-    t.backend().to_string()
-}
-
-fn shot(name: &str, w: u16, h: u16) {
-    let mut u = ui(fixture());
-    u.feed(
-        "main".into(),
-        "* dea82ca (HEAD -> main) Merge pull request #238\n|\\\n| * 3f1c2d0 Add a Rust picker\n|/\n* 9b8a7c6 Initial commit\n",
-    );
-    u.pick.clamp(Rect::new(0, 0, w, h));
-    golden(name, &draw(w, h, &u));
 }
 
 // --- #228: the popup runs switch, track and create itself ----------------------

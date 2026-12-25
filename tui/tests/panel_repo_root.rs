@@ -1,6 +1,6 @@
 //! #1352: the `<repo>` block's path probe answers only for paths under the repo's
 //! root, and the block names its checkout kind. Each test makes its own temp folders.
-use cockpit_tui::panel::capture::{Repo, repo_state_within};
+use cockpit_tui::panel::capture::repo_state_within;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::Duration;

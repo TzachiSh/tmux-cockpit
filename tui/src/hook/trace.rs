@@ -565,53 +565,7 @@ fn placeless(l: &Line) -> usize {
 #[cfg(test)]
 pub(in crate::hook) mod tests {
     use super::*;
-    use crate::hook::Verb;
-    use crate::hook::event::read;
 
     /// The examples' session, as a payload sends it.
     pub(in crate::hook) const SESSION: &str = "3fd5f063-a82e-4ed9-9645-b1d2864fe1a3";
-    /// The examples' prompt, as a payload sends it.
-    const PROMPT: &str = "550e8400-e29b-41d4-a716-446655440000";
-    /// 2026-12-06T05:05:57Z, the examples' second.
-    const AT: u64 = 1_796_533_557;
-    /// The canary's panic, at its place in the crate's `src/`.
-    const CANARY_AT: &str = "src/hook/plugins/canary.rs:29:9";
-    /// A panic's place in a dependency's source, which no line writes.
-    const OUTSIDE: &str = "/usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.151/src/de.rs:2417:9";
-
-    fn ran(name: &'static str, us: u64, kept: &[Dir], dropped: &[Dir], fault: Option<Fault>) -> Ran {
-        Ran {
-            name,
-            us,
-            kept: kept.iter().copied().map(Scope::Files).collect(),
-            dropped: dropped.iter().copied().map(Scope::Files).collect(),
-            fault,
-            switch: Switch::On,
-        }
-    }
-
-    /// A call at the examples' second on the typed payload `ev` in `pane`, with its cut, time and
-    /// tmux calls.
-    fn call<'a>(ev: &'a HookEvent<'a>, pane: Option<&'a str>, (cut, us, tmux_calls): (bool, u64, u32)) -> Call<'a> {
-        Call {
-            ev,
-            pane,
-            now: AT,
-            cut,
-            us,
-            tmux_calls,
-        }
-    }
-
-    /// The line of `verb`'s call on the payload `p` in `pane`, with the call's cut, time and tmux
-    /// calls, and the records `ran`.
-    fn built(verb: Verb, p: &str, pane: Option<&str>, c: (bool, u64, u32), ran: &[Ran]) -> Option<String> {
-        let ev = read(verb, p.as_bytes()).expect("the payload types");
-        line(&call(&ev, pane, c), ran)
-    }
-
-    /// An example file as the writer writes it: one line, its keys in the file's order.
-    fn compact(text: &str) -> String {
-        serde_json::from_str::<Value>(text).expect("the example is JSON").to_string()
-    }
 }

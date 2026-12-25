@@ -7,8 +7,6 @@
 use super::{Facts, State, activein, first_line, rfc3339, transcript};
 use crate::ask::model::Ask;
 use serde_json::Value;
-#[cfg(test)]
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::{File, Metadata};
@@ -285,14 +283,6 @@ thread_local! {
     /// One per transcript path, like `TAILS`, and like it never evicted: a Track
     /// is small, its asks pruned to the 2 MB window.
     static TRACKS: RefCell<HashMap<String, Track>> = RefCell::new(HashMap::new());
-    #[cfg(test)]
-    static READ: Cell<u64> = const { Cell::new(0) };
-}
-
-/// Transcript bytes read on this thread so far: the delta read's audit.
-#[cfg(test)]
-pub(super) fn read_bytes() -> u64 {
-    READ.with(Cell::get)
 }
 
 impl Track {
@@ -320,8 +310,6 @@ impl Track {
         f.seek(SeekFrom::Start(from)).ok()?;
         let mut buf = Vec::new();
         f.take(self.len - from).read_to_end(&mut buf).ok()?;
-        #[cfg(test)]
-        READ.with(|r| r.set(r.get() + buf.len() as u64));
         if (buf.len() as u64) < back {
             return None;
         }

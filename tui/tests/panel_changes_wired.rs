@@ -6,12 +6,12 @@
 //! `claude`, each started by its full path, so no row reaches a real one.
 mod fake;
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::app::{App, QUICK, Tile, View};
+use cockpit_tui::panel::app::{App, Tile, View};
 use cockpit_tui::panel::capture::Capture;
-use cockpit_tui::panel::changes::{Changes, Collector, Gh, Note, Seen};
-use cockpit_tui::panel::changes::{mark_seen, read_seen, repo_key};
-use cockpit_tui::panel::look::{Looks, mark_at};
-use cockpit_tui::panel::prompts::EXPLAIN;
+use cockpit_tui::panel::changes::{Collector, Gh};
+use cockpit_tui::panel::changes::{mark_seen, repo_key};
+use cockpit_tui::panel::look::Looks;
+
 use cockpit_tui::panel::request::{Call, Effort};
 use cockpit_tui::panel::view::render;
 use cockpit_tui::theme::Theme;
@@ -28,7 +28,7 @@ use std::time::Duration;
 
 /// 2025-11-13T02:13:20Z: when the user last looked, in every row.
 const T0: u64 = 1_763_000_000;
-const SINCE: &str = "2025-11-13T02:13:20Z";
+
 /// The rig's clock while the panel collects.
 const T1: u64 = T0 + 100;
 
@@ -41,17 +41,9 @@ cat "$0.$1"
 exit "$(cat "$0.exit" 2>/dev/null || echo 0)"
 "#;
 
-/// A stand-in claude that reads the prompt and answers. A local Explain reads the folder,
-/// so the answer is claude's result event, the line a reading call's answer comes from
-/// (#1881).
-const ANSWERS: &str = "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"type\":\"result\",\"is_error\":false,\"result\":\"it is\"}'\n";
-
 /// A stand-in claude that keeps the prompt it was sent in the file beside it,
 /// `claude.in`, and answers as [`ANSWERS`] does.
 const KEEPS: &str = "#!/bin/sh\ncat > \"$0.in\"\nprintf '%s\\n' '{\"type\":\"result\",\"is_error\":false,\"result\":\"it is\"}'\n";
-
-/// What `<changes>` says when a collect under way gave no list (#1633).
-const NOT_IN: &str = "<changes>not in: the list of what changed did not come in time</changes>";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
@@ -71,17 +63,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
 fn commit(dir: &Path, msg: &str) -> String {
     git(dir, &["commit", "-q", "--allow-empty", "-m", msg]);
     git(dir, &["rev-parse", "HEAD"])
-}
-
-/// A commit that writes each of `files`, their folders made, and its full sha.
-fn commit_files(dir: &Path, msg: &str, files: &[&str]) -> String {
-    for f in files {
-        let p = dir.join(f);
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, format!("{msg}\n")).unwrap();
-    }
-    git(dir, &[&["add", "--"][..], files].concat());
-    commit(dir, msg)
 }
 
 fn short(sha: &str) -> String {
@@ -132,10 +113,6 @@ impl Rig {
         mark_seen(&self.store(), &self.key(), head, at).unwrap();
     }
 
-    fn read(&self) -> Option<Seen> {
-        read_seen(&self.store(), &self.key())
-    }
-
     fn key(&self) -> String {
         repo_key(self.repo.to_str().unwrap())
     }
@@ -177,11 +154,6 @@ impl Rig {
         self.app_with("bash", Duration::from_secs(20))
     }
 
-    fn starts(&self) -> usize {
-        let s = std::fs::read_to_string(self.bin.join("gh.started"));
-        s.map(|s| s.lines().count()).unwrap_or(0)
-    }
-
     /// A claude by its full path, with `body`.
     fn claude(&self, body: &str) -> Call {
         let bin = self.s.join("claude");
@@ -219,44 +191,6 @@ fn settle(a: &mut App) {
         std::thread::sleep(Duration::from_millis(5));
     }
     panic!("the list never came");
-}
-
-/// The call goes out and its answer lands.
-fn answered(a: &mut App, call: &Call) {
-    a.launch(call);
-    assert!(a.req.is_some(), "the call went out");
-    for _ in 0..6000 {
-        if a.poll() {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("no answer came");
-}
-
-/// Polls the panel as its loop does until the list is drawn: a count, never a clock.
-fn landed(a: &mut App) -> (String, Vec<String>) {
-    for _ in 0..6000 {
-        a.poll();
-        if let Some(s) = a.changes_shown() {
-            return s;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("the list never landed");
-}
-
-fn hold(r: &Rig) {
-    std::fs::write(r.bin.join("gh.hold"), "").unwrap();
-}
-
-fn release(r: &Rig) {
-    std::fs::remove_file(r.bin.join("gh.hold")).unwrap();
-}
-
-/// What the Answer draws atop the transcript: its heading and its lines.
-fn shown(head: &str, lines: &[String]) -> Option<(String, Vec<String>)> {
-    Some((head.to_string(), lines.to_vec()))
 }
 
 fn frame(a: &App, w: u16, h: u16) -> String {

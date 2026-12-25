@@ -147,62 +147,8 @@ pub(crate) fn in_plugin<R>(f: impl FnOnce() -> R + UnwindSafe) -> Result<R, Opti
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::os::fd::AsRawFd;
-    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::os::unix::process::CommandExt;
     use std::process::{Command, ExitStatus, Stdio};
-
-    fn worker() {
-        panic!("zz worker");
-    }
-
-    /// The pty of `tty`, `raw` and `open`, one set-up for the three. openpty makes it 24 by 80, and
-    /// TIOCSCTTY makes it the controlling terminal of this session leader, which `run`'s setsid leaves
-    /// with none. The `open` argument runs then, with the slave's fd. With `detach`, TIOCNOTTY gives
-    /// the terminal up again and sends SIGHUP to the foreground group (man 2const TIOCSCTTY). The pty
-    /// stays open, but with no controlling terminal an open of /dev/tty fails with ENXIO. Both fds
-    /// stay open for the process's life. A step that fails exits 4. Before any of it, an alarm bounds
-    /// the child: its SIGALRM ends a child stuck on the pty after 60 s, whose row is then red on that
-    /// status, where `run`'s wait would hold the suite until the CI job's 30 minutes ran out (man 2
-    /// alarm). The alarm stays with this process, as a process it forks does not inherit one.
-    fn on_pty<T>(open: impl FnOnce(libc::c_int) -> T, detach: bool) -> T {
-        // SAFETY: alarm only arms this process's own timer.
-        unsafe { libc::alarm(60) };
-        let (mut master, mut slave) = (0, 0);
-        let size = libc::winsize {
-            ws_row: 24,
-            ws_col: 80,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        // SAFETY: openpty writes two fds and reads the size; the null name and termios are allowed.
-        // TIOCSCTTY reads its int argument.
-        let taken = unsafe {
-            libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &size) == 0
-                && libc::ioctl(slave, libc::TIOCSCTTY, 0) == 0
-        };
-        if !taken {
-            std::process::exit(4);
-        }
-        let opened = open(slave);
-        // SAFETY: TIOCNOTTY takes no argument, on an fd of this session's terminal.
-        if detach && unsafe { libc::ioctl(slave, libc::TIOCNOTTY) } != 0 {
-            std::process::exit(4);
-        }
-        opened
-    }
-
-    /// The mode of the terminal on `fd`, as `raw` and `open` write it: `zz cooked` with canonical
-    /// input on, `zz raw` with it off.
-    fn pty_mode(fd: libc::c_int) -> &'static str {
-        // SAFETY: termios is plain integers, so all zeroes is a value of it.
-        let mut t: libc::termios = unsafe { std::mem::zeroed() };
-        // SAFETY: tcgetattr writes the terminal's settings into t, which it may borrow.
-        match unsafe { libc::tcgetattr(fd, &mut t) } {
-            0 if (t.c_lflag & libc::ICANON) != 0 => "zz cooked",
-            0 => "zz raw",
-            _ => "zz no termios",
-        }
-    }
 
     /// The test `child` of this binary run again with `PANICS_CHILD` set to `how`, in a session of
     /// its own and with no core file: its exit status, stdout and stderr.

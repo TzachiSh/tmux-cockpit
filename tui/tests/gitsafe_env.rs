@@ -65,12 +65,6 @@ impl Repo {
         (col(0), col(1), others.split(|b| *b == 0).filter(|p| !p.is_empty()).count() as u64)
     }
 
-    /// diffstat's exit status and its first three fields, with each of `env` set to 1.
-    fn diffstat(&self, env: &[&str]) -> (i32, Option<(u64, u64, u64)>) {
-        let pairs: Vec<(&str, &str)> = env.iter().map(|v| (*v, "1")).collect();
-        self.diffstat_with(&pairs)
-    }
-
     /// [`Repo::diffstat`] with `env` set on the child only, and the runner's own
     /// git config kept out, as [`Repo::git`] keeps it out of the reference.
     fn diffstat_with(&self, env: &[(&str, &str)]) -> (i32, Option<(u64, u64, u64)>) {
@@ -91,39 +85,6 @@ impl Drop for Repo {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-/// `A` (one line) and `a` (two) committed, then a plain `mv A B`: the count
-/// takes A's lines through `base_lines`, a `:(literal)A` pathspec.
-fn moved_capital_a(tag: &str) -> Repo {
-    let r = Repo::new(tag);
-    r.write("A", "1\n");
-    r.write("a", "1\n2\n");
-    r.commit();
-    std::fs::rename(r.0.join("A"), r.0.join("B")).unwrap();
-    r
-}
-
-/// `core` and `f` committed and each given a line, and an untracked sparse
-/// `Core` past the hashing cap: the diff runs with `:(exclude,literal)Core`.
-fn big_capital_core(tag: &str) -> Repo {
-    let r = Repo::new(tag);
-    r.write("core", "1\n");
-    r.write("f", "x\n");
-    r.commit();
-    r.write("core", "1\n2\n");
-    r.write("f", "x\ny\n");
-    std::fs::File::create(r.0.join("Core")).unwrap().set_len(33 * 1024 * 1024).unwrap();
-    r
-}
-
-/// `f` committed with one line and given a second: plain git counts `+1 -0`.
-fn one_line_added(tag: &str) -> Repo {
-    let r = Repo::new(tag);
-    r.write("f", "1\n");
-    r.commit();
-    r.write("f", "1\n2\n");
-    r
 }
 
 /// An executable at `.git/<name>` that touches `.git/<name>.ran` when run:
@@ -151,15 +112,4 @@ fn a_filter_from_config_parameters_inherited_never_runs() {
     let params = format!("'filter.envf.clean'='{clean}'");
     assert_eq!(r.diffstat_with(&[("GIT_CONFIG_PARAMETERS", &params)]), (0, Some(r.reference())));
     assert!(!ran.exists(), "the injected clean filter ran");
-}
-
-/// [`one_line_added`] with `f`'s committed blob replaced under `<base><blob>`
-/// by a three-line one: through it, plain git's `+1 -0` reads `+2 -3` (#730).
-fn blob_replaced_under(tag: &str, base: &str) -> Repo {
-    let r = one_line_added(tag);
-    let old = String::from_utf8(r.git(&["rev-parse", "HEAD:f"])).unwrap();
-    std::fs::write(r.0.join(".git/swap"), "x\ny\nz\n").unwrap();
-    let new = String::from_utf8(r.git(&["hash-object", "-w", ".git/swap"])).unwrap();
-    r.git(&["update-ref", &format!("{base}{}", old.trim()), new.trim()]);
-    r
 }

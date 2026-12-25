@@ -986,30 +986,7 @@ impl Poller {
 
 #[cfg(test)]
 mod tests {
-    use super::{File, STOP, Woke, alive, equals, jobs, key_of, pause, read_interval, replaced, slot_of, start_cmd, unmarked};
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::fd::{AsRawFd, OwnedFd};
-    use std::process::Stdio;
-    use std::sync::atomic::Ordering;
-    use std::sync::mpsc;
-    use std::time::{Duration, Instant};
-
-    /// [`jobs`]'s answer as lines: `W <worst> <name>`, then `M <pane> <id> <state> .<sessionId>
-    /// <name>` a bind, the "." keeping an empty sessionId a field.
-    fn run(json: &str, panes: &str) -> Option<Vec<String>> {
-        let j = jobs(json.as_bytes(), panes)?;
-        let mut l = vec![format!("W\t{}\t{}", j.worst, j.wname)];
-        l.extend(
-            j.binds
-                .iter()
-                .map(|b| format!("M\t{}\t{}\t{}\t.{}\t{}", b.pane, b.id, b.state, b.sid, b.name)),
-        );
-        Some(l)
-    }
-
-    fn job(id: &str, state: &str, name: &str, sid: &str) -> String {
-        format!(r#"{{"kind":"background","id":"{id}","state":"{state}","name":"{name}","sessionId":"{sid}"}}"#)
-    }
+    use super::start_cmd;
 
     /// The path and the dir are one sh word each, a quote reopened, and each # is doubled for
     /// run-shell's format pass. An = in the path stays, as no env reads it. COCKPIT_TUI_BIN is

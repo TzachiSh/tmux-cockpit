@@ -163,18 +163,6 @@ pub(in crate::hook) mod tests {
         fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    fn mode(p: &Path) -> u32 {
-        fs::metadata(p).unwrap().permissions().mode() & 0o777
-    }
-
-    fn row(name: &str, line: &str) -> Op {
-        Op::Append {
-            dir: Dir::Subs,
-            name: name.into(),
-            line: line.into(),
-        }
-    }
-
     /// An empty file at `p`, last written `days` before `now`.
     pub(in crate::hook) fn aged(p: &Path, now: u64, days: u64) {
         fs::write(p, "").unwrap();

@@ -77,15 +77,6 @@ impl Env {
             msg: None,
         }
     }
-
-    /// [`Env::state_home`] in the tmux pane `pane` of a server, for a test.
-    pub fn in_pane_of(state_home: &str, pane: &str) -> Env {
-        Env {
-            tmux: Some("/zz/default,1,0".into()),
-            pane: Some(pane.into()),
-            ..Env::state_home(state_home)
-        }
-    }
 }
 
 impl Env {

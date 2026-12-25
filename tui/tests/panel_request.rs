@@ -2,9 +2,8 @@
 //! `Call`, so nothing here touches the process environment.
 mod fake;
 
-use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, prompt_file, read_dir_ok};
-use cockpit_tui::panel::stream::Events;
-use std::os::unix::fs::PermissionsExt;
+use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
+
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -12,11 +11,6 @@ use std::time::Duration;
 /// A fork made while another test holds a fake open for writing carries that fd
 /// to its exec, and the fake then fails ETXTBSY: writes and spawns take turns.
 static FORK: Mutex<()> = Mutex::new(());
-
-fn spawn(call: &Call, system: &str, prompt: &str, model: &str) -> Request {
-    let _g = FORK.lock().unwrap_or_else(|e| e.into_inner());
-    Request::spawn(call, system, prompt, model)
-}
 
 fn spawn_with(call: &Call, p: &Profile, prompt: &str) -> Request {
     let _g = FORK.lock().unwrap_or_else(|e| e.into_inner());
@@ -32,25 +26,6 @@ fn until(mut f: impl FnMut() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(10));
     }
     false
-}
-
-/// Reaped, or a zombie its new parent has yet to reap: either way, not running.
-fn gone(pid: u32) -> bool {
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => stat.rsplit_once(") ").is_some_and(|(_, r)| r.starts_with('Z')),
-        Err(_) if Path::new("/proc/self").exists() => true,
-        // SAFETY: signal 0 delivers nothing; it only asks whether the pid exists.
-        Err(_) => (unsafe { libc::kill(pid as libc::pid_t, 0) }) != 0,
-    }
-}
-
-/// Fully reaped: the worker waited on it, so not even a zombie is left.
-fn reaped(pid: u32) -> bool {
-    if Path::new("/proc/self").exists() {
-        !Path::new(&format!("/proc/{pid}")).exists()
-    } else {
-        gone(pid)
-    }
 }
 
 struct Rig {
@@ -83,10 +58,6 @@ impl Rig {
     fn read(&self, name: &str) -> String {
         std::fs::read_to_string(self.dir.join(name)).unwrap_or_default()
     }
-
-    fn pid_file(&self, name: &str) -> Option<u32> {
-        self.read(name).trim().parse().ok()
-    }
 }
 
 impl Drop for Rig {
@@ -105,28 +76,6 @@ fn answer(req: &mut Request) -> Result<String, Fail> {
         "no answer in 10 s"
     );
     got.unwrap()
-}
-
-/// Where a redirect to an unquoted `dir` lands: the path cut at its first space.
-fn cut_at_space(dir: &Path) -> PathBuf {
-    PathBuf::from(dir.display().to_string().split(' ').next().unwrap())
-}
-
-/// A file's size and write time, `None` when it is absent: a write shows as a change.
-fn stamp(p: &Path) -> Option<(u64, std::time::SystemTime)> {
-    let m = std::fs::metadata(p).ok()?;
-    Some((m.len(), m.modified().ok()?))
-}
-
-/// Fails when `stray` changed since `before`, so a file some other run left
-/// there is not this fake's. One the fake made inside the temp dir is removed
-/// first, so a red run does not turn the next one red; one outside is left.
-fn assert_no_stray(stray: &Path, before: Option<(u64, std::time::SystemTime)>) {
-    let after = stamp(stray);
-    if before.is_none() && stray.starts_with(std::env::temp_dir()) {
-        let _ = std::fs::remove_file(stray);
-    }
-    assert_eq!(after, before, "the fake wrote {} beside its folder", stray.display());
 }
 
 // ---------------------------------------------------------------- profiles (#365)
@@ -303,25 +252,6 @@ fn every_read_only_profile_denies_the_secret_paths() {
 }
 
 // ------------------------------------------------- confined reads (#365, #416)
-
-/// `lines` as a stand-in prints them on stdout, one a line, in a heredoc so no quote in
-/// claude's json meets the shell.
-fn prints(lines: &[String]) -> String {
-    format!("cat <<'EV'\n{}\nEV", lines.join("\n"))
-}
-
-/// `--output-format stream-json --verbose` prints the call's events one a line, events
-/// the panel does not use among them (Claude Code 2.1.333 starts with
-/// `system/ui_invalidate`, #1881), and last its result.
-fn stream_ok() -> String {
-    prints(&[
-        r#"{"type":"system","subtype":"ui_invalidate"}"#.into(),
-        fake::tool_use("t1", "Read", serde_json::json!({"file_path": "/r/a"})),
-        fake::tool_result("t1", false),
-        r#"{"type":"rate_limit_event"}"#.into(),
-        fake::result_event("the answer"),
-    ])
-}
 
 // ------------------------------------------------------------- read_dir_ok
 

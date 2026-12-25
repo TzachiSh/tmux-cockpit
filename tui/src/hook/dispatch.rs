@@ -432,13 +432,13 @@ fn settings(
 mod tests {
     use super::*;
     use crate::hook::Verb;
-    use crate::hook::apply::tests::{aged, fixture, own};
+    use crate::hook::apply::tests::fixture;
     use crate::hook::event::{Event, read};
     use crate::hook::plugin::{Effects, Scope};
     use crate::hook::trace::tests::SESSION;
     use serde_json::{Value, json};
     use std::io::sink;
-    use std::os::unix::process::ExitStatusExt;
+
     use std::panic::Location;
     use std::path::Path;
     use std::sync::OnceLock;
@@ -490,10 +490,6 @@ mod tests {
         fx(vec![op(Dir::Subs, "a")])
     }
 
-    fn b() -> Result<Effects, ()> {
-        fx(vec![op(Dir::Subs, "b")])
-    }
-
     /// The context of a call out of a tmux pane, at a fixed second.
     fn at() -> Ctx<'static> {
         Ctx {
@@ -525,18 +521,6 @@ mod tests {
         (r.ops, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
     }
 
-    /// The record of a plugin that ran with no drop and no fault, and kept writes in `kept`.
-    fn clean(name: &'static str, kept: &[Dir]) -> Ran {
-        Ran {
-            name,
-            us: 0,
-            kept: kept.iter().copied().map(Scope::Files).collect(),
-            dropped: vec![],
-            fault: None,
-            switch: Switch::On,
-        }
-    }
-
     /// What the one read answers: a value for each option, an answer for each pane read, and the
     /// tmux calls it made.
     type Said = Result<(Vec<String>, Vec<String>, u32), crate::data::Fault>;
@@ -544,18 +528,6 @@ mod tests {
     /// The read of a call out of a tmux pane, which makes none.
     fn unread(_: &[&str], _: Option<&str>, _: &[&str]) -> Said {
         unreachable!("a call out of a tmux pane reads no mode")
-    }
-
-    /// A read that answers `said`, one value for each option it is handed, the trace's first, then
-    /// an unset `@cockpit_rewake_cap`, the last, and is asked for no pane read, as no test plugin
-    /// names one.
-    fn says<'a>(said: &'a [&'a str]) -> impl FnOnce(&[&str], Option<&str>, &[&str]) -> Said + 'a {
-        move |names, _, reads| {
-            assert_eq!(names.len(), said.len() + 1, "{names:?}");
-            assert_eq!(names.last(), Some(&"@cockpit_rewake_cap"), "{names:?}");
-            assert!(reads.is_empty(), "{reads:?}");
-            Ok((said.iter().map(|s| s.to_string()).chain([String::new()]).collect(), Vec::new(), 1))
-        }
     }
 
     /// `plugins` through [`sub`] on a SubagentStart of the session [`SESSION`], a UUID, with the
@@ -570,14 +542,6 @@ mod tests {
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::state_home(dir.to_str().expect("a utf-8 temp dir"));
         sub(&env, &ev, plugins, Instant::now(), false, false, unread, out).map_err(|f| f.why)
-    }
-
-    /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `opts` gives.
-    fn paned(dir: &Path, plugins: &[&dyn Plugin], opts: impl FnOnce(&[&str], Option<&str>, &[&str]) -> Said) -> Result<(), String> {
-        let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
-        let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
-        let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
-        sub(&env, &ev, plugins, Instant::now(), false, false, opts, &mut sink()).map_err(|f| f.why)
     }
 
     /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
@@ -599,10 +563,6 @@ mod tests {
     }
 
     const S1: &str = r#"{"session_id":"s1"}"#;
-
-    fn spills() -> Result<Effects, ()> {
-        fx(vec![op(Dir::Subs, "a\n"), op(Dir::Accounts, "x\n")])
-    }
 
     /// Where `boom` panicked, kept by `panic_here` first, so the child compares boom's whole entry.
     static BOOM_AT: OnceLock<&'static Location<'static>> = OnceLock::new();
@@ -684,190 +644,5 @@ mod tests {
         assert!(err.is_empty(), "{err}");
         let log = std::fs::read_to_string(f.0.join("tmux-cockpit/subs/s1.log"));
         assert_eq!(log.ok().as_deref(), Some("a"));
-    }
-
-    /// A grant of the board's wake on SubagentStart, the event [`subbed`] and [`paned`] send.
-    static WAKES: &[Grant] = &[Grant {
-        event: Event::SubagentStart,
-        matcher: None,
-        caps: &[Cap::State(Scope::Board)],
-    }];
-
-    fn wake() -> Result<Effects, ()> {
-        Ok(Effects {
-            wake: true,
-            ..Effects::default()
-        })
-    }
-
-    /// `verb`'s `payload` through `plugins` with each one's `switch`: whether a wake was kept, and
-    /// the records with each `on`'s time set to 0.
-    fn woke(verb: Verb, payload: &str, plugins: &[&dyn Plugin], switches: &[Switch]) -> (bool, Vec<Ran>) {
-        let ev = read(verb, payload.as_bytes()).expect("the payload types");
-        let r = run(&ev, &at(), plugins, switches, &mut unasked);
-        (r.wake, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
-    }
-
-    /// The record of a plugin switched `on` that ran with no fault, which kept `kept` and dropped
-    /// `dropped`.
-    fn rec(name: &'static str, kept: &[Scope], dropped: &[Scope]) -> Ran {
-        Ran {
-            name,
-            us: 0,
-            kept: kept.to_vec(),
-            dropped: dropped.to_vec(),
-            fault: None,
-            switch: Switch::On,
-        }
-    }
-
-    /// A grant of the pane's options on SubagentStart.
-    static PANE: &[Grant] = &[Grant {
-        event: Event::SubagentStart,
-        matcher: None,
-        caps: &[Cap::State(Scope::PaneOpts)],
-    }];
-
-    fn sets() -> Result<Effects, ()> {
-        Ok(Effects {
-            tmux: vec![["set-option", "-p", "@x", "1"].map(String::from).to_vec()],
-            ..Effects::default()
-        })
-    }
-
-    fn sets_and_says() -> Result<Effects, ()> {
-        Ok(Effects {
-            say: Some("why".into()),
-            ..sets()?
-        })
-    }
-
-    fn says_alone() -> Result<Effects, ()> {
-        Ok(Effects {
-            say: Some("why".into()),
-            ..Effects::default()
-        })
-    }
-
-    /// A FIFO at `p`, opened for reading without waiting for a writer, as the poller holds one.
-    fn fifo(p: &Path) -> std::fs::File {
-        use std::os::unix::fs::OpenOptionsExt;
-        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).expect("no NUL in a temp path");
-        // SAFETY: mkfifo on a NUL-terminated path this test owns.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "{p:?}");
-        let mut o = std::fs::OpenOptions::new();
-        o.read(true).custom_flags(libc::O_NONBLOCK).open(p).expect("the FIFO opens")
-    }
-
-    /// A grant of a state on SubagentStart, the pane, its sums and the board, and one without the
-    /// sums.
-    static STATES: &[Grant] = &[Grant {
-        event: Event::SubagentStart,
-        matcher: None,
-        caps: &[Cap::State(Scope::PaneOpts), Cap::State(Scope::FleetOpts), Cap::State(Scope::Board)],
-    }];
-    static NO_FLEET: &[Grant] = &[Grant {
-        event: Event::SubagentStart,
-        matcher: None,
-        caps: &[Cap::State(Scope::PaneOpts), Cap::State(Scope::Board)],
-    }];
-
-    fn wakes_pane() -> Result<Effects, ()> {
-        Ok(Effects {
-            state: Some(crate::panestate::Req::Wake),
-            ..Effects::default()
-        })
-    }
-
-    fn runs_pane() -> Result<Effects, ()> {
-        Ok(Effects {
-            state: Some(crate::panestate::Req::Running),
-            ..Effects::default()
-        })
-    }
-
-    /// A SubagentStart through `plugins` with each one's `switch`, in the pane `pane`: the states
-    /// kept, and the records with each `on`'s time set to 0.
-    fn stated(plugins: &[&dyn Plugin], switches: &[Switch], pane: Option<&'static str>) -> (Vec<crate::panestate::Req>, Vec<Ran>) {
-        let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
-        let r = run(&ev, &Ctx { pane, ..at() }, plugins, switches, &mut unasked);
-        (r.state, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
-    }
-
-    const WHOLE: &[Scope] = &[Scope::PaneOpts, Scope::FleetOpts, Scope::Board];
-
-    /// A grant of subs/ and the pane's options on SubagentStart.
-    static PANE_SUBS: &[Grant] = &[Grant {
-        event: Event::SubagentStart,
-        matcher: None,
-        caps: &[Cap::State(Scope::Files(Dir::Subs)), Cap::State(Scope::PaneOpts)],
-    }];
-
-    fn outs_alone() -> Result<Effects, ()> {
-        Ok(Effects {
-            out: Some(json!({"a": 1})),
-            ..Effects::default()
-        })
-    }
-
-    fn sets_and_outs() -> Result<Effects, ()> {
-        Ok(Effects {
-            out: Some(json!({"a": 1})),
-            ..sets()?
-        })
-    }
-
-    fn writes_and_outs() -> Result<Effects, ()> {
-        Ok(Effects {
-            out: Some(json!({"a": 1})),
-            ..a()?
-        })
-    }
-
-    /// A stdout that checks, at its first write, that the call's file is written and the board's
-    /// FIFO poked, then keeps what it is handed.
-    struct After {
-        log: std::path::PathBuf,
-        fifo: std::fs::File,
-        checked: bool,
-        got: Vec<u8>,
-    }
-
-    impl Write for After {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            use std::io::Read;
-            if !self.checked {
-                assert!(self.log.exists(), "the file is written before the print");
-                let mut byte = [0u8; 8];
-                assert_eq!(self.fifo.read(&mut byte).expect("a byte"), 1, "the poke is made before the print");
-                self.checked = true;
-            }
-            self.got.extend_from_slice(b);
-            Ok(b.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    /// A stdout that refuses every write, as a closed pipe does.
-    struct Closed;
-
-    impl Write for Closed {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::ErrorKind::BrokenPipe.into())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Err(std::io::ErrorKind::BrokenPipe.into())
-        }
-    }
-
-    fn outs_controls() -> Result<Effects, ()> {
-        Ok(Effects {
-            out: Some(json!({"t": "a\nb\u{1b}c"})),
-            ..Effects::default()
-        })
     }
 }

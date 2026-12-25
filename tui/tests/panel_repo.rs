@@ -1,7 +1,7 @@
 //! The write call's `<repo>` block (#413): plain git in the pane's folder, and
 //! which paths on the screen exist there. Each test makes its own temp repo.
-use cockpit_tui::panel::capture::{repo_state_within, screen_paths};
-use std::os::unix::fs::MetadataExt;
+use cockpit_tui::panel::capture::repo_state_within;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
@@ -59,17 +59,6 @@ impl Drop for Repo {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
-}
-
-/// A section's lines, trimmed: an unindented `head` line, then lines indented by two.
-fn section(block: &str, head: &str) -> Vec<String> {
-    let mut it = block.lines().skip_while(|l| *l != head);
-    assert!(it.next().is_some(), "no {head} in:\n{block}");
-    it.map_while(|l| l.strip_prefix("  ")).map(|l| l.trim().to_string()).collect()
-}
-
-fn line<'a>(block: &'a str, key: &str) -> Option<&'a str> {
-    block.lines().find_map(|l| l.strip_prefix(key))
 }
 
 /// What a test waits for the block. The product's 300 ms `REPO_BUDGET` leaves a

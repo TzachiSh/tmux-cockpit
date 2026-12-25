@@ -216,11 +216,6 @@ impl LocalStore {
         LocalStore::new(root_from(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?).ok()
     }
 
-    /// How long a put waits for another writer's lock before [`PutError::Busy`].
-    pub fn with_lock_wait(self, lock_wait: Duration) -> LocalStore {
-        LocalStore { lock_wait, ..self }
-    }
-
     /// How often a watch reads its keys again.
     pub fn with_poll(self, poll: Duration) -> LocalStore {
         LocalStore { poll, ..self }

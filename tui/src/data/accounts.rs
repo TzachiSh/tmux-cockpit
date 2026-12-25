@@ -165,15 +165,6 @@ pub(crate) fn changes_session(name: &str) -> bool {
     LOGIN_ENV.contains(&name) || name == "ANTHROPIC_BASE_URL"
 }
 
-/// #1958: the words [`run_under`] puts after `env`, `-u` and each of [`LOGIN_ENV`], for the tests
-/// that build its command.
-#[cfg(test)]
-pub(crate) const STRIPPED: &str = "-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN \
-    -u CLAUDE_CODE_OAUTH_REFRESH_TOKEN -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX \
-    -u CLAUDE_CODE_USE_FOUNDRY -u CLAUDE_CODE_USE_MANTLE -u CLAUDE_CODE_USE_ANTHROPIC_AWS \
-    -u CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD -u ANTHROPIC_PROFILE -u ANTHROPIC_FEDERATION_RULE_ID \
-    -u ANTHROPIC_ORGANIZATION_ID";
-
 /// #1815: how long `accounts login` waits for [`auth_status`]'s answer.
 pub(crate) const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
