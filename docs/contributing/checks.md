@@ -127,6 +127,10 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | git | An inherited GIT_DIR never switches another repo | `an_inherited_git_dir_or_its_kin_never_switches_another_repo` | tui/tests/branch_act_env.rs |
 | denied | The model call's deny list covers the credentials in home and in CLAUDE_CONFIG_DIR | `a_set_config_dir_denies_its_credentials_beside_homes` | tui/tests/panel_env.rs |
 | denied | Every read-only profile denies the secret paths | `every_read_only_profile_denies_the_secret_paths` | tui/tests/panel_request.rs |
+| denied | A transcript path outside the projects folder | `under_takes_the_hooks_path_cases` | tui/src/data/transcript.rs (inline) |
+| denied | A session id that is a glob or a path | `file_refuses_a_session_id_that_is_a_glob_or_a_path` | tui/tests/transcript.rs |
+| denied | The hook's plain agent id | `an_id_is_plain_and_81_bytes_at_most` | tui/src/hook/subs.rs (inline) |
+| denied | The agents cache's session ids | `a_hostile_session_in_the_file_or_the_answer_is_dropped` | tui/tests/agents.rs |
 | denied | `read_denied` refuses a file under a denied folder | `a_file_under_a_denied_folder_is_denied` | tui/tests/panel_read_denied.rs |
 | denied | A link at the repo root reaches nothing outside it | `a_symlink_out_of_the_root_gets_no_answer` | tui/tests/panel_repo_root.rs |
 | denied | core.worktree cannot widen the explore root | `a_core_worktree_into_a_parent_repo_cannot_widen_the_root` | tui/tests/panel_explore.rs |
@@ -140,9 +144,10 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | guard | The test fixtures' guard rows | none yet |  |
 | lost work | Accounts login deletes only a folder its add made | `accounts_login_removes_only_a_folder_this_add_made` | tui/tests/hook.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
-| calculation | A Rust calculation | none yet: none is kept as critical |  |
+| calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
+| calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |
+| calculation | `fmt_dur` (beyond the countdown above), `fmt_tokens`, `ctx_text` and `fold::context` | none yet |  |
 | mod | The send tool (a stored message, a notice by session id) and the wake limit of 3 | none yet: its tests go |  |
-| names | The name rules: the transcript `find()` session id, `under()`, the hook's `plain_id`, the agents' `ok_session` | none yet |  |
 
 | Flow | Check | Where |
 |---|---|---|
