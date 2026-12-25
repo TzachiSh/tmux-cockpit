@@ -124,6 +124,21 @@ fn replied(draft: &str, reply: &str) -> App {
     a
 }
 
+/// #2900: a write that fails leaves its draft the person's unsent text; one whose text came back
+/// does not.
+#[test]
+fn a_failed_call_leaves_the_draft_unsent() {
+    let mut a = app("bash");
+    key(&mut a, KeyCode::Char('2'));
+    typ(&mut a, "list the files");
+    ctrl(&mut a, 's');
+    assert_eq!(a.view, View::Busy);
+    a.reply(Err(cockpit_tui::panel::request::Fail::Timeout));
+    assert!(a.unsent_draft(), "a failed write leaves the draft unsent");
+    let b = replied("list the files", "<text>ls</text>");
+    assert!(!b.unsent_draft(), "a write whose text came back has had it");
+}
+
 #[test]
 fn compose_comes_back_with_its_draft_cursor_type_and_model() {
     let mut a = app("bash");
