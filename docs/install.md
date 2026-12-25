@@ -293,7 +293,7 @@ The guard is absent from a run started outside the checkout with
 `--manifest-path`, from a test binary started by hand or under a debugger
 (`tui/tests/claude-guard/runner <binary>` starts one behind it), from a test
 that builds its `PATH` from nothing, and on a target the config names no
-runner for. There one test of `tui/tests/claude_guard.rs` fails and says which
+runner for. There one test of `tui/tests/guard.rs` fails and says which
 lines to add, in a run that includes that binary. A filtered run there, such as
 `cargo test --test store`, has no guard and says nothing.
 `docs/contributing/testing.md` has the targets, the switch that lifts the guard, what a
