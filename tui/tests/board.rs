@@ -2427,10 +2427,11 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
         "done: no pick read"
     );
     // #2673: a done claude whose prompt box holds text, or may, asks before a restart and names it
+    // and a yes to it covers the text alone
     for (draft, ask) in [(Draft::Typed, UNSENT_ASK), (Draft::Unknown, MAYBE_ASK), (Draft::Other, MAYBE_ASK)] {
         assert_eq!(
-            board::ask_before_restart(&done, || true, || draft).as_deref(),
-            Some(ask),
+            board::ask_before_restart(&done, || true, || draft),
+            asked(ask, "text"),
             "done, {draft:?}"
         );
         assert_eq!(
@@ -2443,7 +2444,7 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     let want = board::Exit {
         line: "switch %5".into(),
         expect: Some("2".into()),
-        confirmed: false,
+        yes: None,
     };
     assert_eq!(board::at_once(e, &done), want, "done");
     let mut guessed = done.clone();
@@ -2455,8 +2456,8 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     ] {
         assert!((e.offered)(&p) && listed(&p), "{what}");
         assert_eq!(
-            board::ask_before_restart(&p, || true, || Draft::Empty).as_deref(),
-            Some(SWITCH_ASK),
+            board::ask_before_restart(&p, || true, || Draft::Empty),
+            asked(SWITCH_ASK, "background"),
             "{what}: a restart"
         );
         assert_eq!(
@@ -2464,11 +2465,12 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
             None,
             "{what}: through the mod"
         );
-        // #2673: with text in its prompt box too, or maybe, the question names both
+        // #2673: with text in its prompt box too, or maybe, the question names both, and so
+        // does what a yes covers
         for draft in [Draft::Typed, Draft::Unknown] {
             assert_eq!(
-                board::ask_before_restart(&p, || true, || draft).as_deref(),
-                Some(BOTH_ASK),
+                board::ask_before_restart(&p, || true, || draft),
+                asked(BOTH_ASK, "text background"),
                 "{what}, {draft:?}"
             );
         }
@@ -2495,11 +2497,20 @@ const SWITCH_ASK: &str = "A background command may still be running. Claude woul
 /// background command that may still run.
 const UNSENT_ASK: &str = "Unsent text in its prompt box would be lost. Restart anyway?";
 const MAYBE_ASK: &str = "It may have unsent text in its prompt box. Restart anyway?";
+/// #2673: the question `text` and what a yes to it covers, `words`, as `$COCKPIT_ACTION.yes` holds it.
+fn asked(text: &str, words: &'static str) -> Option<board::Ask> {
+    Some(board::Ask {
+        text: text.into(),
+        yes: Some(words),
+    })
+}
+
 const BOTH_ASK: &str =
     "Unsent text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?";
 
 /// #2673: `m`'s question with unsent text and a background command wraps to three lines and
-/// shows whole at 76 columns, at the 8-row floor too, where the card fills the body.
+/// shows whole at 76 columns, at the 8-row floor too, where the card fills the body, with its `y`
+/// and `n` keys on the bar. Its yes covers both.
 #[test]
 fn the_unsent_and_background_question_shows_whole_at_76_columns() {
     let th = Theme::fixed();
@@ -2511,8 +2522,10 @@ fn the_unsent_and_background_question_shows_whole_at_76_columns() {
         yes: "switch",
         title: "switch api:0 · server".into(),
         ask: BOTH_ASK.into(),
+        covers: Some("text background"),
         expect: None,
     };
+    assert_eq!(c.exit().yes, Some("text background"));
     let lines = [
         "Unsent text may be lost, and Claude would lose track of a",
         "background command that may still be running. Restart",
@@ -2521,7 +2534,7 @@ fn the_unsent_and_background_question_shows_whole_at_76_columns() {
     for h in [8u16, 24] {
         let v = confirm_view(&ps, &th, &nav, &c);
         let out = draw(76, h, |f| board::render(f, f.area(), &v));
-        for line in lines {
+        for line in lines.into_iter().chain(["y switch", "n back"]) {
             assert!(out.contains(line), "{h} rows: {line:?}\n{out}");
         }
     }
@@ -2621,7 +2634,7 @@ fn y_writes_the_verb_and_the_expected_name() {
         board::Exit {
             line: "kill %3".into(),
             expect: Some("%3 @3".into()),
-            confirmed: true,
+            yes: None,
         }
     );
     // #288: `R` is gone; an entry with no confirm still exits at once
@@ -2643,7 +2656,7 @@ fn y_writes_the_verb_and_the_expected_name() {
         board::Exit {
             line: "zap %3".into(),
             expect: None,
-            confirmed: false,
+            yes: None,
         }
     );
     // the expected value lands beside the action file, as one line
@@ -3523,7 +3536,7 @@ fn o_writes_resume_and_the_session_id() {
         board::Exit {
             line: "resume %3".into(),
             expect: Some(SID.into()),
-            confirmed: false,
+            yes: None,
         }
     );
     let mut live = p.clone();

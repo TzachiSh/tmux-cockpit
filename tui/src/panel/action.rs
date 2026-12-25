@@ -105,11 +105,12 @@ pub fn write_expect(path: &Path, value: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.expect", path.display())), &b)
 }
 
-/// #2671: `<path>.yes`, the board's mark that the person said yes to the action's confirm,
-/// which `cockpit-board` turns into `accounts switch --yes`. Written before the action line
-/// and under `.expect`'s rules.
-pub fn write_yes(path: &Path) -> std::io::Result<()> {
-    fresh(Path::new(&format!("{}.yes", path.display())), "yes\n")
+/// #2671: `<path>.yes`, what the person said yes to on the action's confirm, `words` on one line
+/// (#2673: `text`, `background` or `text background`), which `cockpit-board` turns into
+/// `accounts switch`'s `--yes=text`, `--yes=background` or `--yes`. Written before the action
+/// line and under `.expect`'s rules.
+pub fn write_yes(path: &Path, words: &str) -> std::io::Result<()> {
+    fresh(Path::new(&format!("{}.yes", path.display())), &format!("{words}\n"))
 }
 
 fn fresh(p: &Path, body: &str) -> std::io::Result<()> {

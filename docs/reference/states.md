@@ -520,7 +520,7 @@ and the shell's end wakes the session and turns it `running` again. That is
 how such a pane behaved before #1561. It shows less than is true, never a pane
 stuck on `running`. For the switch the missing count would read as no task at
 all, so before it restarts a claude with no state the board asks, and the
-switch by hand restarts one only with `--yes` (#2671).
+switch by hand restarts one only with a yes to the background (#2671).
 
 The bar's fleet summary, `#{E:@cockpit_fleet}`, ends with `✦N`, the sum over
 every agent pane, in the running colour. It is empty at 0 and hidden in touch

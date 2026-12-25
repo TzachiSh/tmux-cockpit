@@ -26771,7 +26771,7 @@ printf '%s\\n' "\$*" >> "$BD/bargv"
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
 [ ! -e "$BD/expect" ] || cat "$BD/expect" > "\$COCKPIT_ACTION.expect"
-[ ! -e "$BD/yes" ] || : > "\$COCKPIT_ACTION.yes"
+[ ! -e "$BD/yes" ] || cat "$BD/yes" > "\$COCKPIT_ACTION.yes"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
@@ -26890,17 +26890,33 @@ case "$(bruns)" in
     *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
            "board;...accounts switch %1 --seen main;" "$(bruns)" ;;
 esac
-# #2671: the yes to the board's question before a restart, .yes beside the action, goes to
-# accounts switch as --yes.
-: > "$BD/yes"
-wact 'switch %1' '' main >/dev/null
+# #2671, #2673: the yes to the board's question before a restart, .yes beside the action, goes to
+# accounts switch as what it covers: text background as --yes, text as --yes=text, background
+# as --yes=background.
+bdyes=
+for w in 'text background:--yes' 'text:--yes=text' 'background:--yes=background'; do
+    printf '%s\n' "${w%%:*}" > "$BD/yes"
+    wact 'switch %1' '' main >/dev/null
+    case "$(bruns)" in
+        "board;"*"accounts switch %1 --seen main ${w#*:};") ;;
+        *) bdyes="$bdyes[${w%%:*}: $(bruns)]" ;;
+    esac
+done
 rm -f "$BD/yes"
-case "$(bruns)" in
-    "board;"*"accounts switch %1 --seen main --yes;")
-        ok "#2671: a switch the person said yes to passes --yes" ;;
-    *) bad "#2671: a switch the person said yes to passes --yes" \
-           "board;...accounts switch %1 --seen main --yes;" "$(bruns)" ;;
-esac
+is "#2671: a switch the person said yes to passes the --yes its words cover (#2673)" "" "$bdyes"
+# #2673: a .yes that holds no word the switch knows, the old line yes or nothing, runs no switch,
+# never one taken for a yes to both, and the note says so.
+bdyes=
+for w in yes ''; do
+    printf '%s\n' "$w" > "$BD/yes"
+    wact 'switch %1' '' main >/dev/null
+    case "$(bruns)" in
+        "board;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;") ;;
+        *) bdyes="$bdyes[$w: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+is "#2673: a .yes the switch does not know runs no switch and says so" "" "$bdyes"
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
@@ -27338,8 +27354,8 @@ KBW0=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[0]}" '#{window_id}')
 KBW1=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[1]}" '#{window_id}')
 is "and the pane and its window id, not the shared name, as .expect, 0600" "${KBP[0]} $KBW0 600" \
     "$(cat "$KA/act.expect" 2>/dev/null) $(stat -c %a "$KA/act.expect" 2>/dev/null)"
-is "and the confirm's yes as .yes, 0600 (#2671)" "yes 600" \
-    "$(cat "$KA/act.yes" 2>/dev/null) $(stat -c %a "$KA/act.yes" 2>/dev/null)"
+is "and no .yes, as a kill's yes covers nothing past its action line (#2673)" "no" \
+    "$([ -e "$KA/act.yes" ] && echo yes || echo no)"
 is "which tells it from the other window named claude" "yes" \
     "$([ -n "$KBW0" ] && [ "$KBW0" != "$KBW1" ] && echo yes)"
 is "and the board killed nothing itself" "${KBP[0]}" \
@@ -27352,18 +27368,6 @@ kb_open "${KBP[1]}" "$KR"
 kb_gone "$KBW" || bad "q closes the board after R" "the window closes" "$(kb_cap)"
 is "R writes no action and no .expect" " no" \
    "$(cat "$KR/act" 2>/dev/null) $([ -e "$KR/act.expect" ] && echo yes || echo no)"
-
-# #2671: a yes whose .yes cannot be written, as one is there already, sends nothing: the board
-# says so on its stderr and exits 1 before the action line
-KY=$(mktmpd)
-: > "$KY/act.yes"
-kb_open "${KBP[1]}" "$KY"
-"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
-until_cap "$KB" "$KBW" "*kill pane t:2 · claude?*" ||
-    bad "x asks about the second" "kill pane t:2 · claude?" "$(kb_cap)"
-"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
-kb_gone "$KBW" || bad "a yes whose .yes cannot be written closes the board" "the window closes" "$(kb_cap)"
-is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$KY/act" 2>/dev/null)"
 
 # the target goes while it is asked about: the confirm closes with a ✕ note
 KG=$(mktmpd)
@@ -30784,13 +30788,13 @@ asw_hand() {
 }
 aswlogin="cockpit: checking the login of main (up to 10 s)|cockpit-tui: accounts: $aswp"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes=text to restart it anyway" \
     "$(asw_hand '1 7:7')"
 is "#2673: a hand switch with --yes restarts a pane whose draft mark reads 1" \
     "restarted|rc=0|$aswlogin restarts under main, not through the account mod: the account mod refused 3's token: it was answered 401" \
     "$(asw_hand '1 7:7' '' '' --yes)"
 is "#2673: a draft mark that turns 1 before a hand restart's own tmux call leaves the pane" \
-    "kept|rc=1|$aswlogin was not restarted under main: a prompt is being typed in it: pass --yes to restart it anyway" \
+    "kept|rc=1|$aswlogin was not restarted under main: a prompt is being typed in it: pass --yes=text to restart it anyway" \
     "$(asw_hand '0 7:7' @cockpit_draft '1 7:7')"
 end_block "$aswd" -L "$ASWO" -L "$ASW"
 unset -f asw_run asw_draft asw_mark asw_kept asw_hand
@@ -30931,7 +30935,13 @@ else
         "Unsent text may be lost, and Claude would lose track" \
         "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
 fi
-"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" \; set -p -t "$amsp" @cockpit_draft "0 $(ams_proc)" >/dev/null 2>&1
+# y writes the switch and, as .yes, what the question covers (#2673), 0600 as .expect is
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "#2673: y on that question writes the switch and .yes text background, 0600" \
+    "switch $amsp|text background|600" \
+    "$(cat "$amsb/act" 2>/dev/null)|$(cat "$amsb/act.yes" 2>/dev/null)|$(stat -c %a "$amsb/act.yes" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_draft "0 $(ams_proc)" >/dev/null 2>&1
 amsb=$(mktmpd)
 ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
@@ -30942,7 +30952,21 @@ else
         "A background command may still be running" \
         "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
 fi
-"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "#2673: y on the owner's question writes .yes background alone" "switch $amsp|background" \
+    "$(cat "$amsb/act" 2>/dev/null)|$(cat "$amsb/act.yes" 2>/dev/null)"
+# #2671: a yes whose .yes cannot be written, as one is there already, sends nothing: the board
+# says so on its stderr and exits 1 before the action line
+amsb=$(mktmpd)
+: > "$amsb/act.yes"
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+until_cap "$AMS" "$amsbw" '*A background command may still be running*' ||
+    bad "m asks again" "A background command may still be running" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$amsb/act" 2>/dev/null)"
 mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \

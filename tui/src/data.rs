@@ -1113,13 +1113,22 @@ fn bg_of(raw: &str) -> Count {
 }
 
 /// #2671: who asks whether a pane's turn is over ([`Pane::busy`]): a person at a key, with `yes`
-/// when they said yes to a restart that may cut off a background command (the board's question or
-/// `accounts switch --yes`), or a path that runs with no person, which takes only the hooks' done
-/// or error and has no yes to give.
+/// what they said yes to before a restart ([`Yes`]), or a path that runs with no person, which
+/// takes only the hooks' done or error and has no yes to give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
-    Person { yes: bool },
+    Person { yes: Yes },
     Auto,
+}
+
+/// #2673: what a person said yes to before a restart, each apart, as the board asked it or
+/// `accounts switch`'s `--yes` (both), `--yes=text` or `--yes=background` gives it: `text`, the
+/// loss of unsent text in the prompt box, and `background`, a background command claude would
+/// lose track of (#2671). A yes covers only what it names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Yes {
+    pub text: bool,
+    pub background: bool,
 }
 
 /// #2671: why [`Pane::busy`] holds a pane's claude busy.
@@ -3569,7 +3578,7 @@ pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 /// write it (#2797).
 /// Unset is a pane whose claude has no mod writing it, so nobody can tell whether someone types
 /// there. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
-/// ([`when_no_draft`]), and so does a hand restart nobody said yes to. [`draft_of`] reads it.
+/// ([`when_no_draft`]), and so does a hand restart with no yes to unsent text. [`draft_of`] reads it.
 pub(crate) const DRAFT: &str = "@cockpit_draft";
 
 /// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent text in the prompt box of the
@@ -5736,7 +5745,12 @@ mod tests {
     }
 
     /// #2671: a person who gave no yes, which the rule does not read.
-    const PERSON: Asker = Asker::Person { yes: false };
+    const PERSON: Asker = Asker::Person {
+        yes: Yes {
+            text: false,
+            background: false,
+        },
+    };
 
     /// #2671: a claude the hooks set no state for, as from its SessionStart to its first prompt and
     /// after Esc: no job, no task holds its turn.

@@ -725,7 +725,7 @@ fn accounts_says_why_when_it_lists_none() {
 }
 
 /// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
-const VERBS: &str = "accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]";
+const VERBS: &str = "accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]";
 
 /// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
 #[test]
@@ -2998,7 +2998,7 @@ fn a_hand_switch_asks_before_a_restart_that_could_lose_unsent_text() {
         ),
     ] {
         std::fs::write(f.0.join("draft"), mark).unwrap();
-        let line = format!("%5 was not restarted: {why}, and a restart loses any unsent text: pass --yes to restart it anyway");
+        let line = format!("%5 was not restarted: {why}, and a restart loses any unsent text: pass --yes=text to restart it anyway");
         switch_refused(&f, &env, &line);
         assert!(auth_log(&f).is_empty(), "{mark:?}: no login asked");
     }
@@ -3012,8 +3012,59 @@ fn a_hand_restart_leaves_a_pane_whose_draft_mark_turns_1() {
     let f = fixture("acct-switch-flip");
     let (env, _) = switch_rig(&f);
     std::fs::write(f.0.join("flip-draft"), "1 4:5").unwrap();
-    let why = "%5 was not restarted under 2: a prompt is being typed in it: pass --yes to restart it anyway";
+    let why = "%5 was not restarted under 2: a prompt is being typed in it: pass --yes=text to restart it anyway";
     refused_after(&f, &env, &["2"], why);
+}
+
+/// #2671, #2673: a yes covers only what it names. A claude whose turn ended in an error, so a
+/// background command may still run, with a draft mark of `1`, so text is typed: with no yes the
+/// switch names both and `--yes`; `--yes=background` still refuses for the text and names
+/// `--yes=text`; `--yes=text` with a mark of `0` still refuses for the background command and
+/// names `--yes=background`. Each exits 1, asks claude for no login and restarts nothing.
+#[test]
+fn a_yes_covers_only_what_it_names() {
+    let f = fixture("acct-switch-covers");
+    let (env, mut row) = switch_rig(&f);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    let typed = "a prompt is being typed in it, and a restart loses any unsent text";
+    let bg = "it ended its turn in an error, so a background command may still be running, and claude would lose track of it";
+    for (mark, flag, why) in [
+        ("1 4:5", None, format!("{typed}, and {bg}: pass --yes to restart it anyway")),
+        (
+            "1 4:5",
+            Some("--yes=background"),
+            format!("{typed}: pass --yes=text to restart it anyway"),
+        ),
+        (
+            "0 4:5",
+            Some("--yes=text"),
+            format!("{bg}: pass --yes=background to restart it anyway"),
+        ),
+    ] {
+        std::fs::write(f.0.join("draft"), mark).unwrap();
+        let args: Vec<&str> = ["switch", "%5"].into_iter().chain(flag).collect();
+        let line = format!("cockpit-tui: accounts: %5 was not restarted: {why}\n");
+        assert_eq!(accounts_on(&args, &env), (Some(1), line), "{mark} {flag:?}");
+        assert!(!f.0.join("respawn-pane").exists(), "{flag:?}: nothing restarts");
+        assert!(auth_log(&f).is_empty(), "{flag:?}: no login asked");
+    }
+}
+
+/// #2673: a yes to the background command alone keeps the draft gate in the restart's own tmux
+/// call: a mark that turns `1` while claude is asked for a login leaves the pane, and the switch
+/// names `--yes=text`.
+#[test]
+fn a_yes_to_the_background_alone_keeps_the_draft_gate() {
+    let f = fixture("acct-switch-bggate");
+    let (env, mut row) = switch_rig(&f);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("flip-draft"), "1 4:5").unwrap();
+    let why = "%5 was not restarted under 2: a prompt is being typed in it: pass --yes=text to restart it anyway";
+    let line = format!("{}cockpit-tui: accounts: {why}\n", checked(&["2"]));
+    assert_eq!(accounts_on(&["switch", "%5", "--yes=background"], &env), (Some(1), line));
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
 /// #2116: the move's message names an agent with no session name by its folder's name,
@@ -3216,7 +3267,8 @@ fn accounts_switch_restarts_a_claude_it_doubts_only_with_yes() {
     // a claude with no state has had its SessionStart, which names its session: the account read
     // needs it with @panestate unset (data::session_runs)
     row[Field::Sess.i()] = SESSION.into();
-    let tail = "so a background command may still be running, and claude would lose track of it: pass --yes to restart it anyway";
+    let tail =
+        "so a background command may still be running, and claude would lose track of it: pass --yes=background to restart it anyway";
     for (state, why) in [
         ("-", "has no state from its hooks, as before its first prompt or after Esc"),
         ("error", "ended its turn in an error"),
@@ -3258,7 +3310,7 @@ fn accounts_switch_reads_a_turn_esc_cut_as_the_board_does() {
     let f = fixture("acct-switch-esc");
     let (env, mut row) = switch_rig(&f);
     esc_cut_row(&f, &mut row);
-    let why = "%5 was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes to restart it anyway";
+    let why = "%5 was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes=background to restart it anyway";
     switch_refused(&f, &env, why);
     assert_eq!(
         accounts_on(&["switch", "%5", "--yes"], &env),
@@ -3287,7 +3339,7 @@ fn accounts_switch_takes_a_refused_token_file_as_a_restart_it_asks_about() {
     std::fs::write(f.0.join("marks"), "4242\u{1f}loaded 4242:987654\u{1f}\n").unwrap();
     (row[Field::State.i()], row[Field::Sess.i()]) = ("-".into(), SESSION.into());
     put_row(&f, &row);
-    let why = "%5 was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes to restart it anyway";
+    let why = "%5 was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes=background to restart it anyway";
     switch_refused(&f, &env, why);
     let (code, out) = accounts_on(&["switch", "%5", "--yes"], &env);
     assert_eq!(code, Some(0), "{out}");
