@@ -301,6 +301,13 @@ pub fn hide_body(a: &App, now: u64) -> Option<String> {
     (b.len() as u64 <= HIDE_MAX).then_some(b)
 }
 
+/// #2875: `<path>.back`, the [`hide_body`] of the view a send came from, under [`write_state`]'s
+/// rules, for cockpit-panel to reopen the panel on the same text when it refuses the send. It
+/// lives in the wrapper's private folder, and the wrapper removes it when the send went through.
+pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
+    fresh(Path::new(&format!("{}.back", path.display())), body)
+}
+
 /// `<path>.state` for a hidden panel, under [`write_state`]'s rules; the
 /// wrapper moves it to the pane's own path.
 pub fn write_hidden(path: &Path, body: &str) -> std::io::Result<()> {
@@ -310,7 +317,7 @@ pub fn write_hidden(path: &Path, body: &str) -> std::io::Result<()> {
 fn view_out(v: &View) -> Option<Value> {
     Some(match v {
         View::Busy => return None,
-        View::Confirm { back, .. } => return view_out(back),
+        View::Confirm { back, .. } | View::Refused { back, .. } => return view_out(back),
         // the basket is the pane's, so a hidden panel comes back on the draft
         View::Basket { .. } => json!({"v": "compose"}),
         View::Home { sel } => json!({"v": "home", "sel": sel}),

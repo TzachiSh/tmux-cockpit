@@ -19,7 +19,7 @@ fn panes() -> Vec<data::Pane> {
     }
 }
 
-const USAGE: &str = "cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h";
+const USAGE: &str = "cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h";
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -75,6 +75,12 @@ fn panel(args: &[String]) {
     if let Some((f, "hidden")) = resume {
         a.reopened = true;
         a.unhide_file(std::path::Path::new(f), unix_now());
+    } else if let Some((f, last)) = resume
+        && let Some(("refused", why)) = last.split_once(':')
+    {
+        // #2875: a send cockpit-panel refused, back on its text
+        a.reopened = true;
+        a.refused_file(std::path::Path::new(f), why, unix_now());
     } else if let Some((f, last)) = resume {
         a.reopened = true;
         match action::read_state(std::path::Path::new(f), pane) {
@@ -120,7 +126,8 @@ fn panel(args: &[String]) {
         }
         return;
     }
-    let Some(act) = a.action else { return };
+    // borrowed, as the view's body is read below for the .back file
+    let Some(act) = a.action.as_ref() else { return };
     // The text needs a file beside the action line; stdout has nowhere to put it.
     let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
         out::err_line(format_args!(
@@ -143,7 +150,16 @@ fn panel(args: &[String]) {
     {
         out::err_line(format_args!("cockpit-tui: the basket will not be cleared after the send: {e}"));
     }
-    if let Err(e) = action::write_action(f, pane, &a.cap.cmd, &act) {
+    // #2875: the view the send came from, for cockpit-panel to reopen on if it refuses the send
+    match action::hide_body(&a, unix_now()) {
+        Some(b) => {
+            if let Err(e) = action::write_back(f, &b) {
+                out::err_line(format_args!("cockpit-tui: a refused send could not come back: {e}"));
+            }
+        }
+        None => out::err_line("cockpit-tui: a refused send could not come back: too much to keep"),
+    }
+    if let Err(e) = action::write_action(f, pane, &a.cap.cmd, act) {
         out::err_line(format_args!("cockpit-tui: cannot write the action: {e}"));
         std::process::exit(1);
     }
@@ -274,7 +290,7 @@ fn main() {
                 }
                 // #2671: so is `.yes`, what the confirm's yes covers, which the wrapper passes to
                 // accounts switch or resume restart as their --yes flags (#2673)
-                if let Some(words) = a.yes
+                if let Some(words) = a.yes.as_deref()
                     && let Err(err) = action::write_yes(std::path::Path::new(&f), words)
                 {
                     out::err_line(format_args!("cockpit-tui: cannot write the confirm's yes: {err}; nothing was sent"));
