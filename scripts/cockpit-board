@@ -86,6 +86,108 @@ f="$d/act" note="$d/note"
 # brings the board back once, as it is the only place a refusal is said (#2583).
 back() { [ "$(tmux show-option -gqv @cockpit_board_return 2>/dev/null)" != off ]; }
 
+# #2671: whether $1 names a claude as the board writes one: its pane's process id, /, and a
+# session id in lowercase hex, 8-4-4-4-12.
+claude_named() {
+    case $1 in [0-9]*/????????-????-????-????-????????????) ;; *) return 1 ;; esac
+    case ${1%%/*} in *[!0-9]*) return 1 ;; esac
+    case ${1#*/} in *[!0-9a-f-]*) return 1 ;; esac
+}
+
+# <text> <pane> <label>: the text with each whole <pane> id as <label>, never one inside a longer
+# id: %1 in %12 stays
+pane_as() {
+    local s=$1 out='' rest
+    while [[ $s == *"$2"* ]]; do
+        out+=${s%%"$2"*}
+        rest=${s#*"$2"}
+        if [[ $rest == [0-9]* ]]; then out+=$2; else out+=$3; fi
+        s=$rest
+    done
+    printf '%s' "$out$s"
+}
+
+# #2671: resume restart of pane $1, checked against claude $2, with the yes words $3, $4 its
+# label. RLINE is its last line for a note: cockpit: or cockpit-tui: resume: dropped, the pane
+# by its label. Returns resume restart's exit. It runs with HUP, INT and TERM ignored, which an
+# exec keeps, so a closed popup never cuts a restart between the respawn and its wait.
+restart_one() {
+    local pane=$1 want=$2 lbl=$4 w why rc yes=()
+    for w in $3; do yes+=("--yes=$w"); done
+    why=$(trap '' HUP INT TERM; exec "$BIN" resume restart "$pane" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1)
+    rc=$?
+    RLINE=${why##*$'\n'}
+    if [ "$rc" = 0 ]; then
+        RLINE=${RLINE#cockpit: }
+        log "restarted $pane ($lbl): $why"
+    else
+        RLINE=${RLINE#cockpit-tui: resume: }
+        log "not restarted $pane ($lbl): $why"
+    fi
+    RLINE=$(pane_as "$RLINE" "$pane" "$lbl")
+    return "$rc"
+}
+
+# <sep> [<item>...]: the items with sep between them, nothing for none
+join_by() {
+    local sep=$1 out=${2-}
+    shift 2 || return 0
+    for w; do out+="$sep$w"; done
+    printf '%s' "$out"
+}
+
+# #2671: restart_one on each of tgs, with wants, ywd and lbls, in order, then one note for all. It
+# goes on only after exit 1, a refusal with nothing written. Exit 3 (the old claude ended and the
+# new one did not start, as a claude that cannot start would end every claude after it), exit 4 (not
+# known, as tmux may be stuck) or any other stops it, and the rest are not tried. A HUP, INT or TERM
+# (a closed popup, Ctrl-C) waits for the running restart, tries no other, logs the rest and ends
+# the board.
+restart_all() {
+    local k t lbl sig='' halt='' ok=() failed=() left=() nref=0 nend=0 nunk=0 counts=''
+    trap 'sig=${sig:-HUP}' HUP
+    trap 'sig=${sig:-INT}' INT
+    trap 'sig=${sig:-TERM}' TERM
+    for ((k = 0; k < n; k++)); do
+        t=${tgs[k]}
+        lbl=${lbls[k]}
+        if [ -n "$sig$halt" ]; then
+            left+=("$lbl")
+            continue
+        fi
+        if [ "$n" = 1 ]; then
+            printf 'restarting %s...\n' "$lbl"
+        else
+            printf 'restarting %d of %d: %s...\n' $((k + 1)) "$n" "$lbl"
+        fi
+        restart_one "$t" "${wants[k]}" "${ywd[k]:-}" "$lbl"
+        case $? in
+            0) ok+=("$RLINE") ;;
+            1) failed+=("$RLINE") nref=$((nref + 1)) ;;
+            3) failed+=("$RLINE") nend=$((nend + 1)) halt=1 ;;
+            *) failed+=("$RLINE") nunk=$((nunk + 1)) halt=1 ;;
+        esac
+    done
+    cleanup_traps board_rm
+    if [ -n "$sig" ]; then
+        log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: the popup closed.${left[0]+ Not tried: $(join_by ', ' "${left[@]}")}"
+        kill -s "$sig" "$BASHPID"
+    fi
+    [ "$nref" = 0 ] || counts+=", $nref not"
+    [ "$nend" = 0 ] || counts+=", $nend did not resume"
+    [ "$nunk" = 0 ] || counts+=", $nunk not known"
+    [ "${#left[@]}" = 0 ] || counts+=", ${#left[@]} not tried"
+    if [ "$n" = 1 ]; then
+        if [ "${#ok[@]}" = 1 ]; then printf '✓ cockpit: %s\n' "${ok[0]}"; else printf '✕ cockpit: %s\n' "${failed[0]}"; fi
+    elif [ "${#ok[@]}" = "$n" ]; then
+        printf '✓ cockpit: %d of %d restarted · %s\n' "$n" "$n" "$(join_by ' · ' "${ok[@]}")"
+    else
+        printf '✕ cockpit: %d of %d restarted%s · %s%s%s\n' "${#ok[@]}" "$n" "$counts" \
+            "$(join_by ' · ' "${failed[@]}")" \
+            "${left[0]+ · not tried: $(join_by ', ' "${left[@]}")}" \
+            "${ok[0]+ · restarted: $(join_by ' · ' "${ok[@]}")}"
+    fi > "$note"
+}
+
 # The board comes back after review, panel and a cancelled layouts, on the pane it acted on and
 # with the action's last line as its note, until an action or an exit ends it.
 args=()
@@ -114,7 +216,10 @@ while :; do
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || exit 0                 # nothing chosen: the ordinary q
     bad=
-    [ -z "$rest" ] || bad=1
+    # #2671: restart alone takes more targets, each a pane id, as R on a header names several
+    more=()
+    [ -z "$rest" ] || { [ "$verb" = restart ] && read -ra more <<< "$rest"; } || bad=1
+    for t in ${more[@]+"${more[@]}"}; do is_pane "$t" || bad=1; done
     case "$verb" in *[!a-z]*) bad=1 ;; esac
     is_pane "$target" || bad=1
     # The binary ships on its own tag, so log grammar drift instead of ignoring it.
@@ -382,7 +487,7 @@ while :; do
             elif { why=$("$BIN" accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
-                did=${did//"$target"/"$lbl"}
+                did=$(pane_as "$did" "$target" "$lbl")
                 case $did in
                     *', not through the account mod: '*)
                         printf '✓ cockpit: %s restarts under the next open account: %s\n' "$lbl" \
@@ -393,7 +498,7 @@ while :; do
             else
                 swrc=$?
                 why=${why##*$'\n'}
-                why=${why//"$target"/"$lbl"}
+                why=$(pane_as "$why" "$target" "$lbl")
                 why=${why#cockpit-tui: accounts: }
                 # #2695, #2774: exit 4 is a write tmux did not answer or a bill it could not read
                 # back, which may still move the pane
@@ -411,45 +516,54 @@ while :; do
         # dropped (what the resume starts it without), text (unsent or queued text) and background
         # (a background command claude would lose track of), each passed as --yes=<word>, in the
         # order the board wrote them. A .yes that is a link, or holds another word or one twice, is
-        # refused. It says "restarting <label>..." in the popup first, as the restart may take 30 s
-        # (#2696). Its line on success, on stdout, and its last line on stderr otherwise, are the
-        # note, as switch passes on the switch's, the pane named by its label; every line is logged.
+        # refused. It says "restarting <label>..." (or "restarting 2 of 3: <label>..." for several)
+        # in the popup before each restart, as one may take 30 s (#2696). Its line on success, on
+        # stdout, and its last line on stderr otherwise, are the note, as switch passes on the
+        # switch's, the pane named by its label; every line is logged.
         restart)
-            lbl=$(label_ask "$target")
-            want=
-            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
-            # digits, /, then a session id: lowercase hex in 8-4-4-4-12
-            case $want in [0-9]*/????????-????-????-????-????????????) ;; *) want= ;; esac
-            case ${want%%/*} in *[!0-9]*) want= ;; esac
-            case ${want#*/} in *[!0-9a-f-]*) want= ;; esac
-            yes=() yesbad=
+            # #2671: one resume restart per target, in the board's order, each checked against the
+            # claude the board showed for it. R on a row names one pane. .expect holds each target's
+            # claude, space apart, and .yes each target's yes words, ";" between targets, so one
+            # target reads as it did. A count that does not match the targets runs no restart.
+            tgs=("$target" ${more[@]+"${more[@]}"})
+            n=${#tgs[@]}
+            lbls=()
+            for t in "${tgs[@]}"; do lbls+=("$(label_ask "$t")"); done
+            wants=()
+            if [ -f "$f.expect" ] && [ ! -L "$f.expect" ]; then
+                read -ra wants <<< "$(head -c 1024 -- "$f.expect" 2>/dev/null | head -n 1)"
+            fi
+            wantbad=
+            [ "${#wants[@]}" = "$n" ] || wantbad=1
+            for w in ${wants[@]+"${wants[@]}"}; do claude_named "$w" || wantbad=1; done
+            ywd=() yesbad=
             if [ -e "$f.yes" ] || [ -L "$f.yes" ]; then
                 ywords=
-                [ -L "$f.yes" ] || ywords=$(head -c 64 -- "$f.yes" 2>/dev/null | head -n 1)
-                [ -n "$ywords" ] || yesbad=1
-                for w in $ywords; do
-                    case " ${yes[*]} " in *" --yes=$w "*) yesbad=1 ;; esac
-                    case $w in
-                        dropped | text | background) yes+=("--yes=$w") ;;
-                        *) yesbad=1 ;;
-                    esac
+                [ -L "$f.yes" ] || ywords=$(head -c 1024 -- "$f.yes" 2>/dev/null | head -n 1)
+                # a .yes is written only when some target has a yes
+                [ -n "${ywords//[; ]/}" ] || yesbad=1
+                semis=${ywords//[!;]/}
+                [ $((${#semis} + 1)) = "$n" ] || yesbad=1
+                for ((k = 0; k < n; k++)); do
+                    g=${ywords%%;*}
+                    ywords=${ywords#*;}
+                    gw=
+                    for w in $g; do
+                        case " $gw " in *" $w "*) yesbad=1 ;; esac
+                        case $w in
+                            dropped | text | background) gw="$gw $w" ;;
+                            *) yesbad=1 ;;
+                        esac
+                    done
+                    ywd+=("$gw")
                 done
             fi
             if [ -n "$yesbad" ]; then
                 printf '✕ cockpit: not restarted: the board wrote a yes the restart does not know\n' > "$note"
-            elif [ -z "$want" ]; then
+            elif [ -n "$wantbad" ]; then
                 printf '✕ cockpit: not restarted: the board named no claude to check\n' > "$note"
-            elif printf 'restarting %s...\n' "$lbl"
-                why=$("$BIN" resume restart "$target" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1); then
-                did=${why##*$'\n'}
-                did=${did#cockpit: }
-                printf '✓ cockpit: %s\n' "${did//"$target"/"$lbl"}" > "$note"
-                log "restarted $target ($lbl): $why"
             else
-                log "not restarted $target ($lbl): $why"
-                why=${why##*$'\n'}
-                why=${why#cockpit-tui: resume: }
-                printf '✕ cockpit: %s\n' "${why//"$target"/"$lbl"}" > "$note"
+                restart_all
             fi
             ;;
         # Version skew: a verb from a board built from another tree. tui-fetch keeps an unpinned
