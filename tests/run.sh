@@ -19535,8 +19535,8 @@ is "while tree_diff still counts the change" "1" \
 # #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
 # which runs each through git(). The real revdiff in a private pane, on the repo above with a
 # smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
-# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte, which git config's
-# regex misses in a UTF-8 locale. The embedded file changes at its size under an old mtime, so a
+# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte. The embedded file
+# changes at its size under an old mtime, so a
 # git status inside that repo hashes it through its filter. CI installs no revdiff: there these
 # rows skip.
 if ! command -v revdiff >/dev/null 2>&1; then
