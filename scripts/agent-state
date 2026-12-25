@@ -267,7 +267,7 @@ account-auto|account-auto-all)
 # cannot run: a lib that did not load, or a listing the board refuses or fails, an older board's
 # among them. on and refused are @cockpit_bill_said: a request went out on the account's token, or
 # the mod refused that token and why. draft 0 and draft 1 are @cockpit_draft (#2673), the mod's
-# draft mark: the prompt box empty or holding text, as "<0|1> <pid>:<start>" for the claude the
+# draft mark: whether the pane holds unsent or queued text, as "<0|1> <pid>:<start>" for the claude the
 # CLAUDE_PID names, as loaded names it, with loaded's exits 1 and 2; draft - unsets it. Its sets
 # go twice with -q in one call that reads the mark back: a tmux that fails, or a mark that is not
 # the one written, says what it reads and exits 4.
@@ -478,12 +478,14 @@ token-kept)
 # hook is silent the same way.
 # request <verb> <pane-id>: the verb's state on the pane, through cockpit-tui state <verb> %N
 # (#2112), which runs the launch gate when TMUX_PANE is the pane. The verbs are running,
-# needs-input, error, done, off, interrupted, input-ended and turn-start, cockpit-event's. A request
-# writes no ask and sets no count of its own: done clears the counts
-# ahead of its guard, and off drops them with the marks. It writes no own part of the pane's and
-# starts no auto mode. It exits 0 when done and 4 for a nested claude, which writes nothing, both
-# said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through hook_fault, as
-# any other exit is, the board's own failures with stale_fix's line. No request runs at the load.
+# needs-input, error, done, off, interrupted, input-ended and turn-start, cockpit-event's, and auto,
+# the draft mark's (#2806). A request writes no ask and sets no count of its own: done clears the
+# counts ahead of its guard, and off drops them with the marks. It writes no own part of the
+# pane's, and only auto starts auto mode: the Stop's account-auto, while the pane reads done or
+# error in that same tmux call. It exits 0 when done and 4 for a nested claude, which writes
+# nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through
+# hook_fault, as any other exit is, the board's own failures with stale_fix's line. No request
+# runs at the load.
 recount|sweep|request)
     lost="it wrote no sums"; [ "$1" != request ] || lost="it wrote no state"
     # shellcheck source=lib/tui.sh

@@ -1123,7 +1123,7 @@ pub enum Asker {
 
 /// #2673: what a person said yes to before a restart, each apart, as the board asked it or
 /// `accounts switch`'s `--yes` (both), `--yes=text` or `--yes=background` gives it: `text`, the
-/// loss of unsent text in the prompt box, and `background`, a background command claude would
+/// loss of unsent or queued text, and `background`, a background command claude would
 /// lose track of (#2671). A yes covers only what it names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Yes {
@@ -3580,23 +3580,24 @@ pub(crate) const HELD: [&str; 2] = ["@cockpit_bg", "@cockpit_bg_ids"];
 /// start, and a drop at the hook's SessionStart could come after it.
 pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 
-/// #2673: the account mod's draft mark (mods/cockpit-events/hooks/draft.js): `0 <pid>:<start>`
-/// while the person's prompt box is empty, `1 <pid>:<start>` while it holds text, each naming the
-/// claude the mod runs in as [`@cockpit_claude_pid`](CLAUDE_RECORD) does. The mod writes it
+/// #2673: the account mod's draft mark (mods/cockpit-events/hooks/draft.js): `1 <pid>:<start>`
+/// while the pane holds text of the person's that a restart would lose, typed in the prompt box or
+/// queued behind a turn (#2806), `0 <pid>:<start>` while it holds none, each naming the claude the
+/// mod runs in as [`@cockpit_claude_pid`](CLAUDE_RECORD) does. The mod writes it
 /// through agent-state's `account-mod <pane> draft`, whose launch gate lets no nested claude
 /// write it (#2797).
-/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether someone types
-/// there. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
-/// ([`when_no_draft`]), and so does a hand restart with no yes to unsent text. [`draft_of`] reads it.
+/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether it holds unsent
+/// or queued text. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
+/// ([`when_no_draft`]), and so does a hand restart with no yes to that text. [`draft_of`] reads it.
 pub(crate) const DRAFT: &str = "@cockpit_draft";
 
-/// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent text in the prompt box of the
-/// claude the pane runs.
+/// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent or queued text in the claude the
+/// pane runs: a prompt in its box, or one sent over a running turn (#2806).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Draft {
-    /// `0` for the pane's claude: its prompt box is empty
+    /// `0` for the pane's claude: no unsent or queued text
     Empty,
-    /// `1`: a prompt is being typed
+    /// `1`: unsent or queued text
     Typed,
     /// unset, as from a claude without the account mod, or a value that is neither `0` nor `1`
     /// and a claude: nobody can tell
@@ -3715,7 +3716,7 @@ pub(crate) fn when_no_draft(pane: &str, args: &[String], state: Option<&str>) ->
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
     let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
     let over = match state {
-        None => "#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}".to_string(),
+        None => crate::panestate::TURN_OVER.to_string(),
         Some(s) if State::from(s).as_str() == s => format!("#{{==:#{{@panestate}},{s}}}"),
         Some(_) => return None,
     };
@@ -5278,7 +5279,7 @@ mod tests {
             "-F",
             "-t",
             "%5",
-            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}},1,0}",
+            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
             "'respawn-pane' '-k' '-t' '%5' '-c' '/w/a##b'\\''c;' 'run it' ; 'set-option' '-pqu' '-t' '%5' '@cockpit_draft'",
             "display-message -p -l cockpit-draft-left",
         ]

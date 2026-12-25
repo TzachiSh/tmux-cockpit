@@ -405,8 +405,9 @@ pub fn recount(pane: &str) -> Result<(), String> {
 /// reaches tmux. A request carries no payload, so it writes no ask or key, and sets no count of its
 /// own: done clears the counts ahead of its guard ([`subs_clear`]), and off drops them with the
 /// marks ([`ended_unset`]). Nor does it write the pane's own part (the agent view's mark,
-/// `@cockpit_fg`, the config dir and the scrub's note) or start auto mode: the pane's hooks write
-/// those. Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held, Ended, Notice,
+/// `@cockpit_fg`, the config dir and the scrub's note), which the pane's hooks write. Only auto
+/// starts auto mode, the draft mark's at a turn end whose queued prompt started no turn (#2806).
+/// Prompt, SubagentStart, PreTool, PostTool, Asked, Failed, Stopped, Held, Ended, Notice,
 /// Idle and Relayed are the pane-state plugin's alone, for UserPromptSubmit, SubagentStart, PreToolUse,
 /// PostToolUse or PostToolUseFailure, PermissionRequest, StopFailure, Stop, SessionEnd and
 /// Notification (#2112), and Recount is the review-gate plugin's, for a Stop that changes the ◆.
@@ -441,6 +442,11 @@ pub enum Req {
     /// usage limit resets, with no prompt hook, and a prompt queued during a turn runs after its
     /// Stop with no prompt hook of its own, as its UserPromptSubmit ran at Enter.
     TurnStart,
+    /// The draft mark's auto mode once the prompts it counted are gone with no turn started
+    /// (mods/cockpit-events/hooks/draft.js, #2806): no state, only [`auto_part`], the Stop's own,
+    /// which runs account-auto while the switch is set and the pane reads done or error in that
+    /// same call, as a turn may have started since.
+    Auto,
     /// UserPromptSubmit: running, after `@cockpit_bg` is unset ([`bg_clear`]).
     Prompt,
     /// SubagentStart: running, but never over a waiting ask with a key (#1403).
@@ -576,6 +582,7 @@ impl Req {
             "interrupted" => Req::Interrupted,
             "input-ended" => Req::InputEnded,
             "turn-start" => Req::TurnStart,
+            "auto" => Req::Auto,
             _ => return None,
         })
     }
@@ -628,7 +635,7 @@ fn held_unset(pane: &str) -> String {
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod. Its draft
 /// mark goes too (#2673): a `0` left behind would let auto mode restart a new claude without the
-/// mod while someone types in it.
+/// mod while it holds text a restart would lose.
 fn end_part(pane: &str, end: &End) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
     let mut c = match end {
@@ -1032,6 +1039,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         }
         Req::Relayed { msg: None, .. } => return Vec::new(),
         Req::Recount => return recount_call(pane),
+        Req::Auto => return auto_part(pane, false, true).split_off(1),
         Req::Held(subs, held, ids) => {
             let mut c = counts(pane, *subs, *held, ids);
             c.pop();
@@ -1042,10 +1050,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::PreTool(c) => (keyed(&ask_test(c, None)), running(pane, mark)),
         Req::PostTool(c, t) => (keyed(&ask_test(c, Some(t))), running(pane, mark)),
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
-        Req::TurnStart => (
-            "#{?#{@panestate},#{m/r:^(done|error)$,#{@panestate}},1}".into(),
-            running(pane, mark),
-        ),
+        Req::TurnStart => (format!("#{{?#{{@panestate}},{TURN_OVER},1}}"), running(pane, mark)),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => (DONE_WHEN.into(), set("done")),
         Req::Killed(ids) => (
@@ -1095,8 +1100,12 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::Running | Req::Wake | Req::TurnStart | Req::PreTool(_) | Req::PostTool(..) => {
             call.into_iter().chain(ids_clear(pane)).collect()
         }
-        Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
-        Req::Stopped => subs_clear(pane).into_iter().chain(call).chain(auto_part(pane, false)).collect(),
+        Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit, false)).collect(),
+        Req::Stopped => subs_clear(pane)
+            .into_iter()
+            .chain(call)
+            .chain(auto_part(pane, false, false))
+            .collect(),
         Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) => {
             let b = crate::hook::queued(pane);
@@ -1112,10 +1121,19 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
 /// limit, and cockpit-tui's `accounts auto` reads whether it is auto and whether the pane's account
 /// is closed. Last in the call, after the guard: tmux runs a command list in order, and the guard
 /// puts its commands right after itself, so the state it reads is this call's. `run-shell -b`
-/// starts it apart from claude, and returns at once. The list starts with tmux's `;`.
-fn auto_part(pane: &str, limit: bool) -> Vec<String> {
+/// starts it apart from claude, and returns at once. The list starts with tmux's `;`. With
+/// `settled`, [`Req::Auto`]'s, it also runs only while the pane reads done or error, tested in
+/// the same if-shell: no guard of a state write comes before it there (#2806).
+fn auto_part(pane: &str, limit: bool, settled: bool) -> Vec<String> {
     let run = auto_run(pane, limit);
-    [";", "if-shell", "-F", "-t", pane, AUTO_ON, run.as_str()].map(String::from).into()
+    let on = if settled {
+        format!("#{{&&:#{{@cockpit_switch}},#{{&&:#{{@cockpit_state_cmd}},{TURN_OVER}}}}}")
+    } else {
+        AUTO_ON.to_string()
+    };
+    [";", "if-shell", "-F", "-t", pane, on.as_str(), run.as_str()]
+        .map(String::from)
+        .into()
 }
 
 /// Whether auto mode is on for a pane: `@cockpit_switch` and `@cockpit_state_cmd` set
@@ -1133,6 +1151,10 @@ fn auto_run(pane: &str, limit: bool) -> String {
 
 /// Done's guard: refused on done, needs-input and error (#1331).
 const DONE_WHEN: &str = "#{?#{m/r:^(done|needs-input|error)$,#{@panestate}},0,1}";
+
+/// #2806: a pane whose turn is over, done or error, as a tmux format: turn-start's lift, auto's
+/// test ([`auto_part`]) and auto mode's restart ([`crate::data::when_no_draft`]) read it.
+pub(crate) const TURN_OVER: &str = "#{m/r:^(done|error)$,#{@panestate}}";
 
 /// The delete of `name`, the buffer a review queued for `pane` waits in, when the format `when`
 /// reads true: `1` after off's call unset its option (#2112), and ahead of gone's call its own
@@ -1592,7 +1614,7 @@ pub fn main(args: &[String]) -> i32 {
         },
         _ => {
             out::err_line(
-                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start %N",
+                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start|auto %N",
             );
             2
         }
@@ -2373,6 +2395,7 @@ mod tests {
             ("interrupted", Req::Interrupted),
             ("input-ended", Req::InputEnded),
             ("turn-start", Req::TurnStart),
+            ("auto", Req::Auto),
         ] {
             assert_eq!(Req::of(w), Some(r), "{w:?}");
         }
@@ -2394,6 +2417,20 @@ mod tests {
         assert_eq!(c[..g.len()], g[..]);
         assert_eq!(c[g.len()..], ids_clear("%3")[..], "then the held ids' unset (#1565)");
         assert!(body.contains("set-option -pqu -t %3 @cockpit_review"), "{body}");
+    }
+
+    /// #2806: auto is the Stop's auto part alone, as its own call with no leading `;`, and runs
+    /// account-auto only while the switch is set and the pane reads done or error, in that one
+    /// if-shell.
+    #[test]
+    fn auto_is_the_stops_auto_part_alone_under_done_or_error() {
+        let on = "#{&&:#{@cockpit_switch},#{&&:#{@cockpit_state_cmd},#{m/r:^(done|error)$,#{@panestate}}}}";
+        let run = r#"run-shell -b "exec #{@cockpit_state_cmd} account-auto %3""#;
+        let want: Vec<String> = ["if-shell", "-F", "-t", "%3", on, run].map(String::from).into();
+        assert_eq!(request_call("%3", Req::Auto, Some(9), None), want);
+        assert_eq!(auto_part("%3", false, false)[6], run);
+        assert_eq!(sets(&Req::Auto), None);
+        assert!(!owns(&Req::Auto));
     }
 
     /// interrupted and input-ended have no hook, so no pin row: interrupted runs from any state and
