@@ -165,8 +165,9 @@ Each request runs as `agent-state request <request> <pane>`, which runs
 
 No request writes the pane's own part (the agent view's mark, `@cockpit_fg`, the
 config dir and the scrub's note): the pane's hooks write it. No request starts auto
-mode except `auto`, the draft mark's (#2806), which writes no state and runs the
-Stop's account-auto only while the pane reads `done` or `error` in that same call.
+mode except `auto` and `retry`, the draft mark's (#2806, #2673), which write no state
+and run the Stop's account-auto only while the pane reads `done` or `error` in that
+same call, and for `retry` only while the pane's spent mark names its own claude.
 So `interrupted` and `input-ended`, which no hook sends, no longer refresh
 `@cockpit_fg` at that transition, and the pane's next hook does.
 

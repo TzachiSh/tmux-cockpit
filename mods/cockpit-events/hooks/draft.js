@@ -25,7 +25,8 @@
 // Code's queue: it goes into the running turn, or starts a turn of its own once that one ends, a
 // moment after the turn's Stop hooks ran (#2806). One sent with no turn running starts its own
 // turn, or none at all, as a built-in command such as /cost or an empty prompt does, so its count
-// waits SETTLE_MS from the submit as a turn end's does (wait) and then goes. The mark counts every
+// waits SETTLE_MS from the submit as a turn end's does (wait) and then goes, with a retry asked for
+// (letGo). The mark counts every
 // prompt the person sends by its text, held in memory alone,
 // never written, logged or kept, and reads 1 while one is counted, whatever the box holds, written
 // before the prompt goes down. A main turn's start whose text is a counted one's takes that one
@@ -39,6 +40,11 @@
 // a queued /compact starts no model turn and a prompt sent at idle starts its own a moment later.
 // Once that 0 is written, the Stop's auto run, which found the 1 and left the pane, is
 // asked for (letGo).
+//
+// A 1 may have made auto mode leave the pane on its closed account as spent (#2673). An edit or
+// a change that empties the box writes the 0 over it, and 10 s later, with the box still empty and
+// no edit since, asks auto mode to try the pane again (retry), which runs only while the pane's
+// spent mark names this claude.
 
 import { PERSON } from './wakes.js'
 
@@ -61,6 +67,13 @@ const SETTLE_MS = 10000
 const NO_LET_GO = pane =>
   `cockpit: auto mode was not asked to move ${pane} after its queued prompt went: ` +
   'the pane could not be read or agent-state request auto failed twice'
+// What a retry, after an edit that empties the box or a prompt sent at idle, says the same way
+// when its TMUX_PANE read rejected or agent-state request retry failed twice.
+const NO_RETRY = pane =>
+  `cockpit: auto mode was not asked to try ${pane} again: ` +
+  'the pane could not be read or agent-state request retry failed twice'
+// What each request says when it was not asked for (sayAsk), by its verb.
+const NOT_ASKED = { auto: NO_LET_GO, retry: NO_RETRY }
 
 // What the pane's mark was last asked for: true for 1, false for 0, undefined before a write or
 // after one that failed and was the last asked for, so the next edit writes again.
@@ -94,9 +107,9 @@ let landed = false
 // box read that one came during is older than that mark, and writes nothing. A clear marks
 // nothing, so a read that it came during still writes the box it read.
 let edits = 0
-// letGo's failure was said on the transcript, and goes to the debug log until one succeeds or the
-// session starts again.
-let failed = false
+// The requests, by verb, whose failure was said on the transcript: each goes to the debug log
+// until one of that verb succeeds or the session starts again.
+const asking = new Set()
 // The marks whose failed write was said on the transcript, until a write of that mark lands.
 const failing = new Set()
 
@@ -124,13 +137,35 @@ const NO_HOOK_ENV = "Claude Code's hookEnv was refused or failed, so no CLAUDE_P
 const NO_READ = why => `cockpit: the draft mark was left as it was, as the prompt box could not be read: ${why}`
 
 // mark: the mark for a box that holds text (has) or not, 1 also while a prompt is counted or its
-// start's line runs, queued when it differs from the last one written.
-export function mark($, has) {
+// start's line runs, queued when it differs from the last one written. An edit's or a change's
+// (edit) 0 over a 1 starts the retry's wait once its write ended (settle), with the edits counted
+// when it was asked for, so a key typed and deleted while it is written ends that wait. A 0 that
+// failed leaves typed unknown, which the wait reads.
+export function mark($, has, edit = false) {
   const v = has || waiting.length > 0 || starting > 0
   if (nested || typed === v) return queue
+  const over = edit && typed === true && !v
+  const seen = edits
   typed = v
-  queue = queue.then(() => write($, v ? '1' : '0'))
+  queue = queue.then(async () => {
+    await write($, v ? '1' : '0')
+    if (over) settle($, seen)
+  })
   return queue
+}
+
+// settle: SETTLE_MS after an edit's 0 landed over a 1, the retry, only while no edit, change, count
+// change or unload came since that 0 was asked for (seen, edits) and the mark still reads 0 for
+// the mod (typed). A person who empties the box to type something new holds a new 1, which a
+// restart would lose (#2673). It runs outside the write queue, so a 1 typed while the retry's run
+// is held is written at once. The wait also covers a spent mark auto mode writes after its gate
+// read the 1 (tui/src/fleet.rs, auto_pane): a box emptied in between finds the mark written by the
+// time the retry runs.
+function settle($, seen) {
+  $.clock.after(SETTLE_MS, () => {
+    if (edits !== seen || typed !== false) return
+    void retry($)
+  })
 }
 
 // write: the verb run for value v (0, 1 or - to unset), tried once more at once when it fails: one
@@ -248,7 +283,7 @@ export async function draftStart($) {
   typed = undefined
   nested = false
   waiting = []
-  failed = false
+  asking.clear()
   unloaded = false
   landed = false
   failing.clear()
@@ -306,22 +341,23 @@ export function draftEnd() {
 
 // draftWait: the same end once the hooks beneath it ran: the wait for the starts draftEnd noted.
 export function draftWait($, seen) {
-  if (seen !== null) wait($, seen)
+  if (seen !== null) wait($, seen, 'auto')
 }
 
 // wait: SETTLE_MS, then the count let go if no main turn started since seen and a prompt is still
 // counted. With a main compaction running then, or one ended or a prompt counted during it, or a
-// prompt's submit still running, it waits once more (above).
-function wait($, seen) {
+// prompt's submit still running, it waits once more (above). verb is the request the let-go asks
+// for: auto after a turn end's wait, and retry after a prompt sent at idle (letGo).
+function wait($, seen, verb) {
   const ended = compacted
   const counted = sent
   $.clock.after(SETTLE_MS, () => {
     if (starts !== seen || waiting.length === 0) return
-    if (compacting > 0) return wait($, seen)
-    if (compacted !== ended) return wait($, seen)
-    if (sent !== counted) return wait($, seen)
-    if (submitting > 0) return wait($, seen)
-    void letGo($)
+    if (compacting > 0) return wait($, seen, verb)
+    if (compacted !== ended) return wait($, seen, verb)
+    if (sent !== counted) return wait($, seen, verb)
+    if (submitting > 0) return wait($, seen, verb)
+    void letGo($, verb)
   })
 }
 
@@ -333,28 +369,53 @@ function wait($, seen) {
 // is tried once more at once when it fails, as a write is. A 0 write that fails twice (typed
 // undefined) asks for nothing more: write said it, or an unload stopped it. So does a box read
 // that rejects, which markRead said and which leaves the 1. A TMUX_PANE read that rejects, or a
-// request that fails twice, is said (NO_LET_GO). A nested claude asks for nothing.
-async function letGo($) {
+// request that fails twice, is said (NOT_ASKED). A nested claude asks for nothing. A prompt sent at
+// idle had no Stop's auto run to leave the pane, so its let-go asks for verb retry instead, which
+// runs only on a pane auto mode left as spent (retry, #2673).
+async function letGo($, verb) {
   let pane
   try {
     pane = await $.env.get('TMUX_PANE')
     await recount($, [])
   } catch {
-    return sayLetGo($, pane)
+    return sayAsk($, verb, pane)
   }
   if (!pane || nested) return
   if (typed !== false) return
-  if ((await ask($, pane)) || (await ask($, pane))) {
-    failed = false
-    return
-  }
-  await sayLetGo($, pane)
+  await twice($, verb, pane)
 }
 
-// ask: one run of agent-state's request auto for pane, true when it exited 0.
-async function ask($, pane) {
+// retry: the ask once an edit's 0 landed over a 1 and settled (settle). Auto mode may have left
+// the pane as spent on that 1, and nothing runs it again until the pane's next turn end or its
+// account's next closing edge, so it asks for agent-state's request retry: letGo's run, which
+// also runs only while the pane's spent mark names its own claude (tui/src/panestate.rs,
+// Req::Retry). Tried and said as letGo's request is. A nested claude, or one outside tmux, asks
+// for nothing.
+async function retry($) {
+  let pane
   try {
-    const argv = [$.plugin.root + STATE, 'request', 'auto', pane]
+    pane = await $.env.get('TMUX_PANE')
+  } catch {
+    return sayAsk($, 'retry', pane)
+  }
+  if (!pane || nested) return
+  await twice($, 'retry', pane)
+}
+
+// twice: agent-state's request verb for pane, tried once more at once when it fails, and said
+// when it fails again (sayAsk).
+async function twice($, verb, pane) {
+  if ((await ask($, verb, pane)) || (await ask($, verb, pane))) {
+    asking.delete(verb)
+    return
+  }
+  await sayAsk($, verb, pane)
+}
+
+// ask: one run of agent-state's request verb for pane, true when it exited 0.
+async function ask($, verb, pane) {
+  try {
+    const argv = [$.plugin.root + STATE, 'request', verb, pane]
     const r = await $.process.run(argv, { timeoutMs: RUN_MS })
     return r.exitCode === 0
   } catch {
@@ -362,13 +423,14 @@ async function ask($, pane) {
   }
 }
 
-// sayLetGo: NO_LET_GO for pane, on the transcript the first time while @cockpit_switch reads auto
-// (autoOn), then in the debug log. While the switch is off no auto run was due, so the debug log
-// alone, and the next failure with auto on is said on the transcript.
-async function sayLetGo($, pane) {
-  const to = !failed && (await autoOn($)) ? 'transcript' : 'debug'
-  if (to === 'transcript') failed = true
-  $.ui.log(NO_LET_GO(pane ?? 'the pane'), { to })
+// sayAsk: what request verb not asked for pane says (NOT_ASKED), on the transcript the first time
+// while @cockpit_switch reads auto (autoOn), then in the debug log. While the switch is off no
+// auto run was due, so the debug log alone, and the next failure with auto on is said on the
+// transcript.
+async function sayAsk($, verb, pane) {
+  const to = !asking.has(verb) && (await autoOn($)) ? 'transcript' : 'debug'
+  if (to === 'transcript') asking.add(verb)
+  $.ui.log(NOT_ASKED[verb](pane ?? 'the pane'), { to })
 }
 
 // markRead: the box as $.prompt.read() gives it, marked unless an edit, a change but a clear, or
@@ -411,13 +473,13 @@ export function draft(on) {
   on('prompt.edit', async ($, e, next) => {
     const box = await next(e)
     edits += 1
-    void mark($, box.text !== '')
+    void mark($, box.text !== '', true)
     return box
   })
   on('prompt.change', ($, e, next) => {
     if (e.origin.kind !== 'clear') {
       edits += 1
-      void mark($, e.text !== '')
+      void mark($, e.text !== '', true)
     }
     return next(e)
   })
@@ -434,7 +496,7 @@ export function draft(on) {
       if (ended) return
       ended = true
       submitting -= 1
-      if (!dropped && e.turnId === undefined) wait($, seen)
+      if (!dropped && e.turnId === undefined) wait($, seen, 'retry')
     }
     next.signal?.addEventListener('abort', end, { once: true })
     try {

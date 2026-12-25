@@ -447,6 +447,10 @@ pub enum Req {
     /// which runs account-auto while the switch is set and the pane reads done or error in that
     /// same call, as a turn may have started since.
     Auto,
+    /// The draft mark's retry once an edit empties the box of a pane auto mode left as spent
+    /// (mods/cockpit-events/hooks/draft.js, #2673): [`Req::Auto`]'s run, behind the pane's spent
+    /// mark naming its own claude too ([`crate::data::SPENT_MINE`]), in that same call.
+    Retry,
     /// UserPromptSubmit: running, after `@cockpit_bg` is unset ([`bg_clear`]).
     Prompt,
     /// SubagentStart: running, but never over a waiting ask with a key (#1403).
@@ -583,6 +587,7 @@ impl Req {
             "input-ended" => Req::InputEnded,
             "turn-start" => Req::TurnStart,
             "auto" => Req::Auto,
+            "retry" => Req::Retry,
             _ => return None,
         })
     }
@@ -1039,7 +1044,8 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         }
         Req::Relayed { msg: None, .. } => return Vec::new(),
         Req::Recount => return recount_call(pane),
-        Req::Auto => return auto_part(pane, false, true).split_off(1),
+        Req::Auto => return auto_part(pane, false, Some(TURN_OVER)).split_off(1),
+        Req::Retry => return auto_part(pane, false, Some(retry_on().as_str())).split_off(1),
         Req::Held(subs, held, ids) => {
             let mut c = counts(pane, *subs, *held, ids);
             c.pop();
@@ -1100,11 +1106,11 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::Running | Req::Wake | Req::TurnStart | Req::PreTool(_) | Req::PostTool(..) => {
             call.into_iter().chain(ids_clear(pane)).collect()
         }
-        Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit, false)).collect(),
+        Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit, None)).collect(),
         Req::Stopped => subs_clear(pane)
             .into_iter()
             .chain(call)
-            .chain(auto_part(pane, false, false))
+            .chain(auto_part(pane, false, None))
             .collect(),
         Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) => {
@@ -1122,18 +1128,25 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
 /// is closed. Last in the call, after the guard: tmux runs a command list in order, and the guard
 /// puts its commands right after itself, so the state it reads is this call's. `run-shell -b`
 /// starts it apart from claude, and returns at once. The list starts with tmux's `;`. With
-/// `settled`, [`Req::Auto`]'s, it also runs only while the pane reads done or error, tested in
-/// the same if-shell: no guard of a state write comes before it there (#2806).
-fn auto_part(pane: &str, limit: bool, settled: bool) -> Vec<String> {
+/// `gate`, a request's, it also runs only while that format reads true, tested in the same
+/// if-shell: no guard of a state write comes before it there. [`Req::Auto`]'s is [`TURN_OVER`]
+/// (#2806), and [`Req::Retry`]'s is [`retry_on`] (#2673).
+fn auto_part(pane: &str, limit: bool, gate: Option<&str>) -> Vec<String> {
     let run = auto_run(pane, limit);
-    let on = if settled {
-        format!("#{{&&:#{{@cockpit_switch}},#{{&&:#{{@cockpit_state_cmd}},{TURN_OVER}}}}}")
-    } else {
-        AUTO_ON.to_string()
+    let on = match gate {
+        Some(g) => format!("#{{&&:#{{@cockpit_switch}},#{{&&:#{{@cockpit_state_cmd}},{g}}}}}"),
+        None => AUTO_ON.to_string(),
     };
     [";", "if-shell", "-F", "-t", pane, on.as_str(), run.as_str()]
         .map(String::from)
         .into()
+}
+
+/// #2673: [`Req::Retry`]'s gate ([`auto_part`]): the pane's turn is over ([`TURN_OVER`]), and its
+/// spent mark names its own claude ([`crate::data::SPENT_MINE`]), so auto mode left this claude as
+/// spent, and no other mark or claude starts a run.
+fn retry_on() -> String {
+    format!("#{{&&:{TURN_OVER},{}}}", crate::data::SPENT_MINE)
 }
 
 /// Whether auto mode is on for a pane: `@cockpit_switch` and `@cockpit_state_cmd` set
@@ -1614,7 +1627,7 @@ pub fn main(args: &[String]) -> i32 {
         },
         _ => {
             out::err_line(
-                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start|auto %N",
+                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start|auto|retry %N",
             );
             2
         }
@@ -2396,6 +2409,7 @@ mod tests {
             ("input-ended", Req::InputEnded),
             ("turn-start", Req::TurnStart),
             ("auto", Req::Auto),
+            ("retry", Req::Retry),
         ] {
             assert_eq!(Req::of(w), Some(r), "{w:?}");
         }
@@ -2428,9 +2442,23 @@ mod tests {
         let run = r#"run-shell -b "exec #{@cockpit_state_cmd} account-auto %3""#;
         let want: Vec<String> = ["if-shell", "-F", "-t", "%3", on, run].map(String::from).into();
         assert_eq!(request_call("%3", Req::Auto, Some(9), None), want);
-        assert_eq!(auto_part("%3", false, false)[6], run);
+        assert_eq!(auto_part("%3", false, None)[6], run);
         assert_eq!(sets(&Req::Auto), None);
         assert!(!owns(&Req::Auto));
+    }
+
+    /// #2673: retry is auto's call with the spent mark of the pane's own claude in its gate too:
+    /// the switch set, the pane done or error, and the mark naming `@cockpit_claude_pid`.
+    #[test]
+    fn retry_is_autos_call_behind_the_spent_mark_of_its_own_claude() {
+        let mine = "#{&&:#{@cockpit_claude_pid},#{m:* #{@cockpit_claude_pid},#{@cockpit_spent}}}";
+        let over = "#{m/r:^(done|error)$,#{@panestate}}";
+        let on = format!("#{{&&:#{{@cockpit_switch}},#{{&&:#{{@cockpit_state_cmd}},#{{&&:{over},{mine}}}}}}}");
+        let run = r#"run-shell -b "exec #{@cockpit_state_cmd} account-auto %3""#;
+        let want: Vec<String> = ["if-shell", "-F", "-t", "%3", on.as_str(), run].map(String::from).into();
+        assert_eq!(request_call("%3", Req::Retry, Some(9), None), want);
+        assert_eq!(sets(&Req::Retry), None);
+        assert!(!owns(&Req::Retry));
     }
 
     /// interrupted and input-ended have no hook, so no pin row: interrupted runs from any state and
