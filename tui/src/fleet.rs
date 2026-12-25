@@ -1430,9 +1430,16 @@ fn restart_asks(read: Option<&str>) -> Option<String> {
 }
 
 /// #2673: what the board's `m` asks about `pane`'s prompt box, by one read of its draft mark
-/// ([`draft_read`]). A read tmux does not answer is [`Draft::Unknown`](crate::data::Draft).
+/// ([`draft_read`], [`draft_in`]).
 pub(crate) fn draft_now(pane: &str) -> crate::data::Draft {
-    draft_fields(draft_read(pane).as_deref()).map_or(crate::data::Draft::Unknown, |(mark, claude, _)| crate::data::draft_of(mark, claude))
+    draft_in(draft_read(pane).as_deref())
+}
+
+/// #2673: [`draft_of`](crate::data::draft_of) of `read` ([`draft_read`]). A read tmux did not
+/// answer, as on a busy machine, or one with fewer fields, is
+/// [`Draft::Unknown`](crate::data::Draft): nobody can tell, so `m` asks.
+fn draft_in(read: Option<&str>) -> crate::data::Draft {
+    draft_fields(read).map_or(crate::data::Draft::Unknown, |(mark, claude, _)| crate::data::draft_of(mark, claude))
 }
 
 /// #1604: a note an `accounts` verb run by hand says on stderr, as [`accounts_main`] says its
@@ -2171,8 +2178,8 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 #[cfg(test)]
 mod tests {
     use super::{
-        Way, account_lines, add_args, busy_line, claude_mark, doubt_line, draft_left, end_of, restart_asks, start_args, switch_args,
-        switch_flags, switch_way, unsent_line,
+        Way, account_lines, add_args, busy_line, claude_mark, doubt_line, draft_in, draft_left, end_of, restart_asks, start_args,
+        switch_args, switch_flags, switch_way, unsent_line,
     };
     use crate::data::accounts::STRIPPED;
     use crate::data::{Busy, Doubt, State};
@@ -2249,6 +2256,17 @@ mod tests {
             unsent_line("%5", "a prompt is being typed in it"),
             "%5 was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes to restart it anyway"
         );
+    }
+
+    /// #2673: the board's read of the draft mark: a read tmux did not answer, or one with fewer
+    /// fields, is unknown, so `m` asks; a whole read is the mark as `draft_of` reads it.
+    #[test]
+    fn a_draft_read_tmux_did_not_answer_is_unknown() {
+        use crate::data::Draft;
+        assert_eq!(draft_in(None), Draft::Unknown);
+        assert_eq!(draft_in(Some("0 4:5\n")), Draft::Unknown);
+        assert_eq!(draft_in(Some("0 4:5\u{1f}4:5\u{1f}done\n")), Draft::Empty);
+        assert_eq!(draft_in(Some("1 4:5\u{1f}4:5\u{1f}done\n")), Draft::Typed);
     }
 
     /// The live read of the pane's claude, for a mark that is no loaded one: never made.
