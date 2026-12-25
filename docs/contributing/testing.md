@@ -51,7 +51,7 @@ This table lists every part of each claim in AGENTS.md, "What must always
 hold", and each main user flow, with its one check. A check in the table
 guards the list, main flows included. A test in the table stays, and a flaky
 one is fixed. Any other test is deleted. "none yet" means the part has no
-check today. "open" means no check is tied to it yet.
+check today.
 
 The kinds: a `tests/run.sh` block on real tmux, real git or a stub tmux, a
 cargo test on a private tmux server, a cargo unit test, or a test of the
@@ -70,9 +70,9 @@ cargo test on a private tmux server, a cargo unit test, or a test of the
 | 2 | A session kill re-checks the id and the name | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | run.sh real tmux |
 | 2 | A poller start never signals a reused pid | `agent-view: agent_needs_input / agent_completed mark the pane, start one poller (#174)` | run.sh real tmux |
 | 2 | A sweep never signals a stale poller pid | `poller: a pane on another CLAUDE_CONFIG_DIR is polled against that dir (#194)` | run.sh real tmux |
-| 2 | Restart hits only the pane chosen, checked at that moment | open |  |
+| 2 | Restart hits only the pane chosen, checked at that moment | `a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed` (tui/tests/resume.rs) | cargo private tmux, stand-in claude |
 | 3 | A review never writes the agent's index | `tree_diff never writes the agent's index` | run.sh real git |
-| 3 | A review never changes files or branches | open |  |
+| 3 | A review never changes files or branches | `planted_git_config_never_runs` (tui/tests/data.rs), and for the index `tree_diff never writes the agent's index` | cargo, and run.sh real git |
 | 3 | A review runs nothing the repo configures | `repo git config cannot run commands through a review` | run.sh real git |
 | 3 | A filter name that holds = runs nothing either | `git.sh refusal is shown by tmux-review (#330)` | run.sh real tmux |
 | 3 | revdiff runs nothing the repo configures | none yet: revdiff runs it today |  |
@@ -85,7 +85,7 @@ cargo test on a private tmux server, a cargo unit test, or a test of the
 | 5 | No token is in anything the account mod hands on | `no token is in anything the mod hands on` | mod test |
 | 5 | The billed token never goes to another host | `a model request to another host is refused with the host, masked, and nothing is sent` | mod test |
 | 5 | A wrapper's variable values never reach a layout save | `layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169)` | run.sh real tmux |
-| 5 | The panel's model call can't edit files or run commands | open |  |
+| 5 | The panel's model call can't edit files or run commands | `every_read_only_profile_denies_the_writers`, `no_read_only_argv_offers_bash_and_every_one_denies_it` and `the_text_profile_is_todays_argv` (tui/tests/panel_request.rs) | cargo unit, real Claude proves it |
 | 6 | A pane shows the account it bills, also when a switch is cut | `accounts switch, cut at each clock call of its bill write and read back, holds what it says (#2774)` | run.sh real tmux |
 | 6 | A billed pane's model request goes out on the billed token | `a model request goes out on the billed token` | mod test |
 | 6 | A bill that cannot be set up sends nothing on the login | `a hook that fails before the send refuses the request, and nothing goes on the login` | mod test |
