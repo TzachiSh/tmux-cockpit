@@ -22,13 +22,52 @@ fn each_token_shape_is_hidden() {
         ("k sk-ant-api03-abcdefghij end", "k [hidden] end"),
         ("sk-abcdefghijklmnopqrst1", "[hidden]"),
         ("ghp_abcdefghijABCDEFGHIJ12", "[hidden]"),
+        ("gho_abcdefghijABCDEFGHIJ12", "[hidden]"),
+        ("ghu_abcdefghijABCDEFGHIJ12", "[hidden]"),
+        ("ghs_abcdefghijABCDEFGHIJ12", "[hidden]"),
+        ("ghr_abcdefghijABCDEFGHIJ12", "[hidden]"),
         ("github_pat_11AAAAAAA_bbbbbbbbbbbbbbbb", "[hidden]"),
         ("id AKIAABCDEFGHIJKLMNOP.", "id [hidden]."),
         ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcd", "[hidden]"),
         ("xoxb-1234567890-abc", "[hidden]"),
+        ("xoxa-1234567890-abc", "[hidden]"),
+        ("xoxp-1234567890-abc", "[hidden]"),
+        ("xoxr-1234567890-abc", "[hidden]"),
+        ("xoxs-1234567890-abc", "[hidden]"),
         ("abcdefghij-abcdefghijklmnopqrstuv", "[hidden]"),
     ];
     for (input, want) in cases {
         assert_eq!(redact(input), (want.to_string(), 1), "{input}");
+    }
+}
+
+#[test]
+fn a_named_secret_keeps_its_name() {
+    assert_eq!(
+        redact("password: hunter22 and Bearer abcdef"),
+        ("password: [hidden] and Bearer [hidden]".into(), 2)
+    );
+    assert_eq!(hid("API-KEY = s3cr3t!"), "API-KEY = [hidden]");
+    assert_eq!(hid("héllo ✓ token=ñandú42 ok"), "héllo ✓ token=[hidden] ok");
+}
+
+#[test]
+fn a_quoted_or_camelcase_secret_name_has_its_value_hidden() {
+    let rows = [
+        ("JSON", r#""password": "hunter2hunter2""#, r#""password": "[hidden]""#),
+        ("JSON, joined", r#""db_password": "abcdefgh","#, r#""db_password": "[hidden]","#),
+        ("single quotes", "'api_key': 'abcdefgh'", "'api_key': '[hidden]'"),
+        ("camelCase", "myApiKey=abcdefgh", "myApiKey=[hidden]"),
+        ("camelCase, colon", "dbPassword: hunter2x", "dbPassword: [hidden]"),
+        (
+            "a quoted value with spaces",
+            "password: \"two words here\"",
+            "password: \"[hidden]\"",
+        ),
+        // the tradeoff (#593): a typed field named for a secret loses its type
+        ("a field's type", "user_password: String,", "user_password: [hidden]"),
+    ];
+    for (row, input, want) in rows {
+        assert_eq!(redact(input), (want.to_string(), 1), "{row}: {input}");
     }
 }

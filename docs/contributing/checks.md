@@ -55,12 +55,14 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | Redaction on the envelope road (screen, repo, turn and ask-code sections) | `a_key_glued_to_a_word_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
+| 5 | The redaction patterns: a named secret keeps its name and loses its value (password:, Bearer, API-KEY =, token=) | `a_named_secret_keeps_its_name` | tui/tests/panel_core.rs |
+| 5 | The redaction patterns: a _-joined, camelCase or quoted secret name has its value hidden | `a_quoted_or_camelcase_secret_name_has_its_value_hidden` | tui/tests/panel_core.rs |
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the ^Z state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
 | 5 | Redaction on the changes road: folder names come out redacted on one line | `folder_names_come_out_redacted_on_one_line` | tui/tests/panel_changes.rs |
 | 5 | Redaction on the wrapper env note written to disk | `layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169)` | tests/run.sh |
-| 5 | Each secret shape (token shapes, PEM, secret names) on each road | none yet: each road uses one secret, and one test covers the token shapes |  |
+| 5 | Each secret shape (token shapes, PEM, secret names) on each road | none yet: each shape is checked at the shared redaction function by the pattern rows above, and each road by sk-ant, ghp and password= only |  |
 | 5 | The explore root refuses home and the folders above it (`read_dir_ok`) | `read_dir_ok_refuses_each_class` | tui/tests/panel_request.rs |
 | 5 | The explore root refuses a link to home | `read_dir_ok_refuses_a_link_to_home` | tui/tests/panel_request.rs |
 | 5 | The explore root refuses a folder with a secret name | `no_claude_starts_on_a_secret_read_dir` | tui/tests/panel_explore_secret.rs |
