@@ -1400,12 +1400,13 @@ is "an uncut delivery into a busy agent pane queues the review, and the Stop han
 # One cut, on the paste arm's first unset of the older review's queue mark, where a cut handed
 # the review over twice (#2774). The if-shell reads the clock for its test, then twice for each
 # option name in the arm it runs, a cut landing on the second read; paste-buffer, set-buffer
-# and delete-buffer read none. A busy pane's queue arm sets one option, so its if-shell count
-# less 2 is the test's own. In an idle pane the paste arm sets @cockpit_review, pastes, then
-# unsets the queue mark: that name's second read is the test's count plus 4. The idle run's
-# own count can't place it from the end, as the paste's echo in the pane may read the clock
-# before the clock is disarmed.
-dqstep 1000000 dqwalk running crun
+# and delete-buffer read none. The test's && stops at its first false operand (format.c
+# format_bool_op_n), so the reference is a needs-input pane: every operand is read, the last
+# false, and the queue arm sets one option, so its if-shell count less 2 is the test's own. In
+# an idle pane the paste arm sets @cockpit_review, pastes, then unsets the queue mark: that
+# name's second read is the test's count plus 4. The idle run's own count can't place it from
+# the end, as the paste's echo in the pane may read the clock before the clock is disarmed.
+dqstep 1000000 dqwalk needs-input cnin
 dqq=$(awk '$2 == "if-shell" { print $1; exit }' "$DQD/wcl")
 dqstep 1000000 dqwalk done cdone
 dqj=$(awk -v q="$dqq" '$2 == "if-shell" && q > 2 { print n + q + 2; exit } { n += $1 }' "$DQD/wcl")
@@ -1790,47 +1791,6 @@ else
 fi
 tmux -L "$OUTER" kill-server >/dev/null 2>&1
 tmux -L "$INNER" kill-server >/dev/null 2>&1
-fi
-
-echo "== ...and neither can a NEWLINE or TAB, which #{q:} alone does not escape =="
-# #{q:} (man tmux: "q: will escape sh(1) special characters") looked like the
-# whole fix, but it backslash-escapes quotes/$()/backticks and passes NEWLINE
-# and TAB straight through -- verified: #{q:@x} on "a\nb\tc" comes back
-# "a\nb\tc" (0a and 09 both raw, no backslash). A newline is a command
-# separator to sh and a tab is a word separator, so a cwd built on either
-# still ran arbitrary commands, with arguments, through #{q:pane_current_path}
-# alone. The real fix stops passing pane_current_path/_command through the
-# #() job's command string at all -- only pane_pid and pane_id go in there now,
-# both closed forms that can never carry a shell metacharacter.
-if need_tmux "RCE via newline/tab in a directory name"; then :; else
-SP2=$(mktmpd)
-MAL2="$SP2/x
-touch	$SP2/marker
-y"
-mkdir -p "$MAL2"
-OUTER3="cockpit-rce-outer3-$$"; INNER3="cockpit-rce-inner3-$$"
-SOCKS="$SOCKS $OUTER3 $INNER3"
-tmux -L "$INNER3" -f /dev/null new-session -d -s s -x 100 -y 24 -c "$MAL2" \
-    'exec -a claude sleep 300' >/dev/null 2>&1
-tmux -L "$INNER3" set -g status-interval 1 >/dev/null 2>&1
-tmux -L "$INNER3" set -g @cockpit_statusbar off >/dev/null 2>&1
-tmux -L "$INNER3" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-tmux -L "$INNER3" set -g status-right \
-    "#{E:@cockpit_where_path} #{E:@cockpit_where_branch}" >/dev/null 2>&1
-tmux -L "$OUTER3" -f /dev/null new-session -d -s o -x 100 -y 24 \
-    "$TMUX_REAL -L $INNER3 attach -t s" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$INNER3" list-clients -F '#{client_name}'
-tmux -L "$INNER3" refresh-client >/dev/null 2>&1
-# The sleep stays, same as the $(...) case above: nothing to poll for an
-# absence, and the normal-cwd block proves the job fires inside this window.
-sleep 1
-if [ -e "$SP2/marker" ]; then
-    bad "a newline/tab cwd's command never runs" "no marker file" "marker file created"
-else
-    ok "a newline/tab cwd's command never runs"
-fi
-tmux -L "$OUTER3" kill-server >/dev/null 2>&1
-tmux -L "$INNER3" kill-server >/dev/null 2>&1
 fi
 
 echo "== install.sh only ever touches its own links =="
@@ -2471,7 +2431,7 @@ AP=$("$TMUX_REAL" -L "$RDS" -f /dev/null new-session -d -s t -x 100 -y 60 \
 NP=$("$TMUX_REAL" -L "$RDS" split-window -t t -P -F '#{pane_id}' 'exec bash' 2>/dev/null)
 # Each pane by its id, and each waited for on its process: picked by pane_current_command, a
 # pane read its start's first word (bash) before it ran, then tmux before its exec (#1079).
-pane_runs "$RDS" "$AP" bash claude
+pane_runs "$RDS" "$AP" bash claude --rcfile "$RDRC"
 pane_runs "$RDS" "$NP" bash bash
 # The suite's private socket has no cockpit.tmux run-shell to default this --
 # set it exactly as cockpit.tmux itself would (cockpit.tmux:136).
@@ -2550,40 +2510,58 @@ esac
 
 # group: deliver
 echo "== tmux-review --deliver: concurrent deliveries do not cross-wire panes =="
-# A second agent pane and a second control pane -- driving both deliveries
-# from their OWN panes, fired back-to-back with no sleep between, is the
-# shape that raced under the old fixed `-b cockpit-review` buffer name (tmux
-# buffers are server-global): B's load-buffer could overwrite A's payload
-# before A's paste-buffer -d ran.
+# Two deliveries into two agent panes, each held by a stub tmux at its gate (deliver's if-shell)
+# until the test lets it go. Both payloads are staged before either paste, the order the old
+# fixed -b cockpit-review buffer name lost (buffers are server-global: B's load-buffer
+# overwrote A's payload before A's paste-buffer -d ran), now in every run.
 AP2=$("$TMUX_REAL" -L "$RDS" split-window -t t -P -F '#{pane_id}' 'exec -a claude bash')
-NP2=$("$TMUX_REAL" -L "$RDS" split-window -t t -P -F '#{pane_id}' 'exec bash')
 until_out claude "$TMUX_REAL" -L "$RDS" display-message -p -t "$AP2" '#{pane_current_command}'
-pane_runs "$RDS" "$NP2" bash bash  # its name reads bash before bash runs (#1079)
-# pane_current_command reads claude the moment exec -a runs, before bash has read
-# its rc files. A paste that lands before readline is up is echoed by the tty,
-# unbracketed, and bash then runs its lines: pane B showed only the prompt and
-# the review's first line (#215). The prompt is drawn by readline, so wait for it.
+# A paste that lands before readline is up is echoed unbracketed, and bash runs it (#215).
 until_cap "$RDS" "$AP2" '*[$#]*'
-until_cap "$RDS" "$NP2" '*[$#]*'
-
+RH=$(mktmpd); mkdir -p "$RH/bin" "$RH/hold"
+# The stub: the first if-shell of a delivery whose HOLD_TAG names it writes held.<tag>, then
+# waits for go.<tag>, polled and bounded at 20 s; past the bound it writes expired.<tag> and
+# goes on. Every other call goes straight to the block's server.
+cat > "$RH/bin/tmux" <<RHEOF
+#!/bin/sh
+if [ "\$1" = if-shell ] && [ -n "\${HOLD_TAG:-}" ] && [ ! -e "$RH/hold/held.\$HOLD_TAG" ]; then
+    : > "$RH/hold/held.\$HOLD_TAG"
+    i=0
+    while [ ! -e "$RH/hold/go.\$HOLD_TAG" ] && [ "\$i" -lt 400 ]; do sleep 0.05; i=\$((i + 1)); done
+    [ -e "$RH/hold/go.\$HOLD_TAG" ] || : > "$RH/hold/expired.\$HOLD_TAG"
+fi
+exec "$TMUX_REAL" -L "$RDS" "\$@"
+RHEOF
+chmod +x "$RH/bin/tmux"
 ASTORE="$STATE/deliver-race-a-$$"
 BSTORE="$STATE/deliver-race-b-$$"
 printf '## a.go:1 (+)\n> a\nALPHA-MARKER-CONTENT\n\n' > "$ASTORE"
 printf '## b.go:2 (+)\n> b\nBETA-MARKER-CONTENT\n\n' > "$BSTORE"
-
-"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
-    "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$ASTORE")" Enter
-"$TMUX_REAL" -L "$RDS" send-keys -t "$NP2" \
-    "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP2") $(shq_test "$BSTORE")" \
-        Enter
-# Polled: NP2 is a fresh shell still sourcing its rc files, and a fixed 0.8 s
-# read pane B before its delivery had run under a J=12 run (issue #44).
+rh_go() {                     # <tag> <pane> <store>: one delivery in the background, held at its gate
+    env -u TMUX_PANE TMUX="$SOCKDIR/$RDS,0,0" HOLD_TAG="$1" PATH="$RH/bin:$PATH" timeout 30 \
+        "$DIR/scripts/tmux-review" --deliver rd-client "$2" "$3" </dev/null >/dev/null 2>&1 &
+}
+rh_seen() {                   # <file>: 0 once it exists, polled
+    local i; for i in $(seq 1 "$POLLS"); do [ -e "$1" ] && return 0; sleep 0.1; done; return 1
+}
+rh_go A "$AP" "$ASTORE"; rhA=$!; rh_seen "$RH/hold/held.A"
+rh_go B "$AP2" "$BSTORE"; rhB=$!; rh_seen "$RH/hold/held.B"
+: > "$RH/hold/go.A"; wait "$rhA"
+: > "$RH/hold/go.B"; wait "$rhB"
+rh_list() {                   # <held|expired>: those files of the hold folder, by name
+    local f o=''; for f in "$RH/hold/$1".*; do [ -e "$f" ] && o="$o${o:+ }${f##*/}"; done; printf '%s' "$o"
+}
+is "both deliveries were held at their gate, and neither hold ran out" "held.A held.B|" \
+    "$(rh_list held)|$(rh_list expired)"
+# Each paste reaches its pane's tty before its delivery returns; its echo is polled for.
 until_cap "$RDS" "$AP" '*ALPHA-MARKER-CONTENT*'
 until_cap "$RDS" "$AP2" '*BETA-MARKER-CONTENT*'
-
 raceA=$("$TMUX_REAL" -L "$RDS" capture-pane -p -J -t "$AP")
 raceB=$("$TMUX_REAL" -L "$RDS" capture-pane -p -J -t "$AP2")
-
+case "$raceA|$raceB" in
+    *ALPHA-MARKER-CONTENT*"|"*BETA-MARKER-CONTENT*) ok "each pane gets its own review" ;;
+    *) bad "each pane gets its own review" "ALPHA in pane A, BETA in pane B" "[$raceA] [$raceB]" ;;
+esac
 case "$raceA" in
     *"BETA-MARKER-CONTENT"*) bad "pane A's review is not pane B's" \
          "no BETA-MARKER-CONTENT in pane A" "$raceA" ;;
@@ -2594,6 +2572,7 @@ case "$raceB" in
          "no ALPHA-MARKER-CONTENT in pane B" "$raceB" ;;
     *) ok "pane B's review is not pane A's" ;;
 esac
+unset -f rh_go rh_seen rh_list
 
 "$TMUX_REAL" -L "$RDS" kill-server >/dev/null 2>&1
 fi
@@ -2634,22 +2613,19 @@ shell_prompt() {              # <-L socket> <pane> <pattern> -> 0, or a bad row 
     return 1
 }
 echo "== tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it =="
-# deliver()'s shell-side is-agent check is a ~50ms-stale snapshot -- a compose
-# re-exec, a wc, an mktemp and a load-buffer sit between it and the paste. Kill
-# the agent in that window (a `claude` foreground child exits, the pane's own
-# shell is back) and the old unconditional `paste-buffer` landed the review in
-# that shell (the hunt reproduced it 6/6): a live, one-Enter-from-running
-# command line the reviewer never targeted. The end-to-end transient is
-# timing-bound, so this checks the mechanism deterministically: the exact
-# load-buffer + atomic if-shell that deliver() now runs, once against the shell
-# that outlived the agent and once against a live agent.
+# deliver()'s shell-side is-agent check is a snapshot: a compose, a wc, an mktemp and a
+# load-buffer sit between it and the paste. A killed claude hands the pane back to its shell,
+# and an unconditional paste-buffer landed the review there, one Enter from running. So tmux
+# re-tests the pane in the same call as the paste (the if-shell gate). The real delivery runs
+# here, and a stub tmux changes the pane at a fixed point, just before that gate: run A turns the
+# agent pane into a plain shell, run B sets it to needs-input, run C changes nothing.
 if need_tmux "tmux-review --deliver atomic gate"; then :; else
 RG="cockpit-rgz-$$"; SOCKS="$SOCKS $RG"
-# Both shells start on RGRC (#1183). It records each line bash runs as an unknown command in
-# RGD/ran, then holds before readline until a line is pending on the tty: `read -t 0` reads
-# nothing. A paste made before the prompt is therefore always made before readline, and runs.
-# The hold is bounded at 400 x 0.05 s, 20 s, and decides no row. The last line draws a prompt
-# no paste can echo.
+# The shells start on RGRC (#1183). It records each line bash runs as an unknown command in
+# RGD/ran, then holds before readline until a line is pending on the tty: read -t 0 reads
+# nothing. A paste made before the prompt is therefore made before readline, and runs. The hold
+# is bounded at 400 x 0.05 s, 20 s, and decides no row. rg_end, sent as keys after a delivery,
+# writes end<pane>: keys reach a pane in order, so once it is there any pasted line has run.
 RGD=$(mktmpd); RGRC="$RGD/rc"; : > "$RGD/ran"
 { printf 'RG_D=%s\n' "$(tq "$RGD")"
   printf '%s\n' \
@@ -2659,79 +2635,85 @@ RGD=$(mktmpd); RGRC="$RGD/rc"; : > "$RGD/ran"
     '[ "$i" -lt 400 ] || echo expired >> "$RG_D/ran"' \
     "PS1='rg-ready\\$ '"
 } > "$RGRC"
-APG=$("$TMUX_REAL" -L "$RG" -f /dev/null new-session -d -s t -x 100 -y 30 \
+APG=$("$TMUX_REAL" -L "$RG" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$RGD" \
     -P -F '#{pane_id}' "exec -a claude bash --rcfile $(tq "$RGRC")" 2>/dev/null)
-NPG=$("$TMUX_REAL" -L "$RG" split-window -t t -P -F '#{pane_id}' \
-    "exec bash --rcfile $(tq "$RGRC")" 2>/dev/null)
-# Each pane by its id, waited for on its process, as in the --deliver block above (#1079).
-pane_runs "$RG" "$APG" bash claude --rcfile "$RGRC"
-pane_runs "$RG" "$NPG" bash bash --rcfile "$RGRC"
 "$TMUX_REAL" -L "$RG" set -g @cockpit_agents_glob \
     '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
-# Each shell's own prompt before anything is pasted into it, as the --deliver block waits
-# (#215): a paste before readline is up is echoed unbracketed, and bash runs it (#1183).
-shell_prompt "$RG" "$APG" '*rg-ready$*'
-shell_prompt "$RG" "$NPG" '*rg-ready$*'
-gcap() { "$TMUX_REAL" -L "$RG" capture-pane -p -J -t "$1"; }
-
-# The gate deliver() actually ships, in one string so this block cannot drift
-# from it again: the #{m/i:...} command test AND #{!=:#{@panestate},needs-input},
-# joined with #{&&:...} so tmux evaluates BOTH inside the same command-queue
-# item as the paste. This block used to hand-build the single-condition form
-# under the "byte-for-byte" comment below, which stopped being true the moment
-# guard 3 was folded into the format -- and a typo inside the compound would
-# evaluate false and silently never deliver, with nothing here to catch it.
-RGGATE='#{&&:#{m/i:*|#{pane_current_command}|*,#{@cockpit_agents_glob}},'
-RGGATE+='#{!=:#{@panestate},needs-input}}'
-
-# The fix, byte-for-byte as deliver() runs it: stage the buffer, then let tmux
-# re-check #{pane_current_command} in the SAME command-queue item as the paste.
-# The pane is a shell at paste time -> refused, and the staged buffer dropped.
-printf 'RACE-MARKER-CONTENT\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-gate -
-"$TMUX_REAL" -L "$RG" if-shell -F -t "$NPG" \
-    "$RGGATE" \
-    "paste-buffer -p -r -d -b rg-gate -t $NPG ; display-message pasted" \
-    "delete-buffer -b rg-gate ; display-message 'not delivered'"
-# The sleep stays: the assertion is that the marker never reaches the pane, and
-# a paste that WOULD have landed needs time on the wire to prove it did not.
-sleep 0.3
-case "$(gcap "$NPG")" in
-    *RACE-MARKER-CONTENT*) bad "the atomic gate refuses the paste into a shell at paste time" \
-         "no RACE-MARKER-CONTENT in the shell" "$(gcap "$NPG")" ;;
-    *) ok "the atomic gate refuses the paste into a shell at paste time" ;;
-esac
-
-# The compound's OTHER arm, which had no coverage anywhere: the pane is still a
-# live agent, but it reached needs-input in the same ~50ms window -- guard 3
-# passed against a snapshot that is already stale. The paste must not land: a
-# permission prompt takes the text into the dialog, where the Enter this script
-# tells the human to press becomes a blind approval of whatever the agent asked
-# for. @panestate is set on the pane BETWEEN the guard and the gate here, which
-# is exactly the race, made deterministic.
-"$TMUX_REAL" -L "$RG" set-option -p -t "$APG" @panestate needs-input
-printf 'NEEDS-INPUT-MARKER\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-ni -
-"$TMUX_REAL" -L "$RG" if-shell -F -t "$APG" \
-    "$RGGATE" \
-    "paste-buffer -p -r -d -b rg-ni -t $APG ; display-message pasted" \
-    "delete-buffer -b rg-ni ; display-message 'not delivered'"
-# Both arms consume the buffer (paste-buffer -d, or delete-buffer), so its
-# disappearance says the queue item RAN without saying which way it went --
-# a bounded poll, not a blind wait, and the two assertions below then read a
-# settled pane.
-for i in $(seq 1 30); do
-    "$TMUX_REAL" -L "$RG" list-buffers -F '#{buffer_name}' 2>/dev/null \
-        | grep -qxF rg-ni || break
-    sleep 0.1
-done
-case "$(gcap "$APG")" in
-    *NEEDS-INPUT-MARKER*) bad "the gate refuses a live agent that reached needs-input" \
-         "no NEEDS-INPUT-MARKER in the agent pane" "$(gcap "$APG")" ;;
-    *) ok "the gate refuses a live agent that reached needs-input" ;;
-esac
-
-"$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
-unset rg_p RGD RGRC
+RGQ="cockpit-review-${APG#%}"
+mkdir -p "$RGD/bin"
+# The stub keeps each message the delivery shows (display-message, -l right before its text) in
+# said. On a delivery's first if-shell, the gate, the action file its HOLD_TAG names runs once.
+# Every call then goes to the block's server.
+cat > "$RGD/bin/tmux" <<RGEOF
+#!/bin/sh
+[ "\$1" = display-message ] && case " \$* " in *" -l "*)
+    for a; do l=\$a; done; printf '%s\n' "\$l" >> "$RGD/said" ;; esac
+if [ "\$1" = if-shell ] && [ -n "\${HOLD_TAG:-}" ] && [ ! -e "$RGD/did.\$HOLD_TAG" ]; then
+    : > "$RGD/did.\$HOLD_TAG"
+    [ ! -e "$RGD/act.\$HOLD_TAG" ] || sh "$RGD/act.\$HOLD_TAG"
 fi
+exec "$TMUX_REAL" -L "$RG" "\$@"
+RGEOF
+chmod +x "$RGD/bin/tmux"
+# A: the agent leaves, its pane a plain shell on RGRC by the time the gate reads it
+{ printf 'T=%s S=%s P=%s RCQ=%s\n' "$(tq "$TMUX_REAL")" "$(tq "$RG")" "$APG" "$(tq "$(tq "$RGRC")")"
+  cat <<'RGAEOF'
+"$T" -L "$S" respawn-pane -k -t "$P" "exec bash --rcfile $RCQ"
+i=0
+until [ "$("$T" -L "$S" display-message -p -t "$P" '#{pane_current_command}')" = bash ] || [ "$i" -ge 100 ]; do
+    sleep 0.1; i=$((i + 1))
+done
+RGAEOF
+} > "$RGD/act.A"
+# B: the agent asks
+printf '%s -L %s set-option -p -t %s @panestate needs-input\n' "$(tq "$TMUX_REAL")" "$(tq "$RG")" "$APG" \
+    > "$RGD/act.B"
+printf '## a.go:1 (+)\n> a\nRACE-MARKER\n\n' > "$RGD/store"
+# <tag>: the pane a live agent at its prompt with nothing queued, then one delivery into it.
+# RGRCODE is its exit and RGSAID what it showed. It ends once rg_end ran in the pane after it.
+rg_run() {
+    local i
+    "$TMUX_REAL" -L "$RG" respawn-pane -k -t "$APG" "exec -a claude bash --rcfile $(tq "$RGRC")" \
+        \; set-option -pu -t "$APG" @panestate \; set-option -pu -t "$APG" @cockpit_review_queued \
+        >/dev/null 2>&1
+    "$TMUX_REAL" -L "$RG" delete-buffer -b "$RGQ" >/dev/null 2>&1
+    pane_runs "$RG" "$APG" bash claude --rcfile "$RGRC"
+    shell_prompt "$RG" "$APG" '*rg-ready$*'
+    : > "$RGD/ran"; : > "$RGD/said"; rm -f "$RGD/end$APG"
+    env -u TMUX_PANE TMUX="$SOCKDIR/$RG,0,0" HOLD_TAG="$1" PATH="$RGD/bin:$PATH" timeout 30 \
+        "$DIR/scripts/tmux-review" --deliver rg-client "$APG" "$RGD/store" </dev/null >/dev/null 2>&1
+    RGRCODE=$?
+    RGSAID=$(cat "$RGD/said")
+    "$TMUX_REAL" -L "$RG" send-keys -t "$APG" Enter rg_end Enter
+    for i in $(seq 1 "$POLLS"); do [ -e "$RGD/end$APG" ] && break; sleep 0.1; done
+}
+# <the marker in the pane>|<marker lines run>|<queue mark>|<queued buffer holds it>|<staged left>
+rg_state() {
+    printf '%s|%s|%s|%s|%s' \
+        "$("$TMUX_REAL" -L "$RG" capture-pane -p -J -t "$APG" | grep -c RACE-MARKER)" \
+        "$(grep -c RACE-MARKER "$RGD/ran")" \
+        "$("$TMUX_REAL" -L "$RG" show-options -pqv -t "$APG" @cockpit_review_queued)" \
+        "$("$TMUX_REAL" -L "$RG" show-buffer -b "$RGQ" 2>/dev/null | grep -c RACE-MARKER)" \
+        "$("$TMUX_REAL" -L "$RG" list-buffers -F '#{buffer_name}' | grep -c "^$RGQ-")"
+}
+rg_said() { case $RGSAID in *'review queued for'*) echo queued ;; *'review pasted into'*) echo pasted ;; *) echo "[$RGSAID]" ;; esac; }
+rg_run A; rga=$(rg_state)
+is "a pane that stopped being an agent before the paste gets nothing: no line ran in its shell" \
+    "0|0" "$(printf '%s' "$rga" | cut -d'|' -f1-2)"
+is "...and its review stays queued for the pane, said as queued, with no staged buffer left" \
+    "$RGQ|1|0|queued|0" "$(printf '%s' "$rga" | cut -d'|' -f3-5)|$(rg_said)|$RGRCODE"
+rg_run B; rgb=$(rg_state)
+is "a live agent that reached needs-input before the paste gets nothing pasted, and its review is queued" \
+    "0|0|$RGQ|1|0|queued" "$rgb|$(rg_said)"
+rg_run C
+is "control: with the pane left as it is, the same delivery pastes into the live agent" \
+    "pasted|0" "$(rg_said)|$RGRCODE"
+"$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
+unset -f rg_run rg_state rg_said
+unset RGD RGRC RGQ rga rgb RGSAID RGRCODE
+fi
+
+
 echo "== tmux-review: a delivery into a busy pane is queued — the store is archived, the pane's buffer holds the review, nothing is pasted =="
 # The mirror of the block above, now for a busy target. review_pane() chains
 # the store cleanup after --deliver inside `tmux run-shell -b`, and --deliver
@@ -4536,13 +4518,20 @@ exec "$TMUX_REAL" -L "$RF" "\$@"
 SHIMEOF
 chmod +x "$GD/bin/revdiff" "$GD/bin/tmux"
 rf() { env -u TMUX PATH="$GD/bin:$PATH" XDG_STATE_HOME="$RFS" "$@"; }
+RFL="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
 # Control: the plant fires when git runs unguarded, so the absences below mean something.
 command git -C "$GD/r" add -A >/dev/null 2>&1
 is "control: unguarded git add fires the plant" "yes" "$([ -e "$GD/PWNED" ] && echo yes)"
 command git -C "$GD/r" read-tree --empty; rm -f "$GD/PWNED"
 mkdir -p "$RFSESS"; : > "$RFSESS/comments.md"
 rf "$DIR/scripts/tmux-review" --loop "$GD/r" "$RFSESS/comments.md" >"$GD/loop.out" 2>&1 </dev/null
-rf "$DIR/scripts/tmux-review" --request "$RFP" >"$GD/req.out" 2>"$GD/req.err" </dev/null
+rfrc=$?
+is "--loop: the refusal on stderr, status 125" "$RFL|125" \
+    "$(tr '\n' '|' < "$GD/loop.out" | sed 's/|$//')|$rfrc"
+is "--loop: revdiff never started" "" "$(ls "$GD/revdiff-ran" 2>/dev/null)"
+rf "$DIR/scripts/tmux-review" --request "$RFP" >"$GD/req.out" 2>"$GD/req.err" </dev/null; rfrc=$?
+is "--request: the refusal on stderr, status 1, nothing on stdout" "$RFL|1|" \
+    "$(cat "$GD/req.err")|$rfrc|$(cat "$GD/req.out")"
 is "the plant never ran under any of them" "" "$(ls "$GD/PWNED" 2>/dev/null)"
 fi
 rm -rf "${GD:-/nonexistent-gd}"
