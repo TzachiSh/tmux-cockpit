@@ -44,6 +44,7 @@ function world($: Engine, on: On, w: World = {}) {
   const logs: { text: string; to: string }[] = [] // what the mod said with $.ui.log
   on('ui.log', (_, e) => {
     logs.push({ text: e.text, to: e.to })
+    return { value: undefined }
   })
   on('env.get', (_, e) => ({ value: e.name === 'TMUX_PANE' ? pane.now : undefined }))
   on('session.id', () => {
@@ -181,8 +182,7 @@ test('a turn.start waits for its run, and the turn.complete line waits behind it
   { timeoutMs: 2000 }, async ($, on) => {
     // The queue is register.js's module state: a row that throws before the release must not leave
     // a hung run in it for the rows after, so the finally lets later runs answer first.
-    const opts: World = { run: 'hang' }
-    const w = world($, on, opts)
+    const w = world($, on, { run: 'hang' })
     try {
       let started = false
       const start = $.turn.start({ text: '', turnId: 't-h1' }).then(() => (started = true))
@@ -195,7 +195,7 @@ test('a turn.start waits for its run, and the turn.complete line waits behind it
       await w.until(2)
       expect(w.kinds()).toEqual(['turn.start', 'turn.end'])
     } finally {
-      opts.run = 'ok'
+      w.how.run = 'ok'
       w.held.release()
     }
   })
@@ -252,8 +252,9 @@ test('a refused process.run still ends the turn', { timeoutMs: 2000 }, async ($,
 
 // A main turn's start whose line did not run leaves the pane done while the turn runs, where m or
 // auto mode may restart it: its run is tried once more, and a second failure is said, on the
-// transcript once and then in the debug log until a start's line runs again (#2799). Each test
-// first runs a start that lands, so the mod's said-once mark starts clear.
+// transcript once and then in the debug log until a start's line runs again (#2799). The first two
+// tests first run a start that lands, so the mod's said-once mark starts clear; the third wants no
+// line at all, so the mark's state does not matter to it.
 test('a turn.start run refused twice says the pane may read done, once until a start lands', async ($, on) => {
   const w = world($, on)
   await $.turn.start({ text: '', turnId: 't-ok-1' })
