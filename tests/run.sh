@@ -3008,6 +3008,19 @@ bgcase "a shell task alone holds the pane (#1561)" running \
 # The window and session counters stay as they were too: no state is written, so no sum runs.
 bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
 bgis "#1561: a Stop with a running shell, on a running pane" running running 0
+# #1565: a held Stop records the ids of its shells and monitors, which the poller reads for a stop
+# in /tasks, and none when anything else holds beside them. The next prompt drops them.
+BGMON='{"id":"m1","type":"monitor","status":"running"}'
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGSH},$BGMON")"
+is "#1565: a Stop held by a shell and a monitor records both ids" "running|2|b1.m1" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+bgst session "$BGU"
+is "#1565: the next prompt drops the ids with the count" "|" "$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+bgst sub-reconcile "$(bgstop "$BGSH},$BGMON")"
+bgst sub-reconcile "$(bgstop "$BGSH},"'{"id":"w1","type":"workflow","status":"running"}')"
+is "#1565: a later Stop with a workflow beside the shell drops the ids" "running|2|" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+unset BGMON
 # Hand-made: no workflow payload is recorded (#1566), so the entry takes the recorded shell's
 # shape.
 bgcase "a workflow task alone holds the pane (#1561)" running \
@@ -5468,6 +5481,21 @@ chmod +x "$RCB/board3"
 PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
     COCKPIT_TUI_BIN="$RCB/board3" st request done "$PANE"; rcrc=$?
 is "#2112: a done request to a board that takes running alone gets make tui's fix, and exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
+    "$rcrc|$(cat "$RCB/said4")"
+# #2799: a board from before the turn-start request, whose usage line names wake last, answers
+# state turn-start %N with it, exit 2. agent-state says make tui's fix for it too.
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }
+[ "$1" = state ] && { echo "usage: cockpit-tui state recount %%N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|wake %%N" >&2; exit 2; }
+exit 1
+' \
+    "$rqv" > "$RCB/board5"
+chmod +x "$RCB/board5"
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board5" st request turn-start "$PANE"; rcrc=$?
+is "#2799: a turn-start request to a board from before it gets make tui's fix, and exits 0" \
     "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
     "$rcrc|$(cat "$RCB/said4")"
 unset rcrc rqp rqv
@@ -33623,6 +33651,107 @@ is "#2255: with claude and no jq or timeout on the minimal PATH the poll does wr
 av_tm kill-server >/dev/null 2>&1
 fi
 
+echo "== poller: a pane held by background tasks stopped in /tasks leaves running (#1565) =="
+# A background shell or a monitor stopped in /tasks fires no hook. Claude Code 2.1.358 writes a
+# killed task-notification line to the transcript instead, which it does not document. The poller
+# reads it for each id the held Stop recorded in @cockpit_bg_ids. The lines here are hand-made in
+# the measured shape.
+av_setup
+if need_tmux "poller held tasks"; then :; else
+av_srv held
+AVKC="$(mktmpd)/claude"; mkdir -p "$AVKC/projects/p"
+AVKT="$AVKC/projects/p/s1.jsonl"
+av_tm set-option -p -t "$AVP" @cockpit_cfg "$AVKC"
+av_tm set-option -p -t "$AVP" @cockpit_transcript "$AVKT"
+avk_note() {                  # <operation> <task id> <status>: one queue line in the transcript
+    printf '{"type":"queue-operation","operation":"%s","timestamp":"t","sessionId":"s1","content":"<task-notification>\\n<task-id>%s</task-id>\\n<status>%s</status>\\n</task-notification>"}\n' \
+        "$1" "$2" "$3" >> "$AVKT"; }
+avk_held() {                  # <state>: as a held Stop of shell b1 and monitor m1 left the pane
+    : > "$AVKT"
+    av_tm set-option -p -t "$AVP" @panestate "$1" \; set-option -p -t "$AVP" @cockpit_bg 2 \
+        \; set-option -p -t "$AVP" @cockpit_bg_ids b1.m1; }
+AVKL="${AVKC%/*}/tui.log"
+avk_is() {                    # <name> <want state|count|ids> [fresh]: one poll, then the pane
+    # the poller waits for a transcript unwritten 5 s, so the lines are dated 10 s back, and a
+    # fresh one a minute ahead, which no slow run ages past the wait
+    local at=-10; [ "${3:-}" = fresh ] && at=60
+    touch -d "@$(( $(date +%s) + at ))" "$AVKT"
+    av_once none.json CLAUDE_CONFIG_DIR="$AVKC" COCKPIT_LOG="$AVKL" >/dev/null
+    is "$1" "$2" "$(avo @panestate)|$(avo @cockpit_bg)|$(avo @cockpit_bg_ids)"; }
+avk_held running; avk_note enqueue b1 killed
+avk_is "#1565: one of two held tasks stopped: the pane stays running" "running|2|b1.m1"
+avk_note enqueue m1 killed
+avk_is "#1565: both stopped in a transcript written under 5 s ago: the pane waits for claude's own turn" \
+    "running|2|b1.m1" fresh
+avk_is "#1565: both stopped: done, the count and the ids gone, as a Stop with none held" "done||"
+avk_held running
+avk_note enqueue b1 completed; avk_note enqueue x9 killed; avk_note remove b1 killed
+avk_note dequeue b1 killed; printf 'not json {\n' >> "$AVKT"; avk_note enqueue m1 killed
+avk_is "#1565: another status, a foreign id, a dequeue, a removal or a broken line ends nothing" \
+    "running|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 lost; : > "$AVKL"
+avk_is "#1565: an unknown status on a held id: the pane stays running" "running|2|b1.m1"
+is "#1565: ...and the poller logs it" "1" \
+    "$(grep -cF "poll: $AVP: held task m1 has status lost, which ends no hold" "$AVKL")"
+# #1565: the status is read from the notification's header alone: a monitor event's output after
+# its summary may hold any tag.
+avk_held running; avk_note enqueue b1 killed
+printf '%s\n' '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event</summary>\n<status>killed</status>\n</task-notification>"}' >> "$AVKT"
+avk_is "#1565: a killed status in a monitor event's output, after its summary, ends nothing" \
+    "running|2|b1.m1"
+avk_held done; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+avk_is "#1565: a pane done since is refused in the server: no second done, its counts kept" \
+    "done|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @cockpit_bg_ids
+avk_is "#1565: no ids, as a workflow or a subagent among the held tasks leaves, stays running" \
+    "running|2|"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @panestate
+avk_is "#1565: a pane with no state is left with none" "|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @cockpit_transcript
+avk_is "#1565: no transcript recorded: the pane stays running" "running|2|b1.m1"
+# #1565: a held Stop that lists a subagent, a workflow or a task of a type cockpit does not know
+# beside the shell records no ids, as that task may still run once the shell is killed. The Stop
+# goes through the hook, and the shell's killed line then ends nothing.
+avk_hook() {                  # <verb> <payload>: one hook on the pane, through agent-state
+    feed "$2"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$AVKC" TMUX="$AVT" TMUX_PANE="$AVP" \
+        "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
+avk_stop() {                  # <task json|""> [buffer]: a prompt, then a Stop that lists shell b1
+    # and the task, with a review queued in the buffer between the two. The ids an earlier row set
+    # by hand go first, so a tree whose hooks never touch them starts each row the same.
+    av_tm set-option -pu -t "$AVP" @cockpit_bg_ids
+    avk_hook session '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}'
+    if [ -n "${2:-}" ]; then
+        printf 'Code review from the human\n\nAVKQ\n' | av_tm load-buffer -b "$2" -
+        av_tm set-option -p -t "$AVP" @cockpit_review_queued "$2"
+    fi
+    avk_hook sub-reconcile '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false,'\
+'"background_tasks":[{"id":"b1","type":"shell","status":"running"}'"${1:+,$1}"']}'
+    : > "$AVKT"; av_tm set-option -p -t "$AVP" @cockpit_transcript "$AVKT"; }
+avk_stop '{"id":"a1","type":"subagent","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a subagent held, the shell stopped: the pane stays running" "running|2|"
+avk_stop '{"id":"w1","type":"workflow","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a workflow held, the shell stopped: the pane stays running" "running|2|"
+avk_stop '{"id":"x1","type":"some new kind","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a task of an unknown type, the shell stopped: the pane stays running" \
+    "running|1|"
+# #1565: a turn that starts with no prompt drops the ids, so the shell's killed line then ends
+# nothing: the turn a held Stop starts as it hands over a queued review, and a tool call, as in a
+# turn a teammate's wake started.
+avk_stop "" "cockpit-review-${AVP#%}"; avk_note enqueue b1 killed
+avk_is "#1565: a held Stop that hands over a queued review drops the ids: the shell's stop ends nothing" \
+    "running|1|"
+is "#1565: ...as the review was handed over" "" "$(avo @cockpit_review_queued)"
+avk_stop ""
+avk_hook pre-tool '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash"}'
+avk_note enqueue b1 killed
+avk_is "#1565: a tool call after a held Stop drops the ids: the shell's stop ends nothing" "running|1|"
+unset -f avk_note avk_held avk_is avk_hook avk_stop; unset AVKL
+av_tm kill-server >/dev/null 2>&1
+fi
+
 echo "== poller: a pane whose screen shows a job's marker shows that job (#448, #2255) =="
 av_setup
 # The bind rule: the pane runs claude, and its screen shows the job marker (#2255) of exactly one
@@ -40987,6 +41116,10 @@ fire() {                      # <SessionStart|Stop> <session_id>: the hook Claud
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" session <<< "$p"
     fi
 }
+ev_line() {                   # <kind> [,"key":value]: the mod's agent-event line for this pane
+    printf '{"schema_version":2,"agent":"claude","kind":"%s","pane":"%s","session":"%s","at":"%s"%s}\n' \
+        "$1" "$TMUX_PANE" 0f1e2d3c4b5a69788796a5b4c3d2e1f0 2026-12-23T09:31:05Z "${2:-}"
+}
 case $1 in
     own) fire SessionStart "$2"; echo ok > "$NS_MARK" ;;
     nest) fire SessionStart "$2"
@@ -41020,6 +41153,15 @@ case $1 in
     dk) NS_TMUX=$(command -v tmux) PATH="${NS_SH%/*}/cut:$PATH" CLAUDE_PID=$$ \
             "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.err"
         echo "$?" > "$NS_MARK.rc"; echo ok > "$NS_MARK" ;;
+    ev) n=0
+        while [ ! -e "$NS_MARK.go" ] && [ $((n += 1)) -le 300 ]; do sleep 0.1; done
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -e
+        tmux show-options -pqv -t "$TMUX_PANE" @panestate > "$NS_MARK.kept"
+        ev_line turn.start | COCKPIT_NO_AUTOSTART=1 "$NS_DIR/scripts/cockpit-event"
+        echo ok > "$NS_MARK" ;;
+    -e) { ev_line turn.start; ev_line turn.end ',"outcome":"aborted"'; } |
+            COCKPIT_NO_AUTOSTART=1 "$NS_DIR/scripts/cockpit-event"
+        exit 0 ;;
 esac
 exec sleep 600
 EOF_NS
@@ -41103,6 +41245,17 @@ until_file "$NSD/m10" ok
 is "#2673: account-mod draft whose sets tmux lost exits 4 and says what the mark reads" \
     "rc 4:1:" \
     "rc $(cat "$NSD/m10.rc"):$(grep -cF "reads [] on $NSP10, so draft 1 was not written" "$NSD/m10.err"):$(tmux show-option -pqv -t "$NSP10" @cockpit_draft)"
+# #2799: the mod's turn.start and turn.end lines go through cockpit-event's request, which asks
+# the launch gate for the pane's own process. A claude -p that the pane's claude runs, which
+# inherited TMUX_PANE, sends both for the pane: nothing is written and it stays done. Then the
+# pane's own claude sends turn.start, which wakes it to running.
+NSP11=$(ns_pane "$NSD/m11" - ev)
+tmux set-option -p -t "$NSP11" @panestate done
+: > "$NSD/m11.go"
+until_file "$NSD/m11" ok
+is "#2799: a nested claude -p's turn.start and turn.end lines leave the pane done, and its own claude's turn.start wakes it" \
+    "done|running" "$(cat "$NSD/m11.kept")|$(tmux show-option -pqv -t "$NSP11" @panestate)"
+tmux kill-window -t "$NSP11"
 for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8" "$NSP9" "$NSP10"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
@@ -50441,9 +50594,25 @@ cemark() { "$TMUX_REAL" -L "$CE" set-option -p -t "$CEP" "$1" "$2" >/dev/null 2>
 ANS=',"outcome":"answer"'
 
 ceset done; ce "$(cel turn.start)" >/dev/null
-is "turn.start lifts done to running (wake)" "running" "$(cev)"
+is "turn.start lifts done to running" "running" "$(cev)"
+# #2799: turn.start drops the ◆, as the agent works again, and lifts an error too: Claude Code
+# starts a turn on its own after a failed one, an auto continuation once a usage limit resets,
+# with no prompt hook. A waiting ask stays.
 ceset done; cemark @cockpit_review pending; ce "$(cel turn.start)" >/dev/null
-is "turn.start keeps a delivered review mark" "running|pending" "$(cev)|$(ceo @cockpit_review)"
+is "#2799: turn.start drops a delivered review mark" "running|" "$(cev)|$(ceo @cockpit_review)"
+ceset error; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start lifts error to running" "running" "$(cev)"
+ceset ""; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start lifts no state to running" "running" "$(cev)"
+ceset needs-input; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start leaves a waiting ask" "needs-input" "$(cev)"
+# #2799: a held Stop's ids (#1565) must not outlive it into the queued turn, which may call no
+# tool, where the poller would take a held task's kill for the turn's end. turn.start over
+# running unsets them and keeps the count, as running and wake do.
+ceset running; cemark @cockpit_bg 1; cemark @cockpit_bg_ids b1; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start unsets a held Stop's ids and keeps the count" "running||1" \
+    "$(cev)|$(ceo @cockpit_bg_ids)|$(ceo @cockpit_bg)"
+"$TMUX_REAL" -L "$CE" set-option -pu -t "$CEP" @cockpit_bg >/dev/null 2>&1
 ceset ""; ce "$(cel tool.start)" >/dev/null
 is "tool.start is running" "running" "$(cev)"
 ceset done; ce "$(cel tool.end ',"failed":false')" >/dev/null
@@ -50485,7 +50654,7 @@ cefg() {                      # <request> <state before> <state after> <line>: o
     ce "$4" >/dev/null
     is "#2112: the $1 request writes ${3:-no state} and no fg mark" "$3|" "$(cev)|$(ceo @cockpit_fg)"
 }
-cefg wake done running "$(cel turn.start)"
+cefg turn-start done running "$(cel turn.start)"
 cefg running "" running "$(cel tool.start)"
 cefg needs-input running needs-input "$(cel input.needed)"
 cefg input-ended needs-input "" "$(cel input.ended)"
@@ -50746,7 +50915,7 @@ facap() {                     # <pane> <word>...: the adapter's lines into $FAC/
 facap %1 begin tool fail end stop-by-user quit
 : > "$FAC/calls"; "$FAC/cockpit-event" < "$FAC/lines" >/dev/null 2>&1
 is "every line the fake adapter writes is a valid agent-event" \
-    "8|$(printf '%%1|request %s %%1\n' wake running running running running done interrupted off)" \
+    "8|$(printf '%%1|request %s %%1\n' turn-start running running running running done interrupted off)" \
     "$(awk 'END { print NR }' "$FAC/lines")|$(cat "$FAC/calls")"
 # Each run ends on a known word, so a missing adapter reads 0 lines here, not a pass.
 facap %1 hello BEGIN 'begin now' ' end' 'quit!' '' begin

@@ -8,6 +8,7 @@ use super::{
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{claude_agents, proc_root};
+use crate::data::transcript::Notes;
 use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
@@ -25,10 +26,12 @@ const US: &str = "\x1f";
 /// The scan's fields for [`pane_listing`], tab-separated, the title last: the pane, its command,
 /// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
 /// state and session, @panestate, the poller slot `slot`, the pane's dir, its claude's mark,
-/// `@cockpit_claude_pid`, and its title. A newline left in a row splits it, and [`pane_listing`]
-/// reads a split row as cut at each read (#2718), so the job's name and session and the dir turn a
-/// newline, a tab and a `\037` into a space, in one bracket class: tmux keeps an option's value as
-/// it was set. tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
+/// `@cockpit_claude_pid`, the ids of the tasks that hold it, `@cockpit_bg_ids`, its transcript,
+/// `@cockpit_transcript` (#1565), and its title. A newline left in a row splits it, and
+/// [`pane_listing`] reads a split row as cut at each read (#2718), so the job's name and session,
+/// the dir, the held ids and the transcript turn a newline, a tab and a `\037` into a space, in one
+/// bracket class: tmux keeps an option's value as it was set, and an agent can set the last two.
+/// tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
 /// [`GLOB_FIELD`] prints 1 or 0, the view mark is 1 (`panestate::view_part`), the foreground mark a
 /// time (`panestate::own_part`), the job's id scrubbed (`scrub` in tui/src/poll.rs) and its state a
 /// word (`Tick::apply`), @panestate a state word (`panestate::poll_call`), the slot a pid (`claim`
@@ -54,6 +57,8 @@ fn pane_fmt(slot: &str) -> String {
         &owner,
         clean_option!("@cockpit_cfg"),
         "#{@cockpit_claude_pid}",
+        clean_option!("@cockpit_bg_ids"),
+        clean_option!("@cockpit_transcript"),
         "#{pane_title}",
     ]
     .join("\t")
@@ -91,6 +96,10 @@ struct Scan {
     /// Each claude pane and its marker's session id, empty for none, and each one's title.
     sig: Vec<(String, String)>,
     nt: HashMap<String, String>,
+    /// The lines [`panestate::held_ended`] gave for held tasks of a status ending no hold (#1565).
+    odd: Vec<String>,
+    /// Each transcript read for a pane with held ids, by its `@cockpit_transcript` (#1565).
+    notes: HashMap<String, Notes>,
     /// A pane holds a mark or a job, so a read error is said. The screens could not be read.
     serious: bool,
     skip: bool,
@@ -119,6 +128,10 @@ pub(super) struct Tick {
     lastsig: Vec<(String, String)>,
     lt: HashMap<String, String>,
     idle: u32,
+    /// The last scan's [`Scan::odd`]: a line is logged on the first tick that gives it (#1565).
+    lastodd: Vec<String>,
+    /// The last scan's [`Scan::notes`]: a transcript unchanged since is not read again (#1565).
+    notes: HashMap<String, Notes>,
 }
 
 impl Tick {
@@ -133,6 +146,8 @@ impl Tick {
             lastsig: Vec::new(),
             lt: HashMap::new(),
             idle: 0,
+            lastodd: Vec::new(),
+            notes: HashMap::new(),
         }
     }
 
@@ -219,8 +234,13 @@ impl Tick {
     /// with E_PANES, which outlives it: its release leaves E_PANES (#2356).
     fn panes(&mut self) -> Result<Scan, bool> {
         match self.scan() {
-            Ok(s) => {
+            Ok(mut s) => {
                 self.serious = s.serious;
+                for l in unsaid(&s.odd, &self.lastodd) {
+                    crate::data::log(&format!("poll: {l}"));
+                }
+                self.lastodd = s.odd.clone();
+                self.notes = std::mem::take(&mut s.notes);
                 Ok(s)
             }
             Err(e) => {
@@ -248,15 +268,37 @@ impl Tick {
     /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
     /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
-    /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711).
+    /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
+    /// tasks that were each killed, as its transcript says, leaves running, and a held task of
+    /// another status is kept for the log ([`panestate::held_ended`], #1565). The accounts'
+    /// roots are read once per scan, and only for a pane with held ids.
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
         let root = proc_root();
+        let mut roots = None;
         for l in &rows {
-            let f: Vec<&str> = l.splitn(14, '\t').collect();
-            let [id, cmd, glob, view, fg, job, jname, jstate, jsess, pstate, owner, cfg, mark, title] = f[..] else {
+            let f: Vec<&str> = l.splitn(16, '\t').collect();
+            let [
+                id,
+                cmd,
+                glob,
+                view,
+                fg,
+                job,
+                jname,
+                jstate,
+                jsess,
+                pstate,
+                owner,
+                cfg,
+                mark,
+                ids,
+                transcript,
+                title,
+            ] = f[..]
+            else {
                 continue;
             };
             if id.is_empty() {
@@ -293,6 +335,17 @@ impl Tick {
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
                 r.pstate.clear();
+            }
+            if !r.pstate.is_empty() && !ids.is_empty() {
+                let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
+                if let Some(n) = crate::data::transcript::task_notes(roots, transcript, self.notes.get(transcript)) {
+                    let (call, odd) = panestate::held_ended(id, ids, &n.tasks);
+                    if let Some(c) = call {
+                        tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+                    }
+                    s.odd.extend(odd);
+                    s.notes.insert(transcript.to_string(), n);
+                }
             }
             if r.marked {
                 s.live.push(r.id.clone());
@@ -469,6 +522,12 @@ impl Tick {
     }
 }
 
+/// The lines of `odd` that `last`, the tick before's, did not hold: a held task's odd status is
+/// logged once, not at each tick while the pane stays held (#1565).
+fn unsaid<'a>(odd: &'a [String], last: &[String]) -> Vec<&'a String> {
+    odd.iter().filter(|l| !last.contains(l)).collect()
+}
+
 /// claude's job state as the pane's state.
 fn job_state(s: &str) -> State {
     match s {
@@ -526,7 +585,7 @@ fn sig_news(sig: &[(String, String)], last: &[(String, String)]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{RETRY, job_seen, job_state, list_title, pane_fmt, sig_news};
+    use super::{RETRY, job_seen, job_state, list_title, pane_fmt, sig_news, unsaid};
 
     /// lib/job.sh's job_mark for `id`.
     fn mark(id: &str) -> String {
@@ -612,13 +671,25 @@ mod tests {
         assert!(!sig_news(&[], &last));
     }
 
+    /// #1565: a held task's odd status is logged on the tick that first gives it, and again only
+    /// after a tick without it.
     #[test]
-    fn the_scan_reads_fourteen_fields_the_claude_mark_and_the_title_last() {
+    fn an_odd_held_status_is_logged_once() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(unsaid(&l(&["a", "b"]), &l(&["a"])), [&"b".to_string()]);
+        assert!(unsaid(&l(&["a"]), &l(&["a", "b"])).is_empty());
+        assert_eq!(unsaid(&l(&["a"]), &[]), [&"a".to_string()]);
+    }
+
+    #[test]
+    fn the_scan_reads_sixteen_fields_the_claude_mark_the_held_ids_and_the_title_last() {
         // a tab inside a field is in its strip's class, followed by no #
         let f = pane_fmt("@cockpit_poll_pid_7");
-        assert_eq!(f.split("\t#").count(), 14);
+        assert_eq!(f.split("\t#").count(), 16);
         assert_eq!(f.split("\t#").nth(10), Some("{@cockpit_poll_pid_7}"));
         assert_eq!(f.split("\t#").nth(12), Some("{@cockpit_claude_pid}"));
+        assert!(f.split("\t#").nth(13).is_some_and(|s| s.contains("{@cockpit_bg_ids}")), "{f}");
+        assert!(f.split("\t#").nth(14).is_some_and(|s| s.contains("{@cockpit_transcript}")), "{f}");
         assert!(f.ends_with("\t#{pane_title}"));
     }
 

@@ -3558,11 +3558,20 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
-/// named (#2290), and the mod's draft mark ([`DRAFT`], #2673). The folder the pane works in,
-/// `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it
-/// outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
+/// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the held count and ids a held Stop
+/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude. The folder
+/// the pane works in, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
+/// `@cockpit_dir_before`, is not here: it outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
 /// not about the pane's own claude, and the names and baskets a person or the plugin set.
-pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + MOD_RECORD.len()] = joined(HOOKS_RECORD, &MOD_RECORD);
+pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + MOD_RECORD.len()] =
+    joined(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &MOD_RECORD);
+
+/// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
+/// ids, `@cockpit_bg_ids` (#1565). The one list of them. Every clear of the count clears the ids,
+/// through this list: `panestate`'s unset inside a guarded body, its clear ahead of a prompt's
+/// guard and its counts with nothing held, and a restart's forget ([`CLAUDE_RECORD`]). A turn
+/// under way with no prompt clears the ids alone (`panestate`).
+pub(crate) const HELD: [&str; 2] = ["@cockpit_bg", "@cockpit_bg_ids"];
 
 /// #2673: what the account mod writes about the claude it runs in: [`BILL`] and [`DRAFT`]. A
 /// restart forgets them ([`CLAUDE_RECORD`]) and so does a SessionEnd but a clear's or a resume's
@@ -3625,7 +3634,7 @@ pub(crate) fn loaded_claude(mark: &str) -> Option<&str> {
     mark.strip_prefix("loaded ")
 }
 
-/// [`CLAUDE_RECORD`] but [`MOD_RECORD`].
+/// [`CLAUDE_RECORD`] but [`HELD`] and [`MOD_RECORD`].
 const HOOKS_RECORD: &[&str] = &[
     "@panestate",
     "@panestate_msg",
