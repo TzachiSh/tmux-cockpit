@@ -359,6 +359,9 @@ pub struct App {
     /// Where esc in Compose goes when an ask's `c` opened it (#365, owner's D3):
     /// the answer, its thread kept. A write or a fix from there ends it.
     compose_back: Option<View>,
+    /// The draft as the last write or fix asked it (#2900): a draft that differs is the person's
+    /// unsent text, which a panel leaving with no action keeps.
+    draft_asked: String,
     pub quit: bool,
     /// The step this run was resumed for, and its verb: the mark says what was done.
     pub last_step: Option<(usize, &'static str)>,
@@ -449,6 +452,7 @@ impl App {
             basket_body: None,
             sent_basket: None,
             compose_back: None,
+            draft_asked: String::new(),
             reopened: false,
             quit: false,
             last_step: None,
@@ -1363,6 +1367,11 @@ impl App {
         hint(f).map(String::from)
     }
 
+    /// A typed draft no write or fix has asked yet (#2900).
+    pub fn unsent_draft(&self) -> bool {
+        !self.draft.trim().is_empty() && self.draft != self.draft_asked
+    }
+
     fn need_draft(&mut self) -> bool {
         let empty = self.draft.trim().is_empty();
         if empty {
@@ -1375,6 +1384,7 @@ impl App {
         if self.need_draft() {
             // a write is a run of its own: the thread an ask's `c` kept ends here
             self.compose_back = None;
+            self.draft_asked = self.draft.clone();
             let flow = Flow::Write {
                 draft: self.draft.clone(),
                 out: self.out,
@@ -1386,6 +1396,7 @@ impl App {
     fn fix(&mut self) {
         if self.need_draft() {
             self.compose_back = None;
+            self.draft_asked = self.draft.clone();
             self.start(Flow::Fix { draft: self.draft.clone() }, vec![], vec![], 0, View::Compose);
         }
     }

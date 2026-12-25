@@ -114,6 +114,10 @@ fn panel(args: &[String]) {
         }
     }
     view::run(&mut a);
+    // #2900: a hide or an action takes the draft with it, so a late hangup keeps nothing
+    if a.hide || a.action.is_some() {
+        action::keep_set(None);
+    }
     if a.hide {
         let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
             out::err_line("cockpit-tui: hiding needs COCKPIT_ACTION to carry the state; it is lost");
@@ -127,7 +131,7 @@ fn panel(args: &[String]) {
         return;
     }
     // borrowed, as the view's body is read below for the .back file
-    let Some(act) = a.action.as_ref() else { return };
+    let Some(act) = a.action.as_ref() else { return keep_draft(&a) };
     // The text needs a file beside the action line; stdout has nowhere to put it.
     let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
         out::err_line(format_args!(
@@ -161,7 +165,29 @@ fn panel(args: &[String]) {
     }
     if let Err(e) = action::write_action(f, pane, &a.cap.cmd, act) {
         out::err_line(format_args!("cockpit-tui: cannot write the action: {e}"));
+        // #2900: its text is kept as a draft, unless the same folder refuses that too
+        if !act.text.is_empty() {
+            action::keep_set(Some((f.to_path_buf(), "draft", act.text.clone())));
+            if let Some(Err(e)) = action::keep_once() {
+                out::err_line(format_args!("cockpit-tui: the text could not be kept either, so it is lost: {e}"));
+            }
+        }
         std::process::exit(1);
+    }
+}
+
+/// #2900: a panel leaving with no action (Esc at Home, q, ^C, a hangup) keeps its unsent draft for
+/// cockpit-panel, once: the hangup watch may have written it already.
+fn keep_draft(a: &app::App) {
+    let Some((kind, body)) = action::draft_keep(a, unix_now()) else {
+        return;
+    };
+    let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
+        return out::err_line("cockpit-tui: the draft is lost: COCKPIT_ACTION is unset");
+    };
+    action::keep_set(Some((f.into(), kind, body)));
+    if let Some(Err(e)) = action::keep_once() {
+        out::err_line(format_args!("cockpit-tui: the draft could not be kept, so it is lost: {e}"));
     }
 }
 

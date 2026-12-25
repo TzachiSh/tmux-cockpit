@@ -29538,6 +29538,17 @@ is "nothing was pasted into the pane on the way back" "0" \
 is "and no paste buffer was loaded" "" \
     "$("$TMUX_REAL" -L "$PH" list-buffers -F '#{buffer_name}' 2>/dev/null)"
 is "the run that took the state owns it: the file is gone" "" "$([ -e "$PHF" ] && echo there)"
+# #2900: the popup killed from outside, the draft it shows is kept, and the next run brings it back
+"$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
+ph_gone "$PHB"
+until_out '?*' ls -- "$PHF" >/dev/null
+ph_open "$PHA"
+if until_cap "$PH" "$PHB" '*back where you left it*keep this draft*'; then
+    ok "#2900: a panel killed from outside keeps its draft, and the next run brings it back"
+else
+    bad "#2900: a panel killed from outside keeps its draft, and the next run brings it back" \
+        "back where you left it ... keep this draft" "$(ph_cap)"
+fi
 
 # Hidden again, and its pane killed: the next panel anywhere drops it and says so.
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" C-z

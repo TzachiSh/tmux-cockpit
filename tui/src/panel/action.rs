@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 /// Far over any real reply: write.txt asks for a handful of steps.
@@ -280,6 +281,11 @@ pub struct Hidden {
 /// A Confirm is kept as the view it was opened from: a resumed panel never
 /// opens on a yes.
 pub fn hide_body(a: &App, now: u64) -> Option<String> {
+    hide_body_on(a, &a.view, now)
+}
+
+/// [`hide_body`] with `view` as the view.
+fn hide_body_on(a: &App, view: &View, now: u64) -> Option<String> {
     let busy_back = match &a.busy_back {
         Some(v) => view_out(v)?,
         None => Value::Null,
@@ -293,7 +299,7 @@ pub fn hide_body(a: &App, now: u64) -> Option<String> {
         "out": a.out.as_str(),
         "model": a.model,
         "explore": a.explore,
-        "view": view_out(&a.view)?,
+        "view": view_out(view)?,
         "busy_back": busy_back,
         "run": a.run.as_ref().map(run_out),
     });
@@ -306,6 +312,54 @@ pub fn hide_body(a: &App, now: u64) -> Option<String> {
 /// lives in the wrapper's private folder, and the wrapper removes it when the send went through.
 pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.back", path.display())), body)
+}
+
+/// #2900: what a panel leaving with no action keeps of a typed draft ([`App::unsent_draft`]):
+/// `keep`, the hidden panel's body on Compose, which the wrapper moves to the pane's hidden
+/// slot, or `draft`, the text alone, for a slot another panel holds or a body too big to keep,
+/// which the wrapper puts in a tmux buffer as it does an unsent text.
+pub fn draft_keep(a: &App, now: u64) -> Option<(&'static str, String)> {
+    if !a.unsent_draft() {
+        return None;
+    }
+    match hide_body_on(a, &View::Compose, now).filter(|_| !a.hide_taken) {
+        Some(b) => Some(("keep", b)),
+        None => Some(("draft", a.draft.clone())),
+    }
+}
+
+/// The draft to keep, as `<action>.<keep|draft>` and its body: set by the loop when the draft
+/// changes and by the exit with no action, written once by [`keep_once`].
+pub type Keep = (std::path::PathBuf, &'static str, String);
+static KEEP: std::sync::Mutex<Option<Keep>> = std::sync::Mutex::new(None);
+static KEEPING: AtomicBool = AtomicBool::new(false);
+static KEPT: AtomicBool = AtomicBool::new(false);
+
+/// #2900: the draft a hangup or an exit with no action would keep now; `None` keeps nothing.
+pub fn keep_set(k: Option<Keep>) {
+    if let Ok(mut g) = KEEP.lock() {
+        *g = k;
+    }
+}
+
+/// #2900: writes the draft [`keep_set`] holds, once, created fresh at 0600 beside the action:
+/// one bounded write, never on a key's path. The exit with no action and the terminal's hangup
+/// watch both call it; the second waits at most a second for the first to finish, then returns
+/// `None`, as does a call with nothing to keep.
+pub fn keep_once() -> Option<std::io::Result<()>> {
+    if KEEPING.swap(true, Ordering::SeqCst) {
+        for _ in 0..100 {
+            if KEPT.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        return None;
+    }
+    let k = KEEP.lock().ok().and_then(|mut g| g.take());
+    let r = k.map(|(p, kind, body)| fresh(Path::new(&format!("{}.{kind}", p.display())), &body));
+    KEPT.store(true, Ordering::SeqCst);
+    r
 }
 
 /// `<path>.state` for a hidden panel, under [`write_state`]'s rules; the

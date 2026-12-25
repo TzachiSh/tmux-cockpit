@@ -1464,6 +1464,8 @@ pub fn run(app: &mut App) {
     // a dead tty writes no action; the claude child goes with us by PDEATHSIG
     crate::backend::exit_on_hangup(|| {
         let _ = crate::backend::mouse(false);
+        // #2900: the draft the loop holds in memory, in one bounded write
+        let _ = super::action::keep_once();
     });
     let th = Theme::load();
     // SAFETY: on_stop only stores an atomic and raises a signal.
@@ -1481,12 +1483,27 @@ pub fn run(app: &mut App) {
     let call = Call::from_env();
     let born = std::time::Instant::now();
     let ms = || born.elapsed().as_millis() as u64;
+    // #2900: where a hangup keeps the draft, and the draft last held for it
+    let keep_to = std::env::var_os("COCKPIT_ACTION")
+        .filter(|f| !f.is_empty())
+        .map(std::path::PathBuf::from);
+    let mut held: Option<String> = None;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
         }
         app.launch(&call);
         app.poll();
+        // held in memory when it changes, written only by a hangup or the exit
+        let unsent = app.unsent_draft().then_some(app.draft.as_str());
+        if unsent != held.as_deref() {
+            held = unsent.map(String::from);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let k = super::action::draft_keep(app, now);
+            super::action::keep_set(keep_to.clone().zip(k).map(|(p, (kind, b))| (p, kind, b)));
+        }
         if app.quit {
             break;
         }

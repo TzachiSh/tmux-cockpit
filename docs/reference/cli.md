@@ -404,7 +404,8 @@ hidden panels' folder as
 `<server pid>-<pane>-<time>-<pid>-<n>.unsent` (0600), which the one-day sweep clears, and the
 note says `text kept in <path>` instead. With the server's pid unknown it stays in the private
 folder. A text the wrapper cannot move aside is not sent, and is kept the same way. A binary
-that cannot write its action (a full temp folder) still loses the text.
+that cannot write its action keeps its text as a draft, as below, unless the same folder refuses
+that too, and then says the text is lost.
 
 A refused send opens a box over the view it came from (#2875). With every action the binary
 writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created fresh, 0600, never
@@ -424,6 +425,16 @@ of its own name now and names it in the box, on its first line. A send anyway of
 that is refused with no box says so as the panel closes. ^C closes the panel, and the way out
 keeps the text. When the last send went through and an earlier text was not sent, the way out
 says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not sent twice.
+
+A typed draft is kept when the panel leaves with no action (#2900): Esc at Home, q, ^C, a HUP or
+TERM, or a terminal that hangs up. The binary writes it once, created fresh at 0600, as
+`$COCKPIT_ACTION.keep`, the hidden panel's body on Compose, or as `$COCKPIT_ACTION.draft`, the
+text alone, when an ask opened beside a hidden panel or the body tops the hidden panel's cap. A
+hangup writes the draft the loop last held in memory, so no key press writes anything. The
+wrapper moves `.keep` to the pane's hidden slot and says `draft kept · prefix f · ^U Esc drops`,
+and the next panel key brings it back in Compose. A `.draft`, or a `.keep` the slot cannot
+take, goes to a tmux buffer as an unsent text does. A draft that a write or a fix has asked is
+not kept, and neither is one ^U emptied.
 
 ## Exit codes
 
