@@ -521,7 +521,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other. The footer says which. On a `▲` whose open AskUserQuestion the board read, it opens [the ask popup](#the-ask-popup). On another `▲`, a tool's permission prompt or a subagent's ask, it jumps to the pane, and on the rest it leaves a note |
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
-| `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed as `--seen`, so a pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes` to the switch, through `$COCKPIT_ACTION.yes`. A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
+| `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed as `--seen`, so a pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose text typed in the prompt box and not sent, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent text in its prompt box would be lost. Restart anyway?` for a `1`, `It may have unsent text in its prompt box. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes `--yes=text`, or `--yes` for both, and each covers only what it names (#2673). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -561,9 +561,11 @@ one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
 `o` → `resume` has no confirm and the session id as `.expect`. `m` → `switch`
 has the account the tile showed as `.expect`, which `cockpit-board` passes as
 `accounts switch --seen` (#2695), and asks first only before a restart of a
-claude `Pane::busy` doubts (`board::switch_ask`, #2671). A yes to any confirm
-writes `$COCKPIT_ACTION.yes`, which `cockpit-board` passes to the switch as
-`--yes`. A pane the board
+claude `Pane::busy` doubts (`board::switch_ask`, #2671) or whose draft mark does
+not read `0` for its claude (`fleet::draft_now`, #2673). A yes to `m`'s question
+writes `$COCKPIT_ACTION.yes` with what it covers, `text`, `background` or
+`text background` (`board::ConfirmAsk`), which `cockpit-board` passes to the switch as
+`--yes=text`, `--yes=background` or `--yes`. A pane the board
 names no account for is refused with `✕ nothing done: <sess:idx> has no account
 to check, switch not sent`. An entry whose `confirm` gives no question exits at once.
 
@@ -784,9 +786,13 @@ tag is there, and the next reads `agent suggests: <reason>` for a `rec` tag. `�
 follows the label of a `rec` option (`*` in ascii), but not of one tagged `risk: high` or
 `undo: no`, nor of one whose text keeps a `[risk:` or `[undo:` that is not well formed. A
 starred option with no `risk` tag reads `risk not given`. `risk: high` takes the warning colour.
-A question whose options carry any of these has one line under its text, `tags are the agent's
-own, not checked`. A tag that is not well formed stays in the text as written. A `qty` tag stays
-in it too, moved after the rest of the text.
+A question whose options carry any of these, or whose text has an action tag (the same section
+of ask.md), has one line under its text, `tags are the agent's own, not checked`. The action
+tag gives one dim line under that, `agent says this is: merge PR <n>`, `clean up lane <branch>`
+or `continue the queue`. When the options' quantities compare, each option
+has a bar line under those, as `size ███▊ 3mb` ([ask.md, "Tags"](ask.md#tags)), and the qty
+leaves the text. A tag that is not well formed, an action tag included, and a qty that does not
+compare, stay in the text.
 
 | key | does |
 |-----|------|

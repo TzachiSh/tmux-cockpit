@@ -164,13 +164,19 @@ pub fn more(th: &Theme, n: usize) -> Line<'static> {
 /// One option as [`question`] draws it: the label, the note wrapped in full
 /// under it, and the mark before it (the panel's ★, or a blank). The badge goes
 /// after the label, and each set of meta parts on its own dim lines under the
-/// note, its parts joined by a dot; the panel passes neither.
+/// note, its parts joined by a dot. The bar parts (a name, the bar, a number) go
+/// on lines of their own under those, joined by a space; the bar follows the name
+/// when `bar_full`, the width of the question's largest bar, fits after it, and
+/// starts the next line otherwise, so every option's bar starts at one column.
+/// The panel passes none of the three.
 pub struct Row {
     pub label: String,
     pub note: String,
     pub mark: String,
     pub badge: Option<String>,
     pub meta: Vec<Vec<Span<'static>>>,
+    pub bar: Vec<Span<'static>>,
+    pub bar_full: usize,
 }
 
 /// What comes before a [`tile`]'s text: the cursor, the number and `mark`. A text under the
@@ -203,6 +209,38 @@ pub fn tile(th: &Theme, sel: bool, n: usize, mark: &str, text: &str, extra: &str
         out[0]
             .spans
             .push(Span::styled(format!("  {}", th.g.trunc(extra, room)), Style::new().fg(th.meta)));
+    }
+    out
+}
+
+/// A row's bar line (see [`Row`]): its parts, a space between them, each starting a new line
+/// when it does not fit in the room. The second part, the bar, counts as `full` wide, so it
+/// moves under the name on every option alike. A part wider than the room wraps alone.
+fn bar_lines(bar: &[Span<'static>], full: usize, tw: usize, pad: &str, dim: Style) -> Vec<Line<'static>> {
+    let room = tw.saturating_sub(pad.width());
+    let (mut out, mut line, mut used): (Vec<Line<'static>>, Vec<Span<'static>>, usize) = (vec![], vec![], 0);
+    for (i, part) in bar.iter().enumerate() {
+        let pw = part.width();
+        let need = if i == 1 { full.max(pw) } else { pw };
+        if !line.is_empty() && used + 1 + need > room {
+            out.push(Line::from(std::mem::take(&mut line)));
+            used = 0;
+        }
+        if pw > room {
+            out.extend(many(&part.content, tw, pad, part.style));
+            continue;
+        }
+        if line.is_empty() {
+            line.push(Span::raw(pad.to_string()));
+        } else {
+            line.push(Span::styled(" ", dim));
+            used += 1;
+        }
+        used += pw;
+        line.push(part.clone());
+    }
+    if !line.is_empty() {
+        out.push(Line::from(line));
     }
     out
 }
@@ -278,6 +316,7 @@ pub fn question(
                     out.push(Line::from(line));
                 }
             }
+            out.extend(bar_lines(&r.bar, r.bar_full, tw, &pad, dim));
             out
         })
         .collect();

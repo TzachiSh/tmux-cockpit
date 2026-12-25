@@ -3,7 +3,8 @@
 //! answer is given in the pane. The ask comes from the board's snapshot ([`crate::data::Pane::ask`]),
 //! so the popup reads no transcript and starts no process.
 use crate::ask::model::Ask;
-use crate::ask::tags::{self, Risk, Tags};
+use crate::ask::rules::ActionKind;
+use crate::ask::tags::{self, Action, Risk, Tags};
 use crate::chrome;
 use crate::panel::view::many;
 use crate::pick::{clean, clean_lines};
@@ -83,13 +84,29 @@ fn mark(multi: bool, picked: bool) -> &'static str {
     }
 }
 
+/// `text` without its last copy of `group`, a qty group `tags::option_tags` left after the rest
+/// of the text, and the spaces before it.
+fn without(text: &str, group: &str) -> String {
+    match text.rfind(group) {
+        Some(at) => format!("{}{}", text[..at].trim_end_matches(' '), &text[at + group.len()..]),
+        None => text.to_string(),
+    }
+}
+
+/// What [`tag_words`] gives a row: its badge, its sets of meta parts and its bar line's parts.
+type Words = (Option<String>, Vec<Vec<Span<'static>>>, Vec<Span<'static>>);
+
 /// An option's tags as the popup shows them (#1505): the badge after its label, then the sets of
 /// parts under its description, each on lines of its own: the risk and the undo first, then the
 /// agent's reason, a line break in it a space. The star goes only on an option the agent did not
 /// tag `risk: high` or `undo: no`, and whose `text` holds no `[risk:` or `[undo:`, in any
 /// case, the parse left there; a starred option with no risk tag says so. `risk: high` takes the
-/// warning colour. Every word the popup shows for a tag is here; a `qty` stays in the text.
-fn tag_words(th: &Theme, t: &Tags, text: &str) -> (Option<String>, Vec<Vec<Span<'static>>>) {
+/// warning colour. When the question's quantities compare (`eighths` is this option's bar from
+/// [`tags::bars`]), the bar line's parts follow: the qty's name, the bar in the label's colour,
+/// one for every option, and the number and unit as the tag wrote them. The bar takes no accent,
+/// since the accent marks the agent's advice and the longest bar may be on the riskiest option.
+/// Every word the popup shows for a tag is here.
+fn tag_words(th: &Theme, t: &Tags, text: &str, eighths: Option<u16>) -> Words {
     let dim = Style::new().fg(th.meta);
     let low = text.to_ascii_lowercase();
     let unread = low.contains("[risk:") || low.contains("[undo:");
@@ -119,12 +136,35 @@ fn tag_words(th: &Theme, t: &Tags, text: &str) -> (Option<String>, Vec<Vec<Span<
         let why = clean(&why.replace('\n', " "));
         meta.push(vec![Span::styled(format!("agent suggests: {why}"), dim)]);
     }
-    (badge, meta)
+    let mut bar = vec![];
+    if let (Some(q), Some(n)) = (&t.qty, eighths) {
+        let (e, n) = (&th.g.eighths, usize::from(n));
+        bar.push(Span::styled(q.name.clone(), dim));
+        let cells = format!("{}{}", e[8].repeat(n / 8), e[n % 8]);
+        // a 0, or under a whole cell in the ascii tier, draws no bar, and the number follows the name
+        if !cells.is_empty() {
+            bar.push(Span::styled(cells, Style::new().fg(th.value)));
+        }
+        bar.push(Span::styled(format!("{}{}", q.text, q.unit), dim));
+    }
+    (badge, meta, bar)
 }
 
-/// The line under a question whose options carry tags the popup shows (#1505): the agent wrote
-/// them, and nothing checks them.
+/// The line under a question whose options carry tags the popup shows (#1505), or whose text
+/// ends in an action tag (#1506): the agent wrote them, and nothing checks them.
 const TAGS_NOTE: &str = "tags are the agent's own, not checked";
+
+/// The line a question's action tag gets under its text (#1506): what the agent says is asked,
+/// in the tag's own values. It claims nothing the cockpit checked.
+fn action_words(a: &Action) -> String {
+    // the parse gives merge and cleanup-lane exactly one key, continue-queue none
+    let what = match a.kind {
+        ActionKind::Merge => format!("merge PR {}", a.args[0].1),
+        ActionKind::CleanupLane => format!("clean up lane {}", a.args[0].1),
+        ActionKind::ContinueQueue => "continue the queue".to_string(),
+    };
+    format!("agent says this is: {what}")
+}
 
 /// The rows a focused option's preview may take (#2665): half of the `rows` under the step line,
 /// at least 2 and at most 12, so a long one costs few key presses and the cursor's neighbours
@@ -321,28 +361,49 @@ impl Popup {
     fn question(&self, th: &Theme, w: usize, room: usize) -> (Vec<Line<'static>>, Vec<Range<usize>>) {
         let (s, n) = (self.step, self.ask.questions.len());
         let q = &self.ask.questions[s];
+        let parsed: Vec<(String, Tags)> = q.options.iter().map(|o| tags::option_tags(&o.description)).collect();
+        let qtys: Vec<Option<&tags::Qty>> = parsed.iter().map(|(_, t)| t.qty.as_ref()).collect();
+        let bars = tags::bars(&qtys);
+        // the largest bar's width, so every option's bar starts at one column
+        let full = th.g.eighths[8].width() * usize::from(tags::BAR_MAX / 8);
         let rows: Vec<chrome::Row> = q
             .options
             .iter()
+            .zip(&parsed)
             .enumerate()
-            .map(|(i, o)| {
-                let (text, t) = tags::option_tags(&o.description);
-                let (badge, meta) = tag_words(th, &t, &text);
+            .map(|(i, (o, (text, t)))| {
+                let drawn = bars.as_ref().map(|b| b[i]);
+                let (badge, meta, bar) = tag_words(th, t, text, drawn);
+                // a qty leaves the text only where its bar takes its place
+                let note = match (&t.qty, drawn) {
+                    (Some(q), Some(_)) => without(text, &q.group),
+                    _ => text.clone(),
+                };
                 chrome::Row {
                     label: clean(&o.label),
-                    note: clean_lines(&text),
+                    note: clean_lines(&note),
                     mark: mark(q.multi, self.picks[s].contains(&i)).to_string(),
                     badge,
                     meta,
+                    bar,
+                    bar_full: if drawn.is_some() { full } else { 0 },
                 }
             })
             .collect();
-        let (mut lines, options) = chrome::question(th, &clean_lines(&q.text), (s + 1, n), &rows, self.cur[s], w, 0);
-        if rows.iter().any(|r| !r.meta.is_empty()) {
-            // under the question's text, before the blank line that ends the head
-            let at = lines.len() - 1;
-            lines.splice(at..at, many(TAGS_NOTE, w, "", Style::new().fg(th.meta)));
+        let (text, act) = tags::question_action(&q.text);
+        let (mut lines, options) = chrome::question(th, &clean_lines(&text), (s + 1, n), &rows, self.cur[s], w, 0);
+        // under the question's text, before the blank line that ends the head: the note when
+        // anything the agent tagged is shown, then the action line
+        let dim = Style::new().fg(th.meta);
+        let mut under = vec![];
+        if act.is_some() || rows.iter().any(|r| !r.meta.is_empty() || !r.bar.is_empty()) {
+            under.extend(many(TAGS_NOTE, w, "", dim));
         }
+        if let Some(a) = &act {
+            under.extend(many(&action_words(a), w, "", dim));
+        }
+        let at = lines.len() - 1;
+        lines.splice(at..at, under);
         let mut at = vec![];
         for (i, mut o) in options.into_iter().enumerate() {
             if i == self.cur[s]

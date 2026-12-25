@@ -198,6 +198,9 @@ pub struct Glyphs {
     pub bar_fill: &'static str,
     pub bar_half: &'static str,
     pub bar_track: &'static str,
+    /// A quantity bar's cells (the ask popup, #1505): `eighths[k]` is a cell holding k
+    /// eighths, so `eighths[8]` is a whole one. The ascii tier draws whole cells only.
+    pub eighths: [&'static str; 9],
     /// The text box's cursor, one cell wide in both tiers.
     pub cursor: &'static str,
     pub spin: &'static [&'static str],
@@ -292,6 +295,7 @@ impl Glyphs {
             bar_fill: "━",
             bar_half: "╸",
             bar_track: "─",
+            eighths: ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉", "█"],
             cursor: "▏",
             spin: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
             key_enter: "↵",
@@ -357,6 +361,7 @@ impl Glyphs {
             bar_fill: "=",
             bar_half: "-",
             bar_track: ".",
+            eighths: ["", "", "", "", "", "", "", "", "#"],
             cursor: "|",
             spin: &["|", "/", "-", "\\"],
             key_enter: "enter",

@@ -689,6 +689,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     mark: if o.recommended { star } else { " " }.to_string(),
                     badge: None,
                     meta: vec![],
+                    bar: vec![],
+                    bar_full: 0,
                 })
                 .collect();
             // a tall option's box takes w - tw columns, as for every other tile

@@ -22,6 +22,11 @@ test('map: an answer on the main loop gives input.ended, with no outcome', () =>
     .toStrictEqual({ ...BASE, kind: 'input.ended' })
 })
 
+test('map: a main turn.start gives a turn.start line, without the prompt (#2799)', () => {
+  expect(toEvent('turn.start', { text: 'typed words', turnId: 't' }, CTX))
+    .toStrictEqual({ ...BASE, kind: 'turn.start' })
+})
+
 test('map: a refusal gives null', () => {
   expect(toEvent('turn.complete', done('refusal'), CTX)).toBeNull()
 })
@@ -29,7 +34,7 @@ test('map: a refusal gives null', () => {
 test('map: a subagent turn and other events give null', () => {
   expect(toEvent('turn.complete', done('aborted', { agentId: 'a1' }), CTX)).toBeNull()
   expect(toEvent('turn.complete', done('answer', { agentId: 'a1' }), CTX)).toBeNull()
-  expect(toEvent('turn.start', { text: '', turnId: 't' }, CTX)).toBeNull()
+  expect(toEvent('turn.start', { text: '', turnId: 't', agentId: 'a1' }, CTX)).toBeNull()
   expect(toEvent('tool.call', { tool: 'Bash', reason: 'aborted' }, CTX)).toBeNull()
 })
 
