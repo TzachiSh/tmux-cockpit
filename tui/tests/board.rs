@@ -2427,7 +2427,7 @@ fn every_extra_has_a_key_of_its_own() {
     }
     assert_eq!(
         EXTRAS.iter().map(|e| (e.key, e.verb)).collect::<Vec<_>>(),
-        [('x', "kill"), ('o', "resume"), ('m', "switch")]
+        [('x', "kill"), ('o', "resume"), ('m', "switch"), ('R', "restart")]
     );
 }
 
@@ -2444,7 +2444,12 @@ fn the_footer_and_the_help_list_the_extras() {
             let on = if (e.offered)(&ended("%3", SID)) {
                 ks.clone()
             } else {
-                board::hints_on(&g, list, Focus::Agent(false), &pane("%3", "api:0", "server", "done"))
+                // #2671: with a session id, which `R` needs too
+                board::hints_on(&g, list, Focus::Agent(false), &{
+                    let mut p = pane("%3", "api:0", "server", "done");
+                    p.sess = SID.into();
+                    p
+                })
             };
             assert!(on.contains(&(e.key.to_string(), e.label.to_string())), "{on:?}");
             assert!(help.contains(&(e.key.to_string(), e.help.to_string())), "{help:?}");
@@ -2594,6 +2599,159 @@ fn the_unsent_and_background_question_shows_whole_at_76_columns() {
             assert!(out.contains(line), "{h} rows: {line:?}\n{out}");
         }
     }
+}
+
+/// #2671: `R` is offered where `m` is, on a claude with a session id and no job, and names the
+/// claude the row showed for `resume restart --seen`: its pane's process and session. Elsewhere the
+/// key leaves its note.
+#[test]
+fn the_restart_is_offered_where_the_switch_is_on_a_claude_with_a_session() {
+    let e = EXTRAS.iter().find(|e| e.verb == "restart").unwrap();
+    let g = Glyphs::unicode();
+    let listed = |p: &Pane| board::hints_on(&g, false, Focus::Agent(false), p).contains(&(e.key.to_string(), e.label.to_string()));
+    let mut done = pane("%5", "api:0", "server", "done");
+    done.sess = SID.into();
+    done.pid = "4242".into();
+    assert!((e.offered)(&done) && listed(&done), "done");
+    assert_eq!(e.expect.map(|f| f(&done)), Some(format!("4242/{SID}")));
+    assert_eq!(board::refused(e, &done), None, "done");
+    let mut doubted = done.clone();
+    doubted.state = "error".into();
+    assert!((e.offered)(&doubted) && listed(&doubted), "a claude the idle rule doubts, as for m");
+    let mut no_session = done.clone();
+    no_session.sess = String::new();
+    let mut job = done.clone();
+    job.job = "nightly".into();
+    let mut shell = done.clone();
+    shell.cmd = "bash".into();
+    for (p, what) in [
+        (no_session, "no session id"),
+        (job, "a job's pane"),
+        (shell, "a pane whose claude is gone"),
+    ] {
+        assert!(!(e.offered)(&p) && !listed(&p), "{what}");
+    }
+    for state in ["running", "needs-input"] {
+        let mut p = done.clone();
+        p.state = state.into();
+        assert!(!(e.offered)(&p) && !listed(&p), "{state:?}");
+    }
+    assert_eq!(
+        e.not_here,
+        "restart needs a claude with a session and no turn or background work running"
+    );
+}
+
+/// #2671: `R`'s question, the owner's words: the restart and the unsent text, a background command
+/// for a doubted claude, what the resume starts it without that needs a yes, or that it could not be
+/// read. A yes covers what `resume restart` asks a yes for, in its refusal's order: text only for a
+/// draft mark that does not read 0, so with a 0 the draft gate still guards the restart.
+#[test]
+fn the_restart_question_names_what_is_lost_and_its_yes_covers_it() {
+    let mut done = pane("%5", "api:0", "server", "done");
+    done.sess = SID.into();
+    let head = format!(
+        "restart {} and resume its conversation? Unsent text in its prompt is lost.",
+        done.full_label().spelled("·")
+    );
+    let bg = " A background command may still be running. Claude would lose track of it.";
+    let key = " It starts without --verbose, the env ANTHROPIC_API_KEY.";
+    let none = || Ok(Vec::new());
+    let changes = || Ok(vec!["--verbose".to_string(), "the env ANTHROPIC_API_KEY".to_string()]);
+    let ask = |text: String, yes: Option<&'static str>| board::ConfirmAsk { text, yes };
+    assert_eq!(board::ask_before_resume(&done, Draft::Empty, none()), ask(head.clone(), None));
+    for d in [Draft::Typed, Draft::Unknown, Draft::Other] {
+        assert_eq!(board::ask_before_resume(&done, d, none()), ask(head.clone(), Some("text")), "{d:?}");
+    }
+    assert_eq!(
+        board::ask_before_resume(&done, Draft::Empty, changes()),
+        ask(format!("{head}{key}"), Some("dropped"))
+    );
+    let mut doubted = done.clone();
+    doubted.state = "error".into();
+    assert_eq!(
+        board::ask_before_resume(&doubted, Draft::Empty, none()),
+        ask(format!("{head}{bg}"), Some("background"))
+    );
+    assert_eq!(
+        board::ask_before_resume(&doubted, Draft::Typed, changes()),
+        ask(format!("{head}{bg}{key}"), Some("dropped text background"))
+    );
+    let unread = "tmux's row of it is not one a layout save reads";
+    assert_eq!(
+        board::ask_before_resume(&done, Draft::Empty, Err(unread.into())),
+        ask(
+            format!("{head} What its resume starts it without could not be read: {unread}."),
+            None
+        ),
+        "an unread list asks no yes for it, so resume restart refuses what it then names"
+    );
+}
+
+/// #2671: `R`'s longest question, with a long name, a background command and what the resume starts
+/// it without, shows whole at 80 and 40 columns. Where the body is too short for it the card says
+/// so in place of a cut question, and `y` does nothing there ([`board::confirm_fits`]).
+#[test]
+fn the_longest_restart_question_shows_whole_or_not_at_all() {
+    let th = Theme::fixed();
+    let mut ps = named();
+    let p = ps.iter_mut().find(|p| p.id == "%3").unwrap();
+    p.name = "a long session name that runs on".into();
+    p.state = "error".into();
+    p.sess = SID.into();
+    let p = p.clone();
+    let ask = board::ask_before_resume(
+        &p,
+        Draft::Typed,
+        Ok(vec![
+            "--verbose".into(),
+            "bypassPermissions".into(),
+            "the env ANTHROPIC_API_KEY".into(),
+        ]),
+    );
+    let c = board::Confirm {
+        id: "%3".into(),
+        verb: "restart",
+        yes: "restart",
+        title: format!("restart · {}", p.full_label().spelled("·")),
+        ask: ask.text.clone(),
+        covers: ask.yes,
+        expect: None,
+    };
+    let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
+    let words: Vec<&str> = ask.text.split_whitespace().collect();
+    for w in [80u16, 40] {
+        let area = ratatui::layout::Rect::new(0, 0, w, 24);
+        assert!(board::confirm_fits(area, &th.g, &c), "{w} columns");
+        let out = draw(w, 24, |f| board::render(f, f.area(), &confirm_view(&ps, &th, &nav, &c)));
+        // each word of the question, in order, the last ones what the resume starts it without
+        let mut shown = out.split_whitespace();
+        for word in &words {
+            assert!(shown.any(|s| s == *word), "{w} columns: {word:?} missing or out of order\n{out}");
+        }
+    }
+    let low = ratatui::layout::Rect::new(0, 0, 40, 10);
+    assert!(!board::confirm_fits(low, &th.g, &c));
+    let out = draw(40, 10, |f| board::render(f, f.area(), &confirm_view(&ps, &th, &nav, &c)));
+    assert!(
+        out.contains("make the window taller to read") && !out.contains("resume its"),
+        "{out}"
+    );
+}
+
+/// #2671: a board golden with `R` offered on the selected row, a claude whose turn is over with a
+/// session id: its key bar lists `R restart`.
+#[test]
+fn restart_key_golden() {
+    let th = Theme::fixed();
+    let mut ps = named();
+    let p = ps.iter_mut().find(|p| p.id == "%3").unwrap();
+    p.state = "done".into();
+    p.sess = SID.into();
+    let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
+    let out = draw(180, 24, |f| board::render(f, f.area(), &list_view(&ps, &th, &nav)));
+    golden("board-restart-key-180", &out);
+    assert!(out.contains("R restart"), "{out}");
 }
 
 /// #1984: `m` is not offered on a claude whose background subagents still run, which a restart

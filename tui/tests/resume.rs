@@ -288,7 +288,7 @@ fn command_refuses_anything_but_a_session_id_a_folder_and_a_pane() {
             .unwrap();
         (out.status.code(), text(&out.stdout), text(&out.stderr))
     };
-    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--yes[=text|=background|=dropped]...]\n";
+    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...]\n";
     for args in [
         &["command", "x; rm", "/w", "%1"][..],
         &["command", ID, "w", "%1"],
@@ -1145,6 +1145,71 @@ fn a_restart_that_cannot_unset_remain_on_exit_says_so() {
     assert!(err.starts_with(&head) && err.contains("refused by the test"), "{err}");
 }
 
+/// #2671: the board's R passes the claude its row showed, `--seen <pid>/<session>`: the same claude
+/// restarts, and a pane that runs another claude by the last read before the write, as one
+/// restarted since the key press, is left as it is, in words that say so.
+#[test]
+fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed() {
+    let Some(r) = Rig::start("restartseen") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    let other = format!("{}/{ID}", u32::MAX);
+    let why = format!("cockpit-tui: resume: {p} runs another claude than when you pressed the key: nothing changed\n");
+    assert_eq!(r.restart(&[&p, "--seen", &other]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+    let seen = format!("{was}/{ID}");
+    let (code, out, err) = r.restart(&[&p, "--seen", &seen]);
+    assert_eq!(
+        (code, out.as_str()),
+        (Some(0), format!("cockpit: {p} restarted and resumed session 0b5e7c1a\n").as_str()),
+        "{err}"
+    );
+}
+
+/// #2671, #2673: R passes no --yes=text for a draft mark of 0, so the draft gate guards the
+/// restart: text typed after the question, here as tmux is to restart the pane, leaves the pane as
+/// it is, and the refusal says so and what to pass.
+#[test]
+fn text_typed_after_the_question_leaves_the_pane_through_the_draft_gate() {
+    let Some(r) = Rig::start("restarttyped") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    let m = r.tmux(&["display-message", "-p", "-t", &p, "#{@cockpit_claude_pid}"]);
+    let shim = r.shim(&format!(
+        "  *if-shell*) tmux -L {} set-option -p -t {p} @cockpit_draft '1 {m}' ;;",
+        r.sock
+    ));
+    let why = format!(
+        "cockpit-tui: resume: {p} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway\n"
+    );
+    assert_eq!(r.restart_by(&shim, &[&p]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
+/// #2671: under COCKPIT_READONLY the restart writes nothing, as the switch writes nothing: tmux's
+/// write is refused, and the line says tmux did not restart the pane.
+#[test]
+fn a_restart_under_cockpit_readonly_writes_nothing() {
+    let Some(r) = Rig::start("restartro") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    let why = format!("cockpit-tui: resume: tmux did not restart {p}\n");
+    assert_eq!(
+        r.restart_env(&r.own(), &[("COCKPIT_READONLY", Path::new("1"))], &[&p]),
+        (Some(1), String::new(), why)
+    );
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
 /// #2671: each refusal comes before any write: the pane runs the process it ran, and stderr says
 /// why. A transcript that is gone, a claude that ended while the question was open, a busy claude, a
 /// doubted one without --yes, a bill of the account mod, the session in another pane too, a start
@@ -1274,12 +1339,18 @@ fn restart_takes_a_pane_then_yes() {
             .unwrap();
         out.status.code()
     };
+    // #2671: a --seen that is not a pane's process, /, and a session id
+    let (long, no_pid, hex_pid) = (format!("12/{ID}x"), format!("/{ID}"), format!("1a/{ID}"));
     for args in [
         &["restart"][..],
         &["restart", "5"],
         &["restart", "%5", "--seen"],
         &["restart", "%5", "--seen", ID],
         &["restart", "%5", "--seen", ID, "--yes"],
+        &["restart", "%5", "--seen", long.as_str()],
+        &["restart", "%5", "--seen", no_pid.as_str()],
+        &["restart", "%5", "--seen", hex_pid.as_str()],
+        &["restart", "%5", "--seen", "12/"],
         &["restart", "%5", "--yes", "--seen", ID],
         &["restart", "%5", "--yes", "--yes"],
         &["restart", "%5", "--yes", "--yes=dropped"],
