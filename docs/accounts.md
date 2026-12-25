@@ -300,11 +300,33 @@ which counts none either (#2671). Such a claude moves through the account mod, w
 at once. Before a restart the board's `m` asks "A background command may still be running.
 Claude would lose track of it. Restart anyway?", and `y` restarts it. A fresh claude that has
 had no prompt yet is asked about too, as cockpit cannot tell it from one whose turn Esc cut. The
-switch by hand restarts one only with `--yes`, and without it says why, exits 1 and changes
-nothing. A restart ends the processes in claude's own process group; a command started in a
+switch by hand restarts one only with `--yes=background` or `--yes`, and without either says why,
+exits 1 and changes nothing. It asks the same way when a restart could lose text typed in the prompt box and not sent
+(#2673): `Unsent text in its prompt box would be lost. Restart anyway?` when the account mod's draft
+mark (below) reads `1`, and `It may have unsent text in its prompt box. Restart anyway?` when it
+names another claude or there is none, as on a claude without the account mod, which is so asked
+about on every restart. With a background command that may still run as well, it asks `Unsent text
+may be lost, and Claude would lose track of a background command that may still be running.
+Restart anyway?`. Without `--yes=text` or `--yes` the switch by hand refuses with
+`%N was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass
+--yes=text to restart it anyway`, before it asks claude for a login, and its restart then runs only
+while the mark still reads `0`, tested in the restart's own tmux call. That call also wants
+`@panestate` to read `done` or `error`, as auto mode's restart does, or after a yes to the
+background what the switch read, a claude with no state from its hooks or a turn Esc cut included.
+With a yes to text nothing is tested in the restart's own call, so a turn that starts right then is
+cut off. A yes covers only what it names, as the board passes the one its question asked. With both
+reasons and neither covered the refusal names both and `--yes`. With one covered it names the other
+and `--yes` too, as the other's flag alone would drop the first, so `m` asks again. Another
+`--yes=` value is a usage error.
+The question goes by the draft mark alone, and the mark has limits. Its `1` lands one write of the
+mod's after the key, so a switch that reads the pane before that write sees the older `0`. A prompt
+sent while a turn runs writes its `0` at once, so it reads as sent while it waits for its own turn.
+A claude without the account mod has no mark, so `m` asks before every restart of it. `--yes` and
+`--yes=text` restart whatever the mark reads. [Auto mode](#auto-mode) lists the other gaps.
+A restart ends the processes in claude's own process group; a command started in a
 group of its own, or with `setsid`, outlives it, and claude loses track of it. A claude whose
 last `Stop` counted tasks that hold its turn (`@cockpit_bg`) stays whatever its state, `done`
-included, and `--yes` does not move it: that work is known to run, so the switch refuses with
+included, and no yes moves it: that work is known to run, so the switch refuses with
 `%N has background tasks that hold its turn: switch it once they are done`. When the last of
 those tasks is a background shell or a monitor that was stopped, the poller ends the hold once the
 pane's transcript has been quiet for 5 s and writes `done` (#1565). Until then the switch still
@@ -466,8 +488,10 @@ leaves the pane, and the log says why: `... was not restarted under <b>: a promp
 it; auto mode restarts no pane someone may be typing in, and m restarts it by hand`. The other
 reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
 ended with no `SessionEnd` leaves, and a turn that started. Its next turn end, or the next closing
-edge, tries again. A move through the account mod restarts nothing and reads no mark, and `m`
-restarts whatever it reads. A claude -p that a turn's Bash runs inherits the pane's `TMUX_PANE` and
+edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
+hand and `m` ask before such a restart instead (above), and with a yes to text restart whatever it
+reads.
+A claude -p that a turn's Bash runs inherits the pane's `TMUX_PANE` and
 loads the mod too, and writes no mark there: the mod writes through `agent-state account-mod <pane>
 draft`, behind the launch gate the hooks ask (#2797).
 

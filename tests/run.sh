@@ -26919,7 +26919,8 @@ printf '%s\\n' "\$*" >> "$BD/bargv"
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
 [ ! -e "$BD/expect" ] || cat "$BD/expect" > "\$COCKPIT_ACTION.expect"
-[ ! -e "$BD/yes" ] || : > "\$COCKPIT_ACTION.yes"
+[ ! -e "$BD/yes" ] || cat "$BD/yes" > "\$COCKPIT_ACTION.yes"
+[ ! -e "$BD/yeslink" ] || ln -s "$BD/yeslink" "\$COCKPIT_ACTION.yes"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
@@ -27038,16 +27039,43 @@ case "$(bruns)" in
     *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
            "board;...accounts switch %1 --seen main;" "$(bruns)" ;;
 esac
-# #2671: the yes to the board's question before a restart, .yes beside the action, goes to
-# accounts switch as --yes.
-: > "$BD/yes"
-wact 'switch %1' '' main >/dev/null
+# #2671, #2673: the yes to the board's question before a restart, .yes beside the action, goes to
+# accounts switch as what it covers: text background as --yes, text as --yes=text, background
+# as --yes=background.
+bdyes=
+for w in 'text background:--yes' 'text:--yes=text' 'background:--yes=background'; do
+    printf '%s\n' "${w%%:*}" > "$BD/yes"
+    wact 'switch %1' '' main >/dev/null
+    case "$(bruns)" in
+        "board;"*"accounts switch %1 --seen main ${w#*:};") ;;
+        *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
+    esac
+done
 rm -f "$BD/yes"
+is "#2671: a switch the person said yes to passes the --yes its words cover (#2673)" "" "$bdyes"
+# #2673: a .yes that holds no word the switch knows, the old line yes or nothing, runs no switch,
+# never one taken for a yes to both, and the note says so.
+bdyes=
+for w in yes ''; do
+    printf '%s\n' "$w" > "$BD/yes"
+    wact 'switch %1' '' main >/dev/null
+    case "$(bruns)" in
+        "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+is "#2673: a .yes the switch does not know runs no switch and says so" "" "$bdyes"
+# #2673: a .yes that is a link runs no switch either, though the file it points at holds a word
+# the switch knows, and the note says so.
+printf 'text background\n' > "$BD/yeslink"
+wact 'switch %1' '' main >/dev/null
+rm -f "$BD/yeslink"
 case "$(bruns)" in
-    "board;"*"accounts switch %1 --seen main --yes;")
-        ok "#2671: a switch the person said yes to passes --yes" ;;
-    *) bad "#2671: a switch the person said yes to passes --yes" \
-           "board;...accounts switch %1 --seen main --yes;" "$(bruns)" ;;
+    "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;")
+        ok "#2673: a .yes that is a link runs no switch and says so" ;;
+    *) bad "#2673: a .yes that is a link runs no switch and says so" \
+           "board;label %1;board --select %1 --note .../note;✕ cockpit: not switched: the board wrote a yes ..." "$(bruns)" ;;
 esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
@@ -27486,8 +27514,8 @@ KBW0=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[0]}" '#{window_id}')
 KBW1=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[1]}" '#{window_id}')
 is "and the pane and its window id, not the shared name, as .expect, 0600" "${KBP[0]} $KBW0 600" \
     "$(cat "$KA/act.expect" 2>/dev/null) $(stat -c %a "$KA/act.expect" 2>/dev/null)"
-is "and the confirm's yes as .yes, 0600 (#2671)" "yes 600" \
-    "$(cat "$KA/act.yes" 2>/dev/null) $(stat -c %a "$KA/act.yes" 2>/dev/null)"
+is "and no .yes, as a kill's yes covers nothing past its action line (#2673)" "no" \
+    "$([ -e "$KA/act.yes" ] && echo yes || echo no)"
 is "which tells it from the other window named claude" "yes" \
     "$([ -n "$KBW0" ] && [ "$KBW0" != "$KBW1" ] && echo yes)"
 is "and the board killed nothing itself" "${KBP[0]}" \
@@ -27500,18 +27528,6 @@ kb_open "${KBP[1]}" "$KR"
 kb_gone "$KBW" || bad "q closes the board after R" "the window closes" "$(kb_cap)"
 is "R writes no action and no .expect" " no" \
    "$(cat "$KR/act" 2>/dev/null) $([ -e "$KR/act.expect" ] && echo yes || echo no)"
-
-# #2671: a yes whose .yes cannot be written, as one is there already, sends nothing: the board
-# says so on its stderr and exits 1 before the action line
-KY=$(mktmpd)
-: > "$KY/act.yes"
-kb_open "${KBP[1]}" "$KY"
-"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
-until_cap "$KB" "$KBW" "*kill pane t:2 · claude?*" ||
-    bad "x asks about the second" "kill pane t:2 · claude?" "$(kb_cap)"
-"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
-kb_gone "$KBW" || bad "a yes whose .yes cannot be written closes the board" "the window closes" "$(kb_cap)"
-is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$KY/act" 2>/dev/null)"
 
 # the target goes while it is asked about: the confirm closes with a ✕ note
 KG=$(mktmpd)
@@ -30674,6 +30690,7 @@ aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 
 # so (#2056).
 "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate done \; \
     set -p -t "$aswp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+    set -p -t "$aswp" @cockpit_claude_pid 7:7 \; set -p -t "$aswp" @cockpit_draft '0 7:7' \; \
     set -p -t "$aswr" @panestate running \; set -g @cockpit_pool "main 2 3" \; \
     set -g @cockpit_agents_glob '|claude|' \; \
     set-environment -g ASWOUT "$aswd/out" \; set-environment -g ASWPID "$$" \; \
@@ -30697,7 +30714,8 @@ is "the pane it left keeps its process (#1725)" \
 # is taken back after them, so the rows below find the block as it was.
 aswk=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
     "cd \"\$ASWF\" && $SUITE_PANE" 2>/dev/null)
-"$TMUX_REAL" -L "$ASW" set -p -t "$aswk" @panestate done >/dev/null 2>&1
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswk" @panestate done \; set -p -t "$aswk" @cockpit_claude_pid 7:7 \; \
+    set -p -t "$aswk" @cockpit_draft '0 7:7' >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswk" '#{pane_current_command}' \
     >/dev/null
 aswkpid=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswk" '#{pane_pid}' 2>/dev/null)
@@ -30862,11 +30880,8 @@ cat > "$aswd/flip-tmux" <<ASWEOF
 exec $(tq "$TMUX_REAL") "\$@"
 ASWEOF
 chmod +x "$aswd/flip-tmux"
-# <mark|-> [option value]: the pane done on 3 with that mark, or none for -, then accounts auto on
-# it, through flip-tmux writing that option as that value when given: its pid kept or not, then
-# the log's last line after its time
-asw_draft() {
-    local was
+# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7
+asw_mark() {
     "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
         set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
@@ -30876,16 +30891,27 @@ asw_draft() {
     else "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_draft "$1" >/dev/null 2>&1; fi
     until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
         >/dev/null
+}
+# kept| when the pane runs the process whose pid is $1, else restarted|
+asw_kept() {
+    if [ "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)" = "$1" ]; then
+        printf 'kept|'
+    else
+        printf 'restarted|'
+    fi
+}
+# <mark|-> [option value]: the pane as asw_mark makes it, then accounts auto on it, through
+# flip-tmux writing that option as that value when given: its pid kept or not, then the log's
+# last line after its time
+asw_draft() {
+    local was
+    asw_mark "$1"
     was=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
     env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" COCKPIT_LOG="$aswd/log" \
         ${2:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$2" ASW_FV="$3"} TMUX="$SOCKDIR/$ASW,0,0" \
         "$COCKPIT_TUI_BIN" accounts auto "$aswp" \
         >/dev/null 2>&1
-    if [ "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)" = "$was" ]; then
-        printf 'kept|'
-    else
-        printf 'restarted|'
-    fi
+    asw_kept "$was"
     tail -n 1 "$aswd/log" 2>/dev/null | cut -d' ' -f2- | sed 's/stays, 3 closed [^:]*:/stays, 3 closed <d>:/'
 }
 aswrule="; auto mode restarts no pane someone may be typing in, and m restarts it by hand"
@@ -30903,8 +30929,61 @@ is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane
 is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
     "$(asw_draft '0 7:7' @panestate running)"
+# #2673: m asks when a restart could lose unsent text, and so does accounts switch by hand. On a
+# mark of 1 it restarts nothing and says how to restart anyway, before it asks claude for a login.
+# With --yes it restarts. A mark that turns 1 before the restart's own tmux call leaves the pane.
+# <mark> [option value] [--yes...] [- | cut]: the pane as asw_mark makes it, with no @panestate for
+# -, or a turn Esc cut for cut (@panestate running and a transcript whose newest row is the
+# interrupt), each with a session id, then accounts switch on it by hand, through flip-tmux writing
+# that option as that value when given: its pid kept or not, the exit, and what it said, its lines
+# joined by |
+asw_hand() {
+    local was out rc
+    asw_mark "$1"
+    case ${5:-} in
+        -) "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @panestate \; \
+            set -p -t "$aswp" @cockpit_session "$aswsid" >/dev/null 2>&1 ;;
+        cut) "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate running \; \
+            set -p -t "$aswp" @cockpit_session "$aswsid" \; \
+            set -p -t "$aswp" @cockpit_transcript "$aswcut" >/dev/null 2>&1 ;;
+    esac
+    was=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+    out=$(env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+        ${2:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$2" ASW_FV="$3"} TMUX="$SOCKDIR/$ASW,0,0" \
+        "$COCKPIT_TUI_BIN" accounts switch "$aswp" ${4:+"$4"} 2>&1)
+    rc=$?
+    asw_kept "$was"
+    printf 'rc=%s|%s' "$rc" "$(printf '%s\n' "$out" | paste -sd'|')"
+}
+aswlogin="cockpit: checking the login of main (up to 10 s)|cockpit-tui: accounts: $aswp"
+aswsid=3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5e
+aswcut="$aswh/.claude/projects/-w/s1.jsonl"
+mkdir -p "${aswcut%/*}"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' \
+    '{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}' \
+    > "$aswcut"
+is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes=text to restart it anyway" \
+    "$(asw_hand '1 7:7')"
+is "#2673: a hand switch with --yes restarts a pane whose draft mark reads 1" \
+    "restarted|rc=0|$aswlogin restarts under main, not through the account mod: the account mod refused 3's token: it was answered 401" \
+    "$(asw_hand '1 7:7' '' '' --yes)"
+is "#2673: a draft mark that turns 1 before a hand restart's own tmux call leaves the pane" \
+    "kept|rc=1|$aswlogin was not restarted under main: a prompt is being typed in it: pass --yes=text to restart it anyway" \
+    "$(asw_hand '0 7:7' @cockpit_draft '1 7:7')"
+# #2673: a yes to the background command holds the restart to the @panestate the switch read, not
+# to done or error: a claude with no state from its hooks and one whose turn Esc cut each restart
+aswbg="restarted|rc=0|$aswlogin restarts under main, not through the account mod: the account mod refused 3's token: it was answered 401"
+is "#2673: a hand switch with --yes=background restarts a claude with no state from its hooks" \
+    "$aswbg" "$(asw_hand '0 7:7' '' '' --yes=background -)"
+is "#2673: a hand switch with --yes=background restarts a claude whose turn Esc cut" \
+    "$aswbg" "$(asw_hand '0 7:7' '' '' --yes=background cut)"
+# a state that changes right before the respawn's own call, as a prompt sent then, leaves the pane
+is "#2673: a hand switch with --yes=background leaves a claude whose state changed before the restart's call" \
+    "kept|rc=1|$aswlogin was not restarted under main: its turn started when tmux was to restart it: switch it once it is done" \
+    "$(asw_hand '0 7:7' @panestate running --yes=background -)"
 end_block "$aswd" -L "$ASWO" -L "$ASW"
-unset -f asw_run asw_draft
+unset -f asw_run asw_draft asw_mark asw_kept asw_hand
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
@@ -30956,12 +31035,14 @@ ams_proc() {
     printf '%s:%s' "$p" "$(cut -d' ' -f22 "/proc/$p/stat" 2>/dev/null)"
 }
 # <mark>: the pane done with a session id, as its hooks leave it, and the account mod's mark, kept
-# in amsm. loaded names the pane's claude.
+# in amsm. loaded names the pane's claude. Its draft mark reads 0 for that claude (#2673).
 ams_done() {
     amsm=$1
     [ "$amsm" != loaded ] || amsm="loaded $(ams_proc)"
     "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done \; \
         set -p -t "$amsp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+        set -p -t "$amsp" @cockpit_claude_pid "$(ams_proc)" \; \
+        set -p -t "$amsp" @cockpit_draft "0 $(ams_proc)" \; \
         set -p -t "$amsp" @cockpit_bill_mod "$amsm" >/dev/null 2>&1
 }
 ams_done loaded
@@ -30995,8 +31076,9 @@ is "a switch onto the pane's own login account clears the bill and restarts noth
 is "a switch through the account mod asks no folder's login, though claude would say it is out (#2696)" \
     "" "$(cat "$amsd/auth" 2>/dev/null)"
 # #2671: a claude with no state from its hooks, as after Esc, moves through the account mod with
-# no --yes, as the mod ends nothing.
-"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @panestate >/dev/null 2>&1
+# no --yes, as the mod ends nothing. #2673: so does one whose draft mark reads 1.
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @panestate \; \
+    set -p -t "$amsp" @cockpit_draft "1 $(ams_proc)" >/dev/null 2>&1
 amso=$(ams_run "$amsp")
 is "a claude with no state from its hooks moves through the account mod with no --yes (#2671)" \
     "$amspid|2|cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
@@ -31028,6 +31110,24 @@ ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
     "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
 mv "$amstok" "$amstok.away"
+# #2673: the pick is a restart, and its draft mark still reads 1, so the question names both
+amsb=$(mktmpd)
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+if until_cap "$AMS" "$amsbw" '*Unsent text may be lost, and Claude would lose track*'; then
+    ok "#2673: m on a restart whose draft mark reads 1 names the unsent text and the background command"
+else
+    bad "#2673: m on a restart whose draft mark reads 1 names the unsent text and the background command" \
+        "Unsent text may be lost, and Claude would lose track" \
+        "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
+fi
+# y writes the switch and, as .yes, what the question covers (#2673), 0600 as .expect is
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "#2673: y on that question writes the switch and .yes text background, 0600" \
+    "switch $amsp|text background|600" \
+    "$(cat "$amsb/act" 2>/dev/null)|$(cat "$amsb/act.yes" 2>/dev/null)|$(stat -c %a "$amsb/act.yes" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_draft "0 $(ams_proc)" >/dev/null 2>&1
 amsb=$(mktmpd)
 ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
@@ -31038,7 +31138,21 @@ else
         "A background command may still be running" \
         "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
 fi
-"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "#2673: y on the owner's question writes .yes background alone" "switch $amsp|background" \
+    "$(cat "$amsb/act" 2>/dev/null)|$(cat "$amsb/act.yes" 2>/dev/null)"
+# #2671: a yes whose .yes cannot be written, as one is there already, sends nothing: the board
+# says so on its stderr and exits 1 before the action line
+amsb=$(mktmpd)
+: > "$amsb/act.yes"
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+until_cap "$AMS" "$amsbw" '*A background command may still be running*' ||
+    bad "m asks again" "A background command may still be running" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$amsb/act" 2>/dev/null)"
 mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
@@ -31190,10 +31304,11 @@ ams_end prompt_input_exit
 is "a session's end forgets the bill, its file, the mod's mark and what the mod said, and a /clear keeps them (#1817)" \
     "2|$amsd/cfg/t|$amsm|on 2;|||" "$amso;$(ams_bill)"
 "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done >/dev/null 2>&1
+# #2673: that end forgot the draft mark too, so the restart takes --yes
 is "a new claude in the pane after that end restarts on a switch, as it has not loaded the account mod (#1817)" \
     "cockpit: checking the login of 2 (up to 10 s)
 cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
-    "$(ams_run "$amsp")"
+    "$(ams_run "$amsp" --yes)"
 # #2290: agent-state session at the claude's SessionStart, with the claude's CLAUDE_PID, as Claude
 # Code runs its hook, names it in @cockpit_claude_pid. account-mod loaded names the claude by the
 # CLAUDE_PID the mod hands it from hookEnv, the same process (#2646).
@@ -31229,7 +31344,7 @@ is "a new claude after a crash drops the bill, its file, the mod's mark and what
 is "a new claude after a crash restarts on a switch, as its SessionStart dropped the mark of the claude before it (#2290)" \
     "cockpit: checking the login of 2 (up to 10 s)
 cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
-    "$(ams_run "$amsp")"
+    "$(ams_run "$amsp" --yes)"
 # #2646: a claude whose mod wrote its loaded mark before its SessionStart hook ran. The mark
 # names the claude the mod runs in, by its CLAUDE_PID, and that claude's SessionStart, which drops
 # what the mod said for the claude before, keeps it: the switch takes the mod's way.

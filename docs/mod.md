@@ -10,8 +10,8 @@ installs it beside the settings hooks (see Installing it). It also holds the
 receiving half of the wake limit (see Wake limit), a tool that sends a
 message to another session and wakes it (see Send tool), the account
 mod, which sends a pane's model requests on the account the cockpit bills it
-to (see Account switch), and the draft mark, which tells auto mode whether the
-person has text in the prompt box (see Draft mark).
+to (see Account switch), and the draft mark, which tells the account switch whether
+the person has text in the prompt box (see Draft mark).
 
 Its plugin name and its folder are both `cockpit-events`. Claude Code reserves
 plugin names that start with `claude-` for Anthropic's own plugins.
@@ -689,8 +689,9 @@ and a redacted name would no longer match its account.
 
 ## Draft mark
 
-`hooks/draft.js` writes `@cockpit_draft` on the mod's own pane, for auto
-mode's switch, which restarts a pane only while the mark reads `0`
+`hooks/draft.js` writes `@cockpit_draft` on the mod's own pane, for the
+account switch: auto mode restarts a pane only while the mark reads `0`, and
+the switch by hand and the board's `m` ask first otherwise
 ([accounts.md](accounts.md), #2673). Claude Code's settings hooks and status
 line give no text the person has not sent: `UserPromptSubmit` runs only once
 a prompt is submitted (code.claude.com/docs/en/hooks). A mod's `prompt.edit`
