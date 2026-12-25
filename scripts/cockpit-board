@@ -136,14 +136,28 @@ join_by() {
     printf '%s' "$out"
 }
 
+# #2671: <item>...: the items with " · " between them, past five only the first five and "and N
+# more, see the log", each item past 300 characters cut to 297 and "...". The board reads at most
+# NOTE_MAX bytes of a note and shows nothing of a longer one, a refusal's line can run to 300
+# bytes, and what a restart went without names every variable it lost.
+join_cut() {
+    local c=$# it items=()
+    for it in "${@:1:5}"; do
+        [ "${#it}" -le 300 ] || it="${it:0:297}..."
+        items+=("$it")
+    done
+    join_by ' · ' ${items[@]+"${items[@]}"}
+    [ "$c" -le 5 ] || printf ' · and %d more, see the log' $((c - 5))
+}
+
 # #2671: restart_one on each of tgs, with wants, ywd and lbls, in order, then one note for all. It
 # goes on only after exit 1, a refusal with nothing written. Exit 3 (the old claude ended and the
 # new one did not start, as a claude that cannot start would end every claude after it), exit 4 (not
 # known, as tmux may be stuck) or any other stops it, and the rest are not tried. A HUP, INT or TERM
 # (a closed popup, Ctrl-C) waits for the running restart, tries no other, logs the rest and ends
-# the board.
+# the board. The failure that stopped the loop goes first in the note, so a cut past five keeps it.
 restart_all() {
-    local k t lbl sig='' halt='' ok=() failed=() left=() nref=0 nend=0 nunk=0 counts=''
+    local k t lbl rest sig='' halt='' ok=() failed=() left=() lost=() nref=0 nend=0 nunk=0 counts='' wo=''
     trap 'sig=${sig:-HUP}' HUP
     trap 'sig=${sig:-INT}' INT
     trap 'sig=${sig:-TERM}' TERM
@@ -161,10 +175,16 @@ restart_all() {
         fi
         restart_one "$t" "${wants[k]}" "${ywd[k]:-}" "$lbl"
         case $? in
-            0) ok+=("$RLINE") ;;
+            0)
+                ok+=("$RLINE")
+                # what it went without (resume.rs's ", without"), which the note keeps, read after
+                # the label, as a pane's title may hold the same words
+                rest=${RLINE#"$lbl"}
+                if [[ $rest == *', without '* ]]; then lost+=("$lbl without ${rest#*, without }"); fi
+                ;;
             1) failed+=("$RLINE") nref=$((nref + 1)) ;;
-            3) failed+=("$RLINE") nend=$((nend + 1)) halt=1 ;;
-            *) failed+=("$RLINE") nunk=$((nunk + 1)) halt=1 ;;
+            3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nend=$((nend + 1)) halt="it did not resume" ;;
+            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nunk=$((nunk + 1)) halt="whether it resumed is not known" ;;
         esac
     done
     cleanup_traps board_rm
@@ -172,19 +192,23 @@ restart_all() {
         log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: the popup closed.${left[0]+ Not tried: $(join_by ', ' "${left[@]}")}"
         kill -s "$sig" "$BASHPID"
     fi
+    # the note on one row may not reach the panes not tried, so the log names them too
+    if [ -n "$halt" ] && [ "${#left[@]}" != 0 ]; then
+        log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: $halt. Not tried: $(join_by ', ' "${left[@]}")"
+    fi
     [ "$nref" = 0 ] || counts+=", $nref not"
     [ "$nend" = 0 ] || counts+=", $nend did not resume"
     [ "$nunk" = 0 ] || counts+=", $nunk not known"
     [ "${#left[@]}" = 0 ] || counts+=", ${#left[@]} not tried"
+    [ "${#lost[@]}" = 0 ] || wo=" · $(join_cut "${lost[@]}")"
     if [ "$n" = 1 ]; then
         if [ "${#ok[@]}" = 1 ]; then printf '✓ cockpit: %s\n' "${ok[0]}"; else printf '✕ cockpit: %s\n' "${failed[0]}"; fi
     elif [ "${#ok[@]}" = "$n" ]; then
-        printf '✓ cockpit: %d of %d restarted · %s\n' "$n" "$n" "$(join_by ' · ' "${ok[@]}")"
+        printf '✓ cockpit: %d of %d restarted%s\n' "$n" "$n" "$wo"
     else
         printf '✕ cockpit: %d of %d restarted%s · %s%s%s\n' "${#ok[@]}" "$n" "$counts" \
-            "$(join_by ' · ' "${failed[@]}")" \
-            "${left[0]+ · not tried: $(join_by ', ' "${left[@]}")}" \
-            "${ok[0]+ · restarted: $(join_by ' · ' "${ok[@]}")}"
+            "$(join_cut "${failed[@]}")" \
+            "${left[0]+ · not tried: $(join_by ', ' "${left[@]}")}" "$wo"
     fi > "$note"
 }
 

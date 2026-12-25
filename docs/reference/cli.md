@@ -8,7 +8,7 @@ and the agent-event line an agent's adapter sends to the core.
 `cockpit-tui -h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...] | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...] | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
@@ -161,11 +161,12 @@ in the middle of a write can leave `index.lock` or a half-written index.
 Every script that sources `scripts/lib/git.sh` runs git through it, `tmux-branch` (the
 script before the picker) and the worktree hooks among them. It waits 10 s for each git and
 its filter-config read, 60 s for the reads of the whole tree (`add`, `diff`, `diff-index`,
-`diff-tree`, `ls-files`, `write-tree`, `cat-file` and `update-index`), and 300 s for the
+`diff-tree`, `ls-files`, `write-tree`, `cat-file`, `update-index` and `blame`), and 300 s for the
 hooks' `worktree add` and `worktree remove` (#2572). A git past that is killed. Most start no
 other process and are killed alone, so a signal to the script's group still reaches them at
 once. `worktree add`, `worktree remove`, `add`, `diff` and `diff-index` start other gits
-(`add`, `diff` and `diff-index` a `git status` in each dirty submodule), and are killed
+(`add` and `diff-index` a `git status` in each dirty submodule, and `diff` keeps that mode
+though it now passes `--ignore-submodules=dirty`), and are killed
 with the gits they start, so a signal to the script's group no longer reaches them: they end
 at their own end or their bound. `tmux-branch` then fails with
 `cockpit: git rev-parse timed out after 10 s in <dir>`, or names the filter-driver read, and
@@ -317,11 +318,37 @@ Beside `.text`, `$COCKPIT_ACTION.cmd` is one line: the pane's `#{pane_current_co
 panel captured it. Both files are written before the action line, each created new with
 `O_NOFOLLOW`. `scripts/cockpit-panel` reads the pane's current command again just before the
 paste. When the two differ (a Claude Code that exited would take the answer as shell input), it
-pastes nothing, logs it, and says `cockpit: the pane now runs <now>, not <then>; nothing sent`.
+pastes nothing and logs it. Its note's reason is `the pane now runs <now>, not <then>`.
 It also compares the pane's work folder, the one the board shows, with the one it read when the
 panel opened, since the same command in another folder is another session or repo. On a change
-it pastes nothing and says `cockpit: the pane's folder is now <now>, not <then>; nothing sent`.
-A pane gone by then gets `cockpit: the pane %N is gone; nothing sent`.
+it pastes nothing, and the reason is `the pane's folder is now <now>, not <then>`. A pane
+gone by then gives `the pane %N is gone`, as does a pane whose command tmux reads as nothing
+while it lists the panes without it. When tmux does not answer, the reason is
+`tmux did not say what the pane %N runs`.
+
+A pane that runs a claude its hooks named takes another test (#2875). When the panel opens,
+`cockpit-tui panel-claude %N` reads the pane once (its process, `@cockpit_claude_pid` and
+`@cockpit_session`) and prints that claude's name and its `<pid>/<session-id>`, but only while
+`/proc` shows the pane's claude is the one named, in front of its terminal, and it holds a session
+id. A panel opened over a shell or an editor in front of a stopped claude is for that program, and
+takes the old checks. The panel keeps that
+line, beside a hidden panel's state too, as it keeps the folder. At the send,
+`cockpit-tui panel-claude %N <line>` exits 0 for the same claude in the same session while that
+claude is in front of its terminal (its process group is the terminal's foreground group, asked
+up to four times within half a second, as a hook may take the terminal for an instant), and
+the panel pastes whatever the pane's folder is by then: a working claude moves its folder with
+each `cd`. Otherwise it pastes nothing, and the reason is one of
+`its claude started a new session since the panel opened, as /clear does`,
+`it no longer runs the claude its hooks named when the panel opened`,
+`no claude process can be read in it`, or
+`another program is in front of its claude, as a shell after ^Z or a program the claude opened`. So a `/clear` in that
+claude refuses the send. The test runs within 3 s, and one past that pastes nothing and says so.
+At the open, a read tmux did not answer, or a board without `panel-claude` (told with its fix, as
+for `workdir`), keeps the panel from opening. A pane with no such claude, and a panel hidden
+before #2875, keep the checks of the command and the folder. Each send writes one line to the
+log: the pane, the verb, the characters, `same claude` or `old checks`, and `ok` or why, never
+the text, with control characters written as escapes.
+
 
 **Steps stay open.** An action taken from the Steps view also leaves `$COCKPIT_ACTION.state`,
 written before the action line, created new with `O_NOFOLLOW`, mode 0600. It holds what the
@@ -349,12 +376,54 @@ for. The binary still executes nothing: every paste and Enter is the wrapper's.
 The wrapper ends every action in one line, a `display-message` on the client that pressed the
 key, or the `COCKPIT_PANEL_NOTE` file with a failure starting with `✕` when the board opened
 the panel:
-`cockpit: inserted N chars into <label>` for `paste`, `cockpit: sent to <label>` for `send`,
-`cockpit: could not load the paste buffer; nothing sent to <label>` or
-`cockpit: could not paste into <label>; nothing sent` when tmux refuses (tmux's error goes to
-the log). Under `COCKPIT_READONLY` it sends nothing to the pane and writes nothing to tmux. It
+`cockpit: inserted N chars into <label>` for `paste`, `cockpit: sent to <label>` for `send`, and for a
+send not done `cockpit: not sent, text in tmux buffer <name>: <reason>`, with the reasons above, or
+`could not load the paste buffer for <label>` or `could not paste into <label>` when tmux refuses
+(tmux's error goes to the log). Under `COCKPIT_READONLY` it sends nothing to the pane and writes nothing to tmux. It
 only logs what it would have sent, and a panel opened from the board notes
 `✕ cockpit: COCKPIT_READONLY is set; nothing sent`.
+
+A text not sent is kept (#2875). Before its checks the wrapper moves each action's text aside
+in its private folder, and a send that goes through removes it and every copy of the same text.
+On its way out, whether a plain exit, ^C, a hangup, a TERM or a binary that does not come back,
+it loads each text left into a tmux buffer of its own name, such as
+`cockpit-unsent-3-1798300000-4242-1` for %3 (the time, the wrapper's pid, the text's number). The
+note leads with the buffer, as the status line cuts a long line:
+`cockpit: not sent, text in tmux buffer cockpit-unsent-3-1798300000-4242-1: <reason>`, or
+`2 texts in tmux buffers ...`. A popup closed while a check still runs gives the reason
+`the panel closed before the send was done`, and a binary that exited with a status adds
+`; the panel exited N — see <log>`. The log names each buffer too. A buffer with a name of
+its own is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends.
+Steps hidden with ^Z keep a refused step's text in a buffer too, as the steps may no longer
+hold it, and the one note then ends with `; hidden · prefix f on api:0 brings it back`. A
+hangup as the text is pasted gives the reason
+`the panel closed as the text was pasted, so it may have arrived`. Each tmux call on the way
+out has a bound of 2 s and a KILL 1 s later. After a load tmux did not answer, the wrapper asks
+tmux for no more loads, and the note goes to the log only. A text tmux does not take goes to the
+hidden panels' folder as
+`<server pid>-<pane>-<time>-<pid>-<n>.unsent` (0600), which the one-day sweep clears, and the
+note says `text kept in <path>` instead. With the server's pid unknown it stays in the private
+folder. A text the wrapper cannot move aside is not sent, and is kept the same way. A binary
+that cannot write its action (a full temp folder) still loses the text.
+
+A refused send opens a box over the view it came from (#2875). With every action the binary
+writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created fresh, 0600, never
+through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
+`--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
+front of the pane now, a tab and the text's line count, then the box's lines, which say what is
+in front now and give each reason. A pane that is gone gets no box, as the binary cannot open on
+it, and its text goes to a buffer as above. Esc and Enter go back to the view. `y` writes
+`anyway %N`, and the wrapper runs the checks again on the
+kept text and its kept basket. When the pane reads as the box said, the text is sent, and
+otherwise a new box replaces the old. For a claude its hooks named that is the same claude,
+session and program in front, and for any other pane the same command and folder. With a shell in
+front, a front tmux did not name, or a text of several lines for a program the panel's confirm
+warns about, the first `y` only arms the box. A send anyway from the
+steps comes back to the steps. `c` writes `copy %N`, and the wrapper loads the text into a buffer
+of its own name now and names it in the box, on its first line. A send anyway of a copied text
+that is refused with no box says so as the panel closes. ^C closes the panel, and the way out
+keeps the text. When the last send went through and an earlier text was not sent, the way out
+says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not sent twice.
 
 ## Exit codes
 

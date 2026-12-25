@@ -17,7 +17,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
@@ -1506,6 +1507,10 @@ impl Seen {
             if let Some(q) = self.prompt(p) {
                 self.prompts.insert(p.id.clone(), q);
             }
+            // #2876: subagents not read yet are not seen yet, so their first read is a first sight
+            if p.subs_unread.is_some() {
+                continue;
+            }
             let fresh = !self.first.contains_key(&p.id);
             let stamps: Vec<(String, (SubState, u64))> = p
                 .subs
@@ -1718,7 +1723,11 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
     ];
     // one line per field: a term holds no newline, so it never spans two
     let hay = fields.join("\n").to_lowercase();
-    filter.to_lowercase().split_whitespace().all(|t| hay.contains(t))
+    // #2876: subagents not read yet may hold any term, so their agent stays shown
+    filter
+        .to_lowercase()
+        .split_whitespace()
+        .all(|t| hay.contains(t) || p.subs_unread.is_some())
 }
 
 /// The longest filter the field takes; a `filter` line holds it whole.
@@ -2161,8 +2170,10 @@ impl Nav {
     /// `settle` with `room` already net of the field.
     fn settle_in(&mut self, ps: &[Pane], room: usize) {
         self.room = room;
-        // a tree whose subagents went (`/clear`) shuts, so the next ones do not reopen it
-        self.trees.retain(|id| ps.iter().any(|p| p.id == *id && !p.subs.is_empty()));
+        // a tree whose subagents went (`/clear`) shuts, so the next ones do not reopen it; one not
+        // read yet (#2876) stays open
+        self.trees
+            .retain(|id| ps.iter().any(|p| p.id == *id && (!p.subs.is_empty() || p.subs_unread.is_some())));
         let rows = self.rows(ps);
         let r = self.find(&rows, ps);
         if self.placed {
@@ -2335,9 +2346,14 @@ impl Nav {
 /// The subagent badge (#313), running and failed only, the wider that fits `left`
 /// with a column of air: `✦2·1✕`, then their total `✦3`. The failed role when one
 /// failed, else the running one. `None` with none running or failed, done ones
-/// or not, or with no room.
+/// or not, or with no room. Subagents not read yet (#2876) draw `✦…`, meta: their count is
+/// unknown, and the hook's may be stale.
 fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>> {
     let g = &th.g;
+    if p.subs_unread.is_some() {
+        let t = format!("{}{}", g.sub, g.ellipsis);
+        return (t.width() < left).then(|| Span::styled(format!(" {t}"), Style::new().fg(th.meta)));
+    }
     let (r, f) = sub_counts(p, seen);
     if r + f == 0 {
         return None;
@@ -3693,7 +3709,7 @@ pub static EXTRAS: &[Extra] = &[
         label: "switch",
         help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
-        confirm: |p| Ok(switch_ask(p)),
+        confirm: switch_ask,
         // the account the tile showed: `accounts switch --seen` leaves a pane that has moved off it
         // since, as after a switch tmux answered late (#2695), and reads its state and pool again
         expect: Some(|p| p.account.clone().unwrap_or_default()),
@@ -3726,17 +3742,32 @@ pub fn resumable(p: &Pane) -> bool {
 
 /// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) that
 /// [`Pane::busy`] does not hold for a person (#2671), the one rule `accounts switch` moves a pane
-/// by: free, or doubted, which [`switch_ask`] asks about.
+/// by: free, or doubted, which [`switch_ask`] asks about. Subagents not read yet (#2876) hold
+/// nothing here, as the hook's count of them may be stale: the question's own read decides.
 pub fn switchable(p: &Pane) -> bool {
-    crate::data::agentid::is_claude(&p.cmd, true) && !matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Busy(_))
+    let held = |p: &Pane| matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Busy(_));
+    crate::data::agentid::is_claude(&p.cmd, true)
+        && !match p.subs_unread {
+            Some(_) => held(&Pane { subs_n: 0, ..p.clone() }),
+            None => held(p),
+        }
 }
 
 /// #2671: `m`'s confirm: [`ask_before_restart`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`], #2673) and the switch's own first pick for the pane
 /// ([`crate::fleet::restarts`]), read only for a claude it doubts or that may hold unsent or
-/// queued text.
-pub fn switch_ask(p: &Pane) -> Option<ConfirmAsk> {
-    ask_before_restart(p, || crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id))
+/// queued text. A pane whose subagents the board has not read yet (#2876) is asked of its own
+/// read ([`agent_at`](crate::data::agent_at)), whose subagents are read whole, and refused with a
+/// note that says why when the accounts cannot be read or that read finds no agent there.
+pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
+    let (restarts, draft) = (|| crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id));
+    if p.subs_unread.is_none() {
+        return Ok(ask_before_restart(p, restarts, draft));
+    }
+    let found = crate::data::accounts::read().map_err(|why| format!("✕ not switched: {}: {why}", p.wher))?;
+    let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)
+        .ok_or_else(|| format!("✕ not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
+    Ok(ask_before_restart(&own, restarts, draft))
 }
 
 /// #2671: the owner's words for a background command a restart would lose track of, which `m`'s
@@ -3779,21 +3810,22 @@ pub fn restartable(p: &Pane) -> bool {
 /// ([`crate::fleet::draft_now`]) and what its resume starts it without that changes its session,
 /// read once after the key press, off the key loop ([`Extra::reads`], [`resume_changes`]). A pane
 /// that cannot be read, one the account mod bills and flags a save cannot pass again are refused
-/// there, with the reason as the note.
+/// there, with the reason as the note. It asks of that read's pane, whose subagents are read whole,
+/// never of the board's, whose may not be read yet (#2876).
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let changes = resume_changes(&p.id).map_err(|why| format!("✕ not restarted: {}: {why}", p.wher))?;
-    Ok(Some(ask_before_resume(p, crate::fleet::draft_now(&p.id), changes)))
+    let (own, changes) = resume_changes(&p.id).map_err(|why| format!("✕ not restarted: {}: {why}", p.wher))?;
+    Ok(Some(ask_before_resume(&own, crate::fleet::draft_now(&p.id), changes)))
 }
 
 /// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
 /// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rules: its
 /// flags ([`resume_flags`](crate::layout::resume_flags)), the account mod's bill
 /// ([`bill_why`](crate::resume::bill_why)) and flags a save cannot pass again
-/// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order. `Err` with
-/// why for any of them, and when the pane cannot be read.
-fn resume_changes(pane: &str) -> Result<Vec<String>, String> {
+/// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order, with the
+/// pane as that read has it. `Err` with why for any of them, and when the pane cannot be read.
+fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), String> {
     let found = crate::data::accounts::read()?;
     let read = crate::data::restart_read(pane, &found.accounts).ok_or_else(|| format!("{pane} is gone or runs no agent"))?;
     let layout = read.layout.as_ref().ok_or("tmux's row of it is not one a layout save reads")?;
@@ -3802,7 +3834,7 @@ fn resume_changes(pane: &str) -> Result<Vec<String>, String> {
         return Err(crate::resume::bill_why(&read.bill));
     }
     crate::layout::restore::check_flags(&Ok(resumed.args))?;
-    Ok(resumed.changes)
+    Ok((read.pane, resumed.changes))
 }
 
 /// #2671: `R`'s question, in the owner's words: the restart and that unsent text is lost, then,
@@ -3883,8 +3915,39 @@ pub struct Exit {
     pub line: String,
     pub expect: Option<String>,
     /// #2673: what the person said yes to on the action's confirm ([`ConfirmAsk::yes`]), the words
-    /// `$COCKPIT_ACTION.yes` carries
+    /// `$COCKPIT_ACTION.yes` carries, `;` between targets ([`exit_for`])
+    pub yes: Option<String>,
+}
+
+/// #2671: one pane an action acts on: its id, the value `$COCKPIT_ACTION.expect` carries for it,
+/// and the words of the person's yes to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub pane: String,
+    pub expect: Option<String>,
     pub yes: Option<&'static str>,
+}
+
+/// #2671: the board's exit for `verb` on `targets`, its three parts from that one list in its
+/// order, so a pane, its value and its yes never fall out of step: the action line names each
+/// pane, `.expect` holds each pane's value space apart (`restart` alone names several, whose
+/// values hold no space), and `.yes` each pane's words with `;` between panes, none when no pane
+/// has a yes. A pane with no value leaves `.expect` out. One target gives the line, value and
+/// words as they are. Every caller passes at least one target: an empty list would give an
+/// empty `.expect`, which `write_expect` refuses, so the board would write nothing.
+pub fn exit_for(verb: &str, targets: &[Target]) -> Exit {
+    let panes: Vec<&str> = targets.iter().map(|t| t.pane.as_str()).collect();
+    // every pane's value or none, so no value stands beside another pane
+    let values: Option<Vec<&str>> = targets.iter().map(|t| t.expect.as_deref()).collect();
+    let yes = targets
+        .iter()
+        .any(|t| t.yes.is_some())
+        .then(|| targets.iter().map(|t| t.yes.unwrap_or("")).collect::<Vec<_>>().join(";"));
+    Exit {
+        line: format!("{verb} {}", panes.join(" ")),
+        expect: values.map(|v| v.join(" ")),
+        yes,
+    }
 }
 
 /// A confirm that is open: the action it writes on `y` and what it says.
@@ -3969,21 +4032,23 @@ impl Confirm {
     }
 
     pub fn exit(&self) -> Exit {
-        Exit {
-            line: format!("{} {}", self.verb, self.id),
+        let t = Target {
+            pane: self.id.clone(),
             expect: self.expect.clone(),
             yes: self.covers,
-        }
+        };
+        exit_for(self.verb, &[t])
     }
 }
 
 /// An action with no confirm, written as soon as its key is pressed.
 pub fn at_once(e: &Extra, p: &Pane) -> Exit {
-    Exit {
-        line: format!("{} {}", e.verb, p.id),
+    let t = Target {
+        pane: p.id.clone(),
         expect: e.expect.map(|f| f(p)),
         yes: None,
-    }
+    };
+    exit_for(e.verb, &[t])
 }
 
 /// #2880: a confirm's question as its read on a thread gives it ([`Extra::confirm`]).
@@ -4365,9 +4430,8 @@ pub struct Snapshot {
     pub poll_err: String,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
-    /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or
-    /// transcript (#2026) the job could not read, or `@cockpit_subs` that is not a count
-    /// (#2029), in the reader's words
+    /// `@cockpit_subs` that is not a count (#2029), in the reader's words; the subagent files the
+    /// subagent thread reads say theirs apart ([`SubsMsg::Read`], #2876)
     pub unread: Option<String>,
 }
 
@@ -4633,7 +4697,8 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             // an Err is a list-panes tmux failed, or a listing it cut at each read; keep the
             // last good tile list rather than blanking the board on one failed read
             // the board waits for no git scan: the next read takes what lands
-            match list_fleet(Duration::ZERO) {
+            // its subagents are the subagent thread's to read ([`sub_reader`], #2876)
+            match list_fleet(Duration::ZERO, false) {
                 Ok(got) => (parts, fleet, fail) = (got.parts, got, None),
                 Err(e) => (parts.list, fail) = (t0.elapsed(), Some(e)),
             }
@@ -4663,6 +4728,189 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         };
         tx.send(snap).is_ok()
     });
+}
+
+/// #2876: what the subagent thread ([`sub_reader`]) tells the key loop.
+enum SubsMsg {
+    /// it starts reading this `subagents/` dir
+    Start(PathBuf),
+    /// the dir's subagents, and the first file of them it could not read, in
+    /// [`Snapshot::unread`]'s words
+    Read(PathBuf, Vec<Sub>, Option<String>),
+}
+
+/// #2876: the board's one reader of subagent files, whose cache
+/// ([`subagents::read`](crate::data::subagents::read)) is this thread's. It reads the dirs of the
+/// newest order the key loop sent ([`SubsRead::order`]) one at a time, each once a pass, taking a
+/// newer order between reads; after a pass it waits for the next order, which each snapshot
+/// sends, and reads every dir again, the unchanged files from its cache. A dropped channel either
+/// way ends it, the order's before its next read.
+fn sub_reader(rx: Receiver<Vec<PathBuf>>, tx: Sender<SubsMsg>) {
+    let mut done = HashSet::new();
+    while let Ok(mut order) = rx.recv() {
+        done.clear();
+        loop {
+            loop {
+                match rx.try_recv() {
+                    Ok(newer) => order = newer,
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            }
+            let Some(d) = order.iter().find(|d| !done.contains(*d)).cloned() else {
+                break;
+            };
+            if tx.send(SubsMsg::Start(d.clone())).is_err() {
+                return;
+            }
+            let subs = crate::data::subagents::read(&d, crate::data::sessions::now());
+            if tx
+                .send(SubsMsg::Read(d.clone(), subs, crate::data::subagents::take_unread()))
+                .is_err()
+            {
+                return;
+            }
+            done.insert(d);
+        }
+    }
+}
+
+/// #2876: how long one dir's read may take before the key loop leaves it to itself
+/// ([`SubsRead::poll`]).
+const SUB_HANG: Duration = Duration::from_secs(20);
+
+/// #2876: the key loop's side of the subagent thread ([`sub_reader`]). Keys never wait on it.
+struct SubsRead {
+    tx: Sender<Vec<PathBuf>>,
+    rx: Receiver<SubsMsg>,
+    /// each dir's subagents as last read
+    got: HashMap<PathBuf, Vec<Sub>>,
+    /// the dir the thread reads now, and since when
+    reading: Option<(PathBuf, Instant)>,
+    /// dirs whose read outlived [`SUB_HANG`]: left out of every order until that read lands, so
+    /// only their panes keep their `…`
+    hung: HashSet<PathBuf>,
+    /// the channels of threads left on a hung read: each sends that read when it returns, then
+    /// ends, as its order channel is gone
+    left: Vec<Receiver<SubsMsg>>,
+}
+
+impl SubsRead {
+    fn start() -> Self {
+        let (tx, rx) = Self::spawn();
+        SubsRead {
+            tx,
+            rx,
+            got: HashMap::new(),
+            reading: None,
+            hung: HashSet::new(),
+            left: vec![],
+        }
+    }
+
+    fn spawn() -> (Sender<Vec<PathBuf>>, Receiver<SubsMsg>) {
+        let (order_tx, order_rx) = mpsc::channel();
+        let (msg_tx, msg_rx) = mpsc::channel();
+        std::thread::spawn(move || sub_reader(order_rx, msg_tx));
+        (order_tx, msg_rx)
+    }
+
+    /// Sends the thread the dirs of the unread panes in `ps`, a fetch's, in the order they are
+    /// read: `under`'s, the pane the board has selected, then those that need input, then the
+    /// rest, less the hung ones. A dir no pane names any more is forgotten, so its work ends.
+    fn order(&mut self, ps: &[Pane], under: Option<&str>) {
+        let mut unread: Vec<&Pane> = ps.iter().filter(|p| p.subs_unread.is_some()).collect();
+        unread.sort_by_key(|p| (Some(p.id.as_str()) != under, !needs(p)));
+        let mut named: Vec<PathBuf> = vec![];
+        for d in unread.into_iter().filter_map(|p| p.subs_unread.as_ref()) {
+            if !named.contains(d) {
+                named.push(d.clone());
+            }
+        }
+        self.got.retain(|d, _| named.contains(d));
+        self.hung.retain(|d| named.contains(d));
+        named.retain(|d| !self.hung.contains(d));
+        let _ = self.tx.send(named);
+    }
+
+    /// Takes the reads that landed: whether one did, and the first file one could not read. A
+    /// read past [`SUB_HANG`] is left to itself on a thread no one waits for, which ends once the
+    /// read returns, and a new thread takes the next order; that read, when it lands, is used and
+    /// its dir is no longer hung.
+    fn poll(&mut self, now: Instant) -> (bool, Option<String>) {
+        let (mut landed, mut unread) = (false, None);
+        let (got, hung) = (&mut self.got, &mut self.hung);
+        self.left.retain(|rx| {
+            loop {
+                match rx.try_recv() {
+                    Ok(SubsMsg::Read(d, subs, u)) => {
+                        hung.remove(&d);
+                        got.insert(d, subs);
+                        landed = true;
+                        if unread.is_none() {
+                            unread = u;
+                        }
+                    }
+                    Ok(SubsMsg::Start(_)) => {}
+                    Err(TryRecvError::Empty) => break true,
+                    Err(TryRecvError::Disconnected) => break false,
+                }
+            }
+        });
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                SubsMsg::Start(d) => self.reading = Some((d, now)),
+                SubsMsg::Read(d, subs, u) => {
+                    self.reading = None;
+                    self.got.insert(d, subs);
+                    landed = true;
+                    unread = unread.or(u);
+                }
+            }
+        }
+        if let Some((d, _)) = self.reading.take_if(|(_, at)| now.duration_since(*at) > SUB_HANG) {
+            log(&format!(
+                "board subagents read of {} past {}s, left",
+                d.display(),
+                SUB_HANG.as_secs()
+            ));
+            // its last read may be stale by now: the pane is drawn unread until this read lands
+            self.got.remove(&d);
+            self.hung.insert(d);
+            let (tx, rx) = Self::spawn();
+            self.tx = tx;
+            self.left.push(std::mem::replace(&mut self.rx, rx));
+        }
+        (landed, unread)
+    }
+
+    /// Fills each unread pane in `ps` whose dir has been read, and clears its mark. A pane whose
+    /// dir is hung keeps its mark and loses the hook's count, which a read that hangs leaves
+    /// unchecked: it is drawn by its own state. Whether a pane changed.
+    fn fill(&self, ps: &mut [Pane]) -> bool {
+        let mut changed = false;
+        for p in ps {
+            let Some(d) = p.subs_unread.as_ref() else { continue };
+            if let Some(subs) = self.got.get(d) {
+                p.subs = subs.clone();
+                p.subs_unread = None;
+                changed = true;
+            } else if self.hung.contains(d) && p.subs_n != 0 {
+                p.subs_n = 0;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// The pane under the cursor: the list's selection, else the tiles' `sel`.
+fn under(list: bool, nav: &Nav, ps: &[Pane], sel: usize) -> Option<String> {
+    if list {
+        nav.pane(ps).map(|p| p.id.clone())
+    } else {
+        order(ps).get(sel).map(|&i| ps[i].id.clone())
+    }
 }
 
 /// The list's pick, when the read worked, still has it, and the right pane shows:
@@ -4835,6 +5083,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // #1954, #1984, #2026, #2029: whether a hook file, subagents/ folder, meta file or transcript a
     // fetch could not read, or a @cockpit_subs that is not a count, went on the footer
     let mut reads_told = false;
+    let mut subs = SubsRead::start();
 
     loop {
         if note.as_ref().is_some_and(|n| n.gone(Instant::now())) {
@@ -4846,12 +5095,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         if let Ok((seq, got)) = read_rx.try_recv() {
             read_runs = false;
             dirty = true;
-            let under = if list {
-                nav.pane(&panes).map(|p| p.id.clone())
-            } else {
-                order(&panes).get(sel).map(|&i| panes[i].id.clone())
-            };
-            match land(&mut confirm, seq, got, under.as_deref()) {
+            match land(&mut confirm, seq, got, under(list, &nav, &panes, sel).as_deref()) {
                 Landed::Exit(x) => {
                     (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                     break;
@@ -4860,6 +5104,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Landed::Asks | Landed::Dropped => {}
             }
         }
+        // #2876: subagent reads that landed fill their panes
+        let (landed, unread) = subs.poll(Instant::now());
+        if landed && subs.fill(&mut panes) {
+            nav.settle(&panes, list_room(area(term.size().unwrap_or_default())));
+            dirty = true;
+        }
+        dirty |= note_hooks(&mut note, &mut reads_told, || unread, Instant::now());
         if !checking_drawn && confirm.as_ref().is_some_and(|c| c.reading.is_some() && c.shown(Instant::now())) {
             (checking_drawn, dirty) = (true, true);
         }
@@ -4869,6 +5120,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let d = drain(s, snap_rx.try_iter(), &mut reads, Instant::now());
                 let (s, fetched) = (d.snap, d.fetched);
                 let ok = s.fail.is_none();
+                // #2876: the fetch's unread panes, for the subagent thread's order once the
+                // selection is placed; none before the first rows are drawn
+                let fetched_panes = (ok && fetched.is_some() && unpainted.is_none()).then(|| s.panes.clone());
                 dirty |= !ok;
                 if ok {
                     sessions = s.sessions;
@@ -4913,6 +5167,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     sel = tile_of(&panes, &id);
                     nav.sel = Sel::Pane(id);
                 }
+                if let Some(ps) = &fetched_panes {
+                    subs.order(ps, under(list, &nav, &panes, sel).as_deref());
+                }
+                subs.fill(&mut panes);
                 nav.seen.now = crate::data::sessions::now();
                 nav.settle(&panes, list_room(here));
                 let was = top;
@@ -5011,12 +5269,19 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     draw_fails = 0;
                     dirty = false;
                     // #2876: once a run, how long the board took to draw its first rows; the first
-                    // draw after a good read decides, and one with no row logs nothing
+                    // draw after a good read decides, and one with no row logs nothing. Only then do the
+                    // subagent reads start, so the first fetch and draw have the disk to themselves
                     if reads.good.is_some()
                         && let Some(t) = unpainted.take()
-                        && !panes.is_empty()
                     {
-                        log(&format!("board first rows {}ms", t.elapsed().as_millis()));
+                        if !panes.is_empty() {
+                            log(&format!(
+                                "board first rows {}ms, {} subagent files opened",
+                                t.elapsed().as_millis(),
+                                crate::data::subagents::files_opened()
+                            ));
+                        }
+                        subs.order(&panes, under(list, &nav, &panes, sel).as_deref());
                     }
                 }
                 Err(_) => {
@@ -5210,7 +5475,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 if e.reads {
                     // #2880: one read at a time, so a folder that gives no answer holds one thread
                     if read_runs {
-                        let msg = format!("{} {} still reading the account folders, {} not sent", p.wher, th.g.dot, e.verb);
+                        let msg = format!(
+                            "{} {} still reading the account folders and the pane's files, {} not sent",
+                            p.wher, th.g.dot, e.verb
+                        );
                         note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                         continue;
                     }

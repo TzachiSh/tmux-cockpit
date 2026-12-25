@@ -222,6 +222,15 @@ files say: its badge counts none running, shows only a failure, in the meta
 role and dim, and its tree draws its running and idle subagents with `◌` and
 no age.
 
+The board draws its rows before it reads any subagent file (#2876). A thread
+of its own reads them after the first rows are drawn, one session at a time:
+the selected agent's first, then those that need you, then the rest, again
+after every fetch. Until an agent's read lands, its badge is `✦…` in the meta
+role, its tree has no line, a filter keeps it shown, and a done agent whose
+hook counted subagents at its last Stop is drawn running. A read that takes
+over 20 s is left to finish on its own: its agent keeps `✦…`, drawn by its
+own state, the other sessions go on, and the read is used when it lands.
+
 **Spent (#2673).** A pane that auto mode left on its closed account, as unsent or queued text may be
 lost or a background command its claude started may still run (#2838), reads `spent` after its
 badge, in the error role, and its tile reads `spent · m switches` after the account's name, while
@@ -602,10 +611,16 @@ the one-target notes. `cockpit-board` restarts the targets in order, one at a ti
 `restarting 2 of 3: <label>...` before each. It goes on only after a refusal (exit 1), which
 wrote nothing. After a resume that failed with the old claude ended (exit 3) it tries no other, as
 a claude that cannot start would end every claude after it, and after exit 4 too, as tmux may be
-stuck. Its note is one line, the restarts' own lines after the mark: `✓ cockpit: 3 of 3 restarted
-· <line> · ...`, or `✕ cockpit: 1 of 4 restarted, 1 not, 1 not known, 1 not tried · <failed
-lines> · not tried: <labels> · restarted: <lines>`, each count only when it is not 0 (`not`,
-`did not resume`, `not known`, `not tried`), the failures first, as the board cuts the end. A
+stuck. Its note is one line that counts the restarted panes and names the rest: `✓ cockpit: 3 of
+3 restarted`, or `✕ cockpit: 1 of 4 restarted, 1 not, 1 not known, 1 not tried · <failed lines> ·
+not tried: <labels>`, each count only when it is not 0 (`not`, `did not resume`, `not known`,
+`not tried`). A failed line names its pane by its label, and the failure that stopped the run
+comes first. A restarted pane's line that says what it went without ends either note as `api:2
+without the env PATH` or `api:2 without its wrapper x`. Past five failed lines, or five panes that
+went without something, the note names the first five and then `and 2 more, see the log`, and
+it cuts each of those past 300 characters with `...`, as the board reads at most 4 KiB of a note.
+The log keeps every pane's line, and after a stop at exit 3 or 4 it names the panes not tried,
+as a note on one row may not reach them. A
 HUP, INT or TERM (the popup closed, or Ctrl-C) lets the running restart end, as it runs with the
 three ignored, so no pane is left respawned with its `remain-on-exit` still set. It tries no
 other, logs the ones not tried, and the board does not come back.
@@ -625,8 +640,8 @@ footer lists no `y`, until the question shows: a `y` typed ahead is dropped, not
 answer that asks nothing, as `m` on a pane the account mod moves, exits with the action only
 while the selected row is still that pane, and else closes with `✕ nothing done: the selected row
 moved while it was read, switch not sent`. One read runs at a time: after `esc` on a read that
-has not ended, `m` and `R` leave the note `<sess:idx> · still reading the account folders,
-switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
+has not ended, `m` and `R` leave the note `<sess:idx> · still reading the account folders and the
+pane's files, switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
 themselves after `y`. A question too long for the body is never shown cut: the card says
 `make the window taller to read the whole question; y does nothing until then`, and `y` does
 nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
@@ -670,7 +685,7 @@ pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 
 ```
- ✕ cockpit: the pane now runs bash, not claude; nothing sent · esc dismiss
+ ✕ cockpit: not sent, text in tmux buffer cockpit-unsent-5-1798300000-4242-1: the pane now runs bash, not claude · esc dismiss
 ```
 
 The note file is read like the panel's state file: no symlink, a regular file
