@@ -3788,6 +3788,13 @@ pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 /// ([`when_no_draft`]), and so does a hand restart with no yes to that text. [`draft_of`] reads it.
 pub(crate) const DRAFT: &str = "@cockpit_draft";
 
+/// #2671: the mark `cockpit-tui resume restart` sets on the pane, `1`, in its respawn's own tmux
+/// call, so a person's request is the only path that sets it (`resume::restart`). The session
+/// plugin's read (`hook::session::READ`, which spells the name) tells the new claude's start note,
+/// and any SessionStart unsets it (`hook::session::calls`). Not in [`CLAUDE_RECORD`]: it is for
+/// the claude that starts, not the one before.
+pub(crate) const RESTARTED: &str = "@cockpit_restarted";
+
 /// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent or queued text in the claude the
 /// pane runs: a prompt in its box, or one sent over a running turn (#2806).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

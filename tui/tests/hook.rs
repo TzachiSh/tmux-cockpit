@@ -4679,11 +4679,11 @@ const ROUTED: &str = "aaaaaaaa-1111-4222-8333-444444444444";
 
 /// The session plugin's pane read for %5 as tmux answers it whole (`READ` in
 /// tui/src/hook/session.rs): the pane's id, no claude process named, no account mod mark, no id
-/// saved, no folder, and no record of one.
-const WHOLE: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
+/// saved, no folder, no restart mark (#2671), and no record of one.
+const WHOLE: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0\u{1f}0";
 
 /// That read as another pane answers it: the session plugin plans no write for it.
-const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
+const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0\u{1f}0";
 
 /// #2112: a UserPromptSubmit of [`ROUTED`] through `session` in pane %5, its tmux a stub
 /// ([`fake::stub_tmux`]) that logs each call after a `\x1e`, as a format holds a newline. The stub
@@ -5463,7 +5463,7 @@ fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets()
 fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
     use std::os::unix::fs::PermissionsExt;
     let old = "bbbbbbbb-1111-4222-8333-444444444444";
-    let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0");
+    let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0\u{1f}0");
     let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"clear"}}"#);
     // #2672: the start note's pane list
     let more = [("STUB_ROWS", "1"), ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui"))];
@@ -5549,9 +5549,9 @@ fn mailed(d: &Path, to: &str, n: u8, from: &str, s: u8) {
 const BIN: &str = env!("CARGO_BIN_EXE_cockpit-tui");
 
 /// #2672: the session plugin's pane read for %5, as tmux answers it: @cockpit_claude_pid `pid` and
-/// @cockpit_session `cur`.
+/// @cockpit_session `cur`, with no restart mark (#2671).
 fn read_of(pid: &str, cur: &str) -> String {
-    format!("%5\u{1f}{pid}\u{1f}\u{1f}{cur}\u{1f}\u{1f}\u{1f}0")
+    format!("%5\u{1f}{pid}\u{1f}\u{1f}{cur}\u{1f}\u{1f}\u{1f}0\u{1f}0")
 }
 
 /// #2672: the hook `session` in pane %5 for a SessionStart of `source` with ROUTED's id, the session
@@ -5628,7 +5628,8 @@ fn a_resume_hands_the_start_note_with_its_time_and_the_unread_mail_by_sender() {
     assert_eq!(note_text(&out), want);
 }
 
-/// #2672: a resume in a new claude process with no unread mail hands the first two sentences alone.
+/// #2672: a resume in a new claude process with no unread mail hands the first two sentences alone,
+/// and a third on a pane `resume restart` marked (#2671).
 #[test]
 fn a_resume_with_no_mail_hands_the_two_sentences_alone() {
     let rows = [listed_row("%5", ROUTED, "t:5", "me")];
@@ -5644,6 +5645,14 @@ fn a_resume_with_no_mail_hands_the_two_sentences_alone() {
     );
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert_eq!(note_text(&out), format!("Cockpit, T: {RESUMED}"));
+    // #2671: on a pane `resume restart` marked, the note says cockpit restarted it
+    let marked = format!("%5\u{1f}\u{1f}\u{1f}{ROUTED}\u{1f}\u{1f}\u{1f}1\u{1f}0");
+    let (code, out, err) = started_note("note-restarted", "resume", &marked, &rows, Some(BIN), Some(&pid), |_| ());
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(
+        note_text(&out),
+        format!("Cockpit, T: {RESUMED} Cockpit restarted it in place, at a person's request.")
+    );
 }
 
 /// #2672: an interactive /resume stays in the claude process the pane's @cockpit_claude_pid names,
