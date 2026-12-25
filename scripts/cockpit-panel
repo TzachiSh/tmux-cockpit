@@ -262,6 +262,8 @@ act() {
         fi
         return 0
     fi
+    # a new send: the way out's word on the last one is not yet known
+    sent_ok=''
     if [ "$verb" = anyway ]; then
         anyway=1 verb=$kept_verb txt=$kept_txt bk=$kept_basket
     else
@@ -275,6 +277,8 @@ act() {
         fi
         # #2875: the text is the popup's until it is sent (panel_rm)
         unsent_k=$((unsent_k + 1)); txt="$d/unsent.$unsent_k"
+        # sent_log reads both, so a refusal here is logged under set -u
+        n=0 how='set aside'
         if ! mv -f -- "$f.text" "$txt"; then
             # the run ends here, so the loop's next turn does not remove the text: panel_rm
             # keeps it
