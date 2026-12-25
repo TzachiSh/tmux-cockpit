@@ -14,7 +14,7 @@ use crate::layout::conversation;
 use crate::layout::restore::short;
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--yes[=text|=background|=dropped]...]";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...]";
 
 /// `cockpit-tui resume running <id>`, `resume command <id> <folder> <pane>` and `resume live`:
 /// exit 0 done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is
@@ -24,7 +24,7 @@ pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     if let ["restart", pane, ref rest @ ..] = a[..] {
         return match crate::fleet::switch_flags(rest, true) {
-            Some((None, yes)) if crate::board::is_pane_id(pane) => restart_main(pane, yes),
+            Some((seen, yes)) if crate::board::is_pane_id(pane) && seen.is_none_or(pressed_claude) => restart_main(pane, seen, yes),
             _ => usage(),
         };
     }
@@ -277,11 +277,12 @@ impl From<String> for Unrestarted {
     }
 }
 
-/// #2671: `cockpit-tui resume restart %N` with a plain `--yes`, or any of `--yes=text`,
-/// `--yes=background` and `--yes=dropped`: exit 0 restarted, with [`restart`]'s line on stdout, 1
+/// #2671: `cockpit-tui resume restart %N`, after `--seen <pid>/<session-id>` if given
+/// ([`pressed_claude`]), with a plain `--yes`, or any of `--yes=text`, `--yes=background` and
+/// `--yes=dropped`: exit 0 restarted, with [`restart`]'s line on stdout, 1
 /// refused or failed, 4 not known, each with one line on stderr.
-fn restart_main(pane: &str, yes: data::Yes) -> i32 {
-    match restart(pane, yes) {
+fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
+    match restart(pane, seen, yes) {
         Ok(said) => {
             crate::out::line(said);
             0
@@ -302,6 +303,7 @@ fn restart_main(pane: &str, yes: data::Yes) -> i32 {
 /// keeps ([`resume_line`]). `yes` is what the person said yes to: a background command
 /// [`Pane::busy`](data::Pane::busy) doubts and unsent or queued text, as for the switch
 /// (#2673), and what the resume starts the claude without that changes its session (`dropped`).
+/// `seen` is the claude the board showed when the person pressed R (`--seen`, [`pressed_claude`]).
 ///
 /// Before any write it refuses a pane that is gone, runs no claude (as one whose claude ended) or a
 /// job's session, holds no session id, whose subagents cannot be read, whose claude is not the one
@@ -315,7 +317,8 @@ fn restart_main(pane: &str, yes: data::Yes) -> i32 {
 /// text, and what its resume would go without that changes its session, a flag, bypassPermissions
 /// or a login, provider or base URL variable named by its name
 /// ([`Resumed::changes`](crate::layout::Resumed)). Every other variable it goes without is named
-/// in its line alone. Right before the write it reads the pane again ([`data::unchanged`]), its
+/// in its line alone. Right before the write it reads the pane again ([`data::unchanged`]), that
+/// it runs the claude `seen` names, or with none the claude its first read saw, its
 /// account too.
 ///
 /// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error
@@ -330,7 +333,7 @@ fn restart_main(pane: &str, yes: data::Yes) -> i32 {
 /// a later exit of that claude closes the pane as before. A pane that died first failed, and says
 /// claude's exit status or signal, and one that closed did not resume ([`awaited`]). `Ok` says what
 /// was done, and what the resume left out.
-fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
+fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unrestarted> {
     use data::{Asker, Seen, Verdict};
     let found = data::accounts::read()?;
     // an ended claude's pane is no agent's: restart_read gives none for it (row_pane)
@@ -383,11 +386,7 @@ fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
         .ok_or_else(|| refused("tmux's row of it is not one a layout save reads"))?;
     let resumed = crate::layout::resume_flags(layout).map_err(|why| refused(&why))?;
     if !read.bill.is_empty() {
-        let bill = &read.bill;
-        return Err(refused(&format!(
-            "the account mod bills it to {bill}, and a restart would end that bill, so it would run on its login account"
-        ))
-        .into());
+        return Err(refused(&bill_why(&read.bill)).into());
     }
     if let Some(other) = elsewhere(&panes()?, &id, pane) {
         return Err(refused(&format!("its session {} runs in {other} too", short(&id))).into());
@@ -428,7 +427,8 @@ fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
         pane,
         data::Act::Restart,
         &[
-            Seen::Claude(data::claude_id(p)),
+            // the board's claude at the key press, else this restart's first read
+            Seen::Claude(seen.map_or_else(|| data::claude_id(p), str::to_string)),
             Seen::Idle { by, free: doubt.is_none() },
             Seen::Account(read.on.clone()),
         ],
@@ -470,7 +470,8 @@ fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
 /// dead, its exit status or signal and the mark ([`pane_read`](crate::layout::pane_read)). A pane
 /// that is gone ends the wait: `remain-on-exit failed` closes it when claude exits 0, so the
 /// session did not resume there. A dead pane is a resume that failed: it stays, with claude's
-/// words. A mark set and not `claude` is the new claude, and `remain-on-exit` is unset. An unset
+/// words. A mark set and not `claude` is the new claude, and `remain-on-exit` is unset: an unset
+/// tmux did not answer in 2 s is said as not known, as it may still land (#2695). An unset
 /// mark is no start yet: the new claude's SessionStart may not have written it, and the old
 /// claude's SessionEnd unsets the old one. A read tmux cut or did not answer is read again.
 fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
@@ -504,12 +505,15 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
             )));
         }
         if !now.is_empty() && now != claude {
-            return data::tmux_write_said(&["set-option", "-pu", "-t", pane, "remain-on-exit"]).map(drop).map_err(|e| {
-                Unrestarted::Unsure(format!(
-                    "{pane} resumed {}, but tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: {e}",
-                    short(id)
-                ))
-            });
+            return data::tmux_write_said(&["set-option", "-pu", "-t", pane, "remain-on-exit"])
+                .map(drop)
+                .map_err(|e| {
+                    let said = e.named_as(
+                        "whether tmux unset its remain-on-exit is not known, so a later exit of its claude may leave the pane open",
+                        |e| format!("tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: {e}"),
+                    );
+                    Unrestarted::Unsure(format!("{pane} resumed {}, but {said}", short(id)))
+                });
         }
     }
     let secs = START_WAIT.as_secs();
@@ -517,6 +521,18 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
         "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open with it until you close it with x on the board",
         short(id)
     )))
+}
+
+/// #2671: why [`restart`] refuses a pane the account mod bills to `bill`, and the board's R too.
+pub(crate) fn bill_why(bill: &str) -> String {
+    format!("the account mod bills it to {bill}, and a restart would end that bill, so it would run on its login account")
+}
+
+/// #2671: whether `s`, `resume restart`'s `--seen`, is a claude as [`claude_id`](data::claude_id)
+/// names one: the pane's process id, `/`, and a session id.
+fn pressed_claude(s: &str) -> bool {
+    s.split_once('/')
+        .is_some_and(|(pid, id)| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) && crate::board::is_session_id(id))
 }
 
 /// #2671: a pane of [`panes`] other than `pane` whose conversation is `id` too ([`conversation`],
