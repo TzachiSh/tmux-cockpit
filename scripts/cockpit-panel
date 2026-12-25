@@ -152,25 +152,30 @@ d=''
 # text went, as the status line cuts a long one: "cockpit: not sent, text in tmux buffer <name>:
 # <why>". unsent_why holds each text's why, the default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
-unsent_k=0 unsent_why=() panel_exit=''
+unsent_k=0 unsent_why=() panel_exit='' textkeep=''
 panel_rm() {
     local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
     [ -n "$d" ] || return 0
-    for x in "$d"/unsent.*; do
+    for x in "$d"/unsent.* ${textkeep:+"$textkeep"}; do
         [ -s "$x" ] || continue
-        k=${x##*.}
+        k=${x##*.}; [ "$x" != "$textkeep" ] || k=$unsent_k
         # the note gives the newest text's why
         [ "$k" -lt "$wk" ] || { wk=$k; why=${unsent_why[$k]:-$UNSENT_WHY}; }
         name="cockpit-unsent-${PANE#%}-$(date +%s)-$$-$k"
-        bound -k 1 "$FAULT_BOUND" tmux load-buffer -b "$name" - < "$x" 2>/dev/null; rc=$?
+        # once tmux left one load unanswered, the rest are not asked: each would wait as long
+        rc=124
+        if [ -z "$silent" ]; then
+            bound -k 1 "$FAULT_BOUND" tmux load-buffer -b "$name" - < "$x" 2>/dev/null; rc=$?
+        fi
         if [ "$rc" -eq 0 ]; then
             log "the unsent text of $PANE: kept in tmux buffer $name"
             bufs+=("$name")
             rm -f -- "$x"
             continue
         fi
-        [ "$rc" -ne 124 ] || silent=1
+        # 124 for timeout's TERM, 137 for its KILL
+        case $rc in 124 | 137) silent=1 ;; esac
         dest="$HDIR/$spid-${PANE#%}-$(date +%s)-$$-$k.unsent"
         if [ -z "$saved" ] || ! mkdir -p "$HDIR" 2>/dev/null || ! chmod 700 "$HDIR" 2>/dev/null ||
             ! mv -f -- "$x" "$dest"; then
@@ -198,7 +203,7 @@ panel_rm() {
         fi
     fi
     for x in "$d"/* "$d"/.[!.]*; do
-        for k in "${keeps[@]}"; do [ "$x" = "$k" ] && continue 2; done
+        for k in ${keeps[@]+"${keeps[@]}"}; do [ "$x" = "$k" ] && continue 2; done
         rm -rf -- "$x"
     done
     # the folder goes unless a kept text is still in it
@@ -236,7 +241,16 @@ act() {
     fi
     # #2875: the text is the popup's until it is sent (panel_rm)
     unsent_k=$((unsent_k + 1)); txt="$d/unsent.$unsent_k"
-    mv -f -- "$f.text" "$txt" || { log "the text for $target could not be kept, so it is not sent"; return 1; }
+    if ! mv -f -- "$f.text" "$txt"; then
+        # the run ends here, so the loop's next turn does not remove the text: panel_rm keeps it
+        textkeep=$f.text
+        refused "its text could not be set aside in the panel's folder"
+        return 1
+    fi
+    # an older copy of the same text is no longer the one to keep
+    for x in "$d"/unsent.*; do
+        [ "$x" = "$txt" ] || ! cmp -s -- "$x" "$txt" || rm -f -- "$x"
+    done
     n=$(strip | wc -m)
     if [ -n "$cid" ]; then
         # #2875: the panel opened on a claude its hooks named and in front of its terminal, so it
@@ -292,19 +306,18 @@ act() {
     fi
     # -p brackets the paste when the program asked for it; -d drops the buffer after.
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
+    # a hangup from here to the rm below finds the text kept, though it may have arrived
+    unsent_why[unsent_k]="the panel closed as the text was pasted, so it may have arrived"
     if ! err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1); then
         tmux delete-buffer -b "$buf" 2>/dev/null
         lbl=$(label_ask "$target")
         refused "could not paste into $lbl" "paste-buffer failed: ${err:-no error text}"
         return 0
     fi
+    # #2875: this text went, and an older copy of it went when it was set aside
+    rm -f -- "$txt"
     last=ok
     sent_log ok
-    # #2875: this text went, so it and every copy of it a refusal left are no longer unsent
-    for x in "$d"/unsent.*; do
-        [ "$x" = "$txt" ] || ! cmp -s -- "$x" "$txt" || rm -f -- "$x"
-    done
-    rm -f -- "$txt"
     # #365 child 5: the refs went with this text, so the basket is spent; cleared
     # only when it still holds what was sent (a viewer may have added since)
     if [ -s "$f.basket" ] && ! basket_clear "$target" "$f.basket"; then
@@ -443,8 +456,6 @@ while :; do
             exit 0
         fi
         if [ -n "$saved" ] && mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && mv -f "$f.state" "$saved"; then
-            # the hidden steps hold what a refusal left: no buffer for it
-            rm -f -- "$d"/unsent.*
             # the folder it was opened on goes with it (#1344)
             rm -f "$cidf"
             [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
@@ -459,7 +470,12 @@ while :; do
             hk=$(cockpit_noted_key panel @cockpit_panel_bound)
             if [ -n "$hk" ]; then hk="prefix $hk"; else hk="the panel key"; fi
             msg="cockpit: hidden · $hk on $(label_ask "$PANE") brings it back"
-            if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+            # #2875: a step a refusal left is not in the hidden state once Esc left the steps, so
+            # panel_rm keeps it as for any exit, and its one note ends with this line
+            if compgen -G "$d/unsent.*" > /dev/null; then
+                panel_exit=${msg#cockpit: }
+                log "$msg"
+            elif [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
                 log "readonly, not said: $msg"
             else said ok "$msg"; fi
         else

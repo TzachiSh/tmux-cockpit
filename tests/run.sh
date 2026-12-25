@@ -27716,7 +27716,7 @@ ok "@cockpit_board_return off keeps r one-way"
 # D20: two boards opened together, one with a success note, one with a ✕ note.
 # Once the success note has faded (5 s), the ✕ one must still be there.
 printf 'cockpit: sent to %s\n' "$RBX" > "$RBD/ok"
-printf '✕ cockpit: the pane now runs bash, not claude; nothing sent\n' > "$RBD/no"
+printf '✕ cockpit: could not tell if api:0 closed: look for it on the board\n' > "$RBD/no"
 # A pane that is no agent: whatever a board would write over it is a real one.
 printf 'cockpit-board-state 1\nsel %%0\n' > "$RBD/state/tmux-cockpit/board.state"
 rb_bin() { "$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: \
@@ -27726,7 +27726,7 @@ RBOK=$(rb_bin "$RBD/ok"); RBNO=$(rb_bin "$RBD/no")
 until_cap "$RB" "$RBOK" '*cockpit: sent to*' ||
     bad "a success note shows" "cockpit: sent to" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBOK")"
-until_cap "$RB" "$RBNO" '*nothing sent · esc dismiss*' ||
+until_cap "$RB" "$RBNO" '*look for it on the board · esc dismiss*' ||
     bad "a ✕ note shows with its way out" "· esc dismiss" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")"
 rbfaded=
@@ -27739,7 +27739,7 @@ for i in $(seq 1 $((POLLS * 2))); do
 done
 is "the success note fades" "1" "$rbfaded"
 case "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")" in
-    *'nothing sent · esc dismiss'*) ok "a ✕ note survives the ticks that fade a success note" ;;
+    *'look for it on the board · esc dismiss'*) ok "a ✕ note survives the ticks that fade a success note" ;;
     *) bad "a ✕ note survives the ticks that fade a success note" "the ✕ note" \
             "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")" ;;
 esac
@@ -28827,14 +28827,16 @@ pn_steps_refused() {          # the steps, their first insert refused as the fol
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
     until_cap "$PN" "$PNB" '*was not sent*' >/dev/null
 }
+PNENV="$PNENV0 XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_steps_refused
+PNENV=$PNENV0
 pn_set @cockpit_dir "$PNF1"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Down i
 until_cap "$PN" "$PNB" '*step 2 inserted*' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
 pn_gone "$PNB"
 PNU=$(pn_unsent)
-is "#2875: step 1 refused and step 2 sent keeps step 1's text" "1|echo first" \
+is "#2875: step 1 refused, step 2 sent, then the steps hidden keeps step 1's text" "1|echo first" \
     "$(printf '%s\n' "$PNU" | grep -c .)|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
 # A tmux that never answers the cleanup, as a server stuck at a hangup: the popup still closes
 # within seconds, and the text is kept as a file in the hidden panels' folder.
@@ -29231,8 +29233,6 @@ is "a failed load-buffer pastes nothing and says so" \
    "$(pact 'paste %5' hi)"
 PNK=$(pn_kept)
 [ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
-rm -f "$PND/fail-load-buffer"
-is "and logs tmux's error" "1" \
 rm -f "$PND/fail-load-buffer"
 is "and logs tmux's error" "1" \
     "$(grep -cF 'send %5: paste, 2 chars, old checks: load-buffer failed: boom load-buffer' "$PND/tui.log")"
