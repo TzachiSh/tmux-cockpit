@@ -4027,7 +4027,31 @@ pub(crate) enum Seen {
 /// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
 /// claude cannot be found there would have no name to compare.
 pub(crate) fn claude_id(p: &Pane) -> String {
-    format!("{}/{}", p.pid, p.sess)
+    claude_id_of(&p.pid, &p.sess)
+}
+
+/// #2875: [`claude_id`] of pane process `pid` and session `sess`, as one read of the pane gives them
+/// without a whole row: the one place that spells the id.
+pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
+    format!("{pid}/{sess}")
+}
+
+/// #2875: whether the claude in the tree of pane process `pane_pid`, as [`claude_proc`] reads it
+/// from `/proc` (its pid and start time), is `named`, the claude its hooks named in
+/// `@cockpit_claude_pid`: the one test of a pane running the claude its hooks named, for
+/// `resume restart` and the panel's send. `None` when its claude process cannot be read.
+pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Option<bool> {
+    claude_proc(pane_pid).map(|now| now == named)
+}
+
+/// #2875: whether claude process `pid` is in front of its terminal: its process group is the
+/// terminal's foreground group, read off its stat as [`fg_job`] reads a pane's. Not so for a
+/// claude stopped with ^Z or put in the background with a shell in front, nor for one that opened
+/// a program of its own there, as an editor: text pasted then would go to that program.
+/// `None` when its stat cannot be read.
+pub(crate) fn in_front(pid: &str) -> Option<bool> {
+    let stat = proc_file(pid, "stat", 4096)?;
+    Some(agents::stat_field(&stat, 2)? == agents::stat_field(&stat, 5)?)
 }
 
 /// #2671: what reads a pane again right before it writes ([`unchanged`]), for the words of its
