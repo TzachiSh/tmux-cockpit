@@ -487,7 +487,7 @@ while :; do
             elif { why=$("$BIN" accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
-                did=${did//"$target"/"$lbl"}
+                did=$(pane_as "$did" "$target" "$lbl")
                 case $did in
                     *', not through the account mod: '*)
                         printf '✓ cockpit: %s restarts under the next open account: %s\n' "$lbl" \
@@ -498,7 +498,7 @@ while :; do
             else
                 swrc=$?
                 why=${why##*$'\n'}
-                why=${why//"$target"/"$lbl"}
+                why=$(pane_as "$why" "$target" "$lbl")
                 why=${why#cockpit-tui: accounts: }
                 # #2695, #2774: exit 4 is a write tmux did not answer or a bill it could not read
                 # back, which may still move the pane
@@ -516,9 +516,10 @@ while :; do
         # dropped (what the resume starts it without), text (unsent or queued text) and background
         # (a background command claude would lose track of), each passed as --yes=<word>, in the
         # order the board wrote them. A .yes that is a link, or holds another word or one twice, is
-        # refused. It says "restarting <label>..." in the popup first, as the restart may take 30 s
-        # (#2696). Its line on success, on stdout, and its last line on stderr otherwise, are the
-        # note, as switch passes on the switch's, the pane named by its label; every line is logged.
+        # refused. It says "restarting <label>..." (or "restarting 2 of 3: <label>..." for several)
+        # in the popup before each restart, as one may take 30 s (#2696). Its line on success, on
+        # stdout, and its last line on stderr otherwise, are the note, as switch passes on the
+        # switch's, the pane named by its label; every line is logged.
         restart)
             # #2671: one resume restart per target, in the board's order, each checked against the
             # claude the board showed for it. R on a row names one pane. .expect holds each target's
