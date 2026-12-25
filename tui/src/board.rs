@@ -3585,7 +3585,7 @@ pub struct Extra {
     pub verb: &'static str,
     /// the question naming the target, the one place each key's question lives, with what a yes
     /// to it covers; `None` writes the action at once
-    pub confirm: fn(&Pane) -> Option<Ask>,
+    pub confirm: fn(&Pane) -> Option<ConfirmAsk>,
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
     pub expect: Option<fn(&Pane) -> String>,
     /// what `expect` holds, for the note when it is empty
@@ -3608,7 +3608,7 @@ pub static EXTRAS: &[Extra] = &[
         verb: "kill",
         // #301: the pane dies, never the window, so the question names the pane, by its label (#1407)
         confirm: |p| {
-            Some(Ask {
+            Some(ConfirmAsk {
                 text: format!("kill pane {}?", p.full_label().spelled("·")),
                 yes: None,
             })
@@ -3672,7 +3672,7 @@ pub fn switchable(p: &Pane) -> bool {
 /// ([`crate::fleet::draft_now`], #2673) and the switch's own first pick for the pane
 /// ([`crate::fleet::restarts`]), read only for a claude it doubts or whose prompt box may hold
 /// text.
-pub fn switch_ask(p: &Pane) -> Option<Ask> {
+pub fn switch_ask(p: &Pane) -> Option<ConfirmAsk> {
     ask_before_restart(p, || crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id))
 }
 
@@ -3683,7 +3683,7 @@ pub fn switch_ask(p: &Pane) -> Option<Ask> {
 /// `text`, `background` or `text background` ([`Exit::yes`]), which `cockpit-board` passes to
 /// `accounts switch` as `--yes=text`, `--yes=background` or `--yes`. A switch through the
 /// account mod ends nothing and asks nothing.
-pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl FnOnce() -> Draft) -> Option<Ask> {
+pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl FnOnce() -> Draft) -> Option<ConfirmAsk> {
     let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
     let draft = draft();
     if (!doubt && draft == Draft::Empty) || !restarts() {
@@ -3701,7 +3701,7 @@ pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl
         (false, Draft::Typed) => ("Unsent text in its prompt box would be lost. Restart anyway?", "text"),
         (false, _) => ("It may have unsent text in its prompt box. Restart anyway?", "text"),
     };
-    Some(Ask {
+    Some(ConfirmAsk {
         text: text.to_string(),
         yes: Some(yes),
     })
@@ -3710,7 +3710,7 @@ pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl
 /// A confirm's question, and what a yes to it covers: the words `$COCKPIT_ACTION.yes` carries
 /// (#2673), `None` for a question whose yes carries nothing past the action line.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Ask {
+pub struct ConfirmAsk {
     pub text: String,
     pub yes: Option<&'static str>,
 }
@@ -3751,7 +3751,7 @@ pub fn refused(e: &Extra, p: &Pane) -> Option<String> {
 pub struct Exit {
     pub line: String,
     pub expect: Option<String>,
-    /// #2673: what the person said yes to on the action's confirm ([`Ask::yes`]), the words
+    /// #2673: what the person said yes to on the action's confirm ([`ConfirmAsk::yes`]), the words
     /// `$COCKPIT_ACTION.yes` carries
     pub yes: Option<&'static str>,
 }
@@ -3767,7 +3767,7 @@ pub struct Confirm {
     /// the frame's title: the action and the target as the board names it
     pub title: String,
     pub ask: String,
-    /// what a yes covers ([`Ask::yes`])
+    /// what a yes covers ([`ConfirmAsk::yes`])
     pub covers: Option<&'static str>,
     pub expect: Option<String>,
 }

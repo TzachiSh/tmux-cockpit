@@ -5265,7 +5265,7 @@ mod tests {
             "display-message -p -l cockpit-draft-left",
         ]
         .map(String::from);
-        assert_eq!(when_no_draft("%5", &args, None), Some(want));
+        assert_eq!(when_no_draft("%5", &args, None), Some(want.to_vec()));
         assert!(CLAUDE_RECORD.contains(&DRAFT) && MOD_RECORD.contains(&DRAFT) && !BILL.contains(&DRAFT));
     }
 

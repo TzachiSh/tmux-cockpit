@@ -564,7 +564,7 @@ has the account the tile showed as `.expect`, which `cockpit-board` passes as
 claude `Pane::busy` doubts (`board::switch_ask`, #2671) or whose draft mark does
 not read `0` for its claude (`fleet::draft_now`, #2673). A yes to `m`'s question
 writes `$COCKPIT_ACTION.yes` with what it covers, `text`, `background` or
-`text background` (`board::Ask`), which `cockpit-board` passes to the switch as
+`text background` (`board::ConfirmAsk`), which `cockpit-board` passes to the switch as
 `--yes=text`, `--yes=background` or `--yes`. A pane the board
 names no account for is refused with `✕ nothing done: <sess:idx> has no account
 to check, switch not sent`. An entry whose `confirm` gives no question exits at once.

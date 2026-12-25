@@ -2498,8 +2498,8 @@ const SWITCH_ASK: &str = "A background command may still be running. Claude woul
 const UNSENT_ASK: &str = "Unsent text in its prompt box would be lost. Restart anyway?";
 const MAYBE_ASK: &str = "It may have unsent text in its prompt box. Restart anyway?";
 /// #2673: the question `text` and what a yes to it covers, `words`, as `$COCKPIT_ACTION.yes` holds it.
-fn asked(text: &str, words: &'static str) -> Option<board::Ask> {
-    Some(board::Ask {
+fn asked(text: &str, words: &'static str) -> Option<board::ConfirmAsk> {
+    Some(board::ConfirmAsk {
         text: text.into(),
         yes: Some(words),
     })
