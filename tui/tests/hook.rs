@@ -3060,6 +3060,60 @@ fn accounts_auto_leaves_a_claude_that_may_still_run_a_background_command() {
     }
 }
 
+/// #2838: after a turn that ended in an error, a claude whose only child stays in its session, as
+/// an MCP server does, runs no background command, and auto mode restarts it: auto's main case.
+#[test]
+fn accounts_auto_restarts_a_claude_on_error_with_no_background_command() {
+    let f = fixture("acct-auto-bg-none");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(f.0.join("respawn-pane").exists(), "the pane restarts: {:?}", auto_log(&f));
+}
+
+/// #2838: a move through the account mod restarts nothing, so auto mode reads no processes for it,
+/// even after a turn that ended in an error while a background command runs. The claude's mod is
+/// loaded, its mark naming the claude in the pane, and account 2 keeps a setup-token file the mod
+/// would take.
+#[test]
+fn accounts_auto_through_the_account_mod_reads_no_processes() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-auto-bg-mod");
+    let (mut env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    fake_procs(&f, &BG_PROCS);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    std::fs::write(f.0.join("marks"), format!("4242\u{1f}loaded {AUTO_CLAUDE}\u{1f}\n")).unwrap();
+    let tokens = f.0.join(".config/tmux-cockpit/tokens");
+    std::fs::create_dir_all(&tokens).unwrap();
+    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(tokens.join("2"), "zz-token\n").unwrap();
+    std::fs::set_permissions(tokens.join("2"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    env.push(("XDG_CONFIG_HOME", f.0.join(".config").display().to_string()));
+    let _ = accounts_on(&["auto", "%5"], &env);
+    assert!(!f.0.join("respawn-pane").exists(), "the mod restarts nothing");
+    let log = auto_log(&f);
+    assert!(!log.iter().any(|l| l.contains("background command")), "{log:?}");
+}
+
+/// #2838: the hand switch reads no processes: with a yes it restarts a claude whose turn ended in an
+/// error while a background command of it runs, as the person was asked.
+#[test]
+fn a_hand_switch_with_yes_reads_no_processes() {
+    let f = fixture("acct-switch-bg");
+    let (mut env, mut row) = switch_rig(&f);
+    env.push(("COCKPIT_PROC_DIR", fake_procs(&f, &BG_PROCS)));
+    (row[Field::State.i()], row[Field::Pid.i()]) = ("error".into(), "4242".into());
+    put_row(&f, &row);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    let (code, out) = accounts_on(&["switch", "%5", "--yes"], &env);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(f.0.join("respawn-pane").exists(), "{out}");
+}
+
 /// #2838: after a turn that ended well, a `Stop` counted the claude's background shells, so auto
 /// mode reads no processes, and a claude with a child that leads its own session restarts.
 #[test]

@@ -30974,17 +30974,18 @@ is "#2673: a turn that starts before the restart's own tmux call leaves the pane
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
     "$(asw_draft '0 7:7' @panestate running)"
 # #2838: after a turn that ended in an error, auto mode restarts no pane whose claude still runs a
-# background command, read in the real /proc: the pane's shell starts a sleep in a session of its
-# own, as Claude Code's backgrounded shell is, writes its pid to bgpid and becomes the claude, whose
-# child the sleep stays. The pane is then set to error, and its @cockpit_claude_pid and its draft
-# mark's 0 name that claude by its pid and start time, as the hooks and the mod write them. Then that
-# child is stopped, which this test started and checks first (a sleep, its own session's leader, the
-# claude's child), and auto mode restarts the pane. The sleep ends after 300 s on its own whatever
+# background command, read in the real /proc: the pane's shell starts one sleep in the pane's
+# session, as an MCP server or a helper is, and one in a session of its own, as Claude Code's
+# backgrounded shell is, writes that one's pid to bgpid and becomes the claude, whose children both
+# stay. The pane is then set to error, and its @cockpit_claude_pid and its draft mark's 0 name that
+# claude by its pid and start time, as the hooks and the mod write them. Then the second child is
+# stopped, which this test started and checks first (a sleep, its own session's leader, the
+# claude's child), and auto mode restarts the pane. Each sleep ends after 300 s on its own whatever
 # happens here. The claude reaps no child, so the stopped one stays a zombie under it, which runs
 # nothing.
 aswbgrule="; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand"
 rm -f "$aswd/bgpid"
-ASW_CMD="setsid sleep 300 & printf '%s\n' \$! > $(tq "$aswd/bgpid"); $aswpane" asw_mark '0 7:7'
+ASW_CMD="sleep 300 & setsid sleep 300 & printf '%s\n' \$! > $(tq "$aswd/bgpid"); $aswpane" asw_mark '0 7:7'
 until_out '[0-9]*' cat "$aswd/bgpid" >/dev/null
 aswbg=$(cat "$aswd/bgpid" 2>/dev/null)
 aswbgp=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
