@@ -101,6 +101,9 @@ const HEAD_MAX: u64 = 1024 * 1024;
 /// The newest usage row is the last assistant row, which is small; a huge tool result after
 /// it can push it out of this window, and the last figure read then stands.
 const TAIL_MAX: u64 = 256 * 1024;
+/// The tail's windows, smallest first: the newest usage row, assistant row and timestamp lie in
+/// the last 8 KB of most transcripts, and a window that misses one is read again larger (#2876).
+const TAIL_STEPS: [u64; 3] = [8 * 1024, 32 * 1024, TAIL_MAX];
 /// Cached dirs past this are dropped whole: a board left open for days meets many sessions.
 const DIRS_MAX: usize = 64;
 /// The hook log is read from its last 64 KB: a few hundred events, the newest of each agent.
@@ -193,6 +196,7 @@ thread_local! {
     static LOGS: RefCell<HashMap<PathBuf, (FileKey, Log)>> = RefCell::default();
     static CACHE: RefCell<HashMap<PathBuf, HashMap<String, Cached>>> = RefCell::default();
     static READS: Cell<u64> = const { Cell::new(0) };
+    static READ_BYTES: Cell<u64> = const { Cell::new(0) };
     /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta
     /// file or transcript that is there and of no use (#2026), this thread could not read since
     /// [`take_unread`], or `@cockpit_subs` that is not a count (#2029).
@@ -202,6 +206,12 @@ thread_local! {
 /// Files opened for reading on this thread so far: the cache's audit.
 pub fn reads() -> u64 {
     READS.with(Cell::get)
+}
+
+/// Transcript bytes read on this thread so far, the first row's and the tail's: the tail's
+/// audit (#2876).
+pub fn read_bytes() -> u64 {
+    READ_BYTES.with(Cell::get)
 }
 
 /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta file or
@@ -615,44 +625,20 @@ fn n(v: &Value) -> u64 {
 }
 
 /// The start off the first row (kept from `old` once read whole: it never moves), and
-/// the newest usage row and assistant row off the tail.
+/// the newest usage row, assistant row and timestamp off the tail ([`newest`]).
 fn read_rows(p: &Path, len: u64, old: Option<&Rows>) -> Rows {
     let mut r = old.cloned().unwrap_or_default();
     let Some(mut f) = open(p) else { return r };
     if !r.head {
         let mut first = vec![];
-        let _ = BufReader::new((&mut f).take(HEAD_MAX)).read_until(b'\n', &mut first);
+        let mut head = BufReader::new((&mut f).take(HEAD_MAX));
+        let _ = head.read_until(b'\n', &mut first);
+        READ_BYTES.with(|b| b.set(b.get() + HEAD_MAX - head.get_ref().limit()));
         // Final only once whole: a row still being written is read again next time.
         r.head = first.ends_with(b"\n");
         r.started = serde_json::from_slice::<Value>(&first).ok().as_ref().and_then(row_secs);
     }
-    let (mut usage, mut assistant, mut last) = (None, None, None);
-    for l in super::tail(&mut f, len, TAIL_MAX).iter().rev() {
-        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
-        if last.is_none() {
-            last = row_secs(&v);
-        }
-        if usage.is_none() && v["message"]["usage"].is_object() {
-            let u = &v["message"]["usage"];
-            usage = Some(
-                [
-                    "input_tokens",
-                    "output_tokens",
-                    "cache_creation_input_tokens",
-                    "cache_read_input_tokens",
-                ]
-                .iter()
-                .map(|k| n(&u[k]))
-                .sum(),
-            );
-        }
-        if assistant.is_none() && v["type"] == "assistant" {
-            assistant = Some(v["isApiErrorMessage"] == true);
-        }
-        if usage.is_some() && assistant.is_some() && last.is_some() {
-            break;
-        }
-    }
+    let (usage, assistant, last) = newest(&mut f, len);
     // Not `last.or(r.last)`: a window with no timestamped row falls back to the mtime, and a
     // warm cache must say what a fresh read says.
     r.last = last;
@@ -663,6 +649,52 @@ fn read_rows(p: &Path, len: u64, old: Option<&Rows>) -> Rows {
         r.api_error = e;
     }
     r
+}
+
+/// The newest usage row's tokens, the newest assistant row's API error flag and the newest
+/// row timestamp, in the first window of [`TAIL_STEPS`] that holds all three, else in the
+/// last. A window's whole rows are the newest rows of any larger one, its cut first row
+/// dropped as [`super::tail`] drops it, so a window that holds all three says what
+/// `TAIL_MAX` says (#2876).
+fn newest(f: &mut File, len: u64) -> (Option<u64>, Option<bool>, Option<u64>) {
+    let mut found = (None, None, None);
+    for cap in TAIL_STEPS {
+        found = (None, None, None);
+        // what [`super::tail`] reads: the window and the byte before it
+        READ_BYTES.with(|b| b.set(b.get() + cap.min(len) + u64::from(len > cap)));
+        for l in super::tail(f, len, cap).iter().rev() {
+            let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
+            let (usage, assistant, last) = &mut found;
+            if last.is_none() {
+                *last = row_secs(&v);
+            }
+            if usage.is_none() && v["message"]["usage"].is_object() {
+                let u = &v["message"]["usage"];
+                *usage = Some(
+                    [
+                        "input_tokens",
+                        "output_tokens",
+                        "cache_creation_input_tokens",
+                        "cache_read_input_tokens",
+                    ]
+                    .iter()
+                    .map(|k| n(&u[k]))
+                    .sum(),
+                );
+            }
+            if assistant.is_none() && v["type"] == "assistant" {
+                *assistant = Some(v["isApiErrorMessage"] == true);
+            }
+            if let (Some(_), Some(_), Some(_)) = found {
+                return found;
+            }
+        }
+        // this window held the whole file
+        if cap >= len {
+            break;
+        }
+    }
+    found
 }
 
 /// The session's `subagents/` dir: `<sid>/` beside the transcript the board reads

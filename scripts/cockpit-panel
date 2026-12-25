@@ -70,7 +70,9 @@ elif [ "$#" -gt 0 ]; then
 fi
 # Opened from the board, the outcome is the board's note on its return rather
 # than a status-line message; the board keeps a line starting with ✕ until a key.
-said() {                      # <ok|fail> <text>
+said() {                      # [-b <secs>] <ok|fail> <text>
+    local b=''
+    [ "$1" != -b ] || { b=$2; shift 2; }
     local how=$1 text=$2
     if [ -n "${COCKPIT_PANEL_NOTE:-}" ]; then
         [ "$how" = ok ] || text="✕ $text"
@@ -79,7 +81,7 @@ said() {                      # <ok|fail> <text>
         printf '%s\n' "$text" > "$COCKPIT_PANEL_NOTE" 2>/dev/null
     else
         # The pane's command, a path or a pane id, shown as written (#1096).
-        say_to "$CLIENT" "$text"
+        say_to ${b:+-b "$b"} "$CLIENT" "$text"
     fi
 }
 # The messages outside a paste; under COCKPIT_READONLY they go to the log only.
@@ -109,7 +111,9 @@ spid=$(tmux display -p '#{pid}' 2>/dev/null) saved='' dropped=''
 case "$spid" in ''|*[!0-9]*) ;; *) saved="$HDIR/$spid-${PANE#%}.state" ;; esac
 if [ -n "$saved" ] && [ -d "$HDIR" ]; then
     # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it
-    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' \) -mmin +1440 \
+    # and a text tmux did not take as <same>-<time>-<pid>-<k>.unsent (#2875)
+    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.unsent' \) \
+        -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
     # This server's other panes: one that is gone can never be brought back.
     for s in "$HDIR/$spid-"*.state; do
@@ -128,7 +132,7 @@ if [ -n "$saved" ] && [ -d "$HDIR" ]; then
             124) log "label %$n gave no answer within its bound; its hidden panel stays"
                  continue ;;
         esac
-        rm -f "$s" "${s%.state}.wd" && dropped="$dropped %$n"
+        rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" && dropped="$dropped %$n"
     done
 fi
 # A private 0700 directory: a name beside a mktemp file in a shared /tmp is
@@ -136,7 +140,78 @@ fi
 # fresh dir of the user's own, as the trap removes it: a refusal ends the panel as a failed
 # mktemp does (#947), and says which check refused.
 d=''
-panel_rm() { rm -rf "$d"; }
+# #2875: a text that is not sent stays the user's. act() moves each action's text to
+# $d/unsent.<k> before its checks (a rename: no space needed, its 0600 kept), and a send that went
+# through removes it and every other copy of the same text. Every way out (the plain exit, ^C,
+# HUP, TERM, a binary that fails to come back) loads each file left into a tmux buffer of its own
+# name before the folder goes: buffer-limit drops only automatically named buffers (tmux(1),
+# BUFFERS), so it lasts until the server ends. Each tmux call here is bounded, with a KILL 1 s
+# after its TERM, as the trap's children ignore TERM; after a load tmux left unanswered the note
+# is not sent to tmux at all. A text tmux does not take goes to $HDIR, which the one-day sweep
+# clears, or stays where it is when the server's pid is unknown. The note leads with where the
+# text went, as the status line cuts a long one: "cockpit: not sent, text in tmux buffer <name>:
+# <why>". unsent_why holds each text's why, the default until a check answers.
+UNSENT_WHY='the panel closed before the send was done'
+unsent_k=0 unsent_why=() panel_exit='' textkeep=''
+# #2875: whether the last send went through, so the way out does not call it not sent
+sent_ok=''
+panel_rm() {
+    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest
+    # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
+    [ -n "$d" ] || return 0
+    for x in "$d"/unsent.* ${textkeep:+"$textkeep"}; do
+        [ -s "$x" ] || continue
+        k=${x##*.}; [ "$x" != "$textkeep" ] || k=$unsent_k
+        # the note gives the newest text's why
+        [ "$k" -lt "$wk" ] || { wk=$k; why=${unsent_why[$k]:-$UNSENT_WHY}; }
+        name="cockpit-unsent-${PANE#%}-$(date +%s)-$$-$k"
+        # once tmux left one load unanswered, the rest are not asked: each would wait as long
+        rc=124
+        if [ -z "$silent" ]; then
+            bound -k 1 "$FAULT_BOUND" tmux load-buffer -b "$name" - < "$x" 2>/dev/null; rc=$?
+        fi
+        if [ "$rc" -eq 0 ]; then
+            log "the unsent text of $PANE: kept in tmux buffer $name"
+            bufs+=("$name")
+            rm -f -- "$x"
+            continue
+        fi
+        # 124 for timeout's TERM, 137 for its KILL
+        case $rc in 124 | 137) silent=1 ;; esac
+        dest="$HDIR/$spid-${PANE#%}-$(date +%s)-$$-$k.unsent"
+        if [ -z "$saved" ] || ! mkdir -p "$HDIR" 2>/dev/null || ! chmod 700 "$HDIR" 2>/dev/null ||
+            ! mv -f -- "$x" "$dest"; then
+            dest=$x
+        fi
+        log "the unsent text of $PANE: tmux did not take it, kept in $dest"
+        keeps+=("$dest")
+    done
+    case ${#bufs[@]} in
+        0) ;;
+        1) where="text in tmux buffer ${bufs[0]}" ;;
+        *) where="${#bufs[@]} texts in tmux buffers ${bufs[*]}" ;;
+    esac
+    case ${#keeps[@]} in
+        0) ;;
+        1) where="${where:+$where, }text kept in ${keeps[0]}" ;;
+        *) where="${where:+$where, }${#keeps[@]} texts kept in ${keeps[*]}" ;;
+    esac
+    if [ -n "$where" ]; then
+        x="cockpit: not sent, $where: $why${panel_exit:+; $panel_exit}"
+        [ -z "$sent_ok" ] || x="cockpit: sent; an earlier $where: $why${panel_exit:+; $panel_exit}"
+        if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+            log "not said, as tmux did not answer: $x"
+        else
+            said -b "$FAULT_BOUND" fail "$x"
+        fi
+    fi
+    for x in "$d"/* "$d"/.[!.]*; do
+        for k in ${keeps[@]+"${keeps[@]}"}; do [ "$x" = "$k" ] && continue 2; done
+        rm -rf -- "$x"
+    done
+    # the folder goes unless a kept text is still in it
+    if [ "${#keeps[@]}" -eq 0 ]; then rm -rf "$d"; else rmdir -- "$d" 2>/dev/null || :; fi
+}
 cleanup_traps panel_rm
 own_tmpdir d || { tell "cockpit: no temp dir for the panel (own_tmpdir: $own_tmpdir_why)"
     exit 1; }
@@ -146,7 +221,7 @@ buf="cockpit-panel-$$"
 # The action, run the way the binary asked; `last` says how it went, for a resume.
 act() {
     # One line, `<verb> <pane-id>`; see cockpit-board for why the read is shaped so.
-    local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' err n i rc
+    local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
     [ -z "$rest" ] || bad=1
@@ -167,58 +242,96 @@ act() {
         last="failed:COCKPIT_READONLY is set; nothing sent"
         return 0
     fi
-    # The answer was written for what the pane ran at capture time; a Claude Code
-    # that exited since would take the prose as shell input.
-    read -r want 2>/dev/null < "$f.cmd"
-    now=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
-    if [ -z "$want" ] || [ "$now" != "$want" ]; then
-        said fail "cockpit: the pane now runs ${now:-nothing}, not ${want:-?}; nothing sent"
-        log "$target now runs [$now], not [$want]; nothing sent"
-        last="failed:the pane now runs ${now:-nothing}, not ${want:-?}"
-        return 0
+    # a new send: the way out's word on the last one is not yet known
+    sent_ok=''
+    # #2875: the text is the popup's until it is sent (panel_rm)
+    unsent_k=$((unsent_k + 1)); txt="$d/unsent.$unsent_k"
+    # sent_log reads both, so a refusal here is logged under set -u
+    n=0 how='set aside'
+    if ! mv -f -- "$f.text" "$txt"; then
+        # the run ends here, so the loop's next turn does not remove the text: panel_rm keeps it
+        textkeep=$f.text
+        refused "its text could not be set aside in the panel's folder"
+        return 1
     fi
-    # The same command in another folder is another session or repo (#1344). The folder is the
-    # pane's work folder, the board's (pane_workdir, #2247). A pane gone since the check above
-    # has none, and is named as gone; a cockpit-tui workdir that timed out or failed is named so
-    # (#2640).
-    nwd=$(pane_workdir "$target"); rc=$?
-    if [ "$rc" -ne 0 ]; then
-        why=$(pane_no_dir "$rc" "$target")
-        said fail "cockpit: $why; nothing sent"
-        log "$target: $why; nothing sent"
-        last="failed:$why"
-        return 0
-    fi
-    if [ "$nwd" != "$wd" ]; then
-        said fail "cockpit: the pane's folder is now ${nwd:-?}, not ${wd:-?}; nothing sent"
-        log "$target folder is now [$nwd], not [$wd]; nothing sent"
-        last="failed:the pane's folder is now ${nwd:-?}, not ${wd:-?}"
-        return 0
+    # an older copy of the same text is no longer the one to keep
+    for x in "$d"/unsent.*; do
+        [ "$x" = "$txt" ] || ! cmp -s -- "$x" "$txt" || rm -f -- "$x"
+    done
+    n=$(strip | wc -m)
+    if [ -n "$cid" ]; then
+        # #2875: the panel opened on a claude its hooks named and in front of its terminal, so it
+        # pastes into that claude in the same session while it is still in front, whatever its
+        # folder now: a working claude moves its folder with each cd.
+        how='same claude'
+        why=$(claude_ask "$target" "$cid"); rc=$?
+        [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc" "$target")
+        if [ "$rc" -ne 0 ]; then
+            refused "$why"
+            return 0
+        fi
+    else
+        how='old checks'
+        # The answer was written for what the pane ran at capture time; a Claude Code
+        # that exited since would take the prose as shell input.
+        read -r want 2>/dev/null < "$f.cmd"
+        now=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
+        if [ -z "$now" ]; then
+            # no command: a pane gone, when tmux lists its panes without it, or tmux silent
+            if why=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null) &&
+                ! printf '%s\n' "$why" | grep -qxF -- "$target"; then
+                why="the pane $target is gone"
+            else
+                why="tmux did not say what the pane $target runs"
+            fi
+            refused "$why"
+            return 0
+        fi
+        if [ -z "$want" ] || [ "$now" != "$want" ]; then
+            refused "the pane now runs $now, not ${want:-?}" "it now runs [$now], not [$want]; nothing sent"
+            return 0
+        fi
+        # The same command in another folder is another session or repo (#1344). The folder is the
+        # pane's work folder, the board's (pane_workdir, #2247). A pane gone since the check above
+        # has none, and is named as gone; a cockpit-tui workdir that timed out or failed is named so
+        # (#2640).
+        nwd=$(pane_workdir "$target"); rc=$?
+        if [ "$rc" -ne 0 ]; then
+            refused "$(pane_no_dir "$rc" "$target")"
+            return 0
+        fi
+        if [ "$nwd" != "$wd" ]; then
+            refused "the pane's folder is now ${nwd:-?}, not ${wd:-?}" \
+                "its folder is now [$nwd], not [$wd]; nothing sent"
+            return 0
+        fi
     fi
     if ! err=$(strip | tmux load-buffer -b "$buf" - 2>&1); then
-        log "load-buffer failed for $target: ${err:-no error text}"
-        said fail "cockpit: could not load the paste buffer; nothing sent to $(label_ask "$target")"
-        last="failed:could not load the paste buffer"
+        refused "could not load the paste buffer for $(label_ask "$target")" \
+            "load-buffer failed: ${err:-no error text}"
         return 0
     fi
     # -p brackets the paste when the program asked for it; -d drops the buffer after.
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
+    # a hangup from here to the rm below finds the text kept, though it may have arrived
+    unsent_why[unsent_k]="the panel closed as the text was pasted, so it may have arrived"
     if ! err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1); then
         tmux delete-buffer -b "$buf" 2>/dev/null
-        log "paste-buffer failed for $target: ${err:-no error text}"
         lbl=$(label_ask "$target")
-        said fail "cockpit: could not paste into $lbl; nothing sent"
-        last="failed:could not paste into $lbl"
+        refused "could not paste into $lbl" "paste-buffer failed: ${err:-no error text}"
         return 0
     fi
+    # #2875: this text went, and an older copy of it went when it was set aside
+    rm -f -- "$txt"
     last=ok
+    sent_log ok
+    sent_ok=1
     # #365 child 5: the refs went with this text, so the basket is spent; cleared
     # only when it still holds what was sent (a viewer may have added since)
     if [ -s "$f.basket" ] && ! basket_clear "$target" "$f.basket"; then
         log "the basket of $target changed since the send; kept"
     fi
     if [ "$verb" != send ]; then
-        n=$(strip | wc -m)
         said ok "cockpit: inserted $((n)) chars into $(label_ask "$target")"
         return 0
     fi
@@ -234,7 +347,43 @@ act() {
     return 0
 }
 # Stripped again on the way: the binary already did, but this is what reaches the pane.
-strip() { LC_ALL=C tr -d '\000-\010\013-\037\177' < "$f.text"; }
+strip() { LC_ALL=C tr -d '\000-\010\013-\037\177' < "$txt"; }
+txt=''   # the text act() moved aside, unsent.<k>
+# #2875: cockpit-tui panel-claude, bounded as workdir is: the claude the pane runs as the panel
+# opens, or with that line, whether it still runs it at the send, its why on stdout when not.
+PANEL_CLAUDE_BOUND=3
+claude_ask() {                # <pane> [<seen>]
+    bound "$PANEL_CLAUDE_BOUND" "$BIN" panel-claude "$@" </dev/null 2>/dev/null
+}
+# Why claude_ask gave no answer, from its status: past its bound is a refusal, never a yes.
+claude_no() {                 # <status> <pane>
+    case $1 in
+        4) printf 'the pane %s is gone' "$2" ;;
+        3) printf 'tmux did not say which claude the pane %s runs' "$2" ;;
+        124) printf 'cockpit-tui panel-claude took over %s s for the pane %s' \
+                 "$PANEL_CLAUDE_BOUND" "$2" ;;
+        # as pane_no_dir's 5: a board at TUI_MIN built before panel-claude exits 2 for it
+        *) stale_fix
+           printf 'cockpit-tui panel-claude did not answer as the plugin needs for the pane %s: %s' \
+               "$2" "$REPLY" ;;
+    esac
+}
+# #2875: a refused send: the log says why at once; panel_rm puts the text in a buffer on the
+# way out and says why there.
+refused() {                   # <why> [<log words>]
+    last="failed:$1"
+    sent_log "${2:-$1; nothing sent}"
+    unsent_why[unsent_k]=$1
+    sent_ok=''
+}
+# #2875: one log line per send: the pane, the verb, the characters, which test it took, and ok or
+# why. Never the text.
+# Control characters in a folder's name are written as escapes, so the line stays one line.
+sent_log() {
+    local s=${1//\\/\\\\}
+    s=${s//$'\n'/\\n}; s=${s//$'\t'/\\t}; s=${s//$'\r'/\\r}
+    log "send $target: $verb, $n chars, $how: $(printf '%s' "$s" | LC_ALL=C tr '\000-\037\177' '?')"
+}
 
 # Steps stay open across actions: the binary leaves $f.state beside the action
 # line and is run again on it, in this same popup, until it exits with none.
@@ -259,6 +408,20 @@ else
     wd=$(pane_workdir "$PANE"); rc=$?
     [ "$rc" -eq 0 ] || { tell "cockpit: $(pane_no_dir "$rc" "$PANE")"; exit 0; }
 fi
+# #2875: the claude the answer is for, read before the panel's first paint: a resumed panel's is
+# the one it was opened on, kept beside its state as its folder is. A hide from before #2875
+# keeps none, so its send takes the checks of the command and the folder, as a pane does whose
+# claude its hooks did not name.
+cid='' cidf=${saved:+${saved%.state}.claude}
+if [ "${#resume[@]}" -gt 0 ]; then
+    if [ -f "$cidf" ] && mv -f "$cidf" "$d/resume.claude" 2>/dev/null; then
+        IFS= read -r cid < "$d/resume.claude"
+    fi
+    [ -n "$cid" ] || log "no claude kept with the hidden panel of $PANE; its send takes the old checks"
+else
+    cid=$(claude_ask "$PANE"); rc=$?
+    [ "$rc" -eq 0 ] || { tell "cockpit: $(claude_no "$rc" "$PANE")"; exit 0; }
+fi
 # the pane keeps one hidden panel: an ask opened beside it is told, so its ^Z refuses
 taken=''; [ "${#ask[@]}" -gt 0 ] && [ -n "$kept" ] && taken=1
 tui_glyphs   # #293: the binary reads only the env
@@ -282,7 +445,13 @@ while :; do
         exec "$BIN" panel "$PANE" ${resume[@]+"${resume[@]}"} ${ask[@]+"${ask[@]}"} 2>>"$LOG"
     ) || {
         rc=$?
-        tell "cockpit: the panel exited $rc — see $LOG"
+        # #2875: with a text unsent, panel_rm's note says this too, as one line overwrites another
+        if compgen -G "$d/unsent.*" > /dev/null; then
+            panel_exit="the panel exited $rc — see $LOG"
+            log "$panel_exit"
+        else
+            tell "cockpit: the panel exited $rc — see $LOG"
+        fi
         exit 0
     }
     rm -f "$d/resume"; dropped='' ask=()
@@ -297,6 +466,9 @@ while :; do
         fi
         if [ -n "$saved" ] && mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && mv -f "$f.state" "$saved"; then
             # the folder it was opened on goes with it (#1344)
+            rm -f "$cidf"
+            [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
+                log "could not keep the claude of the hidden panel of $PANE at [$cidf]"
             printf '%s' "$wd" > "$wdf" 2>/dev/null ||
                 log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
             # The key bound with the note "cockpit: panel", read from the binding as the
@@ -307,7 +479,12 @@ while :; do
             hk=$(cockpit_noted_key panel @cockpit_panel_bound)
             if [ -n "$hk" ]; then hk="prefix $hk"; else hk="the panel key"; fi
             msg="cockpit: hidden · $hk on $(label_ask "$PANE") brings it back"
-            if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+            # #2875: a step a refusal left is not in the hidden state once Esc left the steps, so
+            # panel_rm keeps it as for any exit, and its one note ends with this line
+            if compgen -G "$d/unsent.*" > /dev/null; then
+                panel_exit=${msg#cockpit: }
+                log "$msg"
+            elif [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
                 log "readonly, not said: $msg"
             else said ok "$msg"; fi
         else
