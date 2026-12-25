@@ -29,7 +29,8 @@ pub struct Choice {
 }
 
 /// The ask `use_id`, read from its `input`: `None` on any missing or mistyped field,
-/// never a panic. Only `preview` may be absent; counts are not checked.
+/// never a panic. Only `preview` and `multiSelect` may be absent (a missing `multiSelect` is
+/// `false`, #2855); counts are not checked.
 pub fn parse(use_id: &str, input: &Value) -> Option<Ask> {
     let questions = input["questions"].as_array()?.iter().map(read_question).collect::<Option<_>>()?;
     Some(Ask {
@@ -42,7 +43,11 @@ fn read_question(q: &Value) -> Option<Question> {
     Some(Question {
         text: q["question"].as_str()?.to_string(),
         header: q["header"].as_str()?.to_string(),
-        multi: q["multiSelect"].as_bool()?,
+        // Claude Code's tool reference calls multiSelect optional, and real asks leave it out (#2855)
+        multi: match q.get("multiSelect") {
+            None => false,
+            Some(m) => m.as_bool()?,
+        },
         options: q["options"].as_array()?.iter().map(read_choice).collect::<Option<_>>()?,
     })
 }
@@ -105,7 +110,7 @@ mod tests {
     }
 
     /// #1504: each field missing, then each of the wrong type, is no ask; so is input
-    /// of the wrong shape. A missing preview is the one field that may be absent.
+    /// of the wrong shape. A missing preview and a missing multiSelect may be absent (#2855).
     #[test]
     fn a_missing_or_mistyped_field_gives_no_ask() {
         let opt = json!({"label": "Yes", "description": "go on", "preview": "p"});
@@ -122,7 +127,15 @@ mod tests {
             let (mut gone, mut bad) = (q.clone(), q.clone());
             gone.as_object_mut().unwrap().remove(k);
             bad[k] = json!(7);
-            rows.push((format!("no {k}"), input(gone)));
+            if k == "multiSelect" {
+                // #2855: optional in Claude Code's tool reference, so a missing one is a single-select
+                assert!(
+                    !parse("u", &input(gone)).unwrap().questions[0].multi,
+                    "a question with no multiSelect"
+                );
+            } else {
+                rows.push((format!("no {k}"), input(gone)));
+            }
             rows.push((format!("{k} a number"), input(bad)));
         }
         for k in ["label", "description", "preview"] {
