@@ -19535,8 +19535,8 @@ is "while tree_diff still counts the change" "1" \
 # #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
 # which runs each through git(). The real revdiff in a private pane, on the repo above with a
 # smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
-# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte, which git config's
-# regex misses in a UTF-8 locale. The embedded file changes at its size under an old mtime, so a
+# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte. The embedded file
+# changes at its size under an old mtime, so a
 # git status inside that repo hashes it through its filter. CI installs no revdiff: there these
 # rows skip.
 if ! command -v revdiff >/dev/null 2>&1; then
@@ -28043,6 +28043,84 @@ case "$(kb_cap)" in
 kb_gone "$KBW"
 is "and nothing was written" "" "$(cat "$KG/act" 2>/dev/null)$(cat "$KG/act.expect" 2>/dev/null)"
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
+fi
+
+echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
+# The real wrapper and binary on a private server, from the key: R on the header of session h, y on
+# its question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
+# bash named claude holding a session of its own, its transcript under the account .claude-2 in the
+# block's HOME, and its hooks' marks: h:1 and h:2 are done, h:1 with a draft mark of 0 and h:2 with
+# none, so a yes to its unsent text goes with it; h:3 runs a turn, and h:4 is done with a mark of 1,
+# typed text. The claude a restart starts, COCKPIT_CLAUDE, writes its arguments and the new
+# claude's mark, as its SessionStart would, and waits. The board opens in a session of its own.
+if need_tmux "R on a session header"; then :; else
+RH="cockpit-rh-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
+mkdir -p "$RHD/state" "$RHD/managed" "$RHD/w" "$RHD/.claude-2"
+cp /bin/bash "$RHD/claude"
+printf '%s\n' 'sleep 3600; :' > "$RHD/hold.sh"
+printf '%s\n' '#!/bin/sh' "printf '%s\\n' \"\$*\" > $(tq "$RHD")/resumed-\"\${TMUX_PANE#%}\"" \
+    "$(tq "$TMUX_REAL") -S \"\${TMUX%%,*}\" set-option -p -t \"\$TMUX_PANE\" @cockpit_claude_pid 9:99" \
+    'exec sleep 3600' > "$RHD/zzclaude"
+chmod +x "$RHD/zzclaude"
+rhslug=$(printf '%s' "$RHD/w" | sed 's/[^A-Za-z0-9-]/-/g')
+mkdir -p "$RHD/.claude-2/projects/$rhslug"
+"$TMUX_REAL" -L "$RH" -f /dev/null new-session -d -s h -x 120 -y 40 'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$RH" new-session -d -s b -x 120 -y 40 'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$RH" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" \; set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+rh_mark() {                   # <pane>: its claude as @cockpit_claude_pid names it, <pid>:<start>
+    local pid s f
+    pid=$("$TMUX_REAL" -L "$RH" display -p -t "$1" '#{pane_pid}' 2>/dev/null)
+    s=$(cat "/proc/$pid/stat" 2>/dev/null); s=${s##*) }
+    read -ra f <<< "$s"
+    printf '%s:%s' "$pid" "${f[19]:-}"
+}
+RHP=() RHS=()
+for n in 1 2 3 4; do
+    p=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t h: -c "$RHD/w" \
+        "exec $(tq "$RHD/claude") $(tq "$RHD/hold.sh")")
+    until_out claude "$TMUX_REAL" -L "$RH" display -p -t "$p" '#{pane_current_command}' >/dev/null
+    s="0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6$n"
+    : > "$RHD/.claude-2/projects/$rhslug/$s.jsonl"
+    "$TMUX_REAL" -L "$RH" set -p -t "$p" @cockpit_session "$s" \; set -p -t "$p" @panestate done \; \
+        set -p -t "$p" @cockpit_cfg "$RHD/.claude-2" \; set -p -t "$p" @cockpit_resume_dir "$RHD/w" \; \
+        set -p -t "$p" @cockpit_claude_pid "$(rh_mark "$p")" >/dev/null 2>&1
+    RHP+=("$p") RHS+=("$s")
+done
+"$TMUX_REAL" -L "$RH" set -p -t "${RHP[0]}" @cockpit_draft "0 $(rh_mark "${RHP[0]}")" \; \
+    set -p -t "${RHP[2]}" @panestate running \; \
+    set -p -t "${RHP[3]}" @cockpit_draft "1 $(rh_mark "${RHP[3]}")" >/dev/null 2>&1
+rhpid() { "$TMUX_REAL" -L "$RH" display -p -t "$1" '#{pane_pid}' 2>/dev/null; }
+rhran() { [ -e "$RHD/resumed-${1#%}" ] && echo yes || echo no; }
+RHWAS=("$(rhpid "${RHP[0]}")" "$(rhpid "${RHP[1]}")" "$(rhpid "${RHP[2]}")" "$(rhpid "${RHP[3]}")")
+RHENV="env HOME=$(tq "$RHD") XDG_STATE_HOME=$(tq "$RHD/state") COCKPIT_MANAGED_DIR=$(tq "$RHD/managed") \
+COCKPIT_CLAUDE=$(tq "$RHD/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") COCKPIT_LOG=$(tq "$RHD/tui.log")"
+RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
+    "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
+rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
+until_cap "$RH" "$RHW" '*board · 4 agents*' || bad "the board opens on four claudes" "board · 4 agents" "$(rh_cap)"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" g R
+rhask="R on the header asks about its two idle claudes and counts the busy one"
+if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
+    case "$(rh_cap)" in
+        *'1 busy'*) ok "$rhask" ;;
+        *) bad "$rhask" "Skipped: 1 busy, ..." "$(rh_cap)" ;;
+    esac
+else
+    bad "$rhask" "Restart 2 idle claudes in h? ..." "$(rh_cap)"
+fi
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
+POLLS=300 until_cap "$RH" "$RHW" '*2 of 2 restarted*' ||
+    bad "y restarts both, and the board comes back with the note" "✓ cockpit: 2 of 2 restarted" "$(rh_cap)"
+rhnew() { [ "$(rhpid "$1")" != "$2" ] && echo new || echo same; }
+is "the two idle claudes each run a new process, resumed on their own sessions" \
+    "new new|--resume ${RHS[0]}|--resume ${RHS[1]}" \
+    "$(rhnew "${RHP[0]}" "${RHWAS[0]}") $(rhnew "${RHP[1]}" "${RHWAS[1]}")|$(cat "$RHD/resumed-${RHP[0]#%}" 2>/dev/null)|$(cat "$RHD/resumed-${RHP[1]#%}" 2>/dev/null)"
+is "the busy one and the one with typed text run as they ran" "${RHWAS[2]} ${RHWAS[3]}|no no" \
+    "$(rhpid "${RHP[2]}") $(rhpid "${RHP[3]}")|$(rhran "${RHP[2]}") $(rhran "${RHP[3]}")"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" q
+"$TMUX_REAL" -L "$RH" kill-server >/dev/null 2>&1
+unset RHW RHENV
 fi
 
 echo "== the ask popup (#1506): a opens it on a waiting ask, jumps elsewhere, closes when answered, ↵ jumps =="

@@ -750,7 +750,10 @@ fn the_footer_lists_only_keys_the_dispatch_accepts() {
             let a = board::action(KeyEvent::new(code, KeyModifiers::NONE), list).unwrap_or_else(|| panic!("{k} {verb} is not bound"));
             if let Act::Extra(c) = a {
                 let e = board::extra(c).unwrap();
-                assert!(matches!(focus, Focus::Agent(_)) && e.label == verb, "{k} {verb} runs {a:?}");
+                assert!(
+                    (matches!(focus, Focus::Agent(_)) || e.head.is_some()) && e.label == verb,
+                    "{k} {verb} runs {a:?}"
+                );
                 continue;
             }
             let row = KEYS.iter().find(|r| r.acts.contains(&a) && r.on.shown(list)).unwrap();
@@ -2174,6 +2177,7 @@ fn the_footer_follows_the_focus() {
             "= open all",
             "n p sessions",
             "/ find",
+            "R restart",
             "? keys",
             "q close"
         ]
@@ -2458,9 +2462,12 @@ fn the_footer_and_the_help_list_the_extras() {
         let at = |k: &str| ks.iter().position(|(x, _)| x == k).unwrap();
         assert!(at("i") < at("x") && at("x") < at("?"), "{ks:?}");
     }
+    // #2671: a header lists only the extras that act on it
     let head = board::hints(&g, true, Focus::Head(false));
     assert!(
-        EXTRAS.iter().all(|e| !head.iter().any(|(k, _)| *k == e.key.to_string())),
+        EXTRAS
+            .iter()
+            .all(|e| e.head.is_some() == head.iter().any(|(k, _)| *k == e.key.to_string())),
         "{head:?}"
     );
 }
@@ -2563,6 +2570,7 @@ fn asked(text: &str, words: &'static str) -> Option<board::ConfirmAsk> {
     Some(board::ConfirmAsk {
         text: text.into(),
         yes: Some(words),
+        targets: None,
     })
 }
 
@@ -2578,13 +2586,15 @@ fn the_unsent_and_background_question_shows_whole_at_76_columns() {
     let ps = named();
     let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
     let c = board::Confirm {
-        id: "%3".into(),
+        targets: vec![board::Target {
+            pane: "%3".into(),
+            expect: None,
+            yes: Some("text background"),
+        }],
         verb: "switch",
         yes: "switch",
         title: "switch api:0 · server".into(),
         ask: BOTH_ASK.into(),
-        covers: Some("text background"),
-        expect: None,
         reading: None,
     };
     assert_eq!(c.exit().yes.as_deref(), Some("text background"));
@@ -2659,7 +2669,7 @@ fn the_restart_question_names_what_is_lost_and_its_yes_covers_it() {
     let key = " It starts without --verbose, the env ANTHROPIC_API_KEY.";
     let none = Vec::<String>::new;
     let changes = || vec!["--verbose".to_string(), "the env ANTHROPIC_API_KEY".to_string()];
-    let ask = |text: String, yes: Option<&'static str>| board::ConfirmAsk { text, yes };
+    let ask = |text: String, yes: Option<&'static str>| board::ConfirmAsk { text, yes, targets: None };
     assert_eq!(board::ask_before_resume(&done, Draft::Empty, none()), ask(head.clone(), None));
     for d in [Draft::Typed, Draft::Unknown, Draft::Other] {
         assert_eq!(board::ask_before_resume(&done, d, none()), ask(head.clone(), Some("text")), "{d:?}");
@@ -2698,13 +2708,15 @@ fn the_longest_restart_question_shows_whole_or_not_at_all() {
         vec!["--verbose".into(), "bypassPermissions".into(), "the env ANTHROPIC_API_KEY".into()],
     );
     let c = board::Confirm {
-        id: "%3".into(),
+        targets: vec![board::Target {
+            pane: "%3".into(),
+            expect: None,
+            yes: ask.yes,
+        }],
         verb: "restart",
         yes: "restart",
         title: format!("restart · {}", p.full_label().spelled("·")),
         ask: ask.text.clone(),
-        covers: ask.yes,
-        expect: None,
         reading: None,
     };
     let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
@@ -2852,6 +2864,7 @@ fn y_writes_the_verb_and_the_expected_name() {
         offered: |_| true,
         not_here: "",
         reads: false,
+        head: None,
     };
     assert!(board::Confirm::open(&r, &id(&ps, "%3")).unwrap().is_none());
     assert_eq!(
@@ -2865,7 +2878,7 @@ fn y_writes_the_verb_and_the_expected_name() {
     // the expected value lands beside the action file, as one line
     let d = scratch("expect-y");
     let f = d.join("act");
-    cockpit_tui::panel::action::write_expect(&f, c.expect.as_deref().unwrap()).unwrap();
+    cockpit_tui::panel::action::write_expect(&f, c.exit().expect.as_deref().unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(d.join("act.expect")).unwrap(), "%3 @3\n");
 }
 
@@ -2897,6 +2910,7 @@ fn a_confirm_read_off_the_key_loop_fills_once_its_answer_lands() {
         Ok(Some(board::ConfirmAsk {
             text: "Restart anyway?".into(),
             yes: Some("background"),
+            targets: None,
         }))
     };
     assert_eq!(
@@ -2910,7 +2924,7 @@ fn a_confirm_read_off_the_key_loop_fills_once_its_answer_lands() {
     assert_eq!(board::land(&mut c, 2, asked(), Some("%3")), board::Landed::Asks);
     let o = c.unwrap();
     assert_eq!(
-        (o.ask.as_str(), o.covers, o.reading.is_none(), o.shown(t)),
+        (o.ask.as_str(), o.targets[0].yes, o.reading.is_none(), o.shown(t)),
         ("Restart anyway?", Some("background"), true, true)
     );
     assert_eq!(board::confirm_hints(&o)[0].0, "y", "y once the question shows");
@@ -3090,7 +3104,10 @@ fn two_windows_with_one_name_expect_different_ids() {
         (ca.ask.as_str(), cb.ask.as_str()),
         ("kill pane api:1 · one?", "kill pane api:2 · two?")
     );
-    assert_eq!((ca.expect.as_deref(), cb.expect.as_deref()), (Some("%8 @8"), Some("%9 @9")));
+    assert_eq!(
+        (ca.exit().expect.as_deref(), cb.exit().expect.as_deref()),
+        (Some("%8 @8"), Some("%9 @9"))
+    );
 }
 
 /// #1407: the kill's question names the pane by its label, `session:window · title`, never
@@ -3850,7 +3867,10 @@ fn o_writes_resume_and_the_session_id() {
 fn x_is_offered_on_an_ended_agent() {
     let p = ended("%3", SID);
     assert!((kill().offered)(&p) && board::refused(kill(), &p).is_none());
-    assert_eq!(board::Confirm::open(kill(), &p).unwrap().unwrap().expect.as_deref(), Some("%3 @3"));
+    assert_eq!(
+        board::Confirm::open(kill(), &p).unwrap().unwrap().exit().expect.as_deref(),
+        Some("%3 @3")
+    );
 }
 
 /// #460: a tile's title names the bound job, `→ <job>`, in place of its title.
