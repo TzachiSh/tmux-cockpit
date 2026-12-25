@@ -742,8 +742,22 @@ impl Rig {
     }
 
     /// #2671: the board's R pressed on `pane` ([`cockpit_tui::board::restart_ask`]), in this
-    /// process, with the variables [`Rig::restart_env`] gives the command, each put back after.
+    /// process ([`Rig::in_env`]).
     fn press(&self, pane: &cockpit_tui::data::Pane) -> Result<Option<cockpit_tui::board::ConfirmAsk>, String> {
+        self.in_env(|| cockpit_tui::board::restart_ask(pane))
+    }
+
+    /// #2671: the board's R pressed on the list header of session `t`, the rig's, over `panes`
+    /// in list order, the board opened from `opener` ([`cockpit_tui::board::header_restart_ask`]).
+    fn press_head(&self, panes: Vec<cockpit_tui::data::Pane>, opener: &str) -> Result<cockpit_tui::board::Confirm, String> {
+        let e = cockpit_tui::board::extra('R').unwrap();
+        let head = e.head.expect("R acts on a header");
+        self.in_env(|| head(e, "t", panes, opener))
+    }
+
+    /// #2671: `f` in this process with the variables [`Rig::restart_env`] gives the command, each
+    /// put back after.
+    fn in_env<T>(&self, f: impl FnOnce() -> T) -> T {
         let state = self.dir.join("state");
         let managed = self.dir.join("managed");
         std::fs::create_dir_all(&state).unwrap();
@@ -774,7 +788,7 @@ impl Rig {
         for k in ["TMUX", "TMUX_PANE"] {
             unsafe { fake::remove_var(&held, k) };
         }
-        let got = cockpit_tui::board::restart_ask(pane);
+        let got = f();
         for (k, v) in was {
             match v {
                 Some(v) => unsafe { fake::set_var(&held, k, v) },
@@ -1356,6 +1370,69 @@ fn the_board_refuses_r_at_the_press_where_no_yes_helps() {
         r.press(&pane),
         Err(format!("✕ not restarted: t:1: --settings {gone}: no file there"))
     );
+}
+
+/// #2671: the board's row of claude `pane` of the rig, its session `id` and its turn `state`, at
+/// `wher`, as the board reads it for R.
+fn row(r: &Rig, pane: &str, id: &str, wher: &str, state: &str) -> cockpit_tui::data::Pane {
+    cockpit_tui::data::Pane {
+        id: pane.into(),
+        wher: wher.into(),
+        cmd: "claude".into(),
+        state: state.into(),
+        sess: id.into(),
+        pid: r.pid(pane),
+        ..Default::default()
+    }
+}
+
+const ID2: &str = "1c6f8b2d-4a3e-4f9c-8b7d-2e3f4a5b6c7d";
+
+/// #2671: R on a session's header restarts each idle claude in it, from the one confirm: the
+/// action line names both panes, the pane the board was opened from last, and each pane's own
+/// claude restarts it, each in its own pane.
+#[test]
+fn r_on_a_header_restarts_each_idle_claude_in_it() {
+    let Some(r) = Rig::start("restarthead") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, b) = (claude_pane(&r, ID), claude_pane(&r, ID2));
+    let ps = vec![row(&r, &a, ID, "t:1", "done"), row(&r, &b, ID2, "t:2", "done")];
+    let c = r.press_head(ps, &a).unwrap();
+    assert_eq!(c.ask, "Restart 2 idle claudes in t? Each resumes its session.");
+    let x = c.exit();
+    assert_eq!(x.line, format!("restart {b} {a}"), "the opener last");
+    let seen: Vec<String> = x.expect.unwrap().split(' ').map(String::from).collect();
+    assert_eq!(seen, [format!("{}/{ID2}", r.pid(&b)), format!("{}/{ID}", r.pid(&a))]);
+    assert_eq!(x.yes, None, "both marks say no unsent text");
+    for (p, s) in [(&b, &seen[0]), (&a, &seen[1])] {
+        let was = r.pid(p);
+        let (code, out, err) = r.restart(&[p.as_str(), "--seen", s.as_str()]);
+        assert_eq!(code, Some(0), "{p}: {out}{err}");
+        assert_ne!(r.pid(p), was, "{p} runs a new process");
+    }
+}
+
+/// #2671: R on a header skips a busy claude and counts it, and restarts the idle one alone.
+#[test]
+fn r_on_a_header_skips_a_busy_claude_and_counts_it() {
+    let Some(r) = Rig::start("restartheadbusy") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, b) = (claude_pane(&r, ID), claude_pane(&r, ID2));
+    r.tmux(&["set-option", "-p", "-t", &b, "@panestate", "running"]);
+    let ps = vec![row(&r, &a, ID, "t:1", "done"), row(&r, &b, ID2, "t:2", "running")];
+    let c = r.press_head(ps, "%999").unwrap();
+    assert_eq!(c.ask, "Restart 1 idle claude in t? It resumes its session. Skipped: 1 busy.");
+    let x = c.exit();
+    assert_eq!(x.line, format!("restart {a}"));
+    let (was_a, was_b) = (r.pid(&a), r.pid(&b));
+    let (code, out, err) = r.restart(&[a.as_str(), "--seen", x.expect.as_deref().unwrap()]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert_ne!(r.pid(&a), was_a, "the idle claude restarted");
+    assert_eq!(r.pid(&b), was_b, "the busy one runs as it ran");
 }
 
 /// #2671: each refusal comes before any write: the pane runs the process it ran, and stderr says
