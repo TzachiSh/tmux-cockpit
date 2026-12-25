@@ -679,7 +679,7 @@ pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 
 ```
- ✕ cockpit: the pane now runs bash, not claude; nothing sent · esc dismiss
+ ✕ cockpit: not sent, text in tmux buffer cockpit-unsent-5-1798300000-4242-1: the pane now runs bash, not claude · esc dismiss
 ```
 
 The note file is read like the panel's state file: no symlink, a regular file
