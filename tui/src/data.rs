@@ -1086,6 +1086,9 @@ pub struct Pane {
     pub account: Option<String>,
     /// #2671: `@cockpit_bg` (Field::Bg), the tasks that hold the pane's turn at its last Stop
     pub bg: Count,
+    /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
+    /// restart, and the window has not ended at the fetch ([`spent_live`], Field::Spent)
+    pub spent: bool,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
@@ -1100,6 +1103,21 @@ pub enum Count {
     Unset,
     Held(u32),
     Bad(String),
+}
+
+/// #2673: whether Field::Spent's value `raw`, the spent mark of the pane's own claude ([`SPENT`]),
+/// is one auto mode writes and its window has not ended at `now`. Its end is digits alone: any
+/// other value shows nothing.
+pub(crate) fn spent_live(raw: &str, now: u64) -> bool {
+    let mut w = raw.split(' ');
+    let (Some(kind), Some(end), Some(claude), None) = (w.next(), w.next(), w.next(), w.next()) else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    matches!(kind, "typed" | "unknown")
+        && digits(end)
+        && end.parse::<u64>().is_ok_and(|e| now < e)
+        && claude.split_once(':').is_some_and(|(p, s)| digits(p) && digits(s))
 }
 
 /// #2671: `@cockpit_bg`'s value `raw` as a [`Count`]: empty is unset, a count above 0 is held,
@@ -1389,6 +1407,7 @@ impl Hash for Pane {
             account,
             state_from_transcript,
             bg,
+            spent,
             ask,
         } = self;
         [
@@ -1397,7 +1416,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
-        (state_from_transcript, bg).hash(h);
+        (state_from_transcript, bg, spent).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
@@ -2413,6 +2432,14 @@ const FIELDS: &str = concat!(
     // #2671: Bg the tasks that hold the turn at the last Stop, for Pane::busy. Last, so no reader of
     // Subs to PollErr moves.
     concat!("\u{1f}", clean_option!("@cockpit_bg")),
+    // #2673: Spent auto mode's spent mark (SPENT), only while it names the claude in
+    // @cockpit_claude_pid, which tmux tests here: a pid from an option is not trusted alone. Last,
+    // so no reader of Subs to Bg moves.
+    concat!(
+        "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:* #{@cockpit_claude_pid},#{@cockpit_spent}}},",
+        clean_option!("@cockpit_spent"),
+        ",}"
+    ),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2466,6 +2493,7 @@ pub enum Field {
     Bill,
     PollErr,
     Bg,
+    Spent,
 }
 
 impl Field {
@@ -2475,7 +2503,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Bg.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Spent.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
@@ -2606,6 +2634,7 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
         dirs.push(work_candidates(&mut p, &f, &roots));
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[Field::Allowance.i()]);
+        p.spent = spent_live(f[Field::Spent.i()], sessions::now());
         fill_subs(&mut p, &f, &roots);
         ps.push(p);
     }
@@ -3559,12 +3588,24 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
 /// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the held count and ids a held Stop
-/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude. The folder
+/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude, and auto
+/// mode's spent mark ([`SPENT`], #2673). The folder
 /// the pane works in, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
 /// `@cockpit_dir_before`, is not here: it outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
 /// not about the pane's own claude, and the names and baskets a person or the plugin set.
-pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + MOD_RECORD.len()] =
-    joined(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &MOD_RECORD);
+pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD_RECORD.len()] = joined(
+    &joined::<{ HOOKS_RECORD.len() + HELD.len() + 1 }>(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &[SPENT]),
+    &MOD_RECORD,
+);
+
+/// #2673: the spent mark auto mode leaves on a pane whose restart its draft gate left (`fleet`'s
+/// `auto_pane`), `<typed|unknown> <end> <pid>:<start>`: whether a prompt was typed or nobody could
+/// tell, the end of the account's closed window as a unix second, and the claude it was read for.
+/// The board shows it only for that claude and before that end (Field::Spent, [`spent_live`]).
+/// Auto mode's next run on the pane unsets it, and so do a move through the account mod, a
+/// restart's forget ([`CLAUDE_RECORD`]), a SessionEnd but a clear's or a resume's (`panestate`)
+/// and another claude's SessionStart (`hook::session`).
+pub(crate) const SPENT: &str = "@cockpit_spent";
 
 /// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
 /// ids, `@cockpit_bg_ids` (#1565). The one list of them. Every clear of the count clears the ids,
@@ -5311,6 +5352,29 @@ mod tests {
         ] {
             assert_eq!(draft_of(mark, claude), want, "{mark:?} {claude:?}");
         }
+    }
+
+    /// #2673: a spent mark shows only as auto mode writes it and before its window's end: the end
+    /// in digits alone, the claude as a pid and a start in digits. A restart forgets it with the
+    /// claude, and it is not the account mod's.
+    #[test]
+    fn a_spent_mark_shows_only_as_written_and_before_its_end() {
+        assert!(spent_live("typed 1000 4:5", 999));
+        assert!(spent_live("unknown 1000 4:5", 999));
+        for (raw, now) in [
+            ("typed 1000 4:5", 1000),
+            ("typed +1000 4:5", 999),
+            ("typed 1e3 4:5", 999),
+            ("typed 1000.0 4:5", 999),
+            ("typed  1000 4:5", 999),
+            ("waits 1000 4:5", 999),
+            ("typed 1000 4", 999),
+            ("typed 1000 4:5 x", 999),
+            ("", 999),
+        ] {
+            assert!(!spent_live(raw, now), "{raw:?} at {now}");
+        }
+        assert!(CLAUDE_RECORD.contains(&SPENT) && !MOD_RECORD.contains(&SPENT));
     }
 
     /// #1604: `f` as tmux reads it once [`forget_claude`] has unset [`CLAUDE_RECORD`]: each FIELDS

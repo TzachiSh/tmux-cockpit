@@ -2213,6 +2213,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          esac ;;\n\
          list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            {{ cat '{d}/rows' 2>/dev/null || :; }} | listed \"$@\" ;;\n\
+         set-option) printf '%s\\n' \"$*\" >> '{d}/sets' ;;\n\
          respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
            [ -z \"$STUB_FAIL\" ] ;;\n\
          if-shell) st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
@@ -2817,6 +2818,7 @@ fn forgot(pane: &str) -> String {
         "@cockpit_claude_pid",
         "@cockpit_bg",
         "@cockpit_bg_ids",
+        "@cockpit_spent",
         "@cockpit_bill",
         "@cockpit_bill_file",
         "@cockpit_bill_mod",
@@ -2971,6 +2973,58 @@ fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
             "{mark:?}: {log:?}"
         );
     }
+}
+
+/// #2673: the last `set-option` call [`switch_rig`]'s stub saw, one argument a word.
+fn last_sets(f: &Fix) -> String {
+    text_of(&f.0.join("sets"))
+        .unwrap_or_default()
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// #2673: auto mode leaves its spent mark on a pane whose restart its draft gate left, twice with
+/// `-q` in one call: `typed` for a `1`, `unknown` for no mark or another claude's, then the
+/// closed window's end, a unix second past now, and the claude the mark was read for. A mark that
+/// reads `0` for its claude once the turn started leaves the pane with the mark unset, and so
+/// does a pane whose account its kept reading keeps open. A restart forgets it with the claude
+/// ([`accounts_auto_moves_a_pane_whose_account_is_closed`]'s [`forgot`]).
+#[test]
+fn accounts_auto_marks_a_pane_its_draft_gate_left_as_spent() {
+    let f = fixture("acct-auto-spent");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    for (mark, kind) in [("1 4:5", "typed"), ("", "unknown"), ("0 4:6", "unknown")] {
+        std::fs::write(f.0.join("draft"), mark).unwrap();
+        assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "{mark:?}");
+        let sets = last_sets(&f);
+        let one: Vec<&str> = sets.split(" ; ").collect();
+        let w: Vec<&str> = one[0].split(' ').collect();
+        assert!(
+            one.len() == 2
+                && one[0] == one[1]
+                && w.len() == 8
+                && w[..6] == ["set-option", "-pq", "-t", "%5", "@cockpit_spent", kind]
+                && w[6].parse::<u64>().is_ok_and(|end| end > now)
+                && w[7] == "4:5",
+            "{mark:?}: {sets:?}"
+        );
+    }
+    let unset = "set-option -pqu -t %5 @cockpit_spent ; set-option -pqu -t %5 @cockpit_spent";
+    std::fs::write(f.0.join("draft"), "0 4:5").unwrap();
+    std::fs::write(f.0.join("panestate"), "running").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(!f.0.join("respawn-pane").exists(), "a turn started: nothing restarts");
+    assert_eq!(last_sets(&f), unset, "a turn started");
+    std::fs::remove_file(f.0.join("panestate")).unwrap();
+    std::fs::remove_file(f.0.join("sets")).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    keep_reading(&f, "main", &reading_at(now, 40));
+    std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(last_sets(&f), unset, "the account is open");
 }
 
 /// #2673: a hand switch with `--yes` restarts a pane whatever its draft mark reads, with no

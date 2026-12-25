@@ -30929,6 +30929,21 @@ is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane
 is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
     "$(asw_draft '0 7:7' @panestate running)"
+# #2673: the pane's spent mark: its kind, then <end> for an end past now in digits, then its claude
+asw_spent() {
+    local v e
+    v=$("$TMUX_REAL" -L "$ASW" show-options -pqv -t "$aswp" @cockpit_spent 2>/dev/null)
+    e=${v#* }
+    e=${e%% *}
+    case $e in
+        '' | *[!0-9]*) printf '%s' "$v" ;;
+        *) if [ "$e" -gt "$(date +%s)" ]; then printf '%s <end> %s' "${v%% *}" "${v##* }"; else printf 'past: %s' "$v"; fi ;;
+    esac
+}
+is "#2673: auto mode leaves its spent mark on the pane its draft gate left" \
+    "typed <end> 7:7" "$(asw_draft '1 7:7' >/dev/null; asw_spent)"
+is "#2673: once the text is sent, auto mode restarts the pane on another account and the restart forgets the mark" \
+    "restarted||" "$(asw_draft '0 7:7' | cut -d'|' -f1)||$(asw_spent)"
 # #2673: m asks when a restart could lose unsent text, and so does accounts switch by hand. On a
 # mark of 1 it restarts nothing and says how to restart anyway, before it asks claude for a login.
 # With --yes it restarts. A mark that turns 1 before the restart's own tmux call leaves the pane.
@@ -31062,17 +31077,23 @@ amspid=$(ams_pid)
 # #2696: the stub claude says every folder is not logged in, which only a restart asks: the mod's
 # way bills on the account's setup-token, not the folder's login, so it asks nothing.
 : > "$amsd/auth.out"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_spent "typed 4102444800 $(ams_proc)" >/dev/null 2>&1
 amso=$(ams_run "$amsp")
 is "accounts switch on a pane with the account mod keeps its claude's process (#1817)" \
     "$amspid" "$(ams_pid)"
 is "it writes the next open account and its token file into the pane's bill options (#1817)" \
     "2|$amsd/cfg/tmux-cockpit/tokens/2|$amsm||cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
     "$(ams_bill)|$amso"
-"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
+is "#2673: and it drops the pane's spent mark, as m switches it" \
+    "" "$("$TMUX_REAL" -L "$AMS" show-options -pqv -t "$amsp" @cockpit_spent 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_said 'on 2' \; \
+    set -p -t "$amsp" @cockpit_spent "typed 4102444800 $(ams_proc)" >/dev/null 2>&1
 amso=$(ams_run "$amsp")
 is "a switch onto the pane's own login account clears the bill and restarts nothing (#1817)" \
     "$amspid|||$amsm||cockpit-tui: accounts: $amsp is billed to its login account main again" \
     "$(ams_pid)|$(ams_bill)|$amso"
+is "#2673: and so does the spent mark" \
+    "" "$("$TMUX_REAL" -L "$AMS" show-options -pqv -t "$amsp" @cockpit_spent 2>/dev/null)"
 is "a switch through the account mod asks no folder's login, though claude would say it is out (#2696)" \
     "" "$(cat "$amsd/auth" 2>/dev/null)"
 # #2671: a claude with no state from its hooks, as after Esc, moves through the account mod with

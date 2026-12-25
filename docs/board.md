@@ -222,6 +222,11 @@ files say: its badge counts none running, shows only a failure, in the meta
 role and dim, and its tree draws its running and idle subagents with `◌` and
 no age.
 
+**Spent (#2673).** A pane that auto mode left on its closed account, as unsent text may be lost,
+reads `spent` after its badge, in the error role, and its tile reads `spent · m switches` after the
+account's name, dropped with the account when the tile is narrow
+([accounts.md](accounts.md#auto-mode)).
+
 A subagent's end is its `finished_at` (#338), the newest row of its transcript.
 Without one, the board keeps its own: it stamps each subagent when a read first
 sees it failed or done. A failure that ended before the agent's newest prompt

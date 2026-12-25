@@ -759,7 +759,14 @@ fn accounts_switch(
             // its login account, never the old account's name with the new account's file. The
             // order does not help when both copies of the file set are lost, the new name with the
             // old file: the read back below finds that, and any other loss.
-            let sets = [(bill[0], None), (bill[1], Some(file)), (bill[2], None), (bill[0], Some(to))];
+            // #2673: the spent mark goes first, as the pane moves on
+            let sets = [
+                (crate::data::SPENT, None),
+                (bill[0], None),
+                (bill[1], Some(file)),
+                (bill[2], None),
+                (bill[0], Some(to)),
+            ];
             crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
             let on = format!("on {to}");
@@ -773,7 +780,8 @@ fn accounts_switch(
             })
         }
         Go::Clear => {
-            let sets = bill.map(|o| (o, None));
+            // #2673: and the spent mark, as the pane moves on
+            let sets: Vec<_> = [crate::data::SPENT].into_iter().chain(bill).map(|o| (o, None)).collect();
             crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets))
                 .map_err(|e| Unswitched::Write(e.map_refused(|_| format!("tmux did not bill {pane} to {next}"))))?;
             bill_held(pane, "", None, &next, &format!("billed to its login account {next}"))?;
@@ -819,11 +827,11 @@ fn accounts_switch(
             })?;
             if gate && said.trim_end() == crate::data::LEFT {
                 let mark = draft_read(pane);
-                let why = match by {
-                    Asker::Auto => draft_left(mark.as_deref()),
-                    Asker::Person { yes } => hand_left(mark.as_deref(), want, yes),
-                };
-                return Err(format!("{pane} was not restarted under {next}: {why}").into());
+                let left = |why: String| format!("{pane} was not restarted under {next}: {why}");
+                return Err(match by {
+                    Asker::Auto => Unswitched::Left(left(draft_left(mark.as_deref())), spent_kind(mark.as_deref())),
+                    Asker::Person { yes } => left(hand_left(mark.as_deref(), want, yes)).into(),
+                });
             }
             Ok(Moved {
                 said: format!("{pane} restarts under {next}, not through the account mod: {why}{also}"),
@@ -1138,6 +1146,9 @@ enum Unswitched {
     /// #2774: the switch wrote the bill but could not read it back, so the pane may have moved, as
     /// for a write tmux did not answer: exit 4, and no caller words it as nothing moved.
     Unsure(String),
+    /// #2673: auto mode's restart the draft gate left, why, and the spent mark's kind and claude
+    /// ([`spent_kind`]), which [`auto_move`] writes.
+    Left(String, Option<(&'static str, String)>),
 }
 
 impl From<String> for Unswitched {
@@ -1150,7 +1161,7 @@ impl std::fmt::Display for Unswitched {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Unswitched::Write(e) => std::fmt::Display::fmt(e, f),
-            Unswitched::Not(why) | Unswitched::Unsure(why) => f.write_str(why),
+            Unswitched::Not(why) | Unswitched::Unsure(why) | Unswitched::Left(why, _) => f.write_str(why),
         }
     }
 }
@@ -1161,7 +1172,7 @@ impl Unswitched {
     fn exit(&self) -> i32 {
         match self {
             Unswitched::Write(crate::data::WriteError::Late(_)) | Unswitched::Unsure(_) => 4,
-            Unswitched::Write(crate::data::WriteError::Refused(_)) | Unswitched::Not(_) => 1,
+            Unswitched::Write(crate::data::WriteError::Refused(_)) | Unswitched::Not(_) | Unswitched::Left(..) => 1,
         }
     }
 
@@ -1172,7 +1183,7 @@ impl Unswitched {
         match self {
             Unswitched::Write(e) => e.refused_as(refused),
             Unswitched::Unsure(why) => why,
-            Unswitched::Not(why) => refused(why),
+            Unswitched::Not(why) | Unswitched::Left(why, _) => refused(why),
         }
     }
 }
@@ -1314,13 +1325,31 @@ fn accounts_auto_all(name: &str, managed: &Path) -> Result<(), String> {
 /// ([`shown_text`](crate::pick::shown_text)), and why it copied no trust is logged. #2696: the
 /// accounts the switch passed over as not logged in follow ([`passed_words`]). A refusal logs
 /// the switch's reason. Neither is an error. `asked` is the run's logins ([`Logins`]).
+///
+/// #2673: then one tmux call writes the pane's spent mark ([`SPENT`](crate::data::SPENT)), twice
+/// with -q: [`auto_move`]'s mark when the draft gate left the pane, else unset, as the pane moved
+/// or stays for another reason. A write tmux refuses or does not answer is logged.
 fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Result<(), String> {
+    let mark = auto_move(pane, limit, managed, asked)?;
+    let sets = [(crate::data::SPENT, mark.as_deref())];
+    if let Err(e) = crate::data::tmux_write_said(&crate::data::twice_q(pane, &sets)) {
+        crate::data::log(&format!("accounts auto {pane}: tmux did not write {}: {e}", crate::data::SPENT));
+    }
+    Ok(())
+}
+
+/// #1604: [`auto_pane`]'s move, and the spent mark it leaves (#2673):
+/// `<typed|unknown> <end> <pid>:<start>`, [`spent_kind`]'s words for a restart the draft gate
+/// left, the end of the closed window as a unix second, and the claude the draft mark was read
+/// for. `None` for any other outcome.
+fn auto_move(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Result<Option<String>, String> {
     use crate::data::{Lines, accounts, accounts::Said, log};
     let Some(on) = crate::data::account_at(pane).filter(|n| n != accounts::UNSEEN) else {
-        return Ok(());
+        return Ok(None);
     };
     let root = kept_root(&accounts::read()?.accounts)?;
-    let said = accounts::said(accounts::reading(&root, &on), crate::data::sessions::now(), Lines::NONE);
+    let now = crate::data::sessions::now();
+    let said = accounts::said(accounts::reading(&root, &on), now, Lines::NONE);
     let left = match (said.closed(), said) {
         (Some(left), _) => left,
         (None, s @ (Said::Unreadable(_) | Said::NotReading(_))) => {
@@ -1328,7 +1357,7 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
             log(&format!(
                 "accounts auto {pane}: account {on}: {why}, so it cannot tell whether {on} is closed, and it stays"
             ));
-            return Ok(());
+            return Ok(None);
         }
         (None, s) => {
             if limit {
@@ -1337,12 +1366,18 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
                     "accounts auto {pane}: the turn failed on rate_limit, but the kept reading does not close {on} ({what}), so it stays"
                 ));
             }
-            return Ok(());
+            return Ok(None);
         }
     };
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
-    match accounts_switch(pane, Asker::Auto, &note, managed, asked, &[], &|_| {}) {
+    let stays = |why: Unswitched| {
+        log(&format!(
+            "accounts auto {pane}: {}",
+            why.refused_as(|why| format!("stays, {closed}: {why}"))
+        ))
+    };
+    Ok(match accounts_switch(pane, Asker::Auto, &note, managed, asked, &[], &|_| {}) {
         Ok(Moved {
             to,
             label,
@@ -1355,13 +1390,18 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
             log(&format!("accounts auto {pane}: {said}"));
             let shown = crate::pick::shown_text(&said);
             crate::data::tmux_set(&["display-message", "-t", pane, "-l", shown.as_str()]);
+            None
         }
-        Err(why) => log(&format!(
-            "accounts auto {pane}: {}",
-            why.refused_as(|why| format!("stays, {closed}: {why}"))
-        )),
-    }
-    Ok(())
+        Err(Unswitched::Left(why, spent)) => {
+            let mark = spent.map(|(kind, claude)| format!("{kind} {} {claude}", now + left));
+            stays(Unswitched::Not(why));
+            mark
+        }
+        Err(why) => {
+            stays(why);
+            None
+        }
+    })
 }
 
 /// #1724, #1725: account `name`'s dir in `found`, and the dir its claude runs under: `None` for
@@ -1437,6 +1477,23 @@ fn draft_left(read: Option<&str>) -> String {
         "{}; auto mode restarts no pane someone may be typing in, and m restarts it by hand",
         draft_why(read, None)
     )
+}
+
+/// #2673: the spent mark's kind for a pane auto mode's draft gate left, from `read`
+/// ([`draft_read`]) as tmux gave it after the restart's call, with the claude the mark was read
+/// for: `typed` for a prompt being typed, `unknown` for no mark, another claude's or one that is
+/// neither. `None` for a mark that reads `0` for its claude (a turn started, or the mark changed
+/// back), for a read tmux did not answer, and for a pane with no `@cockpit_claude_pid`, as the
+/// board shows a mark only for the claude it names.
+fn spent_kind(read: Option<&str>) -> Option<(&'static str, String)> {
+    use crate::data::Draft;
+    let (mark, claude, _) = draft_fields(read)?;
+    let kind = match crate::data::draft_of(mark, claude) {
+        Draft::Empty => return None,
+        Draft::Typed => "typed",
+        Draft::Unknown | Draft::Other => "unknown",
+    };
+    (!claude.is_empty()).then(|| (kind, claude.to_string()))
 }
 
 /// #2673: `pane`'s draft mark ([`DRAFT`](crate::data::DRAFT)), its `@cockpit_claude_pid` and its

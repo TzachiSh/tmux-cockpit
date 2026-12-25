@@ -282,8 +282,8 @@ option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@p
 `@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
 `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
 `@cockpit_title`, `@cockpit_claude_pid`, the held count `@cockpit_bg` and ids `@cockpit_bg_ids`
-(#1565), `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod`, `@cockpit_bill_said` and the
-account mod's draft mark `@cockpit_draft`.
+(#1565), auto mode's spent mark `@cockpit_spent` (#2673), `@cockpit_bill`, `@cockpit_bill_file`,
+`@cockpit_bill_mod`, `@cockpit_bill_said` and the account mod's draft mark `@cockpit_draft`.
 tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
 folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, stay,
 and the new claude starts in that folder. Until the new claude's hooks run, the tile shows no state
@@ -494,6 +494,17 @@ reads.
 A claude -p that a turn's Bash runs inherits the pane's `TMUX_PANE` and
 loads the mod too, and writes no mark there: the mod writes through `agent-state account-mod <pane>
 draft`, behind the launch gate the hooks ask (#2797).
+
+A pane auto mode leaves on its closed account by its draft mark, as unsent text may be lost, says
+so: its tile reads `spent · m switches` after the account's name, and its list row `spent` (#2673).
+The tab gets no word. Auto mode writes `@cockpit_spent` on the pane: `typed` for a `1` or `unknown`
+for the other marks, the closed window's end as a unix second, and the claude it read the mark for,
+as `typed 1793700000 4:5`. A turn that started writes none. The board shows the words only for that
+claude, which tmux tests in the board's own read, and only before that end, which must be digits
+alone. The pane's next auto run drops the mark, and so do a switch by `m`, a restart, the claude's
+`SessionEnd` but a clear's or a resume's, and the `SessionStart` of another claude. The board does
+not read the account's kept reading, so an account that opens again before that end, as by a reset
+its reading did not foresee, keeps the words until then, and `m` still switches the pane.
 
 Some gaps stay. A key pressed after the call reads the mark and before tmux restarts the pane is not
 seen, as the mark's write comes one call of the mod's after the key. Claude Code gives a submit, a

@@ -593,7 +593,7 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
 fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let g = &th.g;
     let sep = format!(" {} ", g.dot);
-    let acct = acct_parts(p);
+    let acct = acct_parts(p, g);
     let ctx = ctx_text(p, g).map(|c| vec![(c, false)]);
     let both = acct.clone().zip(ctx.clone()).map(|(a, c)| [a, c].concat());
     let fits =
@@ -611,12 +611,24 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     Some(Line::from(spans))
 }
 
-/// #1601: the pane's account name, then its allowance (#1600), each part with whether it is
-/// at its warning line (#1602); `None` with neither.
-fn acct_parts(p: &Pane) -> Option<Vec<(String, bool)>> {
+/// #1601: the pane's account name, then the spent notice while auto mode leaves the pane there
+/// (#2673, [`spent_tile`]), then its allowance (#1600), each part with whether it is at its
+/// warning line (#1602), the notice drawn as one; `None` with neither.
+fn acct_parts(p: &Pane, g: &Glyphs) -> Option<Vec<(String, bool)>> {
     let name = p.account.iter().map(|n| (n.clone(), false));
-    let parts: Vec<(String, bool)> = name.chain(p.allow.iter().flat_map(allow_parts)).collect();
+    let spent = p.spent.then(|| (spent_tile(g), true));
+    let parts: Vec<(String, bool)> = name.chain(spent).chain(p.allow.iter().flat_map(allow_parts)).collect();
     (!parts.is_empty()).then_some(parts)
+}
+
+/// #2673: the spent notice's word, the owner's (2026-12-24): the list row's, and the start of the
+/// tile's ([`spent_tile`]). No tab word. The one place these words live.
+const SPENT_WORD: &str = "spent";
+
+/// #2673: the tile's spent notice, `spent · m switches`: auto mode left the claude on its closed
+/// account, and `m` switches it, asking first before a restart that could lose unsent text.
+fn spent_tile(g: &Glyphs) -> String {
+    format!("{SPENT_WORD} {} m switches", g.dot)
 }
 
 /// #1330 A2: `opus · 84k`, the model cut at 12 columns and the context floored to
@@ -2326,8 +2338,8 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 }
 
 /// The list row's extra cells (#253), drawn between the message and the age:
-/// the subagent badge (#313), the diff stat, then the branch (the review mark
-/// is the leading column's). `room` is the width they may take, which
+/// the subagent badge (#313), the spent notice (#2673), the diff stat, then the
+/// branch (the review mark is the leading column's). `room` is the width they may take, which
 /// `agent_row` sizes so the name and message keep at least 18 cells: 3 at 40
 /// columns, the narrow badge's. A cell that does not fit is dropped, with
 /// every cell to its right. The branch cell is [`loc_cell`]'s: `repo⑂branch`,
@@ -2350,6 +2362,11 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
     let mut out: Vec<Span<'static>> = badge(p, th, left, seen).into_iter().collect();
     left -= out.iter().map(|s| s.content.width()).sum::<usize>();
     let fits = |t: &str, left: usize| t.width() < left;
+    // #2673: the spent notice, after the badge
+    if p.spent && fits(SPENT_WORD, left) {
+        out.push(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.error)));
+        left -= SPENT_WORD.width() + 1;
+    }
     let left = if stat.is_empty() {
         left
     } else if fits(&stat, left) {
