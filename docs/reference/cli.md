@@ -315,7 +315,9 @@ pastes nothing, logs it, and says `cockpit: the pane now runs <now>, not <then>;
 It also compares the pane's work folder, the one the board shows, with the one it read when the
 panel opened, since the same command in another folder is another session or repo. On a change
 it pastes nothing and says `cockpit: the pane's folder is now <now>, not <then>; nothing sent`.
-A pane gone by then gets `cockpit: the pane %N is gone; nothing sent`.
+A pane gone by then gets `cockpit: the pane %N is gone; nothing sent`, as does a pane whose
+command tmux reads as nothing while it lists the panes without it. When tmux does not answer it
+says `cockpit: tmux did not say what the pane %N runs; nothing sent`.
 
 A pane that runs a claude its hooks named takes another test (#2875). When the panel opens,
 `cockpit-tui panel-claude %N` reads the pane once (its process, `@cockpit_claude_pid` and
@@ -373,6 +375,16 @@ the panel:
 the log). Under `COCKPIT_READONLY` it sends nothing to the pane and writes nothing to tmux. It
 only logs what it would have sent, and a panel opened from the board notes
 `✕ cockpit: COCKPIT_READONLY is set; nothing sent`.
+
+A refused send keeps its text (#2875). The wrapper copies it into its private folder at the
+refusal, and on its way out, whether a plain exit, ^C, a hangup, a TERM or a binary that does not
+come back, it loads the copy into a tmux buffer named for the pane and the time, such as
+`cockpit-unsent-3-1798300000` for %3. The refusal's line then ends with
+`; the text is in tmux buffer cockpit-unsent-3-1798300000 (prefix = lists it)`, and the log names the
+buffer too. A buffer with a name of its own is never dropped by `buffer-limit` (tmux(1),
+BUFFERS), so it lasts until the server ends. A refused step that is sent later from the reopened
+steps, or steps hidden with ^Z, leave no buffer. When tmux does not take the text, the line is
+the refusal alone.
 
 ## Exit codes
 
