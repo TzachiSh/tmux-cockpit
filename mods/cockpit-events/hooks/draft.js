@@ -25,7 +25,8 @@
 // Code's queue: it goes into the running turn, or starts a turn of its own once that one ends, a
 // moment after the turn's Stop hooks ran (#2806). One sent with no turn running starts its own
 // turn, or none at all, as a built-in command such as /cost or an empty prompt does, so its count
-// waits SETTLE_MS from the submit as a turn end's does (wait) and then goes. The mark counts every
+// waits SETTLE_MS from the submit as a turn end's does (wait) and then goes, with a retry asked for
+// (letGo). The mark counts every
 // prompt the person sends by its text, held in memory alone,
 // never written, logged or kept, and reads 1 while one is counted, whatever the box holds, written
 // before the prompt goes down. A main turn's start whose text is a counted one's takes that one
@@ -65,10 +66,10 @@ const SETTLE_MS = 10000
 const NO_LET_GO = pane =>
   `cockpit: auto mode was not asked to move ${pane} after its queued prompt went: ` +
   'the pane could not be read or agent-state request auto failed twice'
-// What retry says the same way when its TMUX_PANE read rejected or agent-state request retry
-// failed twice.
+// What a retry, after an edit that empties the box or a prompt sent at idle, says the same way
+// when its TMUX_PANE read rejected or agent-state request retry failed twice.
 const NO_RETRY = pane =>
-  `cockpit: auto mode was not asked to try ${pane} again after its prompt box was emptied: ` +
+  `cockpit: auto mode was not asked to try ${pane} again: ` +
   'the pane could not be read or agent-state request retry failed twice'
 // What each request says when it was not asked for (sayAsk), by its verb.
 const NOT_ASKED = { auto: NO_LET_GO, retry: NO_RETRY }
@@ -322,22 +323,23 @@ export function draftEnd() {
 
 // draftWait: the same end once the hooks beneath it ran: the wait for the starts draftEnd noted.
 export function draftWait($, seen) {
-  if (seen !== null) wait($, seen)
+  if (seen !== null) wait($, seen, 'auto')
 }
 
 // wait: SETTLE_MS, then the count let go if no main turn started since seen and a prompt is still
 // counted. With a main compaction running then, or one ended or a prompt counted during it, or a
-// prompt's submit still running, it waits once more (above).
-function wait($, seen) {
+// prompt's submit still running, it waits once more (above). verb is the request the let-go asks
+// for: auto after a turn end's wait, and retry after a prompt sent at idle (letGo).
+function wait($, seen, verb) {
   const ended = compacted
   const counted = sent
   $.clock.after(SETTLE_MS, () => {
     if (starts !== seen || waiting.length === 0) return
-    if (compacting > 0) return wait($, seen)
-    if (compacted !== ended) return wait($, seen)
-    if (sent !== counted) return wait($, seen)
-    if (submitting > 0) return wait($, seen)
-    void letGo($)
+    if (compacting > 0) return wait($, seen, verb)
+    if (compacted !== ended) return wait($, seen, verb)
+    if (sent !== counted) return wait($, seen, verb)
+    if (submitting > 0) return wait($, seen, verb)
+    void letGo($, verb)
   })
 }
 
@@ -349,18 +351,20 @@ function wait($, seen) {
 // is tried once more at once when it fails, as a write is. A 0 write that fails twice (typed
 // undefined) asks for nothing more: write said it, or an unload stopped it. So does a box read
 // that rejects, which markRead said and which leaves the 1. A TMUX_PANE read that rejects, or a
-// request that fails twice, is said (NO_LET_GO). A nested claude asks for nothing.
-async function letGo($) {
+// request that fails twice, is said (NOT_ASKED). A nested claude asks for nothing. A prompt sent at
+// idle had no Stop's auto run to leave the pane, so its let-go asks for verb retry instead, which
+// runs only on a pane auto mode left as spent (retry, #2673).
+async function letGo($, verb) {
   let pane
   try {
     pane = await $.env.get('TMUX_PANE')
     await recount($, [])
   } catch {
-    return sayAsk($, 'auto', pane)
+    return sayAsk($, verb, pane)
   }
   if (!pane || nested) return
   if (typed !== false) return
-  await twice($, 'auto', pane)
+  await twice($, verb, pane)
 }
 
 // retry: the ask after an edit's 0 landed over a 1 (mark). Auto mode may have left the pane as
@@ -473,7 +477,7 @@ export function draft(on) {
       if (ended) return
       ended = true
       submitting -= 1
-      if (!dropped && e.turnId === undefined) wait($, seen)
+      if (!dropped && e.turnId === undefined) wait($, seen, 'retry')
     }
     next.signal?.addEventListener('abort', end, { once: true })
     try {

@@ -730,8 +730,9 @@ of its own once that turn ends, after its Stop hooks (#2806). A prompt sent
 with no turn running starts its own turn, or none, as `/cost`, an empty prompt
 or one stopped with Escape before its turn started does, so it is counted too,
 and the mod waits 10 s from its submit for a main turn to start. With none
-started by then, the count goes and auto mode is asked once to run, as after a
-turn's end below. The `UserPromptSubmit` settings hooks set the pane `running`
+started by then, the count goes and the mod asks once for the retry below: no
+Stop's auto run left the pane, so only a spent mark of its own claude runs
+one. The `UserPromptSubmit` settings hooks set the pane `running`
 too, but tmux may answer that write late, after a `0` written at the submit,
 and with no settings hook nothing sets it before the start's line, so the
 submit writes no `0`. A restart while a prompt waits would lose it, so the
@@ -790,9 +791,10 @@ or its account's next closing edge. So an edit, or a change but a clear, that
 empties the box over a `1` writes the `0`, and once that lands the mod runs
 `agent-state request retry %N`: the same run, which also runs only while the
 pane's spent mark names its own claude (`panestate::Req::Retry`), tried and
-said as the auto request is. A `0` written at a submit, a turn's start or the
-session's start asks for none, and so does a `0` after a `1` that failed, a
-`0` that fails, and a nested claude's.
+said as the auto request is. A `0` written at a turn's start or the session's
+start asks for none, and so does a `0` after a `1` that failed, a `0` that
+fails, and a nested claude's. A prompt sent at idle that started no turn asks
+for the same retry once its 10 s wait lets its count go (#2862).
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`

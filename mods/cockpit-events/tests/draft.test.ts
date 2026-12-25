@@ -666,8 +666,9 @@ test('a prompt at idle whose turn starts before its submit returns: the wait ask
 
 // #2862: a prompt sent at idle may start no main turn: a built-in command such as /cost or
 // /clear, an empty prompt, or one the person stopped with Escape before its turn started. Its
-// count goes SETTLE_MS after the submit, and the auto run it held is asked for once.
-test('a prompt at idle that starts no turn: 10 s after the submit, the 0, then one auto request', async () => {
+// count goes SETTLE_MS after the submit, and a retry is asked for once (#2673): no Stop's auto run
+// left the pane, so only a spent mark of its own claude runs one.
+test('a prompt at idle that starts no turn: 10 s after the submit, the 0, then one retry request', async () => {
   for (const text of ['/cost', '']) {
     const w = world()
     await draftStart(w.$)
@@ -677,13 +678,13 @@ test('a prompt at idle that starts no turn: 10 s after the submit, the 0, then o
     expect(w.waits.map(t => t.ms)).toEqual([10000])
     w.waits[0]!.fn()
     await settle()
-    expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+    expect(w.order()).toEqual(['0', '1', '0', 'retry'])
   }
 })
 
 // #2862: /clear starts no main turn and raises no session start for the mod (register.js), so
-// its count goes at the bound: the 0, then one auto request.
-test('a /clear sent at idle: the wait from its submit writes the 0, then one auto request', async () => {
+// its count goes at the bound: the 0, then one retry request.
+test('a /clear sent at idle: the wait from its submit writes the 0, then one retry request', async () => {
   const w = world()
   await draftStart(w.$)
   await w.send(undefined, '/clear')
@@ -692,13 +693,13 @@ test('a /clear sent at idle: the wait from its submit writes the 0, then one aut
   expect(w.waits.map(t => t.ms)).toEqual([10000])
   w.waits[0]!.fn()
   await settle()
-  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(w.order()).toEqual(['0', '1', '0', 'retry'])
 })
 
 // #2862: a prompt stopped with Escape before its turn started has no turn start. Its turn's end,
 // if one comes, waits once more beside the submit's wait, and whichever ends first writes the 0
-// and asks for one auto run: the other finds the count gone.
-test('a prompt stopped with Escape before its turn started: the 0, then one auto request', async () => {
+// and asks for its own request, a retry from the submit's: the other finds the count gone.
+test('a prompt stopped with Escape before its turn started: the 0, then one retry request', async () => {
   const w = world()
   await draftStart(w.$)
   await w.send()
@@ -706,16 +707,16 @@ test('a prompt stopped with Escape before its turn started: the 0, then one auto
   expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
   w.waits[0]!.fn()
   await settle()
-  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(w.order()).toEqual(['0', '1', '0', 'retry'])
   w.waits[1]!.fn()
   await settle()
-  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(w.order()).toEqual(['0', '1', '0', 'retry'])
   const none = world()
   await draftStart(none.$)
   await none.send()
   none.waits[0]!.fn()
   await settle()
-  expect(none.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(none.order()).toEqual(['0', '1', '0', 'retry'])
 })
 
 // #2862: the 1 of a prompt sent at idle never stays for good. A peer's or a notification's turn
@@ -750,7 +751,7 @@ test("a prompt at idle keeps its 1 through another's turn or a start whose line 
 
 // #2862: a submit whose hooks beneath reject, as at an Escape while they still run, or whose
 // dispatch aborts with its next(e) never settled, still ends: its wait starts then, and lets the
-// count go with one auto request, so its 1 never stays for good.
+// count go with one retry request, so its 1 never stays for good.
 test("a submit at idle whose next(e) rejects, or whose signal aborts first, still lets its 1 go", async () => {
   const w = world()
   await draftStart(w.$)
@@ -763,7 +764,7 @@ test("a submit at idle whose next(e) rejects, or whose signal aborts first, stil
   expect(w.waits.map(t => t.ms)).toEqual([10000])
   w.waits[0]!.fn()
   await settle()
-  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(w.order()).toEqual(['0', '1', '0', 'retry'])
   const a = world()
   await draftStart(a.$)
   const stop = new AbortController()
@@ -775,7 +776,7 @@ test("a submit at idle whose next(e) rejects, or whose signal aborts first, stil
   expect(a.waits.map(t => t.ms)).toEqual([10000])
   a.waits[0]!.fn()
   await settle()
-  expect(a.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(a.order()).toEqual(['0', '1', '0', 'retry'])
 })
 
 // #2862: a wait that ends while a later prompt's submit hooks still run waits once more, as that
@@ -808,7 +809,7 @@ test('a wait that ends while a later submit is still in flight waits once more',
   }
   w.waits[w.waits.length - 1]!.fn()
   await settle()
-  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(w.order()).toEqual(['0', '1', '0', 'retry'])
 })
 
 // #2862: the draft mark takes a prompt from each origin the person sends one through, typed,
@@ -1005,11 +1006,11 @@ test('a prompt sent at idle during the wait is not emptied by it, and the next w
   expect(w.waits).toHaveLength(3)
   w.waits[1]!.fn()
   await settle()
-  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
-  // the first wait's second round finds the count gone and asks for no second auto run
+  expect(w.order()).toEqual(['0', '1', '0', 'retry'])
+  // the first wait's second round finds the count gone and asks for no second run
   w.waits[2]!.fn()
   await settle()
-  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(w.order()).toEqual(['0', '1', '0', 'retry'])
 })
 
 test('a 0 write that fails twice at the let-go asks for no auto run, and says so once', async () => {
@@ -1295,11 +1296,10 @@ test('an edit or a change that empties the box over a 1 asks for one retry once 
   expect(w.logs).toEqual([])
 })
 
-test("a 0 that a submit, a turn start or a session start writes over a 1 asks for no retry", async () => {
+test("a 0 that a turn start or a session start writes over a 1 asks for no retry", async () => {
   const w = world(undefined, '%3', 'half')
   await draftStart(w.$)
   w.state.box = ''
-  await w.send()
   await w.send('t1')
   draftTurn(w.$, 'go', RAN)
   await settle()
@@ -1308,7 +1308,26 @@ test("a 0 that a submit, a turn start or a session start writes over a 1 asks fo
   w.state.box = ''
   await draftStart(w.$)
   await settle()
-  expect(w.order()).toEqual(['1', '0', '1', '0', '1', '0'])
+  expect(w.order()).toEqual(['1', '0', '1', '0'])
+})
+
+// #2673, #2862: a prompt sent at idle had no Stop's auto run to leave the pane, so its let-go asks
+// for the retry, which runs only on a pane auto mode left as spent. A turn end's let-go asks for
+// the Stop's own auto run, which found the 1 and left the pane.
+test("a prompt at idle lets go with a retry, and a turn end's wait with the Stop's auto run", async () => {
+  const idle = world()
+  await draftStart(idle.$)
+  await idle.send(undefined, '/cost')
+  idle.waits[0]!.fn()
+  await settle()
+  expect(idle.order()).toEqual(['0', '1', '0', 'retry'])
+  const ended = world()
+  await draftStart(ended.$)
+  await ended.send('t1')
+  ended.end()
+  ended.waits[0]!.fn()
+  await settle()
+  expect(ended.order()).toEqual(['0', '1', '0', 'auto'])
 })
 
 test("an edit's 0 over a 1 that failed, or a 0 that fails, asks for no retry", async () => {
@@ -1354,5 +1373,5 @@ test('a retry that fails is tried once more at once, and two failures are said o
   await settle()
   expect(w.order()).toEqual(['0', '1', '0', 'retry', 'retry', '1', '0', 'retry', 'retry'])
   expect(w.logs.map(s => s.to)).toEqual(['transcript', 'debug'])
-  expect(w.logs[0]!.text).toContain('auto mode was not asked to try %3 again after its prompt box was emptied')
+  expect(w.logs[0]!.text).toContain('auto mode was not asked to try %3 again: the pane could not be read')
 })

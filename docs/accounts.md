@@ -556,7 +556,8 @@ reads `1` until a turn starts with its text and that start's line has set the pa
 (#2862): its `UserPromptSubmit` hooks set it too, but a write tmux answers late may land after a
 `0`, and with no settings hook nothing sets it before that line. A prompt that starts no main turn,
 such as `/cost`, an empty prompt or one stopped with Escape before its turn started, holds the `1`
-for 10 s after the submit, and then auto mode is asked once to run. In those 10 s `m` asks about
+for 10 s after the submit, and then the mod asks for the retry once, as after an edit that empties
+the box. A turn end's wait asks for the Stop's own run (#2806). In those 10 s `m` asks about
 unsent text before a restart, as it does for a typed box. A box cleared or stashed and never sent
 reads `1` until the next edit, and its pane stays. So does a box a built-in command that asks no
 model clears when it raises no `prompt.submit`. Text written in the external editor
