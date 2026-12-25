@@ -1460,6 +1460,14 @@ impl App {
         self.request_noted().map(|(parts, ..)| parts)
     }
 
+    /// [`App::request_parts`], and for a write or an Explain (#1405) the
+    /// [`prompts::files_hash`] of the prompt files this same call read, so a file
+    /// edited after it does not change the hash (#711). `None` for any other flow.
+    /// Called by the panel eval example, which CI compiles with --all-targets.
+    pub fn request_hashed(&self) -> Option<((String, String, String), Option<String>)> {
+        self.request_noted().map(|(parts, _, hash)| (parts, hash))
+    }
+
     /// [`App::request_parts`], why a prompt override was not used, and the hash.
     #[allow(clippy::type_complexity)]
     fn request_noted(&self) -> Option<((String, String, String), Option<String>, Option<String>)> {
