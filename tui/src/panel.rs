@@ -125,9 +125,10 @@ fn ci(s: &str, i: usize, pat: &str) -> Option<usize> {
 /// #2875: `cockpit-tui panel-claude %N [<seen>]`, the panel's test of the claude it pastes into,
 /// off one read of the pane: its process, `@cockpit_claude_pid` and `@cockpit_session`, read again
 /// when tmux cut it. Without `seen`, as the panel opens: when the pane holds a session id and its
-/// tree's claude is the one its hooks named ([`runs_named`](crate::data::runs_named)), it prints
-/// `<that name> <claude id>` ([`claude_id_of`](crate::data::claude_id_of)), else nothing, and the
-/// panel keeps its checks of the command and the folder. With `seen`, that line, at the send: exit 0
+/// tree's claude is the one its hooks named ([`runs_named`](crate::data::runs_named)) and in
+/// front of its terminal ([`in_front`](crate::data::in_front)), it prints `<that name> <claude id>`
+/// ([`claude_id_of`](crate::data::claude_id_of)), else nothing, and the panel keeps its checks of
+/// the command and the folder. With `seen`, that line, at the send: exit 0
 /// when the pane runs the same claude in the same session and that claude is in front of its
 /// terminal ([`in_front`](crate::data::in_front)), whatever its folder now, else 1 with why: a new
 /// session of the same claude, as `/clear` starts, another claude, or another program in front.
@@ -161,16 +162,34 @@ pub fn claude_main(args: &[String]) -> i32 {
     let (Some(pid), Some(named), Some(sess), None) = (f.next(), f.next(), f.next(), f.next()) else {
         return unread("its answer does not hold three fields");
     };
-    let now = (crate::board::is_session_id(sess) && !named.is_empty() && crate::data::runs_named(pid, named) == Some(true))
-        .then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)));
+    let runs = if named.is_empty() {
+        Some(false)
+    } else {
+        crate::data::runs_named(pid, named)
+    };
+    let now =
+        (crate::board::is_session_id(sess) && runs == Some(true)).then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)));
+    let claude = crate::data::agents::split_key(named).map_or("", |(p, _)| p);
     let Some(seen) = seen else {
-        crate::out::line(now.as_deref().unwrap_or(""));
+        // a panel opened over a program in front of a stopped claude is for that program, so it
+        // takes the old checks
+        let line = now.filter(|_| crate::data::in_front(claude) == Some(true));
+        crate::out::line(line.as_deref().unwrap_or(""));
         return 0;
     };
     if now.as_deref() == Some(seen) {
-        // the same claude, but text pasted while another program is in front would go there
-        let claude = crate::data::agents::split_key(named).map_or("", |(p, _)| p);
-        return match crate::data::in_front(claude) {
+        // the same claude, but text pasted while another program is in front would go there. A
+        // hook or an MCP server may take the terminal for an instant, so it is asked again
+        // within half a second before the refusal.
+        let mut front = crate::data::in_front(claude);
+        for _ in 0..3 {
+            if front != Some(false) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            front = crate::data::in_front(claude);
+        }
+        return match front {
             Some(true) => 0,
             Some(false) => {
                 crate::out::line("another program is in front of its claude, as a shell after ^Z or a program the claude opened");
@@ -183,7 +202,9 @@ pub fn claude_main(args: &[String]) -> i32 {
         };
     }
     let was = seen.split_once(' ').map_or(seen, |(n, _)| n);
-    crate::out::line(if now.is_some() && was == named {
+    crate::out::line(if runs.is_none() {
+        "no claude process can be read in it"
+    } else if now.is_some() && was == named {
         "its claude started a new session since the panel opened, as /clear does"
     } else {
         "it no longer runs the claude its hooks named when the panel opened"

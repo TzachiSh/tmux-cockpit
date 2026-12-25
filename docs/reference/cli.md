@@ -320,14 +320,18 @@ A pane gone by then gets `cockpit: the pane %N is gone; nothing sent`.
 A pane that runs a claude its hooks named takes another test (#2875). When the panel opens,
 `cockpit-tui panel-claude %N` reads the pane once (its process, `@cockpit_claude_pid` and
 `@cockpit_session`) and prints that claude's name and its `<pid>/<session-id>`, but only while
-`/proc` shows the pane's claude is the one named and it holds a session id. The panel keeps that
+`/proc` shows the pane's claude is the one named, in front of its terminal, and it holds a session
+id. A panel opened over a shell or an editor in front of a stopped claude is for that program, and
+takes the old checks. The panel keeps that
 line, beside a hidden panel's state too, as it keeps the folder. At the send,
 `cockpit-tui panel-claude %N <line>` exits 0 for the same claude in the same session while that
-claude is in front of its terminal (its process group is the terminal's foreground group), and
+claude is in front of its terminal (its process group is the terminal's foreground group, asked
+up to four times within half a second, as a hook may take the terminal for an instant), and
 the panel pastes whatever the pane's folder is by then: a working claude moves its folder with
 each `cd`. Otherwise it pastes nothing and says why: `cockpit: its claude started a new session
 since the panel opened, as /clear does; nothing sent`, `cockpit: it no longer runs the claude its
-hooks named when the panel opened; nothing sent`, or `cockpit: another program is in front of its
+hooks named when the panel opened; nothing sent`, `cockpit: no claude process can be read in it;
+nothing sent`, or `cockpit: another program is in front of its
 claude, as a shell after ^Z or a program the claude opened; nothing sent`. So a `/clear` in that
 claude refuses the send. The test runs within 3 s, and one past that pastes nothing and says so.
 At the open, a read tmux did not answer, or a board without `panel-claude` (told with its fix, as

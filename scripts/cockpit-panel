@@ -169,9 +169,9 @@ act() {
     fi
     n=$(strip | wc -m)
     if [ -n "$cid" ]; then
-        # #2875: the panel opened on a claude its hooks named, so it pastes into that claude in
-        # the same session, whatever its folder or its foreground command now: a working claude
-        # moves its folder with each cd, and tmux can name another command for a moment.
+        # #2875: the panel opened on a claude its hooks named and in front of its terminal, so it
+        # pastes into that claude in the same session while it is still in front, whatever its
+        # folder now: a working claude moves its folder with each cd.
         how='same claude'
         why=$(claude_ask "$target" "$cid"); rc=$?
         [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc" "$target")

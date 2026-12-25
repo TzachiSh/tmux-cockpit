@@ -28431,9 +28431,9 @@ pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
         set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
         set -p -t "$PNA" @cockpit_claude_pid "$p:$(cut -d' ' -f22 "/proc/$p/stat")" >/dev/null 2>&1
 }
-pn_hooked_go() {              # <flip file> [<wait>]  -> PNA such a claude, PNB the panel
+pn_hooked_go() {              # <flip file> [<wait>] [<script>]  -> PNA such a claude, PNB the panel
     local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
-    pn_go "$t $(tq "$PND/tgt/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' "${2:-pn_hooked}" ||
+    pn_go "$t $(tq "$PND/tgt/claude") $(tq "${3:-$PND/hold.py}") $(tq "$1")" 'say hi' "${2:-pn_hooked}" ||
         bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
 }
 pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
@@ -28564,6 +28564,51 @@ case "${PNN#*|}" in
     *) bad "#2875: a pane read tmux did not answer: the panel does not open, and says so" \
         "... tmux did not say which claude the pane ... runs" "$PNN" ;;
 esac
+# A panel opened over the shell in front of a stopped claude is for that shell: it takes the old
+# checks, and the paste goes to the shell, as on master.
+pn_overshell() {
+    pn_jobbed || return 1
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
+    until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}'
+}
+pn_go "exec bash --norc --noprofile -i" 'say hi' pn_overshell ||
+    bad "the panel reaches its result view (a shell over a stopped claude)" "i insert" "$(pn_cap)"
+PNL=$(pn_insert)
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: a panel opened over a shell in front of a stopped claude takes the old checks" \
+    "paste, 13 chars, old checks: ok" "$PNL"
+# A hook or an MCP server may take the terminal for an instant: the send asks again within half a
+# second, and pastes once the claude is in front again.
+printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
+    'while not os.path.exists(sys.argv[1]):' '    time.sleep(0.05)' 'pid = os.fork()' \
+    'if pid == 0:' '    os.setpgid(0, 0)' '    os.execvp("sleep", ["sleep", "300"])' \
+    'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' \
+    'while not os.path.exists(sys.argv[1] + ".back"):' '    time.sleep(0.02)' \
+    'os.tcsetpgrp(0, os.getpgrp())' 'time.sleep(300)' > "$PND/hold2.py"
+pn_hooked_go "$PND/flip-r" pn_hooked "$PND/hold2.py"
+: > "$PND/flip-r"
+until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+    bad "#2875: the claude lends its terminal to a sleep" "sleep" \
+    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
+( sleep 0.3; : > "$PND/flip-r.back" ) &
+PNBG=$!
+PNL=$(pn_insert)
+wait "$PNBG"
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: a program in front for a moment: the send asks again, and the paste arrives" \
+    "1|paste, 13 chars, same claude: ok" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+# The log's line writes a newline in a folder's name as \n, so it stays one line.
+PNF3="$(mktmpd)/a
+b"
+mkdir -p "$PNF3"
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (a folder with a newline)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF3"
+PNL=$(pn_insert)
+# the escape sent_log writes, spelled as it spells it
+PNE=${PNF3//$'\n'/\\n}
+is "#2875: the log's line writes a newline in a folder's name as an escape" \
+    "paste, 13 chars, old checks: its folder is now [$PNE], not [$PNF1]; nothing sent" "$PNL"
 # a pane whose claude no hooks named keeps the folder check of #1344
 pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
 pn_go 'exec cat' 'say hi' pn_plain ||
