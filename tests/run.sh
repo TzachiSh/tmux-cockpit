@@ -30706,10 +30706,14 @@ printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'k=${ANTHROPIC_A
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
 # #2838: auto mode's restart reads the pane's claude by its process name in /proc, which exec -a
-# leaves as the command's own, so a pane auto mode restarts runs SUITE_PANE's command through a
-# link named claude: its process is then named claude too.
-ln -s "$(command -v "$(printf '%s\n' "$SUITE_PANE" | sed -n 's/^exec -a claude \([^ ]*\).*/\1/p')")" "$aswd/claude"
-aswpane=$(printf '%s\n' "$SUITE_PANE" | sed "s|^exec -a claude [^ ]*|exec -a claude $(tq "$aswd/claude")|")
+# leaves as the command's own, so a pane auto mode restarts runs a copy of bash named claude: its
+# process is then named claude too. A copy, not a link: a multicall coreutils (uutils, as Ubuntu
+# 26.04 ships) picks its tool by the name it runs as, so a link named claude to sleep or tail exits
+# at once, while bash under any name is bash. It waits in its own read on a fifo it opens
+# read-write, which nothing writes, so it starts no process and ends when tmux kills the pane.
+cp "$(command -v bash)" "$aswd/claude"
+mkfifo "$aswd/wait"
+aswpane="exec -a claude $(tq "$aswd/claude") -c $(tq "exec 3<>$(tq "$aswd/wait"); read -r -u 3 _")"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/2"
 # The folder reaches each pane's shell in the server's environment, never in its command string.
