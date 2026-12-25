@@ -387,7 +387,8 @@ async function letGo($, verb) {
 // the pane as spent on that 1, and nothing runs it again until the pane's next turn end or its
 // account's next closing edge, so it asks for agent-state's request retry: letGo's run, which
 // also runs only while the pane's spent mark names its own claude (tui/src/panestate.rs,
-// Req::Retry). Tried and said as letGo's request is. A nested claude, or one outside tmux, asks for nothing.
+// Req::Retry). Tried and said as letGo's request is. A nested claude, or one outside tmux, asks
+// for nothing.
 async function retry($) {
   let pane
   try {
