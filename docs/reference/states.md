@@ -560,7 +560,10 @@ The board's subagent tree reads Claude Code's own files, not the hooks:
 `@cockpit_transcript` (`<sid>.jsonl` -> `<sid>/subagents/`, used when it still
 resolves to a file in the projects tree), else beside the transcript the board
 reads for `@cockpit_session`. `data::subagents` caches each file on (mtime,
-length), and a pane with no such dir costs one failed `opendir`.
+length), and a pane with no such dir costs one failed `opendir`. A transcript
+on a new stamp is read for its first row and its tail: the last 8 KB, read again
+as the last 32 KB and then 256 KB while it lacks the newest usage row, assistant
+row or row timestamp (#2876).
 
 | field | from |
 |-------|------|
