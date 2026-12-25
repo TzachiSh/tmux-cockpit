@@ -704,7 +704,7 @@ no `prompt.*` event but `compose`, `section`, `context` and `attachment`
 user's mod don't run").
 
 The mark is `0 <pid>:<start>` while the box is empty and `1 <pid>:<start>`
-while it holds text or a queued prompt is counted (below), naming the claude
+while it holds text or a sent prompt is counted (below), naming the claude
 the mod runs in by the `CLAUDE_PID` that `$.process.hookEnv()` gives, as the
 account mod's `loaded` mark does. It holds no text. At the session's start
 the mod writes the box as it stands
@@ -712,11 +712,10 @@ the mod writes the box as it stands
 text in the box. Then each edit writes the box it leaves, and each
 `prompt.change` but one of kind `clear` the box as it stands. A clear keeps
 the mark: the kind covers "a submit took the draft, a clear, a stash" (API
-types, `PromptChangeOrigin`), and the prompt the person sends writes the box
-as it stands at `prompt.submit` (origin `composer`) once the hooks beneath it
-ran, the `UserPromptSubmit` settings hooks among them, so text typed while
-they ran still reads `1`. A prompt a hook dropped writes nothing. A box read,
-at the start or after a submit, writes nothing when an edit, a change but a
+types, `PromptChangeOrigin`). The prompt the person sends is counted, as
+below, so its `0` comes from its own turn start's line alone (#2862). A box
+read, at the start or after a turn start, writes nothing when an edit, a
+change but a
 clear, or an unload came while it ran, as that one marked a newer box. A clear
 marks nothing, so a read it came during still writes the box it read. An
 unload of the plugin (`session.end`, reason `unload`) unsets the mark, and its
@@ -725,8 +724,15 @@ end waits for that write.
 A prompt the person sends while a turn runs (`prompt.submit` with a `turnId`)
 waits in Claude Code's queue: it goes into the running turn, or starts a turn
 of its own once that turn ends, after its Stop hooks (#2806). A prompt sent
-with no turn running while one is counted may queue behind it too, so it is
-counted as well. A restart in that moment would lose it, so the mark is `1`
+with no turn running starts its own turn, or none, as `/cost`, an empty prompt
+or one stopped with Escape before its turn started does, so it is counted too,
+and the mod waits 10 s from its submit for a main turn to start. With none
+started by then, the count goes and auto mode is asked once to run, as after a
+turn's end below. The `UserPromptSubmit` settings hooks set the pane `running`
+too, but tmux may answer that write late, after a `0` written at the submit,
+and with no settings hook nothing sets it before the start's line, so the
+submit writes no `0`. A restart while a prompt waits would lose it, so the
+mark is `1`
 while such a prompt is counted, whatever the box holds: `1` is text of the
 person's that a restart would lose, typed or queued. The mod counts each
 prompt by its text, held in memory alone and never written, logged or kept,

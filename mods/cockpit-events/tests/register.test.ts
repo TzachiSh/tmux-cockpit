@@ -586,6 +586,66 @@ test("a main turn start's 0 waits for its turn.start line's run", async () => {
   expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1', '%9 draft 0'])
 })
 
+// #2862: a prompt sent at idle writes its 0 only once its turn.start line's run ended, as that
+// run writes running: the settings hooks' running may land late or not at all, and a 0 written at
+// the submit, with the pane still done, would let an auto run restart the turn the prompt starts.
+test("a prompt sent at idle writes its 0 only once its turn.start line's run ended", async () => {
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const hooks: Record<string, Hook> = {}
+  register((event: string, ...rest: unknown[]) => {
+    if (['session.start', 'prompt.edit', 'prompt.submit', 'turn.start'].includes(event)) {
+      // the first hook of each: wakes.js hooks prompt.submit too, after draft.js
+      hooks[event] ??= rest[rest.length - 1] as Hook
+    }
+    return { catch: () => undefined }
+  })
+  const store: Record<string, unknown> = {}
+  const runs: (readonly string[])[] = []
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const mod = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => (name === 'TMUX_PANE' ? '%9' : undefined) },
+    session: { id: async () => SID },
+    store: {
+      get: async (key: string) => store[key],
+      set: async (key: string, value: unknown) => void (store[key] = value),
+    },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+    prompt: { read: async () => ({ text: '', cursor: 0 }) },
+    clock: { after: () => ({ cancel: () => {} }) },
+    ui: { log: () => {} },
+    process: {
+      hookEnv: async () => ({ CLAUDE_PID: '42' }),
+      run: async (argv: readonly string[]) => {
+        runs.push(argv)
+        if (argv[0]!.endsWith('/cockpit-event')) await held
+        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\n' : '' }
+      },
+    },
+  }
+  const drafts = () =>
+    runs.filter(a => a[1] === 'account-mod' && a[3] === 'draft').map(a => a.slice(2).join(' '))
+  const settled = async (n: number) => {
+    for (let i = 0; i < 1000 && drafts().length < n; i++) await Promise.resolve()
+  }
+  await hooks['session.start']!(mod, { cwd: '/' }, async (x: unknown) => x)
+  await settled(1)
+  await hooks['prompt.edit']!(mod, { text: '' }, async () => ({ text: 'go', cursor: 2 }))
+  await settled(2)
+  const sent = { text: 'go', origin: { kind: 'composer' } }
+  await hooks['prompt.submit']!(mod, sent, async (e: { text: string }) => ({ text: e.text }))
+  for (let i = 0; i < 1000; i++) await Promise.resolve()
+  expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1'])
+  const started = hooks['turn.start']!(mod, { text: 'go', turnId: 't-next' }, async () => ({}))
+  for (let i = 0; i < 1000; i++) await Promise.resolve()
+  expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1'])
+  release()
+  await started
+  await settled(3)
+  expect(drafts()).toEqual(['%9 draft 0', '%9 draft 1', '%9 draft 0'])
+})
+
 // #2806: a counted prompt's turn start whose turn.start run is refused twice leaves the pane done,
 // so the mark keeps its 1 and the start says so: a 0 then would let auto restart that turn.
 test("a counted start whose turn.start run is refused twice writes no 0 and says so", async () => {
