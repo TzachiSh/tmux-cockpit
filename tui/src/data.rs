@@ -1106,18 +1106,25 @@ pub enum Count {
 }
 
 /// #2673: whether Field::Spent's value `raw`, the spent mark of the pane's own claude ([`SPENT`]),
-/// is one auto mode writes and its window has not ended at `now`. Its end is digits alone: any
-/// other value shows nothing.
+/// is one auto mode writes, `<end> <pid>:<start>`, and its window has not ended at `now`. Its
+/// end is digits alone: any other value shows nothing.
 pub(crate) fn spent_live(raw: &str, now: u64) -> bool {
-    let mut w = raw.split(' ');
-    let (Some(kind), Some(end), Some(claude), None) = (w.next(), w.next(), w.next(), w.next()) else {
+    let Some((end, claude)) = raw.split_once(' ') else {
         return false;
     };
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    matches!(kind, "typed" | "unknown")
-        && digits(end)
-        && end.parse::<u64>().is_ok_and(|e| now < e)
-        && claude.split_once(':').is_some_and(|(p, s)| digits(p) && digits(s))
+    digits(end) && end.parse::<u64>().is_ok_and(|e| now < e) && pid_start(claude)
+}
+
+/// #2673: whether `s` is a claude as `@cockpit_claude_pid` names one, `<pid>:<start>`, each in
+/// digits alone: the one shape the spent mark takes a claude in, written ([`SPENT`]) or read
+/// ([`spent_live`]).
+pub(crate) fn pid_start(s: &str) -> bool {
+    s.split_once(':').is_some_and(|(p, t)| digits(p) && digits(t))
+}
+
+/// One ASCII digit or more, and nothing else.
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// #2671: `@cockpit_bg`'s value `raw` as a [`Count`]: empty is unset, a count above 0 is held,
@@ -3557,14 +3564,21 @@ fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
 }
 
+/// #2673: [`account_at`], and the pane's `@cockpit_bill` (Field::Bill) in the same read, as auto
+/// mode decides on both.
+pub(crate) fn account_bill_at(pane: &str) -> Option<(String, String)> {
+    let (_, f) = one_row(pane)?;
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    Some((account_of(&f, &accounts::listed())?, unsentinel(f[Field::Bill.i()])))
+}
+
 /// #1603: one pane's account by its id, off [`one_row`]'s read, for the hook that keeps each
 /// account's newest reading. One account is named too, unlike on a tile: the accounts picker shows
 /// its reading (#1814). Unlike [`agent_at`], the switch's read, it reads no subagent (#1984): the
 /// hook would pay for a folder it does not use. `None` for a pane that is not there or not an
 /// agent's, or one the rule names no account for.
 pub fn account_at(pane: &str) -> Option<String> {
-    let (_, f) = one_row(pane)?;
-    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
+    account_bill_at(pane).map(|(name, _)| name)
 }
 
 /// #1817: [`account_at`] for `acct-note`, which files the status line's reading under the pane's
@@ -3599,9 +3613,10 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD
 );
 
 /// #2673: the spent mark auto mode leaves on a pane whose restart its draft gate left (`fleet`'s
-/// `auto_pane`), `<typed|unknown> <end> <pid>:<start>`: whether a prompt was typed or nobody could
-/// tell, the end of the account's closed window as a unix second, and the claude it was read for.
-/// The board shows it only for that claude and before that end (Field::Spent, [`spent_live`]).
+/// `auto_pane`), as text in the prompt box may be lost, `<end> <pid>:<start>`: the end of the
+/// account's closed window as a unix second, and the claude the draft mark was read for. The board
+/// shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and only on a
+/// claude `m` is offered on (`board::switchable`).
 /// Auto mode's next run on the pane unsets it, and so do a move through the account mod, a
 /// restart's forget ([`CLAUDE_RECORD`]), a SessionEnd but a clear's or a resume's (`panestate`)
 /// and another claude's SessionStart (`hook::session`).
@@ -5359,17 +5374,19 @@ mod tests {
     /// claude, and it is not the account mod's.
     #[test]
     fn a_spent_mark_shows_only_as_written_and_before_its_end() {
-        assert!(spent_live("typed 1000 4:5", 999));
-        assert!(spent_live("unknown 1000 4:5", 999));
+        assert!(spent_live("1000 4:5", 999));
         for (raw, now) in [
-            ("typed 1000 4:5", 1000),
-            ("typed +1000 4:5", 999),
-            ("typed 1e3 4:5", 999),
-            ("typed 1000.0 4:5", 999),
-            ("typed  1000 4:5", 999),
-            ("waits 1000 4:5", 999),
-            ("typed 1000 4", 999),
-            ("typed 1000 4:5 x", 999),
+            ("1000 4:5", 1000),
+            ("+1000 4:5", 999),
+            ("1e3 4:5", 999),
+            ("1000.0 4:5", 999),
+            (" 1000 4:5", 999),
+            ("1000  4:5", 999),
+            ("1000 4", 999),
+            ("1000 4:", 999),
+            ("1000 :5", 999),
+            ("1000 4:5 x", 999),
+            ("typed 1000 4:5", 999),
             ("", 999),
         ] {
             assert!(!spent_live(raw, now), "{raw:?} at {now}");

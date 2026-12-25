@@ -30929,21 +30929,32 @@ is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane
 is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
     "$(asw_draft '0 7:7' @panestate running)"
-# #2673: the pane's spent mark: its kind, then <end> for an end past now in digits, then its claude
+# #2673: the pane's spent mark: <end> for an end past now in digits, then its claude
 asw_spent() {
     local v e
     v=$("$TMUX_REAL" -L "$ASW" show-options -pqv -t "$aswp" @cockpit_spent 2>/dev/null)
-    e=${v#* }
-    e=${e%% *}
+    e=${v%% *}
     case $e in
         '' | *[!0-9]*) printf '%s' "$v" ;;
-        *) if [ "$e" -gt "$(date +%s)" ]; then printf '%s <end> %s' "${v%% *}" "${v##* }"; else printf 'past: %s' "$v"; fi ;;
+        *) if [ "$e" -gt "$(date +%s)" ]; then printf '<end> %s' "${v#* }"; else printf 'past: %s' "$v"; fi ;;
     esac
 }
 is "#2673: auto mode leaves its spent mark on the pane its draft gate left" \
-    "typed <end> 7:7" "$(asw_draft '1 7:7' >/dev/null; asw_spent)"
-is "#2673: once the text is sent, auto mode restarts the pane on another account and the restart forgets the mark" \
-    "restarted||" "$(asw_draft '0 7:7' | cut -d'|' -f1)||$(asw_spent)"
+    "<end> 7:7" "$(asw_draft '1 7:7' >/dev/null; asw_spent)"
+# the pane's bill, 3, changes after auto mode read it, as a move through the account mod, or a
+# hand-set value that would end the test's compare if tmux read it as format: the mark auto mode
+# wrote just before goes, and none is written
+is "#2673: auto mode writes no spent mark once the pane's bill changed after it decided, and drops the old one" \
+    "" "$(asw_draft '1 7:7' @cockpit_bill 2 >/dev/null; asw_spent)"
+is "#2673: a bill set by hand to 3,3 is compared as text, so auto mode writes no spent mark" \
+    "7:7|" "$(asw_draft '1 7:7' >/dev/null; asw_spent | cut -d' ' -f2)|$(asw_draft '1 7:7' @cockpit_bill 3,3 >/dev/null; asw_spent)"
+# the test auto mode writes for the login account's bill, empty, holds for a pane with no bill only
+is "#2673: the spent mark's test on the login account's empty bill holds for a pane with no bill only" \
+    "1|0" "$("$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
+        display -p -t "$aswp" '#{?#{==:#{@cockpit_bill},},1,0}' \; set -p -t "$aswp" @cockpit_bill 3 \; \
+        display -p -t "$aswp" '#{?#{==:#{@cockpit_bill},},1,0}' 2>/dev/null | paste -sd'|')"
+is "#2673: once the text is sent, auto mode restarts the pane on another account and drops the mark" \
+    "restarted||" "$(asw_draft '1 7:7' >/dev/null; asw_draft '0 7:7' | cut -d'|' -f1)||$(asw_spent)"
 # #2673: m asks when a restart could lose unsent text, and so does accounts switch by hand. On a
 # mark of 1 it restarts nothing and says how to restart anyway, before it asks claude for a login.
 # With --yes it restarts. A mark that turns 1 before the restart's own tmux call leaves the pane.
@@ -30983,6 +30994,9 @@ is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how 
 is "#2673: a hand switch with --yes restarts a pane whose draft mark reads 1" \
     "restarted|rc=0|$aswlogin restarts under main, not through the account mod: the account mod refused 3's token: it was answered 401" \
     "$(asw_hand '1 7:7' '' '' --yes)"
+is "#2673: and the restart forgets the pane's spent mark with its claude" \
+    "restarted|" "$("$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_spent "4102444800 7:7" >/dev/null 2>&1
+        asw_hand '1 7:7' '' '' --yes | cut -d'|' -f1)|$(asw_spent)"
 is "#2673: a draft mark that turns 1 before a hand restart's own tmux call leaves the pane" \
     "kept|rc=1|$aswlogin was not restarted under main: a prompt is being typed in it: pass --yes=text to restart it anyway" \
     "$(asw_hand '0 7:7' @cockpit_draft '1 7:7')"
@@ -30998,7 +31012,7 @@ is "#2673: a hand switch with --yes=background leaves a claude whose state chang
     "kept|rc=1|$aswlogin was not restarted under main: its turn started when tmux was to restart it: switch it once it is done" \
     "$(asw_hand '0 7:7' @panestate running --yes=background -)"
 end_block "$aswd" -L "$ASWO" -L "$ASW"
-unset -f asw_run asw_draft asw_mark asw_kept asw_hand
+unset -f asw_run asw_draft asw_mark asw_kept asw_hand asw_spent
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
@@ -31077,7 +31091,7 @@ amspid=$(ams_pid)
 # #2696: the stub claude says every folder is not logged in, which only a restart asks: the mod's
 # way bills on the account's setup-token, not the folder's login, so it asks nothing.
 : > "$amsd/auth.out"
-"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_spent "typed 4102444800 $(ams_proc)" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_spent "4102444800 $(ams_proc)" >/dev/null 2>&1
 amso=$(ams_run "$amsp")
 is "accounts switch on a pane with the account mod keeps its claude's process (#1817)" \
     "$amspid" "$(ams_pid)"
@@ -31087,7 +31101,7 @@ is "it writes the next open account and its token file into the pane's bill opti
 is "#2673: and it drops the pane's spent mark, as m switches it" \
     "" "$("$TMUX_REAL" -L "$AMS" show-options -pqv -t "$amsp" @cockpit_spent 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_said 'on 2' \; \
-    set -p -t "$amsp" @cockpit_spent "typed 4102444800 $(ams_proc)" >/dev/null 2>&1
+    set -p -t "$amsp" @cockpit_spent "4102444800 $(ams_proc)" >/dev/null 2>&1
 amso=$(ams_run "$amsp")
 is "a switch onto the pane's own login account clears the bill and restarts nothing (#1817)" \
     "$amspid|||$amsm||cockpit-tui: accounts: $amsp is billed to its login account main again" \
@@ -31124,6 +31138,34 @@ ams_board_gone() {
     done
     return 1
 }
+# #2673: the board shows the spent notice for a mark that names the pane's claude, which tmux
+# tests in the board's own read, and nothing for another claude's mark, an end that has passed,
+# one not in digits alone, the three-word form, or a pane that runs a turn
+ams_spent() {                 # <mark> -> the board's screen on the pane, or no board
+    local d
+    "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_spent "$1" >/dev/null 2>&1
+    d=$(mktmpd)
+    if ams_board "$d"; then
+        "$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null
+    else
+        echo "no board"
+    fi
+    "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+}
+amssn=$(ams_spent "4102444800 $(ams_proc)")
+case "$amssn" in
+    *spent*) ok "#2673: the board says spent on a pane whose spent mark names its claude" ;;
+    *) bad "#2673: the board says spent on a pane whose spent mark names its claude" "spent" "$amssn" ;;
+esac
+amssn=
+for m in "4102444800 1:1" "1000000000 $(ams_proc)" "+4102444800 $(ams_proc)" "typed 4102444800 $(ams_proc)"; do
+    case "$(ams_spent "$m")" in *"no board"* | *spent*) amssn="${amssn}[$m]" ;; esac
+done
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate running >/dev/null 2>&1
+case "$(ams_spent "4102444800 $(ams_proc)")" in *"no board"* | *spent*) amssn="${amssn}[running]" ;; esac
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_spent \; set -pu -t "$amsp" @panestate >/dev/null 2>&1
+is "#2673: and nothing for another claude's mark, an end passed, one not in digits, the old form or a turn" \
+    "" "$amssn"
 amsa=$(mktmpd)
 ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
@@ -31440,7 +31482,7 @@ cockpit-tui: accounts: $amsp is billed to its login account main again; passed o
     "$(ams_run "$amsp")"
 rm -f "$amsd/auth.out"
 end_block "$amsd" -L "$AMS"
-unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded ams_board ams_board_gone
+unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded ams_board ams_board_gone ams_spent
 fi
 
 echo "== accounts switch, cut at each clock call of its bill write and read back, holds what it says (#2774) =="

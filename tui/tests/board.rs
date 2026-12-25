@@ -1475,12 +1475,14 @@ fn the_rows_hash_takes_the_account() {
 
 /// #2673: a pane auto mode left on its closed account reads `spent · m switches` after its
 /// account on the tile, in the warning colour, and `spent` after the badge in its list row. A pane
-/// with no live mark shows neither.
+/// with no live mark shows neither, and nor does one that runs a turn, as `m` is not offered on
+/// it. A row too narrow for `spent` drops it and the cells after it.
 #[test]
 fn a_spent_pane_says_so_on_its_tile_and_in_its_row() {
     let (th, pvs) = (Theme::fixed(), previews());
     let mut ps = fixture();
     ps[0].account = Some("main".into());
+    ps[0].state = "done".into();
     ps[0].spent = true;
     let b = render_to_buffer(120, 30, |f| board::render(f, f.area(), &view(&ps, &pvs, &th, 1, 0)));
     let want: Vec<String> = "main · spent · m switches".chars().map(String::from).collect();
@@ -1491,24 +1493,40 @@ fn a_spent_pane_says_so_on_its_tile_and_in_its_row() {
     let (x, y) = at.expect("a tile says main · spent · m switches");
     assert_eq!(b[(x, y)].fg, th.meta, "the account in meta");
     assert_eq!(b[(x + 7, y)].fg, th.error, "the notice in the warning colour");
+    ps[0].state = "running".into();
+    let out = draw(120, 30, |f| board::render(f, f.area(), &view(&ps, &pvs, &th, 1, 0)));
+    assert!(out.contains("main") && !out.contains("spent"), "a turn runs: {out}");
+    ps[0].state = "done".into();
     ps[0].spent = false;
     let out = draw(120, 30, |f| board::render(f, f.area(), &view(&ps, &pvs, &th, 1, 0)));
     assert!(out.contains("main") && !out.contains("spent"), "{out}");
-    let words = |spent| {
-        // a pending scan shows no stat and no branch, so the row's cells are the notice alone
+    let words = |spent, state: &str, pm: &str, room| {
         let p = Pane {
+            cmd: "claude".into(),
+            state: state.into(),
             spent,
-            pm: "git pending".into(),
+            pm: pm.into(),
+            loc: "x".into(),
             ..Pane::default()
         };
-        let cells = board::row_extra(&p, &th, 40, &Default::default());
+        let cells = board::row_extra(&p, &th, room, &Default::default());
         (
             cells.iter().map(|s| s.content.to_string()).collect::<String>(),
             cells.first().and_then(|s| s.style.fg),
         )
     };
-    assert_eq!(words(true), (" spent".into(), Some(th.error)));
-    assert_eq!(words(false), (String::new(), None));
+    // a pending scan shows no stat and no branch, so the row's cells are the notice alone
+    assert_eq!(words(true, "done", "git pending", 40), (" spent".into(), Some(th.error)));
+    assert_eq!(words(false, "done", "git pending", 40), (String::new(), None));
+    assert_eq!(words(true, "running", "git pending", 40), (String::new(), None));
+    // an unread stat is `?`, one cell, which fits where `spent` does not
+    assert!(words(true, "done", "", 40).0.starts_with(" spent ?"));
+    assert!(words(false, "done", "", 5).0.starts_with(" ?"));
+    assert_eq!(
+        words(true, "done", "", 5),
+        (String::new(), None),
+        "no room for spent: nor for the stat"
+    );
 }
 
 /// Every SGR parameter crossterm emitted, in order.
