@@ -224,6 +224,34 @@ fn live_names_a_claude_off_the_agent_list_that_its_hooks_mark() {
     );
 }
 
+/// #2860: a claude a restore just started with `--resume <id>`, whose SessionStart hook has not
+/// marked its pane yet, runs that conversation: `running` names its pane, as for a marked one, so
+/// the board's `o` says it runs already and resumes it nowhere else, and `live` lists it. The
+/// stand-in is a copy of bash named claude, whose `-c` reads as claude's `--continue` and whose
+/// script as a prompt.
+#[test]
+fn running_names_a_claude_its_hook_has_not_marked_by_its_resume_flag() {
+    let Some(r) = Rig::start("unmarked") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let bin = r.dir.join("claude");
+    fake::copy_exec(Path::new("/bin/bash"), &bin);
+    let (b, d) = (bin.display().to_string(), r.dir.display().to_string());
+    let cmd = format!("exec {b} -c 'sleep 300; :' claude --resume {ID}");
+    let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", &d, &cmd]);
+    fake::settle(&r.sock, &pane, "claude", &[&b, "-c", "sleep 300; :", "claude", "--resume", ID]);
+    for (args, want) in [(&["running", ID][..], format!("{pane}\n")), (&["live"], format!("{ID}\n"))] {
+        let out = r.resume(&r.own(), args);
+        assert_eq!(
+            (out.status.code(), text(&out.stdout)),
+            (Some(0), want),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
 /// With the panes or the agent list unread there is no answer, and a claude would read as no
 /// agent, so `running` and `live` refuse rather than answer "not running". The stub hands the
 /// rest on to the rig's server, with the `-u` [`fake::stub_tmux`] took off.
@@ -488,7 +516,7 @@ fn cut_resume(r: &Rig, cuts: u32, args: &[&str]) -> (Option<i32>, String, String
 /// #2718: a listing whose row for the session tmux's time limit cut is read again, and `running`
 /// names the claude's pane. Before, the cut row was left out, and a session that runs read as
 /// none: the board's `o` and a layout restore would resume a second copy of it. The cut writes
-/// one line in the log, with the check's label (#2699).
+/// one line in the log, with the label of the layout read it shares (#2699, #2860).
 #[test]
 fn a_listing_cut_once_is_read_again_and_running_names_the_pane() {
     let Some(r) = Rig::start("cutonce") else {
@@ -506,7 +534,7 @@ fn a_listing_cut_once_is_read_again_and_running_names_the_pane() {
         .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
         .filter(|t| t.starts_with("tmux cut "))
         .collect();
-    assert_eq!(cuts, ["tmux cut resume check -, try 1 of 3"], "{logged}");
+    assert_eq!(cuts, ["tmux cut layout listing -, try 1 of 3"], "{logged}");
 }
 
 /// #2718: a listing cut at each of its three reads is no answer, so `running` and `live` refuse,

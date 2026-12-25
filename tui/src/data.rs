@@ -2828,9 +2828,8 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// ([`marked_or_agentish`]), or `tree`, an agent its caller found in the pane's process tree.
 /// Claude Code's SessionStart hook saves the id and SessionEnd leaves it, so a pane whose claude
 /// ended and that runs codex holds the id but runs no session. [`account_of`]'s, with `tree` true,
-/// the layout read's, for its save and its plan ([`LayoutPane::claude_session`], #2048), with
-/// [`row_pane`]'s verdict (#2159), and `resume::live_rows`', with `tree` false: it walks no
-/// tree, so a claude off the agent list whose @panestate is unset runs no session for it.
+/// and the layout read's, for a save, a plan and `cockpit-tui resume` ([`LayoutPane::claude_session`],
+/// #2048, #2860), with [`row_pane`]'s verdict as `tree` (#2159).
 /// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
 /// a wrapper that tmux names the pane by ([`tree_claude`], #2169). Its other callers pass false.
 pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {
@@ -6232,5 +6231,17 @@ mod tests {
             };
             assert_eq!(subs.busy(by), Verdict::Busy(Busy::Subagents), "a done claude's subagent for {by:?}");
         }
+    }
+
+    /// #2860: `tree`, an agent found in the pane's process tree, is what `cockpit-tui resume` asks
+    /// now that it reads the layout read's panes: a claude behind a wrapper tmux names the pane by,
+    /// with no @panestate, runs its session with the tree, and none without it, as `o` read it
+    /// before. An agent in the tree with no claude found behind the wrapper runs none.
+    #[test]
+    fn a_claude_behind_a_wrapper_runs_its_session_by_the_tree() {
+        let id = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+        assert!(session_runs("wrapx", "", true, true, id));
+        assert!(!session_runs("wrapx", "", false, true, id));
+        assert!(!session_runs("wrapx", "", true, false, id));
     }
 }

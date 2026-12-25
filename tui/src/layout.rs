@@ -822,7 +822,7 @@ struct PassAgain<'a> {
     /// file (`restore::check_flags`, #2008).
     settings_json: Vec<&'a str>,
     /// The value of `--resume`, as `--resume=<id>` or the word after `--resume` when that is no
-    /// flag, which a restore reads as the conversation a claude runs (`restore::unmarked`, #2859).
+    /// flag, which a restore reads as the conversation a claude runs ([`unmarked`], #2859).
     /// None when the words also hold `--fork-session`: that claude runs a new conversation.
     resumes: Option<&'a str>,
 }
@@ -962,6 +962,27 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     }
     pass.resumes = pass.resumes.filter(|_| !forks);
     Ok(pass)
+}
+
+/// #2859: the conversation live pane `p` runs: its session id ([`LayoutPane::claude_session`]), else
+/// the one its argv resumes ([`unmarked`]). A restore's match and `resume::running`'s (#2860).
+pub(crate) fn conversation(p: &LayoutPane) -> Option<&str> {
+    p.claude_session.as_deref().or_else(|| unmarked(p))
+}
+
+/// #2859: the conversation the claude of live pane `p` resumes by its argv, `--resume <id>` or
+/// `--resume=<id>` ([`pass_again`]), while the pane holds no session id: a claude a restore
+/// started, whose SessionStart hook has not marked its pane yet, so a second restore, or the
+/// board's `o` (#2860), does not resume its conversation again. Once the pane holds a session id
+/// the argv is not read: after a `/clear` it still names the conversation before. The limit: a
+/// claude whose hooks are off and that was moved to another conversation still counts as the one
+/// its argv names. A pane still in `sh` or `env` before the exec runs no claude yet, so the argv
+/// rule does not cover it.
+fn unmarked(p: &LayoutPane) -> Option<&str> {
+    let (Runs::Claude(Some(argv)), None) = (&p.runs, &p.claude_session) else {
+        return None;
+    };
+    pass_again(argv.split_first()?.1).ok()?.resumes
 }
 
 /// Whether `v` is JSON typed as a value, and no path.
@@ -1452,7 +1473,8 @@ mod tests {
         pub(super) left_out: std::cell::Cell<usize>,
         server: RefCell<Option<String>>,
         now: RefCell<SystemTime>,
-        /// the sessions [`World::running`] finds, and the pane each runs in
+        /// the sessions [`World::running`] finds, and the pane each runs in; any other it finds in
+        /// [`Fake::panes`] by `resume::running_in`, as `resume::running` reads the live panes (#2860)
         pub(super) running: RefCell<Vec<(String, String)>>,
         /// what [`World::running`] says in place of an answer, when set
         pub(super) running_err: RefCell<Option<String>>,
@@ -1718,7 +1740,9 @@ mod tests {
             if let Some(why) = self.running_err.borrow().clone() {
                 return Err(why);
             }
-            Ok(self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone()))
+            let listed = self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone());
+            let panes = self.panes.borrow();
+            Ok(listed.or_else(|| crate::resume::running_in(panes.as_deref().unwrap_or_default(), id).map(String::from)))
         }
         fn server_up(&self) -> Result<bool, String> {
             self.up.borrow().clone()
