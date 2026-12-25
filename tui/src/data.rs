@@ -3772,6 +3772,9 @@ pub(crate) struct Restarting {
     pub(crate) layout: Option<LayoutPane>,
     /// the account mod's bill, `@cockpit_bill` (Field::Bill), empty when unset
     pub(crate) bill: String,
+    /// the account [`account_of`] names for it, as [`agent_at`] does, for the last look's
+    /// [`Seen::Account`]
+    pub(crate) on: Option<String>,
 }
 
 /// #2671: [`Restarting`] for pane `pane`, with `listed` the accounts, as [`agent_at`] takes
@@ -3782,6 +3785,7 @@ pub(crate) fn restart_read(pane: &str, listed: &[(String, std::path::PathBuf)]) 
     Some(Restarting {
         layout: layout_pane(&f, &mut None),
         bill: unsentinel(f[Field::Bill.i()]),
+        on: account_of(&f, listed),
         pane: p,
     })
 }
@@ -3797,8 +3801,8 @@ pub(crate) enum Seen {
     Idle { by: Asker, free: bool },
     /// Its claude, as [`claude_id`] names it.
     Claude(String),
-    /// The account [`account_of`] named for it.
-    Account(String),
+    /// The account [`account_of`] named for it, `None` for no account.
+    Account(Option<String>),
     /// #2695: the account the board's tile showed when `m` was pressed (`accounts switch
     /// --seen`): the person's view, not the switch's, and its words say so.
     Pressed(String),
@@ -3875,9 +3879,10 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                     "{pane} runs another claude than when {reader} read it, as it was restarted: nothing changed"
                 ));
             }
-            Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
+            Seen::Account(a) if on != *a => {
                 let now = on.as_deref().unwrap_or("no account");
-                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when {reader} read it: nothing changed")));
+                let was = a.as_deref().unwrap_or("no account");
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {was} as when {reader} read it: nothing changed")));
             }
             Seen::Pressed(a) if on.as_deref() != Some(a.as_str()) => {
                 let now = on.as_deref().unwrap_or("no account");
