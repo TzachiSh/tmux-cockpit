@@ -137,16 +137,17 @@ join_by() {
 }
 
 # #2671: <item>...: the items with " · " between them, past five only the first five and "and N
-# more, see the log", as the board reads at most NOTE_MAX bytes of a note, a refusal's line can
-# run to 200 bytes, and a note cut there shows nothing
+# more, see the log", each item past 200 characters cut to 197 and "...". The board reads at most
+# NOTE_MAX bytes of a note and shows nothing of a longer one, a refusal's line can run to 200
+# bytes, and what a restart went without names every variable it lost.
 join_cut() {
-    local c=$#
-    if [ "$c" -le 5 ]; then
-        join_by ' · ' "$@"
-        return
-    fi
-    join_by ' · ' "${@:1:5}"
-    printf ' · and %d more, see the log' $((c - 5))
+    local c=$# it items=()
+    for it in "${@:1:5}"; do
+        [ "${#it}" -le 200 ] || it="${it:0:197}..."
+        items+=("$it")
+    done
+    join_by ' · ' ${items[@]+"${items[@]}"}
+    [ "$c" -le 5 ] || printf ' · and %d more, see the log' $((c - 5))
 }
 
 # #2671: restart_one on each of tgs, with wants, ywd and lbls, in order, then one note for all. It
@@ -154,7 +155,7 @@ join_cut() {
 # new one did not start, as a claude that cannot start would end every claude after it), exit 4 (not
 # known, as tmux may be stuck) or any other stops it, and the rest are not tried. A HUP, INT or TERM
 # (a closed popup, Ctrl-C) waits for the running restart, tries no other, logs the rest and ends
-# the board.
+# the board. The failure that stopped the loop goes first in the note, so a cut past five keeps it.
 restart_all() {
     local k t lbl sig='' halt='' ok=() failed=() left=() lost=() nref=0 nend=0 nunk=0 counts='' wo=''
     trap 'sig=${sig:-HUP}' HUP
@@ -176,12 +177,12 @@ restart_all() {
         case $? in
             0)
                 ok+=("$RLINE")
-                # what the restart did without (resume.rs), asked about nowhere before
+                # what it went without (resume.rs's ", without"), which the note keeps
                 if [[ $RLINE == *', without '* ]]; then lost+=("$lbl without ${RLINE#*, without }"); fi
                 ;;
             1) failed+=("$RLINE") nref=$((nref + 1)) ;;
-            3) failed+=("$RLINE") nend=$((nend + 1)) halt=1 ;;
-            *) failed+=("$RLINE") nunk=$((nunk + 1)) halt=1 ;;
+            3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nend=$((nend + 1)) halt=1 ;;
+            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nunk=$((nunk + 1)) halt=1 ;;
         esac
     done
     cleanup_traps board_rm

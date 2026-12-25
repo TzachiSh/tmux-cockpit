@@ -604,11 +604,12 @@ a claude that cannot start would end every claude after it, and after exit 4 too
 stuck. Its note is one line that counts the restarted panes and names the rest: `✓ cockpit: 3 of
 3 restarted`, or `✕ cockpit: 1 of 4 restarted, 1 not, 1 not known, 1 not tried · <failed lines> ·
 not tried: <labels>`, each count only when it is not 0 (`not`, `did not resume`, `not known`,
-`not tried`). A failed line names its pane by its label. A pane restarted without something,
-such as a variable or a wrapper, ends either note as `api:2 without PATH`, since nothing asked
-about it before. Past five failed lines, or five such panes, the note names the first five and
-then `and 2 more, see the log`, as the board reads at most 4 KiB of a note. The log keeps every
-pane's line. A
+`not tried`). A failed line names its pane by its label, and the failure that stopped the run
+comes first. A restarted pane's line that says what it went without ends either note as `api:2
+without the env PATH` or `api:2 without its wrapper x`. Past five failed lines, or five panes that
+went without something, the note names the first five and then `and 2 more, see the log`, and
+it cuts each of those past 200 characters with `...`, as the board reads at most 4 KiB of a note.
+The log keeps every pane's line. A
 HUP, INT or TERM (the popup closed, or Ctrl-C) lets the running restart end, as it runs with the
 three ignored, so no pane is left respawned with its `remain-on-exit` still set. It tries no
 other, logs the ones not tried, and the board does not come back.

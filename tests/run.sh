@@ -27353,12 +27353,12 @@ esac
 # and each target runs its own resume restart, in order.
 rs2=4343/1c6f8b2d-4a3e-4f9c-8b7d-2e3f4a5b6c7d rs3=4444/2d7a9c3e-5b4f-4a0d-9c8e-3f4a5b6c7d8e
 printf 'text;;dropped text\n' > "$BD/yes"
-printf '%s\n' 'case $3 in %2) echo "cockpit: $3 restarted, without PATH"; exit 0 ;; esac' \
+printf '%s\n' 'case $3 in %2) echo "cockpit: $3 restarted, without the env PATH"; exit 0 ;; esac' \
     'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
 rm -f "$BD/yes" "$BD/rsay"
 case "$(bruns)" in
-    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane without PATH;")
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane without the env PATH;")
         ok "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes, and names what one went without" ;;
     *) bad "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes, and names what one went without" \
            "board;label %1;label %2;label %3;resume restart %1 --seen ... --yes=text;resume restart %2 ...;...;board --select %1 ..." "$(bruns)" ;;
@@ -27367,13 +27367,17 @@ is "#2671: each restart of several says which of how many runs" \
     "restarting 1 of 3: the pane...;restarting 2 of 3: the pane...;restarting 3 of 3: the pane...;" \
     "$(tr '\n' ';' < "$BD/wout")"
 # A refusal, exit 1, wrote nothing and leaves nothing unknown, so the rest still run, and the ✕
-# note names it first. Only a refusal lets the rest run.
+# note names it first. Only a refusal lets the rest run. What %3 went without runs past 200
+# characters, so the note cuts it to 197 and "...".
+rslong="its wrapper wrap-env, the env $(printf 'VAR%02d, ' {1..59})VAR60"
+rscut="the pane without $rslong"
+rscut="${rscut:0:197}..."
 printf '%s\n' 'case $3 in %2) echo "cockpit-tui: resume: %2 was not restarted: it is busy" >&2; exit 1 ;; esac' \
-    'case $3 in %3) echo "cockpit: $3 restarted and resumed session 0b5e7c1a, without PATH"; exit 0 ;; esac' \
+    "case \$3 in %3) echo \"cockpit: \$3 restarted and resumed session 0b5e7c1a, without $rslong\"; exit 0 ;; esac" \
     'echo "cockpit: $3 restarted and resumed session 0b5e7c1a"; exit 0' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
 case "$(bruns)" in
-    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · the pane without PATH;")
+    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · $rscut;")
         ok "#2671: a refused restart of several does not stop the rest, and the note names it first" ;;
     *) bad "#2671: a refused restart of several does not stop the rest, and the note names it first" \
            "...resume restart %3...;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: ..." "$(bruns)" ;;
@@ -27388,17 +27392,19 @@ case "$(bruns)" in
     *) bad "#2671: a note of seven failed restarts names five and counts the rest" \
            "...;✕ cockpit: 0 of 7 restarted, 7 not · <five lines> · and 2 more, see the log;" "$(bruns)" ;;
 esac
-# Exit 4 may leave tmux stuck, so no other pane is tried, and the note names them.
-printf '%s\n' 'echo "cockpit-tui: resume: $3 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known" >&2' \
+# Exit 4 may leave tmux stuck, so no other pane is tried, and the note names them. %1 is refused
+# first, and the note still names %2's exit 4 first, as the line a cut must keep.
+printf '%s\n' 'case $3 in %1) echo "cockpit-tui: resume: %1 was not restarted: it is busy" >&2; exit 1 ;; esac' \
+    'echo "cockpit-tui: resume: $3 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known" >&2' \
     'exit 4' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
 case "$(bruns)" in
-    *"resume restart %2"*) bad "#2671: an exit 4 stops the rest, and the note names those not tried" \
-           "no resume restart %2" "$(bruns)" ;;
-    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 not known, 2 not tried · the pane showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known · not tried: the pane, the pane;")
-        ok "#2671: an exit 4 stops the rest, and the note names those not tried" ;;
-    *) bad "#2671: an exit 4 stops the rest, and the note names those not tried" \
-           "board;label %1;label %2;label %3;resume restart %1 ...;board --select %1 ...;✕ cockpit: 0 of 3 restarted, 1 not known, 2 not tried · ..." "$(bruns)" ;;
+    *"resume restart %3"*) bad "#2671: an exit 4 stops the rest, and the note names it before a refusal and those not tried" \
+           "no resume restart %3" "$(bruns)" ;;
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;resume restart %2 --seen $rs2;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 not, 1 not known, 1 not tried · the pane showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known · the pane was not restarted: it is busy · not tried: the pane;")
+        ok "#2671: an exit 4 stops the rest, and the note names it before a refusal and those not tried" ;;
+    *) bad "#2671: an exit 4 stops the rest, and the note names it before a refusal and those not tried" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;resume restart %2 ...;board --select %1 ...;✕ cockpit: 0 of 3 restarted, 1 not, 1 not known, 1 not tried · <the exit 4 line> · <the refusal> · ..." "$(bruns)" ;;
 esac
 # A popup closed half way (TERM to cockpit-board, HUP to the terminal's group, or Ctrl-C's INT):
 # the running restart ignores it and ends, the rest are not tried, the log names them, and the
@@ -27430,15 +27436,17 @@ case "$(grep -c 'stopped after 1 of 1: the popup closed\.$' "$BD/tui.log" 2>/dev
            "1|restarting the pane..." "$(tail -n 1 "$BD/tui.log" 2>/dev/null)|$(cat "$BD/wout")" ;;
 esac
 # Exit 3, a resume that failed with the old claude ended, stops the rest: a claude that cannot
-# start would otherwise end every claude after it.
-printf '%s\n' 'echo "cockpit-tui: resume: $3 did not resume 0b5e7c1a: claude exited with status 1" >&2' 'exit 3' > "$BD/rsay"
+# start would otherwise end every claude after it. %1 is refused first, and the note still names
+# %2's failed resume first.
+printf '%s\n' 'case $3 in %1) echo "cockpit-tui: resume: %1 was not restarted: it is busy" >&2; exit 1 ;; esac' \
+    'echo "cockpit-tui: resume: $3 did not resume 0b5e7c1a: claude exited with status 1" >&2' 'exit 3' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
 rm -f "$BD/rsay"
 case "$(bruns)" in
-    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 did not resume, 2 not tried · the pane did not resume 0b5e7c1a: claude exited with status 1 · not tried: the pane, the pane;")
-        ok "#2671: a resume of several that failed stops the rest, and the note says it did not resume" ;;
-    *) bad "#2671: a resume of several that failed stops the rest, and the note says it did not resume" \
-           "board;label %1;label %2;label %3;resume restart %1 ...;...;✕ cockpit: 0 of 3 restarted, 1 did not resume, 2 not tried · ..." "$(bruns)" ;;
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;resume restart %2 --seen $rs2;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 not, 1 did not resume, 1 not tried · the pane did not resume 0b5e7c1a: claude exited with status 1 · the pane was not restarted: it is busy · not tried: the pane;")
+        ok "#2671: a resume of several that failed stops the rest, and the note names it before a refusal" ;;
+    *) bad "#2671: a resume of several that failed stops the rest, and the note names it before a refusal" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;resume restart %2 ...;...;✕ cockpit: 0 of 3 restarted, 1 not, 1 did not resume, 1 not tried · <the failed resume> · <the refusal> · ..." "$(bruns)" ;;
 esac
 # The same with the terminal gone: cockpit-board runs on a pty whose master end closes, as a
 # closed popup's does, while its first restart runs. The kernel's hangup sends SIGHUP, the restart
