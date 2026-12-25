@@ -1105,6 +1105,709 @@ ms() {                        # <pane> <args...> -> "<rc>|<stderr>", stdout in $
 }
 nt() { tmux set -p -t "$PANE" @panestate "$3" >/dev/null 2>&1
     feed "$(printf '{"message":"%s","notification_type":"%s"}' "$2" "$1")" stn; sv; }
+echo "== the menu is not a way for a directory name to run tmux commands =="
+# display-menu expands an item's command as a format and THEN parses it as
+# tmux syntax, so a live #{pane_current_path} inside an item let a directory
+# named x';run-shell ...;' run on selection. A bind parses once and is safe;
+# the menu has to hand the command the FORMAT (##{...}) to expand itself.
+if need_tmux "menu injection"; then :; else
+MI="cockpit-mi-$$"; MO="cockpit-mo-$$"; SOCKS="$SOCKS $MI $MO"; MIDIR=$(mktmpd)
+MIHOSTILE="$MIDIR/x';set-option -g @pwned INJECTED;display-popup -T '"
+mkdir -p "$MIHOSTILE"
+"$TMUX_REAL" -L "$MI" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$MIHOSTILE" \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$MI" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+"$TMUX_REAL" -L "$MO" -f /dev/null new-session -d -s o -x 120 -y 32 \
+    "TERM=xterm-256color exec $TMUX_REAL -L $MI attach -t t" >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$MI" list-clients -F '#{client_name}'
+"$TMUX_REAL" -L "$MO" send-keys -t o C-b a
+until_cap "$MO" o '*New window*'
+"$TMUX_REAL" -L "$MO" send-keys -t o c
+# ##{pane_current_path} still reaches new-window as the pane's path: the new
+# window opens in the hostile directory itself.
+until_out '2' "$TMUX_REAL" -L "$MI" display-message -p -t t: '#{session_windows}' >/dev/null
+# tmux reads a new pane's folder only once it can read the pane's process: wait for it (#2690).
+until_out "$(printf '%q' "$MIHOSTILE")" "$TMUX_REAL" -L "$MI" display-message -p -t t: \
+    '#{pane_current_path}'
+is "and New window still opens in the pane's own directory" "$MIHOSTILE" \
+   "$("$TMUX_REAL" -L "$MI" display-message -p -t t: '#{pane_current_path}')"
+# The sleep stays -- the assertion is that nothing ran, and an absence has no
+# observable to poll; only elapsed time gives the injection its chance.
+sleep 1
+is "selecting New window from a hostile directory runs nothing" "" \
+    "$("$TMUX_REAL" -L "$MI" show-option -gqv @pwned)"
+# A typed name that starts with - is a name, not a flag (rename-window --).
+"$TMUX_REAL" -L "$MO" send-keys -t o C-b a
+until_cap "$MO" o '*Rename window*'
+"$TMUX_REAL" -L "$MO" send-keys -t o ,
+until_cap "$MO" o '*(rename-window)*'
+"$TMUX_REAL" -L "$MO" send-keys -t o C-u
+"$TMUX_REAL" -L "$MO" send-keys -t o -l -- '-x name'
+"$TMUX_REAL" -L "$MO" send-keys -t o Enter
+until_out '-x name' "$TMUX_REAL" -L "$MI" display-message -p -t t: '#{window_name}' >/dev/null
+is "Rename window takes a name that starts with -" "-x name" \
+   "$("$TMUX_REAL" -L "$MI" display-message -p -t t: '#{window_name}')"
+# #289: rename-window and rename-session expand formats in the new name, and a
+# bare %% let a " close the string. Through the menu, each name lands exactly
+# as typed and nothing in it runs.
+"$TMUX_REAL" -L "$MI" set-environment -g MIMK "$MIDIR/pwned" >/dev/null 2>&1
+MISID=$("$TMUX_REAL" -L "$MI" display-message -p -t t: '#{session_id}')
+mi_rename() {                 # <key> <prompt> <format> <name>
+    "$TMUX_REAL" -L "$MO" send-keys -t o C-b a
+    until_cap "$MO" o "*Rename window*"
+    "$TMUX_REAL" -L "$MO" send-keys -t o "$1"
+    until_cap "$MO" o "*($2)*"
+    "$TMUX_REAL" -L "$MO" send-keys -t o C-u
+    "$TMUX_REAL" -L "$MO" send-keys -t o -l -- "$4"
+    "$TMUX_REAL" -L "$MO" send-keys -t o Enter
+    until_out "$(printf '%q' "$4")" "$TMUX_REAL" -L "$MI" display-message -p \
+        -t "$MISID:" "$3" >/dev/null
+    is "$2 applies [$4] exactly" "$4" \
+        "$("$TMUX_REAL" -L "$MI" display-message -p -t "$MISID:" "$3")"
+}
+for mi_name in 'w"x; set -g @pwned Q;"' 'w#(touch $MIMK)' 'w#{session_name}' 'w#1 #[x]'; do
+    mi_rename , rename-window '#{window_name}' "$mi_name"
+done
+for mi_name in 's"x; set -g @pwned Q;"' 's#(touch $MIMK)' 's#{session_name}' 's#1'; do
+    mi_rename '$' rename-session '#{session_name}' "$mi_name"
+done
+# The renames' own run-shell finished before each name landed, so a payload
+# job had its chance; this run-shell holds its client until that is sure.
+"$TMUX_REAL" -L "$MI" run-shell "touch '$MIDIR/after'" >/dev/null 2>&1
+until_out yes sh -c "[ -e '$MIDIR/after' ] && echo yes"
+is "and no renamed name ran anything" "none " \
+   "$([ -e "$MIDIR/pwned" ] && echo ran ||
+       echo none) $("$TMUX_REAL" -L "$MI" show-option -gqv @pwned)"
+is "and the staging option is cleared" "" \
+    "$("$TMUX_REAL" -L "$MI" show-option -gqv @cockpit_rename_to)"
+# A rejected id still consumes the staged name: nothing is left for a later call.
+"$TMUX_REAL" -L "$MI" set -g @cockpit_rename_to stale >/dev/null 2>&1
+"$TMUX_REAL" -L "$MI" run-shell \
+    "$(printf %q "$DIR/scripts/tmux-rename") session 'x;y'" >/dev/null 2>&1
+is "tmux-rename with a bad id clears the staged name too" "" \
+    "$("$TMUX_REAL" -L "$MI" show-option -gqv @cockpit_rename_to)"
+"$TMUX_REAL" -L "$MI" rename-session -t "$MISID" t >/dev/null 2>&1
+# The runtime case above proves the mechanism on one row. The others that
+# re-expand a format are guarded structurally: the menu must carry the doubled
+# form, never the single one that a quote in a cwd or a name turned into a command.
+menu=$(sed -n '/^rows=()/,/display-menu/p' "$DIR/cockpit.tmux")
+for bad_sub in "-c '#{pane_current_path}'" "-I '#W'" "-I '#S'" "session #S?" "pane #P?" "window #I?"
+do
+    case "$menu" in
+        *"$bad_sub"*) bad "menu re-expands a format singly: $bad_sub" "no single #{ here" \
+                "present" ;; *) ok "menu does not re-expand singly: $bad_sub" ;;
+    esac
+done
+for good_sub in "-c '##{pane_current_path}'" "-I '##W'" "-I '##S'" "session ##S?" "pane ##P?" \
+    "window ##I?"; do
+    case "$menu" in *"$good_sub"*) ok "menu doubles the format: $good_sub" ;;
+        *) bad "menu doubles the format: $good_sub" "$good_sub present" "missing" ;;
+    esac
+done
+"$TMUX_REAL" -L "$MO" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$MI" kill-server >/dev/null 2>&1
+fi
+
+echo "== agent-state: a Stop with background subagents in flight is not done (#310) =="
+# The main turn ends while background subagents work ("Waiting for 3 background agents to
+# finish"). Claude Code wakes the session when each reports back, so that Stop is a pause:
+# its payload's background_tasks lists them. The hook payloads below are the ones Claude Code
+# pipes in, on a private server, with HOME and CLAUDE_CONFIG_DIR away from the owner's.
+if need_tmux "background subagents"; then :; else
+BG="cockpit-bg-$$"; SOCKS="$SOCKS $BG"
+BGCFG="$(mktmpd)/claude"
+bg_real=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)
+[ -n "$bg_real" ] || bg_real=$(eval "printf '%s' ~$(id -un)")
+bg_iso=ok
+case "$HOME/" in "$bg_real/"|"$bg_real/.claude/"*) bg_iso="HOME=$HOME" ;; esac
+case "$BGCFG/" in "$bg_real/.claude/"*) bg_iso="CLAUDE_CONFIG_DIR=$BGCFG" ;; esac
+[ -n "$bg_real" ] && [ -n "$HOME" ] || bg_iso="no home to compare"
+is "the block runs away from the owner's home and ~/.claude" ok "$bg_iso"
+if [ "$bg_iso" != ok ]; then skip_ "background subagents: the rest, not isolated"; else
+# The pane works in a folder with no repo, so a Stop's tmux-review --delta says 1 and the
+# review-gate plugin sets no ◆ (#2112).
+"$TMUX_REAL" -L "$BG" -f /dev/null new-session -d -s t -x 80 -y 24 -c "$(mktmpd)" \
+    'exec -a claude sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$BG" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+BGP=$("$TMUX_REAL" -L "$BG" list-panes -t t -F '#{pane_id}')
+bgst() {                      # <verb> <payload>: one hook, its payload on stdin
+    feed "$2"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
+        TMUX_PANE="$BGP" "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
+bgo() { "$TMUX_REAL" -L "$BG" display-message -p -t "$BGP" "#{$1}"; }
+bgis() {                      # <name> <pane> <window> <session needs-input count>
+    is "$1: pane" "$2" "$(bgo @panestate)"
+    is "$1: window" "$3" "$(bgo @cockpit_win_state)"
+    is "$1: session ▲ count" "$4" "$(bgo @cockpit_sess_nb)"; }
+bgstop() {                    # <tasks json> [assistant text]: a Stop payload
+    printf '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false,%s%s%s}' \
+        "\"last_assistant_message\":\"${2:-ok}\"," "\"background_tasks\":[$1]," \
+        '"session_crons":[]'; }
+BGT='{"id":"a1","type":"subagent","status":"running","description":"lane",'
+BGT=$BGT'"agent_type":"general-purpose"}'
+BGSH='{"id":"b1","type":"shell","status":"running"'
+# A teammate does not hold the pane (#403): the rows below that need an entry which does not hold
+# take one.
+BGTM='{"id":"t1","type":"teammate","status":"running"'
+BGU='{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}'
+# A 1 MB payload is read from a file, not a pipe: through a 64 KiB pipe it takes 16
+# hand-offs between writer and reader, each waiting for a CPU, and a loaded box pushed that
+# past the read's deadline, which fails open to done (#721).
+bgbig() {                     # <verb> <payload> [env...]: bgst, its payload from a file
+    feed "$2"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "${@:3}" \
+        "$DIR/scripts/agent-state" "$1" "$BGP" >/dev/null 2>&1; }
+
+# The pane is an agent only once it reads claude: a hook before that sets no window sum (#721).
+until_out claude "$TMUX_REAL" -L "$BG" display-message -p -t "$BGP" '#{pane_current_command}' \
+    >/dev/null
+bgst session "$BGU"
+for a in a1 a2 a3; do
+    bgst sub-start "{\"session_id\":\"s1\",\"hook_event_name\":\"SubagentStart\",\"agent_id\":\"$a\"}"
+done
+bgst sub-reconcile "$(bgstop "$BGT,$BGT,$BGT")"
+bgis "Stop with 3 background subagents" running running 0
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGT,$BGT")"
+bgis "a report-back turn ending with 2 left" running running 0
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "")"
+bgis "the turn after the last reports back" done done 0
+
+bgcase() {                    # <name> <want> <stop payload>: from running, one Stop
+    bgst session "$BGU"; bgst sub-reconcile "$3"; is "$1" "$2" "$(bgo @panestate)"; }
+bgcase "a Stop with no background_tasks field is done" done \
+    '{"hook_event_name":"Stop","stop_hook_active":false}'
+bgcase "a Stop with an empty payload is done" done ""
+bgcase "a Stop with an unparseable payload is done" done 'not json {'
+bgcase "a shell task alone holds the pane (#1561)" running \
+    "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
+# The window and session counters stay as they were too: no state is written, so no sum runs.
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
+bgis "#1561: a Stop with a running shell, on a running pane" running running 0
+# #1565: a held Stop records the ids of its shells and monitors, which the poller reads for a stop
+# in /tasks, and none when anything else holds beside them. The next prompt drops them.
+BGMON='{"id":"m1","type":"monitor","status":"running"}'
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGSH},$BGMON")"
+is "#1565: a Stop held by a shell and a monitor records both ids" "running|2|b1.m1" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+bgst session "$BGU"
+is "#1565: the next prompt drops the ids with the count" "|" "$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+bgst sub-reconcile "$(bgstop "$BGSH},$BGMON")"
+bgst sub-reconcile "$(bgstop "$BGSH},"'{"id":"w1","type":"workflow","status":"running"}')"
+is "#1565: a later Stop with a workflow beside the shell drops the ids" "running|2|" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+unset BGMON
+# Hand-made: no workflow payload is recorded (#1566), so the entry takes the recorded shell's
+# shape.
+bgcase "a workflow task alone holds the pane (#1561)" running \
+    "$(bgstop '{"id":"w1","type":"workflow","status":"running","description":"lane run"}')"
+bgcase "an idle teammate alone does not hold the pane" done \
+    "$(bgstop '{"id":"t1","type":"teammate","status":"running","description":"researcher"}')"
+bgcase "a subagent entry with a space after the colon holds it" running \
+    "$(bgstop '{"id":"a1", "type": "subagent", "status": "running"}')"
+# Only a structural key counts: inside a JSON string the quotes arrive escaped.
+BGQ='said \"type\":\"subagent\" here'
+bgcase "subagent text in the message beside a teammate is done" done \
+    "$(bgstop "$BGTM}" "$BGQ")"
+bgcase "the same text beside a real subagent still holds it" running "$(bgstop "$BGT" "$BGQ")"
+bgcase "subagent text in a task's description alone is done" done \
+    "$(bgstop "$BGTM"',"description":"\"type\":\"subagent\""}')"
+# Only background_tasks counts: a subagent-typed object in any other field is not in flight.
+bgcase "a subagent object outside background_tasks, with no such field, is done" done \
+    '{"hook_event_name":"Stop","other":{"type":"subagent"}}'
+BGOT='{"hook_event_name":"Stop","other":{"type":"subagent"},'
+bgcase "the same object before a background_tasks of one teammate is done" done \
+    "$BGOT"'"background_tasks":[{"type":"teammate"}]}'
+# The match ends with the background_tasks array: a later key never holds the pane, and a
+# `]` inside one of the array's strings does not end it early.
+bgcase "a subagent object in a key after the array is done" done \
+    '{"background_tasks":[],"session_crons":[],"later":[{"type":"subagent","status":"done"}]}'
+bgcase "a subagent after a string holding ], in the array still holds it" running \
+    "$(bgstop '{"type":"teammate","description":"a ], \"b\" ]"},{"type":"subagent"}')"
+# A string ending in an escaped backslash ends there: the next entry is still read.
+bgcase "a subagent after a command ending in an escaped backslash still holds it" running \
+    "$(bgstop "$BGTM"',"command":"dir C:\\tmp\\"},{"type":"subagent"}')"
+# Q3 of #2112's S3f: the count reads every entry, past the set's 64 KB and 256 entries, so a
+# busy lead still holds: 300 shells of about 250 bytes each, then a subagent.
+BGMANY=$(printf '{"id":"b1","type":"shell","status":"running","command":"%0200d"},' $(seq 300))
+bgst session "$BGU"; bgbig sub-reconcile "$(bgstop "$BGMANY$BGT")"
+is "a Stop of 300 shells and a subagent, past 64 KB, holds with each counted" \
+    "running|301|1|$((${#BGMANY} > 65536))" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_subs)|1"
+unset BGMANY
+# A long final message comes before the key: a Stop's read has no byte bound, unlike every other
+# verb's 256 KB, so the array after a 1 MB message is read whole and holds (#310).
+BGBIG=$(printf '%01048576d' 0)
+is "the long message is 1 MB" 1048576 "${#BGBIG}"
+bgst session "$BGU"; bgbig sub-reconcile "$(bgstop "$BGT" "$BGBIG")"
+is "#310: a subagent after a 1 MB message still holds it" "running|1" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)"
+bgst session "$BGU"; bgbig sub-reconcile "$(bgstop "" "$BGBIG")"
+is "an empty array after a 1 MB message is done" done "$(bgo @panestate)"
+# stdin held open past the payload: the writer's read -t is a hang guard, released once
+# agent-state exits (opened read-write, so a writer gone at its guard cannot block the
+# release). The hook's read ends at the close of the payload's JSON value.
+BGF="$(mktmpd)/hold"; mkfifo "$BGF"; BGIN="${BGF%/*}/in"; mkfifo "$BGIN"
+# The writer's stderr goes to held.err: a hook that closes the fifo before it reads all of the
+# payload leaves the writer's EPIPE there, not a stray line on par.sh's shard (#2562). The
+# writer opens the release fifo before its stdin, so a release sent before it reaches its read,
+# as after a write that failed at once, waits in the fifo and is not lost. A release lost says
+# "no release" there, 30 s later.
+bgread() { TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile; }
+bgheld() {                    # <payload> <end>: the Stop's hook (bgread) on a held pipe
+    { printf '%s%s' "$1" "$2"; read -r -t 30 _ <&3 || echo 'no release' >&2; } 3<> "$BGF" \
+        > "$BGIN" 2> "${BGF%/*}/held.err" &   # pipe kept: held stdin
+    local w=$!
+    bgread < "$BGIN" >/dev/null 2>&1
+    printf 'x\n' 1<> "$BGF"; wait "$w"; }
+bgst session "$BGU"; bgheld "$(bgstop "$BGT")" $'\n'
+is "a Stop with stdin held open past its newline still holds" "running|1" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)"
+# No newline and stdin held for 20 s: the read ends at the value's close, so the Stop is read
+# whole and holds, where a read up to a newline waited out its bound (#320).
+bgst session "$BGU"; bgheld "$(bgstop "$BGT")" ""
+is "a Stop with no newline and stdin held open is read to its close and holds" "running|1" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)"
+# A hook that closes the fifo unread, with SIGPIPE ignored as on GitHub's runners: the 1 MB
+# writer, past the pipe's buffer, gets its EPIPE, and the error goes to held.err, not to the row.
+# The release, sent once the hook is done and before the failed writer reads it, still reaches it.
+rm -f "${BGF%/*}/held.err"
+is "#2562: a held writer the hook cuts off prints nothing, its broken pipe in held.err" "|1|0" \
+   "$( trap '' PIPE; bgread() { :; }; bgheld "$BGBIG" "" 2>&1 )|$(grep -c 'write error: Broken pipe' \
+       "${BGF%/*}/held.err" 2>/dev/null)|$(grep -c 'no release' "${BGF%/*}/held.err" 2>/dev/null)"
+# A slow pipe is not a stuck one (#743): a writer that pauses 3 s mid-payload, past the other
+# verbs' 2 s, is read whole within a Stop's 10 s and still holds.
+BGPL=$(bgstop "$BGT")
+bgst session "$BGU"
+# The writer's stderr goes to a file the row reads: a read that ended early leaves the writer's
+# EPIPE there, so the row also proves the hook read the whole payload.
+{ printf '%s' "${BGPL:0:40}"; sleep 3; printf '%s\n' "${BGPL:40}"; } 2> "${BGF%/*}/pause.err" \
+    | TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
+    >/dev/null 2>&1   # pipe kept: a writer that pauses
+is "a writer that pauses 3 s mid-payload still holds" "running|1|" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(cat "${BGF%/*}/pause.err")"
+# A writer that never finishes, 8 KB every 0.2 s and no newline, is cut at the Stop read's 10 s,
+# and the Stop is done. Polled for 15 s.
+# The fifo stays open on fd 3 for the whole loop, so a line written while the feeder is
+# blocked in a write waits there instead of being dropped (#805). A failed write ends it:
+# with SIGPIPE ignored, as on GitHub's runners, a reader that is gone is only an error.
+# The opening brace is printf's octal 173: a top-level function's braces must balance, as
+# tests/only.sh ends one where they do, and a lone one would carry the rest of run.sh with it.
+bgfeed() {                    # <fifo>: 8 KB every 0.2 s, no newline, until a line on <fifo>
+    printf '\173"last_assistant_message":"'
+    { while ! read -r -t 0.2 -u 3 _; do printf '%08192d' 0 || break; done; } 3<> "$1"
+}
+bgst session "$BGU"
+{ bgfeed "$BGF" 2>/dev/null \
+    | TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" sub-reconcile \
+    >/dev/null 2>&1; } &   # pipe kept: a writer that drips until told
+bghold=$!
+POLLS=150 until_out done bgo @panestate
+is "a writer that never finishes is done within its bound" done "$(bgo @panestate)"
+printf 'x\n' 1<> "$BGF"; wait "$bghold"
+# The feeder itself ends (#805). GitHub's runners ignore SIGPIPE, so a write to a reader
+# that is gone fails instead of killing it; and a line sent while the feeder is blocked
+# on a full pipe must not be lost. Each in its own bash under timeout, so a feeder that
+# never ends fails its row instead of holding the suite.
+if command -v timeout >/dev/null 2>&1; then
+    BGFF="$(mktmpd)/feed"; mkfifo "$BGFF"
+    bgfd=$(declare -f bgfeed)
+    timeout 10 bash -c "$bgfd"'
+        trap "" PIPE; bgfeed "$1" 2>/dev/null | true' _ "$BGFF" >/dev/null 2>&1
+    is "the feeder ends when its reader is gone, with SIGPIPE ignored" 0 "$?"
+    # The reader takes nothing for 4 s, so the pipe fills (64 KiB, about 1.6 s) and the
+    # feeder blocks in a write; the line goes in at 3 s, then the reader drains for good.
+    timeout 15 bash -c "$bgfd"'
+        trap "" PIPE
+        { bgfeed "$1" 2>/dev/null | { sleep 4; cat > /dev/null; }; } & h=$!
+        sleep 3; printf "x\n" 1<> "$1"; wait "$h"' _ "$BGFF" >/dev/null 2>&1
+    is "a line sent while the feeder is blocked on a full pipe still ends it" 0 "$?"
+    unset BGFF bgfd
+else
+    skip_ "the feeder ends when its reader is gone, with SIGPIPE ignored (no timeout)"
+    skip_ "a line sent while the feeder is blocked on a full pipe still ends it (no timeout)"
+fi
+unset -f bgfeed bgread
+
+# Sticky states stay sticky: a subagent's PermissionRequest lands on the main pane.
+bgst session "$BGU"
+bgst needs-input '{"hook_event_name":"PermissionRequest","agent_id":"a1","tool_name":"Bash"}'
+bgst sub-reconcile "$(bgstop "$BGT")"
+bgis "a subagent's needs-input through the main Stop" needs-input needs-input 1
+bgst sub-reconcile "$(bgstop "")"
+bgis "and through the last Stop" needs-input needs-input 1
+# A subagent's failed tool is not the turn's failure (#1331): running, as its PostToolUse.
+bgst session "$BGU"; bgst error '{"hook_event_name":"PostToolUseFailure","agent_id":"a1"}'
+bgst sub-reconcile "$(bgstop "$BGT")"
+bgis "a subagent's failed tool through the main Stop" running running 0
+bgst sub-reconcile "$(bgstop "")"
+bgis "and the last Stop after it" done done 0
+
+# #1330: PermissionRequest's ask names the tool, and for Bash only the program, never an
+# argument or a path. A PostToolUseFailure writes no text (#1331), and an interrupt nothing.
+bgmsg() { "$TMUX_REAL" -L "$BG" set -pu -t "$BGP" @panestate_msg >/dev/null 2>&1; }
+bgpr() {                      # <tool> <command>: the ask a PermissionRequest leaves
+    bgmsg; bgst session "$BGU"
+    bgst needs-input "{\"session_id\":\"s1\",\"hook_event_name\":\"PermissionRequest\",\
+\"tool_name\":\"$1\",\"tool_input\":{\"command\":\"$2\",\"description\":\"d\"}}"
+    bgo @panestate_msg; }
+is "a Bash ask names the program, no argument or path" "Bash: git" \
+    "$(bgpr Bash 'git -C /home/u/secret push origin main')"
+is "a NAME=value first word names no program, even before a path" "Bash" \
+    "$(bgpr Bash 'LANG=C /usr/local/bin/make -j4 /home/u/x')"
+is "a first word holding a ; names no program" "Bash" "$(bgpr Bash 'ls;cat /home/u/.ssh/id')"
+is "a first word of disallowed bytes names no program" "Bash" "$(bgpr Bash '$(cat /home/u/k)')"
+is "an empty command names no program" "Bash" "$(bgpr Bash '')"
+is "a program name is cut at 32" "Bash: $(printf 'p%.0s' {1..32})" \
+    "$(bgpr Bash "$(printf 'p%.0s' {1..40}) x")"
+is "another tool's ask is its name" "Edit" "$(bgpr Edit '')"
+# #1334: a value that quotes, escapes or expands may hold a blank, so no word after it is named.
+is "a quoted NAME=value names no program" "Bash" \
+    "$(bgpr Bash "GIT_AUTHOR_NAME='Jane Roe' git commit")"
+is "a NAME=value that expands names no program" "Bash" \
+    "$(bgpr Bash 'X=$(cat /home/u/secret.key) ls')"
+is "a NAME=value with an escaped blank names no program" "Bash" \
+    "$(bgpr Bash 'TOKEN=a\\ b9f3 curl')"
+is "a quoted program names no program" "Bash" "$(bgpr Bash '\"git\" status')"
+# #1334: only a first word that is all [A-Za-z0-9._/+-] names a program, so no NAME=value is
+# skipped: a skip leaked a value or an argument three times.
+is "FOO=1 git names no program now, a deliberate change" "Bash" "$(bgpr Bash 'FOO=1 git')"
+is "an array assignment names no program" "Bash" "$(bgpr Bash 'KEYS=(a b) ls')"
+is "a NAME=value joined by ; names no program" "Bash" "$(bgpr Bash 'A=x;cat f')"
+is "a loop over an array names no program" "Bash" \
+    "$(bgpr Bash 'files=(a b); for f in a; do :; done')"
+is "a NAME=value before && names no program" "Bash" "$(bgpr Bash 'x=1 && ls')"
+is "a plain command still names its program" "Bash: git" "$(bgpr Bash 'git status')"
+is "a program's path is dropped" "Bash: git" "$(bgpr Bash '/usr/bin/git x')"
+is "a relative script names its file" "Bash: run-me.sh" "$(bgpr Bash './run-me.sh')"
+is "an escaped newline ends the program's word" "Bash: git" "$(bgpr Bash 'git\nstatus')"
+bgfail() {                    # <is_interrupt field>: a Bash PostToolUseFailure
+    bgst error "{\"hook_event_name\":\"PostToolUseFailure\",\"tool_name\":\"Bash\",\
+\"tool_input\":{\"command\":\"cat /home/u/k\"},\"error\":\"no /home/u/k\",$1}"; }
+bgst session "$BGU"; bgfail '"is_interrupt":true'
+is "an interrupted tool is no error" running "$(bgo @panestate)"
+bgst session "$BGU"; bgfail '"is_interrupt": true'
+is "nor with a space after the colon" running "$(bgo @panestate)"
+bgst session "$BGU"
+"$TMUX_REAL" -L "$BG" set -pu -t "$BGP" @cockpit_fg \; set -p -t "$BGP" @cockpit_agentview 1 \
+    >/dev/null 2>&1
+bgfail '"is_interrupt":false'
+is "a failed tool writes no text" "" "$(bgo @panestate_msg)"
+is "#2112: a failed tool through error's hook writes the pane's own part: @cockpit_fg, no agent view mark" \
+    "yes|" "$([ -n "$(bgo @cockpit_fg)" ] && echo yes || echo no)|$(bgo @cockpit_agentview)"
+# #1341: the hooks of the T6 turn. An approved command that fails answers its ask, as one that
+# succeeds does, and the turn's Stop is done.
+BGPT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"grep x f"}}'
+BGPR='{"hook_event_name":"PermissionRequest","tool_name":"Bash",'
+BGPR=$BGPR'"tool_input":{"command":"git push"}}'
+bgmsg; bgst session "$BGU"; bgst pre-tool "$BGPT"; bgst needs-input "$BGPR"
+bgfail '"is_interrupt":false'
+bgis "an approved command that failed" running running 0
+is "and the ask it answered is gone" "" "$(bgo @panestate_msg)"
+bgst sub-reconcile "$(bgstop "")"
+bgis "and that turn's Stop" done done 0
+BGPP='{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash",'
+BGPP=$BGPP'"notification_type":"permission_prompt"}'
+bgpr Bash 'git push' >/dev/null; bgst notify "$BGPP"
+is "a later permission_prompt keeps the PermissionRequest text" "Bash: git" "$(bgo @panestate_msg)"
+bgst session "$BGU"; bgfail '"is_interrupt":false'; bgst notify "$BGPP"
+is "and a failed tool's pane takes the permission_prompt's text" \
+    "Claude needs your permission to use Bash" "$(bgo @panestate_msg)"
+# #1330: a PermissionRequest that names no tool sets no key, and the text a notification
+# wrote stays.
+bgst session "$BGU"; bgst notify "$BGPP"
+bgst needs-input '{"session_id":"s1","hook_event_name":"PermissionRequest"}'
+is "a PermissionRequest that names no tool keeps the notification's text and sets no key" \
+    "needs-input||Claude needs your permission to use Bash" \
+    "$(bgo @panestate)|$(bgo @panestate_ask)|$(bgo @panestate_msg)"
+# #1334, #2112: a failed Write's tool_input can be a whole file. cockpit-tui's hook reads 256 KB
+# at most and takes nothing past it: fed as a regular file, whose offset stays where its read
+# stopped, the rest of 1 MB is left. Cut inside tool_input, the payload's is_interrupt is not seen,
+# and the tool's end is running.
+BGPF1="${BGCFG%/claude}/payload1m"
+{ printf '{"hook_event_name":"PostToolUseFailure","tool_name":"Write","tool_input":'
+  printf '{"file_path":"/home/u/f","content":"'; head -c 1048576 /dev/zero | tr '\0' x
+  printf '"},"error":"boom","is_interrupt":false}\n'; } > "$BGPF1"
+bgst session "$BGU"
+"$TMUX_REAL" -L "$BG" set -p -t "$BGP" @panestate needs-input \; \
+    set -pu -t "$BGP" @panestate_ask >/dev/null 2>&1
+bgleft=$({ HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" \
+    "$DIR/scripts/agent-state" error >/dev/null 2>&1; wc -c; } < "$BGPF1")
+bgleft=${bgleft//[!0-9]/}
+is "#2112: a 1 MB failure payload is read 256 KB at most: over 1048576 - 262144 bytes stay unread" \
+    yes "$([ "${bgleft:-0}" -gt 786432 ] && echo yes || echo "${bgleft:-none} left")"
+is "#2112: and its cut payload ends the tool as running" running "$(bgo @panestate)"
+rm -f "$BGPF1"; unset BGPF1 bgleft
+# #1331, #1341: a tool's failure is not the turn's. A PostToolUseFailure ends the tool as a
+# PostToolUse does, and only StopFailure, a failed turn, leaves a sticky error.
+# #1331: a routine failed command as the turn's last tool call, then its Stop.
+BGTF='{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":'
+BGTF=$BGTF'{"command":"grep x f"},"error":"Exit code 1","is_interrupt":false}'
+bgst session "$BGU"; bgst pre-tool "$BGPT"; bgst error "$BGTF"
+bgst sub-reconcile "$(bgstop "")"
+bgis "a failed command as the turn's last tool call, then Stop" done done 0
+is "and no ✕ is counted" 0 "$(bgo @cockpit_fleet_ne)"
+# Only a failed turn is error: StopFailure, which fires instead of Stop. It stays through the
+# idle notification and a later Stop.
+BGSF='{"session_id":"s1","hook_event_name":"StopFailure","error":"rate_limit",'
+BGSF=$BGSF'"error_details":"429 Too Many Requests","last_assistant_message":"API Error"}'
+bgst session "$BGU"; bgst error "$BGSF"
+bgis "a failed turn (StopFailure)" error error 0
+BGIP='{"hook_event_name":"Notification","message":"Claude is waiting for your input",'
+BGIP=$BGIP'"notification_type":"idle_prompt"}'
+bgst notify "$BGIP"; bgst sub-reconcile "$(bgstop "")"
+is "stays error through the idle notification and a later Stop" error "$(bgo @panestate)"
+# #1704: a subagent's failed API call fires StopFailure on the parent session, and its input
+# names that subagent's agent_id (read from Claude Code 2.1.335's code, not from a run). It is
+# not the pane's turn: nothing is written, so the turn's own Stop ends it done, and an idle pane
+# stays done. An agent_id that the plain rule refuses still names an agent. A main StopFailure names
+# none, and an agent_id quoted inside its text is no key.
+BGSS='{"session_id":"s1","agent_id":"a1","agent_type":"Explore","hook_event_name":"StopFailure",'
+BGSS=$BGSS'"error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"x"}'
+BGSR='{"session_id":"s1","agent_id":"../a1","hook_event_name":"StopFailure","error":"rate_limit"}'
+BGSQ='{"session_id":"s1","hook_event_name":"StopFailure","error":"rate_limit",'
+BGSQ=$BGSQ'"last_assistant_message":"see {\"agent_id\":\"a1\"}"}'
+bgst session "$BGU"; bgst error "$BGSS"
+is "#1704: a subagent's StopFailure leaves the turn running" running "$(bgo @panestate)"
+bgst sub-reconcile "$(bgstop "")"
+is "#1704: and the turn's own Stop ends it done" done "$(bgo @panestate)"
+is "#1704: with no ✕ counted" 0 "$(bgo @cockpit_fleet_ne)"
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "")"; bgst error "$BGSS"
+is "#1704: a subagent's StopFailure at an idle prompt leaves it done" done "$(bgo @panestate)"
+bgst session "$BGU"; bgst error "$BGSR"
+is "#1704: one whose agent_id the plain rule refuses leaves the turn running" running "$(bgo @panestate)"
+bgst session "$BGU"; bgst error "$BGSQ"
+is "#1704: a main StopFailure whose text quotes an agent_id is the turn's" error "$(bgo @panestate)"
+# #2046: a needs-input or error hook that cannot load lib/hook.sh writes no state, and says
+# which file on the hook's client, as hook_run shows a cockpit-tui hook that fails. A copy of
+# scripts/ lacks it, and the checkout's stays whole. A tmux on PATH logs each display-message,
+# then runs the shim. The poller, which reads no payload, does not load it.
+BGL=$(mktmpd); BGLLOG="$BGL/calls"
+mkdir "$BGL/nohook"; cp -R "$DIR/scripts" "$BGL/nohook/"
+rm "$BGL/nohook/scripts/lib/hook.sh"
+cat > "$BGL/tmux" <<BGLEOF
+#!/bin/sh
+[ "\$1" = display-message ] && printf '%s\n' "\$*" >> $(printf '%q' "$BGLLOG")
+exec "$SHIM/tmux" "\$@"
+BGLEOF
+chmod +x "$BGL/tmux"
+bgbad() {                     # <copy> <payload> <args...>: bgst, run from a copy that lacks a lib
+    local c=$1 p=$2; shift 2
+    : > "$BGLLOG"
+    feed "$p"$'\n' env PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
+        TMUX="$SOCKDIR/$BG,0,0" "$BGL/$c/scripts/agent-state" "$@" >/dev/null 2>&1; }
+BGLM='display-message -d 0 -l tmux-cockpit: agent-state'
+bgst session "$BGU"; bgbad nohook "$BGSF" error "$BGP"
+is "#2046: without lib/hook.sh a main StopFailure writes nothing" running "$(bgo @panestate)"
+is "#2046: and its message names lib/hook.sh and the state" \
+    "$BGLM error could not load scripts/lib/hook.sh, so the pane's state is unchanged" \
+    "$(cat "$BGLLOG")"
+bgst session "$BGU"; bgbad nohook "$BGPR" needs-input "$BGP"
+is "#2046: a PermissionRequest without lib/hook.sh writes nothing" "running|" \
+    "$(bgo @panestate)|$(bgo @panestate_msg)"
+is "#2046: and its message names lib/hook.sh, the state and the ask" \
+    "$BGLM needs-input could not load scripts/lib/hook.sh, so the pane's state and its ask are unchanged" \
+    "$(cat "$BGLLOG")"
+# #2112: needs-input types a PermissionRequest alone: another event's payload writes nothing, and
+# the hook's client is told why.
+bgst session "$BGU"; : > "$BGLLOG"
+feed '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash"}'$'\n' \
+    env PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
+    TMUX_PANE="$BGP" "$DIR/scripts/agent-state" needs-input "$BGP" >/dev/null 2>&1
+is "#2112: needs-input fed another event's payload writes nothing and says why" "running|1" \
+    "$(bgo @panestate)|$(command grep -c 'is PostToolUse, not PermissionRequest' "$BGLLOG")"
+# #2112: error types PostToolUseFailure or StopFailure: a Stop's payload writes nothing, and the
+# hook's client is told why.
+bgst session "$BGU"; : > "$BGLLOG"
+feed '{"session_id":"s1","hook_event_name":"Stop"}'$'\n' \
+    env PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
+    TMUX_PANE="$BGP" "$DIR/scripts/agent-state" error >/dev/null 2>&1
+is "#2112: error fed another event's payload writes nothing and says why" "running|1" \
+    "$(bgo @panestate)|$(command grep -c 'is Stop, not PostToolUseFailure or StopFailure' "$BGLLOG")"
+# #2112, #2119: an empty stdin names no event: error writes nothing, and says so, no event guessed.
+bgst session "$BGU"; : > "$BGLLOG"
+PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" \
+    "$DIR/scripts/agent-state" error < /dev/null > /dev/null 2>&1
+is "#2112: error with an empty stdin writes nothing and says the payload names no event" "running|1" \
+    "$(bgo @panestate)|$(command grep -c 'error exited 1: cockpit-tui: hook: the payload names no hook_event_name' "$BGLLOG")"
+unset -f bgbad; unset BGL BGLLOG BGLM
+bgmsg; unset -f bgmsg bgpr bgfail; unset BGPP BGPT BGPR BGTF BGSF BGIP BGSS BGSR BGSQ
+
+# #1403: an ask ends only on a call of the agent that asked it. Other agents and parallel calls
+# fire tool hooks while it waits: this box's transcripts hold subagents' PreToolUse and
+# PostToolUse, and a sibling Agent call's SubagentStart, inside an ask. PermissionRequest
+# carries no tool_use_id, so the ask's key is its agent and its tool.
+bqask() {                     # <agent or empty>: a fresh Bash ask on a running pane
+    local ag=''
+    [ -n "$1" ] && ag="\"agent_id\":\"$1\","
+    "$TMUX_REAL" -L "$BG" set -pu -t "$BGP" @panestate_msg >/dev/null 2>&1
+    bgst session "$BGU"
+    bgst needs-input "{\"session_id\":\"s1\",$ag\"hook_event_name\":\"PermissionRequest\",\
+\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git push\"}}"; }
+bqev() {                      # <event> <agent or empty> <tool>: a tool hook from that agent
+    local ag='' st=post-tool tail=''
+    [ -n "$2" ] && ag="\"agent_id\":\"$2\","
+    [ "$1" = PostToolUseFailure ] && st=error tail=',"error":"Exit code 1","is_interrupt":false'
+    [ "$1" = PreToolUse ] && st='pre-tool'
+    bgst "$st" "{\"session_id\":\"s1\",$ag\"hook_event_name\":\"$1\",\"tool_name\":\"$3\",\
+\"tool_input\":{\"command\":\"ls\"}$tail}"; }
+bqis() { is "$1" "$2" "$(bgo @panestate)"; }
+BQSA='{"session_id":"s1","hook_event_name":"SubagentStart","agent_id":"a2",'
+BQSA=$BQSA'"agent_type":"general-purpose"}'
+BQIN='{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash",'
+BQIN=$BQIN'"tool_input":{"agent_id":"a1"}}'
+BQNK='{"session_id":"s1","agent_id":"a1","hook_event_name":"PermissionRequest"}'
+BQPP='{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash",'
+BQPP=$BQPP'"notification_type":"permission_prompt"}'
+bqask ""; bqev PreToolUse a1 Read
+bqis "#1403: a subagent's PreToolUse leaves the main ask waiting" needs-input
+bqask ""; bqev PostToolUse a1 Bash
+bqis "#1403: a subagent's PostToolUse of the same tool leaves it waiting" needs-input
+bqask ""; bqev PostToolUseFailure a1 Read
+bqis "#1403: a subagent's failed tool leaves it waiting" needs-input
+bqask ""; bgst sub-start "$BQSA"
+bqis "#1403: a SubagentStart leaves it waiting" needs-input
+# #2112: agent-state running is retired as a hook line under every event, as pre-tool and post-tool
+# took PreToolUse's and PostToolUse's running, and session and sub-start before them UserPromptSubmit's
+# and SubagentStart's. Until install.sh --hooks strips it, an old line is silent at hook time: it
+# makes no tmux call and writes nothing, and --check and the load hint name it. A tmux on PATH
+# writes a \036 for each call, then runs the shim.
+BQF=$(mktmpd)
+printf '#!/bin/sh\nprintf "\\036" >> %s\nexec %s "$@"\n' \
+    "$(printf '%q' "$BQF/calls")" "$(printf '%q' "$SHIM/tmux")" > "$BQF/tmux"
+chmod +x "$BQF/tmux"
+bqold() {                     # <payload>: an old running line's hook: its tmux calls|exit|stderr
+    local rc=0
+    : > "$BQF/calls"
+    feed "$1"$'\n' env PATH="$BQF:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
+        TMUX="$SOCKDIR/$BG,0,0" TMUX_PANE="$BGP" "$DIR/scripts/agent-state" running "$BGP" \
+        >/dev/null 2>"$BQF/err" || rc=$?
+    printf '%s|%s|%s' "$(tr -cd '\036' < "$BQF/calls" | wc -c | tr -d ' ')" "$rc" "$(cat "$BQF/err")"; }
+bqpre() { printf '{"session_id":"s1","agent_id":"%s","hook_event_name":"PreToolUse","tool_name":"Read"}' "$1"; }
+bqask ""; bqn=$(bqold "$BQSA")
+is "#2112: an old SubagentStart line through agent-state running is silent: no tmux call, a keyed ask waits" \
+    "needs-input|0|0|" "$(bgo @panestate)|$bqn"
+bqask a1; bqn=$(bqold "$(bqpre a1)")
+is "#2112: an old PreToolUse line is silent too, for the asking agent's own call" \
+    "needs-input|0|0|" "$(bgo @panestate)|$bqn"
+bqask ""; bqn=$(bqold '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}')
+is "#2112: and so is an old PostToolUse line, for the asking tool's own end" \
+    "needs-input|0|0|" "$(bgo @panestate)|$bqn"
+# #2112: a tool call's running writes the pane's own part: from a stale @cockpit_fg and an agent
+# view's mark, a fresh @cockpit_fg and no mark, in cockpit-tui's hook. An old running line writes
+# none of it.
+bqown() {                     # <verb> <event> <tool> <tool_input>: the hook on a done pane, stale and marked
+    "$TMUX_REAL" -L "$BG" set -p -t "$BGP" @panestate done \; set -p -t "$BGP" @cockpit_fg 1000000000 \; \
+        set -p -t "$BGP" @cockpit_agentview 1 >/dev/null 2>&1
+    bgst "$1" "$(printf '{"session_id":"s1","hook_event_name":"%s","tool_name":"%s","tool_input":%s}' "$2" "$3" "$4")"
+    printf '%s|%s|%s' "$(bgo @panestate)" "$(bgo @cockpit_agentview)" \
+        "$([ "$(bgo @cockpit_fg)" -gt 1000000000 ] && echo fresh)"; }
+is "#2112: a PreToolUse through pre-tool writes the own part: a fresh @cockpit_fg, no agent view mark" \
+    "running||fresh" "$(bqown pre-tool PreToolUse Read '{}')"
+is "#2112: a PostToolUse Edit through post-tool writes it too" \
+    "running||fresh" "$(bqown post-tool PostToolUse Edit '{"file_path":"/x/f"}')"
+is "#2112: an old PostToolUse running line writes none of it: done, the mark and a stale @cockpit_fg stay" \
+    "done|1|" "$(bqown running PostToolUse Edit '{"file_path":"/x/f"}')"
+is "#2112: a PermissionRequest through needs-input writes the own part: a fresh @cockpit_fg, no agent view mark" \
+    "needs-input||fresh" "$(bqown needs-input PermissionRequest Bash '{"command":"git push"}')"
+# #2112: a PermissionRequest's ask and state ride one tmux call after the hook's one read, where
+# agent-state wrote the ask in a call of its own.
+bgst session "$BGU"; : > "$BQF/calls"
+feed "$(printf '{"session_id":"s1","hook_event_name":"PermissionRequest",%s}' \
+    '"tool_name":"Bash","tool_input":{"command":"git push"}')"$'\n' \
+    env PATH="$BQF:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" TMUX="$SOCKDIR/$BG,0,0" \
+    TMUX_PANE="$BGP" "$DIR/scripts/agent-state" needs-input "$BGP" >/dev/null 2>&1
+bqn=$(tr -cd '\036' < "$BQF/calls" | wc -c | tr -d ' ')
+is "#2112: a PermissionRequest costs two tmux calls, the read and the write of its ask and state" \
+    "2|needs-input|/Bash|Bash: git" "$bqn|$(bgo @panestate)|$(bgo @panestate_ask)|$(bgo @panestate_msg)"
+"$TMUX_REAL" -L "$BG" set -pu -t "$BGP" @cockpit_agentview >/dev/null 2>&1
+bqask ""; bqev PostToolUse "" Agent
+bqis "#1403: another tool's PostToolUse in the asking agent leaves it waiting" needs-input
+bqask a1; bqev PostToolUse "" Bash
+bqis "#1403: the main thread's PostToolUse leaves a subagent's ask waiting" needs-input
+# Only the payload's own agent_id counts: a main-thread call's input may hold one.
+bqask a1; bgst post-tool "$BQIN"
+bqis "#1403: a main-thread tool_input holding agent_id is no subagent" needs-input
+bqask ""; bqev PreToolUse a1 Read; bqev PostToolUseFailure a1 Read
+bgst sub-start "$BQSA"; bqev PostToolUse "" Agent
+is "#1403: the ask's text stays through them" "Bash: git" "$(bgo @panestate_msg)"
+# What still ends an ask: its own tool's end, the asking agent's next call (an ask the person
+# refused fires no hook of its own), a typed prompt, and any call when the ask has no key.
+bqask ""; bqev PostToolUse "" Bash
+bqis "#1403: the asking tool's own PostToolUse answers it" running
+bqask a1; bqev PostToolUse a1 Bash
+bqis "#1403: a subagent's own PostToolUse answers its ask" running
+bqask a1; bqev PreToolUse a1 Read
+bqis "#1403: the asking agent's next PreToolUse ends a denied ask" running
+bqask ""; bgst session "$BGU"
+bqis "#1403: a typed prompt ends any ask" running
+bqask ""; bgst needs-input "$BQNK"; bqev PostToolUse a1 Read
+bqis "#1403: an ask with no tool named keeps the old rule" running
+bqask ""; bqev PostToolUse "" Bash; bgst notify "$BQPP"; bqev PostToolUse a1 Bash
+bqis "#1403: an answered ask's key does not outlive it" running
+# #1487: Claude Code 2.1.331 builds an agent id of up to 81 bytes: `a`, a label cut to 63 of
+# [\w-], `-` and 16 hex digits. Two agents of one label differ only in those digits, so the
+# key takes the whole id, and an id past 81 bytes gives no key and ends no ask that has one.
+printf -v BQLB '%063d' 0; BQLB=${BQLB//0/l}
+BQA1=a$BQLB-0123456789abcdef BQA2=a$BQLB-fedcba9876543210 BQAX=a${BQLB}l-0123456789abcdef
+bqask "$BQA1"
+is "#1487: the ask's key holds the whole 81-byte agent id" "$BQA1/Bash" "$(bgo @panestate_ask)"
+bqask "$BQA1"; bqev PreToolUse "$BQA2" Read
+bqis "#1487: another agent of the same label leaves an 81-byte agent's ask waiting" needs-input
+bqask "$BQA1"; bqev PostToolUse "$BQA2" Bash
+bqis "#1487: and so does its PostToolUse of the same tool" needs-input
+bqask "$BQAX"
+is "#1487: an agent id past 81 bytes gives the ask no key, and it still names its tool" \
+    "needs-input||Bash: git" "$(bgo @panestate)|$(bgo @panestate_ask)|$(bgo @panestate_msg)"
+bqask ""; bqev PreToolUse "$BQAX" Read
+bqis "#1487: a call of an agent id past 81 bytes leaves the main thread's ask waiting" needs-input
+# #1489: Claude Code 2.1.332 builds an MCP tool name as mcp__<server>__<tool> with no length
+# cut, and its own checks take a tool name of [a-zA-Z0-9_-] up to 128 bytes. The key and the
+# ask's text take the whole name, and a longer one names no tool.
+bqtask() {                    # <agent or empty> <tool>: a fresh ask of that tool on a running pane
+    local ag=''
+    [ -n "$1" ] && ag="\"agent_id\":\"$1\","
+    "$TMUX_REAL" -L "$BG" set -pu -t "$BGP" @panestate_msg >/dev/null 2>&1
+    bgst session "$BGU"
+    bgst needs-input "{\"session_id\":\"s1\",$ag\"hook_event_name\":\"PermissionRequest\",\
+\"tool_name\":\"$2\",\"tool_input\":{\"q\":\"x\"}}"; }
+printf -v BQTO '%0118d' 0; BQTO=${BQTO//0/o}
+BQT128=mcp__srv__$BQTO BQT129=mcp__srv__${BQTO}o
+BQTA=mcp__srv__${BQTO:0:89}a BQTB=mcp__srv__${BQTO:0:89}b
+bqtask "" "$BQTA"; bqev PostToolUse "" "$BQTB"
+bqis "#1489: a tool sharing an ask's first 64 bytes leaves the ask waiting" needs-input
+bqtask "" "$BQT128"; bqev PostToolUse "" "$BQT128"
+bqis "#1489: a 128-byte tool's own PostToolUse answers its ask" running
+bqtask "$BQA1" "$BQT128"
+is "#1489: the key and the text take a whole 128-byte tool name, after an 81-byte id" \
+    "needs-input|$BQA1/$BQT128|$BQT128" \
+    "$(bgo @panestate)|$(bgo @panestate_ask)|$(bgo @panestate_msg)"
+bqtask "" "$BQT129"
+is "#1489: a tool name past 128 bytes gives the ask no key and no text" "needs-input||" \
+    "$(bgo @panestate)|$(bgo @panestate_ask)|$(bgo @panestate_msg)"
+unset -f bqask bqev bqis bqtask bqown bqpre bqold; unset BQSA BQIN BQNK BQPP BQLB BQA1 BQA2 BQAX BQF bqn
+unset BQTO BQT128 BQT129 BQTA BQTB
+
+# Concurrent hooks: several report-back Stops and subagent tool calls at once.
+bgjobs() {                    # <n> <state> <payload>: n hooks at once, then wait for them
+    local i pids=""
+    for i in $(seq 1 "$1"); do bgst "$2" "$3" & pids="$pids $!"; done
+    # shellcheck disable=SC2086  # one pid per word
+    wait $pids; }
+bgst session "$BGU"
+bgjobs 8 sub-reconcile "$(bgstop "$BGT")"
+bgis "8 concurrent Stops with subagents alone" running running 0
+bgst needs-input '{"hook_event_name":"PermissionRequest","agent_id":"a1"}'
+bgjobs 8 sub-reconcile "$(bgstop "$BGT")" & bgjobs 8 sub-reconcile "$(bgstop "")"
+wait $!
+bgis "16 concurrent Stops on a blocked pane" needs-input needs-input 1
+bgst session "$BGU"; bgjobs 8 sub-reconcile "$(bgstop "")"
+bgis "8 concurrent Stops with nothing in flight" done done 0
+
+# A subagent that never stops is listed by every Stop until claude ends; SessionEnd clears.
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGT")"
+bgst sub-end '{"hook_event_name":"SessionEnd","reason":"exit"}'
+bgis "SessionEnd with a subagent still listed" "" idle 0
+"$TMUX_REAL" -L "$BG" kill-server >/dev/null 2>&1
+fi
+fi
+
 echo "== agent-state: recorded hook payloads walk the state by event table (#1566) =="
 # One payload per file in tests/fixtures/hook-payloads, recorded from Claude Code 2.1.332 on a
 # private server (#1562), with the home and project paths replaced. Each is fed here as Claude
@@ -1150,11 +1853,16 @@ EOT
 unset -f sxh sxs
 fi
 
-echo "== state ranking: needs-input > error > running > done =="
-if need_tmux "state ranking"; then :; else
-rk() { tmux set -p -t "$PANE" @panestate "$1" >/dev/null 2>&1
-    case $2 in error|done|off) st request "$2" "$PANE" ;; *) st "$2" "$PANE" ;; esac 2>/dev/null; sv; }
-is "error cannot demote a block"      "needs-input" "$(rk needs-input error)"
+
+echo "== needs-input outranks done =="
+if need_tmux "needs-input outranks done"; then :; else
+# A blocked turn still ends, so Stop fires with the permission prompt still up.
+# Letting that write "done" turned a red "answer me" into a green "finished".
+tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
+st request done "$PANE";     is "Stop cannot demote a blocked pane"  "needs-input" "$(sv)"
+st request running "$PANE";  is "approving it does clear the block"  "running"     "$(sv)"
+tmux set -p -t "$PANE" @panestate needs-input >/dev/null 2>&1
+st request off "$PANE";      is "session end still clears it"        ""            "$(sv)"
 
 fi
 echo "== a review delivery cut on the older review's queue mark delivers once, never handed over twice (#2774) =="
@@ -1366,6 +2074,150 @@ wr_run "$WCREPO"
 [ -d "$WCREPO/.git" ] && ok "the main checkout is never removed" ||
     bad "the main checkout is never removed" "kept" "removed"
 git -C "$WCREPO" worktree prune >/dev/null 2>&1
+
+# A cockpit-tui that answers a pick with PICK_KEY (default the first row) and
+# draws nothing: the driver for tmux-open-path's tail when no pty is wanted.
+# Sets OPTUI, not printed: a $(...) would lose the variable. Shell builtins only,
+# since some callers' PATH holds a tmux stub and nothing else.
+optui_setup() {
+    [ -n "${OPTUI:-}" ] && [ -x "$OPTUI" ] && return 0
+    OPTUI=$(mktmpd)/cockpit-tui
+    # `workdir` answers CLICK_DIR, the folder a caller's stub tmux names, else is the board's own
+    # answer on a real tmux (#2467), whatever PICK_RC is (#2640)
+    { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+      printf '%s\n' '[ "$1" != workdir ] || [ -z "${CLICK_DIR:-}" ] || { printf "%s\\n" "$CLICK_DIR"; exit 0; }'
+      printf '[ "$1" != workdir ] || exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
+      printf 'while read -r _; do :; done\nprintf "%%s\\n" "${PICK_KEY-0}"\nexit "${PICK_RC:-0}"\n'
+    } > "$OPTUI"
+    chmod +x "$OPTUI"
+}
+
+# group: etmux
+echo "== tmux-open-path: the editor command survives odd filenames =="
+optui_setup
+# open_one built a shell string by wrapping the path in single quotes. A path
+# containing a single quote closed that quote early and the rest of the name was
+# read as shell syntax, so the editor opened the wrong file -- or ran a word of
+# the filename as a command.
+EQ=$(mktmpd); ETMUX=$(mktmpd)
+: > "$EQ/it's.txt"
+cat > "$ETMUX/tmux" <<'STUB'
+#!/usr/bin/env bash
+# Just enough tmux for tmux-open-path: answer its queries from the environment
+# and record what it tried to run. No server, so this runs anywhere.
+case "$1" in
+  show-options)
+      case " $* " in
+          *@cockpit_click_line*)  printf '%s\n' "${CLICK_LINE:-}" ;;
+          *@cockpit_editor*)      printf '%s\n' "${OPEN_EDITOR:-}" ;;
+      esac ;;
+  display-message)
+      case " $* " in
+          *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
+          *window_id*)         printf '%s @0\n' "$4" ;;
+          *)                   printf 'MSG %s\n' "$*" >> "$TMUX_LOG" ;;
+      esac ;;
+  new-window)    printf 'NEWWIN %s\n' "${!#}" >> "$TMUX_LOG" ;;
+  display-popup) printf 'POPUP %s\n'  "${!#}" >> "$TMUX_LOG" ;;
+  run-shell)     printf 'RUNSHELL %s\n' "$*" >> "$TMUX_LOG" ;;
+esac
+exit 0
+STUB
+chmod +x "$ETMUX/tmux"
+# env bash shebang: without bash on the stub PATH nothing runs at all and the
+# assertions below would pass for the wrong reason. timeout bounds the board's --version (#2154).
+for t in bash timeout; do ln -s "$(command -v $t)" "$ETMUX/$t"; done
+LOG="$ETMUX/log"
+
+: > "$LOG"
+env COCKPIT_TUI_BIN="$OPTUI" PATH="$ETMUX" TMUX_LOG="$LOG" CLICK_DIR="$EQ" \
+    CLICK_LINE="it's.txt:12" \
+    OPEN_EDITOR=nvim "$DIR/scripts/tmux-open-path" --pick c1 %1 </dev/null >/dev/null 2>&1
+cmd=$(sed -n 's/^NEWWIN //p' "$LOG")
+if eval "set -- $cmd" 2>/dev/null; then
+    is "a quote in the name reaches the editor intact" "$EQ/it's.txt" "${*: -1}"
+    is "and the line number becomes +12"               "+12"          "${2:-}"
+else
+    bad "a quote in the name reaches the editor intact" "parseable command" "$cmd"
+    bad "and the line number becomes +12" "+12" "$cmd"
+fi
+
+# With no @cockpit_editor and no code(1) on PATH, fall back to $VISUAL/$EDITOR
+# rather than reporting "opened" for a command that was never found.
+# HOME is the fixture dir, not the real one. The VS Code shim now sits between
+# code(1) and $EDITOR and is looked up under $HOME, so a real home makes what
+# these two measure depend on whether the developer happens to have Remote-SSH
+# installed. (Today $ETMUX carries no ls/grep/head, so the probe cannot run at
+# all and the answer is the same either way -- that is an accident of the stub
+# PATH, not something to rest an assertion on.)
+: > "$LOG"
+env -i COCKPIT_TUI_BOUND="$COCKPIT_TUI_BOUND" \
+    COCKPIT_TUI_BIN="$OPTUI" PATH="$ETMUX" HOME="$EQ" TMUX_LOG="$LOG" CLICK_DIR="$EQ" \
+    CLICK_LINE="it's.txt" \
+    EDITOR=vi bash "$DIR/scripts/tmux-open-path" --pick c1 %1 </dev/null >/dev/null 2>&1
+case "$(cat "$LOG")" in
+    *NEWWIN*vi*) ok "no code(1): falls back to \$EDITOR" ;;
+    *) bad "no code(1): falls back to \$EDITOR" "a new window running vi" "$(cat "$LOG")" ;;
+esac
+
+# ...and with no editor at all it must say so, not claim success.
+: > "$LOG"
+env -i COCKPIT_TUI_BOUND="$COCKPIT_TUI_BOUND" \
+    COCKPIT_TUI_BIN="$OPTUI" PATH="$ETMUX" HOME="$EQ" TMUX_LOG="$LOG" CLICK_DIR="$EQ" \
+    CLICK_LINE="it's.txt" \
+    bash "$DIR/scripts/tmux-open-path" --pick c1 %1 </dev/null >/dev/null 2>&1
+case "$(cat "$LOG")" in
+    *"no editor"*) ok "no editor at all: says so instead of claiming success" ;;
+    *) bad "no editor at all: says so instead of claiming success" "a 'no editor' message" \
+            "$(cat "$LOG")" ;;
+esac
+
+# VS Code is launched BY THE SERVER, never by this script. The picker runs
+# inside a popup, and a popup kills its process group the instant it closes --
+# which is immediately, the script exits right after fzf returns. A plain
+# `code ... &` died before it could hand the file to the running window, and
+# nothing opened. Proven both ways against a real popup with a real client:
+# the & child never survives, the run-shell -b one always does.
+printf '#!/bin/sh\nexit 0\n' > "$ETMUX/code"; chmod +x "$ETMUX/code"
+: > "$LOG"
+env -i COCKPIT_TUI_BOUND="$COCKPIT_TUI_BOUND" \
+    COCKPIT_TUI_BIN="$OPTUI" PATH="$ETMUX" HOME="$HOME" TMUX_LOG="$LOG" CLICK_DIR="$EQ" \
+    CLICK_LINE="it's.txt:12" \
+    bash "$DIR/scripts/tmux-open-path" --pick c1 %1 </dev/null >/dev/null 2>&1
+case "$(cat "$LOG")" in
+    *"RUNSHELL run-shell -b"*"--goto"*) ok "code is launched by the server, not the dying popup" ;;
+    *) bad "code is launched by the server, not the dying popup" \
+         "a run-shell -b carrying code --goto" "$(cat "$LOG")" ;;
+esac
+# A folder must open as a workspace, not a file spec: --goto on a directory
+# parses it as file:line and opens nothing.
+: > "$LOG"
+env -i COCKPIT_TUI_BOUND="$COCKPIT_TUI_BOUND" \
+    COCKPIT_TUI_BIN="$OPTUI" PATH="$ETMUX" HOME="$HOME" TMUX_LOG="$LOG" CLICK_DIR="$DIR" \
+    CLICK_LINE="scripts" \
+    bash "$DIR/scripts/tmux-open-path" --pick c1 %1 </dev/null >/dev/null 2>&1
+case "$(cat "$LOG")" in
+    *"--goto"*) bad "a folder opens whole, not as a --goto spec" "code <dir>" "$(cat "$LOG")" ;;
+    *"RUNSHELL run-shell -b"*scripts*) ok "a folder opens whole, not as a --goto spec" ;;
+    *) bad "a folder opens whole, not as a --goto spec" "a run-shell carrying the dir" \
+            "$(cat "$LOG")" ;;
+esac
+rm -f "$ETMUX/code"
+# One candidate is not a question (#228): it opens at once, with no popup.
+: > "$LOG"
+env PATH="$ETMUX:$PATH" TMUX_LOG="$LOG" CLICK_DIR="$EQ" CLICK_LINE="it's.txt:12" OPEN_EDITOR=nvim \
+    COCKPIT_TUI_BIN="$OPTUI" "$DIR/scripts/tmux-open-path" c1 %1 >/dev/null 2>&1
+case "$(cat "$LOG")" in
+    *NEWWIN*) ok "a single candidate opens straight away" ;;
+    *) bad "a single candidate opens straight away" "a new-window" "$(cat "$LOG")" ;;
+esac
+case "$(cat "$LOG")" in
+    *POPUP*) bad "and no picker opens for it" "no display-popup" "$(cat "$LOG")" ;;
+    *) ok "and no picker opens for it" ;;
+esac
+# later blocks reuse this stub
+ETMUX_TEMPLATE=$(mktmpf); cp "$ETMUX/tmux" "$ETMUX_TEMPLATE"; chmod +x "$ETMUX_TEMPLATE"
+rm -rf "$EQ" "$ETMUX"
 
 echo "== tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5) =="
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
@@ -2120,6 +2972,259 @@ rm -f "$GHM"
 tdiff "$GH/r" </dev/null >/dev/null 2>&1
 is "and nothing it names runs under tree_diff" "" "$(cat "$GHM" 2>/dev/null)"
 
+# bs_box <dir>: a faked box for bootstrap.sh (#947). HOME is <dir>/h: every plugin is cloned
+# already and ~/.tmux.conf loads cockpit, so the plugins and config steps act on nothing.
+# <dir>/bin holds stubs for sudo, every package manager bootstrap.sh knows, git, curl, wget, gh,
+# cargo, make, cc and gcc. Each logs its argv to <dir>/calls. sudo and apt-get exit 0, the rest
+# 1, and the apt-get stub makes every box an apt box, so the build is reached the same way
+# everywhere. A row runs bootstrap.sh with HOME=<dir>/h and PATH=<dir>/bin:/usr/bin:/bin.
+bs_box() {                    # <dir>
+    local c
+    mkdir -p "$1/bin" "$1/h/.tmux/plugins" && : > "$1/calls" || return 1
+    for c in tpm tmux-sensible tmux-yank; do
+        mkdir -p "$1/h/.tmux/plugins/$c/.git"
+    done
+    printf '# mine\nrun-shell %s/cockpit.tmux\n' "$DIR" > "$1/h/.tmux.conf"
+    for c in sudo apt-get dnf pacman zypper brew git curl wget gh cargo make cc gcc; do
+        printf '#!/bin/sh\necho "%s $*" >> %s\n' "$c" "$(tq "$1/calls")" > "$1/bin/$c"
+        case $c in sudo|apt-get) echo 'exit 0' ;; *) echo 'exit 1' ;; esac >> "$1/bin/$c"
+    done
+    chmod +x "$1/bin/"*
+}
+
+# bs_fetches_revdiff: bootstrap.sh fetches a prebuilt revdiff here, so its fetch_tool runs. That
+# is Linux on x86_64 or arm64.
+bs_fetches_revdiff() {
+    case "$(uname -s)/$(uname -m)" in
+        Linux/x86_64|Linux/amd64|Linux/aarch64|Linux/arm64) return 0 ;;
+    esac
+    return 1
+}
+
+# bs_pinned <dir> <PIN> <tarball> [<PIN> <tarball>...]: <dir>/p/bootstrap.sh, a copy whose
+# <PIN>= line holds that tarball's own sha256, beside install.sh and a link to the scripts. A
+# row whose curl serves a stub tarball runs it, so the stub passes the pin and the build goes on.
+bs_pinned() {
+    local o=$1 h se=()
+    shift
+    while [ $# -ge 2 ]; do
+        h=$(sha256sum < "$2") || return 1
+        se+=(-e "s/^$1=.*/$1=${h%% *}/")
+        shift 2
+    done
+    mkdir -p "$o/p" && sed "${se[@]}" "$DIR/bootstrap.sh" > "$o/p/bootstrap.sh" &&
+        chmod +x "$o/p/bootstrap.sh" && cp "$DIR/install.sh" "$o/p/" &&
+        ln -s "$DIR/scripts" "$o/p/scripts"
+}
+
+echo "== bootstrap.sh's tmux build and revdiff fetch rm -rf no dir mktemp did not make (#947) =="
+# build_tmux and fetch_tool each armed rm -rf, at RETURN, on whatever mktemp -d answered. Here a
+# mktemp earlier on PATH answers -d with a dir that exists: one with a canary, the run's own
+# cwd, or - with a dir named - in the cwd (rm -rf - takes ./-). The step fails as a failed
+# mktemp does, prints which check refused, and the dir stays. Each row runs on bs_box's faked
+# box, and nothing leaves it. COCKPIT_GITHUB is an empty file:// dir. The tmux stub prints a
+# version: 3.7 is built, 3.8 is kept; a revdiff stub at the pin keeps the build rows off
+# fetch_tool. The third field counts make, cc and gcc calls: the build never compiles, as the
+# download before it fails.
+# quote: the build's dir is the real mktemp's, under a TMPDIR whose name holds a ', and the curl
+# stub serves a local tarball whose configure only leaves a mark and fails, so make is never
+# reached. The build ran its command in a "cd '<dir>' ..." string, which such a dir broke.
+# prefix: the same tarball under a plain TMPDIR. Its configure logs its argv, and the row reads
+# the --prefix it got, the row's own folder shown as <o>: the build installs into HOME/.local.
+# quote and prefix run bs_pinned's copy, whose tmux pin is the stub tarball's own.
+# pin: the same tarball and the real script. The tarball is off the pin, so the build says so
+# and configures nothing, and no "TLS only" note is left (#1465).
+bt_mk=$(PATH=/usr/bin:/bin command -v mktemp)
+bt_v=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*\).*/\1/p' "$DIR/bootstrap.sh")
+bt_run() {      # <tmux|revdiff> <full|cwd|-|quote|prefix|pin> <check> -> "<dir|mark>|<FAIL>|<cc>"
+    local s=$1 w=$2 o a k c what t=${TMPDIR:-/tmp} b=$DIR/bootstrap.sh
+    o=$(mktmpd); bs_box "$o"; mkdir -p "$o/cwd/-" "$o/full" "$o/rel"
+    echo keep > "$o/full/canary"; echo keep > "$o/cwd/-/canary"
+    case $w in full) a=$o/full k=$o/full/canary ;; cwd) a=$o/cwd k=$o/cwd ;;
+               quote|prefix|pin) a='' k=$o/configured ;; *) a=- k=$o/cwd/-/canary ;; esac
+    if [ -z "$a" ]; then
+        if [ "$w" = quote ]; then t=$o/q\'d; else t=$o/plain; fi
+        mkdir -p "$t" "$o/pack/tmux-$bt_v"
+        printf '#!/bin/sh\nprintf "%%s\\n" "$@" > %s\nexit 1\n' "$(tq "$k")" \
+            > "$o/pack/tmux-$bt_v/configure"
+        chmod +x "$o/pack/tmux-$bt_v/configure"; (cd "$o/pack" && tar -czf ../t.tgz "tmux-$bt_v")
+        { printf '#!/bin/sh\necho "curl $*" >> %s\n' "$(tq "$o/calls")"
+          printf 'while [ $# -gt 0 ]; do [ "$1" = -o ] && exec cp %s "$2"; shift; done\nexit 1\n' \
+              "$(tq "$o/t.tgz")"; } > "$o/bin/curl"
+        [ "$w" = pin ] || { bs_pinned "$o" TMUX_SHA256 "$o/t.tgz"; b=$o/p/bootstrap.sh; }
+    else
+        printf '#!/bin/sh\ncase $1 in -d) printf "%%s\\n" %s ;; *) exec %s "$@" ;; esac\n' \
+            "$(tq "$a")" "$(tq "$bt_mk")" > "$o/bin/mktemp"
+    fi
+    if [ "$s" = tmux ]; then c=3.7 what='the tmux build'
+        printf '#!/bin/sh\necho "version: 1.13.0"\n' > "$o/bin/revdiff"
+    else c=3.8 what=revdiff; fi
+    printf '#!/bin/sh\ncase $1 in -V) echo "tmux %s" ;; esac\nexit 0\n' "$c" > "$o/bin/tmux"
+    chmod +x "$o/bin/"*
+    (cd "$o/cwd" && env -u TMUX -u TMUX_PANE HOME="$o/h" PATH="$o/bin:/usr/bin:/bin" \
+        TMPDIR="$t" COCKPIT_GITHUB="$(file_url "$o/rel")" timeout 60 \
+        "$b" </dev/null >"$o/out" 2>&1)
+    case $w in
+        quote) c=$([ -e "$k" ] && echo ran || echo not) ;;
+        prefix) c=$(grep -- '^--prefix=' "$k" 2>/dev/null); c=${c/#"--prefix=$o"/--prefix=<o>} ;;
+        pin) c="$([ -e "$k" ] && echo ran || echo not),$(
+                 grep -cxF "  FAIL:  tmux-$bt_v checksum mismatch -- NOT built" "$o/out"),$(
+                 grep -c 'TLS only' "$o/out")" ;;
+        *) c=$([ -e "$k" ] && echo kept || echo gone) ;;
+    esac
+    printf '%s|%s|%s' "$c" \
+        "$(grep -cxF "  FAIL:  no temp dir for $what (own_tmpdir: $3)" "$o/out")" \
+        "$(grep -cE '^(make|cc|gcc) ' "$o/calls")"
+}
+for bt_c in full:nonempty cwd:cwd -:dash; do
+    bt_w=${bt_c%:*}
+    is "the tmux build: a mktemp answering [$bt_w] is refused, says why, and the dir stays" \
+       "kept|1|0" "$(bt_run tmux "$bt_w" "${bt_c#*:}")"
+    if bs_fetches_revdiff; then
+        is "fetch_tool: a mktemp answering [$bt_w] is refused, says why, and the dir stays" \
+           "kept|1|0" "$(bt_run revdiff "$bt_w" "${bt_c#*:}")"
+    else skip_ "fetch_tool and a mktemp answering [$bt_w] (no prebuilt revdiff here)"; fi
+done
+is "the tmux build runs its steps in a temp dir whose path holds a ', and compiles nothing" \
+   "ran|0|0" "$(bt_run tmux quote none)"
+is "the tmux build configures with --prefix in the user's HOME, and compiles nothing" \
+   "--prefix=<o>/h/.local|0|0" "$(bt_run tmux prefix none)"
+is "the tmux build: a tarball off its pin is refused, says so, and configures nothing" \
+   "not,1,0|0|0" "$(bt_run tmux pin none)"
+unset -f bt_run; unset bt_mk bt_v bt_c bt_w
+
+echo "== bootstrap.sh --no-sudo builds tmux's libraries from source and calls no sudo (#189) =="
+# --no-sudo is for a box where sudo cannot run: no tty for its password, or no rights. No step
+# calls sudo, and the tmux build makes libevent and ncurses, static, in its temp dir for tmux
+# to link in, so no -dev package is needed. Each row runs on bs_box's faked box with tmux 3.7,
+# so the build runs. Its curl serves, by the url's last name, a local tarball whose configure
+# logs its argv to <o>/conf-<name> and exits 0, and its make exits 0: every step runs and
+# nothing compiles. A stub tarball never matches a pin, so a row that needs the build to go on
+# runs a copy of bootstrap.sh whose pins are the stub tarballs' own sha256.
+if ! command -v sha256sum >/dev/null 2>&1; then skip_ "bootstrap.sh --no-sudo (no sha256sum)"
+else
+ns_le=$(sed -n 's/^LIBEVENT_V=//p' "$DIR/bootstrap.sh")
+ns_nc=$(sed -n 's/^NCURSES_V=//p' "$DIR/bootstrap.sh")
+ns_tv=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*\).*/\1/p' "$DIR/bootstrap.sh")
+ns_box() {                    # <dir> <real|libevent|both>: the box, and which pins match
+    local o=$1 d
+    bs_box "$o" || return 1
+    mkdir -p "$o/cwd" "$o/plain" "$o/rel" "$o/pack" "$o/srv"
+    printf '#!/bin/sh\necho "make $*" >> %s\n' "$(tq "$o/calls")" > "$o/bin/make"
+    printf '#!/bin/sh\ncase $1 in -V) echo "tmux 3.7" ;; esac\nexit 0\n' > "$o/bin/tmux"
+    printf '#!/bin/sh\necho "version: 1.13.0"\n' > "$o/bin/revdiff"
+    for d in "libevent-$ns_le" "ncurses-$ns_nc" "tmux-$ns_tv"; do
+        mkdir -p "$o/pack/$d"
+        printf '#!/bin/sh\nprintf "%%s\\n" "$@" > %s\n' "$(tq "$o/conf-${d%%-*}")" \
+            > "$o/pack/$d/configure"
+        chmod +x "$o/pack/$d/configure"
+        ( cd "$o/pack" && tar -czf "$o/srv/$d.tar.gz" "$d" )
+    done
+    { printf '#!/bin/sh\necho "curl $*" >> %s\nf=\n' "$(tq "$o/calls")"
+      printf 'while [ $# -gt 1 ]; do [ "$1" = -o ] && f=$2; shift; done\n'
+      printf 's=%s/${1##*/}\n' "$(tq "$o/srv")"
+      printf '[ -n "$f" ] && [ -f "$s" ] && exec cp "$s" "$f"\nexit 22\n'; } > "$o/bin/curl"
+    chmod +x "$o/bin/"*
+    case $2 in
+        libevent) bs_pinned "$o" LIBEVENT_SHA256 "$o/srv/libevent-$ns_le.tar.gz" ;;
+        both) bs_pinned "$o" LIBEVENT_SHA256 "$o/srv/libevent-$ns_le.tar.gz" \
+                  NCURSES_SHA256 "$o/srv/ncurses-$ns_nc.tar.gz" \
+                  TMUX_SHA256 "$o/srv/tmux-$ns_tv.tar.gz" ;;
+    esac
+}
+ns_run() {                    # <dir> <script> <TMPDIR> [args...]: the output in <dir>/out
+    local o=$1 s=$2 t=$3
+    shift 3
+    ( cd "$o/cwd" && env -u TMUX -u TMUX_PANE HOME="$o/h" TMPDIR="$t" \
+        PATH="$o/bin:${ns_sys:-/usr/bin:/bin}" COCKPIT_GITHUB="$(file_url "$o/rel")" \
+        timeout 60 "$s" "$@" </dev/null >"$o/out" 2>&1 )
+}
+ns_want() { local IFS='|'; printf '%s' "$*"; }  # its arguments joined by |
+ns_conf() {                   # <dir> <name>: that configure's argv joined by |, its dirs short
+    local o=$1 l r p out=''   # the temp dir as <t> (bootstrap.sh takes its physical path)
+    [ -f "$o/conf-$2" ] || { printf 'not run'; return; }
+    p=$(cd -P -- "$o/plain" && pwd -P)
+    while IFS= read -r l; do
+        l=${l//"$p/"/$'\1'}
+        while [[ $l == *$'\1'* ]]; do r=${l#*$'\1'}; l=${l%%$'\1'*}"<t>/"${r#*/}; done
+        out+=${out:+|}${l//"$o"/<o>}
+    done < "$o/conf-$2"
+    printf '%s' "$out"
+}
+ns_confs() { find "$1" -maxdepth 1 -name 'conf-*' | grep -c .; }   # <dir>: configures that ran
+
+NSA=$(mktmpd); ns_box "$NSA" both; ns_run "$NSA" "$NSA/p/bootstrap.sh" "$NSA/plain" --no-sudo
+is "--no-sudo: libevent, ncurses and tmux are each built and installed, and no sudo ran" "0|3" \
+   "$(grep -cE '^(sudo|apt-get) ' "$NSA/calls")|$(grep -c '^make install' "$NSA/calls")"
+is "--no-sudo: libevent is configured static, with no OpenSSL, into the temp dir" \
+   "$(ns_want '--prefix=<t>/deps' --disable-shared --enable-static --disable-openssl \
+       --disable-samples --disable-libevent-regress)" "$(ns_conf "$NSA" libevent)"
+is "--no-sudo: ncurses is configured static, wide, reading the system's terminfo dirs" \
+   "$(ns_want '--prefix=<t>/deps' --without-shared --without-cxx --without-cxx-binding \
+       --without-ada --without-progs --without-tests --without-manpages --enable-widec \
+       --disable-pc-files --with-default-terminfo-dir=/usr/share/terminfo \
+       --with-terminfo-dirs=/etc/terminfo:/lib/terminfo:/usr/share/terminfo)" \
+   "$(ns_conf "$NSA" ncurses)"
+# YACC=true: the 3.8 tarball ships cmd-parse.c newer than cmd-parse.y, so make runs no yacc,
+# but configure stops without one. The two library names are the first configure tries, so
+# a system libevent or ncurses never wins over the ones just built.
+is "--no-sudo: tmux links the two from the temp dir, by the names its configure tries first" \
+   "$(ns_want '--prefix=<o>/h/.local' YACC=true 'LIBEVENT_CORE_CFLAGS=-I<t>/deps/include' \
+       'LIBEVENT_CORE_LIBS=<t>/deps/lib/libevent_core.a' \
+       'LIBTINFOW_CFLAGS=-I<t>/deps/include/ncursesw -I<t>/deps/include' \
+       'LIBTINFOW_LIBS=<t>/deps/lib/libncursesw.a')" "$(ns_conf "$NSA" tmux)"
+
+# The real pins: the stub libevent is refused before anything is built or ncurses fetched.
+NSB=$(mktmpd); ns_box "$NSB" real; ns_run "$NSB" "$DIR/bootstrap.sh" "$NSB/plain" --no-sudo
+is "--no-sudo: a libevent tarball off its pin is refused, says so, and nothing is configured" \
+   "1|0|0" "$(grep -cxF "  FAIL:  libevent-$ns_le checksum mismatch -- NOT built" "$NSB/out")|$(
+   ns_confs "$NSB")|$(grep -c "ncurses-$ns_nc\.tar\.gz" "$NSB/calls")"
+NSC=$(mktmpd); ns_box "$NSC" libevent; ns_run "$NSC" "$NSC/p/bootstrap.sh" "$NSC/plain" --no-sudo
+is "--no-sudo: an ncurses tarball off its pin is refused, says so, and nothing is configured" \
+   "1|0" "$(grep -cxF "  FAIL:  ncurses-$ns_nc checksum mismatch -- NOT built" "$NSC/out")|$(
+   ns_confs "$NSC")"
+
+ns_run "$NSB" "$DIR/bootstrap.sh" "$NSB/plain" --no-sudo --dry-run
+is "--no-sudo --dry-run: the build names the two libraries, and no package install" "1|0" \
+   "$(grep -c "would: build libevent $ns_le and ncurses $ns_nc" "$NSB/out")|$(
+   grep -c 'would: install the tmux build deps' "$NSB/out")"
+
+# The packages step on a PATH with every tool of /usr/bin and /bin but jq (and claude, which no
+# row here may reach): jq is missing, and the step names it for the user instead of sudo.
+ns_sys=$(mktmpd)
+cp -s /usr/bin/* "$ns_sys/" 2>/dev/null
+[ /bin -ef /usr/bin ] || cp -sn /bin/* "$ns_sys/" 2>/dev/null
+rm -f "$ns_sys/jq" "$ns_sys/claude"
+NSD=$(mktmpd); ns_box "$NSD" real; ns_run "$NSD" "$DIR/bootstrap.sh" "$NSD/plain" --no-sudo
+unset ns_sys
+is "--no-sudo: the packages step names a missing jq for the user, and runs no sudo" "1|0" \
+   "$(grep -cxF '  --no-sudo: install by hand: jq' "$NSD/out")|$(grep -c '^sudo ' "$NSD/calls")"
+
+ns_run "$NSB" "$DIR/bootstrap.sh" "$NSB/plain" --help
+is "--help names --no-sudo" "1" "$(grep -c -- '--no-sudo' "$NSB/out")"
+ns_run "$NSB" "$DIR/bootstrap.sh" "$NSB/plain" --check --no-sudo; ns_rc=$?
+is "--check --no-sudo: --check runs alone (exit 2)" "2|1" \
+   "$ns_rc|$(grep -cxF -- '--check runs alone' "$NSB/out")"
+
+# Without the flag, a sudo that fails the build's packages gets one note naming --no-sudo.
+NSE=$(mktmpd); ns_box "$NSE" real
+printf '#!/bin/sh\necho "sudo $*" >> %s\nexit 1\n' "$(tq "$NSE/calls")" > "$NSE/bin/sudo"
+ns_run "$NSE" "$DIR/bootstrap.sh" "$NSE/plain"
+is "a failed sudo for the build's packages: FAIL, and one note naming --no-sudo" "1|1" \
+   "$(grep -cxF '  FAIL:  install the tmux build deps' "$NSE/out")|$(
+   grep -c -- '--no-sudo' "$NSE/out")"
+
+# configure splits its flags at a blank, so a temp dir holding one would lose the libraries:
+# refused before anything is fetched, naming TMPDIR. The pins match, so only that refuses.
+NSF=$(mktmpd); ns_box "$NSF" both; mkdir -p "$NSF/t s"
+ns_run "$NSF" "$NSF/p/bootstrap.sh" "$NSF/t s" --no-sudo
+is "--no-sudo: a TMPDIR holding a blank is refused, named, and nothing is fetched" "1|0|0" \
+   "$(grep -c '^  FAIL:  --no-sudo .*TMPDIR' "$NSF/out")|$(ns_confs "$NSF")|$(
+   grep -c "libevent-$ns_le\.tar\.gz" "$NSF/calls")"
+unset -f ns_box ns_run ns_want ns_conf ns_confs
+unset ns_le ns_nc ns_tv ns_rc NSA NSB NSC NSD NSE NSF
+fi
+
 # group: deliver
 echo "== tmux-review --deliver: guards refuse before anything is pasted =="
 if need_tmux "tmux-review --deliver"; then :; else
@@ -2204,10 +3309,321 @@ promptcount=$(printf '%s\n' "$apafter" | grep -c '\$ *$' || true)
 is "the paste never executes (still one prompt, no fresh one after Enter)" \
    "0" "$promptcount"
 
+
+# group: deliver
+echo "== tmux-review --deliver: concurrent deliveries do not cross-wire panes =="
+# A second agent pane and a second control pane -- driving both deliveries
+# from their OWN panes, fired back-to-back with no sleep between, is the
+# shape that raced under the old fixed `-b cockpit-review` buffer name (tmux
+# buffers are server-global): B's load-buffer could overwrite A's payload
+# before A's paste-buffer -d ran.
+AP2=$("$TMUX_REAL" -L "$RDS" split-window -t t -P -F '#{pane_id}' 'exec -a claude bash')
+NP2=$("$TMUX_REAL" -L "$RDS" split-window -t t -P -F '#{pane_id}' 'exec bash')
+until_out claude "$TMUX_REAL" -L "$RDS" display-message -p -t "$AP2" '#{pane_current_command}'
+pane_runs "$RDS" "$NP2" bash bash  # its name reads bash before bash runs (#1079)
+# pane_current_command reads claude the moment exec -a runs, before bash has read
+# its rc files. A paste that lands before readline is up is echoed by the tty,
+# unbracketed, and bash then runs its lines: pane B showed only the prompt and
+# the review's first line (#215). The prompt is drawn by readline, so wait for it.
+until_cap "$RDS" "$AP2" '*[$#]*'
+until_cap "$RDS" "$NP2" '*[$#]*'
+
+ASTORE="$STATE/deliver-race-a-$$"
+BSTORE="$STATE/deliver-race-b-$$"
+printf '## a.go:1 (+)\n> a\nALPHA-MARKER-CONTENT\n\n' > "$ASTORE"
+printf '## b.go:2 (+)\n> b\nBETA-MARKER-CONTENT\n\n' > "$BSTORE"
+
+"$TMUX_REAL" -L "$RDS" send-keys -t "$NP" \
+    "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP") $(shq_test "$ASTORE")" Enter
+"$TMUX_REAL" -L "$RDS" send-keys -t "$NP2" \
+    "$(shq_test "$DIR/scripts/tmux-review") --deliver rd-client $(shq_test "$AP2") $(shq_test "$BSTORE")" \
+        Enter
+# Polled: NP2 is a fresh shell still sourcing its rc files, and a fixed 0.8 s
+# read pane B before its delivery had run under a J=12 run (issue #44).
+until_cap "$RDS" "$AP" '*ALPHA-MARKER-CONTENT*'
+until_cap "$RDS" "$AP2" '*BETA-MARKER-CONTENT*'
+
+raceA=$("$TMUX_REAL" -L "$RDS" capture-pane -p -J -t "$AP")
+raceB=$("$TMUX_REAL" -L "$RDS" capture-pane -p -J -t "$AP2")
+
+case "$raceA" in
+    *"ALPHA-MARKER-CONTENT"*) ok "pane A gets its own review" ;;
+    *) bad "pane A gets its own review" "ALPHA-MARKER-CONTENT" "$raceA" ;;
+esac
+case "$raceA" in
+    *"BETA-MARKER-CONTENT"*) bad "pane A's review is not pane B's" \
+         "no BETA-MARKER-CONTENT in pane A" "$raceA" ;;
+    *) ok "pane A's review is not pane B's" ;;
+esac
+case "$raceB" in
+    *"BETA-MARKER-CONTENT"*) ok "pane B gets its own review" ;;
+    *) bad "pane B gets its own review" "BETA-MARKER-CONTENT" "$raceB" ;;
+esac
+case "$raceB" in
+    *"ALPHA-MARKER-CONTENT"*) bad "pane B's review is not pane A's" \
+         "no ALPHA-MARKER-CONTENT in pane B" "$raceB" ;;
+    *) ok "pane B's review is not pane A's" ;;
+esac
+
 "$TMUX_REAL" -L "$RDS" kill-server >/dev/null 2>&1
 fi
 
-# group: deliver
+
+# A shell's own prompt, waited for after an empty line (#1183). A paste into a bash whose
+# readline is not up yet is echoed by the tty unbracketed, and bash then runs its lines (#215).
+# The Enter runs nothing at a prompt, and before readline it is an empty line; a shell held in
+# its rc file until a line is pending goes on with it. PATTERN is a case-pattern naming that
+# shell's own prompt, with no embedded quotes: '*[$#]*' also matches a pasted line's echo.
+# One prompt on screen is not enough: bash leaves readline when it reads the Enter, and a paste
+# made before the next prompt runs (#1196). So the wait ends when the line at the cursor is a
+# prompt AND the line above it is one too, the Enter's own. cursor_y and the screen come from
+# one tmux call per poll. A PROMPT_COMMAND that clears the screen or redraws in place defeats
+# it, and so does a call made while the line above the cursor is already a prompt.
+shell_prompt() {              # <-L socket> <pane> <pattern> -> 0, or a bad row and 1
+    local s=${1:-} p=${2:-} pat=${3:-} i y l=()
+    need_sock "$s" shell_prompt || return 1
+    if [ $# -ne 3 ] || [ -z "$p" ] || [ -z "$pat" ]; then
+        sock_bad "shell_prompt takes a socket, a pane and a prompt pattern" \
+            "<socket> <pane> <pattern>" "$*"
+        return 1
+    fi
+    "$TMUX_REAL" -L "$s" send-keys -t "$p" Enter >/dev/null 2>&1
+    for ((i = 1; i <= POLLS; i++)); do
+        # l[0] is cursor_y, and screen line n is l[n+1].
+        mapfile -t l < <("$TMUX_REAL" -L "$s" display-message -p -t "$p" '#{cursor_y}' \; \
+            capture-pane -p -t "$p" 2>/dev/null)
+        y=${l[0]:-}
+        if [[ $y =~ ^[0-9]+$ ]] && [ "$y" -ge 1 ]; then
+            # shellcheck disable=SC2254  # $pat is meant as a glob, not a literal
+            case ${l[y+1]-} in $pat) case ${l[y]-} in $pat) return 0 ;; esac ;; esac
+        fi
+        [ "$i" -lt "$POLLS" ] && sleep 0.1
+    done
+    sock_bad "pane $p on $s never drew its prompt $pat twice at the cursor (#1183)" \
+        "two prompts" "cursor_y [$y], lines [${l[y]-}] [${l[y+1]-}]"
+    return 1
+}
+
+echo "== tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it =="
+# deliver()'s shell-side is-agent check is a ~50ms-stale snapshot -- a compose
+# re-exec, a wc, an mktemp and a load-buffer sit between it and the paste. Kill
+# the agent in that window (a `claude` foreground child exits, the pane's own
+# shell is back) and the old unconditional `paste-buffer` landed the review in
+# that shell (the hunt reproduced it 6/6): a live, one-Enter-from-running
+# command line the reviewer never targeted. The end-to-end transient is
+# timing-bound, so this checks the mechanism deterministically: the exact
+# load-buffer + atomic if-shell that deliver() now runs, once against the shell
+# that outlived the agent and once against a live agent.
+if need_tmux "tmux-review --deliver atomic gate"; then :; else
+RG="cockpit-rgz-$$"; SOCKS="$SOCKS $RG"
+# Both shells start on RGRC (#1183). It records each line bash runs as an unknown command in
+# RGD/ran, then holds before readline until a line is pending on the tty: `read -t 0` reads
+# nothing. A paste made before the prompt is therefore always made before readline, and runs.
+# The hold is bounded at 400 x 0.05 s, 20 s, and decides no row: running out records
+# "expired", which a row below reads as red. The last line draws a prompt no paste can echo.
+RGD=$(mktmpd); RGRC="$RGD/rc"; : > "$RGD/ran"
+{ printf 'RG_D=%s\n' "$(tq "$RGD")"
+  printf '%s\n' \
+    'command_not_found_handle() { printf "%s\n" "$1" >> "$RG_D/ran"; return 127; }' \
+    'rg_end() { printf "end\n" > "$RG_D/end$TMUX_PANE"; }' \
+    'i=0; until read -t 0 || [ "$i" -ge 400 ]; do sleep 0.05; i=$((i+1)); done' \
+    '[ "$i" -lt 400 ] || echo expired >> "$RG_D/ran"' \
+    "PS1='rg-ready\\$ '"
+} > "$RGRC"
+APG=$("$TMUX_REAL" -L "$RG" -f /dev/null new-session -d -s t -x 100 -y 30 \
+    -P -F '#{pane_id}' "exec -a claude bash --rcfile $(tq "$RGRC")" 2>/dev/null)
+NPG=$("$TMUX_REAL" -L "$RG" split-window -t t -P -F '#{pane_id}' \
+    "exec bash --rcfile $(tq "$RGRC")" 2>/dev/null)
+# Each pane by its id, waited for on its process, as in the --deliver block above (#1079).
+pane_runs "$RG" "$APG" bash claude --rcfile "$RGRC"
+pane_runs "$RG" "$NPG" bash bash --rcfile "$RGRC"
+"$TMUX_REAL" -L "$RG" set -g @cockpit_agents_glob \
+    '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
+# Each shell's own prompt before anything is pasted into it, as the --deliver block waits
+# (#215): a paste before readline is up is echoed unbracketed, and bash runs it (#1183).
+shell_prompt "$RG" "$APG" '*rg-ready$*'
+shell_prompt "$RG" "$NPG" '*rg-ready$*'
+gcap() { "$TMUX_REAL" -L "$RG" capture-pane -p -J -t "$1"; }
+
+# The hazard the old code carried: once its stale check had passed, deliver()
+# ran a plain `paste-buffer` -- and into a shell that lands.
+printf 'HAZARD-MARKER\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-hz -
+"$TMUX_REAL" -L "$RG" paste-buffer -p -r -d -b rg-hz -t "$NPG"
+until_cap "$RG" "$NPG" '*HAZARD-MARKER*'
+case "$(gcap "$NPG")" in
+    *HAZARD-MARKER*) ok "an unconditional paste into the shell DOES land (the hazard is real)" ;;
+    *) bad "an unconditional paste into the shell DOES land (the hazard is real)" \
+         "HAZARD-MARKER in the shell" "$(gcap "$NPG")" ;;
+esac
+# Clear the shell's readline of the pasted-but-unsent hazard line before the
+# real assertion, so a later match cannot see it. The sleep stays: a discarded
+# readline buffer leaves nothing on screen to poll for.
+"$TMUX_REAL" -L "$RG" send-keys -t "$NPG" C-c >/dev/null 2>&1
+sleep 0.2
+
+# The gate deliver() actually ships, in one string so this block cannot drift
+# from it again: the #{m/i:...} command test AND #{!=:#{@panestate},needs-input},
+# joined with #{&&:...} so tmux evaluates BOTH inside the same command-queue
+# item as the paste. This block used to hand-build the single-condition form
+# under the "byte-for-byte" comment below, which stopped being true the moment
+# guard 3 was folded into the format -- and a typo inside the compound would
+# evaluate false and silently never deliver, with nothing here to catch it.
+RGGATE='#{&&:#{m/i:*|#{pane_current_command}|*,#{@cockpit_agents_glob}},'
+RGGATE+='#{!=:#{@panestate},needs-input}}'
+
+# The fix, byte-for-byte as deliver() runs it: stage the buffer, then let tmux
+# re-check #{pane_current_command} in the SAME command-queue item as the paste.
+# The pane is a shell at paste time -> refused, and the staged buffer dropped.
+printf 'RACE-MARKER-CONTENT\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-gate -
+"$TMUX_REAL" -L "$RG" if-shell -F -t "$NPG" \
+    "$RGGATE" \
+    "paste-buffer -p -r -d -b rg-gate -t $NPG ; display-message pasted" \
+    "delete-buffer -b rg-gate ; display-message 'not delivered'"
+# The sleep stays: the assertion is that the marker never reaches the pane, and
+# a paste that WOULD have landed needs time on the wire to prove it did not.
+sleep 0.3
+case "$(gcap "$NPG")" in
+    *RACE-MARKER-CONTENT*) bad "the atomic gate refuses the paste into a shell at paste time" \
+         "no RACE-MARKER-CONTENT in the shell" "$(gcap "$NPG")" ;;
+    *) ok "the atomic gate refuses the paste into a shell at paste time" ;;
+esac
+if "$TMUX_REAL" -L "$RG" list-buffers 2>/dev/null | grep -q 'rg-gate'; then
+    bad "the refused delivery drops its staged buffer" "no rg-gate buffer" "rg-gate still present"
+else
+    ok "the refused delivery drops its staged buffer"
+fi
+
+# The same gated sequence, targeting a live agent, still delivers.
+printf 'DELIVERED-MARKER\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-ok -
+"$TMUX_REAL" -L "$RG" if-shell -F -t "$APG" \
+    "$RGGATE" \
+    "paste-buffer -p -r -d -b rg-ok -t $APG ; display-message pasted" \
+    "delete-buffer -b rg-ok ; display-message 'not delivered'"
+until_cap "$RG" "$APG" '*DELIVERED-MARKER*'
+case "$(gcap "$APG")" in
+    *DELIVERED-MARKER*) ok "the gate still delivers into a pane that is a live agent" ;;
+    *) bad "the gate still delivers into a pane that is a live agent" \
+         "DELIVERED-MARKER in the agent pane" "$(gcap "$APG")" ;;
+esac
+
+# The compound's OTHER arm, which had no coverage anywhere: the pane is still a
+# live agent, but it reached needs-input in the same ~50ms window -- guard 3
+# passed against a snapshot that is already stale. The paste must not land: a
+# permission prompt takes the text into the dialog, where the Enter this script
+# tells the human to press becomes a blind approval of whatever the agent asked
+# for. @panestate is set on the pane BETWEEN the guard and the gate here, which
+# is exactly the race, made deterministic.
+"$TMUX_REAL" -L "$RG" set-option -p -t "$APG" @panestate needs-input
+printf 'NEEDS-INPUT-MARKER\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-ni -
+"$TMUX_REAL" -L "$RG" if-shell -F -t "$APG" \
+    "$RGGATE" \
+    "paste-buffer -p -r -d -b rg-ni -t $APG ; display-message pasted" \
+    "delete-buffer -b rg-ni ; display-message 'not delivered'"
+# Both arms consume the buffer (paste-buffer -d, or delete-buffer), so its
+# disappearance says the queue item RAN without saying which way it went --
+# a bounded poll, not a blind wait, and the two assertions below then read a
+# settled pane.
+for i in $(seq 1 30); do
+    "$TMUX_REAL" -L "$RG" list-buffers -F '#{buffer_name}' 2>/dev/null \
+        | grep -qxF rg-ni || break
+    sleep 0.1
+done
+case "$(gcap "$APG")" in
+    *NEEDS-INPUT-MARKER*) bad "the gate refuses a live agent that reached needs-input" \
+         "no NEEDS-INPUT-MARKER in the agent pane" "$(gcap "$APG")" ;;
+    *) ok "the gate refuses a live agent that reached needs-input" ;;
+esac
+if "$TMUX_REAL" -L "$RG" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -qxF rg-ni; then
+    bad "the needs-input refusal drops its staged buffer too" "no rg-ni buffer" \
+        "rg-ni still present"
+else
+    ok "the needs-input refusal drops its staged buffer too"
+fi
+"$TMUX_REAL" -L "$RG" set-option -p -u -t "$APG" @panestate
+
+# B2: the `tmux if-shell` call above returns 0 (the queue accepted it)
+# whichever nested branch fired -- so a shell that only inspected THAT exit
+# code could not tell a race-refusal from a delivery, and deliver() used to
+# fall through with RC=0 either way, silently breaking the exit-1 refusal
+# contract every early guard in this same function already honors.
+# deliver() now checks the staged buffer's own survival afterward instead:
+# the buffer is loaded before the gate runs, and only the DELIVERED branch's
+# `paste-buffer -d` consumes it -- so a buffer still present after the call
+# returned IS the refusal, readable without re-testing the (already stale)
+# pane. rc_from_buffer() below is that check, copied verbatim from deliver().
+rc_from_buffer() {
+    if "$TMUX_REAL" -L "$RG" list-buffers -F '#{buffer_name}' 2>/dev/null \
+         | grep -qxF "$1"; then
+        "$TMUX_REAL" -L "$RG" delete-buffer -b "$1" 2>/dev/null
+        printf '1\n'; return
+    fi
+    printf '0\n'
+}
+
+# The OLD refused branch deleted the buffer INLINE (the shape deliver() sent
+# before this fix) -- by the time the CLI call returns there is nothing left
+# to distinguish "refused" from "delivered and consumed", so the RC check
+# above reads 0. The hazard is real: this is exactly why deliver() used to
+# report a race-refusal as success.
+printf 'OLD-RACE\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-old -
+"$TMUX_REAL" -L "$RG" if-shell -F -t "$NPG" \
+    '#{m/i:*|#{pane_current_command}|*,#{@cockpit_agents_glob}}' \
+    "paste-buffer -p -r -d -b rg-old -t $NPG ; display-message pasted" \
+    "delete-buffer -b rg-old ; display-message 'not delivered'"
+is "the old inline delete on refusal hides the refusal from an RC check (the hazard is real)" \
+   "0" "$(rc_from_buffer rg-old)"
+
+# The fixed refused branch leaves the buffer for deliver()'s own post-check to
+# find and clean up -- the same RC=1 contract the early guards already use.
+printf 'NEW-RACE\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-new -
+"$TMUX_REAL" -L "$RG" if-shell -F -t "$NPG" \
+    '#{m/i:*|#{pane_current_command}|*,#{@cockpit_agents_glob}}' \
+    "paste-buffer -p -r -d -b rg-new -t $NPG ; display-message pasted" \
+    "display-message 'tmux-review: $NPG is no longer an agent — not delivered'"
+is "the fixed refused branch's surviving buffer reports the same RC=1 the early guards use" \
+   "1" "$(rc_from_buffer rg-new)"
+if "$TMUX_REAL" -L "$RG" list-buffers 2>/dev/null | grep -q 'rg-new'; then
+    bad "the RC check also cleans up the buffer it found" "no rg-new buffer" "rg-new still present"
+else
+    ok "the RC check also cleans up the buffer it found"
+fi
+
+# A real delivery -- the buffer is consumed, so the same check reports RC=0.
+# Seen red once at load 8 (#127) and never reproduced: "1" only says the buffer
+# survived. The refusal arm records the command the gate saw, in the same queue
+# item, since a read after the client returns can already say claude again.
+printf 'NEW-OK\n' | "$TMUX_REAL" -L "$RG" load-buffer -b rg-newok -
+"$TMUX_REAL" -L "$RG" if-shell -F -t "$APG" \
+    '#{m/i:*|#{pane_current_command}|*,#{@cockpit_agents_glob}}' \
+    "paste-buffer -p -r -d -b rg-newok -t $APG ; display-message pasted" \
+    "set -p -t $APG -F @rg_seen '#{pane_current_command}' ; \
+display-message 'tmux-review: $APG is no longer an agent — not delivered'"
+rg_bufs=$("$TMUX_REAL" -L "$RG" list-buffers -F '#{buffer_name}' 2>/dev/null | tr '\n' ' ')
+rg_seen=$("$TMUX_REAL" -L "$RG" show -pqv -t "$APG" @rg_seen 2>/dev/null)
+rg_cmd=$("$TMUX_REAL" -L "$RG" display -p -t "$APG" '#{pane_current_command}' 2>/dev/null)
+rg_scr=$(gcap "$APG" | grep -v "^$" | tail -3)
+case "$(rc_from_buffer rg-newok)" in
+    0) ok "a real delivery still reports RC=0" ;;
+    *) bad "a real delivery still reports RC=0" "0" \
+         "1 (buffers [$rg_bufs] pane $APG saw [$rg_seen] now [$rg_cmd] screen [$rg_scr])" ;;
+esac
+
+# Every line pasted above stayed in readline: none ran (#1183). C-u drops what readline holds
+# and, unlike C-c, sends no signal that could kill the recording child before it writes. Keys
+# are read in order, so rg_end runs only after every line queued before it has run.
+for rg_p in "$APG" "$NPG"; do
+    "$TMUX_REAL" -L "$RG" send-keys -t "$rg_p" C-u rg_end Enter >/dev/null 2>&1
+    until_file "$RGD/end$rg_p" end
+done
+is "no line pasted into either pane ran as a command (#1183)" "" \
+   "$(grep -vx expired "$RGD/ran" | tr '\n' ' ')"
+is "and each shell's hold ended on input, not on its 20 s bound" 0 \
+   "$(grep -cx expired "$RGD/ran")"
+
+"$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
+unset rg_p RGD RGRC
+fi
+
 echo "== tmux-review: a delivery into a busy pane is queued — the store is archived, the pane's buffer holds the review, nothing is pasted =="
 # The mirror of the block above, now for a busy target. review_pane() chains
 # the store cleanup after --deliver inside `tmux run-shell -b`, and --deliver
@@ -2566,6 +3982,105 @@ rb_gone "$RBW" ||
 is "jump ends the loop, on the pane it jumped to" "$RBX" \
     "$("$TMUX_REAL" -L "$RB" display -p -t =t: '#{pane_id}')"
 "$TMUX_REAL" -L "$RB" kill-server >/dev/null 2>&1
+fi
+
+echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
+# The real binary in a real window, with COCKPIT_ACTION as the wrapper sets it:
+# the confirm owns the keys (D18), ↵ never sends (D8), and a pane that goes
+# while it is open closes it with a note.
+if need_tmux "the board's confirm"; then :; else
+KB="cockpit-kb-$$"; SOCKS="$SOCKS $KB"; KBD=$(mktmpd)
+mkdir -p "$KBD/state"
+"$TMUX_REAL" -L "$KB" -f /dev/null new-session -d -s t -x 100 -y 30 \
+    'exec sleep 3600' >/dev/null 2>&1
+# #2116: an agent's name is the plugin's format, which the board reads: the shared formats, the
+# real file, without the bar.
+"$TMUX_REAL" -L "$KB" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
+KBP=()
+# Both agents are named claude, their session name, in windows named claude too: the name
+# cannot tell them apart, so .expect is the window id.
+for n in claude claude; do
+    KBP+=("$("$TMUX_REAL" -L "$KB" new-window -d -n "$n" -P -F '#{pane_id}' -t t: \
+        'exec -a claude sleep 3600')")
+done
+for p in "${KBP[@]}"; do
+    "$TMUX_REAL" -L "$KB" set -p -t "$p" @panestate running \; \
+        set -p -t "$p" @cockpit_title claude >/dev/null 2>&1
+done
+kb_open() {                   # <pane> <action-dir> -> KBW, a board on that pane
+    KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
+        "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$KBD/state") COCKPIT_ACTION=$(tq "$2/act") \
+$(tq "$COCKPIT_TUI_BIN") board --select $1")
+    until_cap "$KB" "$KBW" '*board · 2 agents*'
+}
+kb_cap() { "$TMUX_REAL" -L "$KB" capture-pane -p -J -t "$KBW" 2>/dev/null; }
+kb_gone() {                   # <pane>
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        "$TMUX_REAL" -L "$KB" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$1" || return 0
+        sleep 0.1
+    done
+    return 1
+}
+KA=$(mktmpd)
+kb_open "${KBP[0]}" "$KA" || bad "the board opens on the first" "board · 2 agents" "$(kb_cap)"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
+until_cap "$KB" "$KBW" "*kill pane t:1 · claude?*" ||
+    bad "x asks, naming the pane" "kill pane t:1 · claude?" "$(kb_cap)"
+case "$(kb_cap)" in
+    *'y kill   n back   esc back   ? keys   q close'*) \
+            ok "x asks, naming the pane, and the bar lists only its keys" ;;
+    *) bad "x asks, naming the pane, and the bar lists only its keys" \
+            "y kill   n back ..." "$(kb_cap)" ;;
+    esac
+# ↵ and j do nothing; n goes back with nothing written
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" Enter j
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" n
+until_cap "$KB" "$KBW" '*x kill*' || bad "n goes back to the board" "the board's bar" "$(kb_cap)"
+is "↵ sends nothing and n backs out: no action, no .expect" "open  " \
+   "$("$TMUX_REAL" -L "$KB" list-panes -a -F '#{pane_id}' | grep -qx "$KBW" &&
+       printf open) $(cat "$KA/act" 2>/dev/null) $(cat "$KA/act.expect" 2>/dev/null)"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
+until_cap "$KB" "$KBW" "*kill pane t:1 · claude?*"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
+kb_gone "$KBW" || bad "y closes the board" "the window closes" "$(kb_cap)"
+is "y writes kill %N" "kill ${KBP[0]}" "$(cat "$KA/act" 2>/dev/null)"
+KBW0=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[0]}" '#{window_id}')
+KBW1=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[1]}" '#{window_id}')
+is "and the pane and its window id, not the shared name, as .expect, 0600" "${KBP[0]} $KBW0 600" \
+    "$(cat "$KA/act.expect" 2>/dev/null) $(stat -c %a "$KA/act.expect" 2>/dev/null)"
+is "and no .yes, as a kill's yes covers nothing past its action line (#2673)" "no" \
+    "$([ -e "$KA/act.yes" ] && echo yes || echo no)"
+is "which tells it from the other window named claude" "yes" \
+    "$([ -n "$KBW0" ] && [ "$KBW0" != "$KBW1" ] && echo yes)"
+is "and the board killed nothing itself" "${KBP[0]}" \
+    "$("$TMUX_REAL" -L "$KB" list-panes -a -F '#{pane_id}' | grep -x "${KBP[0]}")"
+
+# #288: R is no longer a board key: it writes nothing, and q then closes
+KR=$(mktmpd)
+kb_open "${KBP[1]}" "$KR"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" R q
+kb_gone "$KBW" || bad "q closes the board after R" "the window closes" "$(kb_cap)"
+is "R writes no action and no .expect" " no" \
+   "$(cat "$KR/act" 2>/dev/null) $([ -e "$KR/act.expect" ] && echo yes || echo no)"
+
+# the target goes while it is asked about: the confirm closes with a ✕ note
+KG=$(mktmpd)
+kb_open "${KBP[1]}" "$KG"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
+until_cap "$KB" "$KBW" "*kill pane t:2 · claude?*" ||
+    bad "x asks about the second" "kill pane t:2 · claude?" "$(kb_cap)"
+"$TMUX_REAL" -L "$KB" kill-pane -t "${KBP[1]}" >/dev/null 2>&1
+until_cap "$KB" "$KBW" '*nothing done: t:2 is gone, kill not sent*' ||
+    bad "a gone target closes the confirm with a note" "the ✕ note" "$(kb_cap)"
+case "$(kb_cap)" in
+    *'kill pane'*) bad "a gone target closes the confirm with a note" "no confirm" "$(kb_cap)" ;;
+    *) ok "a gone target closes the confirm with a note" ;; esac
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" q
+kb_gone "$KBW"
+is "and nothing was written" "" "$(cat "$KG/act" 2>/dev/null)$(cat "$KG/act.expect" 2>/dev/null)"
+"$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
 
 echo "== cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean =="
