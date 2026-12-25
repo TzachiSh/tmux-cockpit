@@ -392,12 +392,15 @@ impl Popup {
             .collect();
         let (text, act) = tags::question_action(&q.text);
         let (mut lines, options) = chrome::question(th, &clean_lines(&text), (s + 1, n), &rows, self.cur[s], w, 0);
-        // under the question's text, before the blank line that ends the head: the action line,
-        // then the note when anything the agent tagged is shown
+        // under the question's text, before the blank line that ends the head: the note when
+        // anything the agent tagged is shown, then the action line
         let dim = Style::new().fg(th.meta);
-        let mut under = act.as_ref().map(|a| many(&action_words(a), w, "", dim)).unwrap_or_default();
+        let mut under = vec![];
         if act.is_some() || rows.iter().any(|r| !r.meta.is_empty() || !r.bar.is_empty()) {
             under.extend(many(TAGS_NOTE, w, "", dim));
+        }
+        if let Some(a) = &act {
+            under.extend(many(&action_words(a), w, "", dim));
         }
         let at = lines.len() - 1;
         lines.splice(at..at, under);

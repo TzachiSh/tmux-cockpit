@@ -919,8 +919,8 @@ fn flat(s: &str) -> String {
     s.lines().map(|l| l.trim_matches(['"', '│', ' '])).collect()
 }
 
-/// #1506: each action's tag leaves the question's text and gives one line under it, at the
-/// text's column, in the agreed words; the note about tags follows.
+/// #1506: each action's tag leaves the question's text and gives one line, at the text's column,
+/// in the agreed words, under the note about tags, as the owner approved.
 #[test]
 fn each_action_tag_shows_its_line() {
     for (tag, line) in [
@@ -931,8 +931,8 @@ fn each_action_tag_shows_its_line() {
         let s = draw(80, 24, &Theme::fixed(), &asked(&format!("Go on? {tag}")));
         assert!(!s.contains("[cockpit"), "{tag}:\n{s}");
         assert_eq!(column(&s, line), column(&s, "Go on?"), "{tag}:\n{s}");
-        assert!(s.find("Go on?") < s.find(line), "{tag}:\n{s}");
-        assert!(s.find(line) < s.find("tags are the agent's own"), "{tag}:\n{s}");
+        assert!(s.find("Go on?") < s.find("tags are the agent's own"), "{tag}:\n{s}");
+        assert!(s.find("tags are the agent's own") < s.find(line), "{tag}:\n{s}");
         assert_eq!(s.matches("tags are the agent's own, not checked").count(), 1, "{tag}:\n{s}");
     }
 }

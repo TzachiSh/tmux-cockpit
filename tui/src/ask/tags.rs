@@ -63,11 +63,7 @@ pub fn option_tags(description: &str) -> (String, Tags) {
     let mut tags = Tags::default();
     let mut kept = vec![];
     let mut rest = description.trim_end_matches(GAP);
-    while let Some(open) = rest.rfind('[') {
-        if !rest.ends_with(']') || (open > 0 && !rest[..open].ends_with(GAP)) {
-            break;
-        }
-        let inner = &rest[open + 1..rest.len() - 1];
+    while let Some((open, inner)) = last_group(rest) {
         if let Some(v) = inner.strip_prefix("qty: ") {
             kept.push(&rest[open..]);
             if tags.qty.is_none() {
@@ -86,6 +82,16 @@ pub fn option_tags(description: &str) -> (String, Tags) {
         text.push_str(g);
     }
     (text, tags)
+}
+
+/// The group at the end of `s`: where its `[` opens, and its inside. `s` ends in `]`, and its last
+/// `[` starts `s` or follows a space or line break. None when `s` ends in no such group.
+fn last_group(s: &str) -> Option<(usize, &str)> {
+    let open = s.rfind('[')?;
+    if !s.ends_with(']') || (open > 0 && !s[..open].ends_with(GAP)) {
+        return None;
+    }
+    Some((open, &s[open + 1..s.len() - 1]))
 }
 
 /// Reads one group's inside into `t`: false when it is not a tag or `t` already holds it.
@@ -195,13 +201,9 @@ pub struct Action {
 /// the action. A group that is not a well-formed action tag stays in the text, with no action.
 pub fn question_action(text: &str) -> (String, Option<Action>) {
     let rest = text.trim_end_matches(GAP);
-    let tagged = rest.strip_suffix(']').and_then(|r| {
-        let open = r.rfind('[')?;
-        if open > 0 && !r[..open].ends_with(GAP) {
-            return None;
-        }
-        let a = action(r[open + 1..].strip_prefix("cockpit: ")?)?;
-        Some((r[..open].trim_end_matches(GAP), a))
+    let tagged = last_group(rest).and_then(|(open, inner)| {
+        let a = action(inner.strip_prefix("cockpit: ")?)?;
+        Some((rest[..open].trim_end_matches(GAP), a))
     });
     match tagged {
         Some((before, a)) => (before.to_string(), Some(a)),
@@ -814,6 +816,15 @@ mod tests {
             let t = format!("Go on? {bad}");
             assert_eq!(question_action(&t), (t.clone(), None), "{t}");
         }
+    }
+
+    /// #1506: of two action tags at the end, the last is read and the one before it stays text.
+    #[test]
+    fn of_two_action_tags_the_last_is_read() {
+        assert_eq!(
+            question_action("Go? [cockpit: merge pr=1] [cockpit: merge pr=2]"),
+            ("Go? [cockpit: merge pr=1]".to_string(), act(ActionKind::Merge, &[("pr", "2")]))
+        );
     }
 
     /// #1506: a tag glued to the word before it, or in the middle of the text, stays text.
