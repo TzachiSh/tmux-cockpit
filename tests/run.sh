@@ -1,135 +1,3 @@
-# #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
-# a claude its hooks named pastes into that claude in the same session, whatever its folder or
-# its foreground command by the send. The target is such a claude: a python named claude, as its
-# process and its argv name it, working in the folder its @cockpit_dir declares. Once the file it
-# is given appears, it hands the terminal to a sleep of its own, so tmux names that command.
-PNF1=$(mktmpd); PNF2=$(mktmpd)
-mkdir -p "$PND/tgt"; ln -s "$(command -v python3)" "$PND/tgt/claude"
-printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
-    'while not os.path.exists(sys.argv[1]):' '    time.sleep(0.05)' 'pid = os.fork()' \
-    'if pid == 0:' '    os.setpgid(0, 0)' '    os.execvp("sleep", ["sleep", "300"])' \
-    'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' 'time.sleep(300)' > "$PND/hold.py"
-pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
-    local p
-    until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
-        return 1
-    p=$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_pid}')
-    "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" \; \
-        set -p -t "$PNA" @panestate done \; \
-        set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
-        set -p -t "$PNA" @cockpit_claude_pid "$p:$(cut -d' ' -f22 "/proc/$p/stat")" >/dev/null 2>&1
-}
-pn_hooked_go() {              # <flip file> [<wait>]  -> PNA such a claude, PNB the panel
-    local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
-    pn_go "$t $(tq "$PND/tgt/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' "${2:-pn_hooked}" ||
-        bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
-}
-pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
-pn_insert() {                 # i, then the panel gone and the log's line for this send
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-    pn_gone "$PNB"
-    grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
-}
-pn_hooked_go "$PND/flip-a"
-pn_set @cockpit_dir "$PNF2"
-PNL=$(pn_insert)
-until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: i pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
-    "$(pn_count "$PNA" 'panel says hi')"
-is "#2875: and the log's one line for the send says the test it took, never the text" \
-    "paste, 13 chars, same claude: ok" "$PNL"
-pn_hooked_go "$PND/flip-b"
-: > "$PND/flip-b"
-until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
-    bad "#2875: the claude hands its terminal to a sleep" "sleep" \
-    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-pn_insert >/dev/null
-until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: i pastes into that claude while tmux names another foreground command" "1" \
-    "$(pn_count "$PNA" 'panel says hi')"
-pn_hooked_go "$PND/flip-c"
-pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
-PNL=$(pn_insert)
-PNY="its claude started a new session since the panel opened, as /clear does; nothing sent"
-is "#2875: a new session of that claude, as /clear starts, gets nothing, and the log says why" \
-    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-pn_hooked_go "$PND/flip-d"
-pn_set @cockpit_claude_pid 1:1
-PNL=$(pn_insert)
-PNY="it no longer runs the claude its hooks named when the panel opened; nothing sent"
-is "#2875: a claude its hooks did not name gets nothing, and the log says why" \
-    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# a claude that is not the one its hooks named, as one started with its hooks off, takes the
-# checks of the command and the folder
-pn_misnamed() { pn_hooked && pn_set @cockpit_claude_pid 1:1; }
-pn_hooked_go "$PND/flip-f" pn_misnamed
-pn_set @cockpit_dir "$PNF2"
-PNL=$(pn_insert)
-is "#2875: a claude not the one its hooks named takes the old checks: a moved folder refuses" \
-    "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
-    "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# The same claude stopped with ^Z, a shell in front: what is pasted then would run in the shell.
-pn_jobbed() {                 # PNA: an interactive bash running such a claude as its job
-    local p c
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" -l \
-        "$(tq "$PND/tgt/claude") $(tq "$PND/hold.py") $(tq "$PND/flip-g")"
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" Enter
-    until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
-        return 1
-    p=$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_pid}')
-    c=$(cut -d' ' -f1 "/proc/$p/task/$p/children")
-    pn_set @cockpit_dir "$PNF1" \; set -p -t "$PNA" @panestate done \; \
-        set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
-        set -p -t "$PNA" @cockpit_claude_pid "$c:$(cut -d' ' -f22 "/proc/$c/stat")"
-}
-pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
-    bad "the panel reaches its result view (a claude run as a job)" "i insert" "$(pn_cap)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
-until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
-    bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
-    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-PNL=$(pn_insert)
-PNY="its claude is stopped or in the background, with another program in front of it; nothing sent"
-is "#2875: the same claude stopped with a shell in front gets nothing, and the log says why" \
-    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
-PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/state")"
-pn_hooked_go "$PND/flip-h"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
-pn_gone "$PNB"
-PNH="$PND/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
-until_out '?*' ls -- "$PNH" >/dev/null ||
-    bad "#2875: ^Z keeps the claude beside the hidden panel's state" "a .claude file" "none"
-pn_set @cockpit_dir "$PNF2"
-PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
-    "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
-until_cap "$PN" "$PNB" '*i insert*' ||
-    bad "#2875: the hidden panel comes back" "i insert" "$(pn_cap)"
-PNL=$(pn_insert)
-until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" \
-    "1|paste, 13 chars, same claude: ok" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# The test runs within 3 s: a panel-claude that answers later refuses the send with its own words.
-# The text is lost with the popup today, as after every refusal (the next change keeps it).
-printf '%s\n' '#!/bin/sh' '[ "$1" = panel-claude ] && [ "$#" -eq 3 ] && exec sleep 6' \
-    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/slowtui"
-chmod +x "$PND/slowtui"
-PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/slowtui")"
-pn_hooked_go "$PND/flip-t"
-PNENV=$PNENV0
-PNL=$(pn_insert)
-PNY="cockpit-tui panel-claude took over 3 s for the pane $PNA; nothing sent"
-is "#2875: a test past its bound refuses the send with its own words" \
-    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# a pane whose claude no hooks named keeps the folder check of #1344
-pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
-pn_go 'exec cat' 'say hi' pn_plain ||
-    bad "the panel reaches its result view (no claude named)" "i insert" "$(pn_cap)"
-pn_set @cockpit_dir "$PNF2"
-PNL=$(pn_insert)
-is "#2875: a pane with no claude its hooks named still gets nothing once its folder moved" \
-    "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
-    "$(pn_count "$PNA" 'panel says hi')|$PNL"
 #!/usr/bin/env bash
 # tmux-cockpit test rig.  Run:  tests/run.sh
 # Uses a throwaway state dir, so your live agent state is never touched.
@@ -28542,9 +28410,16 @@ is "s, after its confirm, sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
 
 # #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
-# a claude its hooks named still pastes into that claude after its folder moved: the target is
-# such a claude, its folder declared in @cockpit_dir, which moves while the panel is open.
+# a claude its hooks named pastes into that claude in the same session, whatever its folder or
+# its foreground command by the send. The target is such a claude: a python named claude, as its
+# process and its argv name it, working in the folder its @cockpit_dir declares. Once the file it
+# is given appears, it hands the terminal to a sleep of its own, so tmux names that command.
 PNF1=$(mktmpd); PNF2=$(mktmpd)
+mkdir -p "$PND/tgt"; ln -s "$(command -v python3)" "$PND/tgt/claude"
+printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
+    'while not os.path.exists(sys.argv[1]):' '    time.sleep(0.05)' 'pid = os.fork()' \
+    'if pid == 0:' '    os.setpgid(0, 0)' '    os.execvp("sleep", ["sleep", "300"])' \
+    'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' 'time.sleep(300)' > "$PND/hold.py"
 pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
     local p
     until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
@@ -28555,14 +28430,117 @@ pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
         set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
         set -p -t "$PNA" @cockpit_claude_pid "$p:$(cut -d' ' -f22 "/proc/$p/stat")" >/dev/null 2>&1
 }
-pn_go "exec bash -c 'exec -a claude cat'" 'say hi' pn_hooked ||
-    bad "the panel reaches its result view (a claude that moves)" "i insert" "$(pn_cap)"
-"$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF2" >/dev/null 2>&1
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-pn_gone "$PNB"
+pn_hooked_go() {              # <flip file> [<wait>]  -> PNA such a claude, PNB the panel
+    local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
+    pn_go "$t $(tq "$PND/tgt/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' "${2:-pn_hooked}" ||
+        bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
+}
+pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
+pn_insert() {                 # i, then the panel gone and the log's line for this send
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+    pn_gone "$PNB"
+    grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
+}
+pn_hooked_go "$PND/flip-a"
+pn_set @cockpit_dir "$PNF2"
+PNL=$(pn_insert)
 until_cap "$PN" "$PNA" '*panel says hi*'
 is "#2875: i pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
+is "#2875: and the log's one line for the send says the test it took, never the text" \
+    "paste, 13 chars, same claude: ok" "$PNL"
+pn_hooked_go "$PND/flip-b"
+: > "$PND/flip-b"
+until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+    bad "#2875: the claude hands its terminal to a sleep" "sleep" \
+    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
+pn_insert >/dev/null
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: i pastes into that claude while tmux names another foreground command" "1" \
+    "$(pn_count "$PNA" 'panel says hi')"
+pn_hooked_go "$PND/flip-c"
+pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
+PNL=$(pn_insert)
+PNY="its claude started a new session since the panel opened, as /clear does; nothing sent"
+is "#2875: a new session of that claude, as /clear starts, gets nothing, and the log says why" \
+    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+pn_hooked_go "$PND/flip-d"
+pn_set @cockpit_claude_pid 1:1
+PNL=$(pn_insert)
+PNY="it no longer runs the claude its hooks named when the panel opened; nothing sent"
+is "#2875: a claude its hooks did not name gets nothing, and the log says why" \
+    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+# a claude that is not the one its hooks named, as one started with its hooks off, takes the
+# checks of the command and the folder
+pn_misnamed() { pn_hooked && pn_set @cockpit_claude_pid 1:1; }
+pn_hooked_go "$PND/flip-f" pn_misnamed
+pn_set @cockpit_dir "$PNF2"
+PNL=$(pn_insert)
+is "#2875: a claude not the one its hooks named takes the old checks: a moved folder refuses" \
+    "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
+    "$(pn_count "$PNA" 'panel says hi')|$PNL"
+# The same claude stopped with ^Z, a shell in front: what is pasted then would run in the shell.
+pn_jobbed() {                 # PNA: an interactive bash running such a claude as its job
+    local p c
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" -l \
+        "$(tq "$PND/tgt/claude") $(tq "$PND/hold.py") $(tq "$PND/flip-g")"
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" Enter
+    until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+        return 1
+    p=$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_pid}')
+    c=$(cut -d' ' -f1 "/proc/$p/task/$p/children")
+    pn_set @cockpit_dir "$PNF1" \; set -p -t "$PNA" @panestate done \; \
+        set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+        set -p -t "$PNA" @cockpit_claude_pid "$c:$(cut -d' ' -f22 "/proc/$c/stat")"
+}
+pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
+    bad "the panel reaches its result view (a claude run as a job)" "i insert" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
+until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+    bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
+    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
+PNL=$(pn_insert)
+PNY="its claude is stopped or in the background, with another program in front of it; nothing sent"
+is "#2875: the same claude stopped with a shell in front gets nothing, and the log says why" \
+    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+# A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
+PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/state")"
+pn_hooked_go "$PND/flip-h"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
+pn_gone "$PNB"
+PNH="$PND/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
+until_out '?*' ls -- "$PNH" >/dev/null ||
+    bad "#2875: ^Z keeps the claude beside the hidden panel's state" "a .claude file" "none"
+pn_set @cockpit_dir "$PNF2"
+PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
+    "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
+until_cap "$PN" "$PNB" '*i insert*' ||
+    bad "#2875: the hidden panel comes back" "i insert" "$(pn_cap)"
+PNL=$(pn_insert)
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" \
+    "1|paste, 13 chars, same claude: ok" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+# The test runs within 3 s: a panel-claude that answers later refuses the send with its own words.
+# The text is lost with the popup today, as after every refusal (the next change keeps it).
+printf '%s\n' '#!/bin/sh' '[ "$1" = panel-claude ] && [ "$#" -eq 3 ] && exec sleep 6' \
+    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/slowtui"
+chmod +x "$PND/slowtui"
+PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/slowtui")"
+pn_hooked_go "$PND/flip-t"
+PNENV=$PNENV0
+PNL=$(pn_insert)
+PNY="cockpit-tui panel-claude took over 3 s for the pane $PNA; nothing sent"
+is "#2875: a test past its bound refuses the send with its own words" \
+    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+# a pane whose claude no hooks named keeps the folder check of #1344
+pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (no claude named)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+PNL=$(pn_insert)
+is "#2875: a pane with no claude its hooks named still gets nothing once its folder moved" \
+    "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
+    "$(pn_count "$PNA" 'panel says hi')|$PNL"
 
 # A target that turns bracketed paste on shows the markers through the tty's
 # echo, so one paste carrying both lines is visible as one 200~ ... 201~ pair.
