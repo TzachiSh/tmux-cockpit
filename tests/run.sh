@@ -3642,6 +3642,71 @@ pact() {
 is "a line for another pane than the one opened on pastes nothing" "" "$(pact 'paste %9' hi)"
 fi
 
+echo "== cockpit-panel: ^Z hides the panel and the next run on the pane brings it back (#278) =="
+# The wrapper in a window stands in for the popup prefix f opens: the window
+# closing is the popup closing, and a second run on the same pane is prefix f again. Only the
+# rows the draft needs stay: ^Z keeps it, the next run brings it back, and a panel killed from
+# outside keeps it too (#2900).
+if need_tmux "cockpit-panel hide and resume"; then :; else
+# As the insert block's: a blank in the folder's own name (#990, C2c).
+PH="cockpit-ph-$$"; SOCKS="$SOCKS $PH"; PHD="$(mktmpd)/p h"
+mkdir -p "$PHD/bin" "$PHD/state"
+# Never asked: nothing in this block sends a request.
+printf '#!/bin/sh\ncat >/dev/null\necho "<text>NEVER CALLED</text>"\n' > "$PHD/bin/claude"
+chmod +x "$PHD/bin/claude"
+"$TMUX_REAL" -L "$PH" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 300' >/dev/null 2>&1
+# #2116: the plugin's shared formats, the real file, without the bar: an agent's label reads
+# its name off them.
+"$TMUX_REAL" -L "$PH" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
+PHENV="env -u COCKPIT_CLAUDE $(tq "PATH=$PHD/bin:$SHIM:/usr/bin:/bin")"
+PHENV="$PHENV XDG_STATE_HOME=$(tq "$PHD/state") XDG_CACHE_HOME=$(tq "$PHD")"
+PHENV="$PHENV XDG_CONFIG_HOME=$(tq "$PHD") COCKPIT_LOG=$(tq "$PHD/tui.log")"
+ph_open() {                   # <target>  -> PHB, the panel's pane, once it has drawn
+    PHB=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: \
+        "$PHENV $(tq "$DIR/scripts/cockpit-panel") -p $1 -c ph-client")
+    until_cap "$PH" "$PHB" '*panel*'
+}
+ph_gone() {                   # <pane>
+    until_out '' sh -c "'$TMUX_REAL' -L '$PH' list-panes -a -F '#{pane_id}' | grep -x '$1'"
+}
+ph_cap() { "$TMUX_REAL" -L "$PH" capture-pane -p -t "$PHB" 2>/dev/null; }
+PHA=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
+PHF="$PHD/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PH" display -p '#{pid}')-${PHA#%}.state"
+ph_open "$PHA"
+until_cap "$PH" "$PHB" '*will send*' || bad "the panel opens on Home" "will send" "$(ph_cap)"
+"$TMUX_REAL" -L "$PH" send-keys -t "$PHB" 1
+until_cap "$PH" "$PHB" '*type what you want*'
+"$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l 'keep this draft'
+until_cap "$PH" "$PHB" '*keep this draft*'
+"$TMUX_REAL" -L "$PH" send-keys -t "$PHB" C-z
+if ph_gone "$PHB"; then ok "^Z closes the panel"; else
+    bad "^Z closes the panel" "the window gone" "$(ph_cap)"
+fi
+until_out '?*' ls -- "$PHF" >/dev/null
+ph_open "$PHA"
+if until_cap "$PH" "$PHB" '*back where you left it*keep this draft*'; then
+    ok "the next run on the pane brings the draft back, in Compose"
+else
+    bad "the next run on the pane brings the draft back, in Compose" \
+        "back where you left it ... keep this draft" "$(ph_cap)"
+fi
+is "the run that took the state owns it: the file is gone" "" "$([ -e "$PHF" ] && echo there)"
+# #2900: the popup killed from outside, the draft it shows is kept, and the next run brings it back
+"$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
+ph_gone "$PHB"
+until_out '?*' ls -- "$PHF" >/dev/null
+ph_open "$PHA"
+if until_cap "$PH" "$PHB" '*back where you left it*keep this draft*'; then
+    ok "#2900: a panel killed from outside keeps its draft, and the next run brings it back"
+else
+    bad "#2900: a panel killed from outside keeps its draft, and the next run brings it back" \
+        "back where you left it ... keep this draft" "$(ph_cap)"
+fi
+unset -f ph_open ph_gone ph_cap
+"$TMUX_REAL" -L "$PH" kill-server >/dev/null 2>&1
+fi
+
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
 # `cockpit-tui accounts switch %N` respawns pane %N with claude under the first account of
 # @cockpit_pool, in its order, that is open and is not the pane's own. Each pane is a fake claude

@@ -40,6 +40,7 @@ fn hidden() -> Hidden {
         out: OutType::Auto,
         model: 0,
         explore: false,
+        asked: false,
         run: None,
     }
 }
