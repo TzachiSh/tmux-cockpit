@@ -230,7 +230,9 @@ fn kept(r: &Rig) -> String {
 
 /// A subject's secret was hidden where the collector read it: the part sends
 /// that, never the subject as written, and Busy counts it as one in what
-/// changed.
+/// changed. GitHub's text is counted where the collector hid it too: a PR title
+/// and the CI run's workflow name, two secrets in what changed. A run with no id
+/// is dropped uncited, and so is the secret its name hid: only the title counts.
 #[test]
 fn a_secret_in_a_commit_subject_is_sent_hidden_and_counted() {
     let r = Rig::new("secret");
@@ -246,4 +248,24 @@ fn a_secret_in_a_commit_subject_is_sent_hidden_and_counted() {
     assert!(sent.contains(&line) && !sent.contains("MADEUP"), "{sent}");
     assert_eq!(counted, 1, "the list's secret was not counted");
     assert!(busy.contains(", 1 in what changed"), "{busy}");
+    let pr = r#"[{"number":7,"title":"leak ghp_MADEUPFAKEFAKEFAKEFAKE00 here","updatedAt":"2025-11-14T00:00:00Z"}]"#;
+    let fields = r#""workflowName":"ci sk-ant-MADEUPFAKEFAKE00","status":"completed","conclusion":"success""#;
+    let cited = format!(r#"[{{"databaseId":123456789,{fields}}}]"#);
+    let uncited = format!("[{{{fields}}}]");
+    let (title, ci) = ("PR #7 leak [hidden] here", "CI run 123456789 ci [hidden]: success");
+    for (row, run, want) in [("cited", &cited, 2), ("uncited", &uncited, 1)] {
+        let r = Rig::new(&format!("ghsecret{row}"));
+        std::fs::write(r.bin.join("gh.pr"), pr).unwrap();
+        std::fs::write(r.bin.join("gh.run"), run).unwrap();
+        let mut a = r.app();
+        explain(&mut a, '1');
+        settle(&mut a);
+        assert!(launched(&mut a, &r.claude(KEEPS)), "row {row}: the call went out without the list");
+        let counted = a.sent_hidden().repo;
+        answer(&mut a);
+        let sent = kept(&r);
+        assert!(sent.contains(title) && !sent.contains("MADEUP"), "row {row}: {sent}");
+        assert_eq!(sent.contains(ci), row == "cited", "row {row}: {sent}");
+        assert_eq!(counted, want, "row {row}");
+    }
 }

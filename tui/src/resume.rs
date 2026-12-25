@@ -587,3 +587,29 @@ pub(crate) fn in_folder(folder: &str, message: &str, words: &str) -> String {
 
 /// [`in_folder`]'s guard: `$1` the folder, `$2` the message, then the program and its words.
 const GUARD: &str = r#"cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@""#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::accounts::STRIPPED;
+
+    const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+
+    #[test]
+    fn the_command_resumes_a_session_id_and_nothing_else() {
+        assert_eq!(
+            command(ID, "claude", &[]).as_deref(),
+            Some("claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
+        );
+        let unset = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'");
+        for bad in [
+            "",
+            "x",
+            "0B5E7C1A-3F2D-4E8B-9A6C-1D2E3F4A5B6C",
+            "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c; rm",
+        ] {
+            assert_eq!(command(bad, "claude", &[]), None, "{bad:?}");
+            assert_eq!(command(bad, &unset, &[]), None, "{bad:?}");
+        }
+    }
+}

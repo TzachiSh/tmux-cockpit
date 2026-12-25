@@ -3,7 +3,9 @@
 //! no claude: files are scratch files, the app is driven by keys.
 mod fake;
 
+use cockpit_tui::panel::app::App;
 use cockpit_tui::panel::ask;
+use cockpit_tui::panel::capture::Capture;
 use std::path::PathBuf;
 
 /// A scratch dir under the temp dir, removed on drop.
@@ -63,4 +65,20 @@ fn a_key_at_the_cut_is_hidden_whole() {
     let a = ask::load(&f, 1, 1).unwrap();
     assert!(!a.code.contains("sk-ant"), "a key prefix went out");
     assert!(a.hidden >= 1);
+}
+
+/// The ^Z state holds the redacted lines, never the secret. It also names the
+/// repo, whose path sits under the temp dir and can hold any word, so the path
+/// is swapped for a fixed word and all the rest is searched (#910). The swap is
+/// checked too: the word sits in the `repo` field, before the code line as
+/// redaction leaves it.
+#[test]
+fn a_hidden_ask_keeps_no_secret() {
+    let (d, f) = repo("hidesecret", "let token=abcdef123456;\n");
+    let mut a = App::new("%3", Capture::default());
+    a.ask_open(ask::load(&f, 1, 1).unwrap());
+    let body = cockpit_tui::panel::action::hide_body(&a, 0).unwrap();
+    let kept = body.replace(d.0.to_str().unwrap(), "REPO");
+    let code = r#"\"repo\":\"REPO\",\"code\":\"1 let token=[hidden]\","#;
+    assert_eq!((kept.contains("abcdef123456"), kept.contains(code)), (false, true), "{kept}");
 }

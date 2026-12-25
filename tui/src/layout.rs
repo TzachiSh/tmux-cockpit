@@ -1449,3 +1449,611 @@ pub fn age(secs: u64) -> String {
         s => format!("{}d", s / 86400),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    /// What [`World::pane_session`] or [`World::pane_command`] answers for a pane.
+    type SessionRead = Result<Option<String>, String>;
+
+    pub(super) struct Fake {
+        pub(super) home: PathBuf,
+        /// no HOME and no XDG_STATE_HOME to read
+        homeless: std::cell::Cell<bool>,
+        /// how many times the panes were read
+        reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        pub(super) panes: RefCell<Option<Vec<LayoutPane>>>,
+        /// in order, a write whose words start so, and the panes each read after it gives: what
+        /// another client made during a restore (#2431)
+        pub(super) panes_after: RefCell<Vec<(String, Vec<LayoutPane>)>>,
+        /// the rows the read left out
+        pub(super) left_out: std::cell::Cell<usize>,
+        server: RefCell<Option<String>>,
+        now: RefCell<SystemTime>,
+        /// the sessions [`World::running`] finds, and the pane each runs in; any other it finds in
+        /// [`Fake::panes`] by `resume::running_in`, as `resume::running` reads the live panes (#2860)
+        pub(super) running: RefCell<Vec<(String, String)>>,
+        /// what [`World::running`] says in place of an answer, when set
+        pub(super) running_err: RefCell<Option<String>>,
+        pub(super) up: RefCell<Result<bool, String>>,
+        /// every write, in order
+        pub(super) writes: RefCell<Vec<Vec<String>>>,
+        /// a write whose words start so fails with these words of tmux's
+        pub(super) fail_on: RefCell<Vec<(String, String)>>,
+        /// the windows the writes made, each with its panes: what a restore's listing of every
+        /// pane finds (#2746)
+        windows: RefCell<Vec<Made>>,
+        /// a write whose words start so makes two windows or panes, as when another client made
+        /// one at the same time
+        pub(super) twin_on: RefCell<Vec<String>>,
+        /// the listings of every pane, counted from 0 in the order they are read, that tmux's
+        /// format time limit cuts: each comes back as one empty row, with no end mark (#2746)
+        pub(super) cut_lists: RefCell<Vec<usize>>,
+        /// the listings of every pane, counted as [`Fake::cut_lists`] are, that tmux refuses, as
+        /// it refuses one of a session it does not have
+        pub(super) refused_lists: RefCell<Vec<usize>>,
+        /// how many listings of every pane were read
+        lists: std::cell::Cell<usize>,
+        /// a write whose words start so makes a pane the listings never find, as one that closed
+        /// at once; each is taken by the first write it matches
+        pub(super) vanish_on: RefCell<Vec<String>>,
+        /// a write whose words start so is followed by a window of one pane in that session at
+        /// that index, as another client made at the same time; each is taken by the first write
+        /// it matches
+        pub(super) foreign_on: RefCell<Vec<(String, String, String)>>,
+        /// a write whose words start so gets no answer in time, and is not made (#2695)
+        pub(super) late_on: RefCell<Vec<String>>,
+        /// a write whose words start so is made, then gets no answer in time (#2695)
+        pub(super) made_late_on: RefCell<Vec<String>>,
+        /// the program [`World::claude`] names
+        pub(super) claude: RefCell<String>,
+        pub(super) readonly: std::cell::Cell<bool>,
+        /// the index `new-session` gives the first window
+        pub(super) base_index: std::cell::Cell<u32>,
+        ids: std::cell::Cell<u32>,
+        /// the lines [`World::progress`] printed
+        pub(super) progress: RefCell<Vec<String>>,
+        /// a pane's `@cockpit_session` answers, in place of the id its command resumes; `None`
+        /// for a pane that is not there
+        pub(super) session_of: RefCell<Vec<(String, SessionRead)>>,
+        /// each read of a pane's session: the pane, and how many writes came before it
+        pub(super) polls: RefCell<Vec<(String, usize)>>,
+        /// a pane's `#{pane_current_command}` answers, in place of ssh; `None` for a pane that
+        /// is not there
+        pub(super) command_read: RefCell<Vec<(String, SessionRead)>>,
+        /// each pane made, and its command
+        made: RefCell<Vec<(String, String)>>,
+        /// `$COCKPIT_ACTION`, where a restore names the session to attach to
+        pub(super) action: RefCell<Option<String>>,
+        /// tmux's words when it refuses `list-sessions`, as when no server runs
+        pub(super) sessions_unread: RefCell<Option<String>>,
+        /// how many of the next `list-sessions` answers tmux's format time limit cuts: each row
+        /// comes back empty, with no end mark, as tmux 3.8 gives it (#2746)
+        pub(super) sessions_cut: std::cell::Cell<usize>,
+        /// each session a `new-session` made, by its `-s`
+        sessions_made: RefCell<Vec<String>>,
+        /// the server's `@cockpit_layout_last`, `""` while unset
+        pub(super) last: RefCell<String>,
+        /// in order, the answers the server's read and `@cockpit_layout_last`'s give in place of
+        /// their own, one each (#2747)
+        pub(super) said: RefCell<std::collections::VecDeque<Said>>,
+        /// how many reads of the server and of `@cockpit_layout_last` were made
+        pub(super) displays: std::cell::Cell<usize>,
+        /// for each record written, whether a save held the folder as it went out
+        records_held: RefCell<Vec<bool>>,
+        /// the first write says it has come on the first sender, then waits for the second
+        /// to say go on: a restore held at its first step
+        pub(super) stall: RefCell<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    }
+
+    impl Fake {
+        pub(super) fn new(home: &Path) -> Fake {
+            Fake {
+                home: home.to_path_buf(),
+                homeless: std::cell::Cell::new(false),
+                reads: Default::default(),
+                panes: RefCell::new(Some(vec![shell("s", 0, 0, "/a"), claude("s", 1, 0, "/b"), ssh("t", 0, 0, "/c")])),
+                panes_after: RefCell::new(Vec::new()),
+                left_out: std::cell::Cell::new(0),
+                server: RefCell::new(Some("1795900000\u{1f}1\u{1f}\n".into())),
+                now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
+                running: RefCell::new(Vec::new()),
+                running_err: RefCell::new(None),
+                up: RefCell::new(Ok(true)),
+                writes: RefCell::new(Vec::new()),
+                fail_on: RefCell::new(Vec::new()),
+                windows: RefCell::new(Vec::new()),
+                twin_on: RefCell::new(Vec::new()),
+                cut_lists: RefCell::new(Vec::new()),
+                refused_lists: RefCell::new(Vec::new()),
+                lists: std::cell::Cell::new(0),
+                vanish_on: RefCell::new(Vec::new()),
+                foreign_on: RefCell::new(Vec::new()),
+                late_on: RefCell::new(Vec::new()),
+                made_late_on: RefCell::new(Vec::new()),
+                claude: RefCell::new("claude".into()),
+                readonly: std::cell::Cell::new(false),
+                base_index: std::cell::Cell::new(0),
+                ids: std::cell::Cell::new(0),
+                progress: RefCell::new(Vec::new()),
+                session_of: RefCell::new(Vec::new()),
+                polls: RefCell::new(Vec::new()),
+                command_read: RefCell::new(Vec::new()),
+                made: RefCell::new(Vec::new()),
+                action: RefCell::new(None),
+                sessions_unread: RefCell::new(None),
+                sessions_cut: std::cell::Cell::new(0),
+                sessions_made: RefCell::new(Vec::new()),
+                last: RefCell::new(String::new()),
+                said: RefCell::new(std::collections::VecDeque::new()),
+                displays: std::cell::Cell::new(0),
+                records_held: RefCell::new(Vec::new()),
+                stall: RefCell::new(None),
+            }
+        }
+
+        pub(super) fn dir(&self) -> PathBuf {
+            self.home.join(".local/state/tmux-cockpit/layouts")
+        }
+
+        /// The sessions the server has: the live panes', then each one a `new-session` made that
+        /// still has a window, as tmux closes a session with its last window.
+        fn sessions(&self) -> Vec<String> {
+            let windows = self.windows.borrow();
+            let made = self.sessions_made.borrow();
+            let live = self.panes.borrow().clone().unwrap_or_default();
+            let kept = made.iter().filter(|s| windows.iter().any(|w| &w.session == *s)).cloned();
+            let mut names: Vec<String> = Vec::new();
+            for s in live.into_iter().map(|p| p.session).chain(kept) {
+                if !names.contains(&s) {
+                    names.push(s);
+                }
+            }
+            names
+        }
+    }
+
+    /// A window a write made in the fake: its session, id, index and panes.
+    pub(super) struct Made {
+        session: String,
+        id: String,
+        index: String,
+        panes: Vec<String>,
+    }
+
+    /// An answer [`Fake::said`] holds: one tmux's format time limit cut, which tmux gives back
+    /// without the end mark.
+    pub(super) enum Said {
+        Cut(String),
+    }
+
+    impl World for Fake {
+        fn var(&self, name: &str) -> Option<String> {
+            match name {
+                "HOME" => (!self.homeless.get()).then(|| self.home.display().to_string()),
+                "COCKPIT_ACTION" => self.action.borrow().clone(),
+                _ => None,
+            }
+        }
+        /// The server's start, its `@cockpit_layout_last`, its sessions: the live panes'
+        /// first, then each one a `new-session` made, numbered `$0` on, or the panes the writes
+        /// made in the session a listing names. A read whose format
+        /// ends in [`READ_END`] is answered as tmux answers it, with `\x1f` and a pid before the
+        /// newline; the first of [`Fake::said`] stands in for the server's read or the record's.
+        fn tmux(&self, args: &[&str]) -> Result<String, TmuxError> {
+            let mut args = args.to_vec();
+            let fmt = args.last().copied().and_then(|a| a.strip_suffix(READ_END));
+            if let Some(fmt) = fmt {
+                *args.last_mut().unwrap() = fmt;
+            }
+            let ended = |s: String| match (fmt, s.strip_suffix('\n')) {
+                (None, _) => s,
+                (Some(_), Some(line)) => format!("{line}\u{1f}4242\n"),
+                (Some(_), None) => format!("{s}\u{1f}4242"),
+            };
+            let display = args == ["display-message", "-p", "#{@cockpit_layout_last}"] || args == ["display-message", "-p", SERVER_FMT];
+            if display {
+                self.displays.set(self.displays.get() + 1);
+                match self.said.borrow_mut().pop_front() {
+                    Some(Said::Cut(s)) => return Ok(s),
+                    None => {}
+                }
+            }
+            if args == ["display-message", "-p", "#{@cockpit_layout_last}"] {
+                let up = self.server.borrow().is_some();
+                return up
+                    .then(|| ended(format!("{}\n", self.last.borrow())))
+                    .ok_or_else(|| TmuxError::Failed("no server running on /tmp/fake".into()));
+            }
+            if args.first() == Some(&"list-sessions") {
+                assert_eq!(args, ["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"]);
+                if let Some(said) = &*self.sessions_unread.borrow() {
+                    return Err(TmuxError::Failed(said.clone()));
+                }
+                let names = self.sessions();
+                let cut = self.sessions_cut.get();
+                self.sessions_cut.set(cut.saturating_sub(1));
+                let row = |(i, n): (usize, &String)| match (cut, fmt) {
+                    (1.., _) => "\n".to_string(),
+                    (0, Some(_)) => format!("${i}\u{1f}{n}\u{1f}4242\n"),
+                    (0, None) => format!("${i}\u{1f}{n}\n"),
+                };
+                return Ok(names.iter().enumerate().map(row).collect());
+            }
+            if args.first() == Some(&"list-panes") {
+                let fields = format!(
+                    "{}\u{1f}#{{window_id}}\u{1f}#{{window_index}}\u{1f}#{{pane_id}}",
+                    crate::data::NOT_POPUP
+                );
+                let session = args
+                    .get(3)
+                    .and_then(|t| t.strip_prefix('=')?.strip_suffix(':'))
+                    .expect("=<session>:");
+                assert_eq!(args, ["list-panes", "-s", "-t", args[3], "-F", fields.as_str()], "ended: {fmt:?}");
+                let k = self.lists.get();
+                self.lists.set(k + 1);
+                if self.refused_lists.borrow().contains(&k) || !self.sessions().iter().any(|s| s == session) {
+                    return Err(TmuxError::Failed(format!("the fake lists no session {session}")));
+                }
+                if self.cut_lists.borrow().contains(&k) {
+                    return Ok("\n".into());
+                }
+                let end = if fmt.is_some() { "\u{1f}4242" } else { "" };
+                let windows = self.windows.borrow();
+                let rows = windows.iter().filter(|w| w.session == session).flat_map(|w| {
+                    w.panes
+                        .iter()
+                        .map(move |p| format!("1\u{1f}{}\u{1f}{}\u{1f}{p}{end}\n", w.id, w.index))
+                });
+                return Ok(rows.collect());
+            }
+            assert_eq!(args, ["display-message", "-p", SERVER_FMT]);
+            self.server
+                .borrow()
+                .clone()
+                .map(ended)
+                .ok_or_else(|| TmuxError::Failed("no server running on /tmp/fake".into()))
+        }
+        fn panes(&self) -> Result<(Vec<LayoutPane>, usize), Unlisted> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let panes = self
+                .panes
+                .borrow()
+                .clone()
+                .ok_or_else(|| Unlisted::Failed("tmux is not reachable".into()))?;
+            Ok((panes, self.left_out.get()))
+        }
+        fn now(&self) -> SystemTime {
+            *self.now.borrow()
+        }
+        fn running(&self, id: &str) -> Result<Option<String>, String> {
+            if let Some(why) = self.running_err.borrow().clone() {
+                return Err(why);
+            }
+            let listed = self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone());
+            let panes = self.panes.borrow();
+            Ok(listed.or_else(|| crate::resume::running_in(panes.as_deref().unwrap_or_default(), id).map(String::from)))
+        }
+        fn server_up(&self) -> Result<bool, String> {
+            self.up.borrow().clone()
+        }
+        /// New windows and panes get ids `@n` and `%n`, n counting the writes.
+        fn write(&self, args: &[&str]) -> Result<String, WriteError> {
+            if let Some((at, go_on)) = self.stall.borrow_mut().take() {
+                let _ = at.send(());
+                let _ = go_on.recv();
+            }
+            if args.starts_with(&["set-option", "-g", LAST]) {
+                let held = File::open(self.dir()).is_ok_and(|f| hold(f, libc::LOCK_EX, Duration::ZERO).is_err());
+                self.records_held.borrow_mut().push(held);
+            }
+            self.writes.borrow_mut().push(args.iter().map(|a| a.to_string()).collect());
+            let line = args.join(" ");
+            let mut after = self.panes_after.borrow_mut();
+            if after.first().is_some_and(|(p, _)| line.starts_with(p.as_str())) {
+                *self.panes.borrow_mut() = Some(after.remove(0).1);
+            }
+            drop(after);
+            if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
+                return Err(WriteError::Refused(said.clone()));
+            }
+            if self.late_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                return Err(WriteError::Late(args[0].to_string()));
+            }
+            if let ["set-option", "-g", "@cockpit_layout_last", value] = args {
+                *self.last.borrow_mut() = value.to_string();
+                return Ok(String::new());
+            }
+            if args[0] == "new-session"
+                && let Some(i) = args.iter().position(|a| *a == "-s")
+                && let Some(name) = args.get(i + 1)
+            {
+                self.sessions_made.borrow_mut().push(unfesc(name));
+            }
+            let n = self.ids.get() + 1;
+            self.ids.set(n);
+            if ["new-session", "new-window", "split-window"].contains(&args[0]) {
+                let command = args.last().map_or(String::new(), |c| c.to_string());
+                self.made.borrow_mut().push((format!("%{n}"), command));
+                let at = |flag: &str| {
+                    args.iter()
+                        .position(|a| *a == flag)
+                        .and_then(|i| args.get(i + 1))
+                        .copied()
+                        .unwrap_or("")
+                };
+                let vanish = {
+                    let mut on = self.vanish_on.borrow_mut();
+                    let at = on.iter().position(|p| line.starts_with(p.as_str()));
+                    at.map(|i| on.remove(i)).is_some()
+                };
+                let mut ns = if vanish { Vec::new() } else { vec![n] };
+                if self.twin_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                    self.ids.set(n + 1);
+                    ns.push(n + 1);
+                }
+                let mut windows = self.windows.borrow_mut();
+                // a new-session tmux takes makes a session of that name afresh
+                if args[0] == "new-session" {
+                    windows.retain(|w| w.session != unfesc(at("-s")));
+                }
+                for n in ns {
+                    let (session, index) = match args[0] {
+                        "split-window" => {
+                            let into = windows.iter_mut().find(|w| w.panes.iter().any(|p| p == at("-t")));
+                            into.expect("a split of a pane made").panes.push(format!("%{n}"));
+                            continue;
+                        }
+                        "new-session" => (unfesc(at("-s")), self.base_index.get().to_string()),
+                        _ => {
+                            let (s, i) = at("-t")
+                                .strip_prefix('=')
+                                .and_then(|t| t.rsplit_once(':'))
+                                .expect("=<session>:<index>");
+                            (s.to_string(), i.to_string())
+                        }
+                    };
+                    windows.push(Made {
+                        session,
+                        id: format!("@{n}"),
+                        index,
+                        panes: vec![format!("%{n}")],
+                    });
+                }
+                let mut foreign = self.foreign_on.borrow_mut();
+                if let Some(i) = foreign.iter().position(|(p, _, _)| line.starts_with(p.as_str())) {
+                    let (_, session, index) = foreign.remove(i);
+                    let m = self.ids.get() + 1;
+                    self.ids.set(m);
+                    windows.push(Made {
+                        session,
+                        id: format!("@{m}"),
+                        index,
+                        panes: vec![format!("%{m}")],
+                    });
+                }
+            }
+            if self.made_late_on.borrow().iter().any(|p| line.starts_with(p.as_str())) {
+                return Err(WriteError::Late(args[0].to_string()));
+            }
+            // no -P: tmux says nothing of what it made
+            Ok(String::new())
+        }
+        fn readonly(&self) -> bool {
+            self.readonly.get()
+        }
+        fn claude(&self) -> String {
+            self.claude.borrow().clone()
+        }
+        /// `managed` under the fake's home, empty unless a test makes it
+        fn managed(&self) -> PathBuf {
+            self.home.join("managed")
+        }
+        /// The scripted answer, else the id the pane's command resumes, as its SessionStart
+        /// hook would set it.
+        fn pane_session(&self, pane: &str) -> Result<Option<String>, String> {
+            self.polls.borrow_mut().push((pane.to_string(), self.writes.borrow().len()));
+            if let Some((_, said)) = self.session_of.borrow().iter().find(|(p, _)| p == pane) {
+                return said.clone();
+            }
+            let made = self.made.borrow();
+            let command = made.iter().find(|(p, _)| p == pane).map_or("", |(_, c)| c.as_str());
+            let id = command.split("--resume '").nth(1).and_then(|r| r.split('\'').next());
+            Ok(Some(id.unwrap_or("").to_string()))
+        }
+        /// The scripted answer, else ssh, which tmux names a restored ssh pane by once it runs.
+        fn pane_command(&self, pane: &str) -> Result<Option<String>, String> {
+            if let Some((_, said)) = self.command_read.borrow().iter().find(|(p, _)| p == pane) {
+                return said.clone();
+            }
+            Ok(Some("ssh".into()))
+        }
+        fn sleep(&self, d: Duration) {
+            let t = *self.now.borrow() + d;
+            *self.now.borrow_mut() = t;
+        }
+        fn progress(&self, line: &str) {
+            self.progress.borrow_mut().push(line.to_string());
+        }
+    }
+
+    /// The name tmux reads from a `-s` that [`crate::branch::fesc`] wrote: `##` is `#`, and a
+    /// run of `#` before `[` stays as it is.
+    fn unfesc(s: &str) -> String {
+        let (mut out, mut run) = (String::new(), 0usize);
+        for c in s.chars() {
+            if c == '#' {
+                run += 1;
+                continue;
+            }
+            let n = if c == '[' { run } else { run.div_ceil(2) };
+            out.extend(std::iter::repeat_n('#', n));
+            run = 0;
+            out.push(c);
+        }
+        out.extend(std::iter::repeat_n('#', run.div_ceil(2)));
+        out
+    }
+
+    pub(super) fn pane(session: &str, window: u32, pane: u32, cwd: &str, runs: Runs) -> LayoutPane {
+        LayoutPane {
+            session: session.into(),
+            window,
+            window_name: format!("w{window}"),
+            id: format!("%{}", u64::from(window) * 10 + u64::from(pane)),
+            layout: format!("lay{window}"),
+            auto_name: true,
+            pane,
+            cwd: Some(cwd.into()),
+            runs,
+            wrapper: None,
+            shell_env: None,
+            claude_session: None,
+            cfg: None,
+            role: String::new(),
+            resume_dir: None,
+        }
+    }
+    pub(super) fn shell(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
+        pane(s, w, p, cwd, Runs::Other)
+    }
+    pub(super) const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+    fn claude(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
+        let argv = ["claude", "--add-dir", "/d"].map(String::from).to_vec();
+        LayoutPane {
+            claude_session: Some(ID.into()),
+            cfg: Some("/h/.claude-work".into()),
+            role: "api".into(),
+            // its window was named by hand
+            auto_name: false,
+            resume_dir: Some("/b0".into()),
+            ..pane(s, w, p, cwd, Runs::Claude(Some(argv)))
+        }
+    }
+    fn ssh(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
+        pane(
+            s,
+            w,
+            p,
+            cwd,
+            Runs::Ssh(Some(vec!["ssh".into(), "-p".into(), "2222".into(), "u@h".into()])),
+        )
+    }
+
+    // A unit test cannot reach tests/fake's Scratch; each src module's tests hold one of these.
+    pub(super) struct Tmp(pub(super) PathBuf);
+    impl Tmp {
+        pub(super) fn new(name: &str) -> Tmp {
+            let p = std::env::temp_dir().join(format!("cockpit-layout-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Tmp(p)
+        }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    pub(super) fn go(w: &Fake, args: &[&str]) -> Result<String, Fail> {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let mut out = Vec::new();
+        run(&args, w, &mut out).map(|_| String::from_utf8(out).unwrap())
+    }
+
+    fn names(w: &Fake) -> Vec<String> {
+        saves(&w.dir()).unwrap()
+    }
+
+    #[test]
+    fn past_the_kept_count_the_oldest_go_but_the_last_save_before_the_server_started_stays() {
+        let t = Tmp::new("keep");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}3\n".into());
+        std::fs::create_dir_all(w.dir()).unwrap();
+        std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        // two saves from before the server started at 1795951000, three after: the oldest after
+        // falls past the kept three, so a count off by one would keep it. The older one from
+        // before stays as the save just before the pinned one.
+        for ms in ["1795950000000", "1795950900000", "1795951050000", "1795951100000", "1795951120000"] {
+            std::fs::write(
+                w.dir().join(format!("{ms}-manual.json")),
+                format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}"),
+            )
+            .unwrap();
+        }
+        let line = go(&w, &["save"]).unwrap();
+        assert!(line.ends_with("; 1 older removed\n"), "{line}");
+        assert_eq!(
+            names(&w),
+            [
+                "1795950000000-manual.json",
+                "1795950900000-manual.json",
+                "1795951100000-manual.json",
+                "1795951120000-manual.json",
+                "1795951160000-manual.json"
+            ]
+        );
+    }
+
+    /// #2747: `n` saves by hand, one a second before the Fake's clock, in a private folder: all
+    /// in one clock hour and after the server's start, so only the kept count saves them.
+    fn saves_before(w: &Fake, n: u64) {
+        private(w);
+        for k in 1..=n {
+            let doc = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+            std::fs::write(w.dir().join(at(NOW - k * 1000)), doc).unwrap();
+        }
+    }
+
+    /// #2747: a server read tmux cut at each of three reads fails the save, which writes and
+    /// removes nothing and records the failure. An automatic one prints nothing: only the record
+    /// tells. Red if a cut read is taken, which saves and prunes to 50.
+    #[test]
+    fn a_server_read_cut_three_times_fails_the_save_and_removes_nothing() {
+        let t = Tmp::new("keepcut3");
+        let w = Fake::new(&t.0);
+        saves_before(&w, 60);
+        let cut = || Said::Cut("1795900000\u{1f}1\u{1f}\n".into());
+        w.said.borrow_mut().extend([cut(), cut(), cut()]);
+        let why = "tmux cut the server read three times";
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
+        assert_eq!((names(&w).len(), w.displays.get()), (60, 3));
+        assert_eq!(*w.last.borrow(), format!("1795951160\tmanual\tfailed: {why}"));
+        w.said.borrow_mut().extend([cut(), cut(), cut()]);
+        assert_eq!(go(&w, &["save", "--auto", "timer"]), Ok(String::new()));
+        assert_eq!((names(&w).len(), w.displays.get()), (60, 6));
+        assert_eq!(*w.last.borrow(), format!("1795951160\ttimer\tfailed: {why}"));
+    }
+
+    /// The Fake's clock, 11:19:20 UTC, its day's midnight, and a minute, an hour and a day in
+    /// ms. The thinning's tests count in these, never in the constants they test.
+    const NOW: u64 = 1_795_951_160_000;
+
+    /// The name of a save by hand at `ms`.
+    fn at(ms: u64) -> String {
+        format!("{ms:013}-manual.json")
+    }
+
+    pub(super) fn private(w: &Fake) {
+        std::fs::create_dir_all(w.dir()).unwrap();
+        std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_save_whose_name_is_taken_is_refused_and_the_other_file_kept() {
+        let t = Tmp::new("taken");
+        let w = Fake::new(&t.0);
+        private(&w);
+        let other = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+        std::fs::write(w.dir().join("1795951160000-manual.json"), &other).unwrap();
+        let why = "a save named 1795951160000-manual.json is there already";
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
+        assert_eq!(std::fs::read_to_string(w.dir().join("1795951160000-manual.json")).unwrap(), other);
+    }
+}

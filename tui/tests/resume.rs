@@ -45,6 +45,16 @@ impl Rig {
     fn own(&self) -> String {
         format!("tmux -L {}", self.sock)
     }
+
+    /// #2671: a tmux for COCKPIT_TMUX that runs the shell `case` arms `arms` on its arguments
+    /// first, then the rig's server with them.
+    fn shim(&self, arms: &str) -> String {
+        let at = self.dir.join("tmux-shim");
+        let body = format!("#!/bin/sh\ncase \"$*\" in\n{arms}\nesac\nexec tmux -L {} \"$@\"\n", self.sock);
+        std::fs::write(&at, body).unwrap();
+        std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        at.display().to_string()
+    }
 }
 
 impl Drop for Rig {
@@ -257,4 +267,48 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
         (Some(0), format!("cockpit: {p} restarted and resumed session 0b5e7c1a\n").as_str()),
         "{err}"
     );
+}
+
+/// #2671: a yes to what the resume drops is no yes to unsent or queued text: a pane that holds such
+/// text and a flag the resume leaves out is refused with `--yes=dropped` alone, and left as it is.
+/// The refusal names both words, as `--yes=text` alone would drop the yes it was given.
+#[test]
+fn a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text() {
+    let Some(r) = Rig::start("restartdroptext") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    let (b, h) = (r.dir.join("claude"), r.dir.join("hold.sh"));
+    let (b, h) = (b.display().to_string(), h.display().to_string());
+    r.tmux(&["respawn-pane", "-k", "-t", &pane, &format!("exec {b} {h} --verbose")]);
+    fake::settle(&r.sock, &pane, "claude", &[&b, &h, "--verbose"]);
+    r.mark(&pane, &r.pid(&pane), "1");
+    let was = r.pid(&pane);
+    let why = format!(
+        "cockpit-tui: resume: {pane} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=dropped --yes=text to restart it anyway\n"
+    );
+    assert_eq!(r.restart(&[&pane, "--yes=dropped"]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&pane), was, "nothing restarted");
+}
+
+/// #2671, #2673: R passes no --yes=text for a draft mark of 0, so the draft gate guards the
+/// restart: text typed after the question, here as tmux is to restart the pane, leaves the pane as
+/// it is, and the refusal says so and what to pass.
+#[test]
+fn text_typed_after_the_question_leaves_the_pane_through_the_draft_gate() {
+    let Some(r) = Rig::start("restarttyped") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    let m = r.tmux(&["display-message", "-p", "-t", &p, "#{@cockpit_claude_pid}"]);
+    let shim = r.shim(&format!(
+        "  *if-shell*) tmux -L {} set-option -p -t {p} @cockpit_draft '1 {m}' ;;",
+        r.sock
+    ));
+    let why = format!("cockpit-tui: resume: {p} was not restarted: it holds unsent or queued text: pass --yes=text to restart it anyway\n");
+    assert_eq!(r.restart_by(&shim, &[&p]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
 }

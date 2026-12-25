@@ -242,3 +242,95 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     }
     c
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    /// The options whose sets hold a path (#2774): each goes once and plain, after the short writes.
+    const PATHS: [&str; 6] = [
+        "@cockpit_resume_dir",
+        "@cockpit_dir_before",
+        "@cockpit_dir",
+        "@cockpit_cwd",
+        "@cockpit_folder",
+        "@cockpit_transcript",
+    ];
+
+    /// Each call as one line, each set in it as written once. #2774: a set of a [`PATHS`] option
+    /// must stand once and plain, and every other set or unset as two equal copies with `-q`
+    /// ([`crate::data::twice_q`]), or the test fails here. Any other command, the bump, is one
+    /// copy as it is.
+    fn argv(c: &[Vec<String>]) -> Vec<String> {
+        c.iter()
+            .map(|a| {
+                let mut cmds = a.split(|w| w == ";");
+                let mut out: Vec<String> = Vec::new();
+                while let Some(w) = cmds.next() {
+                    if w[0] != "set-option" {
+                        out.push(w.join(" "));
+                        continue;
+                    }
+                    let path = w.len() == 6 && PATHS.contains(&w[4].as_str());
+                    let mut w = w.to_vec();
+                    if path {
+                        assert_eq!(w[1], "-p", "a path set not plain: {a:?}");
+                    } else {
+                        assert_eq!(cmds.next(), Some(w.as_slice()), "a short write with no equal second copy: {a:?}");
+                        assert!(w[1] == "-pq" || w[1] == "-pqu", "a short write with no -q: {a:?}");
+                        w[1] = w[1].replace('q', "");
+                    }
+                    out.push(w.join(" "));
+                }
+                out.join(" ; ")
+            })
+            .collect()
+    }
+
+    /// A folder's name as the tests take it: its last part.
+    fn name(d: &str) -> String {
+        d.rsplit('/').next().unwrap_or(d).into()
+    }
+
+    /// #2290: a SessionStart of a claude process other than the one the pane's
+    /// @cockpit_claude_pid names drops the account mod's bill, its file, its mark and what it said,
+    /// then writes its claude, last. One that names no claude drops the bill and unsets it. The
+    /// same process, as at a /clear, writes neither, and any other event leaves both alone.
+    #[test]
+    fn a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude() {
+        let h = |pid: &str| Had {
+            pid: pid.into(),
+            mark: String::new(),
+            cur: ID.into(),
+            seen: "/w".into(),
+            was: "/w".into(),
+            rec: true,
+        };
+        let with = |claude| Seen {
+            sid: Some(ID.into()),
+            claude,
+            ..Seen::default()
+        };
+        let drop: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"]
+            .map(|o| format!("set-option -pu -t %1 {o}"))
+            .to_vec();
+        let me = Some(Some("4242:987654".to_string()));
+        let want = [drop.clone(), vec!["set-option -p -t %1 @cockpit_claude_pid 4242:987654".into()]].concat();
+        assert_eq!(
+            argv(&calls("%1", &with(me.clone()), &h(""), true, &name)),
+            want,
+            "none named before"
+        );
+        assert_eq!(
+            argv(&calls("%1", &with(me.clone()), &h("4343:987654"), true, &name)),
+            want,
+            "another pid"
+        );
+        let none = [drop, vec!["set-option -pu -t %1 @cockpit_claude_pid".into()]].concat();
+        assert_eq!(argv(&calls("%1", &with(Some(None)), &h("4242:987654"), true, &name)), none);
+        assert!(calls("%1", &with(me), &h("4242:987654"), true, &name).is_empty(), "the same claude");
+        assert!(calls("%1", &with(None), &h("4343:1"), true, &name).is_empty(), "no SessionStart");
+    }
+}

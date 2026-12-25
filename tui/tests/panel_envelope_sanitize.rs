@@ -3,6 +3,8 @@
 //! control (U+202E, U+2066, ...) or a line or paragraph separator is dropped;
 //! newline, tab and right-to-left letters stay. Every value here is made up.
 
+use cockpit_tui::data::AgentFacts;
+use cockpit_tui::data::workdir::{Source, WorkDir};
 use cockpit_tui::panel::ask::AskCode;
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::envelope::{Flow, OutType, Role, Turn, build};
@@ -51,8 +53,6 @@ fn ask_with(code: &str) -> Flow {
     })
 }
 
-// ------------------------------------------------------- one test per section
-
 // ------------------------- redact, clean, redact again (split and glued keys)
 
 /// Made-up keys behind a word and a direction control: the control is the word
@@ -66,8 +66,40 @@ const GLUED: [(&str, &str); 3] = [
     ),
 ];
 
-/// The envelope of `value` in each redacted section, named.
-fn redacted_sections(value: &str) -> [(&'static str, String); 4] {
+/// A window at `/p` whose work folder is `dir`, from the session.
+fn work(dir: &str) -> Capture {
+    Capture {
+        work: WorkDir {
+            dir: dir.into(),
+            source: Source::Session,
+            cwd: "/p".into(),
+            recent: vec![],
+        },
+        ..cap("w", "b", "/p", "", "")
+    }
+}
+
+/// An agent's window whose board facts are `facts`.
+fn agent(facts: AgentFacts) -> Capture {
+    Capture {
+        agent: Some(facts),
+        ..screen("")
+    }
+}
+
+/// The board's facts of a running agent, every text empty.
+fn facts() -> AgentFacts {
+    AgentFacts {
+        state: "running".into(),
+        doing: String::new(),
+        asked: String::new(),
+        model: String::new(),
+    }
+}
+
+/// The envelope of `value` in each redacted section, named: the screen, the repo block, a turn,
+/// an ask's code, the window's name, its path, its work folder, the agent's model and its text.
+fn redacted_sections(value: &str) -> [(&'static str, String); 9] {
     [
         ("screen", build(&write("x"), &screen(value), &[], 3)),
         ("repo", build(&write("x"), &cap("w", "b", "/p", "", value), &[], 3)),
@@ -75,6 +107,33 @@ fn redacted_sections(value: &str) -> [(&'static str, String); 4] {
         (
             "state-file ask code",
             build(&ask_with(&format!("1 {value}")), &Capture::default(), &[], 3),
+        ),
+        ("window name", build(&write("x"), &cap(value, "b", "/p", "", ""), &[], 3)),
+        ("path", build(&write("x"), &cap("w", "b", value, "", ""), &[], 3)),
+        ("work folder", build(&write("x"), &work(value), &[], 3)),
+        (
+            "model",
+            build(
+                &Flow::Explain,
+                &agent(AgentFacts {
+                    model: value.into(),
+                    ..facts()
+                }),
+                &[],
+                3,
+            ),
+        ),
+        (
+            "agent text",
+            build(
+                &Flow::Explain,
+                &agent(AgentFacts {
+                    asked: value.into(),
+                    ..facts()
+                }),
+                &[],
+                3,
+            ),
         ),
     ]
 }
@@ -88,7 +147,3 @@ fn a_key_glued_to_a_word_by_a_direction_control_is_hidden_in_every_redacted_sect
         }
     }
 }
-
-// ------------------------------------------------------------ what stays
-
-// ------------------------------------------- a restored Ask's path (review of #954)

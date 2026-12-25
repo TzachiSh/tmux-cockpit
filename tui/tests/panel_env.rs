@@ -91,3 +91,33 @@ fn a_set_config_dir_denies_its_credentials_beside_homes() {
 }
 
 // --- #1597: with no HOME and a relative XDG variable there is no XDG base folder ---
+
+/// Claude Code's global config holds account ids, MCP servers that can carry tokens
+/// and each project's last prompt (#1431). A set CLAUDE_CONFIG_DIR holds it as
+/// `.claude.json` (`.claude-custom-oauth.json` under a custom OAuth URL), with a
+/// `.claude.json.backup` an older Claude Code kept beside it, its copies in
+/// `backups/` and the older `.config.json` that Claude Code 2.1.332 still reads in
+/// its place, with its `.config.json.<x>` copies. A read-only call denies each
+/// there, and still at its default place:
+/// `~/.claude*.json*`, and the other two under `~/.claude`. `~/.claude/.claude*.json*`
+/// is the global config of a claude run with CLAUDE_CONFIG_DIR=~/.claude, which the
+/// panel's own environment need not share.
+#[test]
+fn a_set_config_dir_denies_its_global_config_beside_homes() {
+    let _e = Env::new("cfg-global", &[("CLAUDE_CONFIG_DIR", Some("/c/cfg".into()))]);
+    let want = [
+        "Read(~/.claude*.json*)",
+        "Read(~/.claude/.claude*.json*)",
+        "Read(~/.claude/.config.json*)",
+        "Read(~/.claude/backups/**)",
+        "Read(//c/cfg/.claude*.json*)",
+        "Read(//c/cfg/.config.json*)",
+        "Read(//c/cfg/backups/**)",
+    ];
+    for research in [false, true] {
+        let word = deny_word(research);
+        let rules: Vec<&str> = word.split(',').collect();
+        let missing: Vec<&str> = want.into_iter().filter(|r| !rules.contains(r)).collect();
+        assert_eq!(missing, [] as [&str; 0], "research {research}: {word}");
+    }
+}
