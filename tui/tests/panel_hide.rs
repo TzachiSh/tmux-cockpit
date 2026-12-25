@@ -1,0 +1,112 @@
+//! The panel's hide and resume (#278): ^Z keeps the whole state in a version 2
+//! state file, and `--resume <file> --last hidden` brings it back as it was.
+#[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
+mod fake;
+
+use cockpit_tui::data::workdir::WorkDir;
+use cockpit_tui::panel::action::{read_hidden, write_hidden};
+use cockpit_tui::panel::app::App;
+use cockpit_tui::panel::capture::Capture;
+use cockpit_tui::panel::envelope::OutType;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use fake::Scratch;
+
+use std::path::PathBuf;
+
+const NOW: u64 = 1_800_000_000;
+
+/// Every `App` here is built under the binary's one environment (#957): the
+/// developer's HOME, prompt overrides and COCKPIT_PANEL_MODEL answer no test. A `claude`
+/// command carries the board's facts, as a real Claude Code pane does (#1359).
+fn app(cmd: &str) -> App {
+    fake::fixed_env();
+    let cap = Capture {
+        name: "work".into(),
+        cmd: cmd.into(),
+        path: "/home/u/proj".into(),
+        work: WorkDir {
+            dir: "/home/u/proj".into(),
+            ..Default::default()
+        },
+        screen: "$ ".into(),
+        agent: (cmd == "claude").then(Default::default),
+        ..Default::default()
+    };
+    App::new("%3", cap)
+}
+
+fn key(a: &mut App, code: KeyCode) {
+    a.key(KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+fn ctrl(a: &mut App, c: char) {
+    a.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+}
+
+fn typ(a: &mut App, s: &str) {
+    for c in s.chars() {
+        key(a, KeyCode::Char(c));
+    }
+}
+
+fn note(a: &App) -> Option<&str> {
+    a.note.as_ref().map(|n| n.text.as_str())
+}
+
+/// A test's directory in the shared guard: removed on return and on a failed
+/// assert's unwind alike, so a run leaves nothing in the temp dir.
+fn dir(tag: &str) -> Scratch {
+    let name = format!("cockpit-panel-hide-{tag}-{}", std::process::id());
+    Scratch::fresh(std::env::temp_dir().join(name))
+}
+
+/// The body a hide at `NOW` writes, as `act.state` in a fresh directory; the
+/// file lives as long as the guard.
+fn saved(a: &App, tag: &str) -> (Scratch, PathBuf) {
+    let d = dir(tag);
+    let body = cockpit_tui::panel::action::hide_body(a, NOW).expect("kept");
+    write_hidden(&d.join("act"), &body).unwrap();
+    let p = d.join("act.state");
+    (d, p)
+}
+
+/// ^Z, the file, and a new panel on it: what the next `prefix f` shows.
+fn round(a: &mut App, tag: &str) -> App {
+    ctrl(a, 'z');
+    assert!(a.hide && a.quit, "^Z closes the panel to hide it");
+    assert!(a.action.is_none() && a.resume.is_none(), "and acts on nothing");
+    let (_d, p) = saved(a, tag);
+    let mut b = app(&a.cap.cmd);
+    b.unhide_in(read_hidden(&p, "%3", NOW + 5).unwrap(), None);
+    assert_eq!(b.view, a.view, "{tag}: the view comes back");
+    assert_eq!(
+        cockpit_tui::panel::action::hide_body(&b, NOW),
+        cockpit_tui::panel::action::hide_body(a, NOW),
+        "{tag}: the draft, the model, the run and the reply come back too"
+    );
+    assert!(
+        b.action.is_none() && !b.pending && b.req.is_none() && !b.quit,
+        "{tag}: nothing is sent, inserted or asked on the way back"
+    );
+    assert_eq!(note(&b), Some("back where you left it"));
+    b
+}
+
+#[test]
+fn compose_comes_back_with_its_draft_cursor_type_and_model() {
+    let mut a = app("bash");
+    key(&mut a, KeyCode::Char('2'));
+    typ(&mut a, "fix the tests");
+    key(&mut a, KeyCode::Left);
+    key(&mut a, KeyCode::Left);
+    key(&mut a, KeyCode::Tab);
+    ctrl(&mut a, 'n');
+    let b = round(&mut a, "compose");
+    assert_eq!((b.draft.as_str(), b.cur), ("fix the tests", 11));
+    assert_eq!((b.out, b.model), (OutType::Prompt, 1));
+}
+
+// ---------------------------------------------------------------- explore first (#416)
+
+// ---------------------------------------------------------------- batch questions

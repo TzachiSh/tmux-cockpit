@@ -302,9 +302,6 @@ pub struct App {
     pub pending: bool,
     pub req: Option<Request>,
     pub started: Option<Instant>,
-    /// Secrets the last call's envelope hid, in all: Busy shows its split
-    /// ([`App::sent_hidden`]), and only tests read this total now.
-    pub hidden: usize,
     /// The screen's secrets, its window's name included, counted by the
     /// envelope's own call: Home's count.
     pub screen_hidden: usize,
@@ -419,7 +416,6 @@ impl App {
             pending: false,
             req: None,
             started: None,
-            hidden: 0,
             screen_hidden,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
@@ -1365,7 +1361,6 @@ impl App {
 
     /// What Busy says the call hid: an envelope's counts, or none until it is built.
     fn counted(&mut self, e: Option<&Envelope>) {
-        self.hidden = e.map_or(0, Envelope::hidden);
         self.sent = e.map_or_else(SentHidden::default, |e| SentHidden {
             screen: e.screen_hidden,
             repo: e.repo_hidden,

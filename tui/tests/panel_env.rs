@@ -4,6 +4,9 @@ mod fake;
 
 use cockpit_tui::panel::request::{Effort, Profile};
 
+use cockpit_tui::panel::request::{Call, Fail, Request};
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -119,5 +122,62 @@ fn a_set_config_dir_denies_its_global_config_beside_homes() {
         let rules: Vec<&str> = word.split(',').collect();
         let missing: Vec<&str> = want.into_iter().filter(|r| !rules.contains(r)).collect();
         assert_eq!(missing, [] as [&str; 0], "research {research}: {word}");
+    }
+}
+
+fn until(mut f: impl FnMut() -> bool) -> bool {
+    for _ in 0..1000 {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+/// The line a read-only call answers with, CLAUDE_CONFIG_DIR set to the bytes
+/// `dir`. The claude it would start does not exist, so a call that is not refused
+/// answers with some other line.
+fn config_dir_refusal(tag: &str, dir: &[u8]) -> String {
+    let e = Env::new(tag, &[("CLAUDE_CONFIG_DIR", None)]);
+    // SAFETY: the Env holds the lock for the row, and every test here takes it.
+    unsafe { fake::set_var(&e.held, "CLAUDE_CONFIG_DIR", OsStr::from_bytes(dir)) };
+    let call = Call {
+        claude: e.dir.join("no-claude").display().to_string(),
+        timeout: Duration::from_secs(30),
+        dir: Some(e.dir.join("cache")),
+        effort: Effort::Medium,
+    };
+    let p = Profile::read_only(PathBuf::from("/r"), false, 0.5, Duration::from_secs(300));
+    let mut req = Request::spawn_with(&call, &p, "S", "p", "default");
+    let mut got = None;
+    assert!(
+        until(|| {
+            got = req.poll();
+            got.is_some()
+        }),
+        "{tag}: no answer"
+    );
+    match got.unwrap() {
+        Err(Fail::Failed(l)) => l,
+        other => panic!("{tag}: {other:?}"),
+    }
+}
+
+/// A set CLAUDE_CONFIG_DIR that no rule can name exactly refuses a read-only call
+/// before claude starts, in a line naming the variable: a relative dir (a rule reads
+/// it against the call's cwd), one not UTF-8 (the rules reach claude as text), or one
+/// holding a glob character. A call without the rule would leave the credentials
+/// readable with nothing said.
+#[test]
+fn a_config_dir_no_rule_can_name_refuses_a_read_only_call() {
+    let cases: [(&str, &[u8], &str); 3] = [
+        ("cfg-rel", b"rel/cfg", "is not an absolute path"),
+        ("cfg-glob", b"/c/cfg[1]", "holds a glob character"),
+        ("cfg-bytes", b"/c/\xffcfg", "is not UTF-8"),
+    ];
+    for (tag, dir, why) in cases {
+        let line = config_dir_refusal(tag, dir);
+        assert!(line.starts_with("CLAUDE_CONFIG_DIR ") && line.contains(why), "{tag}: {line}");
     }
 }

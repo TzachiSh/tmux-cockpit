@@ -113,3 +113,22 @@ fn a_filter_from_config_parameters_inherited_never_runs() {
     assert_eq!(r.diffstat_with(&[("GIT_CONFIG_PARAMETERS", &params)]), (0, Some(r.reference())));
     assert!(!ran.exists(), "the injected clean filter ran");
 }
+
+/// scripts/lib/git-env.sh's copy of the strip list, which tmux-review,
+/// tmux-branch and the review diff unset, holds exactly what gitsafe strips (#730).
+#[test]
+fn git_env_sh_strips_the_same_variables_as_gitsafe() {
+    use cockpit_tui::data::gitsafe::{PATHSPEC, REDIRECT};
+    let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/git-env.sh");
+    let o = Command::new("bash")
+        .args(["-c", r#". "$1" && printf '%s\n' "${GIT_ENV_STRIP[@]}""#, "_", lib])
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "sourcing git-env.sh: {}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8(o.stdout).unwrap();
+    let mut got: Vec<&str> = out.lines().collect();
+    let mut want: Vec<&str> = REDIRECT.iter().chain(&PATHSPEC).copied().collect();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+}

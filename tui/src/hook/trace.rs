@@ -564,6 +564,71 @@ fn placeless(l: &Line) -> usize {
 
 #[cfg(test)]
 pub(in crate::hook) mod tests {
+    use super::*;
+    use crate::hook::Verb;
+    use crate::hook::event::read;
+
     /// The examples' session, as a payload sends it.
     pub(in crate::hook) const SESSION: &str = "3fd5f063-a82e-4ed9-9645-b1d2864fe1a3";
+
+    /// 2026-12-06T05:05:57Z, the examples' second.
+    const AT: u64 = 1_796_533_557;
+
+    fn ran(name: &'static str, us: u64, kept: &[Dir], dropped: &[Dir], fault: Option<Fault>) -> Ran {
+        Ran {
+            name,
+            us,
+            kept: kept.iter().copied().map(Scope::Files).collect(),
+            dropped: dropped.iter().copied().map(Scope::Files).collect(),
+            fault,
+            switch: Switch::On,
+        }
+    }
+
+    /// A call at the examples' second on the typed payload `ev` in `pane`, with its cut, time and
+    /// tmux calls.
+    fn call<'a>(ev: &'a HookEvent<'a>, pane: Option<&'a str>, (cut, us, tmux_calls): (bool, u64, u32)) -> Call<'a> {
+        Call {
+            ev,
+            pane,
+            now: AT,
+            cut,
+            us,
+            tmux_calls,
+        }
+    }
+
+    /// The line of `verb`'s call on the payload `p` in `pane`, with the call's cut, time and tmux
+    /// calls, and the records `ran`.
+    fn built(verb: Verb, p: &str, pane: Option<&str>, c: (bool, u64, u32), ran: &[Ran]) -> Option<String> {
+        let ev = read(verb, p.as_bytes()).expect("the payload types");
+        line(&call(&ev, pane, c), ran)
+    }
+
+    /// No free text of a payload or a fault reaches a line: a marker in each of the payload's
+    /// fields and in a panic's place, read through the typed read for every sub verb, is nowhere in
+    /// the line, and the line names the session. An error fault holds no text.
+    #[test]
+    fn no_prompt_or_tool_content_reaches_a_line() {
+        let p = format!(
+            r#"{{"session_id":"{SESSION}","prompt_id":"zzmark","prompt":"zzmark","cwd":"/zzmark","transcript_path":"/zzmark.jsonl","agent_id":"zzmark","agent_type":"zzmark","last_assistant_message":"zzmark","tool_name":"zzmark","tool_input":{{"command":"zzmark","task_id":"zzmark"}},"tool_response":{{"task_id":"zzmark","task_type":"zzmark","command":"zzmark","stdout":"zzmark"}},"background_tasks":[{{"id":"zzmark","description":"zzmark"}}],"message":"zzmark","notification_type":"zzmark"}}"#
+        );
+        let faults = [
+            ran("fails", 1, &[], &[], Some(Fault::Error)),
+            ran("panics", 1, &[], &[], Some(Fault::Panic(Some("/zzmark/src/x.rs:1:1".into())))),
+        ];
+        let session = crate::msg::hex_of(SESSION);
+        for verb in [
+            Verb::SubStart,
+            Verb::SubStop,
+            Verb::SubIdle,
+            Verb::SubEnd,
+            Verb::PostTool,
+            Verb::SubReconcile,
+            Verb::Notify,
+        ] {
+            let l = built(verb, &p, Some("%5"), (false, 1, 0), &faults).expect("a line");
+            assert!(!l.contains("zzmark") && l.contains(&session), "{verb:?}: {l}");
+        }
+    }
 }

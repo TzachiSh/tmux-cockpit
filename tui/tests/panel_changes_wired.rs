@@ -42,7 +42,7 @@ exit "$(cat "$0.exit" 2>/dev/null || echo 0)"
 "#;
 
 /// A stand-in claude that keeps the prompt it was sent in the file beside it,
-/// `claude.in`, and answers as [`ANSWERS`] does.
+/// `claude.in`, and answers with one plain result.
 const KEEPS: &str = "#!/bin/sh\ncat > \"$0.in\"\nprintf '%s\\n' '{\"type\":\"result\",\"is_error\":false,\"result\":\"it is\"}'\n";
 
 fn git(dir: &Path, args: &[&str]) -> String {
