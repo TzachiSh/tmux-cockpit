@@ -130,8 +130,8 @@ suite_tt_end() {
 # the run and then to the run's process group, and a run that took the first before the
 # second arrived left its socket, its state and its shim behind. A signal the run traps only
 # marks its trap to run. suite_sig ignores the three before it exits, for the step between its
-# `exit` and the exit trap's first line, where no line of the script runs and so no row of the
-# #1107 block can hold. suite_clean, cleanup and every other exit trap of the run's own shell
+# `exit` and the exit trap's first line, where no line of the script runs and so no row can
+# hold. suite_clean, cleanup and every other exit trap of the run's own shell
 # ignore them first as well, so once the exit trap has started any HUP, INT or TERM does
 # nothing, whether the run was ended by a signal, by `fatal` or by coming to its end. A signal
 # the run started with ignored (nohup) stays ignored.
@@ -410,8 +410,8 @@ chmod +x "$SHIM/code"
 # --json` by PATH, as it should for a user, and under the suite that reached the
 # developer's real one (#982 has the count). This one prints nothing, exits 127 and logs each
 # start beside itself.
-# A folder of its own, not $SHIM: the #895 rows strip every folder that holds a claude and
-# must keep the tmux shim. A block that puts its own stub first still wins.
+# A folder of its own, not $SHIM, so a PATH can hold the tmux shim without this claude. A block
+# that puts its own stub first still wins.
 SUITE_CLAUDE="$STATE/claude-stub"; mkdir -p "$SUITE_CLAUDE"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${0%%/*}/starts"\nexit 127\n' > "$SUITE_CLAUDE/claude"
 chmod +x "$SUITE_CLAUDE/claude"
@@ -478,16 +478,8 @@ kill_socks() {
 $SOCKP
 EOF_SOCKP
 }
-# For a block that runs a suite nested under a TMUX_TMPDIR of its own (#1104): whether a
-# suite's socket there can bind, and the end of what servers it left. In the prelude, so a
-# block above the #1104 block has them too: bash defines a function where it reads it (#1145).
-# How many servers listen on a socket under <dir>, from /proc/net/unix, which keeps a bound
-# path after its file is gone. Read once none is left or the polls run out: kill-server
-# returns before its server has closed the socket (#547, #573), so one read right after a
-# nested run's cleanup could count a server on its way out (#1228). One that stays is
-# counted. The caller checks that /proc/net/unix can be read.
-# For a block that ends a copy by signals. In the prelude, so the par.sh block above #900 has
-# it too: bash defines a function where it reads it (#1145).
+# For a block that ends a process by signals. In the prelude, so every block has it: bash
+# defines a function where it reads it (#1145).
 # A background child starts with INT ignored, and a suite under nohup starts with HUP ignored
 # (#524); bash cannot trap a signal it started with ignored. env hands the default back where
 # it can, and where it cannot the row for that signal is skipped with the reason.
@@ -501,13 +493,7 @@ if "$TMUX_REAL" -V >/dev/null 2>&1; then HAVE_TMUX=1; else HAVE_TMUX=0; fi
 # "26 passed, 0 failed" while ~30 state-machine assertions never executed.
 skip_() { skipped=$((skipped+1)); printf '  \033[33mSKIP\033[0m %s\n' "$1"; }
 need_tmux() { [ "$HAVE_TMUX" = 1 ] && return 1; skip_ "$1 (no tmux server)"; return 0; }
-# A tmux whose display-popup is an overlay on the client (3.8 and older), sized against the
-# client (cmd-display-menu.c:602, :612 in 3.8). tmux next-3.9, master, makes it a floating modal
-# pane, sized against the window (cmd-display-menu.c:492, :502 at a73616d7, #1248).
 st()    { "$DIR/scripts/agent-state" "$@"; }
-# A Notification on the suite's pane as its own hook: cockpit-tui's hook writes it, in a tmux pane
-# alone (#2069, #2112).
-stn()   { TMUX="$SOCKDIR/$SUITE_SOCK,0,0" TMUX_PANE="$PANE" st notify; }
 # Use a dedicated scratch pane, never a live one. It runs a process named
 # "claude" so the stale-state guard in the formats believes its @panestate --
 # a plain shell pane is correctly disbelieved and every colour assertion fails.
@@ -679,21 +665,11 @@ end_block() {
             "nothing; nothing is signalled" "$left"
     rm -rf "$d" || bad "end_block: $d is removed (#2443)" "no folder" "$(find "$d" 2>&1 | head -5)"
 }
-# A glibc UTF-8 locale in which bash's regex [0-9] matches ² and ١: en_US.UTF-8, built once
-# under $STATE with localedef (C.UTF-8, on every image, does not widen it). Prints the LOCPATH
-# dir. 1 when none loads or it does not widen: the caller fails its row, never runs it in C
-# (#830). docs/install.md names what it needs: localedef and the en_US source (#757).
 # A file:// URL for a fixture dir under TMPDIR: curl rejects a raw space, and reads %xx as an
 # escape, so % is encoded first, then the space (#818). Only those two: mktemp's own names
 # hold neither, and the other characters curl rejects (# ? [ ] { }, a tab, a newline) can
 # reach a path only from the caller's TMPDIR prefix, which is not supported.
 file_url() { local p=${1//%/%25}; printf 'file://%s' "${p// /%20}"; }
-# standin_start <dir> <root> <once|always>: an HTTP stand-in on 127.0.0.1 for the download rows
-# (#1803, #1836). It answers 618, the status github.com sent to release downloads on CI runs:
-# once, to the first GET of each path, which then gets its file under <root> (404 when there is
-# none), or always. Each GET's path is a line in <dir>/served. It serves until standin_stop, 120 s
-# at most. Started in this shell, never in a $( ), so SI_PID is this shell's child. Sets SI_PID
-# and SI_URL. A row that runs curl against it unsets the proxies.
 # A word for a shell in scripts/lib/fmt.sh's shq form (#1189): single quotes, each ' and \
 # outside them as \' and \\. The rows that read a command the scripts build expect it, and
 # the scripts the suite writes take their paths in it: a TMPDIR holding a space split them,
@@ -722,21 +698,6 @@ panes_stand() {
       printf 'exec %s "$@"\n' "$(tq "$3")"
     } > "$1" && chmod +x "$1"
 }
-# u_shim <file> <tmux> <sh lines>: a tmux at <file> that runs <sh lines> on its words with a
-# leading -u set aside, as cockpit-tui starts each tmux call with one (tui/src/data.rs,
-# split_tmux_argv), then runs <tmux> with the words as they came. Defined up here: par.sh writes
-# a block's functions in source order, and the first user is the 40 windows block.
-# A default-shell that reads a -c line only where fish and sh read it alike (#1441, #1456). tmux
-# runs a popup's one-string command with the session's default-shell, and fish refuses a whole
-# line that holds sh syntax it lacks: it runs none of it and exits 127 (fish 4.9.3
-# src/bin/fish.rs:192-208). $?, ${...} and a bare a=b are such syntax (src/parse_util.rs:1373-1390,
-# src/ast.rs:2429-2447), and its read takes no -r (src/builtins/read.rs:67). fish is not on the CI
-# images, so it is modelled here. The line is walked as sh reads it. Outside '...' it may hold
-# letters, digits, blanks and _=/.,:%@+- and the \' and \\ that shq writes. Inside '...' it may
-# hold anything but a \ before a \ or a ': fish reads those two as escapes there, \\ as one \ and
-# \' as a ' that does not end the quote (doc_src/language.rst:77), where sh reads each byte as it
-# is (#1468). Any other line, or a quote left open, is refused as fish refuses one, and sh runs
-# the rest. Without -c it hands its arguments to sh. POSIX awk only: mawk and gawk both run it.
 # cut_server <dir> <-L name> <new-session args...>: a private server on that socket, started
 # with tests/cutclock.c (#736) built into <dir> and preloaded, so that tmux's 100 ms format
 # time limit can be made to cut at a chosen call. The clock is inert until armed: `<dir>/cutarm
@@ -885,28 +846,6 @@ until_out() {                 # <pattern> <cmd...>
     done
     return 1
 }
-# popup_shut <socket> <outer target> <title>: prints shut once the popup with that border title is
-# gone from the outer pane that shows the client. A key the closing popup takes is lost (#2776),
-# and what the popup's command drew is no sign: a picker leaves its alternate screen as it exits,
-# and the popup stays open until the command's last line ran. Lines that hold "cockpit: " are left
-# out: a status-line message says that and can hold the title's word, as "the board exited" holds
-# board, and no border line does. accounts_shut is tm's accounts popup, titled " accounts "
-# (scripts/tm).
-# Real tmux clients for a block's own server (#2627). rc_host <inner> <outer> <WxH> <session>...
-# attaches one real client to each <session> of the caller's server <inner>: client N runs in
-# window N of session rc on <outer>, a private server started here (-f /dev/null) and added to
-# SOCKS, so send-keys -t rc:N and capture-pane -t rc:N on <outer> reach client N, and its tty is
-# that window, <WxH> to start. Each runs with TMUX and TMUX_PANE unset and this run's TMUX_TMPDIR,
-# every word through tq (a TMUX_REAL with a blank split, #992). Each attaches after the one before
-# it, so they come in <session> order and the last is the most recent. Sets RC_CLIENTS, the client
-# names in that order: an array, not stdout, as a $(...) would lose the SOCKS entry. 1 when a
-# client never attaches, which the caller says as a bad row. It counts <inner>'s clients, so
-# <inner> has no other client attached when it runs. The caller kills <outer> and <inner> at its
-# end.
-# rc_keys <outer> <N> <key>...: keys typed on rc_host's client N, a press on it, which also makes
-# it the most recent client
-# rc_size <inner> <outer> <N> <WxH>: resizes rc_host's client N, then waits until <inner> reads
-# that size for it. 1 when it never does.
 # A pid outlives its process (AGENTS.md, "Never signal a pid the hook has not verified"). bash
 # reaps a background child the moment it exits, with no `wait`, and the kernel can then hand the
 # number on: neither kill -0 nor `jobs -p`, which still lists the reaped job, says the pid is
@@ -931,9 +870,6 @@ pid_sig() {                   # <signal> <pid> <start>: signal it only if it sta
     [ "$s" = "$3" ] || { printf 'no signal: start [%s]' "$s"; return 1; }
     kill -"$1" "$p" 2>/dev/null || { printf 'no signal: kill %s' "$1"; return 1; }
 }
-# A pid that is no child of this shell's, read from a file or from pgrep, gets its start from
-# the same stat line as its parent: while the parent is one this shell knows, the number is
-# still that parent's child (#1227). No /proc: nothing, so pid_sig refuses.
 # <file> <seconds> <comm...>: wait, at most <seconds>, until no pid listed in <file> (the first
 # word of each line) is a live process whose comm is one of <comm...>: gone, a zombie, or a number
 # another program now holds. Sends no signal. A stand-in started under a board or a --json read
@@ -949,7 +885,7 @@ pid_sig() {                   # <signal> <pid> <start>: signal it only if it sta
 # `<default-shell> -c 'exec bash'` that starts it. So the wait reads #{pane_pid}'s comm (cut
 # to 15 bytes, as the kernel cuts it) and its whole argv, which that -c shell does not share.
 # The last reads stay in PR_COMM and PR_ARGV for a row to check. Where there is no /proc it
-# waits on the field, as before; the #1079 block says so with its SKIP rows.
+# waits on the field, as before.
 # Pass a pane id from -P, not session:index: an index whose window has ended names another
 # window's pane, and the wait reads that pane's process. Anything else is refused.
 # In the prelude, so every block has it: bash defines a function where it reads it (#1145).
@@ -1053,20 +989,6 @@ fresh_server() {              # -L|-S <socket> [tmux flags...] -- <new-session a
     bad "fresh_server ${g[*]}: new-session failed $POLLS times" "a session" "${err:-no stderr}"
     return 1
 }
-# A row that wants a key unbound, or back at stock, passes on a server cockpit.tmux
-# never ran on, and list-keys on a dead socket starts a stock server that answers
-# for it (#643). So such a row runs as `loaded_on <socket> <row name> && <row>`.
-# The marker is C-MouseDown3Pane: stock leaves it unbound, cockpit.tmux binds it
-# whatever the options say, near its end, and bloaded polls the same key. -f /dev/null:
-# on a dead socket the server list-keys starts must not read a config that loads cockpit.
-# Not loaded is the row's own bad, with the row's name.
-# The marker shows some load ran, not the latest: a reload that exits early leaves
-# the last load's marker and keys, and a row reading them passes on stale state
-# (#662). So a reload unbinds the marker first. Only this run of cockpit.tmux binds
-# it again, and loaded_on after it, here and in the rows, proves this reload ran.
-# The review-gate plugin keys its state files on the pane id AND the server's socket path
-# (issue #88, tui/src/hook/review.rs's key). Spelled out here rather than read back from the script: a test
-# that asks the code under test for its own answer agrees with any answer.
 # The worktree's tree_diff, sourced as tmux-review sources it: git.sh's guards first.
 tdiff() {                     # <dir> [git diff args...]
     bash -c '. "$1/git.sh"; . "$1/review-diff.sh"; shift; tree_diff "$@"' _ "$DIR/scripts/lib" "$@"
@@ -1667,8 +1589,6 @@ is "tm --save is the binary's save" "TUI layout save action=" "$(cat "$TMR/log")
 tmr -r --dry-run latest >/dev/null
 is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(cat "$TMR/log")"
 
-# #1791: tm run from a Claude Code shell, with what Claude Code sets in that session's
-# subprocesses. tmenv: how many new sessions, then which listed variables reached the last one.
 # The line waits in an option for a fixed format to show, each # doubled as dmsg sends it, so
 # the draw shows it as written.
 CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
@@ -3411,12 +3331,7 @@ pact() {
         "$PND/p/scripts/cockpit-panel" -p %5 -c cl </dev/null >/dev/null 2>&1
     tr '\n' ';' < "$PND/pargv" | sed "s/cockpit-panel-[0-9]*/B/g"
 }
-# --ask (#365): the first run opens on the viewer's question; a run after an
-# action goes back with --resume alone; anything but two line numbers a <= b is refused
-# <args after -p %5> -> the binary's argv, one run a line, and the exit code
 is "a line for another pane than the one opened on pastes nothing" "" "$(pact 'paste %9' hi)"
-# The path is cut out of each run's line before the lines are joined: cut after, the greedy
-# pattern would take every run between the first --resume and the last /resume (#1076).
 fi
 
 echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
@@ -3698,8 +3613,6 @@ ams_board_gone() {
     done
     return 1
 }
-# #2673: the board shows the spent notice for a mark that names the pane's claude, which tmux
-# tests in the board's own read, and nothing for another claude's mark
 amsa=$(mktmpd)
 ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
@@ -3725,10 +3638,6 @@ is "#2673: y on that question writes the switch and .yes text background, 0600" 
     "switch $amsp|text background|600" \
     "$(cat "$amsb/act" 2>/dev/null)|$(cat "$amsb/act.yes" 2>/dev/null)|$(stat -c %a "$amsb/act.yes" 2>/dev/null)"
 mv "$amstok.away" "$amstok"
-# <reason>: agent-state sub-end at the pane's SessionEnd for that reason, as its claude's hook runs it
-# #2290: agent-state session at the claude's SessionStart, with the claude's CLAUDE_PID, as Claude
-# Code runs its hook, names it in @cockpit_claude_pid. account-mod loaded names the claude by the
-# CLAUDE_PID the mod hands it from hookEnv, the same process (#2646).
 rm -f "$amsd/auth.out"
 end_block "$amsd" -L "$AMS"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone
@@ -3927,7 +3836,6 @@ av_srv() {                    # av_srv <tag>: a private server; sets AV AVT AVP
     AVP=$("$TMUX_REAL" -L "$AV" list-panes -t t -F '#{pane_id}')
 }
 av_tm() { "$TMUX_REAL" -L "$AV" "$@"; }
-avo()   { av_tm show-option -pqv -t "${2:-$AVP}" "$1"; }
 echo "== agent-view: agent_needs_input / agent_completed mark the pane, start one poller (#174) =="
 av_setup
 if need_tmux "agent-view hook" || [ ! -d /proc/self ]; then :; else
@@ -4338,7 +4246,6 @@ if [ "$(rv_sockn "$RVTT")" -gt "$RVMAX" ] && [ -n "$SUITE_XRD" ] && [ -d "$SUITE
     is "the short socket dir made in XDG_RUNTIME_DIR is on the suite's cleanup list" "yes" \
         "$(grep -qxF "$RVX" "$TMPS" && echo yes)"
 fi
-# A function, not a string: a path with a space in TMUX_TMPDIR stays one argument (#818).
 # One tarball per published name; the checksums file lists them as upstream does.
 rvrel() {                     # rvrel [flip]
     local a

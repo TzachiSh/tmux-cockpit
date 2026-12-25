@@ -90,7 +90,8 @@ tui_state() {
 }
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
-# holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
+# holds the same number, and no test compares the two: change both together. A binary with no
+# `hook`, or with another
 # number, refuses every hook verb the scripts move to it. 10 since hook_run hands session's stdout
 # on too, the start note of a resume or a /clear (#2672), 9 before it since hook_run hands
 # sub-reconcile's stdout on to its caller, the one line of hook JSON a plugin plans (#2112), 8
