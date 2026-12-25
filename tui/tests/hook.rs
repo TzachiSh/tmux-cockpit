@@ -2804,6 +2804,8 @@ fn forgot(pane: &str) -> String {
         "@cockpit_review_err",
         "@cockpit_title",
         "@cockpit_claude_pid",
+        "@cockpit_bg",
+        "@cockpit_bg_ids",
         "@cockpit_bill",
         "@cockpit_bill_file",
         "@cockpit_bill_mod",
@@ -5750,7 +5752,7 @@ fn a_stop_through_sub_reconcile_writes_done_or_its_counts_in_one_call() {
         "{calls}"
     );
     assert!(
-        lines[1].ends_with(&request_call("%5", Req::Held(0, 1), None, None).join(" ")),
+        lines[1].ends_with(&request_call("%5", Req::Held(0, 1, "b1".into()), None, None).join(" ")),
         "{calls}"
     );
     assert!(!calls.contains("@cockpit_fg") && !calls.contains("@panestate "), "{calls}");
@@ -5841,7 +5843,7 @@ fn a_stop_writes_the_mark_and_done_then_the_recount_in_a_call_of_its_own() {
     let shell = r#"{"id":"b1","type":"shell","status":"running"}"#;
     let (code, _, calls, ran) = reviewed("rg-held", shell, "pending\u{1f}x\u{1f}", Some("exit 1"));
     assert_eq!((code, ran), (Some(0), false));
-    assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1), None, None).join(" "));
+    assert_eq!(one(&calls), request_call("%5", Req::Held(0, 1, "b1".into()), None, None).join(" "));
 }
 
 /// #2112: a Stop of [`ROUTED`] through `sub-reconcile` in pane %5 with a dirty tree, `extra` after
