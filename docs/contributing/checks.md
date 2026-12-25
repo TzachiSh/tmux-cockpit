@@ -162,6 +162,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A text the panel could not send is kept | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | lost work | A kept draft's state is private per pane and never written over | `the_state_is_per_pane_private_and_never_overwritten` | tui/tests/panel_hide.rs |
 | lost work | Compose comes back after ^Z with its draft, cursor, type and model | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
+| lost work | A draft is kept when the panel is killed from outside, and the next run brings it back | `cockpit-panel: ^Z hides the panel and the next run on the pane brings it back (#278)` | tests/run.sh |
+| lost work | A failed call leaves the draft unsent | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |

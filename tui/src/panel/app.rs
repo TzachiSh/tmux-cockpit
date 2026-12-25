@@ -255,7 +255,27 @@ pub struct Shown {
     pub at: usize,
 }
 
+/// The user turn the failed or cancelled call in `r` was carrying, `back` being the view it went
+/// out from. A panel that leaves with the call failed or in flight keeps its run without it too
+/// (#2900), or the turn would go out twice when it comes back.
+pub fn drop_pending_in(r: &mut Run, back: Option<&View>) {
+    if std::mem::take(&mut r.pending_turn) {
+        r.turns.pop();
+        // a guess on a batch carried the turns of its later questions too
+        if let (Some(View::Question { .. }), Some(s)) = (back, r.qstack.last()) {
+            r.turns.truncate(s.turns.len());
+        }
+        if r.log.last().is_some_and(|(you, _)| *you) {
+            r.log.pop();
+        }
+        if let Some(n) = r.guessed_from.take() {
+            r.rounds = n;
+        }
+    }
+}
+
 /// One request's conversation: the question rounds and, for Explain, the log.
+#[derive(Clone)]
 pub struct Run {
     pub flow: Flow,
     pub turns: Vec<Turn>,
@@ -356,6 +376,9 @@ pub struct App {
     /// Where esc in Compose goes when an ask's `c` opened it (#365, owner's D3):
     /// the answer, its thread kept. A write or a fix from there ends it.
     compose_back: Option<View>,
+    /// The draft a write or a fix last had back (#2900): a draft that differs is the person's
+    /// unsent text, which a panel leaving with no action keeps.
+    draft_asked: String,
     pub quit: bool,
     /// The step this run was resumed for, and its verb: the mark says what was done.
     pub last_step: Option<(usize, &'static str)>,
@@ -445,6 +468,7 @@ impl App {
             basket_body: None,
             sent_basket: None,
             compose_back: None,
+            draft_asked: String::new(),
             reopened: false,
             quit: false,
             last_step: None,
@@ -602,6 +626,7 @@ impl App {
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.busy_back, self.run) = (h.view, h.busy_back, h.run);
         (self.draft, self.cur, self.out, self.model) = (h.draft, h.cur, h.out, h.model);
+        self.draft_asked = if h.asked { self.draft.clone() } else { String::new() };
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
         let last = self.tiles().len() - 1;
@@ -1354,6 +1379,16 @@ impl App {
         hint(f).map(String::from)
     }
 
+    /// A typed draft no write or fix has had back yet (#2900).
+    pub fn unsent_draft(&self) -> bool {
+        !self.draft.trim().is_empty() && self.draft != self.draft_asked
+    }
+
+    /// A write or a fix has had this very draft back (#2900), as a hidden body records it.
+    pub fn draft_is_asked(&self) -> bool {
+        !self.draft.is_empty() && self.draft == self.draft_asked
+    }
+
     fn need_draft(&mut self) -> bool {
         let empty = self.draft.trim().is_empty();
         if empty {
@@ -1732,20 +1767,8 @@ impl App {
 
     /// The user turn the failed or cancelled call was carrying.
     fn drop_pending(&mut self) {
-        if let Some(r) = self.run.as_mut()
-            && std::mem::take(&mut r.pending_turn)
-        {
-            r.turns.pop();
-            // a guess on a batch carried the turns of its later questions too
-            if let (Some(View::Question { .. }), Some(s)) = (&self.busy_back, r.qstack.last()) {
-                r.turns.truncate(s.turns.len());
-            }
-            if r.log.last().is_some_and(|(you, _)| *you) {
-                r.log.pop();
-            }
-            if let Some(n) = r.guessed_from.take() {
-                r.rounds = n;
-            }
+        if let Some(r) = self.run.as_mut() {
+            drop_pending_in(r, self.busy_back.as_ref());
         }
     }
 
@@ -1866,6 +1889,13 @@ impl App {
                     hint: Some("ask for a command or a prompt for Claude Code instead, or r retries".into()),
                 };
             }
+        }
+        // #2900: a written text or a fix has come back, so the draft it was asked from is no longer
+        // the person's unsent text; a failed, timed out or cancelled call leaves it so
+        if matches!(self.view, View::Result { .. } | View::Steps { .. })
+            && let Some(Flow::Write { draft, .. } | Flow::Fix { draft }) = self.run.as_ref().map(|r| &r.flow)
+        {
+            self.draft_asked = draft.clone();
         }
     }
 

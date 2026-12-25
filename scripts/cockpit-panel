@@ -158,10 +158,43 @@ kept_txt='' kept_verb='' kept_key='' kept_basket='' kept_head='' kept_body='' re
 # #2875: whether the last send went through, so the way out does not call it not sent; and a
 # copied text's refusal, which the way out says as the text is no longer among the unsent
 sent_ok='' copied_why='' kept_buf=''
+# The claude and the folder a hidden panel was opened on, beside its state (#1344, #2875).
+hidden_beside() {
+    rm -f "$cidf"
+    [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
+        log "could not keep the claude of the hidden panel of $PANE at [$cidf]"
+    printf '%s' "$wd" > "$wdf" 2>/dev/null ||
+        log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
+}
+# true when tmux lists its panes and the pane given is not among them, false when tmux is silent
+pane_gone() {
+    local l
+    l=$(bound -k 1 "$FAULT_BOUND" tmux list-panes -a -F '#{pane_id}' 2>/dev/null) &&
+        ! printf '%s\n' "$l" | grep -qxF -- "$1"
+}
 panel_rm() {
-    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest
+    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
     [ -n "$d" ] || return 0
+    # #2900: a draft the binary kept as it left with no action (Esc at Home, q, ^C, a hangup).
+    # Its hidden body goes to the pane's hidden slot, which the next panel key brings back, and
+    # the text beside it goes. When the slot cannot take the body, or there is none, as another
+    # panel holds the slot, or the pane is gone, as its next panel would drop the slot, the text
+    # is kept as an unsent text below.
+    if [ -n "${f:-}" ] && [ -s "$f.keep" ] && [ -n "$saved" ] && ! pane_gone "$PANE" &&
+        ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
+        chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
+        hidden_beside
+        rm -f -- "$f.draft"
+        # the way back, on the pane by its label as the ^Z line names it, and the way to drop it
+        hk=${pkey:+prefix $pkey}
+        dline="cockpit: draft kept · ${hk:-the panel key} on $(label_ask "$PANE") · ^U Esc drops"
+    fi
+    if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
+        unsent_k=$((unsent_k + 1))
+        mv -f -- "$f.draft" "$d/unsent.$unsent_k" &&
+            unsent_why[unsent_k]="a draft the panel could not keep for its next open"
+    fi
     for x in "$d"/unsent.* ${textkeep:+"$textkeep"}; do
         [ -s "$x" ] || continue
         k=${x##*.}; [ "$x" != "$textkeep" ] || k=$unsent_k
@@ -205,10 +238,18 @@ panel_rm() {
         x="cockpit: not sent, the text is in tmux buffer $kept_buf: $copied_why${panel_exit:+; $panel_exit}"
     fi
     if [ -n "$where" ] || [ -n "$copied_why" ]; then
+        [ -z "$dline" ] || x="$x; ${dline#cockpit: }"
         if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
             log "not said, as tmux did not answer: $x"
         else
             said -b "$FAULT_BOUND" fail "$x"
+        fi
+    elif [ -n "$dline" ]; then
+        dline="$dline${panel_exit:+; $panel_exit}"
+        if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+            log "readonly, not said: $dline"
+        else
+            said -b "$FAULT_BOUND" ok "$dline"
         fi
     fi
     for x in "$d"/* "$d"/.[!.]*; do
@@ -318,8 +359,7 @@ act() {
         front=$now
         if [ -z "$now" ]; then
             # no command: a pane gone, when tmux lists its panes without it, or tmux silent
-            if why=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null) &&
-                ! printf '%s\n' "$why" | grep -qxF -- "$target"; then
+            if pane_gone "$target"; then
                 why="the pane $target is gone" paneless=1
             else
                 why="tmux did not say what the pane $target runs"
@@ -535,8 +575,9 @@ while :; do
         exec "$BIN" panel "$PANE" ${resume[@]+"${resume[@]}"} ${ask[@]+"${ask[@]}"} 2>>"$LOG"
     ) || {
         rc=$?
-        # #2875: with a text unsent, panel_rm's note says this too, as one line overwrites another
-        if compgen -G "$d/unsent.*" > /dev/null; then
+        # #2875: with a text unsent or a draft kept (#2900), panel_rm's note says this too, as one
+        # line overwrites another
+        if compgen -G "$d/unsent.*" > /dev/null || [ -s "$f.keep" ] || [ -s "$f.draft" ]; then
             panel_exit="the panel exited $rc — see $LOG"
             log "$panel_exit"
         else
@@ -555,12 +596,7 @@ while :; do
             exit 0
         fi
         if [ -n "$saved" ] && mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && mv -f "$f.state" "$saved"; then
-            # the folder it was opened on goes with it (#1344)
-            rm -f "$cidf"
-            [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
-                log "could not keep the claude of the hidden panel of $PANE at [$cidf]"
-            printf '%s' "$wd" > "$wdf" 2>/dev/null ||
-                log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
+            hidden_beside
             # The key bound with the note "cockpit: panel", read from the binding as the
             # jump notice reads its key (#1109): the record alone named a key moved by hand,
             # stock find-window's f (#1112). Two noted: the recorded one (cockpit_noted_key,

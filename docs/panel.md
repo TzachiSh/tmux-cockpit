@@ -981,6 +981,16 @@ narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
   an info note, `back where you left it`. The draft, a result or a step waits
   for its key. The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
+- **Typed text is kept without ^Z (#2900).** Esc at Home, q, ^C, the popup
+  closed or killed from outside, and a terminal that hangs up all keep, as ^Z
+  does, a draft no write or fix has had back, and the text of a one-line box
+  (an ask's question, an other answer, a correction). A call that failed, timed
+  out or was cancelled leaves its draft kept. The wrapper says
+  `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next
+  `prefix f` on the pane brings it back, the cursor at its end. To drop it, ^U
+  empties it, and the panel then closes with nothing kept. The file holds the
+  text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
+  it was written, as a ^Z state does.
 - **The captured command is kept**, as in a steps resume, so the wrapper's
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
