@@ -802,7 +802,7 @@ fn a_head_git_fails_to_read_shows_in_the_base_row() {
     read_head_once(&hits);
 }
 
-/// #2277: `info --text` prints the same failed base row, where tests/run.sh reads it.
+/// #2277: `info --text` prints the same failed base row.
 #[test]
 fn a_head_git_fails_to_read_shows_in_info_text() {
     let g = fake::env_lock();

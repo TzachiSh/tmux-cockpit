@@ -855,8 +855,7 @@ pub fn tail(path: &Path, max: i64) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// One case per line: [tool name, input, expected label]. tests/run.sh feeds the
-    /// same file to the jq reader, so the two must agree.
+    /// One case per line: [tool name, input, expected label].
     const CASES: &str = include_str!("../../../tests/fixtures/tool-labels/cases.jsonl");
 
     #[test]
@@ -936,8 +935,7 @@ mod tests {
     }
 
     /// tests/fixtures/transcript-rule.tsv: the transcript paths [`under`] takes and refuses.
-    /// tests/run.sh runs the same table through the hook's `session`, which calls `under` (#1623,
-    /// #1624). `{root}` is the projects dir under a HOME, `{out}` the folder
+    /// `{root}` is the projects dir under a HOME, `{out}` the folder
     /// around that HOME, `\xHH` one byte. Its cfg lines are data.rs's.
     const RULE: &str = include_str!("../../../tests/fixtures/transcript-rule.tsv");
 
