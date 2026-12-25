@@ -42,7 +42,11 @@ fn read_question(q: &Value) -> Option<Question> {
     Some(Question {
         text: q["question"].as_str()?.to_string(),
         header: q["header"].as_str()?.to_string(),
-        multi: q["multiSelect"].as_bool()?,
+        // Claude Code's tool reference calls multiSelect optional, and real asks leave it out (#2855)
+        multi: match q.get("multiSelect") {
+            None => false,
+            Some(m) => m.as_bool()?,
+        },
         options: q["options"].as_array()?.iter().map(read_choice).collect::<Option<_>>()?,
     })
 }
@@ -122,7 +126,15 @@ mod tests {
             let (mut gone, mut bad) = (q.clone(), q.clone());
             gone.as_object_mut().unwrap().remove(k);
             bad[k] = json!(7);
-            rows.push((format!("no {k}"), input(gone)));
+            if k == "multiSelect" {
+                // #2855: optional in Claude Code's tool reference, so a missing one is a single-select
+                assert!(
+                    !parse("u", &input(gone)).unwrap().questions[0].multi,
+                    "a question with no multiSelect"
+                );
+            } else {
+                rows.push((format!("no {k}"), input(gone)));
+            }
             rows.push((format!("{k} a number"), input(bad)));
         }
         for k in ["label", "description", "preview"] {
