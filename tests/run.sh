@@ -28297,8 +28297,11 @@ pn_gone() {                   # <pane>  the wrapper has exited and its window wi
     done
     return 1
 }
-pn_go() {                     # <target-cmd> <draft>  -> PNA target, PNB panel, at the result view
+pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PNB panel, result view
     PNA=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: "$1")
+    # the panel records what the target runs as it starts, so a target that sets itself up first
+    # is waited for
+    [ -z "${3:-}" ] || "$3" || return 1
     PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
         "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
     until_cap "$PN" "$PNB" '*will send*' || return 1
@@ -28331,6 +28334,29 @@ until_cap "$PN" "$PNB" '*confirm*'
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*panel says hi*'
 is "s, after its confirm, sends the answer and presses Enter" "2" \
+    "$(pn_count "$PNA" 'panel says hi')"
+
+# #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
+# a claude its hooks named still pastes into that claude after its folder moved: the target is
+# such a claude, its folder declared in @cockpit_dir, which moves while the panel is open.
+PNF1=$(mktmpd); PNF2=$(mktmpd)
+pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
+    local p
+    until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+        return 1
+    p=$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_pid}')
+    "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" \; \
+        set -p -t "$PNA" @panestate done \; \
+        set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+        set -p -t "$PNA" @cockpit_claude_pid "$p:$(cut -d' ' -f22 "/proc/$p/stat")" >/dev/null 2>&1
+}
+pn_go "exec bash -c 'exec -a claude cat'" 'say hi' pn_hooked ||
+    bad "the panel reaches its result view (a claude that moves)" "i insert" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF2" >/dev/null 2>&1
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: i pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
 
 # A target that turns bracketed paste on shows the markers through the tty's
