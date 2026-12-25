@@ -839,8 +839,9 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
         "unset once the claude is there"
     );
     assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_session"]), ID);
-    // #2671: the mark the new claude's start note reads; this stand-in runs no hook, so it stays
-    assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_restarted"]), "1");
+    // #2671: the mark the new claude's start note reads, its process; this stand-in runs no hook,
+    // so it stays
+    assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_restarted"]), r.pid(&pane));
 }
 
 /// #2671, #2673: each yes restarts the pane it covers. A yes to unsent or queued text goes past a

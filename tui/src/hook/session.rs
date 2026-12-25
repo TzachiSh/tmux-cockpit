@@ -81,11 +81,12 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// stay apart. \x1f alone, not `data::clean_option!`'s whole class: this is one display-message
 /// record, which `data::options_and_reads` cuts only at a newline followed by the next read's key,
 /// so a newline or a tab in a value stays in its field. Then the id saved before, the folder
-/// the hooks saw last, the folder, whether [`RESTARTED`] is set (#2671), and whether the folder as
+/// the hooks saw last, the folder, whether [`RESTARTED`] names the pane's process, its
+/// `#{pane_pid}` (#2671), and whether the folder as
 /// found at the session's start is recorded. tmux answers display-message for a target it cannot find as for no pane, every field
 /// empty (#2336), so the pane's id names the pane that answered. A read that tmux cut never gets
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
-pub const READ: &str = "#{pane_id}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},1,0}\u{1f}#{?#{@cockpit_dir_before},1,0}";
+pub const READ: &str = "#{pane_id}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -97,9 +98,10 @@ pub struct Had {
     pub cur: String,
     pub seen: String,
     pub was: String,
-    /// #2671: [`RESTARTED`] is set: `cockpit-tui resume restart` respawned the pane, and no
-    /// SessionStart has run since.
-    pub restarted: bool,
+    /// #2671: [`RESTARTED`]: `None` unset, `Some(true)` when it names the pane's process, which
+    /// `cockpit-tui resume restart` started with no SessionStart since, and `Some(false)` when
+    /// it names another, an older process or a resume that never started.
+    pub restarted: Option<bool>,
     /// @cockpit_dir_before is set.
     pub rec: bool,
 }
@@ -107,13 +109,18 @@ pub struct Had {
 /// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
 /// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
 /// hand-set folder may hold any byte. The last field is 1 when the record is set, and the one
-/// before it 1 when [`RESTARTED`] is.
+/// before it 1 when [`RESTARTED`] names the pane's process, 2 when it names another, and 0 when
+/// it is unset.
 pub fn had(out: &str, pane: &str) -> Option<Had> {
     let rest = crate::data::pane_answer(pane, out)?;
     let (rest, rec) = rest.rsplit_once('\u{1f}')?;
     let rec = rec == "1";
     let (rest, restarted) = rest.rsplit_once('\u{1f}')?;
-    let restarted = restarted == "1";
+    let restarted = match restarted {
+        "1" => Some(true),
+        "2" => Some(false),
+        _ => None,
+    };
     let (pid, rest) = rest.split_once('\u{1f}')?;
     let (mark, rest) = rest.split_once('\u{1f}')?;
     let (cur, rest) = rest.split_once('\u{1f}')?;
@@ -167,7 +174,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
 /// - At any SessionStart (`seen.claude` is set at a SessionStart alone), the unset of
-///   [`RESTARTED`] when it is set (#2671): the session plugin's note has read it, and it is read
+///   [`RESTARTED`] when it is set, whatever process it names (#2671): the session plugin's note has read it, and it is read
 ///   once. A mark a restart left whose claude never started goes at the pane's next start, and
 ///   with the pane when it closes.
 ///
@@ -231,7 +238,7 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
             None => unset("@cockpit_claude_pid"),
         });
     }
-    if had.restarted && seen.claude.is_some() {
+    if had.restarted.is_some() && seen.claude.is_some() {
         c.push(unset(RESTARTED));
     }
     // the writes that hold a path, once and plain, last
@@ -344,12 +351,12 @@ mod tests {
                 cur: "s".into(),
                 seen: "/seen".into(),
                 was: "/a\u{1f}b".into(),
-                restarted: true,
+                restarted: Some(true),
                 rec: true
             }
         );
         let unmarked = had("%3\u{1f}\u{1f}\u{1f}s\u{1f}/x\u{1f}/y\u{1f}0\u{1f}0", "%3").unwrap();
-        assert!(!unmarked.rec && !unmarked.restarted);
+        assert!(!unmarked.rec && unmarked.restarted.is_none());
         assert_eq!(had("", "%3"), None, "no answer");
         // #2336: tmux reads a gone pane as no pane, every field empty, and the record test 0
         assert_eq!(had("\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0\u{1f}0\n", "%3"), None, "a gone pane");
@@ -422,7 +429,7 @@ mod tests {
             cur: "old".into(),
             seen: "/w;".into(),
             was: "/v;".into(),
-            restarted: false,
+            restarted: None,
             rec: false,
         };
         assert_eq!(
@@ -449,7 +456,7 @@ mod tests {
             cur: ID.into(),
             seen: "/w".into(),
             was: "/w".into(),
-            restarted: false,
+            restarted: None,
             rec: true,
         };
         let at = |d: &str| Seen {
@@ -479,7 +486,7 @@ mod tests {
             cur: ID.into(),
             seen: d.into(),
             was: d.into(),
-            restarted: false,
+            restarted: None,
             rec: true,
         };
         argv(&calls("%1", &typed(&p, None), &h, true, &name))
@@ -538,7 +545,7 @@ mod tests {
             cur: ID.into(),
             seen: d.clone(),
             was: d.clone(),
-            restarted: false,
+            restarted: None,
             rec: true,
         };
         assert_eq!(
@@ -584,7 +591,7 @@ mod tests {
             cur: String::new(),
             seen: "/w".into(),
             was: "/w".into(),
-            restarted: false,
+            restarted: None,
             rec: false,
         };
         assert_eq!(
@@ -617,8 +624,8 @@ mod tests {
     /// @cockpit_claude_pid names drops the account mod's bill, its file, its mark and what it said,
     /// then writes its claude, last. One that names no claude drops the bill and unsets it. The
     /// same process, as at a /clear, writes neither, and any other event leaves both alone. #2671:
-    /// a SessionStart unsets the restart mark, the same claude's too, so none stays set after the
-    /// claude it was for has started, and no other event touches it.
+    /// a SessionStart unsets the restart mark, the same claude's too, and one that names another
+    /// process, so none stays set, and no other event touches it.
     #[test]
     fn a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude() {
         let h = |pid: &str| Had {
@@ -627,7 +634,7 @@ mod tests {
             cur: ID.into(),
             seen: "/w".into(),
             was: "/w".into(),
-            restarted: false,
+            restarted: None,
             rec: true,
         };
         let with = |claude| Seen {
@@ -657,15 +664,19 @@ mod tests {
             "the same claude"
         );
         assert!(calls("%1", &with(None), &h("4343:1"), true, &name).is_empty(), "no SessionStart");
-        let marked = Had {
-            restarted: true,
-            ..h("4242:987654")
-        };
-        assert_eq!(
-            argv(&calls("%1", &with(me), &marked, true, &name)),
-            ["set-option -pu -t %1 @cockpit_restarted"]
-        );
-        assert!(calls("%1", &with(None), &marked, true, &name).is_empty(), "a mark, no SessionStart");
+        // #2671: the restart mark goes at a SessionStart whatever process it names
+        for named in [true, false] {
+            let marked = Had {
+                restarted: Some(named),
+                ..h("4242:987654")
+            };
+            assert_eq!(
+                argv(&calls("%1", &with(me.clone()), &marked, true, &name)),
+                ["set-option -pu -t %1 @cockpit_restarted"],
+                "{named}"
+            );
+            assert!(calls("%1", &with(None), &marked, true, &name).is_empty(), "a mark, no SessionStart");
+        }
     }
 
     /// #2646: the account mod may mark its claude loaded before that claude's SessionStart runs. A
@@ -681,7 +692,7 @@ mod tests {
             cur: ID.into(),
             seen: "/w".into(),
             was: "/w".into(),
-            restarted: false,
+            restarted: None,
             rec: true,
         };
         let with = |claude| Seen {
@@ -726,7 +737,7 @@ mod tests {
             cur: "old".into(),
             seen: "/v".into(),
             was: "/v".into(),
-            restarted: false,
+            restarted: None,
             rec: false,
         };
         let c = calls("%1", &s, &h, true, &name);
@@ -764,7 +775,7 @@ mod tests {
             cur: ID.into(),
             seen: "/w".into(),
             was: "/w".into(),
-            restarted: false,
+            restarted: None,
             rec: true,
         };
         let s = Seen {

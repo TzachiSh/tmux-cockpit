@@ -72,7 +72,7 @@ impl Plugin for Session {
                 seen.sid.as_deref().and_then(crate::msg::sid_hex).map(|me| crate::msg::Note {
                     me,
                     new_process,
-                    by_cockpit: new_process && had.restarted,
+                    by_cockpit: new_process && had.restarted == Some(true),
                 })
             }
             _ => None,

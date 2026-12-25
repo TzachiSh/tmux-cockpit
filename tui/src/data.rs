@@ -3788,10 +3788,12 @@ pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 /// ([`when_no_draft`]), and so does a hand restart with no yes to that text. [`draft_of`] reads it.
 pub(crate) const DRAFT: &str = "@cockpit_draft";
 
-/// #2671: the mark `cockpit-tui resume restart` sets on the pane, `1`, in its respawn's own tmux
-/// call, so only a respawn that runs sets it (`resume::restart`). The session
-/// plugin's read (`hook::session::READ`, which spells the name) tells the new claude's start note,
-/// and any SessionStart unsets it (`hook::session::calls`). Not in [`CLAUDE_RECORD`]: it is for
+/// #2671: the mark `cockpit-tui resume restart` sets on the pane after its respawn, in the same
+/// tmux call: the new process's `#{pane_pid}` (`resume::restart`). The session plugin's read
+/// (`hook::session::READ`, which spells the name) says yes only while it equals the pane's
+/// `#{pane_pid}`, so it holds for that one process: a mark left on an older process, or by a resume
+/// that never started, says no to the next. It tells the new claude's start note, and any
+/// SessionStart unsets it (`hook::session::calls`). Not in [`CLAUDE_RECORD`]: it is for
 /// the claude that starts, not the one before.
 pub(crate) const RESTARTED: &str = "@cockpit_restarted";
 

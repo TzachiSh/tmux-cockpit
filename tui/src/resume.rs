@@ -328,14 +328,13 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// it runs the claude `seen` names, or with none the claude its first read saw, its
 /// account too.
 ///
-/// The write is one tmux call: [`RESTARTED`](data::RESTARTED), twice with `-q`
-/// ([`twice_q`](data::twice_q)), which the new claude's start note reads as a restart in place
-/// (#2671), then `remain-on-exit failed`, so a resume that claude ends in an error
+/// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error
 /// keeps its pane and its words, then [`respawn_args`], whose line prints one empty line before
 /// claude starts, so the line tmux draws on a dead pane pushes only that one off, then the unset of
-/// the old claude's account mod marks ([`MOD_RECORD`](data::MOD_RECORD)), behind the switch's draft
-/// gate unless the person said yes to unsent or queued text
-/// ([`gated_launch`](crate::fleet::gated_launch)). It then waits up to
+/// the old claude's account mod marks ([`MOD_RECORD`](data::MOD_RECORD)), then
+/// [`RESTARTED`](data::RESTARTED) set to the new process's `#{pane_pid}`, which the new claude's
+/// start note reads (#2671), all behind the switch's draft gate unless the person said yes to
+/// unsent or queued text ([`gated_launch`](crate::fleet::gated_launch)). It then waits up to
 /// [`START_WAIT`](crate::layout::restore::START_WAIT) for the pane's new claude, which its
 /// SessionStart names in `@cockpit_claude_pid` (hook/session.rs): set, and not the claude the pane
 /// ran. `@cockpit_session` is no sign, as the resume keeps it. Then it unsets `remain-on-exit`, so
@@ -442,13 +441,9 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
             Seen::Account(read.on.clone()),
         ],
     )?;
-    // #2671: the mark goes in the respawn's call, behind the same draft gate, so only a respawn
-    // that runs sets it
-    let mut args: Vec<String> = data::twice_q(pane, &[(data::RESTARTED, Some("1"))])
-        .into_iter()
+    let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]
         .map(String::from)
-        .collect();
-    args.extend([";", "set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"].map(String::from));
+        .to_vec();
     // tmux(1): remain-on-exit-format is "the text shown at the bottom of exited panes when
     // remain-on-exit is enabled". tmux 3.8's server_destroy_pane (server-fn.c:402-411) moves the
     // cursor to the pane's last line and writes a linefeed there before it draws that text, which
@@ -463,6 +458,13 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // start, after this call, and one with no mod leaves none that names the old claude
     for o in data::MOD_RECORD {
         args.extend([";", "set-option", "-pqu", "-t", pane, o].map(String::from));
+    }
+    // #2671: after the respawn, in its call and behind its gate, the new process's id, so the mark
+    // holds for that one process. tmux expands #{pane_pid} when the set runs, after the respawn
+    // forked. Twice with -q, as data::twice_q does: a cut set fails quietly, and a cut value is
+    // empty, which matches no process.
+    for _ in 0..2 {
+        args.extend([";", "set-option", "-pqF", "-t", pane, data::RESTARTED, "#{pane_pid}"].map(String::from));
     }
     crate::fleet::gated_launch(pane, by, args, state_seen.as_deref(), "", "restart").map_err(|e| match e.exit() {
         4 => Unrestarted::Unsure(e.to_string()),
