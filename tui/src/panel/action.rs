@@ -286,12 +286,12 @@ pub struct Hidden {
 /// A Confirm is kept as the view it was opened from: a resumed panel never
 /// opens on a yes.
 pub fn hide_body(a: &App, now: u64) -> Option<String> {
-    let b = format!("{HIDE_HEAD}\n{}\n", hide_json(a, &a.view, a.cur, now)?);
+    let b = format!("{HIDE_HEAD}\n{}\n", hide_json(a, &a.view, a.run.as_ref(), a.cur, now)?);
     (b.len() as u64 <= HIDE_MAX).then_some(b)
 }
 
-/// [`hide_body`]'s JSON, with `view` as the view and `cur` as the draft's cursor.
-fn hide_json(a: &App, view: &View, cur: usize, now: u64) -> Option<Value> {
+/// [`hide_body`]'s JSON, with `view`, `run` and `cur` as the view, the run and the draft's cursor.
+fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> Option<Value> {
     let busy_back = match &a.busy_back {
         Some(v) => view_out(v)?,
         None => Value::Null,
@@ -307,7 +307,7 @@ fn hide_json(a: &App, view: &View, cur: usize, now: u64) -> Option<Value> {
         "explore": a.explore,
         "view": view_out(view)?,
         "busy_back": busy_back,
-        "run": a.run.as_ref().map(run_out),
+        "run": run.map(run_out),
     });
     // #2900: written only when true, so a draft no write or fix has had back has no key
     if a.draft_is_asked() {
@@ -364,10 +364,14 @@ pub fn draft_keep(a: &App) -> Option<(Option<Value>, String)> {
         },
         _ => View::Compose,
     };
+    let run = a.run.clone().map(|mut r| {
+        super::app::drop_pending_in(&mut r, a.busy_back.as_ref());
+        r
+    });
     let body = if a.hide_taken {
         None
     } else {
-        hide_json(a, &view, a.draft.len(), 0)
+        hide_json(a, &view, run.as_ref(), a.draft.len(), 0)
     };
     Some((body, text))
 }

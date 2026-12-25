@@ -255,7 +255,27 @@ pub struct Shown {
     pub at: usize,
 }
 
+/// The user turn the failed or cancelled call in `r` was carrying, `back` being the view it went
+/// out from. A panel that leaves with the call failed or in flight keeps its run without it too
+/// (#2900), or the turn would go out twice when it comes back.
+pub fn drop_pending_in(r: &mut Run, back: Option<&View>) {
+    if std::mem::take(&mut r.pending_turn) {
+        r.turns.pop();
+        // a guess on a batch carried the turns of its later questions too
+        if let (Some(View::Question { .. }), Some(s)) = (back, r.qstack.last()) {
+            r.turns.truncate(s.turns.len());
+        }
+        if r.log.last().is_some_and(|(you, _)| *you) {
+            r.log.pop();
+        }
+        if let Some(n) = r.guessed_from.take() {
+            r.rounds = n;
+        }
+    }
+}
+
 /// One request's conversation: the question rounds and, for Explain, the log.
+#[derive(Clone)]
 pub struct Run {
     pub flow: Flow,
     pub turns: Vec<Turn>,
@@ -1756,20 +1776,8 @@ impl App {
 
     /// The user turn the failed or cancelled call was carrying.
     fn drop_pending(&mut self) {
-        if let Some(r) = self.run.as_mut()
-            && std::mem::take(&mut r.pending_turn)
-        {
-            r.turns.pop();
-            // a guess on a batch carried the turns of its later questions too
-            if let (Some(View::Question { .. }), Some(s)) = (&self.busy_back, r.qstack.last()) {
-                r.turns.truncate(s.turns.len());
-            }
-            if r.log.last().is_some_and(|(you, _)| *you) {
-                r.log.pop();
-            }
-            if let Some(n) = r.guessed_from.take() {
-                r.rounds = n;
-            }
+        if let Some(r) = self.run.as_mut() {
+            drop_pending_in(r, self.busy_back.as_ref());
         }
     }
 

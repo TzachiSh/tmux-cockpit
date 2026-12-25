@@ -169,7 +169,8 @@ hidden_beside() {
 # true when tmux lists its panes and the pane given is not among them, false when tmux is silent
 pane_gone() {
     local l
-    l=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null) && ! printf '%s\n' "$l" | grep -qxF -- "$1"
+    l=$(bound -k 1 "$FAULT_BOUND" tmux list-panes -a -F '#{pane_id}' 2>/dev/null) &&
+        ! printf '%s\n' "$l" | grep -qxF -- "$1"
 }
 panel_rm() {
     local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk
