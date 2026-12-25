@@ -1398,15 +1398,20 @@ dqstep 0 dqgo running v
 is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
     "queued|" "$DQK|$DQV"
 # One cut, on the paste arm's first unset of the older review's queue mark, where a cut handed
-# the review over twice (#2774). The arm ends with that unset, its second copy and the older
-# buffer's delete. Each unset's name reads the clock twice and a cut lands on the second read,
-# while paste-buffer and delete-buffer read none, so the cut is the if-shell's third clock call
-# from its end. An uncut run's counts place it.
+# the review over twice (#2774). The if-shell reads the clock for its test, then twice for each
+# option name in the arm it runs, a cut landing on the second read; paste-buffer, set-buffer
+# and delete-buffer read none. A busy pane's queue arm sets one option, so its if-shell count
+# less 2 is the test's own. In an idle pane the paste arm sets @cockpit_review, pastes, then
+# unsets the queue mark: that name's second read is the test's count plus 4. The idle run's
+# own count can't place it from the end, as the paste's echo in the pane may read the clock
+# before the clock is disarmed.
+dqstep 1000000 dqwalk running crun
+dqq=$(awk '$2 == "if-shell" { print $1; exit }' "$DQD/wcl")
 dqstep 1000000 dqwalk done cdone
-dqj=$(awk '$2 == "if-shell" { print n + $1 - 2; exit } { n += $1 }' "$DQD/wcl")
+dqj=$(awk -v q="$dqq" '$2 == "if-shell" && q > 2 { print n + q + 2; exit } { n += $1 }' "$DQD/wcl")
 if [ -z "$dqj" ] || [ "$dqj" -le 0 ]; then
-    bad "an idle pane's delivery runs its arms in an if-shell that reads the clock" "a J above 0" \
-        "[$(tr '\n' ' ' < "$DQD/wcl")]"
+    bad "a delivery runs its arms in an if-shell that reads the clock" "a J above 0" \
+        "busy if-shell [$dqq], idle [$(tr '\n' ' ' < "$DQD/wcl")]"
 else
     dqstep "$dqj" dqwalk done "cut$dqj"
     is "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once, never handed over twice" \
@@ -2452,8 +2457,17 @@ RDS="cockpit-rd-$$"; SOCKS="$SOCKS $RDS"
 # to 13 lines (ai lens §7.F) -- AP's half needs to clear ~20 pasted lines
 # without scrolling, or bash's readline garbles the unexecuted multi-line
 # buffer redraw (reproduced: a 15-row pane truncates and interleaves lines).
+# AP's shell binds C-x C-r to write readline's line as it stands to RDLINE, so 200 can read
+# whether a paste is still typed in the line, unsent.
+RDD=$(mktmpd); RDRC="$RDD/rc"; RDLINE="$RDD/line"
+{ printf 'RD_LINE=%s\n' "$(tq "$RDLINE")"
+  cat <<'RDRCEOF'
+  rd_line() { printf '%s' "$READLINE_LINE" > "$RD_LINE.t" && mv -f "$RD_LINE.t" "$RD_LINE"; }
+  bind -x '"\C-x\C-r": rd_line'
+RDRCEOF
+} > "$RDRC"
 AP=$("$TMUX_REAL" -L "$RDS" -f /dev/null new-session -d -s t -x 100 -y 60 \
-    -P -F '#{pane_id}' 'exec -a claude bash' 2>/dev/null)
+    -P -F '#{pane_id}' "exec -a claude bash --rcfile $(tq "$RDRC")" 2>/dev/null)
 NP=$("$TMUX_REAL" -L "$RDS" split-window -t t -P -F '#{pane_id}' 'exec bash' 2>/dev/null)
 # Each pane by its id, and each waited for on its process: picked by pane_current_command, a
 # pane read its start's first word (bash) before it ran, then tmux before its exec (#1079).
@@ -2521,12 +2535,17 @@ case "$apafter" in
     *) bad "the composed review appears verbatim in the agent pane" \
          "## src.go:1 (+) / > foo / fix this" "$apafter" ;;
 esac
-# Unexecuted: bash echoes a bracketed paste back as literal text and stays on
-# the SAME prompt line it started from -- no "not found" errors, no second
-# fresh prompt below the pasted block.
-promptcount=$(printf '%s\n' "$apafter" | grep -c '\$ *$' || true)
-is "the paste never executes (still one prompt, no fresh one after Enter)" \
-   "0" "$promptcount"
+# Unexecuted: readline still holds the paste as typed. C-x C-r writes the line as it stands,
+# and keys reach the pane in order, so what it writes is the line after the delivery: the
+# review when it is unsent, an empty line when an Enter ran it.
+rm -f "$RDLINE"
+"$TMUX_REAL" -L "$RDS" send-keys -t "$AP" C-x C-r
+for i in $(seq 1 "$POLLS"); do [ -e "$RDLINE" ] && break; sleep 0.1; done
+case $(cat "$RDLINE" 2>/dev/null) in
+    *"## src.go:1 (+)"*"fix this"*) ok "the paste never executes: readline still holds the whole review" ;;
+    *) bad "the paste never executes: readline still holds the whole review" \
+         "the review in the line, unsent" "[$(cat "$RDLINE" 2>/dev/null)]" ;;
+esac
 
 
 # group: deliver
