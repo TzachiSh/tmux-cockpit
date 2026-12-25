@@ -3787,15 +3787,24 @@ pub(crate) const LEFT: &str = "cockpit-draft-left";
 /// still reads as no state, so a yes given in that gap lets the last look pass and the restart cut
 /// the new prompt off. The gap lasts until Claude Code writes the row.
 pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
-    let (mut p, f) = one_row(pane)?;
+    let (p, f) = agent_row(pane, listed)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    Some((p, account_of(&f, listed), login_of(&f, listed)))
+}
+
+/// [`agent_at`]'s agent and the FIELDS row it was read off ([`one_row`]): its subagents filled
+/// under `listed`'s transcript roots ([`fill_subs`]), and a running turn Esc cut read as no state
+/// ([`esc_cut`]).
+fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Vec<String>)> {
+    let (mut p, row) = one_row(pane)?;
+    let f: Vec<&str> = row.iter().map(String::as_str).collect();
     let roots = transcript::roots(listed);
     fill_subs(&mut p, &f, &roots);
     let (sess, path) = (p.sess.clone(), p.path.clone());
     esc_cut(&mut p, || {
         transcript::locate(&roots, f[Field::Transcript.i()], &sess, &path).is_some_and(|t| read_facts(&t.to_string_lossy()).interrupted)
     });
-    Some((p, account_of(&f, listed), login_of(&f, listed)))
+    Some((p, row))
 }
 
 /// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
