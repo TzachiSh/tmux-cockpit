@@ -488,6 +488,7 @@ Inside the board, the list (the default layout):
 | `↵` | jump to the selected pane, close the board. On a header, fold / unfold |
 | `a` `r` `f` `i` `x` `o` `m` | as in the tiles, on an agent. A header does not take them |
 | `L` | as in the tiles. A header takes it too, and the board comes back to its first agent |
+| `R` | on a header, restart every idle claude of that session, one at a time, after one question (see Extra actions, #2671) |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -549,7 +550,7 @@ shrinks. `?` and `q` always stay. On an agent: `↵ jump`, `a answer` or `a ask`
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. On a list
 header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
-`n p sessions`, `/ find`. With a kept filter, `esc clear filter` comes before
+`n p sessions`, `/ find`, `R restart`. With a kept filter, `esc clear filter` comes before
 `? keys`. In the find field the bar is the field's:
 `type to filter   ↑↓ move   ⌫ edit   ^U clear   ↵ keep   esc clear`, `↑↓ move`
 left out when nothing matches. As it narrows, `type to filter` goes first, then
@@ -563,7 +564,7 @@ a refusal the key press already knows (`R`'s, #2671), the one place each key's
 question lives, the optional `expect` (the value for `.expect`), and
 `offered`, whether the agent gets the key at all, with `not_here`, the note the
 key leaves where it does not.
-Each entry is in the footer on an agent it is offered on (never a header), in
+Each entry is in the footer on an agent it is offered on, and on a header where its `head` is set (`R`'s alone), in
 `?` under "act on the selected agent", and in the dispatch. Its key may not be
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
 `%N @W` (the pane and its window's id) as `.expect`, and is scoped to the pane.
@@ -592,6 +593,24 @@ line. Its yes covers `dropped` for what it starts without, `text` when the draft
 does not read `0`, and `background` for the doubt, each passed as `--yes=<word>`, so
 with a `0` the draft gate still guards the restart. An entry whose `confirm`
 gives no question exits at once.
+
+`R` on a session's header (`board::header_restart_ask`, #2671) reads each claude of that
+session in list order by the row's own check and asks one question: `Restart 6 idle claudes in
+api? Each resumes its session.` (`Restart 1 idle claude in api? It resumes its session.` for
+one). A claude whose draft mark cannot tell goes in, with a yes to unsent text, and the question
+names it: `Can't tell if api:4 has unsent text: it would be lost.`, with two labels at most,
+then `and N more`. Every other claude the row's R would ask more about is skipped and counted,
+in this order: `Skipped: 2 busy, 1 with typed text.`, the kinds `busy`, `with typed text`
+(a draft mark of `1`), `with a background command`, `would lose part of its session`,
+`billed`, `with flags cockpit can't pass on` and `unreadable`. Panes that run no claude are
+not counted. The pane the board was opened from goes last, as its restart ends the board. `y`
+writes `restart` with every pane, each with its own claude and yes, and `cockpit-board` runs
+them in order as above. With nothing left the note says why, `✕ nothing to restart in api: 2
+busy`, and when the claudes or yes words would not fit one `.expect` or `.yes` line
+(`EXPECT_MAX`), `✕ too many to restart at once in api: 25`. The confirm closes with `✕
+nothing done` if any of its panes goes, and each `resume restart` reads its pane again before
+it writes, so one that turned busy after the question is left as it is with its reason in the
+note.
 
 `restart` alone may name several panes, `restart %3 %7 %9`, every other verb one (#2671).
 Its `.expect` is one line with each target's claude in target order, space apart, and its
