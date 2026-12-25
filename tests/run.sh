@@ -2853,8 +2853,9 @@ aswleft="accounts auto $aswp: stays, 3 closed <d>: $aswp was not restarted under
 is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that it holds text" \
     "kept|$aswleft it holds unsent or queued text$aswrule" \
     "$(asw_draft '1 7:7')"
-# the state of aswbg while it is still that sleep, the claude's child leading its own session, else gone
-# #2673: the pane's spent mark: <end> for an end past now in digits, then its claude
+# The draft gate left auto mode's spent mark on the pane. The hand switch below starts from a pane
+# with none.
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_spent >/dev/null 2>&1
 # #2673: m asks when a restart could lose unsent or queued text, and so does accounts switch by hand. On a
 # mark of 1 it restarts nothing and says how to restart anyway, before it asks claude for a login.
 # With --yes it restarts. A mark that turns 1 before the restart's own tmux call leaves the pane.
