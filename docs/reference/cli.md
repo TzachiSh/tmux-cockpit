@@ -8,7 +8,7 @@ and the agent-event line an agent's adapter sends to the core.
 `cockpit-tui -h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...] | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...] | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
@@ -405,6 +405,25 @@ hidden panels' folder as
 note says `text kept in <path>` instead. With the server's pid unknown it stays in the private
 folder. A text the wrapper cannot move aside is not sent, and is kept the same way. A binary
 that cannot write its action (a full temp folder) still loses the text.
+
+A refused send opens a box over the view it came from (#2875). With every action the binary
+writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created fresh, 0600, never
+through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
+`--resume` on that view and `--last refused:` followed by the verb, a tab, the program in
+front of the pane now, a tab and the text's line count, then the box's lines, which say what is
+in front now and give each reason. A pane that is gone gets no box, as the binary cannot open on
+it, and its text goes to a buffer as above. Esc and Enter go back to the view. `y` writes
+`anyway %N`, and the wrapper runs the checks again on the
+kept text and its kept basket. When the pane reads as the box said, the text is sent, and
+otherwise a new box replaces the old. For a claude its hooks named that is the same claude,
+session and program in front, and for any other pane the same command and folder. With a shell in
+front, a front tmux did not name, or a text of several lines for a program the panel's confirm
+warns about, the first `y` only arms the box. A send anyway from the
+steps comes back to the steps. `c` writes `copy %N`, and the wrapper loads the text into a buffer
+of its own name now and names it in the box, on its first line. A send anyway of a copied text
+that is refused with no box says so as the panel closes. ^C closes the panel, and the way out
+keeps the text. When the last send went through and an earlier text was not sent, the way out
+says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not sent twice.
 
 ## Exit codes
 
