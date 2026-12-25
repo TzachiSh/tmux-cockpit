@@ -1933,14 +1933,15 @@ fn a_question_of_the_wrong_shape_leaves_the_hooks_message() {
 }
 
 /// #1504: an ask missing a field of its shape, or holding one of the wrong type, is no
-/// ask, so the hook's text stays. The last row is the whole shape, which shows.
+/// ask, so the hook's text stays. multiSelect is optional (#2855): a question with none shows,
+/// and so does the last row, the whole shape.
 #[test]
 fn an_ask_missing_a_field_leaves_the_hooks_message() {
     let r = Rig::new("askfield");
     let opt = serde_json::json!({"label": "Yes", "description": "merge it now"});
     let whole = serde_json::json!({"question": "Merge?", "header": "Merge", "options": [opt, opt], "multiSelect": false});
     let mut shapes = vec![];
-    for k in ["header", "options", "multiSelect"] {
+    for k in ["header", "options"] {
         let mut q = whole.clone();
         q.as_object_mut().unwrap().remove(k);
         shapes.push((format!("no {k}"), serde_json::json!([q])));
@@ -1957,6 +1958,9 @@ fn an_ask_missing_a_field_leaves_the_hooks_message() {
     shapes.push(("multiSelect a string".into(), serde_json::json!([multi])));
     shapes.push(("a preview that is a number".into(), serde_json::json!([preview])));
     shapes.push(("a second question with no options".into(), serde_json::json!([whole, second])));
+    let mut bare = whole.clone();
+    bare.as_object_mut().unwrap().remove("multiSelect");
+    shapes.push(("no multiSelect".into(), serde_json::json!([bare])));
     shapes.push(("whole".into(), serde_json::json!([whole])));
     let mut rows = vec![];
     for (i, (_, s)) in shapes.iter().enumerate() {
@@ -1966,7 +1970,7 @@ fn an_ask_missing_a_field_leaves_the_hooks_message() {
     r.rows(&rows);
     let ps = list_panes().unwrap();
     for (i, (what, _)) in shapes.iter().enumerate() {
-        let want = if what == "whole" {
+        let want = if what == "whole" || what == "no multiSelect" {
             "Merge?"
         } else {
             "Claude needs your permission"
