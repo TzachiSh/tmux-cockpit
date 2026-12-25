@@ -225,14 +225,12 @@ fn action(inner: &str) -> Option<Action> {
     fits.then_some(Action { kind, args })
 }
 
-/// One `<key>=<value>`: `<key>` is `[a-z][a-z0-9_]*`, `<value>` `[A-Za-z0-9._/#-]+`.
+/// One `<key>=<value>`, `<value>` `[A-Za-z0-9._/#-]+`. The key is checked by `action`, which
+/// takes only the exact names its action needs.
 fn arg(word: &str) -> Option<(String, String)> {
     let (key, value) = word.split_once('=')?;
-    let mut chars = key.chars();
-    let named =
-        chars.next().is_some_and(|c| c.is_ascii_lowercase()) && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     let valued = !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || "._/#-".contains(c));
-    (named && valued).then(|| (key.to_string(), value.to_string()))
+    valued.then(|| (key.to_string(), value.to_string()))
 }
 
 #[cfg(test)]
