@@ -305,7 +305,10 @@ nothing. A restart ends the processes in claude's own process group; a command s
 group of its own, or with `setsid`, outlives it, and claude loses track of it. A claude whose
 last `Stop` counted tasks that hold its turn (`@cockpit_bg`) stays whatever its state, `done`
 included, and `--yes` does not move it: that work is known to run, so the switch refuses with
-`%N has background tasks that hold its turn: switch it once they are done`. Otherwise it moves
+`%N has background tasks that hold its turn: switch it once they are done`. When the last of
+those tasks is a background shell or a monitor that was stopped, the poller ends the hold once its
+transcript has been quiet for 5 s and writes `done` (#1565). Until then the switch still refuses,
+and after it the pane moves as any `done` one. Otherwise it moves
 nothing and says why, and what to do next. The reasons include no pool, the pane's account left
 out of it, no other account open or logged in, a login check with no answer, a reading it cannot
 read, a pane that is busy, still runs background subagents or has subagent files it cannot read,
