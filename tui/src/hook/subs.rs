@@ -464,3 +464,23 @@ pub fn held(e: &Stop) -> Held {
     h.ids = ids.filter(|v| v.len() <= IDS_MAX).map(|v| v.join(".")).unwrap_or_default();
     h
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn members(s: &str) -> Members<'_> {
+        Members::of(s.as_bytes())
+    }
+
+    #[test]
+    fn an_id_is_plain_and_81_bytes_at_most() {
+        let long = format!("a{}-0123456789abcdef", "x".repeat(63));
+        let past = format!("a{}-0123456789abcdef", "x".repeat(64));
+        for (v, want) in [(long.as_str(), true), (&past, false), ("../x", false), ("a b", false), ("", false)] {
+            let p = format!(r#"{{"agent_id":"{v}"}}"#);
+            assert_eq!(members(&p).id("agent_id").is_some(), want, "{v}");
+        }
+        assert_eq!(members(r#"{"agent_id":7}"#).id("agent_id"), None);
+    }
+}

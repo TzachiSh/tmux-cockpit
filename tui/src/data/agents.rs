@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A reader ignores a file older than this many seconds.
@@ -51,6 +51,32 @@ static CHILD: AtomicU32 = AtomicU32::new(0);
 /// does not name yet (#1016).
 static SPAWNING: Mutex<()> = Mutex::new(());
 
+/// Lookup threads started and not yet done, the cache write included.
+static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
+
+/// One lookup thread counted: up when made, down when dropped, whichever way the
+/// thread returns, and also when a spawn that panicked drops it unrun (#619).
+struct Running;
+
+impl Running {
+    fn start() -> Running {
+        LOOKUPS.fetch_add(1, Ordering::SeqCst);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        LOOKUPS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How many lookup threads are still running, their cache write included: a
+/// test waits for 0 before it removes the dir that write lands in (#608).
+pub fn lookups() -> usize {
+    LOOKUPS.load(Ordering::SeqCst)
+}
+
 /// The last child, and when it ended: a `ps` snapshot taken during the call can
 /// be walked after it.
 static RECENT: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
@@ -59,13 +85,18 @@ const RECENT_FOR: Duration = Duration::from_secs(3);
 /// The board runs the lookup on a thread; anything else waits for it.
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
 
+/// For a test: the board's mode on or off without the guard.
+pub fn set_background(on: bool) {
+    BACKGROUND.store(on, Ordering::Relaxed);
+}
+
 /// Held by the board for its whole run: it turns the background lookup on, and
 /// dropping it kills a lookup still running, as a quit mid-call must.
 pub struct Background;
 
 impl Background {
     pub fn start() -> Background {
-        BACKGROUND.store(true, Ordering::Relaxed);
+        set_background(true);
         Background
     }
 }
@@ -462,7 +493,13 @@ pub fn flush() {
         Some((s.gen_id, s.path.clone(), ids))
     });
     if let Some((gen_id, path, asked)) = spawn {
-        std::thread::spawn(move || ask(gen_id, path.as_deref(), asked));
+        // counted before the spawn, so no wait can see 0 while it starts; the
+        // guard rides in the closure, so a spawn that fails drops it uncounted
+        let running = Running::start();
+        std::thread::spawn(move || {
+            let _running = running;
+            ask(gen_id, path.as_deref(), asked)
+        });
     }
 }
 

@@ -195,6 +195,14 @@ fn every_read_only_profile_denies_the_writers() {
     }
 }
 
+/// claude's text budget stop is the typed one, its cap read from claude's line.
+#[test]
+fn a_text_budget_stop_is_typed() {
+    let rig = Rig::new("budget", "echo 'Error: Exceeded USD budget (0.01)'\nexit 1");
+    let mut req = spawn_with(&rig.call(30), &Profile::TEXT, "p");
+    assert_eq!(answer(&mut req), Err(Fail::Budget { limit_usd: 0.01 }));
+}
+
 /// A skill's text can ask for a shell or git (#428: git in a folder can rewrite its
 /// index, and a submodule's filter driver runs). The argv itself holds the line: no
 /// read-only profile offers Bash or approves it, and every one denies it by rule.

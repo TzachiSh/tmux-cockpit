@@ -3,10 +3,10 @@
 //! fixture is a literal, so a failure names one behaviour and not the box.
 mod fake;
 
-use cockpit_tui::data::git_facts;
+use cockpit_tui::data::{Field, Pane, State, git_facts, list_panes, screen};
 use fake::write_exec;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// `vars` set under fake's lock, whose token this keeps, and put back when it drops.
 struct Env<'a> {
@@ -38,6 +38,136 @@ impl Drop for Env<'_> {
             }
         }
     }
+}
+
+/// PATH, HOME and COCKPIT_* are process-global while cargo runs tests on threads, so
+/// every rig holds fake's environment lock for its lifetime and puts the vars back.
+pub struct Rig {
+    dir: PathBuf,
+    /// held for its Drop: it keeps fake's lock and puts the variables back
+    _env: Env<'static>,
+}
+
+impl Rig {
+    fn new(tag: &str) -> Rig {
+        // the runner unset the caller's log, cache and state, which a lookup uses (#1066);
+        // checked under the lock, as a sibling sets COCKPIT_LOG under it (#1089, #1110)
+        let lock = fake::env_lock();
+        fake::checked_state_held(&lock);
+        let dir = std::env::temp_dir().join(format!("cockpit-tui-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let d = dir.display().to_string();
+        // capture-pane with no fixture is the dead-pane case: exit 1, no stdout. list-panes gives
+        // the rows as each listing asks for them (#2718).
+        fake::stub_tmux(
+            &dir.join("bin/tmux"),
+            &format!(
+                "{listed}case \"$1\" in\n\
+                 list-panes) listed \"$@\" < {d}/rows ;;\n\
+                 show-option) case \"$*\" in *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail_5h ] || exit 1; \
+                 cat {d}/warn_5h 2>/dev/null || : ;; \
+                 *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail_7d ] || exit 1; \
+                 cat {d}/warn_7d 2>/dev/null || : ;; \
+                 *) printf '|claude|codex|aider|cursor|opencode|gemini|crush|' ;; esac ;;\n\
+                 capture-pane) [ -f {d}/cap ] || exit 1; cat {d}/cap ;;\n\
+                 esac\n",
+                listed = fake::LISTED
+            ),
+        );
+        write_exec(&dir.join("bin/ps"), &format!("#!/bin/sh\ncat {d}/ps\n"));
+        write_exec(&dir.join("bin/claude"), &format!("#!/bin/sh\necho 1 >> {d}/forks\nprintf '[]'\n"));
+        // git fails: loc and diff are another lane's business, and a real repo
+        // under $TMPDIR would make these rows depend on the box.
+        write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
+        std::fs::write(dir.join("rows"), "").unwrap();
+        std::fs::write(dir.join("ps"), "").unwrap();
+        let env = Env::set(
+            fake::Held::Own(lock),
+            &[
+                ("PATH", format!("{d}/bin:{}", std::env::var("PATH").unwrap_or_default())),
+                ("COCKPIT_TMUX", format!("{d}/bin/tmux")),
+                // no proc under it: the walk falls back to the fake `ps`, not the box's pids
+                ("COCKPIT_PROC_DIR", format!("{d}/proc")),
+                ("HOME", d),
+                ("COCKPIT_READONLY", "1".into()),
+            ],
+        );
+        fake::assert_claude_is_the_rigs(&dir);
+        Rig { dir, _env: env }
+    }
+
+    /// The fake's list-panes rows, each padded to FIELDS' count as tmux prints it (#1374).
+    fn rows(&self, rows: &[String]) {
+        let padded: Vec<String> = rows.iter().map(String::as_str).map(fake::board_whole).collect();
+        self.rows_as_is(&padded);
+    }
+
+    /// The rows as given, unpadded: only for a row deliberately short of FIELDS (#1374),
+    /// never a second way to write a normal row.
+    fn rows_as_is(&self, rows: &[String]) {
+        std::fs::write(self.dir.join("rows"), rows.join("\n") + "\n").unwrap();
+    }
+
+    /// `$HOME/.claude/projects/<slug>/<sess>.jsonl`; the slug of `/w` is `-w`.
+    fn transcript(&self, sess: &str, body: &str) -> PathBuf {
+        self.transcript_in("-w", sess, body)
+    }
+
+    fn transcript_in(&self, slug: &str, sess: &str, body: &str) -> PathBuf {
+        self.transcript_under(".claude", slug, sess, body)
+    }
+
+    /// `$HOME/<cfg>/projects/<slug>/<sess>.jsonl`: a transcript of the account whose dir is `cfg`.
+    fn transcript_under(&self, cfg: &str, slug: &str, sess: &str, body: &str) -> PathBuf {
+        let dir = self.dir.join(format!("{cfg}/projects/{slug}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(format!("{sess}.jsonl"));
+        std::fs::write(&p, body).unwrap();
+        p
+    }
+
+    /// #1602: `@cockpit_warn_5h` and `@cockpit_warn_7d`, as the fake's show-option prints them. A
+    /// file not there is an option not set: the fake prints nothing and exits 0, as tmux does.
+    fn lines(&self, five: &str, week: &str) {
+        std::fs::write(self.dir.join("warn_5h"), five).unwrap();
+        std::fs::write(self.dir.join("warn_7d"), week).unwrap();
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// One `list-panes -F` row: 13 `\037` fields, `-` where the option is unset.
+fn row_at(id: &str, wher: &str, cmd: &str, state: &str, sess: &str, pid: &str, path: &str) -> String {
+    fake::fields_row(&[
+        (Field::Id, id),
+        (Field::Wher, wher),
+        (Field::Name, "win"),
+        (Field::Cmd, cmd),
+        (Field::State, state),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, sess),
+        (Field::Path, path),
+        (Field::Pid, pid),
+        (Field::Review, "-"),
+        (Field::Queued, "-"),
+        (Field::Win, "@1"),
+    ])
+}
+
+fn row(id: &str, cmd: &str, state: &str, sess: &str, pid: &str) -> String {
+    row_at(id, "w:0", cmd, state, sess, pid, "/w")
+}
+
+fn get<'a>(ps: &'a [Pane], id: &str) -> &'a Pane {
+    ps.iter()
+        .find(|p| p.id == id)
+        .unwrap_or_else(|| panic!("{id} missing from {:?}", ps.iter().map(|p| &p.id).collect::<Vec<_>>()))
 }
 
 // ---------------------------------------------- the right pane's view (#284)
@@ -166,9 +296,135 @@ fn diffstat(args: &[&str]) -> (String, i32) {
 
 // --- the prompt time past the 256 KB tail (#337) -----------------------------
 
+/// A pane the Notification hook marked: state `state`, the hook's generic text.
+fn hooked(id: &str, state: &str, sess: &str) -> String {
+    fake::fields_row(&[
+        (Field::Id, id),
+        (Field::Wher, "w:0"),
+        (Field::Name, "win"),
+        (Field::Cmd, "claude"),
+        (Field::State, state),
+        (Field::Title, "-"),
+        (Field::Msg, "Claude needs your permission"),
+        (Field::Sess, sess),
+        (Field::Path, "/w"),
+        (Field::Pid, "100"),
+        (Field::Review, "-"),
+        (Field::Queued, "-"),
+        (Field::Win, "@1"),
+    ])
+}
+
 // ------------------------------------------- model and context on the card (#1330 A2)
 
+/// A main-thread model call: `model`, its usage (input, cache_read, cache_creation,
+/// output) and an end_turn text row.
+fn usage_row(model: &str, u: [u64; 4]) -> String {
+    let v = serde_json::json!({"type": "assistant", "timestamp": "2026-08-27T00:00:07.000Z",
+        "message": {"model": model, "stop_reason": "end_turn", "content": [{"type": "text", "text": "ok"}],
+        "usage": {"input_tokens": u[0], "cache_read_input_tokens": u[1],
+            "cache_creation_input_tokens": u[2], "output_tokens": u[3]}}});
+    format!("{v}\n")
+}
+
+/// [`card_foot`] on a board `w` columns wide, the pane's `@panestate_rl` (Field::Allowance,
+/// #1600) `rl`.
+fn card_foot_at(tag: &str, body: &str, rl: &str, w: u16) -> String {
+    let r = Rig::new(tag);
+    r.transcript("s1", body);
+    foot_of(&r, set_fields(&hooked("%1", "done", "s1"), &[(Field::Allowance.i(), rl)]), w)
+}
+
+/// `row` with its fields `at` set, padded with empty ones up to the highest (#1600, #1601).
+fn set_fields(row: &str, at: &[(usize, &str)]) -> String {
+    let mut f: Vec<&str> = row.split('\u{1f}').collect();
+    for &(i, v) in at {
+        if f.len() <= i {
+            f.resize(i + 1, "");
+        }
+        f[i] = v;
+    }
+    f.join("\u{1f}")
+}
+
+/// The tile of `%1`, the rig's one row `row`, read through the fetch and drawn alone on a
+/// board `w` columns wide.
+fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
+    use cockpit_tui::board::{self, View};
+    use cockpit_tui::theme::Theme;
+    r.rows(&[row]);
+    let ps = list_panes().unwrap();
+    let one = [get(&ps, "%1").clone()];
+    let th = Theme::fixed();
+    let pvs = [Some(String::new())];
+    let v = View {
+        panes: &one,
+        pvs: &pvs,
+        th: &th,
+        sel: 0,
+        top: 0,
+        active: "",
+        note: None,
+        help: None,
+        stale: None,
+        lost: false,
+        never: false,
+        cause: None,
+        list: None,
+        confirm: None,
+        poll_err: "",
+    };
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 8)).unwrap();
+    t.draw(|f| board::render(f, f.area(), &v)).unwrap();
+    t
+}
+
+/// [`drawn`]'s bottom border row.
+fn foot_of(r: &Rig, row: String, w: u16) -> String {
+    let t = drawn(r, row, w);
+    let screen = t.backend().to_string();
+    let rows: Vec<&str> = screen.lines().map(|l| l.trim_matches('"')).collect();
+    rows.iter()
+        .rev()
+        .find(|l| l.starts_with(['└', '┗']))
+        .unwrap_or_else(|| panic!("no bottom border:\n{screen}"))
+        .to_string()
+}
+
 // ---------------------------------------------------- the allowance on the card (#1600)
+
+const HOUR: i64 = 3600;
+const DAY: i64 = 86400;
+
+fn epoch_now() -> i64 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    i64::try_from(t.as_secs()).unwrap()
+}
+
+/// `@panestate_rl` as scripts/agent-context writes it, read `age` seconds ago: each
+/// window's used share and its reset, in seconds from now; `None` is a window the payload
+/// lacked.
+fn rl(age: i64, five: Option<(u8, i64)>, week: Option<(u8, i64)>) -> String {
+    let now = epoch_now();
+    let w = |x: Option<(u8, i64)>| x.map_or("-_-".to_string(), |(u, r)| format!("{u}_{}", now + r));
+    format!("{}_{}_{}", now - age, w(five), w(week))
+}
+
+/// The usage every allowance card draws with: `opus · 84k`.
+fn opus_84k() -> String {
+    usage_row("claude-opus-4-5", [10, 84_000, 0, 0])
+}
+
+/// 2h10m and 30 s of slack, so the countdown reads 2h10m however long the fetch takes.
+const R5: i64 = 2 * HOUR + 10 * 60 + 30;
+
+/// #1600: what is left of each window and the time to its reset show before the model and
+/// the context.
+#[test]
+fn the_allowance_shows_before_the_model_and_context_on_the_card() {
+    let foot = card_foot_at("rlmain", &opus_84k(), &rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR))), 60);
+    assert!(foot.contains(" 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
+}
 
 // ------------------------------------------------ warning lines and the weekly pace (#1602)
 //

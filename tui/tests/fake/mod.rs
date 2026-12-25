@@ -637,3 +637,33 @@ fn pad_row(head: &[&str], n: usize, what: &str) -> String {
 pub fn result_event(text: &str) -> String {
     serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": text}).to_string()
 }
+
+/// For a rig, once its environment is set: the `claude` a lookup would start
+/// now is one under `dir`, the rig's own folder. It fails where no `claude` is
+/// on PATH at all too, so it holds on a box without one as on a developer's.
+#[allow(dead_code)]
+pub fn assert_claude_is_the_rigs(dir: &Path) {
+    let path = std::env::var_os("PATH").expect("PATH is not set");
+    if let Err(found) = rigs_claude(&path, dir) {
+        let dir = dir.display();
+        panic!("the first claude on PATH is {found:?}, not one under {dir} (#972)");
+    }
+}
+
+/// For a rig whose caller holds [`env_lock`]'s lock, as `held` proves: refuses a run that
+/// kept the caller's log, agents cache or state set (#1066).
+#[allow(dead_code)]
+pub fn checked_state_held(_held: &EnvHeld) {
+    if let Some(why) = state_refusal() {
+        panic!("{why}");
+    }
+}
+
+/// The line [`checked_state_held`] refuses with, or `None`. Read under [`env_lock`]'s lock.
+#[allow(dead_code)]
+fn state_refusal() -> Option<String> {
+    let why = still_set(&["COCKPIT_LOG", "XDG_CACHE_HOME", "XDG_STATE_HOME"]);
+    let risk = "A rig would write your own log, agents cache or state, \
+                not the ones under its HOME.";
+    (!why.is_empty()).then(|| refusal("the caller's state", &why, risk))
+}

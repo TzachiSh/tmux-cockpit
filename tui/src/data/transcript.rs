@@ -850,3 +850,80 @@ pub fn tail(path: &Path, max: i64) -> Option<String> {
         .count();
     (keep > 0).then(|| lines[lines.len() - keep..].iter().map(|l| format!("{l}\n")).collect())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Removes the tree when dropped, so a failing assert leaves nothing in /tmp.
+    struct Tmp(PathBuf);
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// tests/fixtures/transcript-rule.tsv: the transcript paths [`under`] takes and refuses.
+    /// tests/run.sh runs the same table through the hook's `session`, which calls `under` (#1623,
+    /// #1624). `{root}` is the projects dir under a HOME, `{out}` the folder
+    /// around that HOME, `\xHH` one byte. Its cfg lines are data.rs's.
+    const RULE: &str = include_str!("../../../tests/fixtures/transcript-rule.tsv");
+
+    #[test]
+    fn under_takes_the_hooks_path_cases() {
+        let t = std::env::temp_dir().join(format!("tx-rule-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let _t = Tmp(t.clone());
+        let root = t.join("h/.claude/projects");
+        std::fs::create_dir_all(&root).unwrap();
+        let at = |f: &str| -> Vec<u8> {
+            if f == "(empty)" {
+                return Vec::new();
+            }
+            let f = f
+                .replace("{root}", &root.display().to_string())
+                .replace("{out}", &t.display().to_string());
+            let (s, mut b, mut i) = (f.as_bytes(), Vec::new(), 0);
+            while i < s.len() {
+                let hex = s.get(i..i + 4).filter(|h| h.starts_with(b"\\x"));
+                match hex.and_then(|h| u8::from_str_radix(std::str::from_utf8(&h[2..]).ok()?, 16).ok()) {
+                    Some(byte) => {
+                        b.push(byte);
+                        i += 4;
+                    }
+                    None => {
+                        b.push(s[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b
+        };
+        let path = |f: &str| PathBuf::from(std::ffi::OsStr::from_bytes(&at(f)));
+        let made = |f: &str| {
+            let p = path(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            p
+        };
+        let (mut wrong, mut n) = (Vec::new(), 0);
+        for l in RULE.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let f: Vec<&'static str> = l.split('\t').collect();
+            match f[0] {
+                "file" => std::fs::write(made(f[1]), "{}").unwrap(),
+                "dir" => std::fs::create_dir_all(path(f[1])).unwrap(),
+                "link" => std::os::unix::fs::symlink(path(f[2]), made(f[1])).unwrap(),
+                "ok" | "refused" => {
+                    n += 1;
+                    let p = String::from_utf8(at(f[1])).unwrap();
+                    if under(&root, &p).is_some() != (f[0] == "ok") {
+                        wrong.push(l);
+                    }
+                }
+                "cfg" => {}
+                k => panic!("a line of kind {k:?} in the table: {l:?}"),
+            }
+        }
+        assert!(n >= 14, "only {n} path cases in the table");
+        assert!(wrong.is_empty(), "the board takes these otherwise than the hook: {wrong:#?}");
+    }
+}
