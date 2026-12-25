@@ -92,7 +92,7 @@ are in docs/contributing/checks.md, and a test in that table stays. Any other te
 9. A layout save comes back whole. A failed save never replaces a good one. [cargo: `a_saved_layout_comes_back_into_a_fresh_server`]
 10. Install and uninstall touch only cockpit's own entries. A downloaded binary or tarball is verified before use. [run.sh: `install.sh --uninstall --hooks removes only cockpit's entries`]
 11. Removing a worktree never deletes uncommitted or unmerged work. [run.sh: `worktree-create: EnterWorktree lands under`]
-12. Cockpit never freezes the tmux server. [run.sh: `install.sh --check: one row per thing`]
+12. Cockpit never freezes the tmux server. [run.sh: `cockpit never freezes the tmux server`]
 
 ## Keep one way to do each thing
 

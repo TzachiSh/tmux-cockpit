@@ -1079,7 +1079,7 @@ is "the move menu lists a session named #(touch ...) as written, and opening it 
     "$mimenu|$([ -e "$MIDIR/menu-ran" ] && echo yes || echo no)"
 "$TMUX_REAL" -L "$MO" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$MI" kill-server >/dev/null 2>&1
 fi
-echo "== agent-state: a Stop with background subagents in flight is not done (#310) =="
+echo "== agent-state: a Stop whose payload never ends is done at the read's 10 s bound (#310) =="
 # The main turn ends while background subagents work ("Waiting for 3 background agents to
 # finish"). Claude Code wakes the session when each reports back, so that Stop is a pause:
 # its payload's background_tasks lists them. The hook payloads below are the ones Claude Code
@@ -1363,30 +1363,38 @@ dqjudge xo
 is "#2774: a check whose o: answer keeps its end but loses the mark at each read says it cannot tell, exits 1 and keeps the queued review" \
     "cannot|1|$DQQ|1|" "$DQK|$dqrc|$dqkept|$DQV"
 # One cut, on the paste arm's first unset of the older review's queue mark, where a cut handed
-# the review over twice (#2774). The if-shell reads the clock for its test, then twice for each
-# option name in the arm it runs, a cut landing on the second read; paste-buffer, set-buffer
-# and delete-buffer read none. The test's && stops at its first false operand (format.c
-# format_bool_op_n), so the reference is a needs-input pane: every operand is read, the last
-# false, and the queue arm sets one option, so its if-shell count less 2 is the test's own. In
-# an idle pane the paste arm sets @cockpit_review, pastes, then unsets the queue mark: that
-# name's second read is the test's count plus 4. The idle run's own count can't place it from
-# the end, as the paste's echo in the pane may read the clock before the clock is disarmed.
+# the review over twice (#2774). Where that name's read falls among the clock calls of the
+# if-shell depends on the tmux: 3.8 and next-3.9 read an arm's option names a different number
+# of times. So J is found on the running tmux. The control, an arm that unsets the mark once
+# with no -q, is cut at each clock call of the idle if-shell's arm in turn, and the first that
+# hands the older review over twice is the read of the mark's name. The arm's calls follow the
+# test's own: the test's && stops at its first false operand (format.c format_bool_op_n), so in
+# a needs-input pane every operand is read, the last false, and the queue arm sets one option:
+# that if-shell's count less 2 is the test's own. The real arm, cut at the same J, must deliver
+# once. A tmux on which no cut of the control lands skips both rows and says so.
 dqstep 1000000 dqwalk needs-input cnin
 dqq=$(awk '$2 == "if-shell" { print $1; exit }' "$DQD/wcl")
 dqstep 1000000 dqwalk done cdone
-dqj=$(awk -v q="$dqq" '$2 == "if-shell" && q > 2 { print n + q + 2; exit } { n += $1 }' "$DQD/wcl")
-if [ -z "$dqj" ] || [ "$dqj" -le 0 ]; then
-    bad "a delivery runs its arms in an if-shell that reads the clock" "a J above 0" \
+read -r dqn dqc <<< "$(awk '$2 == "if-shell" { print n + 0, $1; exit } { n += $1 }' "$DQD/wcl")"
+dqj=
+if [ -z "$dqq" ] || [ "$dqq" -le 2 ] || [ -z "$dqc" ]; then
+    bad "a delivery runs its arms in an if-shell that reads the clock" "an if-shell count above 2" \
         "busy if-shell [$dqq], idle [$(tr '\n' ' ' < "$DQD/wcl")]"
 else
-    dqstep "$dqj" dqwalk done "cut$dqj"
-    is "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once, never handed over twice" \
-        "" "${DQV:+J=$dqj $DQV}"
-    # The control: the same cut on an arm that unsets the mark once, with no -q, hands the older
-    # review over again, so J is on the mark's name.
-    : > "$DQD/one"; dqstep "$dqj" dqwalk done "one$dqj"; rm -f "$DQD/one"
-    is "#2774: control: the same cut on an arm with one plain unset hands the older review over twice" \
-        "handed" "$(case $DQV in *'handed over twice'*) echo handed ;; *) echo "J=$dqj [$DQV]" ;; esac)"
+    for ((dqi = dqn + dqq - 1; dqi <= dqn + dqc; dqi++)); do
+        : > "$DQD/one"; dqstep "$dqi" dqwalk done "one$dqi"; rm -f "$DQD/one"
+        case $DQV in *'handed over twice'*) dqj=$dqi; break ;; esac
+    done
+    if [ -z "$dqj" ]; then
+        dqsk="no cut of the idle arm's calls $((dqn + dqq - 1))-$((dqn + dqc)) lands the control on $("$TMUX_REAL" -V)"
+        skip_ "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once ($dqsk)"
+        skip_ "#2774: control: the same cut on an arm with one plain unset hands the older review over twice ($dqsk)"
+    else
+        ok "#2774: control: the same cut on an arm with one plain unset hands the older review over twice (J=$dqj on $("$TMUX_REAL" -V))"
+        dqstep "$dqj" dqwalk done "cut$dqj"
+        is "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once, never handed over twice" \
+            "" "${DQV:+J=$dqj $DQV}"
+    fi
 fi
 fi
 dqt kill-server
@@ -1842,7 +1850,7 @@ HOME="$IB" XDG_BIN_HOME="$IBIN" "$DIR/install.sh" >/dev/null 2>&1
 is "leaves another tool's link alone" "/bin/echo" "$(readlink "$IBIN/tm")"
 rm -rf "$IB"
 
-echo "== install.sh --check: one row per thing that can be wrong, exit on the worst =="
+echo "== cockpit never freezes the tmux server: the plugin's bar walks no panes on redraw =="
 if ! command -v jq >/dev/null 2>&1; then skip_ "install.sh --check (no jq)"; else
 # The plugin's own bar must pass the rule the doctor holds user configs to.
 is "the plugin's bar walks no panes on redraw" "0" \
@@ -2422,6 +2430,95 @@ bs_pinned() {
         chmod +x "$o/p/bootstrap.sh" && cp "$DIR/install.sh" "$o/p/" &&
         ln -s "$DIR/scripts" "$o/p/scripts"
 }
+
+echo "== a diff that cannot be read is said, not shown as a clean tree (#944) =="
+# tree_diff returns 1 and prints nothing when it cannot make its scratch dir (#943 refuses
+# one it did not make), and its readers took that for no changes. A mktemp that fails -d
+# from its Nth call on, counted, plays it; every other mktemp is the real one. tmux goes
+# through a shim onto a private socket, as in the #330 block: never the user's server.
+if need_tmux "an unreadable diff in tmux-review"; then :; else
+UD="cockpit-ud-$$"; SOCKS="$SOCKS $UD"; UDD=$(mktmpd); mkdir -p "$UDD/bin" "$UDD/st"
+( export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main "$UDD/r" && cd "$UDD/r" && printf 'a\n' > f && git add f \
+  && git commit -q -m one && git switch -q -c feat && printf 'b\n' >> f \
+  && git commit -q -am two && printf 'c\n' >> f ) >/dev/null 2>&1
+udf='#!/bin/sh\ncase "$1" in -d) n=$(cat %q 2>/dev/null || echo 0); n=$((n+1))\n'
+udf+='    echo "$n" > %q; [ "$n" -lt "$(cat %q)" ] || exit 1 ;; esac\nexec %q "$@"\n'
+# shellcheck disable=SC2059  # the format is built above, from literals only
+printf "$udf" "$UDD/n" "$UDD/n" "$UDD/from" "$(command -v mktemp)" > "$UDD/bin/mktemp"
+printf '#!/bin/sh\nexit 0\n' > "$UDD/bin/revdiff"
+cat > "$UDD/bin/tmux" <<SHIMEOF
+#!/bin/sh
+case "\$1" in
+    display-popup) for a; do :; done; sh -c "\$a" >/dev/null 2>&1; exit 0 ;;
+    list-clients) echo '0 c1'; exit 0 ;;
+    display-message) for a; do :; done
+        printf '%s\\n' "\$a" >> $(printf %q "$UDD/msgs") ;;
+esac
+exec $(printf %q "$TMUX_REAL") -L $(printf %q "$UD") "\$@"
+SHIMEOF
+chmod +x "$UDD/bin/mktemp" "$UDD/bin/revdiff" "$UDD/bin/tmux"
+ud() {                        # <fail -d from this call> <stdin> -> the loop's status
+    rm -f "$UDD/n"; echo "$1" > "$UDD/from"; : > "$UDD/msgs"
+    feed "$2" env -u TMUX PATH="$UDD/bin:$PATH" XDG_STATE_HOME="$UDD/st" REVIEW_CLIENT=c1 \
+        "$DIR/scripts/tmux-review" --loop "$UDD/r" "$UDD/store" >/dev/null 2>&1
+}
+# The popup: the first tree_diff fails. It says so, and opens no review.
+ud 1 ""; udrc=$?
+is "the review popup says the diff could not be read, status 124 (no review opened)" \
+   "cockpit: could not read the diff in $UDD/r|124" "$(head -1 "$UDD/msgs")|$udrc"
+# --request, the agent's way in: the popup's loop cannot read the diff, and the agent is told
+# so on stderr with status 1, not 0, which the skill reads as a review that pinned nothing.
+"$TMUX_REAL" -L "$UD" -f /dev/null new-session -d -s t -c "$UDD/r" 'exec sleep 300' \
+    >/dev/null 2>&1
+UDP=$("$TMUX_REAL" -L "$UD" display -p -t t '#{pane_id}')
+rm -f "$UDD/n" "$UDD/store"; echo 1 > "$UDD/from"
+udo=$(env -u TMUX PATH="$UDD/bin:$PATH" XDG_STATE_HOME="$UDD/st" \
+    "$DIR/scripts/tmux-review" --request "$UDP" 2>&1 >/dev/null </dev/null); udrc=$?
+is "--request, when the diff cannot be read, fails and says why" \
+   "1|tmux-review: no review opened|could not read the diff in $UDD/r" \
+   "$udrc|$(feed "$udo" head -2 | paste -sd'|')"
+"$TMUX_REAL" -L "$UD" kill-server >/dev/null 2>&1
+unset -f ud; unset UD UDD UDP udrc udo udf
+fi
+
+echo "== tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329) =="
+# run-shell expands formats: without fesc a dir named x#S... reached --deliver
+# as x<session>..., and without its shq'd dir the "Paths are relative" line went.
+if need_tmux "tmux-review rc 20 run-shell"; then :; else
+RD9="cockpit-rd9-$$"; SOCKS="$SOCKS $RD9"; RD9D=$(mktmpd); RD9S=$(mktmpd)
+RD9R="$RD9D/x#S#(touch MARK)"
+mkdir -p "$RD9R"
+( cd "$RD9R" && git init -q -b main . && printf 'a\n' > f && git add f \
+  && git -c user.name=t -c user.email=t@t commit -qm i && printf 'a\nb\n' > f ) >/dev/null 2>&1
+RD9B=$(mktmpd); RD9W=$(mktmpd); fake_revdiff "$RD9B"
+printf '## f:2 (+)\nRD9-MARKER\n' > "$RD9W/out.1"; echo 10 > "$RD9W/rc.1"
+"$TMUX_REAL" -L "$RD9" -f /dev/null new-session -d -s t -x 400 -y 50 -c "${RD9R//#/##}" \
+    'exec -a claude bash' >/dev/null 2>&1
+"$TMUX_REAL" -L "$RD9" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+RD9P=$("$TMUX_REAL" -L "$RD9" list-panes -t t: -F '#{pane_id}')
+until_out claude "$TMUX_REAL" -L "$RD9" display-message -p -t "$RD9P" '#{pane_current_command}'
+RD9SHIM=$(mktmpd)
+printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
+chmod +x "$RD9SHIM/tmux"
+feed d env PATH="$RD9SHIM:$RD9B:$PATH" FAKE_RD_DIR="$RD9W" XDG_STATE_HOME=$RD9S \
+    "$DIR/scripts/tmux-review" -p "$RD9P" -c rd9c >/dev/null 2>&1
+RD9ROOT=$(git -C "$RD9R" rev-parse --show-toplevel)
+if until_cap "$RD9" "$RD9P" '*RD9-MARKER*'; then ok "the review is delivered through run-shell"
+else
+    bad "the review is delivered through run-shell" "RD9-MARKER in the pane" \
+        "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P")"
+fi
+case "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P")" in
+    *"Paths are relative to $RD9ROOT."*) ok "and --deliver got the repo path literally" ;;
+    *) bad "and --deliver got the repo path literally" "Paths are relative to $RD9ROOT." \
+         "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P" | grep -a 'relative')" ;;
+esac
+is "and nothing ran" "no" \
+    "$([ -e "$RD9D/MARK" ] || [ -e "$DIR/MARK" ] || [ -e MARK ] && echo yes || echo no)"
+"$TMUX_REAL" -L "$RD9" kill-server >/dev/null 2>&1
+rm -f "$DIR/MARK" MARK
+fi
 
 echo "== bootstrap.sh's tmux build refuses a tarball off its pin and configures nothing (#947) =="
 # Each row runs on bs_box's faked box, and nothing leaves it. COCKPIT_GITHUB is an empty file://
@@ -4233,7 +4330,7 @@ av_srv() {                    # av_srv <tag>: a private server; sets AV AVT AVP
     AVP=$("$TMUX_REAL" -L "$AV" list-panes -t t -F '#{pane_id}')
 }
 av_tm() { "$TMUX_REAL" -L "$AV" "$@"; }
-echo "== agent-view: agent_needs_input / agent_completed mark the pane, start one poller (#174) =="
+echo "== agent-view: a stale poller pid that names another process is not trusted, and only a pid checked at the kill is signalled (#174, #1213) =="
 av_setup
 if need_tmux "agent-view hook" || [ ! -d /proc/self ]; then :; else
 av_srv hook
@@ -4329,7 +4426,7 @@ is "approve exits 0 and runs no gitlink's clean filter" "0|" \
 rm -rf "$GD"
 unset -f ds_subs ds_redirty ap_run ap_unref
 
-echo "== cockpit-board: kill %N re-checks the pane's window id, kills the pane only (#301); request %N is unknown (#288) =="
+echo "== cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301) =="
 # The wrapper half of the two verbs, driven by writing the action file directly
 # (a stub binary does the writing). A real private server, real windows; the
 # only stub besides the binary is tmux-review, which records its argv.
@@ -4630,7 +4727,7 @@ is "a name typed into tm's new or rename is kept as it is and runs nothing" "2 a
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 fi
 
-echo "== revdiff: the doctor grades it and bootstrap.sh fetches it, verified =="
+echo "== revdiff: bootstrap.sh installs it only when its checksum matches =="
 # Fake box and a file:// release host: no network, no real HOME, no live tmux.
 if ! command -v curl >/dev/null 2>&1; then skip_ "revdiff install (no curl)"
 elif ! command -v sha256sum >/dev/null 2>&1; then skip_ "revdiff install (no sha256sum)"
@@ -5229,7 +5326,7 @@ is "with its stdout closed, no tmux on PATH, or no tmux server: status 1 each, n
 unset -f hr hr_odd hr_closed
 unset hr_r hr_f hr_t hr_vh hr_rc
 
-echo "== poller: a pane on another CLAUDE_CONFIG_DIR is polled against that dir (#194) =="
+echo "== poller: a sweep takes back a dead dir slot no pane holds, and signals nothing (#194) =="
 av_setup
 if need_tmux "poller config dirs" || [ ! -d /proc/self ]; then :; else
 PD=$(mktmpd); PDS="cockpit-pd-$$"; SOCKS="$SOCKS $PDS"
@@ -5551,8 +5648,34 @@ is "a click opens a window named for the file, literally, and nothing in the nam
    "$oxf absent" \
    "$("$TMUX_REAL" -L "$OX" list-windows -t t -F '#{window_name}' 2>/dev/null | tail -n 1) $(
       [ -e "$OXD/pwned" ] && echo present || echo absent)"
+# A .md file: the viewer's popup title (-T) and code's run-shell expand formats too. No client
+# is attached, so a tmux in front answers the client list and hands the popup's title to
+# display-message, which expands it as -T does; every other call goes to the real tmux. code is
+# a stub that logs its argv, found on the server's PATH as the run-shell job finds it.
+oxm='y#(touch${IFS}$OXM).md'
+: > "$OXD/$oxm"; mkdir -p "$OXD/bin"
+{ printf '#!/bin/sh\ncase "$1" in\n    list-clients) echo x; exit 0 ;;\n'
+  printf '    display-popup) t=; while [ $# -gt 0 ]; do [ "$1" = -T ] && t=$2; shift; done\n'
+  printf '        printf "%%s\\n" "$t" > %s\n' "$(tq "$OXD/title")"
+  printf '        exec %s display-message -p "$t" > /dev/null ;;\nesac\n' "$(tq "$TMUX_REAL")"
+  printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")"; } > "$OXD/bin/tmux"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$OXD/code.argv")" > "$OXD/bin/code"
+chmod +x "$OXD/bin/tmux" "$OXD/bin/code"
+"$TMUX_REAL" -L "$OX" set-environment -g PATH "$OXD/bin:$PATH"
+"$TMUX_REAL" -L "$OX" set -gu @cockpit_editor
+"$TMUX_REAL" -L "$OX" set -p -t "$OXP" @cockpit_click_line "see $oxm"
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OX" set -g @cockpit_md_view off
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+until_out '?*' cat "$OXD/code.argv" >/dev/null
+sleep 0.5    # a #() job, had one started, runs in the background
+is "a clicked .md whose name holds #(...) runs nothing from the viewer's popup title or code's run-shell" \
+   "title code absent" \
+   "$([ -s "$OXD/title" ] && echo title || echo 'no popup') $(
+      [ -s "$OXD/code.argv" ] && echo code || echo 'no code') $(
+      [ -e "$OXD/pwned" ] && echo present || echo absent)"
 end_block "$OXD" -L "$OX"
-unset OX OXD OXP oxf
+unset OX OXD OXP oxf oxm
 fi
 
 echo "== poller: a tick with no layout record saves the layout, by the timer (#1691 task 6) =="

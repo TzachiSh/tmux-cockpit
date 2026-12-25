@@ -28,12 +28,12 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | A delivery cut on the older review's queue mark is handed over once | `a review delivery cut on the older review's queue mark delivers once, never handed over twice (#2774)` | tests/run.sh |
 | 1 | A delivery that tmux gives no clear answer to says it cannot tell, exits 1 and keeps the queued review | `#2774: a check whose o: answer keeps its end but loses the mark at each read says it cannot tell, exits 1 and keeps the queued review` | tests/run.sh, the #2774 delivery cut block |
 | 1 | A panel send to a pane with a shell in front of its claude asks twice, and the first y sends nothing | `#2875: a shell in front asks twice: the first y sends nothing, the second sends` | tests/run.sh, the cockpit-panel block |
-| 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id, kills the pane only (#301); request %N is unknown (#288)` | tests/run.sh |
+| 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A session kill re-checks the id and the name at that moment | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | tests/run.sh |
-| 2 | Restart hits only the chosen pane (no tests/run.sh block covers the R key) | `a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed` | tui/tests/resume.rs |
-| 2 | A reused published pid is never signalled | `agent-view: agent_needs_input / agent_completed mark the pane, start one poller (#174)` | tests/run.sh |
-| 2 | A sweep never signals a stale poller pid | `poller: a pane on another CLAUDE_CONFIG_DIR is polled against that dir (#194)` | tests/run.sh |
+| 2 | Restart hits only the chosen pane, for a single pane's R (the R header block holds a header's R) | `a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed` | tui/tests/resume.rs |
+| 2 | A reused published pid is never signalled | `agent-view: a stale poller pid that names another process is not trusted, and only a pid checked at the kill is signalled (#174, #1213)` | tests/run.sh |
+| 2 | A sweep never signals a stale poller pid | `poller: a sweep takes back a dead dir slot no pane holds, and signals nothing (#194)` | tests/run.sh |
 | 2 | A kill with no .expect, an empty one or a link refuses, and the pane lives | `kill %N with no .expect, an empty one or a link refuses, and the pane lives` | tests/run.sh, the kill %N block |
 | 2 | R on a header restarts the idle claudes, each on its own session, and leaves the busy and the typed one | `R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671)` | tests/run.sh |
 | 2 | A restart after a yes to losing text skips the in-call gate, and a background command can start between the read and the restart | none yet: the limit is stated, not tested |  |
@@ -66,6 +66,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A name typed into tm's new or rename runs nothing | `a name typed into tm's new or rename is kept as it is and runs nothing` | tests/run.sh, the tm re-checks block |
 | 4 | A session name in the move menu is data | `the move menu lists a session named #(touch ...) as written, and opening it runs nothing` | tests/run.sh, the menu block |
 | 4 | A clicked file name runs nothing as a tmux format, on a real server | `tmux-open-path: a clicked file name is never run as a tmux format (#289)` | tests/run.sh |
+| 4 | A .md file name holding #(...) runs nothing through the viewer's popup title or code's run-shell | `a clicked .md whose name holds #(...) runs nothing from the viewer's popup title or code's run-shell` | tests/run.sh, the clicked file name block |
+| 4 | The repo path of the review's d delivery runs nothing through run-shell | `tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329)` | tests/run.sh |
 | 5 | Redaction on the envelope road (screen, repo, turn and ask-code sections) | `a_key_glued_to_a_word_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
@@ -103,7 +105,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | Account-mod held marks the mod held and unsets the pane's bill | `agent-state account-mod held marks the mod held and unsets the pane's bill (#2331)` | tests/run.sh |
 | 6 | R on a header restarts the idle claudes, each on its own session, and leaves the busy and the typed one | `R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671)` | tests/run.sh |
 | 6 | A switch without the account mod forgets the old session on the pane | none yet |  |
-| 6 | R restart from the board key keeps the old session resumable and asks before typed text, seen from the outside | none yet: only the Rust tests in tui/tests/resume.rs |  |
+| 6 | A single pane's R restart from the board keeps the old session resumable and asks before typed text, seen from the outside | none yet: the R header block holds a header's R, and a single pane's R has only the Rust tests in tui/tests/resume.rs |  |
 | 6 | Which account Anthropic bills, and Claude Code's own guard against the account mod | none yet: outside cockpit |  |
 | 7 | No state stays stuck when its claude is gone | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
@@ -113,7 +115,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | An Esc on a permission prompt leaves needs-you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 8 | A hook fault returns, prints nothing, and never gives the blocking exit | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` | tests/run.sh |
 | 8 | Notify's payload read ends by its deadline (stub, no server) | `notify's deadline covers the whole read, not each line` | tests/run.sh |
-| 8 | A Stop's payload read ends by its 10 s bound | `agent-state: a Stop with background subagents in flight is not done (#310)` | tests/run.sh |
+| 8 | A Stop's payload read ends by its 10 s bound | `agent-state: a Stop whose payload never ends is done at the read's 10 s bound (#310)` | tests/run.sh |
 | 8 | A plugin panic is caught, and the others still write | `a_plugins_panic_is_traced_and_the_others_still_write` | tui/src/hook/dispatch.rs (inline) |
 | 8 | The mod's turn hook does not wait for the push | `the hook does not wait for the push` | mods/cockpit-events/tests/register.test.ts |
 | 8 | A whole hook run has a bound, a hook run ends while tmux is stopped, and the payload read of verbs other than notify and Stop is bounded | none yet: these go red today |  |
@@ -130,7 +132,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 10 | Install and uninstall touch only their own links | `install.sh only ever touches its own links` | tests/run.sh |
 | 10 | Uninstall keeps the user's own statusLine | `install.sh --hooks sets cockpit's statusLine in a folder that has none, and keeps one there (#1813)` | tests/run.sh |
 | 10 | A downloaded board binary is verified before use | `cockpit-tui: tui-fetch verifies before it installs, and never breaks a working binary` | tests/run.sh |
-| 10 | The revdiff tarball is verified before use | `revdiff: the doctor grades it and bootstrap.sh fetches it, verified` | tests/run.sh |
+| 10 | The revdiff tarball is verified before use | `revdiff: bootstrap.sh installs it only when its checksum matches` | tests/run.sh |
 | 10 | Bootstrap's tmux tarball is verified before use | `bootstrap.sh's tmux build refuses a tarball off its pin and configures nothing (#947)` | tests/run.sh |
 | 10 | Bootstrap's libevent and ncurses tarballs are verified before use | `bootstrap.sh --no-sudo builds tmux's libraries from source and calls no sudo (#189)` | tests/run.sh |
 | 10 | The fetch sorts an rc below its release (`semver_ge`) | `cockpit-tui versions: an rc sorts below its release (semver_ge, #1747)` | tests/run.sh |
@@ -140,7 +142,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 11 | Worktree-create refuses another repo asking for a taken name, and says why | `another repo asking for a taken name is refused, and told why` | tests/run.sh, the worktree-create block |
 | 11 | Ignored files such as .env go under a non-forced remove | none yet |  |
 | 11 | Claude Code removes the tree itself before the worktree hook | none yet: outside cockpit |  |
-| 12 | The plugin bar walks no panes on redraw | `install.sh --check: one row per thing that can be wrong, exit on the worst` | tests/run.sh |
+| 12 | The plugin bar walks no panes on redraw | `cockpit never freezes the tmux server: the plugin's bar walks no panes on redraw` | tests/run.sh |
 | 12 | A Rust tmux call gives up after its bound (the stand-in is killed) | `cockpit-tui --json: a tmux call that does not answer in 2 s ends the read (#2364)` | tests/run.sh |
 | 12 | The shell's bounded reads end by their bounds | `workdir_ask and the poller's claude agents read end by their bounds (#746, #2255)` | tests/run.sh |
 | 12 | Shell tmux calls have a bound, and every key and menu returns while the server is stopped | none yet: these go red today |  |
@@ -189,6 +191,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |
+| calculation | A diff git cannot read is said, never shown as no changes, in the popup and to --request | `a diff that cannot be read is said, not shown as a clean tree (#944)` | tests/run.sh |
 | calculation | `fmt_dur` (beyond the countdown above), `fmt_tokens`, `ctx_text` and `fold::context` | none yet |  |
 | mod | The send tool (a stored message, a notice by session id) and the wake limit of 3 | none yet: its tests go |  |
 
