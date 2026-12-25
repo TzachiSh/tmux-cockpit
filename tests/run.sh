@@ -1224,6 +1224,12 @@ lb=; case "\$1 \$2" in "-u list-buffers"|"list-buffers -F") lb=1 ;; esac
 # calls: a load that exits non-zero, or a check that exits 0 with a line deliver_whole refuses,
 # written here as the test's own rule: each line is b:<name>, o:n or o:q<value>, then \037 and
 # digits.
+# While a file one is there, the if-shell's paste arm unsets the queue mark once, with no -q, as
+# before #2774: the control that shows a cut at J lands on the mark's name.
+if [ "\$1" = if-shell ] && [ -e "$DQD/one" ]; then
+    p=\$(printf '%s' "\$6" | sed 's/set-option -pqu \(-t [^ ]* @cockpit_review_queued\) ; set-option -pqu -t [^ ]* @cockpit_review_queued/set-option -pu \1/')
+    set -- "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
+fi
 if [ -e "$DQD/walk" ] &&
     { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
     w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
@@ -1356,6 +1362,11 @@ else
     dqstep "$dqj" dqwalk done "cut$dqj"
     is "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once, never handed over twice" \
         "" "${DQV:+J=$dqj $DQV}"
+    # The control: the same cut on an arm that unsets the mark once, with no -q, hands the older
+    # review over again, so J is on the mark's name.
+    : > "$DQD/one"; dqstep "$dqj" dqwalk done "one$dqj"; rm -f "$DQD/one"
+    is "#2774: control: the same cut on an arm with one plain unset hands the older review over twice" \
+        "handed" "$(case $DQV in *'handed over twice'*) echo handed ;; *) echo "J=$dqj [$DQV]" ;; esac)"
 fi
 fi
 dqt kill-server
@@ -3681,6 +3692,8 @@ acxpid=$("$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{pane_pid}' 2>/dev/null)
 cat > "$acxd/tm" <<ACXEOF
 #!/bin/sh
 case "\$ACX_MODE:\$*" in
+    cut1:*"\$CUT_ON"*)
+        if [ ! -e $(tq "$acxd/once") ]; then : > $(tq "$acxd/once"); exec $(tq "$acxd/tm1") "\$@"; fi ;;
     cut:*"\$CUT_ON"*)
         if [ ! -e $(tq "$acxd/once") ]; then
             : > $(tq "$acxd/once"); $(tq "$acxd/cutarm") "\$CUT_J"
@@ -3689,7 +3702,21 @@ case "\$ACX_MODE:\$*" in
 esac
 exec $(tq "$TMUX_REAL") "\$@"
 ACXEOF
-chmod +x "$acxd/tm"
+# ACX_MODE cut1: the same cut on the call with the second copy of the file's set dropped, the
+# control that shows the cut lands on the first copy's name.
+cat > "$acxd/tm1" <<ACX1EOF
+#!/bin/bash
+a=() n=0 i=0 w=("\$@")
+while [ "\$i" -lt "\${#w[@]}" ]; do
+    if [ "\${w[i]}" = set-option ] && [ "\${w[i+4]:-}" = @cockpit_bill_file ] && [ \$((n += 1)) = 2 ]; then
+        i=\$((i + 7)); continue
+    fi
+    a+=("\${w[i]}"); i=\$((i + 1))
+done
+$(tq "$acxd/cutarm") "\$CUT_J"
+$(tq "$TMUX_REAL") "\${a[@]}"; rc=\$?; $(tq "$acxd/cutarm") 0; exit "\$rc"
+ACX1EOF
+chmod +x "$acxd/tm" "$acxd/tm1"
 # <name> <value>: the pane's option set, or unset for an empty value
 acx_opt() {
     if [ -n "$2" ]; then "$TMUX_REAL" -L "$ACX" set -p -t "$acxp" "$1" "$2"
@@ -3724,6 +3751,12 @@ acx_set "" "" "" "main 2 3"
 acxout=$(acx_run cut 'set-option -pq' 10)
 is "#2774: a switch through the mod cut on its bill file's name bills the pane and says so" \
     "2|$acxtok||$acxsaid|rc=0" "$(acx_bill)|$acxout"
+# The control: with the file set's second copy dropped, the same cut loses the file, and the
+# switch's read back says so: J=10 is on the first copy's name.
+acx_set "" "" "" "main 2 3"
+acxout=$(acx_run cut1 'set-option -pq' 10)
+is "#2774: control: with the file set's second copy dropped, the same cut loses the file and the switch says so" \
+    "2||file" "$(acx_bill)$(case $acxout in *'file ""'*) echo file ;; esac)"
 fi
 end_block "$acxd" -L "$ACX"
 unset -f acx_opt acx_set acx_bill acx_run
