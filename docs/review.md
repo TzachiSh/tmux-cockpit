@@ -294,6 +294,9 @@ whose agent is blocked on you, so a review you pasted and then forgot is
 still reachable by a keypress instead of by memory. The mark clears the
 moment the agent starts working again (pressing Enter is what fires the
 prompt's hook, which writes `running`), so it never outlives the thing it describes.
+A turn Claude Code starts on its own, such as a prompt queued earlier or a task
+notification, writes `running` at its start too (#2799), so a review pasted
+there and not yet sent loses its mark then.
 
 **A delivery into a busy pane is queued, not refused.** When the target is running or sitting on a
 permission prompt, nothing is pasted: the composed review waits in a tmux buffer, `cockpit-review-N`

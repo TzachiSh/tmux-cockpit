@@ -433,7 +433,14 @@ pub enum Req {
     Gone(String),
     Interrupted,
     InputEnded,
+    /// TeammateIdle's wake: done, or no state, to running, with the review mark and an error kept.
     Wake,
+    /// A main turn's start, cockpit-event's `turn.start` (#2799): running from done, error or no
+    /// state, never over a waiting ask, and the review mark dropped, as entering running does. Error
+    /// too: Claude Code starts a turn on its own after a failed one, an auto continuation once a
+    /// usage limit resets, with no prompt hook, and a prompt queued during a turn runs after its
+    /// Stop with no prompt hook of its own, as its UserPromptSubmit ran at Enter.
+    TurnStart,
     /// UserPromptSubmit: running, after `@cockpit_bg` is unset ([`bg_clear`]).
     Prompt,
     /// SubagentStart: running, but never over a waiting ask with a key (#1403).
@@ -568,7 +575,7 @@ impl Req {
             "off" => Req::Off(None),
             "interrupted" => Req::Interrupted,
             "input-ended" => Req::InputEnded,
-            "wake" => Req::Wake,
+            "turn-start" => Req::TurnStart,
             _ => return None,
         })
     }
@@ -683,8 +690,9 @@ fn kept(pane: &str, opt: &str, want: &str, more: &str) -> Vec<String> {
 }
 
 /// The calls after the guarded call of a running that shows a turn under way with no prompt
-/// (#1565): a review a held Stop handed over ([`Req::Running`]), a teammate's wake ([`Req::Wake`])
-/// and each tool call ([`Req::PreTool`], [`Req::PostTool`]). The ids a held Stop wrote ([`HELD`])
+/// (#1565): a review a held Stop handed over ([`Req::Running`]), a teammate's wake ([`Req::Wake`]),
+/// a main turn's start ([`Req::TurnStart`], which may call no tool, #2799) and each tool call
+/// ([`Req::PreTool`], [`Req::PostTool`]). The ids a held Stop wrote ([`HELD`])
 /// must not outlive it into that turn, where the poller would take a task's kill for the turn's
 /// end ([`held_ended`]). The ids alone: a subagent's tool calls run while the count holds its pane
 /// against the idle prompt. Outside the guard, as a held pane reads running and the guard refuses
@@ -958,11 +966,12 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 /// byte for byte, which the pin rows hold, for each verb a hook still sends.
 /// - running is refused when the pane already reads running, and drops the review mark, as entering
 ///   running means a turn started. wake lifts done, or no state, to running and keeps the mark.
+///   turn-start lifts done, error or no state to running and drops the mark (#2799).
 ///   Prompt is running after [`bg_clear`]. SubagentStart is running, refused over needs-input that
 ///   holds an ask's key, as only a call of the agent that asked ends that ask (#1403). PreTool and
 ///   PostTool are running that ends such an ask only on its key ([`keyed`], [`ask_test`]).
-///   Running, wake, PreTool and PostTool also unset the held task ids ([`ids_clear`]), as each
-///   shows a turn under way (#1565).
+///   Running, wake, turn-start, PreTool and PostTool also unset the held task ids ([`ids_clear`]),
+///   as each shows a turn under way (#1565).
 /// - needs-input is the poller's call ([`needs_call`]): refused when already waiting, with the
 ///   stamp. A Notification's Notice is that call too.
 /// - A Notification's Idle is off's unset, refused on done, needs-input and error, and while a task
@@ -975,7 +984,7 @@ pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) ->
 ///   (#1330). input-ended is interrupted's, only over needs-input whose ask's key is the main
 ///   thread's, `/<tool>` (#1332, #1403).
 /// - Every state but needs-input clears the stamp, and every one that leaves a turn or ends it
-///   (running, wake, off, interrupted, input-ended, idle) drops the ask and its key.
+///   (running, wake, turn-start, off, interrupted, input-ended, idle) drops the ask and its key.
 ///
 /// `mark` is the state write's place among the marked calls of its tmux call ([`mark_clause`],
 /// #2719), none for no mark.
@@ -1033,6 +1042,10 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::PreTool(c) => (keyed(&ask_test(c, None)), running(pane, mark)),
         Req::PostTool(c, t) => (keyed(&ask_test(c, Some(t))), running(pane, mark)),
         Req::Wake => ("#{?#{@panestate},#{==:#{@panestate},done},1}".into(), set("running")),
+        Req::TurnStart => (
+            "#{?#{@panestate},#{m/r:^(done|error)$,#{@panestate}},1}".into(),
+            running(pane, mark),
+        ),
         Req::Error | Req::Failed(_) => ("#{?#{m/r:^(error|needs-input)$,#{@panestate}},0,1}".into(), set("error")),
         Req::Done | Req::Stopped => (DONE_WHEN.into(), set("done")),
         Req::Killed(ids) => (
@@ -1077,7 +1090,11 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
     match r {
         Req::Done => subs_clear(pane).into_iter().chain(call).collect(),
         Req::Prompt => bg_clear(pane).into_iter().chain(call).collect(),
-        Req::Running | Req::Wake | Req::PreTool(_) | Req::PostTool(..) => call.into_iter().chain(ids_clear(pane)).collect(),
+        // SubagentStart stays out: a teammate beside a held shell fires it too, and unsetting the
+        // ids there would leave the pane on running once that shell is stopped (#1565).
+        Req::Running | Req::Wake | Req::TurnStart | Req::PreTool(_) | Req::PostTool(..) => {
+            call.into_iter().chain(ids_clear(pane)).collect()
+        }
         Req::Failed(limit) => call.into_iter().chain(auto_part(pane, *limit)).collect(),
         Req::Stopped => subs_clear(pane).into_iter().chain(call).chain(auto_part(pane, false)).collect(),
         Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
@@ -1238,7 +1255,9 @@ pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u
 fn sets(r: &Req) -> Option<&'static str> {
     match r {
         Req::NeedsInput | Req::Asked(_) | Req::Notice(_) | Req::Relayed { msg: Some(_), .. } => Some("needs-input"),
-        Req::Running | Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Wake => Some("running"),
+        Req::Running | Req::Prompt | Req::SubagentStart | Req::PreTool(_) | Req::PostTool(..) | Req::Wake | Req::TurnStart => {
+            Some("running")
+        }
         Req::Error | Req::Failed(_) => Some("error"),
         Req::Done | Req::Stopped => Some("done"),
         _ => None,
@@ -1573,7 +1592,7 @@ pub fn main(args: &[String]) -> i32 {
         },
         _ => {
             out::err_line(
-                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|wake %N",
+                "usage: cockpit-tui state recount %N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start %N",
             );
             2
         }
@@ -1682,7 +1701,7 @@ mod tests {
             assert!(size(&with) - size(&without) < 100, "{r:?}: {} over {}", size(&with), size(&without));
             assert!(size(&with) < 12_400, "{r:?}: {} bytes", size(&with));
         }
-        for r in [Req::Running, Req::Wake, Req::Done, Req::Error, Req::NeedsInput] {
+        for r in [Req::Running, Req::Wake, Req::TurnStart, Req::Done, Req::Error, Req::NeedsInput] {
             let c = request_call("%3", r.clone(), Some(7), Some(0));
             assert!(size(&c) < 12_400, "{r:?}: {} bytes", size(&c));
         }
@@ -1998,6 +2017,7 @@ mod tests {
         let relayed = Req::Relayed { msg: None, view: true };
         for r in [
             Req::Wake,
+            Req::TurnStart,
             Req::Running,
             Req::NeedsInput,
             Req::Error,
@@ -2143,7 +2163,8 @@ mod tests {
     }
 
     /// #1565: a running that shows a turn under way with no prompt, a review a held Stop handed
-    /// over, a teammate's wake or a tool call, unsets the held ids after its guarded call, in the
+    /// over, a teammate's wake, a main turn's start (turn-start, #2799) or a tool call, unsets the
+    /// held ids after its guarded call, in the
     /// hook's own call too, so the poller never takes a task's kill for that turn's end. The count
     /// stays: a subagent's tool calls run while it holds the pane.
     #[test]
@@ -2165,6 +2186,7 @@ mod tests {
         for r in [
             Req::Running,
             Req::Wake,
+            Req::TurnStart,
             Req::PreTool(Caller::Main),
             Req::PostTool(Caller::Main, "Bash".into()),
         ] {
@@ -2350,15 +2372,28 @@ mod tests {
             ("off", Req::Off(None)),
             ("interrupted", Req::Interrupted),
             ("input-ended", Req::InputEnded),
-            ("wake", Req::Wake),
+            ("turn-start", Req::TurnStart),
         ] {
             assert_eq!(Req::of(w), Some(r), "{w:?}");
         }
-        for w in ["notify", "recount", "Running", "input_ended", ""] {
+        for w in ["notify", "recount", "Running", "input_ended", "wake", ""] {
             assert_eq!(Req::of(w), None, "{w:?}");
         }
         assert_eq!(main(&[String::from("running"), String::from("3")]), 2);
         assert_eq!(main(&[String::from("running")]), 2);
+    }
+
+    /// #2799: turn-start lifts done, error or no state, and leaves running and a waiting ask. Its
+    /// body is running's, which drops the review mark, then the stamp and the ask cleared.
+    #[test]
+    fn turn_start_lifts_done_error_or_none_and_drops_the_review_mark() {
+        let body = format!("{}{}{}", running("%3", None), since_clear("%3"), ask_unset("%3"));
+        let when = "#{?#{@panestate},#{m/r:^(done|error)$,#{@panestate}},1}";
+        let c = request_call("%3", Req::TurnStart, None, None);
+        let g = guard("%3", when, &format!("{}{}", quoted(&body), tail("%3")));
+        assert_eq!(c[..g.len()], g[..]);
+        assert_eq!(c[g.len()..], ids_clear("%3")[..], "then the held ids' unset (#1565)");
+        assert!(body.contains("set-option -pqu -t %3 @cockpit_review"), "{body}");
     }
 
     /// interrupted and input-ended have no hook, so no pin row: interrupted runs from any state and

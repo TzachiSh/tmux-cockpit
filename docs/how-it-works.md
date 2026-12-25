@@ -118,8 +118,9 @@ killed line, the poller writes what a `Stop` with nothing held writes: `done`,
 the count and the ids unset, and auto mode's `account-auto`. The write runs only
 while the pane still holds those ids and is not `done`, `needs-input` or
 `error`, so a prompt or a `Stop` that came since keeps the pane as it is. A turn
-that starts with no prompt, at a tool call, a teammate's wake or a review the
-held `Stop` hands over, unsets the ids too (see [Subagent
+that starts with no prompt, at a tool call, a teammate's wake, a main turn's
+start with the mod (#2799) or a review the held `Stop` hands over, unsets the
+ids too (see [Subagent
 count](reference/states.md#subagent-count)). A held id with a line of another
 status leaves the pane `running`, and the poller logs it in `tui.log` once.
 
