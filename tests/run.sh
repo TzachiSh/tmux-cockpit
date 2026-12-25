@@ -1464,6 +1464,49 @@ optui_setup() {
 }
 
 # group: etmux
+echo "== git.sh: a diff never asks a submodule for its status, so one that hangs holds nothing (#2887) =="
+# A stand-in git first on PATH sleeps 30 s for the subcommand $GBD/mode names, after it logs its
+# pid, and runs the real git for every other call. add and diff-index start a
+# "git status --porcelain=2" in each dirty submodule from git's exec path, so the stand-in goes
+# there too (GIT_EXEC_PATH=$GBD/bin), and that child is the one that sleeps. The add row is the
+# control: the hang is reached, and the bound kills git with its child. git() gives diff
+# --ignore-submodules=dirty (#2887), so a diff asks no submodule for its status: the hang never
+# starts. The sleeps are waited for with pids_gone, and none is signalled here.
+GBD=$(cd "$(mktmpd)" && pwd -P)
+mkdir -p "$GBD/bin"
+gb_git=$(command -v git)
+cat > "$GBD/bin/git" <<GBEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$GBD/calls"
+read -r gb_m < "$GBD/mode"
+case " \$* " in *" \$gb_m "*)
+    printf '%s\n' "\$\$" >> "$GBD/pids"; exec sleep 30 ;;
+esac
+exec "$gb_git" "\$@"
+GBEOF
+chmod +x "$GBD/bin/git"
+git -C "$GBD" init -q -b main s
+git -C "$GBD/s" init -q -b main sub
+printf 'a\n' > "$GBD/s/sub/f"
+git -C "$GBD/s/sub" add f
+git -C "$GBD/s/sub" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm s
+git -C "$GBD/s" add sub 2> /dev/null
+git -C "$GBD/s" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm s
+printf 'b\n' > "$GBD/s/sub/f"
+gb_sm() {                     # <git args...> -> rc|stderr|pids left, git() at a 1 s tree bound
+    printf '%s\n' --porcelain=2 > "$GBD/mode"; rm -f "$GBD/pids"
+    # shellcheck disable=SC2034  # GIT_BOUND and GIT_BOUND_TREE are read by git.sh's git_bound
+    ( PATH="$GBD/bin:$PATH"; export GIT_EXEC_PATH="$GBD/bin"; . "$DIR/scripts/lib/git.sh"
+      GIT_BOUND=1 GIT_BOUND_TREE=1
+      git -C "$GBD/s" "$@" > /dev/null 2> "$GBD/err"; printf '%s|%s|' "$?" "$(cat "$GBD/err")" )
+    pids_gone "$GBD/pids" 3 sleep
+}
+is "#2572: an add whose submodule status hangs is killed at its bound with that child" \
+   "124|git.sh: git add timed out after 1 s|" "$(gb_sm add -A)"
+is "#2572: a diff never asks a submodule for its status, so one that hangs holds nothing" \
+   "0||started 0" "$(gb_sm diff)started $(grep -c . "$GBD/pids" 2> /dev/null || echo 0)"
+rm -rf "$GBD"; unset GBD gb_git
+
 echo "== tmux-open-path: the editor command survives odd filenames =="
 optui_setup
 # open_one built a shell string by wrapping the path in single quotes. A path
@@ -2267,6 +2310,82 @@ case "$(cat "$GHM" 2>/dev/null)" in *fsmon*) ok "the planted config fires under 
 rm -f "$GHM"
 tdiff "$GH/r" </dev/null >/dev/null 2>&1
 is "and nothing it names runs under tree_diff" "" "$(cat "$GHM" 2>/dev/null)"
+# #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
+# which runs each through git(). The real revdiff in a private pane, on the repo above with a
+# smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
+# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte. The embedded file
+# changes at its size under an old mtime, so a
+# git status inside that repo hashes it through its filter. CI installs no revdiff: there these
+# rows skip.
+if ! command -v revdiff >/dev/null 2>&1; then
+    skip_ "#2887: a review's revdiff runs nothing the repo's config names (no revdiff on PATH)"
+elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names"; then :; else
+    GHS="cockpit-rgc-$$"; SOCKS="$SOCKS $GHS"; mkdir -p "$GH/s"; : > "$GH/s/comments.md"
+    printf '#!/bin/sh\necho smudge >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/smudge"
+    printf '#!/bin/sh\necho hook >> %s\n' "$(tq "$GHM")" > "$GH/r/hk/post-index-change"
+    printf '#!/bin/sh\necho embclean >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/embclean"
+    chmod +x "$GH/smudge" "$GH/r/hk/post-index-change" "$GH/embclean"
+    git -C "$GH/r" config filter.evil.smudge "$GH/smudge"
+    ghn=$(printf 'n\377')
+    ( cd "$GH/r" && git init -q emb && cd emb && printf 'a\n' > e \
+      && printf '* filter=embf\n' > .gitattributes \
+      && git add -A && git -c user.name=t -c user.email=t@t commit -qm i \
+      && git config filter.embf.clean "$GH/embclean" && printf 'b\n' > e && touch -d 2001-01-01 e \
+      && cd .. && git add emb && printf 'f.txt diff=%s\n' "$ghn" >> .gitattributes \
+      && git config "diff.$ghn.textconv" "$GH/textconv" \
+      && git -c user.name=t -c user.email=t@t -c filter.evil.clean= -c filter.evil.required=false \
+             commit -qm emb -- emb .gitattributes
+    ) </dev/null >/dev/null 2>&1
+    printf 'cockpit-shown-2887\n' >> "$GH/r/f.txt"
+    "$TMUX_REAL" -L "$GHS" -f /dev/null new-session -d -s t -x 160 -y 40 -c "$GH/r" \
+        'exec sleep 3600' >/dev/null 2>&1
+    gh_run() {                # <command> <done file> -> the pane that runs it, then writes its status
+        "$TMUX_REAL" -L "$GHS" new-window -P -F '#{pane_id}' -d -t t: -c "$GH/r" \
+            "$1; echo \$? > $(tq "$2"); exec sleep 3600"
+    }
+    gh_key() { "$TMUX_REAL" -L "$GHS" send-keys -t "$1" "$2" >/dev/null 2>&1; }
+    # The control: revdiff alone runs the repo's fsmonitor. Its q, once that fired, and the wait
+    # for its end keep a late plant out of the rows after it.
+    rm -f "$GHM"; ghp=$(gh_run revdiff "$GH/rd.rc")
+    POLLS=300 until_out '*fsmon*' cat "$GHM"; gh_key "$ghp" q
+    POLLS=300 until_out '[0-9]*' cat "$GH/rd.rc"
+    is "#2887: the planted config fires under the real revdiff alone" "fsmon" \
+       "$(grep -m1 -x fsmon "$GHM" 2>/dev/null)"
+    rm -f "$GHM"
+    ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/r") $(tq "$GH/s/comments.md")" \
+        "$GH/rv.rc")
+    ghs=no
+    POLLS=300 until_out '*cockpit-shown-2887*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+        ghs=yes
+    gh_key "$ghp" q
+    POLLS=300 until_out '*any other key leaves*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp"
+    gh_key "$ghp" l
+    POLLS=300 until_out '[0-9]*' cat "$GH/rv.rc"
+    is "#2887: a review's revdiff still shows the text file's change" "yes" "$ghs"
+    is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
+    is "and nothing either repo's config names ran: fsmonitor, textconv, filters, hooks" "" \
+       "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
+    # A filter driver whose name is not UTF-8 cannot be blanked the same way on every system (a
+    # timeout with a UTF-8 argument parser refuses the argument), so git.sh refuses its repo: in a
+    # repo of its own, the review exits 125, says why, and runs none of it.
+    ( cd "$GH" && mkdir q && cd q && git init -q -b main . && printf 'a\n' > g.txt \
+      && printf 'g.txt filter=%s\n' "$ghn" > .gitattributes \
+      && git add -A && git -c user.name=t -c user.email=t@t commit -qm i && printf 'b\n' >> g.txt \
+      && git config "filter.$ghn.clean" "$GH/embclean" ) </dev/null >/dev/null 2>&1
+    rm -f "$GHM"; mkdir -p "$GH/sq"; : > "$GH/sq/comments.md"
+    ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/q") $(tq "$GH/sq/comments.md") 2>&1" \
+        "$GH/rq.rc")
+    POLLS=300 until_out '[0-9]*' cat "$GH/rq.rc"
+    is "#2887: a repo whose filter driver name is not UTF-8 is refused: exit 125" "125" \
+       "$(cat "$GH/rq.rc" 2>/dev/null)"
+    ghs=no
+    POLLS=300 until_out '*filter driver name is not valid UTF-8*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+        ghs=yes
+    is "and it says why, in its own words" "yes" "$ghs"
+    is "and nothing that repo's config names ran" "" "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
+    unset -f gh_run gh_key; unset ghp ghs ghn
+    end_block "$GH" -L "$GHS"
+fi
 
 # bs_box <dir>: a faked box for bootstrap.sh (#947). HOME is <dir>/h: every plugin is cloned
 # already and ~/.tmux.conf loads cockpit, so the plugins and config steps act on nothing.
@@ -3150,6 +3269,84 @@ is "and the pane and its window id, not the shared name, as .expect, 0600" "${KB
     "$(cat "$KA/act.expect" 2>/dev/null) $(stat -c %a "$KA/act.expect" 2>/dev/null)"
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
+echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
+# The real wrapper and binary on a private server, from the key: R on the header of session h, y on
+# its question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
+# bash named claude holding a session of its own, its transcript under the account .claude-2 in the
+# block's HOME, and its hooks' marks: h:1 and h:2 are done, h:1 with a draft mark of 0 and h:2 with
+# none, so a yes to its unsent text goes with it; h:3 runs a turn, and h:4 is done with a mark of 1,
+# typed text. The claude a restart starts, COCKPIT_CLAUDE, writes its arguments and the new
+# claude's mark, as its SessionStart would, and waits. The board opens in a session of its own.
+if need_tmux "R on a session header"; then :; else
+RH="cockpit-rh-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
+mkdir -p "$RHD/state" "$RHD/managed" "$RHD/w" "$RHD/.claude-2"
+cp /bin/bash "$RHD/claude"
+printf '%s\n' 'sleep 3600; :' > "$RHD/hold.sh"
+printf '%s\n' '#!/bin/sh' "printf '%s\\n' \"\$*\" > $(tq "$RHD")/resumed-\"\${TMUX_PANE#%}\"" \
+    "$(tq "$TMUX_REAL") -S \"\${TMUX%%,*}\" set-option -p -t \"\$TMUX_PANE\" @cockpit_claude_pid 9:99" \
+    'exec sleep 3600' > "$RHD/zzclaude"
+chmod +x "$RHD/zzclaude"
+rhslug=$(printf '%s' "$RHD/w" | sed 's/[^A-Za-z0-9-]/-/g')
+mkdir -p "$RHD/.claude-2/projects/$rhslug"
+"$TMUX_REAL" -L "$RH" -f /dev/null new-session -d -s h -x 120 -y 40 'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$RH" new-session -d -s b -x 120 -y 40 'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$RH" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" \; set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+rh_mark() {                   # <pane>: its claude as @cockpit_claude_pid names it, <pid>:<start>
+    local pid s rhf
+    pid=$("$TMUX_REAL" -L "$RH" display -p -t "$1" '#{pane_pid}' 2>/dev/null)
+    s=$(cat "/proc/$pid/stat" 2>/dev/null); s=${s##*) }
+    read -ra rhf <<< "$s"
+    printf '%s:%s' "$pid" "${rhf[19]:-}"
+}
+RHP=() RHS=()
+for n in 1 2 3 4; do
+    p=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t h: -c "$RHD/w" \
+        "exec $(tq "$RHD/claude") $(tq "$RHD/hold.sh")")
+    until_out claude "$TMUX_REAL" -L "$RH" display -p -t "$p" '#{pane_current_command}' >/dev/null
+    s="0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6$n"
+    : > "$RHD/.claude-2/projects/$rhslug/$s.jsonl"
+    "$TMUX_REAL" -L "$RH" set -p -t "$p" @cockpit_session "$s" \; set -p -t "$p" @panestate done \; \
+        set -p -t "$p" @cockpit_cfg "$RHD/.claude-2" \; set -p -t "$p" @cockpit_resume_dir "$RHD/w" \; \
+        set -p -t "$p" @cockpit_claude_pid "$(rh_mark "$p")" >/dev/null 2>&1
+    RHP+=("$p") RHS+=("$s")
+done
+"$TMUX_REAL" -L "$RH" set -p -t "${RHP[0]}" @cockpit_draft "0 $(rh_mark "${RHP[0]}")" \; \
+    set -p -t "${RHP[2]}" @panestate running \; \
+    set -p -t "${RHP[3]}" @cockpit_draft "1 $(rh_mark "${RHP[3]}")" >/dev/null 2>&1
+rhpid() { "$TMUX_REAL" -L "$RH" display -p -t "$1" '#{pane_pid}' 2>/dev/null; }
+rhran() { [ -e "$RHD/resumed-${1#%}" ] && echo yes || echo no; }
+RHWAS=("$(rhpid "${RHP[0]}")" "$(rhpid "${RHP[1]}")" "$(rhpid "${RHP[2]}")" "$(rhpid "${RHP[3]}")")
+RHENV="env HOME=$(tq "$RHD") XDG_STATE_HOME=$(tq "$RHD/state") COCKPIT_MANAGED_DIR=$(tq "$RHD/managed") \
+COCKPIT_CLAUDE=$(tq "$RHD/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") COCKPIT_LOG=$(tq "$RHD/tui.log")"
+RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
+    "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
+rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
+until_cap "$RH" "$RHW" '*board · 4 agents*' || bad "the board opens on four claudes" "board · 4 agents" "$(rh_cap)"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" g R
+rhask="R on the header asks about its two idle claudes and counts the busy one"
+if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
+    case "$(rh_cap)" in
+        *'1 busy'*) ok "$rhask" ;;
+        *) bad "$rhask" "Skipped: 1 busy, ..." "$(rh_cap)" ;;
+    esac
+else
+    bad "$rhask" "Restart 2 idle claudes in h? ..." "$(rh_cap)"
+fi
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
+POLLS=300 until_cap "$RH" "$RHW" '*2 of 2 restarted*' ||
+    bad "y restarts both, and the board comes back with the note" "✓ cockpit: 2 of 2 restarted" "$(rh_cap)"
+rhnew() { [ "$(rhpid "$1")" != "$2" ] && echo new || echo same; }
+is "the two idle claudes each run a new process, resumed on their own sessions" \
+    "new new|--resume ${RHS[0]}|--resume ${RHS[1]}" \
+    "$(rhnew "${RHP[0]}" "${RHWAS[0]}") $(rhnew "${RHP[1]}" "${RHWAS[1]}")|$(cat "$RHD/resumed-${RHP[0]#%}" 2>/dev/null)|$(cat "$RHD/resumed-${RHP[1]#%}" 2>/dev/null)"
+is "the busy one and the one with typed text run as they ran" "${RHWAS[2]} ${RHWAS[3]}|no no" \
+    "$(rhpid "${RHP[2]}") $(rhpid "${RHP[3]}")|$(rhran "${RHP[2]}") $(rhran "${RHP[3]}")"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" q
+"$TMUX_REAL" -L "$RH" kill-server >/dev/null 2>&1
+unset RHW RHENV
+fi
+
 echo "== cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean =="
 # The panel is the one wrapper that writes into a pane, so it is driven for real:
 # a fake claude, a target running cat, the panel in a second window, send-keys.
@@ -3248,6 +3445,13 @@ pn_insert() {                 # i, then the panel gone
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
     pn_gone "$PNB"
 }
+pn_refuse() {                 # i on a send the panel refuses: its box closed with ^C, and the log's line
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+    until_cap "$PN" "$PNB" '*not sent*' >/dev/null
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
+    pn_gone "$PNB"
+    grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
+}
 pn_hooked_go "$PND/flip-a"
 pn_set @cockpit_dir "$PNF2"
 pn_insert
@@ -3259,11 +3463,11 @@ pn_hooked_go "$PND/flip-b"
 until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: the claude hands its terminal to a sleep" "sleep" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-pn_insert
+pn_refuse >/dev/null
 is "#2875: a program the claude opened in front of it gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
 pn_hooked_go "$PND/flip-c"
 pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
-pn_insert
+pn_refuse >/dev/null
 is "#2875: a new session of that claude, as /clear starts, gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
 # The same claude stopped with ^Z, a shell in front: what is pasted then would run in the shell.
 pn_jobbed() {                 # PNA: an interactive bash running such a claude as its job
@@ -3285,7 +3489,7 @@ pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-pn_insert
+pn_refuse >/dev/null
 is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 # A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
@@ -3316,7 +3520,7 @@ pn_unsent() {                 # the unsent buffers of PNA, one name a line
 pn_go 'exec cat' 'say hi' pn_plain ||
     bad "the panel reaches its result view (a refused send)" "i insert" "$(pn_cap)"
 pn_set @cockpit_dir "$PNF2"
-pn_insert >/dev/null
+pn_refuse >/dev/null
 PNU=$(pn_unsent)
 is "#2875: a refused send's text lands in a tmux buffer of its own" "0|panel says hi" \
     "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
@@ -3337,6 +3541,22 @@ PNU=$(pn_unsent)
 is "#2875: a popup torn down while the send is checked keeps the text in a tmux buffer" \
     "0|panel says hi" \
     "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# #2875: a refused send opens a box over its text. With a shell in front of the claude,
+# the first y only arms the box, and the second sends.
+pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
+    bad "the panel reaches its result view (a shell in front, the box)" "i insert" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
+until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+until_cap "$PN" "$PNB" '*y again sends it all the same*' >/dev/null
+PNC=$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
+is "#2875: a shell in front asks twice: the first y sends nothing, the second sends" "0|1" \
+    "$PNC|$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
 pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "i insert" "$(pn_cap)"
@@ -3356,8 +3576,7 @@ for i in $(seq 1 "$POLLS"); do
     [ "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')" = sleep ] && break
     sleep 0.1
 done
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-pn_gone "$PNB"
+pn_refuse >/dev/null
 is "a pane that stopped running what was captured gets nothing" "0" \
     "$(pn_count "$PNA" 'panel says hi')"
 "$TMUX_REAL" -L "$PN" kill-server >/dev/null 2>&1

@@ -508,13 +508,27 @@ fn a_dirty_tree_refusal_is_gits_own_words_and_switches_nothing() {
     assert_eq!(std::fs::read_to_string(r.0.join("a")).unwrap(), "dirty\n");
 }
 
+/// No `-c` can blank a driver named with `=` (#331), nor one whose name is not valid UTF-8
+/// and so read lossily names another (#2896): either refuses the switch.
 #[test]
-fn a_filter_driver_named_with_an_equals_sign_refuses_the_switch() {
-    let (r, _rm) = act_repo();
-    git(&r.0, "2020-01-01T00:00:00Z", &["config", "filter.a=b.smudge", "true"]);
-    let want = Err(cockpit_tui::data::gitsafe::REFUSAL.to_string());
-    assert_eq!(branch::act(r.s(), b"switch conf"), want);
-    assert_eq!(branches::current(r.s()).unwrap(), "main");
+fn a_filter_driver_named_with_an_equals_sign_or_not_utf8_refuses_the_switch() {
+    use cockpit_tui::data::gitsafe::{REFUSAL, REFUSAL_UTF8};
+    use std::os::unix::ffi::OsStrExt;
+    for (key, want) in [(&b"filter.a=b.smudge"[..], REFUSAL), (&b"filter.\xff.smudge"[..], REFUSAL_UTF8)] {
+        let (r, _rm) = act_repo();
+        let key = std::ffi::OsStr::from_bytes(key);
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(&r.0)
+            .arg("config")
+            .arg(key)
+            .arg("true")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git config {key:?}: {}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(branch::act(r.s(), b"switch conf"), Err(want.to_string()), "{key:?}");
+        assert_eq!(branches::current(r.s()).unwrap(), "main", "{key:?}");
+    }
 }
 
 #[test]
