@@ -1449,6 +1449,17 @@ printf 'edit\n' >> "$WCCACHE/cockpit-wt/old/f"
 wr_run "$WCCACHE/cockpit-wt/old"
 [ -d "$WCCACHE/cockpit-wt/old" ] && ok "a dirty tree is kept" ||
     bad "a dirty tree is kept" "kept" "removed"
+# An untracked file is work too, even in a repo that set status.showUntrackedFiles=no, a git
+# setting that hides it from git's own clean check in worktree remove.
+wc_run '{"session_id":"s","cwd":"'"$WCREPO"'","hook_event_name":"WorktreeCreate","name":"feat-x"}' >/dev/null
+git -C "$WCREPO" config status.showUntrackedFiles no
+printf 'new\n' > "$WCCACHE/cockpit-wt/feat-x/new"
+wr_run "$WCCACHE/cockpit-wt/feat-x"
+is "a tree holding only an untracked file is kept, file and all, whatever git's settings say" \
+    "kept|new|untracked" \
+    "$([ -d "$WCCACHE/cockpit-wt/feat-x" ] && echo kept)|$(cat "$WCCACHE/cockpit-wt/feat-x/new" \
+        2>/dev/null)|$(grep -o untracked "$WCCACHE/rerr" | head -n 1)"
+git -C "$WCREPO" config --unset status.showUntrackedFiles
 git -C "$WCCACHE/cockpit-wt/old" -c user.name=t -c user.email=t@e commit -qam wip
 wr_run "$WCCACHE/cockpit-wt/old"
 is "a clean tree whose branch has unmerged commits keeps the branch" "old" \
@@ -3135,6 +3146,8 @@ cat "$PND/reply"
 PNFAKE
 chmod +x "$PND/bin/claude"
 "$TMUX_REAL" -L "$PN" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 300' >/dev/null 2>&1
+# #2875: a process counts as a claude only by the agents glob the plugin sets at load
+"$TMUX_REAL" -L "$PN" set -g @cockpit_agents_glob '|claude|'
 # The fake is found on PATH, as the real one would be; COCKPIT_CLAUDE would beat it.
 PNENV="env -u COCKPIT_CLAUDE $(tq "PATH=$PND/bin:$SHIM:/usr/bin:/bin")"
 PNENV="$PNENV XDG_CACHE_HOME=$(tq "$PND/cache") XDG_CONFIG_HOME=$(tq "$PND/cfg")"
@@ -3147,8 +3160,11 @@ pn_gone() {                   # <pane>  the wrapper has exited and its window wi
     done
     return 1
 }
-pn_go() {                     # <target-cmd> <draft>  -> PNA target, PNB panel, at the result view
+pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PNB panel, result view
     PNA=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: "$1")
+    # the panel records what the target runs as it starts, so a target that sets itself up first
+    # is waited for
+    [ -z "${3:-}" ] || "$3" || return 1
     PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
         "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
     until_cap "$PN" "$PNB" '*will send*' || return 1
@@ -3179,6 +3195,98 @@ pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*panel says hi*'
 is "s, after its confirm, sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
+
+# #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
+# a claude its hooks named pastes into that claude in the same session while it is in front of
+# its terminal, whatever its folder by the send. The target is such a claude: a python named
+# claude, as its process and its argv name it, working in the folder its @cockpit_dir declares.
+# Once the file it is given appears, it hands the terminal to a sleep of its own, as a claude
+# that opened an editor does, and the send then pastes nothing. The stand-in lives in a folder
+# with no blank, as tmux names a pane by its command's first word.
+PNF1=$(mktmpd); PNF2=$(mktmpd); PNTG=$(mktmpd)
+ln -s "$(command -v python3)" "$PNTG/claude"
+printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
+    'while not os.path.exists(sys.argv[1]):' '    time.sleep(0.05)' 'pid = os.fork()' \
+    'if pid == 0:' '    os.setpgid(0, 0)' '    os.execvp("sleep", ["sleep", "300"])' \
+    'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' 'time.sleep(300)' > "$PND/hold.py"
+pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
+    local p
+    until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+        return 1
+    p=$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_pid}')
+    "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" \; \
+        set -p -t "$PNA" @panestate done \; \
+        set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+        set -p -t "$PNA" @cockpit_claude_pid "$p:$(cut -d' ' -f22 "/proc/$p/stat")" >/dev/null 2>&1
+}
+pn_hooked_go() {              # <flip file>  -> PNA such a claude, PNB the panel
+    local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
+    pn_go "$t $(tq "$PNTG/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' pn_hooked ||
+        bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
+}
+pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
+pn_insert() {                 # i, then the panel gone
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+    pn_gone "$PNB"
+}
+pn_hooked_go "$PND/flip-a"
+pn_set @cockpit_dir "$PNF2"
+pn_insert
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: i pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
+    "$(pn_count "$PNA" 'panel says hi')"
+pn_hooked_go "$PND/flip-b"
+: > "$PND/flip-b"
+until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+    bad "#2875: the claude hands its terminal to a sleep" "sleep" \
+    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
+pn_insert
+is "#2875: a program the claude opened in front of it gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
+pn_hooked_go "$PND/flip-c"
+pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
+pn_insert
+is "#2875: a new session of that claude, as /clear starts, gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
+# The same claude stopped with ^Z, a shell in front: what is pasted then would run in the shell.
+pn_jobbed() {                 # PNA: an interactive bash running such a claude as its job
+    local p c
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" -l \
+        "$(tq "$PNTG/claude") $(tq "$PND/hold.py") $(tq "$PND/flip-g")"
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" Enter
+    until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+        return 1
+    p=$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_pid}')
+    c=$(cut -d' ' -f1 "/proc/$p/task/$p/children")
+    pn_set @cockpit_dir "$PNF1" \; set -p -t "$PNA" @panestate done \; \
+        set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+        set -p -t "$PNA" @cockpit_claude_pid "$c:$(cut -d' ' -f22 "/proc/$c/stat")"
+}
+pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
+    bad "the panel reaches its result view (a claude run as a job)" "i insert" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
+until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+    bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
+    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
+pn_insert
+is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
+    "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
+# A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
+PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/hidst")"
+pn_hooked_go "$PND/flip-h"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
+pn_gone "$PNB"
+PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
+until_out '?*' ls -- "$PNH" >/dev/null ||
+    bad "#2875: ^Z keeps the claude beside the hidden panel's state" "a .claude file" "none"
+pn_set @cockpit_dir "$PNF2"
+PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
+    "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
+until_cap "$PN" "$PNB" '*i insert*' ||
+    bad "#2875: the hidden panel comes back" "i insert" "$(pn_cap)"
+pn_insert
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" "1" \
+    "$(pn_count "$PNA" 'panel says hi')"
+PNENV=$PNENV0
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
 pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "i insert" "$(pn_cap)"
@@ -3237,6 +3345,8 @@ PNREC
 cat > "$PND/p/bin/cockpit-tui" <<PNSTUB
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+# #2875: no claude its hooks named, so the panel keeps its checks of the command and the folder
+[ "\$1" != panel-claude ] || exit 0
 # label (#1407): a fixed lbl<N>, the pane the wrapper asked about
 [ "\$1" = label ] && { printf 'lbl%s\n' "\${2#%}"; exit 0; }
 # workdir (#2467): the block's folder, without a tmux read, since the tmux here only records
