@@ -3716,7 +3716,7 @@ pub static EXTRAS: &[Extra] = &[
     Extra {
         key: 'R',
         label: "restart",
-        help: "restart its claude in the same pane and resume its conversation, after a confirm",
+        help: "restart and resume its claude, after a confirm; on a header, every idle claude there",
         verb: "restart",
         confirm: restart_ask,
         // #2671: the claude the row showed, its pane's process and session: `resume restart
@@ -3832,10 +3832,11 @@ impl Refusal {
 
 /// #2671: the kinds `R` on a header skips, in the order its question counts them (the
 /// orchestrator's words, 2026-12-25). [`header_restart_ask`] counts by index.
-const SKIPS: [&str; 7] = [
+const SKIPS: [&str; 8] = [
     "busy",
+    "without a session cockpit knows",
     "with typed text",
-    "with a background command",
+    "that may run a background command",
     "would lose part of its session",
     "billed",
     "with flags cockpit can't pass on",
@@ -3843,54 +3844,61 @@ const SKIPS: [&str; 7] = [
 ];
 
 /// #2671: `R` on the list header of `session`: one question that restarts every idle claude of
-/// `panes` (the session's panes in list order), one at a time, the opener (the pane the board
-/// was opened from) last, as its restart ends the board. Each pane is read by the row's own check
-/// ([`restart_read_ask`]), and one whose row R would ask about more than unsent text is skipped and
-/// counted: busy, with typed text (a draft mark of 1), with a background command, would lose part
-/// of its session, billed, with flags cockpit can't pass on, unreadable. A pane whose draft mark
-/// cannot tell goes in with a yes to that text, named in the question. Panes that run no claude
-/// are not counted. `Err` is the note when nothing is left to restart, or when the panes' claudes
-/// or yes words would not fit one `.expect` or `.yes` line
+/// `panes` (the session's panes as the list holds them, in its order), one at a time, the opener
+/// (the pane the board was opened from) last, as its restart ends the board. Each pane is read by
+/// the row's own check ([`restart_read_ask`]), and one whose row R would ask about more than
+/// unsent text is skipped and counted ([`SKIPS`]): busy, without a session cockpit knows (no
+/// session id, or bound to a job), with typed text (a draft mark of 1), that may run a background
+/// command, would lose part of its session, billed, with flags cockpit can't pass on, unreadable.
+/// The first unreadable one is named with its reason, and each skip with a reason is logged. A
+/// pane whose draft mark cannot tell goes in with a yes to that text, named in the question. Panes
+/// that run no claude are not counted. `Err` is the note when nothing is left to restart, or when
+/// the panes' claudes or yes words would not fit one `.expect` or `.yes` line
 /// ([`EXPECT_MAX`](crate::panel::action::EXPECT_MAX)).
 pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Asked {
     use crate::panel::action::EXPECT_MAX;
     let mut skipped = [0usize; SKIPS.len()];
-    let (mut targets, mut unmarked, mut last) = (vec![], vec![], None);
+    let (mut targets, mut unmarked, mut unread, mut last) = (vec![], vec![], vec![], None);
     for p in &panes {
         if p.ended || !crate::data::agentid::is_claude(&p.cmd, true) {
             continue;
         }
         if !restartable(p) {
-            skipped[0] += 1;
+            // an idle claude R cannot resume: no session id, or the pane shows a job's
+            skipped[usize::from(switchable(p))] += 1;
             continue;
         }
         // the claude `resume restart --seen` checks: a pane id the wrapper takes and a process id
-        if !is_pane_id(&p.id) || p.pid.is_empty() || !p.pid.bytes().all(|b| b.is_ascii_digit()) {
-            skipped[6] += 1;
-            continue;
-        }
-        let (ask, draft) = match restart_read_ask(p) {
+        let read = if !is_pane_id(&p.id) || p.pid.is_empty() || !p.pid.bytes().all(|b| b.is_ascii_digit()) {
+            Err(Refusal::Unreadable(format!(
+                "tmux gave no pane id and process id for it: {:?} {:?}",
+                p.id, p.pid
+            )))
+        } else {
+            restart_read_ask(p)
+        };
+        let (ask, draft) = match read {
             Ok(read) => read,
-            Err(Refusal::Billed(_)) => {
-                skipped[4] += 1;
-                continue;
-            }
-            Err(Refusal::Flags(_)) => {
-                skipped[5] += 1;
-                continue;
-            }
-            Err(Refusal::Unreadable(_)) => {
-                skipped[6] += 1;
+            Err(r) => {
+                log(&format!("cockpit-tui: board: R on {session} skips {}: {}", p.wher, r.why()));
+                skipped[match r {
+                    Refusal::Billed(_) => 5,
+                    Refusal::Flags(_) => 6,
+                    Refusal::Unreadable(why) => {
+                        unread.push(format!("{}: {why}", p.wher));
+                        7
+                    }
+                }] += 1;
                 continue;
             }
         };
         let words = ask.yes.unwrap_or_default();
         let kind = if draft == Draft::Typed {
-            Some(1)
-        } else if words.contains("background") {
             Some(2)
-        } else if words.contains("dropped") {
+        } else if words.contains("background") {
             Some(3)
+        } else if words.contains("dropped") {
+            Some(4)
         } else {
             None
         };
@@ -3914,19 +3922,22 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
         }
     }
     targets.extend(last);
-    let skip: Vec<String> = SKIPS
+    let mut skip = SKIPS
         .iter()
         .zip(skipped)
         .filter(|(_, n)| *n > 0)
         .map(|(k, n)| format!("{n} {k}"))
-        .collect();
+        .collect::<Vec<_>>()
+        .join(", ");
+    // the row's R says why a pane cannot be read: so does the header, for the first
+    match unread.as_slice() {
+        [] => {}
+        [one] => skip.push_str(&format!(" ({one})")),
+        [one, rest @ ..] => skip.push_str(&format!(" ({one}, and {} more in the log)", rest.len())),
+    }
     let n = targets.len();
     if n == 0 {
-        let why = if skip.is_empty() {
-            "it runs no claude".to_string()
-        } else {
-            skip.join(", ")
-        };
+        let why = if skip.is_empty() { "it runs no claude".to_string() } else { skip };
         return Err(format!("✕ nothing to restart in {session}: {why}"));
     }
     let mut text = if n == 1 {
@@ -3944,7 +3955,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
         )),
     }
     if !skip.is_empty() {
-        text.push_str(&format!(" Skipped: {}.", skip.join(", ")));
+        text.push_str(&format!(" Skipped: {skip}."));
     }
     let exit = exit_for("restart", &targets);
     let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
@@ -5429,10 +5440,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                     continue;
                 }
+                // what the person sees is what is acted on: the rows a filter keeps, and all of a
+                // folded group, as folds hide no agent from the header's count
                 let ps: Vec<Pane> = list_order(&panes)
                     .into_iter()
                     .map(|i| &panes[i])
-                    .filter(|p| session(p) == s)
+                    .filter(|p| session(p) == s && find_match(p, &nav.filter))
                     .cloned()
                     .collect();
                 read_seq += 1;

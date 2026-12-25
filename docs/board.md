@@ -602,10 +602,15 @@ api? Each resumes its session.` (`Restart 1 idle claude in api? It resumes its s
 one). A claude whose draft mark cannot tell goes in, with a yes to unsent text, and the question
 names it: `Can't tell if api:4 has unsent text: it would be lost.`, with two labels at most,
 then `and N more`. Every other claude the row's R would ask more about is skipped and counted,
-in this order: `Skipped: 2 busy, 1 with typed text.`, the kinds `busy`, `with typed text`
-(a draft mark of `1`), `with a background command`, `would lose part of its session`,
-`billed`, `with flags cockpit can't pass on` and `unreadable`. Panes that run no claude are
-not counted. The pane the board was opened from goes last, as its restart ends the board. `y`
+in this order: `Skipped: 2 busy, 1 with typed text.`, the kinds `busy`, `without a session
+cockpit knows` (an idle claude with no session id, or bound to a job), `with typed text` (a
+draft mark of `1`), `that may run a background command`, `would lose part of its session`,
+`billed`, `with flags cockpit can't pass on` and `unreadable`. The first unreadable one is
+named with its reason, as the row's `R` names it, `1 unreadable (api:3: <why>)`, and the log
+has a line for each pane skipped for a reason. Panes that run no claude are not counted. Under a
+filter `R` takes only the rows the filter keeps, as what is shown is what is acted on. A folded
+group without a filter is all of its claudes, as a fold hides none from the header's count. The
+pane the board was opened from goes last, as its restart ends the board. `y`
 writes `restart` with every pane, each with its own claude and yes, and `cockpit-board` runs
 them in order as above. With nothing left the note says why, `✕ nothing to restart in api: 2
 busy`, and when the claudes or yes words would not fit one `.expect` or `.yes` line
