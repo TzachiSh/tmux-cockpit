@@ -85,7 +85,7 @@ are in docs/contributing/checks.md, and a test in that table stays. Any other te
    writes only git objects and its own ref. [run.sh: `repo git config cannot run commands through a review`]
 4. Names, paths and titles are data, never run by a shell or tmux. [run.sh: `a name, path or error line never runs as a tmux format`]
 5. Screen secrets are redacted before a model call, and tokens are never printed or logged. The
-   panel's model call can't edit files or run commands. [cargo: `a_fix_hides_a_secret_on_the_screen`]
+   panel's model call can't edit files or run commands. [cargo: `each_token_shape_is_hidden`]
 6. A pane shows the account it really bills. A switch loses no session, and no typed text without asking. [run.sh: `accounts switch restarts a pane's claude`]
 7. No agent state stays stuck, and "needs you" is never hidden. [run.sh: `a sweep ends the state of a pane whose claude is gone`]
 8. A fault in a hook never blocks or breaks Claude Code. [run.sh: `hook_run: each fault of #1619's table`]
