@@ -272,18 +272,18 @@ esac
 export COCKPIT_SUITE_NB="${SUITE_NB:-$STATE}"
 mkdir -p "$FLOP"
 if [ -x "$TMUX_BIN" ]; then flop_write "$FLOP" "$TMUX_BIN"; TMUX_REAL="$FLOP/tmux"; fi
-flop_left() {                 # [dir] -> a bad row for each r.* whose call was never retried, and
-                              # with no dir each socket refusal a subshell made (#195)
+flop_left() {                 # a bad row for each r.* whose call was never retried, and for each
+                              # socket refusal a subshell made (#195)
     local r a k
-    for r in "${1:-$FLOP}"/r.*; do
+    for r in "$FLOP"/r.*; do
         [ -e "$r" ] || continue
         a=$(cat "$r") k=${r##*/r.}
         k=${k//__/$'\1'}; k=${k//_./\/}; k=${k//$'\1'/_}   # the key back to its socket path
         bad "new-session after kill-server on $k goes through fresh_server (#573)" \
             "a retry with the same argv" "${a%.}, refused and never retried"
     done
-    # the run's own tail (no dir): refusals a subshell made, whose count was lost (#195)
-    [ $# -gt 0 ] || { sock_left; beside_left; tt_left; }
+    # refusals a subshell made, whose count was lost (#195)
+    sock_left; beside_left; tt_left
 }
 # A TMPDIR holding a space: an unquoted path in a script the suite writes splits at it, and the
 # write lands on the part before the space, beside the run's scratch (#929). BESIDE is that
@@ -5044,3 +5044,8 @@ wr_run() {                    # <script> <args...>: one run from $WR, tui.args a
     ( cd "$WR" && env PATH="$WR/bin:$PATH" COCKPIT_TUI_BIN="$WR/bin/cockpit-tui" \
         TMUX="$WRSOCK,0,0" timeout 20 "$DIR/scripts/$1" "${@:2}" </dev/null >/dev/null 2>&1 )
 }
+
+flop_left
+feed_left
+printf '  %d passed, %d failed, %d skipped\n' "$pass" "$fail" "$skipped"
+[ "$fail" -eq 0 ] || exit 1
