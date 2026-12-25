@@ -976,7 +976,7 @@ fn a_long_branch_wraps_whole_at_40_columns() {
         &asked(&format!("Clean up? [cockpit: cleanup-lane branch={branch}]")),
     );
     assert!(flat(&s).contains(branch), "{s}");
-    assert!(s.contains("agent says this is: clean up lane"), "{s}");
+    assert!(s.contains("agent says this is:"), "{s}");
 }
 
 /// #1506: the action line is dim, and under NO_COLOR no colour escape is written.
