@@ -241,6 +241,8 @@ act() {
     fi
     # #2875: the text is the popup's until it is sent (panel_rm)
     unsent_k=$((unsent_k + 1)); txt="$d/unsent.$unsent_k"
+    # sent_log reads both, so a refusal here is logged under set -u
+    n=0 how='set aside'
     if ! mv -f -- "$f.text" "$txt"; then
         # the run ends here, so the loop's next turn does not remove the text: panel_rm keeps it
         textkeep=$f.text
