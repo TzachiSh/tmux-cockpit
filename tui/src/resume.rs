@@ -252,6 +252,16 @@ pub(crate) fn resume_line(
     Ok(Some(in_folder(folder, "", &words)))
 }
 
+/// #1725, #2671: respawn-pane's arguments that restart `pane` with `line` in its place: `-k` ends
+/// what the pane runs, and `line` runs in `folder` (`#` doubled, as tmux reads `-c` as a format).
+/// The pane keeps its id.
+pub(crate) fn respawn_args(pane: &str, folder: &str, line: &str) -> Vec<String> {
+    let at = crate::branch::fesc(folder);
+    ["respawn-pane", "-k", "-t", pane, "-c", at.as_str(), line]
+        .map(String::from)
+        .to_vec()
+}
+
 /// What a pane runs to start the program `words` in `folder` (#1796): `/bin/sh` enters the
 /// folder, then execs the program. tmux's `-c` alone can start a pane elsewhere and say nothing:
 /// in HOME for a folder it can't enter, and in tmux 3.8 in the server's own folder, when that was

@@ -586,10 +586,7 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
         Runs::Claude(argv) => {
-            let saved = flags_to_save(argv.as_deref())
-                .and_then(|pass| with_wrapper(pass, p.wrapper.as_ref(), p.cfg.is_some()))
-                .and_then(|pass| with_shell_env(pass, p.shell_env.as_ref(), p.cfg.is_some()));
-            let (args, fault, left_out) = match saved {
+            let (args, fault, left_out) = match kept_flags(p, argv.as_deref()) {
                 Ok(pass) => (Some(pass.args), None, pass.left_out),
                 Err(why) => (None, Some(why), Vec::new()),
             };
@@ -605,6 +602,15 @@ fn run_of(p: &LayoutPane) -> Value {
         Runs::Ssh(argv) => json!({ "ssh": { "argv": argv } }),
         Runs::Other => Value::Null,
     }
+}
+
+/// #2671: what a resume of `p`'s claude, whose `argv` this is, would pass again and leave out:
+/// the flags a save keeps ([`flags_to_save`]), with the notes on the wrapper ([`with_wrapper`])
+/// and the shell's variables ([`with_shell_env`]) it goes without. A save's ([`run_of`]).
+fn kept_flags<'a>(p: &'a LayoutPane, argv: Option<&'a [String]>) -> Result<PassAgain<'a>, String> {
+    flags_to_save(argv)
+        .and_then(|pass| with_wrapper(pass, p.wrapper.as_ref(), p.cfg.is_some()))
+        .and_then(|pass| with_shell_env(pass, p.shell_env.as_ref(), p.cfg.is_some()))
 }
 
 /// #2169: `pass` with the notes on the wrapper the claude ran under, which a resume does not run
