@@ -1259,7 +1259,7 @@ fn a_fleet_listing_cut_once_is_read_again_and_keeps_the_pane() {
     let _cut = cut_listings(&r, "1");
     r.ps("400 1 claude\n");
     r.rows(&[row("%1", "claude", "running", "-", "400")]);
-    let got = cockpit_tui::data::list_fleet(std::time::Duration::ZERO)
+    let got = cockpit_tui::data::list_fleet(std::time::Duration::ZERO, true)
         .ok()
         .map(|f| ids(&f.panes).join(" "));
     assert_eq!(got.as_deref(), Some("%1"));
@@ -1274,7 +1274,7 @@ fn a_fleet_listing_cut_at_each_read_is_a_failed_read_that_says_why() {
     let _cut = cut_listings(&r, "99");
     r.ps("400 1 claude\n");
     r.rows(&[row("%1", "claude", "running", "-", "400")]);
-    let got = cockpit_tui::data::list_fleet(std::time::Duration::ZERO)
+    let got = cockpit_tui::data::list_fleet(std::time::Duration::ZERO, true)
         .err()
         .map(|e| e.to_string());
     assert_eq!(got.as_deref(), Some("tmux cut the pane listing three times"));
@@ -3408,7 +3408,7 @@ fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
     let short = fake::board_whole(&row_at("%2", "lone:0", "claude", "running", "-", "401", "/w"));
     let short = short.rsplit_once('\u{1f}').unwrap().0.to_string();
     r.rows_as_is(&[fake::board_whole(&row("%1", "claude", "running", "-", "400")), short]);
-    let got = list_fleet(std::time::Duration::ZERO).unwrap();
+    let got = list_fleet(std::time::Duration::ZERO, true).unwrap();
     assert_eq!(ids(&got.panes), ["%1"]);
     assert_eq!(got.sessions.into_iter().collect::<Vec<_>>(), ["w"]);
 }
@@ -3422,10 +3422,10 @@ fn the_fleet_read_gives_why_the_agent_view_cannot_poll() {
     let pane = row("%1", "claude", "running", "-", "400");
     let set = |why: &str| r.rows(&[set_fields(&pane, &[(Field::PollErr.i(), why)])]);
     set("no claude on PATH");
-    let got = list_fleet(std::time::Duration::ZERO).unwrap();
+    let got = list_fleet(std::time::Duration::ZERO, true).unwrap();
     assert_eq!((ids(&got.panes), got.poll_err.as_str()), (vec!["%1"], "no claude on PATH"), "set");
     set("");
-    let got = list_fleet(std::time::Duration::ZERO).unwrap();
+    let got = list_fleet(std::time::Duration::ZERO, true).unwrap();
     assert_eq!((ids(&got.panes), got.poll_err.as_str()), (vec!["%1"], ""), "unset");
 }
 
