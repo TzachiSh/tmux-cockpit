@@ -196,7 +196,6 @@ thread_local! {
     static LOGS: RefCell<HashMap<PathBuf, (FileKey, Log)>> = RefCell::default();
     static CACHE: RefCell<HashMap<PathBuf, HashMap<String, Cached>>> = RefCell::default();
     static READS: Cell<u64> = const { Cell::new(0) };
-    static READ_BYTES: Cell<u64> = const { Cell::new(0) };
     /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta
     /// file or transcript that is there and of no use (#2026), this thread could not read since
     /// [`take_unread`], or `@cockpit_subs` that is not a count (#2029).
@@ -206,12 +205,6 @@ thread_local! {
 /// Files opened for reading on this thread so far: the cache's audit.
 pub fn reads() -> u64 {
     READS.with(Cell::get)
-}
-
-/// Transcript bytes read on this thread so far, the first row's and the tail's: the tail's
-/// audit (#2876).
-pub fn read_bytes() -> u64 {
-    READ_BYTES.with(Cell::get)
 }
 
 /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta file or
@@ -633,7 +626,6 @@ fn read_rows(p: &Path, len: u64, old: Option<&Rows>) -> Rows {
         let mut first = vec![];
         let mut head = BufReader::new((&mut f).take(HEAD_MAX));
         let _ = head.read_until(b'\n', &mut first);
-        READ_BYTES.with(|b| b.set(b.get() + HEAD_MAX - head.get_ref().limit()));
         // Final only once whole: a row still being written is read again next time.
         r.head = first.ends_with(b"\n");
         r.started = serde_json::from_slice::<Value>(&first).ok().as_ref().and_then(row_secs);
@@ -660,8 +652,6 @@ fn newest(f: &mut File, len: u64) -> (Option<u64>, Option<bool>, Option<u64>) {
     let mut found = (None, None, None);
     for cap in TAIL_STEPS {
         found = (None, None, None);
-        // what [`super::tail`] reads: the window and the byte before it
-        READ_BYTES.with(|b| b.set(b.get() + cap.min(len) + u64::from(len > cap)));
         for l in super::tail(f, len, cap).iter().rev() {
             let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
             let (usage, assistant, last) = &mut found;
