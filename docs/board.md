@@ -222,6 +222,15 @@ files say: its badge counts none running, shows only a failure, in the meta
 role and dim, and its tree draws its running and idle subagents with `◌` and
 no age.
 
+The board draws its rows before it reads any subagent file (#2876). A thread
+of its own reads them after the first rows are drawn, one session at a time:
+the selected agent's first, then those that need you, then the rest, again
+after every fetch. Until an agent's read lands, its badge is `✦…` in the meta
+role, its tree has no line, a filter keeps it shown, and a done agent whose
+hook counted subagents at its last Stop is drawn running. A read that takes
+over 20 s is left to finish on its own: its agent keeps `✦…`, drawn by its
+own state, the other sessions go on, and the read is used when it lands.
+
 **Spent (#2673).** A pane that auto mode left on its closed account, as unsent or queued text may be
 lost or a background command its claude started may still run (#2838), reads `spent` after its
 badge, in the error role, and its tile reads `spent · m switches` after the account's name, while
@@ -488,6 +497,7 @@ Inside the board, the list (the default layout):
 | `↵` | jump to the selected pane, close the board. On a header, fold / unfold |
 | `a` `r` `f` `i` `x` `o` `m` | as in the tiles, on an agent. A header does not take them |
 | `L` | as in the tiles. A header takes it too, and the board comes back to its first agent |
+| `R` | on a header, restart every idle claude of that session, one at a time, after one question (see Extra actions, #2671) |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -549,7 +559,7 @@ shrinks. `?` and `q` always stay. On an agent: `↵ jump`, `a answer` or `a ask`
 then `x kill`, `o resume` on an ended agent that has a session id, and
 `m switch` on a claude the switch would not refuse. The cut drops those first. On a list
 header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
-`n p sessions`, `/ find`. With a kept filter, `esc clear filter` comes before
+`n p sessions`, `/ find`, `R restart`. With a kept filter, `esc clear filter` comes before
 `? keys`. In the find field the bar is the field's:
 `type to filter   ↑↓ move   ⌫ edit   ^U clear   ↵ keep   esc clear`, `↑↓ move`
 left out when nothing matches. As it narrows, `type to filter` goes first, then
@@ -563,7 +573,7 @@ a refusal the key press already knows (`R`'s, #2671), the one place each key's
 question lives, the optional `expect` (the value for `.expect`), and
 `offered`, whether the agent gets the key at all, with `not_here`, the note the
 key leaves where it does not.
-Each entry is in the footer on an agent it is offered on (never a header), in
+Each entry is in the footer on an agent it is offered on, and on a header where its `head` is set (`R`'s alone), in
 `?` under "act on the selected agent", and in the dispatch. Its key may not be
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
 `%N @W` (the pane and its window's id) as `.expect`, and is scoped to the pane.
@@ -594,6 +604,30 @@ with a `0` the draft gate still guards the restart. An entry whose `confirm`
 gives no question exits at once. An entry with `reads` set, `m` and `R`, runs `confirm` off
 the board's keys, as it reads the account folders and tmux (#2880): see the confirm below.
 
+`R` on a session's header (`board::header_restart_ask`, #2671) reads each claude of that
+session in list order by the row's own check, on the same thread as a row's `R` (#2880), and
+asks one question: `Restart 6 idle claudes in
+api? Each resumes its session.` (`Restart 1 idle claude in api? It resumes its session.` for
+one). A claude whose draft mark cannot tell goes in, with a yes to unsent text, and the question
+names it: `Can't tell if api:4 has unsent text: it would be lost.`, with two labels at most,
+then `and N more`. Every other claude the row's R would ask more about is skipped and counted,
+in this order: `Skipped: 2 busy, 1 with typed text.`, the kinds `busy`, `without a session
+cockpit knows` (an idle claude with no session id, or bound to a job), `with typed text` (a
+draft mark of `1`), `that may run a background command`, `would lose part of its session`,
+`billed`, `with flags cockpit can't pass on` and `unreadable`. The first unreadable one is
+named with its reason, as the row's `R` names it, `1 unreadable (api:3: <why>)`, and the log
+has a line for each pane skipped for a reason. Panes that run no claude are not counted. Under a
+filter `R` takes only the rows the filter keeps, as what is shown is what is acted on. A folded
+group without a filter is all of its claudes, as a fold hides none from the header's count. The
+pane the board was opened from goes last, as its restart ends the board. `y`
+writes `restart` with every pane, each with its own claude and yes, and `cockpit-board` runs
+them in order as above. With nothing left the note says why, `✕ nothing to restart in api: 2
+busy`, and when the claudes or yes words would not fit one `.expect` or `.yes` line
+(`EXPECT_MAX`), `✕ too many to restart at once in api: 25`. The confirm closes with `✕
+nothing done` if any of its panes goes, and each `resume restart` reads its pane again before
+it writes, so one that turned busy after the question is left as it is with its reason in the
+note.
+
 `restart` alone may name several panes, `restart %3 %7 %9`, every other verb one (#2671).
 Its `.expect` is one line with each target's claude in target order, space apart, and its
 `.yes` one line with each target's words, `;` between targets (`text;;dropped text`), so one
@@ -602,10 +636,16 @@ the one-target notes. `cockpit-board` restarts the targets in order, one at a ti
 `restarting 2 of 3: <label>...` before each. It goes on only after a refusal (exit 1), which
 wrote nothing. After a resume that failed with the old claude ended (exit 3) it tries no other, as
 a claude that cannot start would end every claude after it, and after exit 4 too, as tmux may be
-stuck. Its note is one line, the restarts' own lines after the mark: `✓ cockpit: 3 of 3 restarted
-· <line> · ...`, or `✕ cockpit: 1 of 4 restarted, 1 not, 1 not known, 1 not tried · <failed
-lines> · not tried: <labels> · restarted: <lines>`, each count only when it is not 0 (`not`,
-`did not resume`, `not known`, `not tried`), the failures first, as the board cuts the end. A
+stuck. Its note is one line that counts the restarted panes and names the rest: `✓ cockpit: 3 of
+3 restarted`, or `✕ cockpit: 1 of 4 restarted, 1 not, 1 not known, 1 not tried · <failed lines> ·
+not tried: <labels>`, each count only when it is not 0 (`not`, `did not resume`, `not known`,
+`not tried`). A failed line names its pane by its label, and the failure that stopped the run
+comes first. A restarted pane's line that says what it went without ends either note as `api:2
+without the env PATH` or `api:2 without its wrapper x`. Past five failed lines, or five panes that
+went without something, the note names the first five and then `and 2 more, see the log`, and
+it cuts each of those past 300 characters with `...`, as the board reads at most 4 KiB of a note.
+The log keeps every pane's line, and after a stop at exit 3 or 4 it names the panes not tried,
+as a note on one row may not reach them. A
 HUP, INT or TERM (the popup closed, or Ctrl-C) lets the running restart end, as it runs with the
 three ignored, so no pane is left respawned with its `remain-on-exit` still set. It tries no
 other, logs the ones not tried, and the board does not come back.
@@ -625,8 +665,8 @@ footer lists no `y`, until the question shows: a `y` typed ahead is dropped, not
 answer that asks nothing, as `m` on a pane the account mod moves, exits with the action only
 while the selected row is still that pane, and else closes with `✕ nothing done: the selected row
 moved while it was read, switch not sent`. One read runs at a time: after `esc` on a read that
-has not ended, `m` and `R` leave the note `<sess:idx> · still reading the account folders,
-switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
+has not ended, `m` and `R` leave the note `<sess:idx> · still reading the account folders and the
+pane's files, switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
 themselves after `y`. A question too long for the body is never shown cut: the card says
 `make the window taller to read the whole question; y does nothing until then`, and `y` does
 nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
@@ -670,7 +710,7 @@ pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 
 ```
- ✕ cockpit: the pane now runs bash, not claude; nothing sent · esc dismiss
+ ✕ cockpit: not sent, text in tmux buffer cockpit-unsent-5-1798300000-4242-1: the pane now runs bash, not claude · esc dismiss
 ```
 
 The note file is read like the panel's state file: no symlink, a regular file

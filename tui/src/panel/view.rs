@@ -969,6 +969,34 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ])
             };
         }
+        // #2875: the refusal over the draft, as the send's confirm is: its lines, then its keys
+        View::Refused { lines, armed, .. } => {
+            b.head.extend(many("not sent", w, "", bold));
+            for l in lines {
+                b.lines.extend(many(l, w, "", Style::new().fg(th.error)));
+            }
+            // a shell in front: the first y only arms, as the send's confirm asks before a shell
+            let yes = if *armed { "again sends it" } else { "send anyway" };
+            if *armed {
+                b.lines.push(plain(""));
+                b.lines.extend(many("y again sends it all the same.", w, "", bold));
+            }
+            b.more = true;
+            let key = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
+            let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
+            b.footer = if app.tablet {
+                // armed, yes moves to the far end: a double tap on "send" lands on back. Short
+                // words, so three buttons fit in 40 columns.
+                b.big = if *armed {
+                    vec![("back".into(), esc), ("copy".into(), key('c')), ("send!".into(), key('y'))]
+                } else {
+                    vec![("send".into(), key('y')), ("copy".into(), key('c')), ("back".into(), esc)]
+                };
+                vec![]
+            } else {
+                pills(&[("y", yes), ("c", "copy"), help, ("esc", "back")])
+            };
+        }
         View::Error { line, hint } => {
             b.lines = many(line, w, "", Style::new().fg(th.error));
             if let Some(h) = hint {
@@ -1185,6 +1213,13 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             scroll,
             help,
             s("esc n q", &format!("cancel, back to {}", named(Some(back)))),
+            s("^C", "close the panel"),
+        ],
+        View::Refused { back, .. } => vec![
+            s("y", "send it anyway: the pane is read again first"),
+            s("c", "copy it into a named tmux buffer"),
+            s(&format!("esc {ret}"), &format!("back to {}", named(Some(back)))),
+            help,
             s("^C", "close the panel"),
         ],
         View::Error { .. } => vec![
@@ -1429,6 +1464,10 @@ pub fn run(app: &mut App) {
     // a dead tty writes no action; the claude child goes with us by PDEATHSIG
     crate::backend::exit_on_hangup(|| {
         let _ = crate::backend::mouse(false);
+        // #2900: the draft the loop holds in memory, in one bounded write
+        if let Some(Err(e)) = super::action::keep_once() {
+            crate::data::log(&format!("the draft could not be kept at the hangup, so it is lost: {e}"));
+        }
     });
     let th = Theme::load();
     // SAFETY: on_stop only stores an atomic and raises a signal.
@@ -1446,12 +1485,28 @@ pub fn run(app: &mut App) {
     let call = Call::from_env();
     let born = std::time::Instant::now();
     let ms = || born.elapsed().as_millis() as u64;
+    // #2900: where a hangup keeps the draft, and the draft last held for it
+    let keep_to = std::env::var_os("COCKPIT_ACTION")
+        .filter(|f| !f.is_empty())
+        .map(std::path::PathBuf::from);
+    let mut held: Option<String> = None;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
         }
         app.launch(&call);
         app.poll();
+        // held in memory when it changes, written only by a hangup or the exit
+        let typed = super::action::keep_text(app);
+        if typed != held {
+            held = typed;
+            let k = super::action::draft_keep(app);
+            let k = keep_to
+                .clone()
+                .zip(k)
+                .map(|(path, (body, text))| super::action::Keep { path, body, text });
+            super::action::keep_set(k);
+        }
         if app.quit {
             break;
         }

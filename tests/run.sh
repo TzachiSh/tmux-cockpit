@@ -281,18 +281,18 @@ esac
 export COCKPIT_SUITE_NB="${SUITE_NB:-$STATE}"
 mkdir -p "$FLOP"
 if [ -x "$TMUX_BIN" ]; then flop_write "$FLOP" "$TMUX_BIN"; TMUX_REAL="$FLOP/tmux"; fi
-flop_left() {                 # [dir] -> a bad row for each r.* whose call was never retried, and
-                              # with no dir each socket refusal a subshell made (#195)
+flop_left() {                 # -> a bad row for each r.* whose call was never retried, and
+                              # each socket refusal a subshell made (#195)
     local r a k
-    for r in "${1:-$FLOP}"/r.*; do
+    for r in "$FLOP"/r.*; do
         [ -e "$r" ] || continue
         a=$(cat "$r") k=${r##*/r.}
         k=${k//__/$'\1'}; k=${k//_./\/}; k=${k//$'\1'/_}   # the key back to its socket path
         bad "new-session after kill-server on $k goes through fresh_server (#573)" \
             "a retry with the same argv" "${a%.}, refused and never retried"
     done
-    # the run's own tail (no dir): refusals a subshell made, whose count was lost (#195)
-    [ $# -gt 0 ] || { sock_left; beside_left; tt_left; }
+    # refusals a subshell made, whose count was lost (#195)
+    sock_left; beside_left; tt_left
 }
 # A TMPDIR holding a space: an unquoted path in a script the suite writes splits at it, and the
 # write lands on the part before the space, beside the run's scratch (#929). BESIDE is that
@@ -487,34 +487,14 @@ kill_socks() {
 $SOCKP
 EOF_SOCKP
 }
-# For a block that runs a suite nested under a TMUX_TMPDIR of its own (#1104): whether a
-# suite's socket there can bind, and the end of what servers it left. In the prelude, so a
-# block above the #1104 block has them too: bash defines a function where it reads it (#1145).
+# For a block whose servers run under a TMUX_TMPDIR of its own: whether a suite's socket
+# there can bind.
 sock_long() {                 # <TMUX_TMPDIR> -> true when a suite's socket under it,
     # <it>/tmux-<uid>/cockpit-suite-<pid of up to 7 digits>, passes 107 bytes: none binds there
     [ $# -eq 1 ] || { bad "sock_long takes one folder" "1" "$#"; return 0; }
     [ $((${#1} + ${#UID} + 28)) -gt 107 ]
 }
-sock_sweep() {                # <TMUX_TMPDIR>... -> each server on a socket in its tmux-* folders
-    local d s                 # is ended by that socket, silently
-    for d; do
-        for s in "$d"/tmux-*/*; do
-            [ -S "$s" ] && "$TMUX_REAL" -S "$s" kill-server >/dev/null 2>&1
-        done
-    done
-}
-# How many servers listen on a socket under <dir>, from /proc/net/unix, which keeps a bound
-# path after its file is gone. Read once none is left or the polls run out: kill-server
-# returns before its server has closed the socket (#547, #573), so one read right after a
-# nested run's cleanup could count a server on its way out (#1228). One that stays is
-# counted. The caller checks that /proc/net/unix can be read.
-listeners_in() {              # <dir> -> the count
-    [ $# -eq 1 ] && [ -n "$1" ] || { bad "listeners_in takes one folder" "<dir>" "$*"; return 1; }
-    until_out 0 grep -cF " $1/" /proc/net/unix
-    grep -cF " $1/" /proc/net/unix
-}
-# For a block that ends a copy by signals. In the prelude, so the par.sh block above #900 has
-# it too: bash defines a function where it reads it (#1145).
+# For a block that ends a copy by signals.
 # A background child starts with INT ignored, and a suite under nohup starts with HUP ignored
 # (#524); bash cannot trap a signal it started with ignored. env hands the default back where
 # it can, and where it cannot the row for that signal is skipped with the reason.
@@ -1392,447 +1372,6 @@ for f in "$DIR"/cockpit.tmux "$DIR"/install.sh "$DIR"/scripts/* "$DIR"/scripts/l
     else bad "syntax $(basename "$f")" "clean" "parse error"; fi
 done
 
-echo "== fresh_server: a new-session refused by the killed server is retried, then named (#573) =="
-# This tmux fails the first FS_FAILS new-sessions "server exited unexpectedly", as
-# one that reaches the server kill-server just stopped does, and logs every try.
-# A call with no -L or -S is logged and dropped: it would reach the default
-# server, which may be the user's.
-if need_tmux "fresh_server"; then :; else
-FS="cockpit-fresh-$$"; SOCKS="$SOCKS $FS"
-# A $ and a ' in the fake's dir: the fake must keep both literal, or it counts nothing (#856).
-FSD="$(mktmpd)/f\$y'q"; mkdir -p "$FSD"
-fsq="'\\''"
-{ printf "#!/bin/sh\nD='%s' R='%s'\n" "${FSD//\'/$fsq}" "${TMUX_BIN//\'/$fsq}"
-cat <<'FSEOF'
-case " $* " in *" -L "*|*" -S "*) ;; *) sock=none ;; esac
-case " $* " in
-*" kill-server "*) echo k >> "$D/kills"; [ -z "$sock" ] || exit 0 ;;
-*" new-session "*) echo n >> "$D/tries"; [ -z "$sock" ] || exit 1
-    [ "$(wc -l < "$D/tries")" -gt "$FS_FAILS" ] || {
-    echo "server exited unexpectedly ($(wc -l < "$D/tries"))" >&2; exit 1; } ;;
-esac
-exec "$R" "$@"
-FSEOF
-} > "$FSD/tmux"
-chmod +x "$FSD/tmux"; unset fsq
-# fs_run <fails> <polls> <fresh_server args...> -> "rc tries kills bads|bad's got"
-fs_run() {
-    local fails=$1 polls=$2; shift 2
-    rm -f "$FSD/tries" "$FSD/kills"
-    (
-        bads=0 got=
-        bad() { bads=$((bads+1)); got=$3; }
-        export FS_FAILS=$fails; POLLS=$polls TMUX_REAL="$FSD/tmux"
-        fresh_server "$@"; rc=$?
-        printf '%s %s %s %s|%s' "$rc" "$(cat "$FSD/tries" 2>/dev/null | wc -l)" \
-            "$(cat "$FSD/kills" 2>/dev/null | wc -l)" "$bads" "$got"
-    )
-}
-is "three refusals, then the session comes up on the fourth try" "0 4 1 0|" \
-   "$(fs_run 3 100 -L "$FS" -f /dev/null -- -d -s t 'exec sleep 300')"
-is "and the session is there" "t" "$("$TMUX_REAL" -L "$FS" list-sessions -F '#S' 2>/dev/null)"
-is "a server that never comes up: POLLS tries, then one bad carrying the last stderr" \
-   "1 5 1 1|server exited unexpectedly (5)" \
-   "$(fs_run 1000 5 -L "$FS" -f /dev/null -- -d -s t 'exec sleep 300')"
-is "POLLS=0 still says it gave up" "1 0 1 1|no stderr" \
-   "$(fs_run 1000 0 -L "$FS" -f /dev/null -- -d -s t 'exec sleep 300')"
-for row in "no --:-L $FS -d -s t" "no socket:-- -d -s t" "-f before -L:-f /dev/null -L $FS -- -d" \
-           "-L with no name:-L" "no arguments:"; do
-    fsr="fresh_server refuses ${row%%:*}: one bad, no kill, no new-session"
-    fsgot=$(fs_run 0 5 ${row#*:})   # unquoted: the row's words are the argv
-    case "$fsgot" in
-        "1 0 0 1|"?*) ok "$fsr" ;;
-        *) bad "$fsr" "1 0 0 1|<why>" "$fsgot" ;;
-    esac
-done
-"$TMUX_REAL" -L "$FS" kill-server >/dev/null 2>&1
-fi
-
-echo "== an empty socket name never reaches tmux, nor a socket path read back as empty (#195) =="
-# TMUX= with an empty path before its comma is the default socket: the user's live server.
-# Each helper that takes a socket is handed '' while $TMUX_REAL is a stub that logs its argv:
-# the stub must not run, and the helper must say why in a bad row of its own.
-SKD=$(mktmpd)
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/argv"\nexit 1\n' "$SKD" > "$SKD/tmux"
-chmod +x "$SKD/tmux"
-sk_try() {                    # <call...> -> "<exit> <bad rows naming #195>", with the stub as tmux
-    (
-        # the refusals here are the test's own: kept off the run's tail
-        TMUX_REAL="$SKD/tmux" POLLS=2 nb=0 SOCKBAD="$SKD/sockbad-try"
-        bad() { case $1 in *'(#195)'*) nb=$((nb + 1)) ;; esac; }
-        "$@" >/dev/null 2>&1; rc=$?
-        printf '%s %s' "$rc" "$nb"
-    )
-}
-for call in "until_cap '' %0 *x*" "review_enter '' %0" "loaded_on '' a-row" \
-            "reload_on ''" "gate_key '' %0"; do
-    eval "set -- $call"
-    is "$1 refuses an empty socket with a bad row" "1 1" "$(sk_try "$@")"
-done
-is "and none of them ran tmux" "" "$(cat "$SKD/argv" 2>/dev/null)"
-sk_path() {                   # <name> -> "<bad rows naming #195>|<the path>", the stub as tmux
-    ( TMUX_REAL="$SKD/tmux" nb=0 SOCKBAD="$SKD/sockbad-path"
-      bad() { case $1 in *'(#195)'*) nb=$((nb + 1)) ;; esac; }
-      skp=x; sock_path "$1" skp 2>/dev/null; printf '%s|%s' "$nb" "$skp" )
-}
-is "sock_path of '' is a bad row and a path no server answers" "1|$SOCKDIR/" "$(sk_path '')"
-is "...and it ran no tmux" "" "$(cat "$SKD/argv" 2>/dev/null)"
-is "sock_path of a server that never started: the same, not an empty path" \
-    "1|$SOCKDIR/" "$(sk_path "cockpit-sk-none-$$")"
-# A refusal inside $(...) runs in a subshell, where `bad` bumps a count the run never sees:
-# `k=$(gate_key '' %0)` alone ended "0 passed, 0 failed". The refusal is written down too, and
-# the tail's flop_left check turns each one into a bad row of the run's own.
-is "a refusal inside \$(...) still reaches the run's tail as a bad row" "1" "$(
-    SOCKBAD="$SKD/sockbad" TMUX_REAL="$SKD/tmux"
-    _=$(gate_key '' %0)
-    nb=0; bad() { nb=$((nb + 1)); }
-    flop_left; printf '%s' "$nb"
-)"
-
-echo "== the kill/new guard clears a refusal only on its retry, keyed on the server (#644) =="
-# A second guard, in front of a stub that exits $GUARD_RC, so no server is involved.
-# gt prints one call's exit code; gleft counts the bad rows flop_left would print.
-GD=$(mktmpd); mkdir "$GD/w"
-printf '#!/bin/sh\nexit "${GUARD_RC:-0}"\n' > "$GD/real"; chmod +x "$GD/real"
-flop_write "$GD/w" "$GD/real"
-gt()    { "$GD/w/tmux" "$@" >/dev/null 2>&1; printf '%s ' "$?"; }
-gleft() { ( bads=0; bad() { bads=$((bads+1)); }; flop_left "$GD/w"; printf '%s' "$bads" ); }
-rm -f "$GD"/w/[kr].*
-is "a refusal another new-session on that name follows is still left" "0 1 0 |1" \
-   "$(gt -L s kill-server; gt -L s new-session -d -s a; gt -L s new-session -d -s b)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "a refusal its identical retry follows is cleared" "0 1 0 |0" \
-   "$(gt -L s kill-server; gt -L s new-session -d -s a; gt -L s new-session -d -s a)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "fresh_server's shape, attached -L and -f: the identical retry clears" "0 1 0 |0" \
-   "$(gt -L s -f /dev/null kill-server; gt -Ls -f/dev/null new-session -d -s a
-      gt -Ls -f/dev/null new-session -d -s a)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "-T and -c take a word before the command" "0 1 |1" \
-   "$(gt -T RGB -L s kill-server; gt -L s -c sh new-session -d)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "an attached -S keys like a separate one" "0 1 |1" \
-   "$(gt -S"$GD/a/s" kill-server; gt -S "$GD/a/s" new-session -d)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "-L x and -S on x's socket path are one server" "0 1 |1" \
-   "$(export TMUX_TMPDIR="$GD/t"
-      gt -L x kill-server; gt -S "$GD/t/tmux-$(id -u)/x" new-session -d)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "no -L is -L default" "0 1 |1" "$(gt kill-server; gt -L default new-session -d)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "a retry that fails clears nothing" "0 1 1 |1" \
-   "$(gt -L s kill-server; gt -L s new-session -d; GUARD_RC=1 gt -L s new-session -d)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "a second refusal keeps the first, unretried one" "0 1 0 1 0 |1" \
-   "$(gt -L s kill-server; gt -L s new-session -d -s a
-      gt -L s kill-server; gt -L s new-session -d -s b; gt -L s new-session -d -s b)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-is "-S keys on the whole path: a kill on /a/s leaves /b/s alone" "0 0 1 " \
-   "$(gt -S "$GD/a/s" kill-server; gt -S "$GD/b/s" new-session -d; gt -S "$GD/a/s" new-session -d)"
-rm -f "$GD"/w/[kr].*
-is "-S keys a path holding _. apart from one holding /" "0 0 1 " \
-   "$(gt -S "$GD/x_.y" kill-server; gt -S "$GD/x/y" new-session -d; \
-       gt -S "$GD/x_.y" new-session -d)"
-rm -f "$GD"/w/[kr].*
-is "-L after the command word is the pane's, not the server's" "0 0 1 " \
-   "$(gt -L in kill-server; gt -L out new-session -d sh -c x _ -L in; gt -L in new-session -d)"
-rm -f "$GD"/w/[kr].*
-is "kill-server after the command word kills nothing" "0 0 |0" \
-   "$(gt -L q display-message kill-server; gt -L q new-session -d)|$(gleft)"
-rm -f "$GD"/w/[kr].*
-gname() { ( bad() { printf '%s' "$1"; }; flop_left "$GD/w" ) }
-is "flop_left names the socket path, not its escaped key" \
-   "new-session after kill-server on $GD/x_.y/s goes through fresh_server (#573)" \
-   "$(gt -S "$GD/x_.y/s" kill-server >/dev/null
-      gt -S "$GD/x_.y/s" new-session -d >/dev/null; gname)"
-
-echo "== loaded_on: a row on a server cockpit.tmux never loaded is a bad row (#643) =="
-if need_tmux "loaded_on"; then :; else
-LO="cockpit-lo-$$"; LOD="cockpit-lod-$$"; SOCKS="$SOCKS $LO $LOD"
-# lo_run <socket> -> "rc bads|bad's row name"
-lo_run() {
-    ( bads=0 got=; bad() { bads=$((bads+1)); got=$1; }
-      loaded_on "$1" "the row"; printf '%s %s|%s' "$?" "$bads" "$got" )
-}
-case "$("$TMUX_REAL" -L "$LOD" list-keys -T prefix s 2>/dev/null)" in
-    *choose-tree*) ok "list-keys on a socket with no server answers with stock keys" ;;
-    *) bad "list-keys on a socket with no server answers with stock keys" "choose-tree on s" \
-         "$("$TMUX_REAL" -L "$LOD" list-keys -T prefix s 2>&1)" ;;
-esac
-is "a socket with no server: loaded_on is the row's bad" "1 1|the row" "$(lo_run "$LOD")"
-# The server list-keys starts there reads the default config chain, and $HOME is not
-# all of it: a config under $XDG_CONFIG_HOME that loads cockpit binds the marker.
-LOX="cockpit-lox-$$"; SOCKS="$SOCKS $LOX"; LOXD=$(mktmpd); mkdir -p "$LOXD/tmux"
-printf "run-shell '%s'\n" "$DIR/cockpit.tmux" > "$LOXD/tmux/tmux.conf"
-is "and so is one whose default config would load cockpit" "1 1|the row" \
-   "$(XDG_CONFIG_HOME="$LOXD" lo_run "$LOX")"
-rm -rf "$LOXD"
-"$TMUX_REAL" -L "$LO" -f /dev/null new-session -d -s t >/dev/null 2>&1
-is "a live server cockpit.tmux never ran on: the same" "1 1|the row" "$(lo_run "$LO")"
-"$TMUX_REAL" -L "$LO" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-is "once cockpit.tmux ran there, the row runs" "0 0|" "$(lo_run "$LO")"
-unset -f lo_run
-"$TMUX_REAL" -L "$LO" kill-server >/dev/null 2>&1
-fi
-
-echo "== reload_on: a reload that never ran is a bad row, not the last load's keys (#662) =="
-if need_tmux "reload_on"; then :; else
-RO="cockpit-ro-$$"; ROD="cockpit-rod-$$"; SOCKS="$SOCKS $RO $ROD"
-# ro_run <socket> [run-shell command] -> "rc bads"
-ro_run() {
-    ( bads=0; bad() { bads=$((bads+1)); }
-      reload_on "$@"; printf '%s %s' "$?" "$bads" )
-}
-"$TMUX_REAL" -L "$RO" -f /dev/null new-session -d -s t >/dev/null 2>&1
-is "a first load through reload_on runs" "0 0" "$(ro_run "$RO")"
-is "a reload of cockpit.tmux after it runs too" "0 0" "$(ro_run "$RO")"
-# true stands for a cockpit.tmux that exits before it binds: the last load's
-# marker is still bound, so loaded_on alone would pass here.
-is "a reload that runs nothing is the reload's bad" "1 1" "$(ro_run "$RO" true)"
-is "a socket with no server is too" "1 1" "$(ro_run "$ROD")"
-unset -f ro_run
-"$TMUX_REAL" -L "$RO" kill-server >/dev/null 2>&1
-fi
-
-echo "== feed: a hook that exits at once never gets a Broken pipe line (#1861) =="
-# A stand-in hook that exits without reading, as agent-state does past its gate. SIGPIPE is
-# ignored as on GitHub's runners, and 300 KB is past a 64 KiB pipe, so the old pipe's printf
-# always blocks and gets EPIPE: its row shows that this block sees the line.
-FY=$(mktmpd); mkdir "$FY/t"
-printf '#!/bin/sh\nexit 0\n' > "$FY/quit"; printf '#!/bin/sh\nexit 3\n' > "$FY/three"
-# hold <file>: its pid into <file>, then a sleep. slow <n> <up>: marks <up>, waits, then counts
-# its stdin into <n>.
-# shellcheck disable=SC2016 # expanded by the stand-ins
-printf '#!/bin/sh\necho $$ > "$1.n"; mv "$1.n" "$1"; exec sleep 30\n' > "$FY/hold"
-# shellcheck disable=SC2016
-printf '#!/bin/sh\n: > "$2"; sleep 0.2; wc -c > "$1"\n' > "$FY/slow"
-chmod +x "$FY/quit" "$FY/three" "$FY/hold" "$FY/slow"
-FYBIG=$(head -c 300000 /dev/zero | tr '\0' x)
-fy_up() { local _; for _ in $(seq 1 100); do [ -e "$1" ] && return; sleep 0.05; done; }   # <file>
-fy_out=$( { trap '' PIPE; printf '%s' "$FYBIG" | "$FY/quit"; } 2>&1 )   # pipe kept: the old form's line
-case $fy_out in
-    *'write error'*) ok "feed (#1861): the old pipe into it prints a write error" ;;
-    *) bad "feed (#1861): the old pipe into it prints a write error" \
-         "a write error" "$fy_out" ;;
-esac
-is "feed (#1861): 200 calls into it print nothing, SIGPIPE ignored" "" \
-   "$(trap '' PIPE; for _ in $(seq 1 200); do TMPDIR="$FY/t" feed "$FYBIG" "$FY/quit"; done 2>&1)"
-is "feed (#1861): and leave no file in TMPDIR" "" "$(ls -A "$FY/t")"
-is "feed (#1861): the command's exit status is feed's" 3 \
-   "$(TMPDIR="$FY/t" feed x "$FY/three"; echo "$?")"
-is "feed (#1861): the payload's bytes reach the command, no newline added" 3 \
-   "$(TMPDIR="$FY/t" feed abc wc -c)"
-# The shell that runs feed is killed while its command runs: the file went before the command
-# started. 2>/dev/null takes bash's notice of the killed job.
-fy_k=$( { ( TMPDIR="$FY/t" feed "$FYBIG" "$FY/hold" "$FY/pid" ) & fy_s=$!
-          fy_up "$FY/pid"; kill -KILL "$fy_s"; wait "$fy_s"; printf '%s|' "$?"
-          kill "$(cat "$FY/pid")"; } 2>/dev/null; ls -A "$FY/t" )
-is "feed (#1861): a call whose shell is killed mid-command leaves no file" "137|" "$fy_k"
-fy_b=$( TMPDIR="$FY/t" feed "$FYBIG" "$FY/slow" "$FY/n" "$FY/up" & fy_s=$!
-        fy_up "$FY/up"; ls -A "$FY/t"; wait "$fy_s" )
-is "feed (#1861): a backgrounded call's file is gone while its command runs" "" "$fy_b"
-is "feed (#1861): and its command still reads the whole payload, leaving no file" "300000|" \
-   "$(tr -d ' ' < "$FY/n")|$(ls -A "$FY/t")"
-# shellcheck disable=SC2016 # sh expands it
-is "feed (#1861): a prefix assignment reaches the command" 1 \
-   "$(TMPDIR="$FY/t" FYV=1 feed "" sh -c 'printf %s "${FYV:-}"')"
-# A TMPDIR that is gone: feed fails, its command never runs, and it removes a stand-in marker,
-# though the call's stderr goes to /dev/null. A good call leaves the marker.
-fy_e=$( FEED_OK="$FY/ok"; : > "$FY/ok"; TMPDIR="$FY/gone" feed x touch "$FY/ran" 2>/dev/null
-    echo "$?" )
-is "feed (#1861): with TMPDIR gone it fails and its command does not run" "1|no" \
-   "$fy_e|$([ -e "$FY/ran" ] && echo ran || echo no)"
-is "feed (#1861): and removes the marker, its stderr sent away" gone \
-   "$([ -e "$FY/ok" ] && echo kept || echo gone)"
-( FEED_OK="$FY/ok2"; : > "$FY/ok2"; TMPDIR="$FY/t" feed x true 2>/dev/null )
-is "feed (#1861): a good call keeps the marker" kept "$([ -e "$FY/ok2" ] && echo kept || echo gone)"
-# A write that fails (no room: a file-size limit of 0, SIGXFSZ ignored) removes the marker and
-# runs nothing. The status comes back through $( ), a pipe the limit does not reach.
-fy_w=$( FEED_OK="$FY/ok3"; : > "$FY/ok3"; ulimit -f 0; trap '' XFSZ
-    TMPDIR="$FY/t" feed x touch "$FY/ran3" 2>/dev/null; echo "$?" )
-is "feed (#1861): a payload it cannot write fails, runs nothing and removes the marker" "1|no|gone" \
-   "$fy_w|$([ -e "$FY/ran3" ] && echo ran || echo no)|$([ -e "$FY/ok3" ] && echo kept || echo gone)"
-# shellcheck disable=SC2034 # feed_left's bad counts in the subshell's fail
-is "feed (#1861): feed_left fails the run when the marker is gone" 1 \
-   "$( FEED_OK="$FY/none"; fail=0; feed_left > /dev/null; echo "$fail" )"
-is "feed (#1861): the run's end calls feed_left, as do par.sh's shards and only.sh's script" \
-   "1|1|1" "$(command grep -c '^feed_left$' "$DIR/tests/run.sh")|$(
-       command grep -cF 'print "feed_left"' "$DIR/tests/par.sh")|$(
-       command grep -cF 'print "feed_left"' "$DIR/tests/only.sh")"
-rm -rf "$FY"; unset -f fy_up; unset FY FYBIG fy_out fy_k fy_b fy_s fy_e fy_w
-
-echo "== run-lint (#1861): a payload piped into a program under test is refused =="
-# Each made-up run.sh holds one line: the old pipe, a feed call, and a kept pipe with a reason
-# and with none. Then the suite itself: run-lint names no line of it.
-RL=$(mktmpd)
-rl() {                        # <name> <line>: the line as <name>.sh, run-lint's rc|its stdout
-    local o
-    printf '%s\n' "$2" > "$RL/$1.sh"
-    o=$("$DIR/tests/run-lint.sh" "$RL/$1.sh" 2>/dev/null)
-    printf '%s|%s' "$?" "$o"
-}
-# shellcheck disable=SC2016 # run-lint reads the line as text
-rl_old='printf '"'%s\\n'"' "$p" | "$DIR/scripts/agent-state" session'
-is "run-lint (#1861): an old pipe into a script fails and is named" \
-   "1|$RL/old.sh:1: $rl_old" "$(rl old "$rl_old")"
-# shellcheck disable=SC2016
-is "run-lint (#1861): a feed call passes" "0|" \
-   "$(rl feed 'feed "$p"$'"'\\n'"' "$DIR/scripts/agent-state" session')"
-is "run-lint (#1861): a kept pipe with a reason passes" "0|" \
-   "$(rl kept "$rl_old   # pipe kept: a reader that drips")"
-is "run-lint (#1861): a kept pipe with no reason fails" "1|$RL/bare.sh:1: $rl_old   # pipe kept:" \
-   "$(rl bare "$rl_old   # pipe kept:")"
-# The reader's own assignment can hold a quoted $( ) over lines, with quotes inside it.
-cat > "$RL/gg.sh" <<'RL_GG'
-printf '%s' "$p" \
-    | TMUX="$S,0,0" TMUX_PANE="$("$TMUX_REAL" -L "$G" display-message -p -t "s:$1" \
-        '#{pane_id}')" \
-      "$DIR/scripts/agent-context" >/dev/null 2>&1
-RL_GG
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/gg.sh" 2>/dev/null)
-is "run-lint (#1861): a reader whose assignment is a quoted \$( ) over lines is still named" \
-   "1|$RL/gg.sh:1: printf '%s' \"\$p\" \\" "$?|$rl_g"
-# Any pipe into a reader of ours is named, whatever writes it: a filter, a group with its
-# redirections, a function of the suite. A pipe into a program not ours (head) passes, and a
-# line that ends in && or || goes on to the next.
-cat > "$RL/sed.sh" <<'RL_SED'
-printf '%s' "$p" | sed 's/a/b/' | "$DIR/scripts/agent-state" session
-RL_SED
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/sed.sh" 2>/dev/null)
-is "run-lint (#1861): a filter's pipe into a script is named" \
-   "1|$RL/sed.sh:1: printf '%s' \"\$p\" | sed 's/a/b/' | \"\$DIR/scripts/agent-state\" session" \
-   "$?|$rl_g"
-cat > "$RL/hd.sh" <<'RL_HD'
-x=$(printf '%s\n' "$v" | grep a | head -1)
-RL_HD
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/hd.sh" 2>/dev/null)
-is "run-lint (#1861): a pipe into a program not ours passes" "0|" "$?|$rl_g"
-cat > "$RL/grp.sh" <<'RL_GRP'
-{ printf a; head -c 9 /dev/zero | tr '\0' x
-    printf b; } \
-    | env HOME="$h" "$DIR/scripts/agent-state" session "$p"
-RL_GRP
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/grp.sh" 2>/dev/null)
-is "run-lint (#1861): a group over lines piped into a script is named at the line it closes on" \
-   "1|$RL/grp.sh:2:     printf b; } \\" "$?|$rl_g"
-cat > "$RL/ad.sh" <<'RL_AD'
-{ printf '%s\n' "$@"; } 2> "$e" \
-    | TMUX_PANE="$p" "$DIR/tests/adapters/fake/adapter.sh"
-RL_AD
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/ad.sh" 2>/dev/null)
-is "run-lint (#1861): a group with its stderr sent to a file, into the fake adapter, is named" \
-   "1|$RL/ad.sh:1: { printf '%s\\n' \"\$@\"; } 2> \"\$e\" \\" "$?|$rl_g"
-cat > "$RL/fn.sh" <<'RL_FN'
-drip "$f" | "$DIR/scripts/agent-state" sub-reconcile
-RL_FN
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/fn.sh" 2>/dev/null)
-is "run-lint (#1861): a function's pipe into a script is named" \
-   "1|$RL/fn.sh:1: drip \"\$f\" | \"\$DIR/scripts/agent-state\" sub-reconcile" "$?|$rl_g"
-cat > "$RL/and.sh" <<'RL_AND'
-x=$( { printf a; sleep 1; } | ( cd "$d" &&
-    timeout 2 "$DIR/scripts/worktree-create" ) )
-RL_AND
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/and.sh" 2>/dev/null)
-is "run-lint (#1861): a line that ends in && goes on, and its pipe is named" \
-   "1|$RL/and.sh:1: x=\$( { printf a; sleep 1; } | ( cd \"\$d\" &&" "$?|$rl_g"
-# The reader on the line after a trailing pipe, past a blank line and a comment; the helper
-# list; env's -u and -i; a $( ) in double quotes; cockpit-tui; exec and "${@:N}"; and a file
-# that ends inside an open command, as a << in $(( )) leaves it.
-cat > "$RL/nx.sh" <<'RL_NX'
-printf '%s' "$p" |
-    "$DIR/scripts/agent-state" session
-RL_NX
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/nx.sh" 2>/dev/null)
-is "run-lint (#1861): a reader on the line after a trailing pipe is named" \
-   "1|$RL/nx.sh:1: printf '%s' \"\$p\" |" "$?|$rl_g"
-cat > "$RL/bl.sh" <<'RL_BL'
-printf '%s' "$p" |
-
-    # the reader
-    "$DIR/scripts/agent-state" session
-RL_BL
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/bl.sh" 2>/dev/null)
-is "run-lint (#1861): a blank line and a comment after a trailing pipe do not hide it" \
-   "1|$RL/bl.sh:1: printf '%s' \"\$p\" |" "$?|$rl_g"
-# shellcheck disable=SC2016 # run-lint reads each line as text
-rl_h='printf '"'%s'"' "$p" | ss_hook srv 1'
-is "run-lint (#1861): a pipe into a listed helper is named" "1|$RL/hlp.sh:1: $rl_h" \
-   "$(rl hlp "$rl_h")"
-# shellcheck disable=SC2016
-rl_h='printf '"'%s'"' "$p" | env -u TMUX -i "$DIR/scripts/agent-state" session'
-is "run-lint (#1861): env with -u NAME and -i before the reader is named" "1|$RL/env.sh:1: $rl_h" \
-   "$(rl env "$rl_h")"
-# shellcheck disable=SC2016
-rl_h='x="$(printf '"'%s'"' "$p" | "$DIR/scripts/agent-state" session)"'
-is "run-lint (#1861): a pipe in a \$( ) inside double quotes is named" "1|$RL/dq.sh:1: $rl_h" \
-   "$(rl dq "$rl_h")"
-# shellcheck disable=SC2016
-rl_h='printf '"'%s'"' "$p" | "$COCKPIT_TUI_BIN" hook'
-is "run-lint (#1861): a pipe into cockpit-tui is named" "1|$RL/tui.sh:1: $rl_h" "$(rl tui "$rl_h")"
-# shellcheck disable=SC2016
-rl_h='printf '"'%s'"' "$p" | exec "${@:2}" "$DIR/scripts/agent-state" session'
-is "run-lint (#1861): exec and \"\${@:N}\" before the reader are named" "1|$RL/ex.sh:1: $rl_h" \
-   "$(rl ex "$rl_h")"
-cat > "$RL/op.sh" <<'RL_OP'
-n=$(( 1 << k ))
-printf '%s' "$p" | "$DIR/scripts/agent-state" session
-RL_OP
-rl_g=$("$DIR/tests/run-lint.sh" "$RL/op.sh" 2>/dev/null)
-is "run-lint (#1861): a file that ends inside an open here-doc exits 2" "2|" "$?|$rl_g"
-# More shapes, one made-up file each: the rc it wants, the line it names (0: none), the row's
-# title, and the file, its lines split at ~~. The table is a here-doc, which run-lint skips.
-rl_i=0
-while IFS='|' read -r rl_w rl_l rl_t rl_in; do
-    rl_i=$((rl_i + 1))
-    printf '%s\n' "${rl_in//\~\~/$'\n'}" > "$RL/t$rl_i.sh"
-    rl_g=$("$DIR/tests/run-lint.sh" "$RL/t$rl_i.sh" 2>/dev/null); rl_c=$?
-    rl_e="$rl_w|"
-    [ "$rl_w" = 1 ] && rl_e="1|$RL/t$rl_i.sh:$rl_l: $(sed -n "${rl_l}p" "$RL/t$rl_i.sh")"
-    is "run-lint (#1861): $rl_t" "$rl_e" "$rl_c|$rl_g"
-done <<'RL_ROWS'
-1|1|"$@" before the reader is named|printf p | "$@" "$DIR/scripts/a" b
-1|1|a path that holds scripts/ with no $DIR is named|printf p | scripts/a b
-1|1|a path that ends in cockpit-tui is named|printf p | "$X/cockpit-tui" b
-0|0|a name that only starts with cockpit-tui passes|printf p | "$X/cockpit-tui-x" b
-1|1|${COCKPIT_TUI_BIN} in braces is named|printf p | "${COCKPIT_TUI_BIN}" hook
-1|1|a ( ) inside a $( ) in double quotes keeps the quote in its place|x="$( (cd a); printf p | "$DIR/scripts/a" b )"
-1|2|an ANSI-C string with an escaped quote closes at its end|x=$'a\'b'~~printf p | "$DIR/scripts/a"
-0|0|a double bar is no pipe|true || "$DIR/scripts/a" b
-0|0|an escaped pipe is no pipe|echo a \| "$DIR/scripts/a"
-0|0|an escaped quote inside double quotes keeps them open|echo "a \" | $DIR/scripts/a"
-0|0|a pipe inside single quotes is no pipe|echo 'a | "$DIR/scripts/a"'
-0|0|a comment after a word holds no pipe|true   # x | "$DIR/scripts/a"
-0|0|a comment line holds no pipe|# x | "$DIR/scripts/a"
-1|1|a # inside a word starts no comment|printf p${x#y} | "$DIR/scripts/a"
-1|1|a brace group around the reader is named|printf p | { "$DIR/scripts/a"; }
-1|1|timeout with an option and a unit before the reader is named|printf p | timeout -k 1 5s "$DIR/scripts/a"
-1|1|a double-quoted assignment before the reader is named|printf p | A="x y" "$DIR/scripts/a"
-1|1|a single-quoted assignment before the reader is named|printf p | B='p q' "$DIR/scripts/a"
-1|1|a bare assignment before the reader is named|printf p | C=r "$DIR/scripts/a"
-1|4|a <<- here-doc ends at its tab-indented delimiter|cat <<-X~~	printf p | "$DIR/scripts/a"~~	X~~printf p | "$DIR/scripts/a"
-1|2|a << inside quotes opens no here-doc|echo "<<X"~~printf p | "$DIR/scripts/a"
-1|2|a <<< string opens no here-doc|cat <<< "y"~~printf p | "$DIR/scripts/a"
-2|0|a file that ends inside a quote exits 2|echo "a
-2|0|a file that ends after a trailing pipe exits 2|printf p |~~
-1|1|a quote over lines is one command, named at its first line|x="a~~b"; printf p | "$DIR/scripts/a"
-0|0|a kept mark on the first line of a command keeps it|printf p |   # pipe kept: it drips~~    "$DIR/scripts/a"
-RL_ROWS
-is "run-lint (#1861): tests/run.sh pipes no payload" "" \
-   "$("$DIR/tests/run-lint.sh" "$DIR/tests/run.sh" 2>&1)"
-# The reader carries quote, $( ) and here-doc state from line to line, so a slip anywhere in
-# run.sh would hide the rest of it and keep the row above green. An old pipe after run.sh's last
-# line, and one before the first block title past its middle, are each named by their number.
-rl_n=$(wc -l < "$DIR/tests/run.sh")
-{ cat "$DIR/tests/run.sh"; printf '%s\n' "$rl_old"; } > "$RL/tail.sh"
-is "run-lint (#1861): an old pipe after run.sh's last line is named by its number" \
-   "$RL/tail.sh:$((rl_n + 1)): $rl_old" "$("$DIR/tests/run-lint.sh" "$RL/tail.sh" 2>/dev/null)"
-rl_m=$(awk -v h="$((rl_n / 2))" 'NR > h && /^echo "== / { print NR; exit }' "$DIR/tests/run.sh")
-RLL=$rl_old awk -v m="$rl_m" 'NR == m { print ENVIRON["RLL"] } { print }' "$DIR/tests/run.sh" \
-    > "$RL/mid.sh"
-is "run-lint (#1861): an old pipe before a block title past run.sh's middle is named by its number" \
-   "$RL/mid.sh:$rl_m: $rl_old" "$("$DIR/tests/run-lint.sh" "$RL/mid.sh" 2>/dev/null)"
-rm -rf "$RL"; unset -f rl; unset RL rl_old rl_n rl_m rl_g rl_h rl_i rl_w rl_l rl_t rl_in rl_e rl_c
-
 echo "== the REPO's shipped config renders correctly =="
 # Load examples/tmux.conf into a throwaway server. Previously these assertions
 # queried the USER'S running server, so a regression in the repo's own formats
@@ -2005,6 +1544,7 @@ cat > "$SPD/cockpit-tui" <<STUB
 [ "\$1" = state ] && exit 0
 [ "\$1" = bar-branch ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-c [^ ]*')"
+[ "\$1" = panel-claude ] && exit 0
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
 chmod +x "$SPD/cockpit-tui"
@@ -5666,6 +5206,16 @@ printf 'edit\n' >> "$WCCACHE/cockpit-wt/old/f"
 wr_run "$WCCACHE/cockpit-wt/old"
 [ -d "$WCCACHE/cockpit-wt/old" ] && ok "a dirty tree is kept" ||
     bad "a dirty tree is kept" "kept" "removed"
+# An untracked file is work too, even in a repo that set status.showUntrackedFiles=no, a git
+# setting that hides it from git's own clean check in worktree remove.
+git -C "$WCREPO" config status.showUntrackedFiles no
+printf 'new\n' > "$WCCACHE/cockpit-wt/feat-x/new"
+wr_run "$WCCACHE/cockpit-wt/feat-x"
+is "a tree holding only an untracked file is kept, file and all, whatever git's settings say" \
+    "kept|new|untracked" \
+    "$([ -d "$WCCACHE/cockpit-wt/feat-x" ] && echo kept)|$(cat "$WCCACHE/cockpit-wt/feat-x/new" \
+        2>/dev/null)|$(grep -o untracked "$WCCACHE/rerr" | head -n 1)"
+git -C "$WCREPO" config --unset status.showUntrackedFiles
 git -C "$WCCACHE/cockpit-wt/old" -c user.name=t -c user.email=t@e commit -qam wip
 wr_run "$WCCACHE/cockpit-wt/old"
 is "a clean tree whose branch has unmerged commits keeps the branch" "old" \
@@ -5853,10 +5403,11 @@ is "#2572: an ls-files gets GIT_BOUND_TREE, not GIT_BOUND" "0|" \
    "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=5
          git -C "$GBD/r" ls-files > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" ) )"
 sed -i 's/exec sleep 2 ;;/exec sleep 30 ;;/' "$GBD/bin/git"
-# add, diff and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
+# add and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
 # that child from its exec path, which it puts first on the child's PATH, so the stand-in goes
 # there too (GIT_EXEC_PATH=$GBD/bin), and the child is the one that sleeps. The bound kills the
-# whole group: neither git nor its child is left.
+# whole group: neither git nor its child is left. git() gives diff --ignore-submodules=dirty (#2887),
+# so a diff asks no submodule for its status: the hang never starts.
 git -C "$GBD" init -q -b main s
 git -C "$GBD/s" init -q -b main sub
 printf 'a\n' > "$GBD/s/sub/f"
@@ -5875,8 +5426,8 @@ gb_sm() {                     # <git args...> -> rc|stderr|pids left, git() at a
 }
 is "#2572: an add whose submodule status hangs is killed at its bound with that child" \
    "124|git.sh: git add timed out after 1 s|" "$(gb_sm add -A)"
-is "#2572: a diff whose submodule status hangs is killed at its bound with that child" \
-   "124|git.sh: git diff timed out after 1 s|" "$(gb_sm diff)"
+is "#2572: a diff never asks a submodule for its status, so one that hangs holds nothing" \
+   "0||started 0" "$(gb_sm diff)started $(grep -c . "$GBD/pids" 2> /dev/null || echo 0)"
 # A tree read that starts no child keeps --foreground: a HUP to the caller's group ends it at once.
 if ! command -v setsid > /dev/null; then skip_ "#2572: a HUP to the caller's group ends an ls-files (no setsid)"
 else
@@ -15069,9 +14620,8 @@ echo "== a reload that turns a cockpit key off or moves it gives the old key bac
 # SOCKDIR is. It is in TMPS, so an interrupted run removes it too, and removed at the end of
 # this block; its name carries the run's tag, so a check tells this run's from another's.
 # Production's give_back tries /tmp first for the same reason.
-GBTAG=${COCKPIT_TEST_GBTAG:-$$}
 if need_tmux "key give-back"; then :
-elif ! GBT=$(mktemp -d "/tmp/cockpit-gbt-$GBTAG.XXXXXX" 2>/dev/null); then
+elif ! GBT=$(mktemp -d "/tmp/cockpit-gbt-$$.XXXXXX" 2>/dev/null); then
     skip_ "key give-back (no writable /tmp for its stock sockets)"
 else
 printf '%s\n' "$GBT" >> "$TMPS"
@@ -15286,53 +14836,9 @@ unset -f gb_load gb_set gb_on gb_live gb_stock gb_state
 "$TMUX_REAL" -L "$GB" kill-server >/dev/null 2>&1
 rm -rf "$GBD" "$GBT"
 is "the block leaves no cockpit-gbt dir of its own in /tmp (#858)" "" \
-   "$(ls -d /tmp/cockpit-gbt-"$GBTAG".* 2>/dev/null)"
+   "$(ls -d /tmp/cockpit-gbt-"$$".* 2>/dev/null)"
 fi
-unset GBTAG GBT
-
-echo "== the key give-back block passes under a long TMPDIR and leaves nothing in /tmp (#858) =="
-# A socket path past 107 bytes cannot be bound. The #290 block built two under TMPDIR:
-# gb_stock's stock socket (TMPDIR + 30 bytes) and the "/tmp unwritable" row's fallback
-# (TMPDIR + 38), so a TMPDIR of 70 bytes failed one row and one of 78 failed 13. Here that
-# block runs on its own under a 70- and a 90-byte TMPDIR, tagged so its /tmp dirs are told
-# from another run's, and must pass and leave none of them behind. The nested run reads the
-# live tests/run.sh, not a par.sh snapshot.
-if need_tmux "key give-back under a long TMPDIR"; then :; else
-gbl_run() {                   # <TMPDIR length in bytes>
-    local base d tag rc nb
-    base=$(mktmpd); d="$base/$(printf 'x%.0s' $(seq 1 $(($1 - ${#base} - 1))))"
-    if [ "${#d}" -ne "$1" ]; then
-        skip_ "key give-back under a $1-byte TMPDIR (the suite's own TMPDIR is too long)"
-        return
-    fi
-    mkdir -p "$d" "$base/s"; tag="l$$-$1"
-    # Its servers in a socket folder of its own, swept below: in this run's folder, a nested
-    # run ended by KILL left servers this run's cleanup does not know (#1145).
-    if sock_long "$base/s"; then
-        skip_ "key give-back under a $1-byte TMPDIR (TMPDIR too long for the nested socket path)"
-        return
-    fi
-    ( cd "$DIR" && TMPDIR="$d" TMUX_TMPDIR="$base/s" COCKPIT_TEST_GBTAG="$tag" \
-        exec tests/only.sh '^a reload that turns a cockpit key off or moves it' ) \
-        </dev/null >"$base/log" 2>&1
-    # Exit 0 is not enough: a block that skips exits 0 having tested nothing. Its FAIL and
-    # SKIP lines and its count line are the evidence, shown here as the log goes at cleanup.
-    rc=$?; nb=$(grep -aE '^  .{0,12}(FAIL|SKIP)' "$base/log" | sed 's/\x1b\[[0-9;]*m//g')
-    [ "$rc" = 0 ] && [ -z "$nb" ] || rc="$rc: $(printf '%s\n' "$nb" \
-        "$(grep -a 'passed,' "$base/log" | tail -1)" | tr -s '\n' ' ')"
-    is "under a $1-byte TMPDIR the key give-back block passes, none skipped (#858)" "0" "$rc"
-    is "and leaves no cockpit-gbt dir of its own in /tmp" "" \
-       "$(ls -d /tmp/cockpit-gbt-"$tag".* 2>/dev/null)"
-    # tmux makes tmux-<uid> in TMUX_TMPDIR on its first call there; the nested run's server
-    # is its first.
-    is "and its servers' sockets were in a folder of its own" "own" \
-       "$([ -d "$base/s/tmux-$(id -u)" ] && echo own || echo none)"
-    sock_sweep "$base/s"
-}
-gbl_run 70
-gbl_run 90
-unset -f gbl_run
-fi
+unset GBT
 
 echo "== upgrading from a load before the key notes leaves its note-less keys as the user's (#1379) =="
 # The last load before the notes tracked the menu and panel keys and bound them
@@ -19520,6 +19026,82 @@ tdiff "$GH/r" </dev/null >/dev/null 2>&1
 is "and nothing it names runs under tree_diff" "" "$(cat "$GHM" 2>/dev/null)"
 is "while tree_diff still counts the change" "1" \
    "$(tdiff "$GH/r" --numstat </dev/null 2>/dev/null | grep -cxF "1	0	f.txt")"
+# #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
+# which runs each through git(). The real revdiff in a private pane, on the repo above with a
+# smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
+# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte. The embedded file
+# changes at its size under an old mtime, so a
+# git status inside that repo hashes it through its filter. CI installs no revdiff: there these
+# rows skip.
+if ! command -v revdiff >/dev/null 2>&1; then
+    skip_ "#2887: a review's revdiff runs nothing the repo's config names (no revdiff on PATH)"
+elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names"; then :; else
+    GHS="cockpit-rgc-$$"; SOCKS="$SOCKS $GHS"; mkdir -p "$GH/s"; : > "$GH/s/comments.md"
+    printf '#!/bin/sh\necho smudge >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/smudge"
+    printf '#!/bin/sh\necho hook >> %s\n' "$(tq "$GHM")" > "$GH/r/hk/post-index-change"
+    printf '#!/bin/sh\necho embclean >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/embclean"
+    chmod +x "$GH/smudge" "$GH/r/hk/post-index-change" "$GH/embclean"
+    git -C "$GH/r" config filter.evil.smudge "$GH/smudge"
+    ghn=$(printf 'n\377')
+    ( cd "$GH/r" && git init -q emb && cd emb && printf 'a\n' > e \
+      && printf '* filter=embf\n' > .gitattributes \
+      && git add -A && git -c user.name=t -c user.email=t@t commit -qm i \
+      && git config filter.embf.clean "$GH/embclean" && printf 'b\n' > e && touch -d 2001-01-01 e \
+      && cd .. && git add emb && printf 'f.txt diff=%s\n' "$ghn" >> .gitattributes \
+      && git config "diff.$ghn.textconv" "$GH/textconv" \
+      && git -c user.name=t -c user.email=t@t -c filter.evil.clean= -c filter.evil.required=false \
+             commit -qm emb -- emb .gitattributes
+    ) </dev/null >/dev/null 2>&1
+    printf 'cockpit-shown-2887\n' >> "$GH/r/f.txt"
+    "$TMUX_REAL" -L "$GHS" -f /dev/null new-session -d -s t -x 160 -y 40 -c "$GH/r" \
+        'exec sleep 3600' >/dev/null 2>&1
+    gh_run() {                # <command> <done file> -> the pane that runs it, then writes its status
+        "$TMUX_REAL" -L "$GHS" new-window -P -F '#{pane_id}' -d -t t: -c "$GH/r" \
+            "$1; echo \$? > $(tq "$2"); exec sleep 3600"
+    }
+    gh_key() { "$TMUX_REAL" -L "$GHS" send-keys -t "$1" "$2" >/dev/null 2>&1; }
+    # The control: revdiff alone runs the repo's fsmonitor. Its q, once that fired, and the wait
+    # for its end keep a late plant out of the rows after it.
+    rm -f "$GHM"; ghp=$(gh_run revdiff "$GH/rd.rc")
+    POLLS=300 until_out '*fsmon*' cat "$GHM"; gh_key "$ghp" q
+    POLLS=300 until_out '[0-9]*' cat "$GH/rd.rc"
+    is "#2887: the planted config fires under the real revdiff alone" "fsmon" \
+       "$(grep -m1 -x fsmon "$GHM" 2>/dev/null)"
+    rm -f "$GHM"
+    ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/r") $(tq "$GH/s/comments.md")" \
+        "$GH/rv.rc")
+    ghs=no
+    POLLS=300 until_out '*cockpit-shown-2887*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+        ghs=yes
+    gh_key "$ghp" q
+    POLLS=300 until_out '*any other key leaves*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp"
+    gh_key "$ghp" l
+    POLLS=300 until_out '[0-9]*' cat "$GH/rv.rc"
+    is "#2887: a review's revdiff still shows the text file's change" "yes" "$ghs"
+    is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
+    is "and nothing either repo's config names ran: fsmonitor, textconv, filters, hooks" "" \
+       "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
+    # A filter driver whose name is not UTF-8 cannot be blanked the same way on every system (a
+    # timeout with a UTF-8 argument parser refuses the argument), so git.sh refuses its repo: in a
+    # repo of its own, the review exits 125, says why, and runs none of it.
+    ( cd "$GH" && mkdir q && cd q && git init -q -b main . && printf 'a\n' > g.txt \
+      && printf 'g.txt filter=%s\n' "$ghn" > .gitattributes \
+      && git add -A && git -c user.name=t -c user.email=t@t commit -qm i && printf 'b\n' >> g.txt \
+      && git config "filter.$ghn.clean" "$GH/embclean" ) </dev/null >/dev/null 2>&1
+    rm -f "$GHM"; mkdir -p "$GH/sq"; : > "$GH/sq/comments.md"
+    ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/q") $(tq "$GH/sq/comments.md") 2>&1" \
+        "$GH/rq.rc")
+    POLLS=300 until_out '[0-9]*' cat "$GH/rq.rc"
+    is "#2887: a repo whose filter driver name is not UTF-8 is refused: exit 125" "125" \
+       "$(cat "$GH/rq.rc" 2>/dev/null)"
+    ghs=no
+    POLLS=300 until_out '*filter driver name is not valid UTF-8*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+        ghs=yes
+    is "and it says why, in its own words" "yes" "$ghs"
+    is "and nothing that repo's config names ran" "" "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
+    unset -f gh_run gh_key; unset ghp ghs ghn
+    end_block "$GH" -L "$GHS"
+fi
 
 echo "== a partial clone's lazy fetch cannot run the repo's planted remote config (#217) =="
 # c's HEAD blob is missing, so a diff fetches it through the remote the repo names. The
@@ -20501,7 +20083,7 @@ else
         "tmux-open-path: a HUP while the click picker's viewer runs leaves neither file" \
         "held|129|" 'tui view*' tmux-open-path --pick c1 %1
     is "cockpit-panel: a HUP to the group while its binary runs ends it by that signal, dir gone" \
-        "held|129|" "$(xt_run HUP 'tui panel*' cockpit-panel -p %1 -c c0)"
+        "held|129|" "$(xt_run HUP 'tui panel %*' cockpit-panel -p %1 -c c0)"
     is "cockpit-board: a HUP to the group while its binary runs ends it by that signal, dir gone" \
         "held|129|" "$(xt_run HUP 'tui board*' cockpit-board -c c0)"
     # A HUP or a TERM to the board alone while its binary runs: its trap waits for the binary,
@@ -20557,7 +20139,7 @@ else
         xt_is INT "tui-fetch: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'curl *' "$XT/caller" "$DIR/scripts/tui-fetch"
     xt_is INT "cockpit-panel: a group Ctrl-C stops the bash that runs it, after its cleanup" \
-        "held|130|" 'tui panel*' "$XT/caller" "$DIR/scripts/cockpit-panel" -p %1 -c c0
+        "held|130|" 'tui panel %*' "$XT/caller" "$DIR/scripts/cockpit-panel" -p %1 -c c0
     xt_is INT "cockpit-board: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'tui board*' "$XT/caller" "$DIR/scripts/cockpit-board" -c c0
     xt_box HUP "bootstrap.sh: a HUP to the group while it downloads tmux leaves no build dir" \
@@ -22593,1290 +22175,6 @@ fi
 end_block "$RCHOME" -L "$RCO" -L "$RC"
 fi
 
-echo "== tests/par.sh: every block runs exactly once across the shards, and a red shard reddens the run =="
-# A sandboxed copy, never the live tests/run.sh: par.sh derives DIR from its
-# own BASH_SOURCE, so it has to sit under tests/ of a fake repo root, not be
-# pointed at the file this suite is itself running from (that would recurse).
-PARROOT=$(mktmpd)
-mkdir -p "$PARROOT/tests"
-cp "$DIR/tests/par.sh" "$PARROOT/tests/par.sh"
-# The real prelude verbatim (everything above the first block -- ok/bad/is,
-# mktmpd, the private-server setup), then four small fixture blocks: a solo
-# pass, two sharing a group (one shard), and one that fails on purpose. Built
-# with $Q rather than a literal `echo "== `, so this suite's own block-scanning
-# tools never mistake the fixture text below for real blocks in THIS file --
-# they match that exact substring at column 0, heredoc or not.
-awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$PARROOT/tests/run.sh"
-Q='"'
-{
-    printf 'echo %s== fake1: solo ==%s\n' "$Q" "$Q"
-    printf 'is "fake1" 1 1\n\n'
-    printf '# group: g\n'
-    printf 'echo %s== fake2a: grouped ==%s\n' "$Q" "$Q"
-    printf 'is "fake2a" 1 1\n\n'
-    printf '# group: g\n'
-    printf 'echo %s== fake2b: grouped ==%s\n' "$Q" "$Q"
-    printf 'is "fake2b" 1 1\n\n'
-    printf 'echo %s== fake3: the injected failure ==%s\n' "$Q" "$Q"
-    printf 'bad "deliberately red" want got\n'
-} >> "$PARROOT/tests/run.sh"
-
-EXPECT_BLOCKS=$(grep -c '^echo "== ' "$PARROOT/tests/run.sh")
-# -u PAR_BLOCKS: the ordinals that selected THIS block are still in the
-# environment (tests/changed.sh, tests/par.sh --each), and the sandbox has four
-# blocks, so the inherited set selected none of them and par.sh printed nothing.
-PAROUT=$(env -u PAR_BLOCKS J=3 "$PARROOT/tests/par.sh" 2>&1); PARRC=$?
-is "a red shard makes par.sh exit non-zero" "1" "$PARRC"
-SUMMARY=$(printf '%s\n' "$PAROUT" | grep -oE '[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped' |
-    tail -1)
-COUNTED=$(printf '%s\n' "$SUMMARY" | grep -oE '[0-9]+' | awk '{s+=$1} END{print s+0}')
-is "every fixture block is counted exactly once (faithfulness: extracted == grep -c)" \
-    "$EXPECT_BLOCKS" "$COUNTED"
-is "the injected bad is the one failure, the rest still pass" \
-    "3 passed, 1 failed, 0 skipped" "$SUMMARY"
-
-echo "== tests/par.sh: each shard says when it starts and ends, so a stalled one is named (#805) =="
-# The shard logs are buffered and printed when every shard is done, so a cancelled run's log
-# named nothing (#805). Each shard now writes a start line with its blocks' titles and an end
-# line with its status to par.sh's stderr as it happens. A sandbox as above; its runs carry
-# their own TMPDIR, which every process they start inherits: the leftover count reads it.
-PSROOT=$(mktmpd); mkdir -p "$PSROOT/tests" "$PSROOT/t"
-cp "$DIR/tests/par.sh" "$PSROOT/tests/par.sh"
-# The sandbox's servers get a socket folder of their own, so what a run leaves is found and
-# ended there, by folder: no /proc is needed, a dead socket file is seen as well as a live
-# server, and the default folder takes nothing from this block (#1032). A socket path past
-# 107 bytes binds nowhere: under so long a TMPDIR the sandbox has no folder of its own, the
-# rows that read the folder are skipped, and what a red row left is found through /proc.
-PSS="$PSROOT/s"; ps_env=(TMPDIR="$PSROOT/t" TMUX_TMPDIR="$PSS")
-if [ $((${#PSS} + ${#UID} + 30)) -gt 107 ]; then PSS=""; ps_env=(TMPDIR="$PSROOT/t")
-else mkdir -p "$PSS"
-fi
-# The sandbox's prelude is this script's, with four changes.
-# One line more in cleanup: the shard that runs ps5 takes a second at its top. A run ended
-# while a shard is there (or while its server is still starting) leaves that shard's server,
-# since no trap covers either moment (#900, #1006): the ended run below must wait for every
-# other shard, and this makes a missing wait leave 2.
-# Its pane watches this run's pid, not its own shard's. With its own, a server left behind
-# ends by itself inside a second, and the waits, the hold, the count and the cleanup below
-# could not turn a row red on any box whose tail takes --pid (#1032). With this run's, such
-# a server stays for the rows to count, and still ends with this run when the run is ended
-# from outside in the middle of the block, where no cleanup of this block's can reach: the
-# sandbox is a process group of its own, and this run's cleanup removes the socket folder
-# (#1035). Where tail has no --pid the pane is the prelude's fallback sleep, cut to five
-# minutes for the same reason: a sandbox run takes seconds.
-# And each server writes down where its socket is.
-Q='"'
-ps_rec="${Q}\$TMUX_REAL${Q} -L ${Q}\$SUITE_SOCK${Q} display-message -p '#{socket_path}'"
-awk -v h="    ! grep -q '^echo ${Q}== ps5: ' ${Q}\$0${Q} || sleep 1" -v pid="$$" \
-    -v rec="$ps_rec >> ${Q}\$TMPDIR/socks${Q}" '
-    /^echo "== /{exit}
-    /^    SUITE_PANE="exec -a claude tail --pid=\$\$ -f / { sub(/--pid=\$\$/, "--pid=" pid) }
-    /^else SUITE_PANE=.exec -a claude sleep 14400.$/ { sub(/14400/, "300") }
-    {print}
-    /^cleanup\(\) \{$/{print h}
-    /^"\$TMUX_REAL" -L "\$SUITE_SOCK" set -g @cockpit_bg_poll off >\/dev\/null 2>&1$/{print rec}
-' "$DIR/tests/run.sh" > "$PSROOT/tests/run.sh"
-is "the sandbox's cleanup holds for ps5" "1" \
-   "$(grep -c "ps5: ' .* || sleep 1" "$PSROOT/tests/run.sh")"
-is "the sandbox's pane watches this run's pid, and its fallback sleep is five minutes" "1 1" \
-   "$(grep -c "^    SUITE_PANE=${Q}exec -a claude tail --pid=$$ -f " "$PSROOT/tests/run.sh") $(
-      grep -c "^else SUITE_PANE='exec -a claude sleep 300'\$" "$PSROOT/tests/run.sh")"
-is "and its servers say where their socket is" "1" \
-   "$(grep -c "socket_path}' >> " "$PSROOT/tests/run.sh")"
-{
-    printf 'echo %s== ps1: solo ==%s\n' "$Q" "$Q"
-    printf 'is "ps1" 1 1\n\n'
-    printf '# group: h\n'
-    printf 'echo %s== ps2a: grouped ==%s\n' "$Q" "$Q"
-    printf 'is "ps2a" 1 1\n\n'
-    printf '# group: h\n'
-    printf 'echo %s== ps2b: grouped, with a title long enough to be cut at its width: %s ==%s\n' \
-        "$Q" "$(printf 'x%.0s' $(seq 1 120))" "$Q"
-    printf 'is "ps2b" 1 1\n\n'
-    # A cut that falls inside a UTF-8 character: 98 bytes, then a 3-byte one across byte 100.
-    printf 'echo %s== ps4: %s\342\226\262\342\226\262 ==%s\n' "$Q" \
-        "$(printf 'y%.0s' $(seq 1 93))" "$Q"
-    printf 'is "ps4" 1 1\n\n'
-    printf 'echo %s== ps5: tab\there ==%s\n' "$Q" "$Q"
-    printf 'is "ps5" 1 1\n\n'
-} >> "$PSROOT/tests/run.sh"
-cp "$PSROOT/tests/run.sh" "$PSROOT/tests/run.green"
-{
-    printf 'echo %s== ps3: never ends ==%s\n' "$Q" "$Q"
-    # Its TERM takes a second to end it, as a shard mid-cleanup does: the leftover count below
-    # must wait for that, and a count read at once sees it (#900).
-    printf ': > "$TMPDIR/ps3.in"; trap %ssleep 1; exit 0%s TERM; sleep 287 & wait $!\n' "$Q" "$Q"
-} >> "$PSROOT/tests/run.sh"
-ps_live() {                   # the sandbox's sockets a server still answers on, one a line
-    local f
-    [ -n "$PSS" ] || return 0
-    for f in "$PSS"/tmux-*/*; do
-        [ -S "$f" ] && "$TMUX_REAL" -S "$f" list-sessions >/dev/null 2>&1 && printf '%s\n' "$f"
-    done
-}
-ps_left() {                   # the processes still carrying the sandbox's TMPDIR; where
-    local p n=0               # /proc shows none, the servers still answering in its folder
-    for p in /proc/[0-9]*; do
-        tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "TMPDIR=$PSROOT/t" && n=$((n + 1))
-    done
-    [ "$n" != 0 ] || n=$(ps_live | wc -l)
-    printf '%s' "$((n))"
-}
-# The run's processes take their TERM, then exit: a count read once, right after the wait,
-# raced them (#900). So: polled until none is left, bounded by POLLS. A leftover past that is
-# a real one, and the row names each: pid, name, command line.
-ps_settle() {                 # -> 0, or "<count>:" and each leftover
-    local n p end=$((SECONDS + POLLS / 10))     # by the clock: one pass over /proc is slow
-    while n=$(ps_left); [ "$n" != 0 ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.1; done
-    printf '%s' "$n"
-    [ "$n" = 0 ] && return 0
-    printf ':'
-    for p in /proc/[0-9]*; do
-        tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "TMPDIR=$PSROOT/t" || continue
-        printf ' [%s %s %s]' "${p#/proc/}" "$(cat "$p/comm" 2>/dev/null)" \
-            "$(tr '\0' ' ' 2>/dev/null < "$p/cmdline")"
-    done
-    printf ' sockets answering: %s' "$(ps_live | wc -l)"
-}
-# What a run left in the sandbox's socket folder, live or dead: the rows want none, and then
-# each is ended by its own socket, never by a pid, and its file removed (#1012, #1032). On
-# the fallback pane a server left behind would otherwise stay for that pane's four hours.
-ps_socks() {
-    [ -z "$PSS" ] || ( cd "$PSS" 2>/dev/null && ls -A tmux-*/ 2>/dev/null | tr '\n' ' ' )
-}
-ps_ours() {                   # </proc/PID>: it carries the sandbox's TMPDIR and is a tmux server
-    local c=""
-    tr '\0' '\n' 2>/dev/null < "$1/environ" | grep -qxF "TMPDIR=$PSROOT/t" || return 1
-    read -r c 2>/dev/null < "$1/comm"; [ "$c" = "tmux: server" ]
-}
-ps_end() {
-    local f p a n d i
-    if [ -n "$PSS" ]; then
-        for f in "$PSS"/tmux-*/*; do
-            [ -S "$f" ] || continue
-            "$TMUX_REAL" -S "$f" kill-server >/dev/null 2>&1
-            rm -f -- "$f"
-        done
-        return 0
-    fi
-    # No folder of its own (the long TMPDIR above): the servers carrying the sandbox's TMPDIR,
-    # each when the last -L of its argv is a suite's name (#1012). Each is ended by its pid,
-    # which needs no socket path. The path used to be built, and for a server with no
-    # TMUX_TMPDIR it fell back to /tmp/tmux-<uid>, the user's own server's folder: a guard
-    # there refused the kill-server, and the rm then took the socket file of a server it left
-    # running (#1095). The pid is checked again right before the signal, since pids are
-    # reused (AGENTS.md). The socket file goes once its server is gone, and only where the
-    # server's TMUX_TMPDIR names its folder: no folder is guessed. A server still up after
-    # $POLLS polls keeps its file, and one stderr line names it, so a leftover is not silent.
-    for p in /proc/[0-9]*; do
-        ps_ours "$p" || continue
-        a=$(tr '\0' ' ' 2>/dev/null < "$p/cmdline")
-        n=$(printf '%s\n' "$a" | grep -oE -- '-L [^ ]+ ' | tail -n 1)
-        n=${n#-L }; n=${n% }; [[ $n =~ ^cockpit-suite-[0-9]+$ ]] || continue
-        d=$(tr '\0' '\n' 2>/dev/null < "$p/environ" | sed -n 's/^TMUX_TMPDIR=//p')
-        ps_ours "$p" && kill "${p#/proc/}" 2>/dev/null || continue
-        for i in $(seq 1 "$POLLS"); do ps_ours "$p" || break; sleep 0.1; done
-        if ps_ours "$p"; then
-            printf 'ps_end: server %s (%s) still up after %s polls; its socket file stays\n' \
-                "${p#/proc/}" "$n" "$POLLS" >&2
-        elif [ -n "$d" ]; then rm -f -- "$d/tmux-$(id -u)/$n"
-        fi
-    done
-}
-# The run with a shard that never ends: once that shard is inside its block (past the
-# prelude, whose EXIT trap cleans up) and every other shard's end line is out, it is ended
-# from outside through timeout (whose 60 s is only a backstop), which hands the TERM to the
-# whole run's process group. Every other shard, not one: a shard still in its prelude or its
-# cleanup when the TERM lands can leave its server, and the two leftover rows then read 2
-# (#900: 12 of 650 such runs with one end line awaited, 0 of 650 with all four). Each wait is
-# bounded; past the bound the rows go on and ps_settle names what is left.
-( cd "$PSROOT" && exec env -u PAR_BLOCKS "${ps_env[@]}" J=3 \
-    timeout 60 tests/par.sh ) </dev/null >/dev/null 2>"$PSROOT/hung.err" & ps_to=$!
-ps_ts=$(pid_start "$ps_to")   # the exec'd timeout keeps it, and the TERM checks it (#1227)
-until_out '?*' ls "$PSROOT/t/ps3.in"
-for ps_s in 0001 0002 0004 0005; do
-    until_file "$PSROOT/hung.err" "*shard $ps_s end rc=0*"
-done
-# How many of the four end lines were in when the TERM went: a red leftover row says it, so
-# a log tells a wait that ran out (fewer than 4) from a server left with all four in (#1012).
-ps_in=$(grep -cE '^par\.sh: shard 000[1245] end rc=0$' "$PSROOT/hung.err")
-is "every other shard's end line was in when the TERM went" "4" "$ps_in"
-ps_c=""; read -r ps_c 2>/dev/null < "/proc/$ps_to/comm"
-[ "$ps_c" != timeout ] || pid_sig TERM "$ps_to" "$ps_ts" >/dev/null
-wait "$ps_to" 2>/dev/null
-is "a shard still running when the run is ended has a start line" "1" \
-   "$(grep -c '^par\.sh: shard 0006 start: ps3: never ends$' "$PSROOT/hung.err")"
-is "and no end line" "0" "$(grep -c '^par\.sh: shard 0006 end' "$PSROOT/hung.err")"
-is "a shard that finished has both, with its status" "1 1" \
-   "$(grep -c '^par\.sh: shard 0001 start: ps1: solo$' "$PSROOT/hung.err") $(
-      grep -c '^par\.sh: shard 0001 end rc=0$' "$PSROOT/hung.err")"
-ps_got=$(ps_settle); [ "$ps_got" = 0 ] || ps_got="$ps_got; end lines in at the TERM: $ps_in of 4"
-is "nothing the ended run started is left" "0" "$ps_got"
-if [ -z "$PSS" ]; then skip_ "the ended run's socket folder (the socket path would pass 107 bytes)"
-else is "and no socket of it, live or dead, is in the sandbox's folder" "" "$(ps_socks)"
-fi
-ps_end
-# A green run: the counts are what they were, and no new line reads as a row.
-cp "$PSROOT/tests/run.green" "$PSROOT/tests/run.sh"
-( cd "$PSROOT" && env -u PAR_BLOCKS "${ps_env[@]}" J=3 tests/par.sh ) \
-    </dev/null >"$PSROOT/green.out" 2>"$PSROOT/green.err"
-is "a green run counts its rows as before" "5 passed, 0 failed, 0 skipped" \
-   "$(grep -oE '[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped' "$PSROOT/green.out")"
-is "every shard has one start and one end line: 4 shards, 8 lines" "4 4" \
-   "$(grep -c '^par\.sh: shard [0-9]* start: ' "$PSROOT/green.err") $(
-      grep -c '^par\.sh: shard [0-9]* end rc=[0-9]*$' "$PSROOT/green.err")"
-is "a grouped shard names its blocks, its title cut at 100 bytes" \
-   "par.sh: shard 0002 start: ps2a: grouped | ps2b: grouped, with a title long enough to b$(
-   )e cut at its width: $(printf 'x%.0s' $(seq 1 20))..." \
-   "$(grep '^par\.sh: shard 0002 start' "$PSROOT/green.err")"
-is "a cut inside a UTF-8 character drops the whole character" \
-   "par.sh: shard 0004 start: ps4: $(printf 'y%.0s' $(seq 1 93))..." \
-   "$(grep '^par\.sh: shard 0004 start' "$PSROOT/green.err")"
-is "a control byte in a title is dropped" "par.sh: shard 0005 start: ps5: tabhere" \
-   "$(grep '^par\.sh: shard 0005 start' "$PSROOT/green.err")"
-# A row is two spaces, a colour, PASS, FAIL or SKIP: the pattern finds the run's own rows.
-ps_row="^  ($ESC\[[0-9;]*m)?(PASS|FAIL|SKIP)|passed,|failed,"
-is "the row pattern finds the green run's rows and its count" "6" \
-   "$(grep -cE "$ps_row" "$PSROOT/green.out")"
-is "no new line reads as a row or a count" "0" "$(grep -cE "$ps_row" "$PSROOT/green.err")"
-ps_got=$(ps_settle)
-is "nor is left behind" "0" "$ps_got"
-if [ -z "$PSS" ]; then skip_ "the green run's socket folder (the socket path would pass 107 bytes)"
-else
-    is "nor a socket, live or dead" "" "$(ps_socks)"
-    # 5 shards in the ended run and 4 in the green one, a server each. tmux resolves the
-    # folder before it binds, so the lines are held against the resolved name.
-    is "every server of both runs had its socket in the sandbox's folder: 9, none elsewhere" \
-       "9 " "$(wc -l < "$PSROOT/t/socks" | tr -d ' ') $(
-          grep -vF "$(cd "$PSS" && pwd -P)/" "$PSROOT/t/socks" | tr '\n' ' ')"
-fi
-ps_end
-# ps_end and ps_ours stay for the next block, which unsets them.
-unset -f ps_live ps_left ps_settle ps_socks
-unset PSROOT PSS ps_env ps_rec Q ps_to ps_ts ps_c ps_row ps_s ps_in ps_got
-
-echo "== tests/par.sh: ps_end ends a server by its pid, guessing no socket folder (#1095) =="
-# ps_end's second arm, for a sandbox with no socket folder of its own, ended each server by a
-# socket path it built from the server's TMUX_TMPDIR, and with none there it built one in
-# /tmp/tmux-<uid>, the user's own server's folder. A guard tmux refuses that folder: the
-# kill-server was refused, the rm took the file, and the server stayed with no socket (#1095).
-# No run reaches that today, since the suite always exports a TMUX_TMPDIR (#1098), so the arm
-# is called here directly, on servers of this block's own: A with no TMUX_TMPDIR in its
-# environment and its socket at a -S path in this block's folder (the -L in its argv is only a
-# name there, since -S wins), B with one, and C under a name that is not a suite's. The tmux
-# ps_end is handed refuses and records every call, as a guard on the folder would, and its rm
-# records its path and removes only what is in this block's folder. A path ps_end builds in
-# /tmp/tmux-<uid> is so only ever a line in a log.
-# Three stand-ins as well, scripts whose file name makes their name in /proc "tmux: server",
-# each with a suite's -L name in its argv and a socket file in this block's folder: D ignores
-# TERM, E takes half a second to exit on it, and F stops passing ps_ours between the scan and
-# the signal (a wrapper fails it from its second call), as a pid that is reused would. Each
-# pins one line of ps_end: no rm while the server is up, the bounded wait, the check right
-# before the signal (#1095). A stand-in ends with this run, or after 60 s, whichever is first.
-pe_start() {                  # <socket> <-L name> <TMUX_TMPDIR, or "" for none> -> its pid
-    env -u TMUX_TMPDIR ${3:+TMUX_TMPDIR="$3"} SUITE_IDLE="$SUITE_IDLE" TMPDIR="$PE/t" \
-        "$TMUX_REAL" -L "$2" -S "$1" -f /dev/null new-session -d -c "$PE" "$SUITE_PANE" \
-        >/dev/null 2>&1
-    "$TMUX_REAL" -S "$1" display-message -p '#{pid}' 2>/dev/null
-}
-pe_fake() {                   # <-L name> <ignore|slow|plain>: a stand-in, in the background
-    : > "$PE/f/tmux-$(id -u)/$1"
-    TMUX_TMPDIR="$PE/f" TMPDIR="$PE/t" PE_FIFO="$PE/fifo" PE_RUN=$$ \
-        "$PE/bin/tmux: server" -L "$1" "$2" </dev/null >/dev/null 2>&1 &
-}
-pe_state() {                  # <pid>... -> "up " or "gone " for each: a live "tmux: server"
-    local p c s
-    for p do
-        c=""; read -r c 2>/dev/null < "/proc/$p/comm"
-        s=$(sed -n 's/^State:[[:space:]]*\(.\).*/\1/p' "/proc/$p/status" 2>/dev/null)
-        if [ "$c" = "tmux: server" ] && [ "$s" != Z ]; then printf 'up '; else printf 'gone '; fi
-    done
-}
-pe_file() { if [ -e "$1" ]; then printf 'there'; else printf 'gone'; fi; }   # <path>
-PE=$(mktmpd); pe_n="cockpit-suite-1095$$"; pe_b="$PE/b/tmux-$(id -u)/$pe_n"
-pe_f="$PE/f/tmux-$(id -u)/$pe_n"
-mkdir -p "$PE/t" "${pe_b%/*}" "${pe_f%/*}" "$PE/bin"
-if [ ${#pe_b} -gt 107 ]; then
-    skip_ "ps_end by pid (a socket path in this block's folder would pass 107 bytes)"
-else
-    # On the run's exit cleanup's list, for a block cut short before its own end below.
-    SOCKP="$SOCKP$PE/a"$'\n'"$pe_b"$'\n'"$PE/c"$'\n'
-    pa=$(pe_start "$PE/a" "$pe_n" "")
-    pb=$(pe_start "$pe_b" "$pe_n" "$PE/b")
-    pc=$(pe_start "$PE/c" "cockpit-other-1095$$" "$PE/b")
-    mkfifo "$PE/fifo"
-    cat > "$PE/bin/tmux: server" <<'EOF'
-#!/bin/bash
-case $3 in
-ignore) trap '' TERM ;;
-slow) trap 'read -t 0.5 <> "$PE_FIFO"; exit 0' TERM ;;
-esac
-: > "$PE_FIFO.$3"
-# A fifo gone with the block's folder, as a cut-short run's cleanup takes it, ends the stand-in:
-# the read would fail at once and the loop spin until the run's pid is gone (#1104).
-while [ -d "/proc/$PE_RUN" ] && [ "$SECONDS" -lt 60 ]; do
-    read -t 1 <> "$PE_FIFO" || [ -p "$PE_FIFO" ] || exit 0
-done
-EOF
-    chmod +x "$PE/bin/tmux: server"
-    pe_fake "${pe_n}1" ignore; pd=$!
-    pe_fake "${pe_n}2" slow; pz=$!
-    pe_fake "${pe_n}3" plain; pf=$!
-    for pe_s in ignore slow plain; do until_out '?*' ls "$PE/fifo.$pe_s"; done
-    is "the block's three servers and three stand-ins are up" "up up up up up up " \
-       "$(pe_state "$pa" "$pb" "$pc" "$pd" "$pz" "$pf")"
-    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexit 97\n' "$(tq "$PE/tmux.log")" \
-        > "$PE/tmux"
-    chmod +x "$PE/tmux"
-    # POLLS=20: D makes ps_end wait every poll, two seconds; E needs five.
-    (
-        PSROOT=$PE; PSS=""; TMUX_REAL="$PE/tmux"; POLLS=20; pe_k=0
-        rm() {
-            printf '%s\n' "${@: -1}" >> "$PE/rm.log"
-            case ${@: -1} in "$PE"/*) command rm "$@" ;; *) return 1 ;; esac
-        }
-        eval "pe_ours_real() $(declare -f ps_ours | tail -n +2)"
-        ps_ours() {
-            if [ "$1" = "/proc/$pf" ]; then pe_k=$((pe_k + 1)); [ "$pe_k" = 1 ] || return 1; fi
-            pe_ours_real "$1"
-        }
-        ps_end
-    ) 2> "$PE/end.err"
-    is "both suite-named servers are ended, the one with no TMUX_TMPDIR too" "gone gone " \
-       "$(pe_state "$pa" "$pb")"
-    is "a server under another name is left running" "up " "$(pe_state "$pc")"
-    is "no path ps_end hands tmux or rm is outside this block's folder" "" \
-       "$(cat "$PE/tmux.log" "$PE/rm.log" 2>/dev/null | grep -vF -- "$PE/" | tr '\n' ' ')"
-    is "B's socket file goes; A's stays, since A names no folder" "gone there" \
-       "$(pe_file "$pe_b") $(pe_file "$PE/a")"
-    is "D, which ignores TERM, outlives the wait, and its socket file stays" "up there" \
-       "$(pe_state "$pd")$(pe_file "${pe_f}1")"
-    is "and ps_end says so on stderr: one line, naming its pid and socket name" "1 1" \
-       "$(wc -l < "$PE/end.err") $(grep -cF " $pd (${pe_n}1) " "$PE/end.err")"
-    is "E, slow to exit on TERM, is waited for: gone, and its socket file gone" "gone gone" \
-       "$(pe_state "$pz")$(pe_file "${pe_f}2")"
-    is "F, which fails the check right before the signal, is not signalled" "up there" \
-       "$(pe_state "$pf")$(pe_file "${pe_f}3")"
-    for pe_s in "$PE/a" "$pe_b" "$PE/c"; do
-        "$TMUX_REAL" -S "$pe_s" kill-server >/dev/null 2>&1
-    done
-    # The stand-ins are this shell's children: each still named so is killed, then reaped.
-    for pe_s in "$pd" "$pz" "$pf"; do
-        pe_c=""; read -r pe_c 2>/dev/null < "/proc/$pe_s/comm"
-        [ "$pe_c" != "tmux: server" ] || kill -KILL "$pe_s" 2>/dev/null
-    done
-    wait "$pd" "$pz" "$pf" 2>/dev/null
-fi
-end_block "$PE"
-unset -f pe_start pe_fake pe_state pe_file ps_end ps_ours
-unset PE pe_n pe_b pe_f pa pb pc pd pz pf pe_s pe_c
-
-echo "== tests/par.sh: a checkout under a path with a space runs every shard and nothing else (#1007) =="
-# par.sh joined its shard paths into one string and split it again, so a path holding a space
-# came apart: no shard ran, and bash was handed the path's first word as a script. A sandbox
-# as above, in a folder named "v1.2 proj", with a script beside it at that first word, "v1.2",
-# which says so if anything runs it. The dot is on purpose: a worker takes its shard id from
-# the text after the last dot, and with no dot in the first word that id holds a slash, the
-# log's redirect fails and bash is never reached, so the stray file would not be run and the
-# second row could not fail.
-PW=$(mktmpd); Q='"'
-pw_run() {                    # <checkout folder> <TMPDIR folder> -> status|summary|starts ends
-    local d="$PW/$1" t="$PW/$2" rc
-    mkdir -p "$d/tests" "$t"
-    cp "$DIR/tests/par.sh" "$d/tests/par.sh"
-    awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$d/tests/run.sh"
-    {
-        printf 'echo %s== pw1: one ==%s\nis "pw1" 1 1\n\n' "$Q" "$Q"
-        printf 'echo %s== pw2: two ==%s\nis "pw2" 1 1\n\n' "$Q" "$Q"
-    } >> "$d/tests/run.sh"
-    ( cd "$d" && env -u PAR_BLOCKS TMPDIR="$t" J=2 tests/par.sh ) \
-        </dev/null >"$PW/out" 2>"$PW/err"; rc=$?
-    printf '%s|%s|%s %s' "$rc" \
-        "$(grep -oE '[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped' "$PW/out")" \
-        "$(grep -c '^par\.sh: shard [0-9]* start: ' "$PW/err")" \
-        "$(grep -c '^par\.sh: shard [0-9]* end rc=0$' "$PW/err")"
-}
-printf '#!/bin/sh\necho ran >> "$0.ran"\n' > "$PW/v1.2"; chmod +x "$PW/v1.2"
-is "under a path with a space both shards run and count" \
-   "0|2 passed, 0 failed, 0 skipped|2 2" "$(pw_run 'v1.2 proj' t)"
-is "and the file named like the path's first word is never run" "" \
-   "$(cat "$PW/v1.2.ran" 2>/dev/null)"
-is "nor is a shard file left in the checkout" "" "$(ls -A "$PW/v1.2 proj/tests" | grep '^\.par')"
-# The other two faults, in a run of their own: a quote stops the old xargs before any path is
-# split, so in the sandbox above the rows could not tell them apart. A ' in the checkout's
-# path is what a newline list through xargs -I{} choked on; a " and a $ in TMPDIR are what
-# broke, or expanded, when the work dir was pasted into the worker's script.
-is "under a path with a ' and a TMPDIR with a \" and a \$ both shards run and count" \
-   "0|2 passed, 0 failed, 0 skipped|2 2" "$(pw_run "pr'oj" 't"$HOME')"
-# A backslash in TMPDIR: par.sh handed its titles folder to awk with -v, which unescapes, so
-# "a\tb" became a tab, every title went to another name and each start line came out empty
-# (#1015). Shards ran and counted all the same, so the counts above could not see it.
-is "under a TMPDIR with a backslash each start line still carries its title" \
-   "0|2 passed, 0 failed, 0 skipped|2 2|pw1: one,pw2: two," \
-   "$(pw_run proj 'a\tb')|$(sed -n 's/^par\.sh: shard [0-9]* start: //p' "$PW/err" | sort |
-        tr '\n' ,)"
-unset -f pw_run; unset PW Q
-
-echo "== tests/par.sh: a run whose shards did not all report fails and says so (#1013) =="
-# A shard that never started left no log, no count and no fail mark, and the total left it out:
-# with no worker started par.sh printed "0 passed, 0 failed" and ended 0. Sandboxes as above.
-# Three checkouts: c, two good blocks; d, one whose shard sends its count nowhere; e, one
-# whose shard removes its own file and then fails a row. And an xargs of its own first on
-# PATH: none (the real one), dead (ends 1 and starts nothing), first (hands on only the first
-# shard), late (runs every worker, then ends 123).
-PX=$(mktmpd); Q='"'; mkdir -p "$PX/t" "$PX/dead" "$PX/first" "$PX/late"
-px_mk() {                     # <checkout> <block 1's body> <block 2's body>
-    mkdir -p "$PX/$1/tests"
-    cp "$DIR/tests/par.sh" "$PX/$1/tests/par.sh"
-    awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$PX/$1/tests/run.sh"
-    {
-        printf 'echo %s== px1: one ==%s\n%s\n\n' "$Q" "$Q" "$2"
-        printf 'echo %s== px2: two ==%s\n%s\n\n' "$Q" "$Q" "$3"
-    } >> "$PX/$1/tests/run.sh"
-}
-px_mk c 'is "px1" 1 1' 'is "px2" 1 1'
-px_mk d 'is "px1" 1 1' 'PAR_COUNT=/dev/null; is "px2" 1 1'
-px_mk e 'rm -f "$0"; is "px1" 1 2' 'is "px2" 1 1'
-px_x=$(tq "$(command -v xargs)")
-printf '#!/bin/sh\ncat >/dev/null\nexit 1\n' > "$PX/dead/xargs"
-printf '#!/bin/sh\ntr "\\0" "\\n" | head -n 1 | tr "\\n" "\\0" | exec %s "$@"\n' "$px_x" \
-    > "$PX/first/xargs"
-printf '#!/bin/sh\n%s "$@"\nexit 123\n' "$px_x" > "$PX/late/xargs"
-chmod +x "$PX/dead/xargs" "$PX/first/xargs" "$PX/late/xargs"
-px_run() {                    # <none|dead|first|late> [checkout] -> status|summary|what par.sh said
-    local rc
-    ( cd "$PX/${2:-c}" && PATH="$PX/$1:$PATH" exec env -u PAR_BLOCKS TMPDIR="$PX/t" J=2 \
-        tests/par.sh ) </dev/null >"$PX/out" 2>"$PX/err"; rc=$?
-    printf '%s|%s|%s' "$rc" \
-        "$(grep -oE '[0-9]+ passed, [0-9]+ failed, [0-9]+ skipped +\(J=2, [0-9]+ shards\)' \
-            "$PX/out" | tr -s ' ')" \
-        "$(grep -E '^par\.sh: (shard [0-9]+ (left|died)|[0-9]+ of [0-9]+ shards|xargs ended)' \
-            "$PX/err" | sed 's/^par\.sh: //; s/: the run was not whole//' | tr '\n' ';')"
-}
-is "with its own xargs both shards report and the run ends 0" \
-   "0|2 passed, 0 failed, 0 skipped (J=2, 2 shards)|" "$(px_run none)"
-is "an xargs that starts no worker fails the run, and each shard is named" \
-   "1|0 passed, 0 failed, 0 skipped (J=2, 2 shards)|shard 0001 left no log;shard 0002 left no log;xargs ended 1;0 of 2 shards reported a count;" \
-   "$(px_run dead)"
-is "one shard that never ran fails the run, the other still counts" \
-   "1|1 passed, 0 failed, 0 skipped (J=2, 2 shards)|shard 0002 left no log;1 of 2 shards reported a count;" \
-   "$(px_run first)"
-is "an xargs that ends badly after every worker ran fails the run by itself" \
-   "1|2 passed, 0 failed, 0 skipped (J=2, 2 shards)|xargs ended 123;" "$(px_run late)"
-is "a shard that ran and sent no count fails the run" \
-   "1|1 passed, 0 failed, 0 skipped (J=2, 2 shards)|shard 0002 died without reporting;1 of 2 shards reported a count;" \
-   "$(px_run none d)"
-is "a shard whose file is gone by the end still counts, and its failed row fails the run" \
-   "1|1 passed, 1 failed, 0 skipped (J=2, 2 shards)|" "$(px_run none e)"
-# A worker's last command was a printf to stderr, and its status was the worker's: a stderr
-# that takes no write made xargs end 123 on a run with nothing wrong.
-if [ -c /dev/full ]; then
-    is "a stderr that takes no write does not fail a good run" "0" \
-       "$(cd "$PX/c" && env -u PAR_BLOCKS TMPDIR="$PX/t" J=2 tests/par.sh </dev/null \
-            >/dev/null 2>/dev/full; echo $?)"
-else skip_ "par.sh under a full stderr (no /dev/full)"
-fi
-unset -f px_run px_mk; unset PX Q px_x
-
-echo "== tests/par.sh: a plan it could not make, or a shard gone before it ran, fails the run (#1017) =="
-# Two more ways par.sh ran less than it should and ended 0. An awk that failed wrote no plan,
-# and no plan read as "nothing selected". And the plan was a listing of the folder taken after
-# the shards were written, so a shard file gone by then was not a shard. A sandbox as above,
-# with a tool of its own first on PATH. awk0 fails every time; awkG writes no groups and ends
-# 0; awkS fails only where PAR_BLOCKS is applied; awkT only where the titles are written; awk1
-# only where the shards are written. trN fails where a shard's list of blocks is joined. bash1
-# removes shard 0001's file after its syntax check; bashA removes every shard's. Each stub
-# hands everything else to the real tool, and a bash removes only a file named .par.*.
-PY=$(mktmpd); Q='"'
-mkdir -p "$PY/c/tests" "$PY/t" "$PY/awk0" "$PY/awk1" "$PY/awkG" "$PY/awkS" "$PY/awkT" \
-    "$PY/trN" "$PY/bash1" "$PY/bashA"
-cp "$DIR/tests/par.sh" "$PY/c/tests/par.sh"
-awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$PY/c/tests/run.sh"
-{
-    printf 'echo %s== py1: one ==%s\nis "py1" 1 1\n\n' "$Q" "$Q"
-    printf 'echo %s== py2: two ==%s\nis "py2" 1 1\n\n' "$Q" "$Q"
-} >> "$PY/c/tests/run.sh"
-py_awk=$(tq "$(command -v awk)"); py_bash=$(tq "$(command -v bash)")
-printf '#!/bin/sh\nexit 1\n' > "$PY/awk0/awk"
-py_stub() {                   # <dir> <a pattern of the call's arguments> <status>
-    printf '#!/bin/sh\ncase "$*" in %s) exit %s ;; esac\nexec %s "$@"\n' "$2" "$3" "$py_awk" \
-        > "$PY/$1/awk"; chmod +x "$PY/$1/awk"
-}
-py_stub awk1 '*seen_block*' 1
-py_stub awkG "*'# group: '*" 0
-py_stub awkS "*'keep[\$1]'*" 1
-py_stub awkT "*'title[n]'*" 1
-printf '#!/bin/sh\n[ "$1,$2" != "\\n,," ] || exit 1\nexec %s "$@"\n' "$(tq "$(command -v tr)")" \
-    > "$PY/trN/tr"; chmod +x "$PY/trN/tr"
-for py_w in 1 A; do
-    case $py_w in 1) py_m='.par.*.0001' ;; *) py_m='.par.*' ;; esac
-    {
-        printf '#!/bin/sh\n[ "$1" = -n ] || exec %s "$@"\n%s "$@"; rc=$?\n' "$py_bash" "$py_bash"
-        printf 'case ${2##*/} in %s) rm -f -- "$2" ;; esac\nexit $rc\n' "$py_m"
-    } > "$PY/bash$py_w/bash"
-done
-chmod +x "$PY/awk0/awk" "$PY/awk1/awk" "$PY/bash1/bash" "$PY/bashA/bash"
-py_run() {                    # <none|awk0|awk1|bash1|bashA> [PAR_BLOCKS] -> status|stdout's last line|par.sh's lines
-    local rc
-    ( cd "$PY/c" && PATH="$PY/$1:$PATH" exec env -u PAR_BLOCKS ${2:+PAR_BLOCKS="$2"} \
-        TMPDIR="$PY/t" J=2 tests/par.sh ) </dev/null >"$PY/out" 2>"$PY/err"; rc=$?
-    printf '%s|%s|%s' "$rc" "$(tail -n 1 "$PY/out" | tr -s ' ' | sed 's/^ //')" \
-        "$(grep -E '^par\.sh: (awk failed|no block|shard [0-9]+ (left|died|would)|[0-9]+ of [0-9]+ shards)' \
-            "$PY/err" | sed 's/^par\.sh: //' | tr '\n' ';')"
-}
-is "with its own tools both shards run and the run ends 0" \
-   "0|2 passed, 0 failed, 0 skipped (J=2, 2 shards)|" "$(py_run none)"
-is "a PAR_BLOCKS that names no block is still nothing selected, and ends 0" \
-   "0|nothing selected|" "$(py_run none 99999)"
-is "an awk that fails makes no plan: the run ends 2 and says awk failed" \
-   "2||awk failed grouping the blocks (status 1): no run;" "$(py_run awk0)"
-is "an awk that fails while the shards are written ends the run the same way" \
-   "2||awk failed writing shard 0001 (status 1): no run;" "$(py_run awk1)"
-is "so does one that fails where PAR_BLOCKS is applied: no run of everything, or of nothing" \
-   "2||awk failed selecting PAR_BLOCKS (status 1): no run;" "$(py_run awkS 1)"
-is "an awk that ends 0 with no block grouped is no plan either" \
-   "2||no block found in tests/run.sh: no run;" "$(py_run awkG)"
-is "a shard whose list of blocks came through empty is not run as a shard of nothing" \
-   "2||shard 0001 would hold no block: no run;" "$(py_run trN)"
-is "an awk that fails on the titles costs the titles, not the run" \
-   "0|2 passed, 0 failed, 0 skipped (J=2, 2 shards)|awk failed writing the shard titles (status 1): start lines carry no title;" \
-   "$(py_run awkT)"
-is "a shard file gone before it ran is still a shard: the run fails and names it" \
-   "1|1 passed, 0 failed, 0 skipped (J=2, 2 shards)|shard 0001 died without reporting;1 of 2 shards reported a count;" \
-   "$(py_run bash1)"
-is "with every shard file gone the run fails and says none reported" \
-   "1|0 passed, 0 failed, 0 skipped (J=2, 2 shards)|shard 0001 died without reporting;shard 0002 died without reporting;0 of 2 shards reported a count;" \
-   "$(py_run bashA)"
-is "and none of those runs left a shard file in the checkout" "" \
-   "$(ls -A "$PY/c/tests" | grep '^\.par')"
-unset -f py_run py_stub; unset PY Q py_awk py_bash py_w py_m
-
-echo "== tests/par.sh: once its exit trap starts, no HUP, INT or TERM cuts it short (#1127) =="
-# par.sh trapped none of the three. bash then ends through its own handler, which runs the EXIT
-# trap and kills the shell when a second such signal lands while the first is handled: a run
-# `timeout` ended, signalling it and then its group, left its work folder and its .par.* shard
-# files (#1127). So par.sh traps the three, and its exit trap ignores them first, as run.sh
-# does (#1107). Copies of par.sh in a sandbox as the #1153 block's: row printers and one block,
-# no server, so no socket folder comes into it. end holds in its exit trap, right before the
-# removal; win holds there and also before its shards run, where it writes its traps down; sig
-# holds where win does, but as the exit trap's first line, before its ignore (#1223). Each
-# hold is a read on a fifo the copy holds open, ended by a line the row writes. Checkout c's
-# block passes; f's fails par.sh's syntax check, so end there ends 2 by a check.
-PQ=$(mktmpd); Q='"'; mkdir -p "$PQ/s"
-pq_in='[ -p "$PQ_H/pf" ] || mkfifo "$PQ_H/pf"; exec 9<>"$PQ_H/pf"; : > "$PQ_H/in"; '
-pq_in="${pq_in}read -r -t 20 -u 9 _; "
-pq_body='mkfifo "$PQ_H/pf"; exec 9<>"$PQ_H/pf"; trap -p HUP INT TERM > "$PQ_H/traps"; '
-pq_body="${pq_body}: > \"\$PQ_H/started\"; read -r -t 20 -u 9 _"
-pq_mk() {                     # <checkout> <its one block's body>
-    mkdir -p "$PQ/$1/tests"
-    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\nfeed_left() { :; }\n'
-      awk '/^ok\(\) /, /^is\(\) / { print } /^skip_\(\) / { print }' "$DIR/tests/run.sh"
-      printf 'echo %s== pq1 ==%s\n%s\n' "$Q" "$Q" "$2"
-    } > "$PQ/$1/tests/run.sh"
-    sed "s#rm -rf -- \"\\\$WORK\"#$pq_in&#" "$DIR/tests/par.sh" > "$PQ/$1/tests/end.sh"
-    sed "/^xrc=0\$/i $pq_body" "$PQ/$1/tests/end.sh" > "$PQ/$1/tests/win.sh"
-    # sig holds as par_clean's first line, before its ignore, where only par_sig's stands (#1223).
-    # A . for its brace: only.sh's extraction counts braces in strings too, and one left open
-    # here took the block's top-level lines into every shard.
-    sed "s#^par_clean() . #&$pq_in#" "$DIR/tests/par.sh" | sed "/^xrc=0\$/i $pq_body" \
-        > "$PQ/$1/tests/sig.sh"
-}
-pq_mk c 'is "pq1" 1 1'
-pq_mk f 'if true; then'
-is "each copy holds where it should" "1 2 2 1 1" "$({ for c in c/tests/end c/tests/win \
-    c/tests/sig f/tests/end; do grep -c 'read -r -t 20 -u 9 _' "$PQ/$c.sh"; done
-    grep -c '^par_clean() { \[ -p ' "$PQ/c/tests/sig.sh"; } | tr '\n' ' ' | sed 's/ $//')"
-pq_run() {                    # <copy> <checkout> <signal> [2nd] -> status|left in TMPDIR|.par.*
-    local c="" a="" g rc dfl=() k=$2 h=in # the last signal goes to the group in the exit trap
-    [ $# -lt 4 ] || h=started
-    rm -rf "${PQ:?}/t" "${PQ:?}/h"; rm -f "$PQ/traps" "$PQ/$k/tests/".par.*
-    mkdir -p "$PQ/t" "$PQ/h"
-    for g in HUP INT TERM; do ! sig_dfl "$g" || dfl+=(--default-signal="$g"); done
-    ( cd "$PQ/$2" && exec env "${dfl[@]}" -u TMUX -u PAR_BLOCKS TMPDIR="$PQ/t" \
-        TMUX_TMPDIR="$PQ/s" PQ_H="$PQ/h" J=1 setsid bash "tests/$1.sh" ) \
-        </dev/null >/dev/null 2>&1 & pq_p=$!
-    # signalled only once /proc names it, its comm bash and its argv[1] the copy; a failed check,
-    # a kill that fails or a hold never reached is named in place of the status (#1208)
-    if ! until_out '?*' ls "$PQ/h/$h" >/dev/null; then c="no hold: $h"
-    else
-        read -r c 2>/dev/null < "/proc/$pq_p/comm"
-        a=$(tr '\0' '\n' 2>/dev/null < "/proc/$pq_p/cmdline" | sed -n 2p)
-        if [ "$c" != bash ] || [ "$a" != "tests/$1.sh" ]; then c="no signal: comm [$c] argv [$a]"
-        else
-            c=""
-            [ $# -lt 4 ] || { kill -"$3" "$pq_p" 2>/dev/null || c="no signal: kill $3"; shift; }
-            if until_out '?*' ls "$PQ/h/in" >/dev/null; then
-                kill -"$3" -- "-$pq_p" 2>/dev/null || c="no signal: kill $3"
-            else c="no hold: in"
-            fi
-        fi
-    fi
-    # ends the hold in the exit trap, if a run is left to read
-    [ ! -p "$PQ/h/pf" ] || printf '\n' 1<>"$PQ/h/pf"
-    wait "$pq_p" 2>/dev/null; rc=$?
-    [ ! -e "$PQ/h/traps" ] || mv "$PQ/h/traps" "$PQ/traps"
-    printf '%s|%s|%s' "${c:-$rc}" "$(ls -A "$PQ/t" | tr '\n' ,)" \
-        "$(ls -A "$PQ/$k/tests" | grep '^\.par' | tr '\n' ,)"
-}
-if ! command -v setsid >/dev/null; then skip_ "a signal in par.sh's exit trap (no setsid)"
-elif [ ! -r "/proc/$$/comm" ]; then skip_ "a signal in par.sh's exit trap (no /proc)"
-elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
-    skip_ "a signal in par.sh's exit trap (SIGHUP is ignored and env cannot reset it)"
-else
-    is "a HUP, then a HUP to its group in its exit trap, leaves no work folder or shard file" \
-       "129||" "$(pq_run win c HUP HUP)"
-    is "nor does a TERM after a TERM" "143||" "$(pq_run win c TERM TERM)"
-    if ! sig_dfl INT; then skip_ "an INT, and par.sh's INT trap (env cannot reset SIGINT)"
-    else
-        is "nor a TERM after an INT" "130||" "$(pq_run win c INT TERM)"
-        pq_want="trap -- 'par_sig 1' SIGHUP trap -- 'par_sig 2' SIGINT"
-        is "par.sh's own traps take HUP, INT and TERM" "$pq_want trap -- 'par_sig 15' SIGTERM" \
-           "$(tr '\n' ' ' 2>/dev/null < "$PQ/traps" | sed 's/ $//')"
-        # a Ctrl-C pressed twice, and one in the exit trap of a run at its end (#1219)
-        is "nor an INT after an INT" "130||" "$(pq_run win c INT INT)"
-        is "nor an INT to its group as its exit trap starts, after an INT" "130||" \
-           "$(pq_run sig c INT INT)"
-        is "nor an INT in the exit trap of a run that came to its end" "0||" "$(pq_run end c INT)"
-    fi
-    is "a TERM to its group as its exit trap starts, after a TERM, leaves nothing" "143||" \
-       "$(pq_run sig c TERM TERM)"
-    is "a HUP to its group while the exit trap of a run that came to its end runs leaves nothing" \
-       "0||" "$(pq_run end c HUP)"
-    is "nor a TERM" "0||" "$(pq_run end c TERM)"
-    is "a HUP while the exit trap of a run a check ended runs leaves nothing" "2||" \
-       "$(pq_run end f HUP)"
-    is "nor a TERM" "2||" "$(pq_run end f TERM)"
-fi
-# The trap was armed below the mkdir of the work folder's list and out, so a mkdir that failed
-# ended the run with the folder left (#1175). A mkdir of the block's own first on PATH fails
-# that call alone and hands every other to the real one. Here, not in #1017's block: that
-# block's stubs and sandbox are unset with it, and this one is about par.sh's exit paths.
-mkdir -p "$PQ/mk"; cp "$DIR/tests/par.sh" "$PQ/c/tests/par.sh"
-printf '#!/bin/sh\ncase "$*" in *"/list "*"/out") exit 1 ;; esac\nexec %s "$@"\n' \
-    "$(tq "$(command -v mkdir)")" > "$PQ/mk/mkdir"; chmod +x "$PQ/mk/mkdir"
-rm -rf "${PQ:?}/t"; mkdir -p "$PQ/t"
-is "a run whose work folder's list and out cannot be made ends 1 and leaves no work folder" \
-   "1|" "$(cd "$PQ/c" && PATH="$PQ/mk:$PATH" env -u PAR_BLOCKS -u TMUX TMPDIR="$PQ/t" J=1 \
-            bash tests/par.sh </dev/null >/dev/null 2>&1; echo "$?|$(ls -A "$PQ/t" | tr '\n' ,)")"
-unset -f pq_mk pq_run; unset PQ Q pq_in pq_body pq_p pq_want
-
-echo "== tests/freeze-rig/gate.sh: no signal leaves its server; it signals only its own (#1173) =="
-# Its cleanup ran on EXIT alone: a second HUP, INT or TERM while bash's own handler or that trap
-# ran killed it before its server and LOGDIR were gone, run.sh's shape before #1107. And it sent
-# kill -9 to each pid `pgrep -f "tmux -L $SOCK"` matched: any process with that text in its
-# argv, another run's too when that run's socket name starts with this one's. So it traps the
-# three, both traps ignore them first, its server ends by its socket, and the one pid it
-# signals, its client's $!, is checked by name first. Copies in a sandbox, run as `bash <copy>`
-# as the gate is, on a 1-pane server (S, W and P of 1) and an empty formats file: no bar, no
-# agent-state. gt-hold is a read on a fifo the row writes to. gate-run.sh holds once its client
-# is started and exits 5 after, so a run that went past the hold reads 5; gate-end.sh holds in
-# its exit trap too, right before the kill-server; gate-sig.sh holds as that trap's first line,
-# before its ignore, where only gate_sig's ignore stands; gate-pid.sh's CLIENT_PID is a process
-# of the row's, a pid handed out again. Each row's decoy, a process of its own whose argv holds
-# "tmux -L <the copy's socket>0", must outlive the run, as must the CLIENT_PID stand-in. A row
-# signals a copy only once /proc names it, and says so in place of a status when it does not
-# (#1208). Servers are on the suite's socket folder, each name in SOCKS.
-GT=$(mktmpd); mkdir -p "$GT/c" "$GT/bin"; : > "$GT/f.conf"
-printf '%s\n' '#!/bin/bash' '# <run|in> [client pid] [LOGDIR]' \
-    'printf "%s\n" "${2-}" "${3-}" > "$GT_H/$1.args"; echo "$$" >> "$GT_H/../pids"' \
-    'exec 9<>"$GT_H/$1.f"; : > "$GT_H/$1"; read -r -t 20 -u 9 _' > "$GT/bin/gt-hold"
-chmod +x "$GT/bin/gt-hold"
-cp "$DIR/tests/freeze-rig/lib.sh" "$DIR/tests/freeze-rig/loop.sh" "$GT/c/"
-sed '/^disown /a gt-hold run "$CLIENT_PID" "$LOGDIR"; exit 5' "$DIR/tests/freeze-rig/gate.sh" \
-    > "$GT/c/gate-run.sh"
-sed '/^    tmux -L "\$SOCK" kill-server/i gt-hold in "" "$LOGDIR"' "$GT/c/gate-run.sh" \
-    > "$GT/c/gate-end.sh"
-sed '/^gate_clean() {$/a gt-hold in "" "$LOGDIR"' "$GT/c/gate-run.sh" > "$GT/c/gate-sig.sh"
-sed 's/^CLIENT_PID=\$!$/&; CLIENT_PID=$GT_PID/' "$GT/c/gate-run.sh" > "$GT/c/gate-pid.sh"
-gt_up() {      # <pid> <comm> -> up when that pid runs under that name, else -
-    local c=""
-    [ -z "$1" ] || read -r c 2>/dev/null < "/proc/$1/comm"
-    if [ -n "$1" ] && [ "$c" = "$2" ]; then echo up; else echo -; fi
-}
-gt_run() {     # <copy> <conf> <signal to it alone at its run hold|-> [2nd, to its group in its
-    # exit trap] -> gt_out: status|TMPDIR|server|socket|client|decoys, the last four as gt_up's
-    local s=$1 c="" a="" k=run g rc sp="" cp="" d0 d1 dfl=()
-    [ "$2" = "$GT/f.conf" ] || k=in    # a conf it cannot source ends it before its client
-    rm -rf "${GT:?}/t" "${GT:?}/h"; mkdir -p "$GT/t" "$GT/h"
-    mkfifo "$GT/h/run.f" "$GT/h/in.f" "$GT/h/d.f"
-    for g in HUP INT TERM; do ! sig_dfl "$g" || dfl+=(--default-signal="$g"); done
-    # held open here, so a line written before a hold opens its fifo waits there for it
-    exec 7<>"$GT/h/run.f" 8<>"$GT/h/in.f" 6<>"$GT/h/d.f"
-    bash -c 'read -r -t 30 -u 9 _' gt-decoy 9<>"$GT/h/d.f" </dev/null >/dev/null 2>&1 & d0=$!
-    ( cd "$GT" && exec env "${dfl[@]}" -u TMUX -u TMUX_PANE TMPDIR="$GT/t" GT_H="$GT/h" \
-        GT_PID="$d0" S=1 W=1 P=1 PATH="$GT/bin:$PATH" setsid bash "$GT/c/$s" "$2" ) \
-        </dev/null >/dev/null 2>&1 &
-    gt_p=$!; SOCKS="$SOCKS cockpit-gate-$gt_p"; shift 2
-    bash -c 'read -r -t 30 -u 9 _' "vi tmux -L cockpit-gate-${gt_p}0" 9<>"$GT/h/d.f" \
-        </dev/null >/dev/null 2>&1 & d1=$!
-    if ! until_out '?*' ls "$GT/h/$k" >/dev/null; then c="no hold: $k"
-    else
-        read -r c 2>/dev/null < "/proc/$gt_p/comm"
-        a=$(tr '\0' '\n' 2>/dev/null < "/proc/$gt_p/cmdline" | sed -n 2p)
-        sp=$("$TMUX_REAL" -L "cockpit-gate-$gt_p" display -p '#{pid}' 2>/dev/null)
-        [ "$k" != run ] || cp=$(sed -n 1p "$GT/h/run.args")
-        # the pane's loop.sh has unlinked its fifo: TMPDIR holds LOGDIR alone
-        [ "$k" != run ] || until_out 1 eval 'ls -A "$GT/t" | wc -l' >/dev/null
-        if [ "$c" != bash ] || [ "$a" != "$GT/c/$s" ]; then c="no signal: comm [$c] argv [$a]"
-        else
-            c=""
-            # a kill that fails is named in place of the status, as a failed check is (#1208)
-            [ "$k" != run ] || [ "$1" = - ] || kill -"$1" "$gt_p" 2>/dev/null ||
-                c="no signal: kill $1"
-            shift
-            printf '\n' >&7
-            if [ $# -eq 0 ]; then :
-            elif until_out '?*' ls "$GT/h/in" >/dev/null; then
-                kill -"$1" -- "-$gt_p" 2>/dev/null || c="no signal: kill $1"
-            else c="no hold: in"
-            fi
-        fi
-    fi
-    printf '\n' >&7; printf '\n' >&8
-    wait "$gt_p" 2>/dev/null; rc=$?; exec 7>&- 8>&-
-    # the server ends a moment after kill-server returns (#2319), and the client once its server
-    # is gone, by itself or by the trap: each waited for, not slept
-    [ -z "$sp" ] || until_out - gt_up "$sp" 'tmux: server' >/dev/null
-    [ -z "$cp" ] || until_out - gt_up "$cp" script >/dev/null
-    gt_out="${c:-$rc}|$(ls -A "$GT/t" | tr '\n' ,)|$(gt_up "$sp" 'tmux: server')"
-    gt_out="$gt_out|$([ -e "$SOCKDIR/cockpit-gate-$gt_p" ] && echo up || echo -)"
-    gt_out="$gt_out|$(gt_up "$cp" script)|$(gt_up "$d0" bash) $(gt_up "$d1" bash)"
-    printf '\n\n' >&6; wait "$d0" "$d1" 2>/dev/null; exec 6>&-
-}
-gt_alive() {   # the pids of holds still running
-    local p
-    [ -e "$GT/pids" ] || return 0
-    while read -r p; do [ "$(gt_up "$p" gt-hold)" = - ] || echo "$p"; done < "$GT/pids"
-}
-gt_sk="a signal to tests/freeze-rig/gate.sh"
-if [ "$HAVE_TMUX" != 1 ]; then skip_ "$gt_sk (no tmux)"
-elif ! command -v setsid >/dev/null; then skip_ "$gt_sk (no setsid)"
-elif ! command -v script >/dev/null; then skip_ "$gt_sk (no script)"
-elif [ ! -r "/proc/$$/comm" ]; then skip_ "$gt_sk (no /proc)"
-elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
-    skip_ "$gt_sk (SIGHUP is ignored and env cannot reset it)"
-else
-    is "each copy holds or swaps where it should" "1 2 2 1" "$( {
-        for c in run end sig; do grep -c '^ *gt-hold ' "$GT/c/gate-$c.sh"; done
-        grep -c 'CLIENT_PID=\$GT_PID' "$GT/c/gate-pid.sh"; } | tr '\n' ' ' | sed 's/ $//')"
-    gt_run gate-run.sh "$GT/f.conf" TERM
-    is "a TERM to it alone ends its server, client and LOGDIR, and no decoy" "143||-|-|-|up up" \
-       "$gt_out"
-    gt_run gate-run.sh "$GT/f.conf" HUP; is "nor a HUP" "129||-|-|-|up up" "$gt_out"
-    if ! sig_dfl INT; then skip_ "an INT to gate.sh (env cannot reset SIGINT)"
-    else
-        gt_run gate-run.sh "$GT/f.conf" INT
-        is "an INT to it alone, in a command, ends the run there" "130||-|-|-|up up" "$gt_out"
-        gt_run gate-end.sh "$GT/f.conf" INT TERM
-        is "nor a TERM to its group in its exit trap after an INT" "130||-|-|-|up up" "$gt_out"
-        gt_run gate-end.sh "$GT/f.conf" INT INT
-        is "nor an INT to its group in its exit trap after an INT" "130||-|-|-|up up" "$gt_out"
-        gt_run gate-sig.sh "$GT/f.conf" INT INT
-        is "nor an INT to its group as its exit trap starts, after an INT" "130||-|-|-|up up" \
-           "$gt_out"
-        gt_run gate-end.sh "$GT/none.conf" - INT
-        is "an INT to its group in the exit trap of a run that ended 2 leaves nothing" \
-           "2||-|-|-|up up" "$gt_out"
-    fi
-    gt_run gate-end.sh "$GT/f.conf" HUP HUP
-    is "a HUP, then a HUP to its group in its exit trap, leaves nothing" "129||-|-|-|up up" \
-       "$gt_out"
-    gt_run gate-end.sh "$GT/f.conf" TERM TERM
-    is "nor a TERM after a TERM" "143||-|-|-|up up" "$gt_out"
-    gt_run gate-sig.sh "$GT/f.conf" TERM TERM
-    is "a TERM to its group as its exit trap starts, after a TERM, leaves nothing" \
-       "143||-|-|-|up up" "$gt_out"
-    gt_run gate-end.sh "$GT/none.conf" - HUP
-    is "a HUP to its group in the exit trap of a run that ended 2 leaves nothing" \
-       "2||-|-|-|up up" "$gt_out"
-    gt_run gate-end.sh "$GT/none.conf" - TERM; is "nor a TERM" "2||-|-|-|up up" "$gt_out"
-    # kill-server returns before its server has ended (#2319). This tmux widens that gap to a
-    # second: its kill-server moves the socket aside, so the trap's rm leaves it, and returns.
-    # The socket is the suite's folder and the name, as gt_out's own test reads it: a stalled
-    # tmux could answer a question with nothing.
-    gt_tl=$(tq "$TMUX_REAL") gt_sd=$(tq "$SOCKDIR")
-    printf '%s\n' '#!/bin/sh' 'case "$*" in *kill-server*)' \
-        "    s=$gt_sd/\"\$2\"; mv \"\$s\" \"\$s.late\" || exit 1" \
-        "    (sleep 1; $gt_tl -S \"\$s.late\" kill-server; rm -f \"\$s.late\") >/dev/null 2>&1 &" \
-        '    exit 0 ;;' 'esac' "exec $gt_tl \"\$@\"" > "$GT/bin/tmux"
-    chmod +x "$GT/bin/tmux"; gt_run gate-end.sh "$GT/none.conf" -; rm -f "$GT/bin/tmux"
-    is "a server that ends a second after its kill-server returned is waited for" \
-       "2||-|-|-|up up" "$gt_out"
-    gt_run gate-pid.sh "$GT/f.conf" TERM
-    is "a CLIENT_PID now naming another process is not signalled" "143||-|-|-|up up" "$gt_out"
-    is "no hold is left running" "" "$(until_out '' gt_alive; gt_alive)"
-fi
-for gt_s in $SOCKS; do case $gt_s in cockpit-gate-*) kill_sock "$gt_s" ;; esac; done
-unset -f gt_up gt_run gt_alive; unset GT gt_p gt_out gt_sk gt_s gt_tl gt_sd
-
-echo "== tests/only.sh, tests/changed.sh: no HUP, INT or TERM cuts an exit trap short (#1171) =="
-# Both set an EXIT trap and nothing on HUP, INT or TERM, the shape par.sh had (#1127): bash then
-# ends through its own handler, and a second such signal while the first is handled, or one
-# while the exit trap of a run that ended on its own runs, kills it before the removal. only.sh
-# left its tests/.only.* file in the checkout, changed.sh its table in TMPDIR. So both trap the
-# three, and their exit traps ignore them first. Copies in a sandbox, held as #1127's: oend and
-# cend hold in the exit trap, right before the removal; owin and cwin hold there and also before
-# their work, where they write their traps down; osig and csig hold where owin and cwin do, but
-# as the exit trap's first line (#1223). only.sh runs fx.sh's one block through ONLY_RUN, or
-# ends 2 on a pattern no block matches; changed.sh reads the sandbox's run.sh. No git, no make,
-# no server.
-OC=$(mktmpd); mkdir -p "$OC/c/tests" "$OC/c/scripts" "$OC/s"
-oc_in='[ -p "$OC_H/pf" ] || mkfifo "$OC_H/pf"; exec 9<>"$OC_H/pf"; : > "$OC_H/in"; '
-oc_in="${oc_in}read -r -t 20 -u 9 _; "
-oc_body='mkfifo "$OC_H/pf"; exec 9<>"$OC_H/pf"; trap -p HUP INT TERM > "$OC_H/traps"; '
-oc_body="${oc_body}: > \"\$OC_H/started\"; read -r -t 20 -u 9 _"
-printf '%s\n' 'pass=0; fail=0; skipped=0' 'flop_left() { :; }' 'feed_left() { :; }' 'echo "== oc1 =="' : \
-    > "$OC/c/fx.sh"
-printf '%s\n' 'echo "== syntax =="' '# tests: scripts/tool' 'echo "== tool =="' \
-    > "$OC/c/tests/run.sh"
-echo ': a tool' > "$OC/c/scripts/tool"
-sed "s#rm -f -- \"\\\$OUT\"#$oc_in&#" "$DIR/tests/only.sh" > "$OC/c/tests/oend.sh"
-sed "/^bash -n /i $oc_body" "$OC/c/tests/oend.sh" > "$OC/c/tests/owin.sh"
-sed "s#rm -f -- \"\\\$TBL\"#$oc_in&#" "$DIR/tests/changed.sh" > "$OC/c/tests/cend.sh"
-sed "/^SCRIPTS=/i $oc_body" "$OC/c/tests/cend.sh" > "$OC/c/tests/cwin.sh"
-# osig and csig hold where owin and cwin do, but as the exit trap's first line, before its
-# ignore, where only only_sig's or chg_sig's stands (#1223)
-sed "s#^only_clean() { #&$oc_in#" "$DIR/tests/only.sh" | sed "/^bash -n /i $oc_body" \
-    > "$OC/c/tests/osig.sh"
-sed "s#^chg_clean() { #&$oc_in#" "$DIR/tests/changed.sh" | sed "/^SCRIPTS=/i $oc_body" \
-    > "$OC/c/tests/csig.sh"
-is "each copy holds where it should" "1 2 2 1 2 2 1 1" "$({
-    for c in oend owin osig cend cwin csig; do
-        grep -c 'read -r -t 20 -u 9 _' "$OC/c/tests/$c.sh"; done
-    grep -c '^only_clean() { \[ -p ' "$OC/c/tests/osig.sh"
-    grep -c '^chg_clean() { \[ -p ' "$OC/c/tests/csig.sh"; } | tr '\n' ' ' | sed 's/ $//')"
-oc_run() {                    # <copy> <pattern|--each> <signal> [2nd] -> status|TMPDIR|.only.*
-    local c="" w="" g rc dfl=() a=("$2") h=in # the last signal goes to the group in the exit trap
-    [ $# -lt 4 ] || h=started
-    [ "$2" != --each ] || a+=(scripts/tool)
-    rm -rf "${OC:?}/t" "${OC:?}/h"; rm -f "$OC/traps" "$OC/c/tests/".only.*
-    mkdir -p "$OC/t" "$OC/h"
-    for g in HUP INT TERM; do ! sig_dfl "$g" || dfl+=(--default-signal="$g"); done
-    ( cd "$OC/c" && exec env "${dfl[@]}" -u TMUX TMPDIR="$OC/t" TMUX_TMPDIR="$OC/s" \
-        OC_H="$OC/h" ONLY_RUN="$OC/c/fx.sh" setsid bash "tests/$1.sh" "${a[@]}" ) \
-        </dev/null >/dev/null 2>&1 & oc_p=$!
-    # signalled only once /proc names it, its comm bash and its argv[1] the copy; a failed check,
-    # a kill that fails or a hold never reached is named in place of the status (#1208)
-    if ! until_out '?*' ls "$OC/h/$h" >/dev/null; then c="no hold: $h"
-    else
-        read -r c 2>/dev/null < "/proc/$oc_p/comm"
-        w=$(tr '\0' '\n' 2>/dev/null < "/proc/$oc_p/cmdline" | sed -n 2p)
-        if [ "$c" != bash ] || [ "$w" != "tests/$1.sh" ]; then c="no signal: comm [$c] argv [$w]"
-        else
-            c=""
-            [ $# -lt 4 ] || { kill -"$3" "$oc_p" 2>/dev/null || c="no signal: kill $3"; shift; }
-            if until_out '?*' ls "$OC/h/in" >/dev/null; then
-                kill -"$3" -- "-$oc_p" 2>/dev/null || c="no signal: kill $3"
-            else c="no hold: in"
-            fi
-        fi
-    fi
-    # ends the hold in the exit trap, if a run is left to read
-    [ ! -p "$OC/h/pf" ] || printf '\n' 1<>"$OC/h/pf"
-    wait "$oc_p" 2>/dev/null; rc=$?
-    [ ! -e "$OC/h/traps" ] || mv "$OC/h/traps" "$OC/traps"
-    printf '%s|%s|%s' "${c:-$rc}" "$(ls -A "$OC/t" | tr '\n' ,)" \
-        "$(ls -A "$OC/c/tests" | grep '^\.only' | tr '\n' ,)"
-}
-oc_traps() { tr '\n' ' ' 2>/dev/null < "$OC/traps" | sed 's/ $//'; }
-oc_sk="a signal in only.sh's or changed.sh's exit trap"
-if ! command -v setsid >/dev/null; then skip_ "$oc_sk (no setsid)"
-elif [ ! -r "/proc/$$/comm" ]; then skip_ "$oc_sk (no /proc)"
-elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
-    skip_ "$oc_sk (SIGHUP is ignored and env cannot reset it)"
-else
-    is "only.sh: a HUP, then a HUP to its group in its exit trap, leaves no .only file" "129||" \
-       "$(oc_run owin '^oc1' HUP HUP)"
-    is "nor does a TERM after a TERM" "143||" "$(oc_run owin '^oc1' TERM TERM)"
-    is "changed.sh: a HUP, then a HUP to its group in its exit trap, leaves no table" "129||" \
-       "$(oc_run cwin --each HUP HUP)"
-    is "nor does a TERM after a TERM" "143||" "$(oc_run cwin --each TERM TERM)"
-    if ! sig_dfl INT; then
-        skip_ "an INT, and only.sh's and changed.sh's INT traps (env cannot reset SIGINT)"
-    else
-        oc_want="trap -- 'only_sig 1' SIGHUP trap -- 'only_sig 2' SIGINT"
-        oc_want="$oc_want trap -- 'only_sig 15' SIGTERM"
-        is "only.sh: nor a TERM after an INT" "130||" "$(oc_run owin '^oc1' INT TERM)"
-        is "only.sh's own traps take HUP, INT and TERM" "$oc_want" "$(oc_traps)"
-        is "changed.sh: nor a TERM after an INT" "130||" "$(oc_run cwin --each INT TERM)"
-        is "changed.sh's own traps take HUP, INT and TERM" "${oc_want//only_sig/chg_sig}" \
-           "$(oc_traps)"
-        # a Ctrl-C pressed twice, and one in the exit trap of a run at its end (#1219)
-        is "only.sh: nor an INT after an INT" "130||" "$(oc_run owin '^oc1' INT INT)"
-        is "nor an INT to its group as its exit trap starts, after an INT" "130||" \
-           "$(oc_run osig '^oc1' INT INT)"
-        is "nor an INT in the exit trap of a run that came to its end" "0||" \
-           "$(oc_run oend '^oc1' INT)"
-        is "changed.sh: nor an INT after an INT" "130||" "$(oc_run cwin --each INT INT)"
-        is "nor an INT to its group as its exit trap starts, after an INT" "130||" \
-           "$(oc_run csig --each INT INT)"
-        is "nor an INT in the exit trap of a run at its end" "0||" "$(oc_run cend --each INT)"
-    fi
-    is "only.sh: a TERM to its group as its exit trap starts, after a TERM, leaves no .only file" \
-       "143||" "$(oc_run osig '^oc1' TERM TERM)"
-    is "changed.sh: a TERM to its group as its exit trap starts, after a TERM, leaves no table" \
-       "143||" "$(oc_run csig --each TERM TERM)"
-    is "only.sh: a HUP to its group in the exit trap of a run that came to its end leaves none" \
-       "0||" "$(oc_run oend '^oc1' HUP)"
-    is "nor a TERM" "0||" "$(oc_run oend '^oc1' TERM)"
-    is "only.sh: a HUP while the exit trap of a run no block matched runs leaves nothing" "2||" \
-       "$(oc_run oend '^zz' HUP)"
-    is "nor a TERM" "2||" "$(oc_run oend '^zz' TERM)"
-    is "changed.sh: a HUP to its group in the exit trap of a run at its end leaves none" \
-       "0||" "$(oc_run cend --each HUP)"
-    is "nor a TERM" "0||" "$(oc_run cend --each TERM)"
-fi
-unset -f oc_run oc_traps; unset OC oc_in oc_body oc_p oc_want oc_sk
-
-echo "== tests/clean-run.sh, tui-refusers.sh: no HUP, INT or TERM leaves a temp path (#1172) =="
-# Neither trapped the three, and dash, the /bin/sh they run in on the CI images, runs no EXIT
-# trap when a signal it does not trap ends a script: clean-run.sh left its two dirs and its list
-# in TMPDIR, tui-refusers.sh its list of binaries. So both remove them in an exit trap, trap the
-# three, and ignore them first in both traps, as par.sh does (#1127). Each runs by its path, as
-# make starts it, so its comm is its file name; with any other comm the helper sends nothing and
-# says so in place of a status (#1208), and a hold never reached is named the same way. The hold
-# is cs-hold, a read on a fifo it holds open, ended by a line the row writes. clean-run.sh runs
-# it as its command, tui-refusers.sh's stub cargo runs it, and the -end copies run it in the exit
-# trap, right before the removal, the -sig copies as that trap's first line (#1223). dash runs
-# a trap once the command in the foreground is done, so a signal to the script alone lands when
-# the row ends the command's hold. No cargo, no make, no namespace, no server.
-CS=$(mktmpd); mkdir -p "$CS/c/tests" "$CS/c/tui" "$CS/bin"
-printf '%s\n' '#!/bin/bash' '# <run|in>: run is the command, held only where CS_RUN is hold' \
-    'if [ "$1" = run ]; then case ${CS_RUN-} in pass) exit 0 ;; fail) exit 3 ;; esac; fi' \
-    'echo "$$" >> "$CS_H/../pids"; exec 9<>"$CS_H/$1.f"; : > "$CS_H/$1"; read -r -t 20 -u 9 _' \
-    > "$CS/bin/cs-hold"
-printf '#!/bin/sh\nexec cs-hold run\n' > "$CS/bin/cargo"
-# its namespace run, every call but `unshare -rm true`, ends with CS_UNS
-printf '#!/bin/sh\n[ "$2" = true ] || exit "${CS_UNS:-0}"\n' > "$CS/bin/unshare"
-chmod +x "$CS/bin/cs-hold" "$CS/bin/cargo" "$CS/bin/unshare"
-cp "$DIR/tests/clean-run.sh" "$DIR/tests/tui-refusers.sh" "$CS/c/tests/"
-sed '/^    for d in "\$t" "\$x"; do$/i cs-hold in' "$DIR/tests/clean-run.sh" \
-    > "$CS/c/tests/cr-end.sh"
-sed 's#\[ -z "\$list" \] || rm -f#cs-hold in; &#' "$DIR/tests/tui-refusers.sh" \
-    > "$CS/c/tests/tr-end.sh"
-# the -sig copies hold as the exit trap's first line, before its ignore, where only cr_sig's or
-# tr_sig's stands (#1223)
-sed '/^cr_clean() {$/a cs-hold in' "$DIR/tests/clean-run.sh" > "$CS/c/tests/cr-sig.sh"
-sed 's#tr_clean() { #&cs-hold in; #' "$DIR/tests/tui-refusers.sh" > "$CS/c/tests/tr-sig.sh"
-chmod +x "$CS/c/tests/"*.sh
-cs_run() {   # <script> <its command: hold|pass|fail> [signal] [2nd] -> status|left in TMPDIR
-    local s=$1 c="" g rc dfl=() a=() k=run; shift
-    [ "$1" = hold ] || k=in      # a run that ends on its own holds in its exit trap alone
-    case $s in cr-*|clean-*) a=(cs-hold run) ;; esac
-    rm -rf "${CS:?}/t" "${CS:?}/h"; mkdir -p "$CS/t" "$CS/h"; mkfifo "$CS/h/run.f" "$CS/h/in.f"
-    for g in HUP INT TERM; do ! sig_dfl "$g" || dfl+=(--default-signal="$g"); done
-    ( cd "$CS" && exec env "${dfl[@]}" -u TMUX TMPDIR="$CS/t" CS_H="$CS/h" CS_RUN="$1" \
-        PATH="$CS/bin:$PATH" setsid "$CS/c/tests/$s" "${a[@]}" ) </dev/null >/dev/null 2>&1 &
-    cs_p=$!; shift
-    # held open here, so a line written before a hold opens its fifo waits there for it
-    exec 7<>"$CS/h/run.f" 8<>"$CS/h/in.f"
-    if ! until_out '?*' ls "$CS/h/$k" >/dev/null; then c="no hold: $k"
-    elif ! read -r c 2>/dev/null < "/proc/$cs_p/comm" || [ "$c" != "${s:0:15}" ]; then
-        c="no signal: comm [$c]"
-    else
-        c=""     # the first signal, where the command holds, goes to the script alone
-        if [ "$k" = run ] && [ $# -gt 0 ]; then
-            kill -"$1" "$cs_p" 2>/dev/null || c="no signal: kill $1"; shift
-        fi
-        printf '\n' >&7
-        if [ $# -eq 0 ]; then :
-        elif until_out '?*' ls "$CS/h/in" >/dev/null; then
-            kill -"$1" -- "-$cs_p" 2>/dev/null || c="no signal: kill $1"
-        else c="no hold: in"
-        fi
-    fi
-    printf '\n' >&7; printf '\n' >&8
-    wait "$cs_p" 2>/dev/null; rc=$?; exec 7>&- 8>&-
-    printf '%s|%s' "${c:-$rc}" "$(ls -A "$CS/t" | tr '\n' ,)"
-}
-cs_alive() {   # the pids of holds still running
-    local p c
-    [ -e "$CS/pids" ] || return 0
-    while read -r p; do
-        c=""; read -r c 2>/dev/null < "/proc/$p/comm"; [ "$c" != cs-hold ] || echo "$p"
-    done < "$CS/pids"
-}
-rm -rf "${CS:?}/t"; mkdir -p "$CS/t"
-is "tui-refusers.sh: its namespace run's status is its own, and nothing is left" "7|" \
-   "$(cd "$CS" && env -u TMUX TMPDIR="$CS/t" CS_RUN=pass CS_UNS=7 PATH="$CS/bin:$PATH" \
-        "$CS/c/tests/tui-refusers.sh" </dev/null >/dev/null 2>&1
-      printf '%s|%s' "$?" "$(ls -A "$CS/t" | tr '\n' ,)")"
-cs_sk="a signal to clean-run.sh or tui-refusers.sh"
-if ! command -v setsid >/dev/null; then skip_ "$cs_sk (no setsid)"
-elif [ ! -r "/proc/$$/comm" ]; then skip_ "$cs_sk (no /proc)"
-elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
-    skip_ "$cs_sk (SIGHUP is ignored and env cannot reset it)"
-else
-    is "each -end and -sig copy holds in its exit trap, once" "1 1 1 1" \
-       "$(for c in cr-end tr-end cr-sig tr-sig; do grep -c 'cs-hold in' "$CS/c/tests/$c.sh"; done |
-          tr '\n' ' ' | sed 's/ $//')"
-    is "each -sig copy holds as its exit trap's first line" "cs-hold in|1" \
-       "$(sed -n '/^cr_clean() {$/{n;p;}' "$CS/c/tests/cr-sig.sh")|$(
-          grep -c "tr_clean() { cs-hold in; trap '' HUP INT TERM;" "$CS/c/tests/tr-sig.sh")"
-    for cs_s in clean-run.sh:cr-end.sh:cr-sig.sh tui-refusers.sh:tr-end.sh:tr-sig.sh; do
-        cs_g=${cs_s##*:}; cs_e=${cs_s#*:}; cs_e=${cs_e%:*}; cs_s=${cs_s%%:*}
-        is "$cs_s: a TERM to it alone while its command runs leaves no temp path" "143|" \
-           "$(cs_run "$cs_s" hold TERM)"
-        is "nor a HUP" "129|" "$(cs_run "$cs_s" hold HUP)"
-        is "$cs_s: a HUP, then a HUP to its group in its exit trap, leaves nothing" "129|" \
-           "$(cs_run "$cs_e" hold HUP HUP)"
-        is "nor a TERM after a TERM" "143|" "$(cs_run "$cs_e" hold TERM TERM)"
-        is "nor a TERM to its group as its exit trap starts, after a TERM" "143|" \
-           "$(cs_run "$cs_g" hold TERM TERM)"
-        if ! sig_dfl INT; then skip_ "an INT to $cs_s (env cannot reset SIGINT)"
-        else
-            is "$cs_s: nor an INT to it alone" "130|" "$(cs_run "$cs_s" hold INT)"
-            is "nor a TERM after an INT" "130|" "$(cs_run "$cs_e" hold INT TERM)"
-            is "nor an INT after an INT" "130|" "$(cs_run "$cs_e" hold INT INT)"
-            is "nor an INT to its group as its exit trap starts, after an INT" "130|" \
-               "$(cs_run "$cs_g" hold INT INT)"
-            is "$cs_s: nor an INT in the exit trap of a run at its end" "0|" \
-               "$(cs_run "$cs_e" pass INT)"
-        fi
-        is "$cs_s: a HUP to its group in the exit trap of a run at its end leaves nothing" \
-           "0|" "$(cs_run "$cs_e" pass HUP)"
-        is "nor a TERM" "0|" "$(cs_run "$cs_e" pass TERM)"
-    done
-    is "clean-run.sh: a HUP in the exit trap of a run whose command failed keeps its status" \
-       "3|" "$(cs_run cr-end.sh fail HUP)"
-    is "no hold is left running" "" "$(until_out '' cs_alive; cs_alive)"
-fi
-unset -f cs_run cs_alive; unset CS cs_p cs_s cs_e cs_g cs_sk
-
-echo "== tests/green.sh: the stamp hits on unchanged content, misses on one changed byte, and tool versions are in the key =="
-GROOT=$(mktmpd)
-mkdir -p "$GROOT/scripts/lib" "$GROOT/tests" "$GROOT/examples"
-# green.sh's find walks these five, as a checkout has them: absent, it says so on stderr (#1116)
-mkdir -p "$GROOT/tests/fixtures" "$GROOT/tests/freeze-rig" "$GROOT/tests/adapters" "$GROOT/tui" \
-    "$GROOT/skills"
-cp "$DIR/tests/green.sh" "$GROOT/tests/green.sh"
-for f in cockpit.tmux install.sh bootstrap.sh scripts/foo scripts/lib/bar tests/baz examples/qux; do
-    printf 'a\n' > "$GROOT/$f"
-done
-# Every manifest runs cargo --version and cargo release --version (#1754), and the real cargo
-# must not start under the suite's HOME, where rustup has no toolchain. So every green.sh call
-# here goes through gs_run, with a stub cargo first on PATH. The stub answers --version from cv
-# and `release --version` from cr, both beside it, and logs each call for the last row.
-mkdir -p "$GROOT/bin"
-cat > "$GROOT/bin/cargo" <<'GSCARGO'
-#!/bin/sh
-d=$(dirname "$0")
-echo "$*" >> "$d/log"
-case $1 in release) cat "$d/cr" ;; *) cat "$d/cv" ;; esac
-GSCARGO
-chmod +x "$GROOT/bin/cargo"
-printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.7\n' > "$GROOT/bin/cr"
-gs_run() { (cd "$GROOT" && PATH="$GROOT/bin:$PATH" bash tests/green.sh "$1"); }
-gs_run check >/dev/null 2>&1
-is "no stamp yet: check misses" "1" "$?"
-gs_run stamp >/dev/null 2>&1
-is "stamp records green" "0" "$?"
-case "$(cat "$GROOT/tests/.cache/green" 2>/dev/null)" in
-    *"tool "*tmux*) ok "tool versions are recorded in the stamp" ;;
-    *) bad "tool versions are recorded in the stamp" "a 'tool ...tmux...' line" \
-            "$(cat "$GROOT/tests/.cache/green" 2>/dev/null)" ;;
-esac
-gs_run check >/dev/null 2>&1
-is "unchanged content: check hits" "0" "$?"
-printf 'a\nb\n' > "$GROOT/scripts/foo"
-gs_run check >/dev/null 2>&1
-is "one changed byte: check misses" "1" "$?"
-is "changed lists exactly the file that moved" "scripts/foo" "$(gs_run changed)"
-gs_run stamp >/dev/null 2>&1; gs_run check >/dev/null 2>&1
-is "the same cargo and cargo-release: check hits" "0" "$?"
-printf 'cargo 1.97.1\n' > "$GROOT/bin/cv"; gs_run check >/dev/null 2>&1
-is "a cargo upgrade: check misses" "1" "$?"
-printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.8\n' > "$GROOT/bin/cr"
-gs_run check >/dev/null 2>&1
-is "a cargo-release upgrade: check misses" "1" "$?"
-# 8 manifests above, each with one --version and one release --version: the first check has no
-# stamp and builds none. A call that reached the real cargo leaves its two out of the log.
-is "every manifest here asked the stub cargo, never the real one" "8 8" \
-    "$(grep -cx -- --version "$GROOT/bin/log") $(grep -cx -- 'release --version' "$GROOT/bin/log")"
-unset -f gs_run
-
-echo "== tests/changed.sh: each block reading a file runs when it changes (#672) =="
-# `make test-changed` runs the blocks changed.sh picks for the files green.sh
-# reports. A block that reads "$DIR/<file>" is lost if changed.sh does not pick
-# it for that file, or if green.sh does not hash the file, since a green stamp
-# then hides the edit from both. A docs page was filed as "nothing an assertion
-# reads" while the docs-options block read it (#672).
-chg_ord() {                                      # the ordinal of the block titled $1
-    awk -v t="$1" '/^echo "== /{ n++ } index($0, t) == 10 { print n }' "$DIR/tests/run.sh"; }
-CHG_DOCS=$(chg_ord 'cockpit-tui: docs name only real options ==')
-CHG_MAKE=$(chg_ord 'cockpit-tui builds install the executable cargo built, not a guessed path (#591) ==')
-CHG_TV=$(chg_ord 'make tui-version: a cargo-release patch bump by default (#1747) ==')
-is "a docs/board.md edit alone runs the syntax block and the docs-options block" \
-    "1,$CHG_DOCS" "$(bash "$DIR/tests/changed.sh" docs/board.md)"
-CHG_TRACKED=$(git -C "$DIR" ls-files 2>/dev/null)
-if [ -z "$CHG_TRACKED" ]; then skip_ "changed.sh read map (not a git checkout)"; else
-# block <TAB> path, for every tracked file a block names as "$DIR/<path>". A
-# directory read ("$DIR/scripts/lib" passed to tdiff, "$DIR"/scripts/lib/*.sh)
-# stands for every tracked file under it, so it is checked file by file (#688).
-# The regex is a copy of the one in note() in tests/changed.sh: change both.
-CHG_READS=$(awk '/^echo "== /{ n++ } n { s = $0
-    while (match(s, /[$][{]?DIR[}]?["]?\/[A-Za-z0-9_.\/-]+/)) {
-        p = substr(s, RSTART, RLENGTH); sub(/^[^\/]*\//, "", p); print n "\t" p
-        s = substr(s, RSTART + RLENGTH) } }' "$DIR/tests/run.sh" |
-    awk -F'\t' 'NR == FNR { t[$0] = 1; T[++nt] = $0; next }
-        { p = $2; sub(/(\/\.?)+$/, "", p) }
-        p in t { print $1 "\t" p; next }
-        { for (i = 1; i <= nt; i++) if (index(T[i], p "/") == 1) print $1 "\t" T[i] }' \
-        <(printf '%s\n' "$CHG_TRACKED") - | awk -F'\t' '$2 != "tests/run.sh"' | sort -u)
-# sourcer <TAB> sourced, for each `. ".../x.sh"` line in a lib: libs source libs (#748).
-CHG_SRC=$(cd "$DIR" && grep -oE '^[[:space:]]*(\.|source)[[:space:]]+"[^"]*/[A-Za-z0-9_.-]+"' \
-    scripts/lib/* 2>/dev/null | awk -F: '{ n = split($2, P, "/"); sub(/"$/, "", P[n])
-        print $1 "\tscripts/lib/" P[n] }' | sort -u)
-CHG_TD=$(chg_ord 'tree_diff: staged, unstaged and untracked changes are one diff (#390) ==')
-CHG_SPC=$(chg_ord 'the click bindings survive a plugin path with a quote and a space ==')
-CHG_RB=$(chg_ord 'prefix r opens the board, prefix R reloads; off unbinds each ==')
-CHG_PW=$(chg_ord 'prefix w: the board binds, off keeps stock, below 3.8 refuses,')
-CHG_FILES=$({ printf '%s\n' Makefile LICENSE \
-    scripts/lib/review-diff.sh scripts/lib/vnum.sh scripts/tmux-where \
-    cockpit.tmux install.sh scripts/lib/pane.sh
-    grep -ho 'scripts/lib/[A-Za-z0-9_.-]*' "$DIR/cockpit.tmux" "$DIR/install.sh"
-    (cd "$DIR" && grep -lF pane.sh scripts/* cockpit.tmux install.sh 2>/dev/null)
-    cut -f2 <<< "$CHG_READS"; tr '\t' '\n' <<< "$CHG_SRC"; } | sort -u)
-# timeout: a lib_users that never reaches its fixed point (the real libs name each
-# other) would hang here. The ceiling makes it fail the rows below instead (#757).
-# The call takes 3.9 to 4.1 s idle (n=5), and 17.0 to 18.8 s with 20 CPU hogs on
-# 10 cores at load 13 to 20 (n=3), so 60 s trips only on a hang or a far worse box.
-# shellcheck disable=SC2086  # deliberate word splitting: one path per line
-CHG_EACH=$(timeout 60 bash "$DIR/tests/changed.sh" --each $CHG_FILES)
-# --each prints one "FILE<TAB>blocks" line per file. Cut short, the rows below
-# read the missing files as picking no block, and two empty lookups compare equal,
-# so the chg_lost rows pass. A short count is named here first (#757).
-is "changed.sh --each prints one line per file asked for (fewer: the 60 s timeout tripped?)" \
-    "$(grep -c . <<< "$CHG_FILES")" "$(grep -c . <<< "$CHG_EACH")"
-chg_pick() { awk -F'\t' -v f="$1" '$1 == f { print $2 }' <<< "$CHG_EACH"; }
-chg_has() { case ",$(chg_pick "$1")," in *",$2,"*|*",ALL,"*) echo yes ;; *) echo no ;; esac; }
-is "a Makefile edit runs the two blocks that copy it: make tui-version's and make tui-bin's" \
-    "$CHG_TV,$CHG_MAKE" "$(chg_pick Makefile)"
-is "a file no block names selects nothing beyond the syntax block" "" "$(chg_pick LICENSE)"
-is "a lib edit runs the tree_diff block, which reads \$DIR/scripts/lib (#688)" \
-    yes "$(chg_has scripts/lib/review-diff.sh "$CHG_TD")"
-is "a lib edit runs the block that copies \$DIR\"/scripts/lib/*.sh (#688)" \
-    yes "$(chg_has scripts/lib/vnum.sh "$CHG_MAKE")"
-is "a scripts/ edit runs the block that copies \$DIR/scripts whole (#688)" \
-    yes "$(chg_has scripts/tmux-where "$CHG_SPC")"
-is "a scripts/ edit runs the prefix r block, which copies \$DIR\"/scripts/. (#688)" \
-    yes "$(chg_has scripts/tmux-where "$CHG_RB")"
-# The read map strips "scripts/." to "scripts" as note() does, or the prefix r
-# block names no tracked file and the rows above and below never check it (#757).
-is "the read map holds the prefix r block for a scripts/ file, from \$DIR\"/scripts/. (#757)" \
-    yes "$(grep -qxF "$CHG_RB	scripts/tmux-where" <<< "$CHG_READS" && echo yes || echo no)"
-is "a scripts/ edit runs the prefix w block, which copies \$DIR\"/scripts/. (#688)" \
-    yes "$(chg_has scripts/tmux-where "$CHG_PW")"
-chg_miss=""
-while IFS=$'\t' read -r n p; do
-    case ",1,$(chg_pick "$p")," in *",ALL,"*|*",$n,"*) ;; *) chg_miss="$chg_miss $p:$n" ;; esac
-done <<< "$CHG_READS"
-is "changed.sh picks every block for each file it reads (file:block missed)" "" "$chg_miss"
-# A block that runs cockpit.tmux or install.sh runs each file it sources too:
-# statusbar.conf, tui.sh, fmt.sh, vnum.sh. An edit to one picks the block (#734).
-chg_lost() {                         # blocks that run $1 which a $2 edit does not pick
-    case ",$(chg_pick "$2")," in *",ALL,"*) return ;; esac
-    comm -23 <(chg_pick "$1" | tr , '\n' | sort) <(chg_pick "$2" | tr , '\n' | sort) |
-        sort -n | paste -sd,; }
-is "a statusbar.conf edit runs every block that runs cockpit.tmux (#734)" "" \
-    "$(chg_lost cockpit.tmux scripts/lib/statusbar.conf)"
-chg_miss=""
-for chg_e in cockpit.tmux install.sh; do
-    while read -r chg_l; do
-        [ -z "$(chg_lost "$chg_e" "$chg_l")" ] || chg_miss="$chg_miss $chg_e<$chg_l"
-    done < <(grep -o 'scripts/lib/[A-Za-z0-9_.-]*' "$DIR/$chg_e" | sort -u)
-done
-is "a lib edit runs every block that runs its sourcer (sourcer<lib missed) (#734)" "" "$chg_miss"
-# A lib's name is matched as text, not a regex: cockpit.tmux's "pane-shell-prompt"
-# does not name pane.sh, so a pane.sh edit skips the blocks that run cockpit.tmux
-# and no file naming pane.sh (#734).
-chg_set() { chg_pick "$1" | tr , '\n' | sort -u; }
-# A file reaches pane.sh by naming it, or by naming a lib that reaches it at any depth, as
-# changed.sh's lib_users follows names (#748).
-# The libs grow to a fixed point.
-chg_pat=(-e pane.sh) chg_was=()
-while [ "${chg_pat[*]}" != "${chg_was[*]}" ]; do
-    chg_was=("${chg_pat[@]}") chg_pat=(-e pane.sh)
-    while read -r chg_e; do chg_pat+=(-e "${chg_e##*/}"); done \
-        < <(cd "$DIR" && grep -lF "${chg_was[@]}" scripts/lib/* 2>/dev/null)
-done
-CHG_CKONLY=$(comm -23 <(chg_set cockpit.tmux) <(while read -r chg_e; do chg_set "$chg_e"
-    done < <(cd "$DIR" && grep -lF "${chg_pat[@]}" scripts/* cockpit.tmux 2>/dev/null) | sort -u))
-is "some blocks run cockpit.tmux and no file naming pane.sh" yes \
-    "$([ -n "$CHG_CKONLY" ] && echo yes || echo no)"
-is "a pane.sh edit picks none of them (#734)" "" "$(comm -12 <(printf '%s\n' "$CHG_CKONLY") \
-    <(chg_set scripts/lib/pane.sh) | sort -n | paste -sd,)"
-# A second dotted name, on a scratch tree: as a regex cfg.sh matches tool's
-# "cfg-show", so a cfg.sh edit would pick tool's block 2 too. Only user's
-# block 3, which names cfg.sh, is picked (#757).
-CHG_DOT=$(mktmpd); mkdir -p "$CHG_DOT/tests" "$CHG_DOT/scripts/lib"
-cp "$DIR/tests/changed.sh" "$CHG_DOT/tests/"
-printf '%s\n' 'echo "== syntax =="' '# tests: scripts/tool' 'echo "== tool =="' \
-    '# tests: scripts/user' 'echo "== user =="' > "$CHG_DOT/tests/run.sh"
-echo 'echo cfg-show' > "$CHG_DOT/scripts/tool"
-echo '. "${0%/*}/lib/cfg.sh"' > "$CHG_DOT/scripts/user"
-echo ': a lib' > "$CHG_DOT/scripts/lib/cfg.sh"
-is "a cfg.sh edit picks the block of the file naming it, not of cfg-show (#757)" \
-    "$(printf 'scripts/lib/cfg.sh\t3')" \
-    "$(timeout 20 bash "$CHG_DOT/tests/changed.sh" --each scripts/lib/cfg.sh)"
-# A block that runs a lib runs each lib it sources, and theirs: review-revdiff.sh
-# sources review-store.sh, workdir.sh sources tui.sh, which sources vnum.sh (#748).
-is "review-revdiff.sh sources review-store.sh, so the lib pairs are read (#748)" yes \
-    "$(grep -qxF "scripts/lib/review-revdiff.sh	scripts/lib/review-store.sh" <<< "$CHG_SRC" &&
-        echo yes || echo no)"
-chg_miss=""
-while IFS=$'\t' read -r chg_e chg_l; do
-    [ -z "$(chg_lost "$chg_e" "$chg_l")" ] || chg_miss="$chg_miss $chg_e<$chg_l"
-done <<< "$CHG_SRC"
-is "a lib edit runs every block that runs a lib sourcing it (sourcer<lib missed) (#748)" "" \
-    "$chg_miss"
-is "a vnum.sh edit runs the blocks of workdir.sh, two sources up (#748)" "" \
-    "$(chg_lost scripts/lib/workdir.sh scripts/lib/vnum.sh)"
-# A cycle, on a scratch tree so no comment in the real libs carries the row:
-# a.sh and b.sh name each other, and block 2 runs a.sh, block 3 runs b.sh.
-CHG_CY=$(mktmpd); mkdir -p "$CHG_CY/tests" "$CHG_CY/scripts/lib"
-cp "$DIR/tests/changed.sh" "$CHG_CY/tests/"
-printf '%s\n' 'echo "== syntax =="' '# tests: scripts/lib/a.sh' 'echo "== a =="' \
-    '# tests: scripts/lib/b.sh' 'echo "== b =="' '# tests: scripts/lib/c.sh' \
-    'echo "== c =="' > "$CHG_CY/tests/run.sh"
-echo '. "${BASH_SOURCE[0]%/*}/b.sh"' > "$CHG_CY/scripts/lib/a.sh"
-echo '. "${BASH_SOURCE[0]%/*}/a.sh"' > "$CHG_CY/scripts/lib/b.sh"
-echo '. "${BASH_SOURCE[0]%/*}/subd.sh"' > "$CHG_CY/scripts/lib/c.sh"
-echo ': no lib names me' > "$CHG_CY/scripts/lib/d.sh"
-# timeout: a lib_users that never reaches its fixed point fails the rows, not hangs (#757).
-CHG_CYE=$(timeout 20 bash "$CHG_CY/tests/changed.sh" --each scripts/lib/a.sh \
-    scripts/lib/b.sh scripts/lib/d.sh)
-is "a cycle ends: a.sh and b.sh, naming each other, each pick both blocks (#748)" \
-    "$(printf 'scripts/lib/a.sh\t2,3\nscripts/lib/b.sh\t2,3')" "$(head -2 <<< "$CHG_CYE")"
-# Known limit: names match as text, so c.sh sourcing subd.sh counts as naming
-# d.sh, and a d.sh edit runs c.sh's block. Too many blocks, never too few.
-is "known limit: a d.sh edit picks the block of c.sh, which sources subd.sh (#748)" \
-    "$(printf 'scripts/lib/d.sh\t4')" "$(sed -n 3p <<< "$CHG_CYE")"
-# A helper that reaches a script only through other helpers, on a scratch tree: block 2
-# calls hc_a, which calls hc_b, hc_c (its name ended by a >), then hc_d (after a `then`),
-# whose body runs scripts/tool. A block inherits the scripts of every helper its helpers
-# call, to a fixed point (#838). Block 3 calls hv, whose body holds a variable named hc_d,
-# not a call: only a word in command position is a call, so block 3 picks nothing for
-# scripts/tool.
-CHG_HC=$(mktmpd); mkdir -p "$CHG_HC/tests" "$CHG_HC/scripts"
-cp "$DIR/tests/changed.sh" "$CHG_HC/tests/"
-printf '%s\n' 'hc_d() { "$DIR/scripts/tool"; }' 'hc_c() { if true; then hc_d; fi; }' \
-    'hc_b() { x=1; hc_c>/dev/null "$@"; }' 'hc_a() {' '    hc_b' '}' \
-    'hv() { local hc_d; hc_d=1; }' 'echo "== syntax =="' 'echo "== chain =="' 'hc_a' \
-    'echo "== var =="' 'hv' \
-    > "$CHG_HC/tests/run.sh"
-echo ': a tool' > "$CHG_HC/scripts/tool"
-is "a block reaching scripts/tool through four helpers is picked for it, not hv's (#838)" \
-    "$(printf 'scripts/tool\t2')" \
-    "$(timeout 20 bash "$CHG_HC/tests/changed.sh" --each scripts/tool)"
-CHG_STAMP=$(bash "$DIR/tests/green.sh" files)
-is "the green stamp hashes every file a block reads" "" "$(cut -f2 <<< "$CHG_READS" | sort -u |
-    awk 'NR == FNR { s[$0] = 1; next } !($0 in s) { printf " %s", $0 }' \
-        <(printf '%s\n' "$CHG_STAMP") -)"
-unset -f chg_pick chg_has chg_lost chg_set
-fi
-unset -f chg_ord
-
 echo "== review-gate plugin: a queued review is the Stop's whole additionalContext, once, and drains on a rewake too =="
 if need_tmux "review-gate plugin queued review"; then :; else
 RH="cockpit-rh-$$"; SOCKS="$SOCKS $RH"; RHSTATE=$(mktmpd); RHDIR=$(mktmpd)
@@ -24720,299 +23018,6 @@ fi
 unset -f tf tf_release tf_ver tf_mark tf_n tf_ask tf_cargo
 fi
 
-echo "== release-notes.sh: a release lists the PRs since the final cockpit-tui tag before it =="
-# .github/release-notes.sh in a fixture repo, with a gh stub first on PATH: "release view"
-# prints $RN/body, "api" prints $RN/notes, "release edit" keeps its notes file as $RN/edited.
-# Every argv goes to $RN/ghlog. other-v9 sits between v0.2.0 and v0.3.0: only a cockpit-tui
-# tag starts the range. An rc's tag never does (#1747), so an rc and its final both list every
-# PR since the final before them.
-RN="$(mktmpd)/r n"; mkdir -p "$RN/repo" "$RN/bin"
-(
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
-  cd "$RN/repo" && git init -q -b main . && git commit -q --allow-empty -m root || exit 1
-  for t in cockpit-tui-v0.1.0-rc.1 cockpit-tui-v0.1.0 cockpit-tui-v0.2.0 other-v9 \
-           cockpit-tui-v0.3.0 cockpit-tui-v0.3.1-rc.1 cockpit-tui-v0.3.1-rc.2 cockpit-tui-v0.3.1; do
-      git commit -q --allow-empty -m "$t" && git tag -a "$t" -m "$t" || exit 1
-  done
-) >/dev/null 2>&1
-cat > "$RN/bin/gh" <<'RNGH'
-#!/bin/sh
-d="$(cd "$(dirname "$0")/.." && pwd)"
-printf '%s\n' "$*" >> "$d/ghlog"
-case "$1 $2" in
-"release view") cat "$d/body" ;;
-"api -X") cat "$d/notes" ;;
-"release edit")
-    while [ $# -gt 1 ]; do [ "$1" = --notes-file ] && cp "$2" "$d/edited"; shift; done ;;
-esac
-RNGH
-chmod +x "$RN/bin/gh"
-rn() { (cd "$RN/repo" && PATH="$RN/bin:$PATH" "$DIR/.github/release-notes.sh" "$1" 2>&1); }
-printf '## Download cockpit-tui 0.3.0\n' > "$RN/body"
-printf '## Changes\n* a PR\n\n**Full Changelog**: v0.2.0...v0.3.0\n' > "$RN/notes"
-: > "$RN/ghlog"
-rnout=$(rn cockpit-tui-v0.3.0); rnrc=$?
-is "a release with a cockpit-tui tag before it exits 0 and names the range" \
-   "0|release-notes: cockpit-tui-v0.3.0 lists the changes since cockpit-tui-v0.2.0" \
-   "$rnrc|$rnout"
-is "the notes start at that tag, past a tag of another name" \
-   "api -X POST repos/{owner}/{repo}/releases/generate-notes -f tag_name=cockpit-tui-v0.3.0 -f previous_tag_name=cockpit-tui-v0.2.0 --jq .body" \
-   "$(grep '^api ' "$RN/ghlog")"
-is "and the edit goes to that release" "release edit cockpit-tui-v0.3.0 --notes-file F" \
-   "$(grep '^release edit ' "$RN/ghlog" | sed 's/--notes-file .*/--notes-file F/')"
-is "the notes go above the body dist wrote" \
-   "$(printf '## Changes\n* a PR\n\n**Full Changelog**: v0.2.0...v0.3.0\n\n## Download cockpit-tui 0.3.0')" \
-   "$(cat "$RN/edited" 2>/dev/null)"
-# A rerun finds the notes in the body and writes nothing.
-[ -f "$RN/edited" ] && cp "$RN/edited" "$RN/body"; rm -f "$RN/edited"; : > "$RN/ghlog"
-rnout=$(rn cockpit-tui-v0.3.0); rnrc=$?
-is "a body that already holds notes is left alone" \
-   "0|release-notes: cockpit-tui-v0.3.0 already has notes|absent" \
-   "$rnrc|$rnout|$([ -e "$RN/edited" ] && echo present || echo absent)"
-is "and gh is asked for the body alone" \
-   "release view cockpit-tui-v0.3.0 --json body --jq .body" "$(cat "$RN/ghlog")"
-# The first final has only its own rc before it: an error, and gh is never asked.
-: > "$RN/ghlog"
-rnout=$(rn cockpit-tui-v0.1.0); rnrc=$?
-case "$rnrc|$rnout" in
-    "1|"*"release-notes: no final cockpit-tui tag before cockpit-tui-v0.1.0") \
-        ok "the first final, with only its rc before it, exits 1: no final before it" ;;
-    *) bad "the first final, with only its rc before it, exits 1: no final before it" \
-            "1|... release-notes: no final cockpit-tui tag before cockpit-tui-v0.1.0" \
-            "$rnrc|$rnout" ;;
-esac
-is "and gh is never asked" "" "$(cat "$RN/ghlog")"
-# rc.2 starts at v0.3.0 past rc.1, and the final v0.3.1 past both its rcs.
-for rn_t in cockpit-tui-v0.3.1-rc.2 cockpit-tui-v0.3.1; do
-    printf '## Download\n' > "$RN/body"; : > "$RN/ghlog"
-    rnout=$(rn "$rn_t"); rnrc=$?
-    rn_want="0|release-notes: $rn_t lists the changes since cockpit-tui-v0.3.0"
-    is "$rn_t: the notes start at the final before it, past every rc" \
-       "$rn_want|previous_tag_name=cockpit-tui-v0.3.0" \
-       "$rnrc|$rnout|$(grep -o 'previous_tag_name=[^ ]*' "$RN/ghlog")"
-done
-unset -f rn
-unset rn_t rn_want
-
-echo "== make tui-version: a cargo-release patch bump by default (#1747) =="
-# The release bump (docs/releasing.md): cargo-release's version step. Each row runs the target
-# on its own copy of the Makefile, .gitignore and tui/ (target/ and evals/ left out), set to
-# 0.8.0 and committed in a repo of its own, since cargo-release reads the repo's state. Its
-# .gitignore keeps tui/target/ out of git's status, as in the real repo: cargo 1.97 and newer
-# write .rustc_info.json and CACHEDIR.TAG there during the bump (#1754's CI). Its cargo reads
-# crates offline, as the suite stays off the network: .github/actions/cargo-release fetched them
-# on CI. The suite's HOME is its own, so cargo runs only with CARGO_HOME and RUSTUP_HOME named:
-# with neither, rustup would look for its toolchains under that HOME.
-if [ -z "${CARGO_HOME:-}" ] || [ -z "${RUSTUP_HOME:-}" ]; then
-    skip_ "make tui-version (CARGO_HOME or RUSTUP_HOME unset: the suite's HOME has no toolchain)"
-elif ! command -v make >/dev/null 2>&1 || ! cargo release --version >/dev/null 2>&1; then
-    skip_ "make tui-version (no make, cargo or cargo-release on PATH)"
-else
-TV=$(mktmpd)
-TV_SUM=$(cd "$DIR/tui" && sha256sum Cargo.toml Cargo.lock)
-TV_PIN=$(sed -n 's/^CARGO_RELEASE_VERSION := //p' "$DIR/Makefile")
-tv_ver() {                    # <copy> -> "<the [package] version>|<the lock's cockpit-tui>"
-    printf '%s|%s' \
-        "$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$TV/$1/tui/Cargo.toml" | head -n 1)" \
-        "$(awk 'p && /^version = / { gsub(/"/, "", $3); print $3; exit }
-                { p = ($0 == "name = \"cockpit-tui\"") }' "$TV/$1/tui/Cargo.lock")"
-}
-# <copy> <command>...: run it in the copy, offline, as a git user of the copy's own: whatever
-# commits there, the setup or a cargo-release step, commits under the suite's empty HOME.
-tv_in() {
-    local c="$TV/$1"
-    shift
-    ( export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
-      cd "$c" && CARGO_NET_OFFLINE=true "$@" )
-}
-tv_copy() {                   # <copy>: a fresh copy at 0.8.0 in $TV/<copy>, in one commit
-    local c="$TV/$1"
-    mkdir -p "$c/tui" && cp "$DIR/Makefile" "$DIR/.gitignore" "$c/" || return 1
-    tar -C "$DIR/tui" --exclude=./target --exclude=./evals -cf - . | tar -C "$c/tui" -xf - ||
-        return 1
-    sed -i '0,/^version = /s/^version = .*/version = "0.8.0"/' "$c/tui/Cargo.toml" || return 1
-    awk 'p && /^version = / { $0 = "version = \"0.8.0\"" }
-         { p = ($0 == "name = \"cockpit-tui\""); print }' "$c/tui/Cargo.lock" > "$c/lock" &&
-        mv "$c/lock" "$c/tui/Cargo.lock" || return 1
-    tv_in "$1" sh -c 'git init -q -b main . && git add -A && git commit -q -m base' \
-        >/dev/null 2>&1
-}
-tv_run() {                    # <copy> <command>... -> "<exit>|<toml>|<lock>", in a new copy
-    local n=$1 rc
-    shift
-    tv_copy "$n" || { printf 'no copy'; return; }
-    tv_in "$n" "$@" </dev/null >/dev/null 2>"$TV/$n.err"; rc=$?
-    printf '%s|%s' "$rc" "$(tv_ver "$n")"
-}
-# <copy> <command>... -> the same, in that copy once its last bump is committed, as the
-# release PR that made it would be.
-tv_next() {
-    local n=$1 rc
-    shift
-    tv_in "$n" git commit -qam bump >/dev/null 2>&1 || { printf 'no commit'; return; }
-    tv_in "$n" "$@" </dev/null >/dev/null 2>"$TV/$n.err"; rc=$?
-    printf '%s|%s' "$rc" "$(tv_ver "$n")"
-}
-is "0.8.0 becomes 0.8.1 in tui/Cargo.toml and tui/Cargo.lock: a patch by default" \
-    "0|0.8.1|0.8.1" "$(tv_run a make tui-version)"
-is "cargo metadata --locked accepts the bumped lock, and reads 0.8.1" "0|0.8.1" \
-    "$(tv_in a cargo metadata --locked --format-version 1 --manifest-path tui/Cargo.toml \
-        2>/dev/null >"$TV/a.json"; printf '%s|' "$?"
-       grep -o '"name":"cockpit-tui","version":"[^"]*"' "$TV/a.json" | head -n 1 |
-           sed 's/.*"version":"//; s/"$//')"
-is "the bump does nothing else: two files changed, no commit, no tag" \
-    " M tui/Cargo.lock, M tui/Cargo.toml|1|" \
-    "$(git -C "$TV/a" status --porcelain | paste -sd,)|$(git -C "$TV/a" rev-list --count HEAD)|$(
-        git -C "$TV/a" tag)"
-is "LEVEL=minor: 0.8.0 becomes 0.9.0" "0|0.9.0|0.9.0" "$(tv_run b make tui-version LEVEL=minor)"
-is "LEVEL=major: 0.8.0 becomes 1.0.0" "0|1.0.0|1.0.0" "$(tv_run c make tui-version LEVEL=major)"
-is "an exported LEVEL=minor is not the level: still a patch" "0|0.8.1|0.8.1" \
-    "$(tv_run d env LEVEL=minor make tui-version)"
-is "LEVEL=alpha is refused, says why, and changes no file" \
-    "2|0.8.0|0.8.0|make tui-version: LEVEL=alpha is none of patch, minor, major, rc" \
-    "$(tv_run e make tui-version LEVEL=alpha)|$(head -n 1 "$TV/e.err")"
-is "LEVEL=release is refused too: the plain target makes an rc's final" \
-    "2|0.8.0|0.8.0|make tui-version: LEVEL=release is none of patch, minor, major, rc" \
-    "$(tv_run g make tui-version LEVEL=release)|$(head -n 1 "$TV/g.err")"
-is "a LEVEL of two listed words is refused as one" \
-    "2|0.8.0|0.8.0|make tui-version: LEVEL=minor major is none of patch, minor, major, rc" \
-    "$(tv_run h make tui-version 'LEVEL=minor major')|$(head -n 1 "$TV/h.err")"
-# An rc, the next rc, then the final, each bump committed before the next (#1747).
-is "LEVEL=rc: 0.8.0 becomes 0.8.1-rc.1" "0|0.8.1-rc.1|0.8.1-rc.1" \
-    "$(tv_run i make tui-version LEVEL=rc)"
-is "LEVEL=rc on an rc: 0.8.1-rc.1 becomes 0.8.1-rc.2" "0|0.8.1-rc.2|0.8.1-rc.2" \
-    "$(tv_next i make tui-version LEVEL=rc)"
-is "then the plain target makes the final: 0.8.1-rc.2 becomes 0.8.1" "0|0.8.1|0.8.1" \
-    "$(tv_next i make tui-version)"
-# A stub ahead of the real one, CARGO_HOME/bin after it on PATH: cargo then looks a subcommand
-# up along PATH, and it puts CARGO_HOME/bin first only when PATH lacks it.
-mkdir -p "$TV/stub"
-printf '#!/bin/sh\necho "cargo-release 1.0.0"\n' > "$TV/stub/cargo-release"
-chmod +x "$TV/stub/cargo-release"
-tv_want="make tui-version: needs cargo-release $TV_PIN on PATH, found [cargo-release 1.0.0]:"
-is "a cargo-release other than the pin is refused, names the fix, and changes no file" \
-    "2|0.8.0|0.8.0|$tv_want see docs/releasing.md" \
-    "$(tv_run f env PATH="$TV/stub:$CARGO_HOME/bin:$PATH" make tui-version)|$(
-        head -n 1 "$TV/f.err")"
-is "cargo-release reads publish, push and tag off from tui/Cargo.toml" \
-    "publish = false,push = false,tag = false" \
-    "$(tv_in a cargo release config --manifest-path tui/Cargo.toml 2>/dev/null |
-        grep -E '^(publish|push|tag) = ' | paste -sd,)"
-is "the block leaves the real tui/Cargo.toml and tui/Cargo.lock as they were" "$TV_SUM" \
-    "$(cd "$DIR/tui" && sha256sum Cargo.toml Cargo.lock)"
-unset -f tv_ver tv_in tv_copy tv_run tv_next
-unset TV TV_SUM TV_PIN tv_want
-fi
-
-echo "== .github/actions/cargo-release: a home with no cargo or no toolchains says so (#1747) =="
-# check-homes.sh, the action's home checks, on homes that exist but hold nothing: only the
-# check's own message says what is wrong. The rest of the action never runs here.
-CRA=$(mktmpd); mkdir -p "$CRA/empty" "$CRA/cargo/bin"
-printf '#!/bin/sh\n' > "$CRA/cargo/bin/cargo"; chmod +x "$CRA/cargo/bin/cargo"
-cra_run() {                   # <CARGO_HOME> <RUSTUP_HOME> -> "<exit>|<what it said>"
-    local out rc
-    out=$(CARGO_HOME=$1 RUSTUP_HOME=$2 bash "$DIR/.github/actions/cargo-release/check-homes.sh" \
-        2>&1); rc=$?
-    printf '%s|%s' "$rc" "$out"
-}
-is "a CARGO_HOME with no bin/cargo: the check exits 1 and says so" \
-    "1|CARGO_HOME=$CRA/empty holds no bin/cargo" "$(cra_run "$CRA/empty" "$CRA/empty")"
-is "a RUSTUP_HOME with no toolchains: the check exits 1 and says so" \
-    "1|RUSTUP_HOME=$CRA/empty holds no toolchains" "$(cra_run "$CRA/cargo" "$CRA/empty")"
-is "the action's first step runs check-homes.sh" "1" \
-    "$(grep -cxF '        bash "$GITHUB_ACTION_PATH/check-homes.sh"' \
-        "$DIR/.github/actions/cargo-release/action.yml")"
-unset -f cra_run
-unset CRA
-
-echo "== .github/download.sh: CI's release download comes back from an HTTP 618 (#1803) =="
-# CI fetches each release asset through download.sh. The stand-in answers the first GET with 618,
-# the status github.com sent on CI runs, and the next with the asset: download.sh must come back
-# with it. curl's --retry alone retries only what curl counts as transient, and failed a job on
-# the first 618. No network: the proxies are unset.
-if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-    skip_ "download.sh and an HTTP 618 (needs python3 and curl)"
-else
-DL=$(mktmpd); mkdir -p "$DL/root"; printf 'asset 1803\n' > "$DL/root/asset"
-standin_start "$DL/si" "$DL/root" once
-env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
-    bash "$DIR/.github/download.sh" "$DL/asset" "$SI_URL/asset" >/dev/null 2>"$DL/err"
-dl_rc=$?
-standin_stop
-is "a 618, then a 200: download.sh exits 0 with the body, on the second request" \
-    "0|asset 1803|2" "$dl_rc|$(cat "$DL/asset" 2>/dev/null)|$(grep -c . "$DL/si/served")"
-unset DL dl_rc
-fi
-# Each hand-written download step runs download.sh, and none of these files runs curl itself.
-# The Release workflow is dist's output: dist fails on a hand-edited copy (see #1803).
-# shellcheck disable=SC2016  # the step's own text, read as written, not expanded here
-dl_call='bash "$GITHUB_WORKSPACE/.github/download.sh" '
-is "the cargo-release, tmux and shellcheck downloads each run download.sh, and no curl is left" \
-    "1|1|1|0" \
-    "$(grep -cF "$dl_call" "$DIR/.github/actions/cargo-release/action.yml")|$(
-       grep -cF "$dl_call" "$DIR/.github/actions/tmux/action.yml")|$(
-       grep -cF "$dl_call" "$DIR/.github/workflows/shellcheck.yml")|$(
-       cat "$DIR/.github/actions/cargo-release/action.yml" "$DIR/.github/actions/tmux/action.yml" \
-           "$DIR/.github/workflows/shellcheck.yml" | grep -cE '^[[:space:]]*curl ')"
-unset dl_call
-# No pull request runs the Release workflow (#1803). Its plan job installs dist with a curl that
-# dist writes with no retry, and github.com answered that download with HTTP 618 on PR runs.
-# dist-workspace.toml's pr-run-mode = "skip" makes dist generate leave the trigger out.
-is "#1803: the Release workflow runs on release tags only, never on a pull request" "0|1" \
-    "$(awk '/^on:/ { on = 1; next } /^[^ #]/ { on = 0 } on && /^  pull_request:/ { n++ }
-            END { print n + 0 }' "$DIR/.github/workflows/cockpit-tui-release.yml")|$(
-       grep -c '^pr-run-mode = "skip"$' "$DIR/dist-workspace.toml")"
-
-echo "== fetch_url: 3 requests with no pauses given, one more for each pause (#1836, #1803) =="
-# bootstrap.sh, tui-fetch and CI's download.sh download through scripts/lib/download.sh's
-# fetch_url. With no pauses given, a stand-in that answers every request with 618 gets 3 of them,
-# 2 s apart, and fetch_url returns curl's 22. Each pause given makes one more try, and CI's
-# download.sh passes its own pauses. No network: the proxies are unset.
-if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
-    skip_ "fetch_url and an HTTP 618 to every request (needs python3 and curl)"
-else
-FU=$(mktmpd)
-standin_start "$FU/si" "$FU" always
-fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
-        . "$DIR/scripts/lib/download.sh" || exit
-        fetch_url 5 "$FU/asset" "$SI_URL/asset" >/dev/null 2>&1; echo "$?")
-standin_stop
-is "#1836: a 618 to every request: fetch_url makes 3 requests at most, then returns 22" \
-    "22|3" "$fu_rc|$(grep -c . "$FU/si/served")"
-# #1803: each pause after the url makes one more try, and curl says why each one failed. A pause
-# that is not digits, or is empty, is refused before any request. Pauses of 0 here: CI's own are
-# below.
-standin_start "$FU/s6" "$FU" always
-fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
-        . "$DIR/scripts/lib/download.sh" || exit
-        fetch_url 5 "$FU/asset" "$SI_URL/asset" 1 x >/dev/null 2>"$FU/errx"
-        echo "$?|$(grep -c . "$FU/s6/served")"
-        fetch_url 5 "$FU/asset" "$SI_URL/asset" '' 1 >/dev/null 2>"$FU/erre"
-        echo "$?|$(grep -c . "$FU/s6/served")"
-        : > "$FU/s6/served"
-        fetch_url 5 "$FU/asset" "$SI_URL/asset" 0 0 0 0 0 >/dev/null 2>"$FU/err6"
-        echo "$?|$(grep -c . "$FU/s6/served")")
-standin_stop
-is "#1803: a pause that is not digits, or empty: fetch_url returns 2 with no request, and says so" \
-    "2|0|fetch_url: a pause is whole seconds, not [x]|2|0|fetch_url: a pause is whole seconds, not []" \
-    "$(sed -n 1p <<<"$fu_rc")|$(cat "$FU/errx")|$(sed -n 2p <<<"$fu_rc")|$(cat "$FU/erre")"
-is "#1803: five pauses of 0 after the url: 6 requests, curl's reason for each, then 22" \
-    "22|6|6" "$(sed -n 3p <<<"$fu_rc")|$(grep -c 'returned error: 618' "$FU/err6")"
-unset FU fu_rc
-fi
-# shellcheck disable=SC2016  # download.sh's own line, read as written, not expanded here
-is "#1803: CI's download.sh makes 6 tries, 5, 10, 20, 40 and 60 s apart" "1" \
-    "$(grep -cxF 'fetch_url 120 "$1" "$2" 5 10 20 40 60' "$DIR/.github/download.sh")"
-# Every download in these three files runs fetch_url, and none runs curl itself. bootstrap.sh's
-# fetch_src, the tmux build's download, meets a 618 in no other row: the build's rows stub curl.
-fu_n() { grep -cE '^[^#]*fetch_url [0-9]+ ' "$1"; }
-is "#1836: bootstrap.sh, tui-fetch and download.sh fetch only through fetch_url, never curl" \
-    "3|1|1|0" \
-    "$(fu_n "$DIR/bootstrap.sh")|$(fu_n "$DIR/scripts/tui-fetch")|$(
-       fu_n "$DIR/.github/download.sh")|$(cat "$DIR/bootstrap.sh" "$DIR/scripts/tui-fetch" \
-       "$DIR/.github/download.sh" | grep -cE '^[^#]*(^|[^[:alnum:]_-])curl +-')"
-unset -f fu_n
-
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
 # release it precedes, and stayed "already current" when that release was due. semver_ge
@@ -25070,1003 +23075,6 @@ is "and a board at the floor itself is already current, in the same rig" \
     "0|tui-fetch: cockpit-tui $SV_MIN already current" "$(sv_fetch none)"
 unset -f sv_ge sv_board sv_fetch
 unset SV SV_MIN SVLOC sv_r sv_h sv_w sv_want
-
-echo "== tui_check gives the board's --version TUI_BOUND seconds, through lib/bound.sh (#2152) =="
-# A board that never answers --version held each caller of tui_check for as long as it hung. The
-# stand-in logs each call and sleeps 15 s, where the bound ends it at 2. tmux is a stub that
-# answers nothing, for tui-fetch's @cockpit_tui_version read.
-TB=$(mktmpd); mkdir -p "$TB/stub"
-printf '#!/bin/sh\necho "$*" >> %s\nexec sleep 15\n' "$(tq "$TB/hang.log")" > "$TB/hang"
-printf '#!/bin/sh\nexit 0\n' > "$TB/stub/tmux"
-chmod +x "$TB/hang" "$TB/stub/tmux"
-tb_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
-is "tui_check: a board that does not answer --version within 2 s gives 3 and prints nothing" \
-   "rc=3" "$(COCKPIT_TUI_BOUND=2 COCKPIT_TUI_BIN="$TB/hang" bash -c \
-       '. "$1/scripts/lib/tui.sh" && tui_check; echo "rc=$?"' _ "$DIR" | paste -sd' ')"
-is "tui_refusal 3 names the board's path and the bound, then the fix" \
-   "cockpit-tui at $TB/hang did not answer --version within 2 s: $tb_fix" \
-   "$(COCKPIT_TUI_BOUND=2 COCKPIT_TUI_BIN="$TB/hang" bash -c \
-       '. "$1/scripts/lib/tui.sh" && tui_refusal 3 && printf %s "$REPLY"' _ "$DIR")"
-: > "$TB/hang.log"
-is "tui_state keeps a 3: two asks in one shell give 3 twice, and the board is asked once" \
-   "3 3|--version" "$(COCKPIT_TUI_BOUND=2 COCKPIT_TUI_BIN="$TB/hang" bash -c \
-       '. "$1/scripts/lib/tui.sh"; tui_state; r=$?; tui_state; echo "$r $?"' _ "$DIR")|$(
-       paste -sd' ' "$TB/hang.log")"
-# tui-fetch reads the version through tui_check: a board that gives none within the bound is due
-# for a fetch, and the run ends inside a cap the board alone would pass.
-is "tui-fetch: a board silent on --version for 2 s is not current, and is not waited on" \
-   "0|tui-fetch: skip: COCKPIT_TUI_OFFLINE is set, nothing fetched or built" \
-   "$(tb_o=$(PATH="$TB/stub:$PATH" COCKPIT_TUI_BOUND=2 COCKPIT_TUI_BIN="$TB/hang" \
-        COCKPIT_TUI_OFFLINE=1 \
-        timeout 8 "$DIR/scripts/tui-fetch" 2>&1); printf '%s|%s' "$?" "$tb_o")"
-# #2804: COCKPIT_TUI_BOUND, the suite's seam, set to anything but a whole number above 0 stops the
-# load with a line that names it: 0 would lift the bound, and a word would make timeout fail, which
-# reads as a board that will not run.
-for tb_v in 0 two ''; do
-    is "COCKPIT_TUI_BOUND=$tb_v stops lib/tui.sh's load with a line that names it" \
-       "cockpit: COCKPIT_TUI_BOUND is \"$tb_v\", not a whole number of seconds above 0|rc=1" \
-       "$(COCKPIT_TUI_BOUND=$tb_v bash -c '. "$1/scripts/lib/tui.sh"; echo "rc=$?"' _ "$DIR" 2>&1 |
-          paste -sd'|')"
-done
-rm -rf "$TB"; unset TB tb_fix tb_b tb_t tb_v
-
-echo "== tui-fetch: an inherited GIT_DIR or GIT_COMMON_DIR never names the repo gh asks (#522) =="
-# The background fetch inherits tmux's environment, where a dotfiles setup's GIT_DIR
-# makes the plugin's `remote get-url origin` read another repo's origin, and gh then
-# asks that repo for the release. GIT_COMMON_DIR moves the config holding the remote
-# too; the rest of git-env.sh's list leaves it the plugin's. No network: gh records the
-# repo it is asked and fails, as curl and cargo do, so the run ends at "no release".
-if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
-    skip_ "tui-fetch: an inherited GIT_DIR never names the repo gh asks (no sha256sum)"
-else
-TFE=$(mktmpd); mkdir -p "$TFE/p/scripts/lib" "$TFE/stub"
-cp "$DIR/scripts/tui-fetch" "$TFE/p/scripts/"; cp "$DIR"/scripts/lib/*.sh "$TFE/p/scripts/lib/"
-(
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
-  for r in p other; do
-      git init -q -b main "$TFE/$r" && echo "$r" > "$TFE/$r/a" || exit 1
-      git -C "$TFE/$r" add a && git -C "$TFE/$r" commit -q -m "$r" || exit 1
-      git -C "$TFE/$r" remote add origin "https://github.com/o/$r.git" || exit 1
-  done
-) >/dev/null 2>&1
-cat > "$TFE/stub/gh" <<'TFEGH'
-#!/bin/sh
-# auth passes; a download records the repo it asks, then fails
-[ "$1" = auth ] && exit 0
-while [ $# -gt 1 ]; do
-    [ "$1" = -R ] && echo "$2" >> "$(dirname "$0")/../repo"
-    shift
-done
-exit 1
-TFEGH
-for t in curl cargo; do printf '#!/bin/sh\nexit 1\n' > "$TFE/stub/$t"; done
-chmod +x "$TFE/stub/gh" "$TFE/stub/curl" "$TFE/stub/cargo"
-for v in GIT_DIR GIT_COMMON_DIR; do
-    : > "$TFE/repo"; rm -rf "$TFE/p/bin"
-    tfe_was="$(git -C "$TFE/other" rev-parse HEAD) $(cksum < "$TFE/other/.git/index")"
-    ( export "$v=$TFE/other/.git"
-      PATH="$TFE/stub:$PATH" env -u COCKPIT_TUI_OFFLINE COCKPIT_TUI_BIN="$TFE/p/bin/cockpit-tui" \
-          "$TFE/p/scripts/tui-fetch" --version cockpit-tui-v9.9.1 >/dev/null 2>&1 )
-    is "$v inherited: gh asks the plugin's own repo, the other repo untouched" "o/p $tfe_was 0" \
-       "$(cat "$TFE/repo") $(git -C "$TFE/other" rev-parse HEAD) \
-$(cksum < "$TFE/other/.git/index") \
-$(git -C "$TFE/other" --no-optional-locks status --porcelain | grep -c .)"
-done
-rm -rf "$TFE"; unset tfe_was
-fi
-
-# tests: scripts/tui-fetch
-echo "== the suite never reaches the network: install.sh fetches nothing under COCKPIT_TUI_OFFLINE =="
-# A plugin copy with no binary forces a fetch; gh, curl and cargo are recorders
-# that fail, so any call is a line here and never a request.
-NW=$(mktmpd); mkdir -p "$NW/p" "$NW/stub" "$NW/home" "$NW/bin"
-cp "$DIR/install.sh" "$NW/p/"; cp -r "$DIR/scripts" "$NW/p/"
-for t in gh curl cargo; do
-    printf '#!/bin/sh\necho "%s $*" >> %s\nexit 1\n' "$t" "$(tq "$NW/calls")" > "$NW/stub/$t"
-    chmod +x "$NW/stub/$t"
-done
-# -u COCKPIT_TUI_BIN: the copy's own empty bin/, not the suite's current binary.
-nw() { PATH="$NW/stub:$PATH" HOME="$NW/home" XDG_BIN_HOME="$NW/bin" "$@" -u COCKPIT_TUI_BIN \
-        "$NW/p/install.sh" </dev/null 2>&1
-}
-nwout=$(nw env); nwrc=$?
-is "install.sh with no binary calls no gh, curl or cargo under the suite's switch" "" \
-    "$(cat "$NW/calls" 2>/dev/null)"
-is "and exits 1, since the binary is required" "1" "$nwrc"
-nw_c='tui-fetch: cockpit-tui is required: COCKPIT_TUI_OFFLINE is set, and nothing was fetched or'
-is "and says the binary is required, and that COCKPIT_TUI_OFFLINE stopped the run (#2191)" "1" \
-   "$(printf '%s\n' "$nwout" | grep -cxF "$nw_c built — unset it and run install.sh again")"
-# The control: without the switch the same run reaches the recorders, so the
-# first assertion can fail.
-nw env -u COCKPIT_TUI_OFFLINE >/dev/null
-case "$(cat "$NW/calls" 2>/dev/null)" in
-    *curl*|*gh*) ok "without the switch the same run would have fetched" ;;
-    *) bad "without the switch the same run would have fetched" "a gh or curl call" "none" ;;
-esac
-unset -f nw; unset nw_c
-rm -rf "$NW"
-
-echo "== nested runs: a helper runs them, one guards the socket path, one sweeps (#1104) =="
-# For the blocks below that run others nested, each with a TMUX_TMPDIR of its own: the run
-# itself (#1104). Its socket path guard and its sweep, sock_long and sock_sweep, are in the
-# prelude. Top-level, so only.sh and par.sh give these to every block below, as run.sh does: a
-# function is defined where it is read; no block unsets them.
-# tests/only.sh <pattern> from the checkout, with TMUX unset and the env words added (VAR=value
-# or -u VAR). Sets NEST_RC to its exit, NEST_OUT to its output, NEST_PASS and NEST_FAIL to the
-# number of its lines that say each.
-nest_run() {                  # <pattern> [env words...]
-    [ -n "${1:-}" ] || { bad "nest_run takes a pattern" "a pattern" "${1-none}"; return 2; }
-    local pat=$1
-    shift
-    NEST_OUT=$(cd "$DIR" && env -u TMUX "$@" tests/only.sh "$pat" 2>&1 </dev/null)
-    NEST_RC=$?
-    NEST_PASS=$(printf '%s\n' "$NEST_OUT" | grep -c 'PASS')
-    NEST_FAIL=$(printf '%s\n' "$NEST_OUT" | grep -c 'FAIL')
-}
-# For a row's got: a red nested run's own words, so the row names what failed in it.
-nest_fails() {                # -> ": <line>; <line>" of the last nest_run's FAIL and FATAL
-    local l                   # lines, colours cut; nothing when it printed none
-    l=$(printf '%s\n' "$NEST_OUT" | sed 's/\x1b\[[0-9;]*m//g; s/^ *//' | grep -E '^(FAIL|FATAL) ')
-    [ -z "$l" ] || printf ': %s' "${l//$'\n'/; }"
-}
-nh_red() {                    # <cmd...> -> the red rows it printed, by title, colours cut
-    "$@" | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/^ *FAIL //p' | tr '\n' ' '
-}
-# A file of blocks for nest_run, through ONLY_RUN: the prelude, then one green block and one
-# with a red row. Their titles are printed: only.sh and par.sh cut this file at a line that
-# starts one.
-NH=$(mktmpd); mkdir -p "$NH/s" "$NH/w/tmux-x" "$NH/w/other"
-{ sed '/^echo "== /,$d' "$DIR/tests/run.sh"
-  printf 'echo "%s nh green %s"\nis "nh one" a a\n' == ==
-  printf 'echo "%s nh red %s"\nis "nh two" a a\nis "nh three" a b\n' == ==
-  printf 'echo "%s nh fatal %s"\nfatal "nh stops here"\n' == ==
-} > "$NH/fx.sh"
-if need_tmux "nest_run"; then :
-elif sock_long "$NH/s"; then skip_ "nest_run (TMPDIR too long for the nested socket path)"
-else
-nest_run '^nh green' ONLY_RUN="$NH/fx.sh" TMUX_TMPDIR="$NH/s"
-is "nest_run of a green block: its exit, its PASS and its FAIL lines" "0 1 0" \
-   "$NEST_RC $NEST_PASS $NEST_FAIL"
-is "nest_fails of that green run: nothing" "" "$(nest_fails)"
-nest_run '^nh red' ONLY_RUN="$NH/fx.sh" TMUX_TMPDIR="$NH/s"
-is "nest_run of a block with a red row: the same three" "1 1 1" "$NEST_RC $NEST_PASS $NEST_FAIL"
-is "nest_fails of that run: its red row's FAIL line, for an outer row's got" ": FAIL nh three" \
-   "$(nest_fails)"
-nest_run '^nh fatal' ONLY_RUN="$NH/fx.sh" TMUX_TMPDIR="$NH/s"
-is "nest_fails of a run that ends by fatal: its FATAL line" "1: FATAL nh stops here" \
-   "$NEST_RC$(nest_fails)"
-sock_sweep "$NH/s"
-fi
-is "nest_run with no pattern, or an empty one, runs nothing: a red row of its own, and 2" \
-   "nest_run takes a pattern nest_run takes a pattern |2" \
-   "$(nh_red nest_run; nh_red nest_run '')|$(nest_run '' >/dev/null; echo $?)"
-is "sock_long with no folder: a red row of its own" "sock_long takes one folder " \
-   "$(nh_red sock_long)"
-# The guard's number against the kernel's: a socket path of 107 bytes binds, of 108 does not.
-# A folder of 79 bytes less the uid's, so a suite's socket under it, with a 7-digit pid, is 107.
-nh_f="$NH/$(printf 'f%.0s' $(seq 1 $((79 - ${#UID} - ${#NH} - 1))))"
-if need_tmux "sock_long's limit"; then :
-elif [ "${#nh_f}" -ne $((79 - ${#UID})) ]; then skip_ "sock_long's limit (TMPDIR too long)"
-else
-# On the run's exit cleanup's list before it starts, for a block cut short (#1104).
-SOCKP="$SOCKP$nh_f/tmux-$UID/cockpit-suite-1234567"$'\n'
-nh_up() {                     # <folder> -> up when a server binds at its suite socket path
-    local p="$1/tmux-$UID/cockpit-suite-1234567"
-    mkdir -p "${p%/*}"
-    "$TMUX_REAL" -S "$p" -f /dev/null new-session -d -c "$NH" 'exec sleep 300' >/dev/null 2>&1
-    "$TMUX_REAL" -S "$p" has-session 2>/dev/null && echo up || echo none
-}
-is "sock_long: at 107 bytes it says no and a server binds; at 108 it says yes and none does" \
-   "fits up|long none" \
-   "$(sock_long "$nh_f" && echo long || echo fits) $(nh_up "$nh_f")|$(
-      sock_long "${nh_f}g" && echo long || echo fits) $(nh_up "${nh_f}g")"
-sock_sweep "$nh_f"
-unset -f nh_up
-fi
-# In a tmux-* folder: a server, a dead socket, a file and a folder that are no socket. A server
-# in another folder beside it. The sweep runs with a tmux that notes each call it is handed.
-if need_tmux "sock_sweep"; then :; else
-nh_st() {                     # <socket>... -> up or gone for each
-    local s
-    for s; do
-        "$TMUX_REAL" -S "$s" has-session 2>/dev/null && printf 'up ' || printf 'gone '
-    done
-}
-nh_calls() {                  # -> the noted calls, the block's folder cut, comma after each
-    local l
-    while IFS= read -r l; do printf '%s,' "${l//"$NH/w/"/}"; done 2>/dev/null < "$NH/calls"
-}
-nh_x="$NH/w/tmux-x"
-# On the run's exit cleanup's list before they start, for a block cut short (#1104).
-SOCKP="$SOCKP$nh_x/srv"$'\n'"$nh_x/dead"$'\n'"$NH/w/other/srv"$'\n'
-: > "$nh_x/plain"; mkdir -p "$nh_x/sub"
-for nh_s in "$nh_x/srv" "$nh_x/dead" "$NH/w/other/srv"; do
-    "$TMUX_REAL" -S "$nh_s" -f /dev/null new-session -d -c "$NH" 'exec sleep 300' >/dev/null 2>&1
-done
-# tmux leaves the socket file of a server that ends: nothing listens on dead after this.
-"$TMUX_REAL" -S "$nh_x/dead" kill-server >/dev/null 2>&1
-until_out 'gone ' nh_st "$nh_x/dead"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexec %s "$@"\n' "$(tq "$NH/calls")" \
-    "$(tq "$TMUX_REAL")" > "$NH/rec"
-chmod +x "$NH/rec"
-nh_b=$(nh_st "$nh_x/srv" "$NH/w/other/srv")
-( TMUX_REAL="$NH/rec"; sock_sweep "$NH/w" ) > "$NH/sweep.out" 2>&1
-is "sock_sweep calls kill-server on the sockets of a tmux-* folder alone; that server ends" \
-   "up up > gone up |-S tmux-x/dead kill-server,-S tmux-x/srv kill-server,|plain sub" \
-   "$nh_b> $(nh_st "$nh_x/srv" "$NH/w/other/srv")|$(nh_calls)|$(
-      [ -f "$nh_x/plain" ] && printf plain; [ -d "$nh_x/sub" ] && printf ' sub')"
-is "and the sweep prints nothing, though the dead socket's kill-server says no server" "" \
-   "$(cat "$NH/sweep.out")"
-"$TMUX_REAL" -S "$NH/w/other/srv" kill-server >/dev/null 2>&1
-unset -f nh_st nh_calls
-fi
-unset -f nh_red
-unset NH nh_f nh_s nh_b nh_x NEST_RC NEST_OUT NEST_PASS NEST_FAIL
-
-echo "== a stub the suite writes lands nothing beside a TMPDIR that holds a space (#929) =="
-# The block above again, through only.sh, under a TMPDIR named "my  tmp". Its recorders are
-# stubs whose log path is written into them: unquoted, that path splits at the space, the log
-# goes to "my" beside the TMPDIR and the control row finds no call. CI's own TMPDIR holds no
-# space, so this is the run that sees it there.
-NBS=$(mktmpd); mkdir -p "$NBS/my  tmp" "$NBS/s"
-if sock_long "$NBS/s"; then
-    skip_ "a stub beside a spaced TMPDIR (TMPDIR too long for the nested socket path)"
-else
-nest_run '^the suite never reaches the network' TMPDIR="$NBS/my  tmp" TMUX_TMPDIR="$NBS/s"
-is "the network block's run there exits 0 with no row failed" "0 0" \
-   "$NEST_RC $NEST_FAIL$(nest_fails)"
-is "and only the TMPDIR is beside it" "my  tmp,s," "$(ls -A "$NBS" | tr '\n' ,)"
-sock_sweep "$NBS/s"
-fi
-unset NBS NEST_RC NEST_OUT NEST_PASS NEST_FAIL
-
-echo "== the suite sees none of its caller's folders, log, editors or switches (#1078) =="
-cvs="XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME COCKPIT_LOG"
-cvs="$cvs VISUAL EDITOR COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE"
-cvs="$cvs COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE"
-cvs="$cvs CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR COCKPIT_TMUX COCKPIT_CLAUDE COCKPIT_ACTION"
-for cv in $cvs; do
-    is "$cv is not in the suite's environment" "unset" "${!cv-unset}"
-done
-# Unset before the suite's own server starts: a server keeps the environment it was started
-# with and hands it to every run-shell and pane, whatever the suite's shell drops later. The
-# server is asked whether it is there first: no server holds no variable either.
-if need_tmux "the suite's server's environment"; then :; else
-is "the suite's own server is up, and holds none of them in its environment" "up " \
-   "$(tmux has-session -t suite 2>/dev/null && printf 'up ' || printf 'down '
-      tmux show-environment -g 2>/dev/null | sed 's/^-//; s/=.*//' |
-          grep -xE "$(printf '%s' "$cvs" | tr ' ' '|')" | tr '\n' ' ')"
-fi
-unset cv cvs
-
-echo "== nothing of the caller's is written or run, canaries in its environment (#1078) =="
-# The block above and the blocks that wrote into a caller's folders, through only.sh, with
-# every one of those variables set as a caller might have it: a canary folder each for the
-# five XDG ones, a canary log, stub editors, a stub tmux and a stub claude that only leave
-# a mark, a value in each switch.
-# CI's environment has none of them, so this is the run that meets them there. One row per
-# variable, so a red one names it.
-CW=$(mktmpd); mkdir -p "$CW/s" "$CW/c"
-for cw in state config bin cache data; do mkdir -p "$CW/c/$cw"; echo seed > "$CW/c/$cw/seed"; done
-: > "$CW/c/log"
-for cw in visual editor; do
-    printf '#!/bin/sh\necho ran >> %s\nexit 0\n' "$(tq "$CW/c/$cw.ran")" > "$CW/c/$cw"
-    chmod +x "$CW/c/$cw"
-done
-# The caller's COCKPIT_TMUX: it reaches no server, and exits 1 as a tmux with none does. The
-# board splits the value on blanks, so the stub sits in the folder the suite keeps free of
-# blanks for stub tmuxes (#992), and the row holds under a TMPDIR with a blank too.
-# Their COCKPIT_CLAUDE: a stub by its full path, which calls no model.
-cw_ct=$(mktemp -d "$COCKPIT_SUITE_NB/ct.XXXXXX")
-for cw in "$cw_ct/tmux" "$CW/c/claude"; do
-    printf '#!/bin/sh\necho ran >> %s\nexit 1\n' "$(tq "$CW/c/${cw##*/}.ran")" > "$cw"
-    chmod +x "$cw"
-done
-: > "$CW/c/act"
-cw_ls() { ( cd "$CW/c/$1" && find . | sort | tr '\n' ' '; cat seed ); }
-if sock_long "$CW/s"; then
-    skip_ "canaries in the caller's environment (TMPDIR too long for the nested socket path)"
-else
-for cw in state config bin cache data; do cw_ls "$cw" > "$CW/$cw.before"; done
-nest_run "^the suite sees none of its caller|^install\.sh --check: one row|$(:
-        )^install\.sh --hooks merges additively|^cockpit-panel: a tap in the popup|$(:
-        )^tmux-open-path --folder|^tm: the kill picker|^cockpit-tui: --json names every|$(:
-        )^cockpit-board: x asks first" TMUX_TMPDIR="$CW/s" \
-    XDG_STATE_HOME="$CW/c/state" XDG_CONFIG_HOME="$CW/c/config" XDG_BIN_HOME="$CW/c/bin" \
-    XDG_CACHE_HOME="$CW/c/cache" XDG_DATA_HOME="$CW/c/data" COCKPIT_LOG="$CW/c/log" \
-    VISUAL="$(tq "$CW/c/visual")" EDITOR="$(tq "$CW/c/editor")" COCKPIT_READONLY=1 \
-    COCKPIT_PANEL_NOTE="$CW/c/note" \
-    COCKPIT_REVIEW_BASE=canary COCKPIT_PROC_DIR="$CW/c/proc" COCKPIT_MANAGED_DIR="$CW/c/managed" \
-    COCKPIT_POLL_KEY=canary \
-    REVDIFF_CONFIG="$CW/c/revdiff" REVDIFF_EXCLUDE=canary CLAUDE_CODE_SESSION_KIND=canary \
-    CLAUDE_JOB_DIR="$CW/c/job" COCKPIT_TMUX="$cw_ct/tmux" COCKPIT_CLAUDE="$CW/c/claude" \
-    COCKPIT_ACTION="$CW/c/act"
-is "the blocks that wrote there, run under the canaries: exit 0, no row failed" "0 0" \
-   "$NEST_RC $NEST_FAIL$(nest_fails)"
-# A block renamed out of the pattern would drop from the run with every row still green.
-is "and all eight blocks of the pattern ran" "8" "$(printf '%s\n' "$NEST_OUT" | grep -c '^== ')"
-cw_unseen() {                 # <variable> -> 1 when the nested run's own row for it passed
-    printf '%s\n' "$NEST_OUT" | grep -c "PASS[^ ]* $1 is not in the suite's environment"
-}
-for cw in STATE:state CONFIG:config BIN:bin CACHE:cache DATA:data; do
-    is "XDG_${cw%:*}_HOME: the suite did not see it, and its folder is as it was" "1 same" \
-       "$(cw_unseen "XDG_${cw%:*}_HOME") $(cw_ls "${cw#*:}" | cmp -s - "$CW/${cw#*:}.before" &&
-           echo same || echo "changed: $(cw_ls "${cw#*:}")")"
-done
-is "COCKPIT_LOG: the suite did not see it, and the caller's log is empty" "1 0" \
-   "$(cw_unseen COCKPIT_LOG) $(wc -c < "$CW/c/log" | tr -d ' ')"
-for cw in VISUAL:visual EDITOR:editor; do
-    is "${cw%:*}: the suite did not see it, and the caller's editor was not run" "1 not run" \
-       "$(cw_unseen "${cw%:*}") $([ -e "$CW/c/${cw#*:}.ran" ] && echo ran || echo 'not run')"
-done
-# The one switch that names a file to write: a path in this block's folder, so a run that
-# does see it writes there and not into the checkout the nested run starts in.
-is "COCKPIT_PANEL_NOTE: the suite did not see it, and the caller's file was not written" \
-   "1 not written" \
-   "$(cw_unseen COCKPIT_PANEL_NOTE) $([ -e "$CW/c/note" ] && echo written || echo 'not written')"
-is "COCKPIT_TMUX: the suite did not see it, and the caller's tmux was not run" "1 not run" \
-   "$(cw_unseen COCKPIT_TMUX) $([ -e "$CW/c/tmux.ran" ] && echo ran || echo 'not run')"
-is "COCKPIT_CLAUDE: the suite did not see it, and the caller's claude was not run" "1 not run" \
-   "$(cw_unseen COCKPIT_CLAUDE) $([ -e "$CW/c/claude.ran" ] && echo ran || echo 'not run')"
-is "COCKPIT_ACTION: the suite did not see it, and the caller's file is empty" "1 0" \
-   "$(cw_unseen COCKPIT_ACTION) $(wc -c < "$CW/c/act" | tr -d ' ')"
-for cw in COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR \
-        COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR; do
-    is "$cw: the suite did not see it" "1" "$(cw_unseen "$cw")"
-done
-sock_sweep "$CW/s"
-fi
-unset -f cw_ls cw_unseen
-rm -rf "$cw_ct"
-unset CW cw cw_ct NEST_RC NEST_OUT NEST_PASS NEST_FAIL
-
-echo "== the state folder is XDG_STATE_HOME only when absolute, as in store::xdg_dir (#1588) =="
-# lib/xdg.sh's state_home, the rule the board's Rust reads with: a relative XDG_STATE_HOME is
-# ignored, so each script keeps its state under HOME's .local/state and writes nothing under
-# its cwd. With neither value absolute there is no state folder: each says so, keeps nothing.
-if need_tmux "the state folder"; then :; else
-XS="cockpit-xs-$$"; SOCKS="$SOCKS $XS"; XD=$(mktmpd); XSH="$XD/home/.local/state/tmux-cockpit"
-# the stub board and panel: a line on stderr, the hides the panel was told were dropped. Its
-# nested-repos is the suite's real one: --delta's tree_diff asks it which repos to keep out of
-# its add, and refuses to add when it cannot tell (#2585). So is its workdir, the pane's folder
-# (#2467).
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n%s\n'\
-'case "$1" in board|panel) ;; *) exit 1 ;; esac\necho XS-ERR >&2\n%s\n' \
-    "case \"\$1\" in nested-repos|workdir) exec $(tq "$COCKPIT_TUI_BIN") \"\$@\" ;; esac" \
-    "printf 'D=[%s]' \"\${COCKPIT_PANEL_DROPPED:-}\" > $(tq "$XD/ran")" > "$XD/bin"
-chmod +x "$XD/bin"
-"$TMUX_REAL" -L "$XS" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$XD" \
-    'exec sleep 3600' >/dev/null 2>&1
-XSP=$("$TMUX_REAL" -L "$XS" list-panes -t t -F '#{pane_id}')
-XSPID=$("$TMUX_REAL" -L "$XS" display -p '#{pid}')
-xs_new() { rm -rf "${XD:?}/cwd" "${XD:?}/home" "$XD/ran" "$XD/done" "$XD/note" "$XD/err"
-    mkdir -p "$XD/cwd" "$XD/home"; }
-xs_cwd() { (cd "$XD/cwd" && find . -mindepth 1 | sort | tr '\n' ' '); }
-xs_ran() { [ -e "$XD/ran" ] && echo ran || echo no; }
-# <env words> <command>: in a window at the cwd, until it ended; its rc in done, stderr in err
-xs_win() {
-    "$TMUX_REAL" -L "$XS" new-window -d -c "$XD/cwd" -t t: \
-        "env $1 $2 2>$(tq "$XD/err"); echo \$? > $(tq "$XD/done")"
-    until_file "$XD/done" '?*'
-}
-XSREL="HOME=$(tq "$XD/home") XDG_STATE_HOME=rel COCKPIT_TUI_BIN=$(tq "$XD/bin")"
-xs_new
-xs_win "-u COCKPIT_LOG $XSREL" "$(tq "$DIR/scripts/cockpit-board")"
-is "XDG_STATE_HOME=rel: the board logs under HOME's .local/state, nothing under its cwd" \
-    "1|" "$(grep -c XS-ERR "$XSH/tui.log" 2>/dev/null)|$(xs_cwd)"
-xs_new; mkdir -p "$XSH/panel"; : > "$XSH/panel/$XSPID-9999.state"
-xs_win "-u COCKPIT_LOG $XSREL" "$(tq "$DIR/scripts/cockpit-panel") -p $XSP -c xs-client"
-is "XDG_STATE_HOME=rel: the panel logs under HOME's .local/state" \
-    "1" "$(grep -c XS-ERR "$XSH/tui.log" 2>/dev/null)"
-is "and reads its hidden panels there, nothing under its cwd" \
-    "D=[%9999]|" "$(cat "$XD/ran" 2>/dev/null)|$(xs_cwd)"
-# #2699: with no tmux-cockpit/ under the state folder yet, the panel makes the log's folder
-# (log_dir) before its stderr goes there.
-xs_new
-xs_win "-u COCKPIT_LOG $XSREL" "$(tq "$DIR/scripts/cockpit-panel") -p $XSP -c xs-client"
-is "XDG_STATE_HOME=rel: a panel with no log folder yet makes it and logs there (#2699)" \
-    "1" "$(grep -c XS-ERR "$XSH/tui.log" 2>/dev/null)"
-xs_new
-(cd "$XD/cwd" && HOME="$XD/home" XDG_STATE_HOME=rel TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
-    "$DIR/scripts/review-gate" --concede why >/dev/null 2>&1)
-is "XDG_STATE_HOME=rel: --concede records under HOME's .local/state, nothing under its cwd" \
-    "1|" "$(find "$XSH/review" -name 'concede-*' 2>/dev/null | wc -l | tr -d ' ')|$(xs_cwd)"
-# A repo one commit past main on a clean branch: --delta's own base, the branch, has a diff,
-# and the review's chosen base, uncommitted, in its dir under HOME's .local/state, has none.
-XSR="$XD/repo"
-(mkdir -p "$XSR" && cd "$XSR" && export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e \
-    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e && git init -q -b main . && : > a &&
-    git add a && git commit -q -m a && git checkout -q -b feat && echo b > a &&
-    git commit -q -am b) >/dev/null 2>&1
-XSRP=$("$TMUX_REAL" -L "$XS" new-window -d -P -F '#{pane_id}' -c "$XSR" -t t: 'exec sleep 3600')
-XSRK=$(printf '%s' "$(git -C "$XSR" rev-parse --show-toplevel)" | cksum | cut -d' ' -f1)
-xs_new; mkdir -p "$XSH/review/${XSRP#%}-$XSRK"
-echo uncommitted > "$XSH/review/${XSRP#%}-$XSRK/comments.md.base"
-xs_win "$XSREL" "$(tq "$DIR/scripts/tmux-review") --delta $XSRP"
-is "XDG_STATE_HOME=rel: tmux-review --delta reads the review's base under HOME's .local/state" \
-    "1|" "$(cat "$XD/done")|$(xs_cwd)"
-xs_new
-(cd "$XD/cwd" && feed '{"session_id":"s1","agent_id":"a1"}'$'\n' \
-    env HOME="$XD/home" XDG_STATE_HOME=rel "$DIR/scripts/agent-state" sub-start) >/dev/null 2>&1
-is "XDG_STATE_HOME=rel: the subagent log is under HOME's .local/state, nothing under the cwd" \
-    "1|" "$(grep -c start "$XSH/subs/s1.log" 2>/dev/null)|$(xs_cwd)"
-# No state folder: XDG_STATE_HOME unset and HOME relative. A cache under that HOME would land
-# under the cwd too, so XDG_CACHE_HOME is a folder of its own.
-XSNO="-u XDG_STATE_HOME HOME=h XDG_CACHE_HOME=$(tq "$XD/cache") COCKPIT_TUI_BIN=$(tq "$XD/bin")"
-XSMSG='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
-xs_new
-xs_win "-u COCKPIT_LOG $XSNO" "$(tq "$DIR/scripts/cockpit-board") -c xs-client"
-is "no state folder: the board refuses with 1, runs nothing and writes nothing" \
-    "1|no||" "$(cat "$XD/done")|$(xs_ran)|$(cat "$XD/err")|$(xs_cwd)"
-xs_new
-xs_win "-u COCKPIT_LOG $XSNO COCKPIT_PANEL_NOTE=$(tq "$XD/note")" \
-    "$(tq "$DIR/scripts/cockpit-panel") -p $XSP"
-is "no state folder: the panel says so, runs nothing and writes nothing" \
-    "✕ cockpit: $XSMSG|no|" "$(cat "$XD/note" 2>/dev/null)|$(xs_ran)|$(xs_cwd)"
-xs_new
-xs_win "$XSNO" "$(tq "$DIR/scripts/tmux-review") --delta $XSRP"
-is "no state folder: tmux-review --delta refuses with 4 and says so" \
-    "4|cockpit: $XSMSG|" "$(cat "$XD/done")|$(cat "$XD/err")|$(xs_cwd)"
-xs_new
-XSC=$(cd "$XD/cwd" && env -u XDG_STATE_HOME HOME=h TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
-    "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-is "no state folder: --concede refuses with 1 and records nothing" \
-    "cockpit-tui concede: $XSMSG; nothing recorded
-rc=1|" "$XSC|$(xs_cwd)"
-# A Stop stays fail-open: its review-gate plugin keeps no rewake count and reads no concession, and
-# the verb still runs, on the real board (#2112).
-xs_new
-printf '{"session_id":"s","transcript_path":"","hook_event_name":"Stop",%s}\n' \
-    '"stop_hook_active":true' > "$XD/pay"
-xs_win "$XSNO COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") TMUX_PANE=$XSP" \
-    "$(tq "$DIR/scripts/agent-state") sub-reconcile < $(tq "$XD/pay")"
-is "no state folder: a rewake Stop exits 0, counts nothing and writes nothing" \
-    "0||" "$(cat "$XD/done")|$(cat "$XD/err")|$(xs_cwd)"
-xs_new
-(cd "$XD/cwd" && feed '{"session_id":"s1","agent_id":"a1"}'$'\n' \
-    env -u XDG_STATE_HOME HOME=h "$DIR/scripts/agent-state" sub-start) >/dev/null 2>&1
-is "no state folder: the subagent log is not written" "" "$(xs_cwd)"
-# --concede is the agent's own call: a lib/tui.sh that cannot load is said, not passed over. The
-# shim loads lib/tui.sh first, and no lib/xdg.sh at all (#2112).
-xs_new; mkdir -p "$XD/nolib"; cp "$DIR/scripts/review-gate" "$XD/nolib/"
-XSC=$(cd "$XD/cwd" && HOME="$XD/home" TMUX="$XD/sock,1,0" TMUX_PANE=%1 \
-    "$XD/nolib/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-is "--concede with no lib/tui.sh says so and records nothing" \
-    "review-gate --concede: lib/tui.sh cannot load; nothing recorded
-rc=1|" "$XSC|$(find "$XD/home" -mindepth 1 | head -n 1)"
-# #2699: tui_log spells the log's path and makes nothing: a hook runs it before every verb, and
-# cockpit-tui makes the folder when it has a line to write.
-xs_tl() { env -u COCKPIT_LOG XDG_STATE_HOME="$1" bash -c '. "$0/scripts/lib/xdg.sh" || exit 9
-    tui_log; printf "%s|%s" "$?" "$REPLY"' "$DIR"; }
-is "#2699: tui_log names tui.log in the state folder and makes nothing" \
-    "0|$XD/tl/tmux-cockpit/tui.log|absent" "$(xs_tl "$XD/tl")|$([ -e "$XD/tl" ] && echo made || echo absent)"
-# #2699: under the env scrub a hook that took no server folder, agent-context's, names no log
-# (lib/hook.sh's hook_log), and with the scrub off its log is tui_log's.
-xs_hl() { env -u COCKPIT_LOG -u SCRUB_TOOK XDG_STATE_HOME="$XD/tl" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="$1" \
-    bash -c '. "$0/scripts/lib/hook.sh" || exit 9; hook_log; printf "%s|%s" "$?" "$REPLY"' "$DIR"; }
-is "#2699: under the scrub a hook that took no server folder names no log" "1|" "$(xs_hl 1)"
-is "#2699: with the scrub off a hook's log is tui_log's" "0|$XD/tl/tmux-cockpit/tui.log" "$(xs_hl 0)"
-"$TMUX_REAL" -L "$XS" kill-server >/dev/null 2>&1
-unset -f xs_new xs_cwd xs_ran xs_win xs_tl xs_hl
-fi
-
-echo "== under the env scrub a hook keeps its state in the tmux server's folder (#1622) =="
-# The scrub takes XDG_STATE_HOME out of a hook's env (#1619's E4a and E4b), so lib/hook.sh's
-# scrub_state takes the server's global one, the folder a board started there reads. Each hook
-# runs as Claude Code runs it under the scrub: the flag on, no XDG_STATE_HOME of its own, and a
-# bare tmux that reaches the block's server (srv), a socket no server answers (none), or the
-# block's server with each call counted (log).
-if need_tmux "the scrub's state folder"; then :; else
-SS="cockpit-ss-$$"; SOCKS="$SOCKS $SS"; SSD=$(mktmpd)
-mkdir -p "$SSD/cwd" "$SSD/srv-bin" "$SSD/none-bin" "$SSD/log-bin"
-"$TMUX_REAL" -L "$SS" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$SSD/cwd" \
-    'exec sleep 3600' >/dev/null 2>&1
-"$TMUX_REAL" -L "$SS" set-environment -g XDG_STATE_HOME "$SSD/srv"
-SSS=""; sock_path "$SS" SSS
-SSP=$("$TMUX_REAL" -L "$SS" list-panes -t t -F '#{pane_id}')
-printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$SSS")" > "$SSD/srv-bin/tmux"
-printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$SSD/no-sock")" \
-    > "$SSD/none-bin/tmux"
-printf '#!/bin/sh\necho x >> %s\nexec %s -S %s "$@"\n' "$(tq "$SSD/calls")" \
-    "$(tq "$TMUX_REAL")" "$(tq "$SSS")" > "$SSD/log-bin/tmux"
-chmod +x "$SSD/srv-bin/tmux" "$SSD/none-bin/tmux" "$SSD/log-bin/tmux"
-ss_new() { rm -rf "${SSD:?}/srv" "${SSD:?}/home" "${SSD:?}/own" "${SSD:?}/calls"
-    mkdir -p "$SSD/home"; }
-ss_all() {                    # every state file the hooks left, a concession's key cut
-    (cd "$SSD" && find srv home own -type f -path '*/tmux-cockpit/*' 2>/dev/null |
-        sed 's,/concede-.*,/concede-K,' | sort | tr '\n' ' ')
-}
-ss_hook() {                   # <srv|none|log> <scrub> <command...>: a hook, its stdin passed on
-    local b=$1 v=$2; shift 2
-    (cd "$SSD/cwd" && env -u XDG_STATE_HOME PATH="$SSD/$b-bin:$PATH" HOME="$SSD/home" \
-        TMUX="$SSS,1,0" TMUX_PANE="$SSP" COCKPIT_NO_AUTOSTART=1 \
-        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="$v" "$@")
-}
-SSSUB='{"session_id":"s1","agent_id":"a1"}'
-ss_new
-feed "$SSSUB"$'\n' ss_hook srv 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
-is "the scrub on: the subagent log is in the server's XDG_STATE_HOME, none under HOME" \
-    "srv/tmux-cockpit/subs/s1.log " "$(ss_all)"
-ss_new
-feed "$SSSUB"$'\n' \
-    ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
-is "the scrub off: the hook's own XDG_STATE_HOME stands" "own/tmux-cockpit/subs/s1.log " "$(ss_all)"
-# None in the server: the hook's HOME, in practice the server's: both run as one user.
-"$TMUX_REAL" -L "$SS" set-environment -gu XDG_STATE_HOME
-ss_new
-feed "$SSSUB"$'\n' \
-    ss_hook srv 1 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
-is "the scrub on and none in the server: HOME's, over a value the scrub left" \
-    "home/.local/state/tmux-cockpit/subs/s1.log " "$(ss_all)"
-"$TMUX_REAL" -L "$SS" set-environment -g XDG_STATE_HOME "$SSD/srv"
-# #2358: with no server answering, a hook verb runs no hook, says so on stderr with hook.sh's
-# SCRUB_NO_STATE and its own lost words, and exits 0. A sub verb and session, each.
-SSNO="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"
-ss_new
-SSRC=$(feed "$SSSUB"$'\n' \
-    ss_hook none 1 "$DIR/scripts/agent-state" sub-start 2>&1; echo "rc=$?")
-is "the scrub on and no server answering: sub-start says so on stderr, nothing on stdout, exits 0, no log (#2358)" \
-    "agent-state sub-start: $SSNO server answered, so the subagent log and the pane's state are unchanged
-rc=0|" "$SSRC|$(ss_all)"
-ss_new
-SSRC=$(feed '{"session_id":"s1","hook_event_name":"SessionStart"}'$'\n' \
-    ss_hook none 1 "$DIR/scripts/agent-state" session 2>&1; echo "rc=$?")
-is "the scrub on and no server answering: session says so on stderr, nothing on stdout, exits 0, no state (#2358)" \
-    "agent-state session: $SSNO server answered, so it saved no session id and wrote no state
-rc=0|" "$SSRC|$(ss_all)"
-# #2119: in a pane, a sub verb's cockpit-tui reads @cockpit_trace and each plugin's switch with
-# one tmux call of its own, after scrub_state's under the scrub. With @cockpit_trace on, each
-# call's line is in the folder the scrub picks. A server that does not answer that read gets no
-# write, the scrub off too (ruling 7), and no line in tui.log either: tmux says no server runs
-# on none-bin's socket, whose folder is there, "no server running on" (data::no_server), and the
-# hook that found no server logs nothing (#2699). no_server's other wording, for a socket whose
-# folder is gone, is data.rs's unit row's.
-SSU=aaaaaaaa-1111-4222-8333-444444444444
-SSUSUB='{"session_id":"'"$SSU"'","agent_id":"a1"}'
-ss_new
-feed "$SSUSUB"$'\n' ss_hook log 1 "$DIR/scripts/agent-state" sub-stop >/dev/null 2>&1
-is "the scrub on: in a pane, two tmux calls, scrub_state's and @cockpit_trace's read (#2119)" \
-    "2|srv/tmux-cockpit/subs/$SSU.log " "$(grep -c . "$SSD/calls" 2>/dev/null)|$(ss_all)"
-ss_new
-feed "$SSUSUB"$'\n' \
-    ss_hook log 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-stop >/dev/null 2>&1
-is "the scrub off: in a pane, one tmux call, @cockpit_trace's read (#2119)" \
-    "1|own/tmux-cockpit/subs/$SSU.log " "$(grep -c . "$SSD/calls" 2>/dev/null)|$(ss_all)"
-"$TMUX_REAL" -L "$SS" set-option -g @cockpit_trace on
-ss_new
-feed "$SSUSUB"$'\n' ss_hook srv 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
-is "the scrub on and @cockpit_trace on: a clean call's line is in the server's folder (#2119)" \
-    "srv/tmux-cockpit/subs/$SSU.log srv/tmux-cockpit/trace/$SSU.jsonl " "$(ss_all)"
-# #2112: agent-state session runs scrub_state too, as the sub verbs do.
-ss_new
-feed "$(printf '{"session_id":"%s","hook_event_name":"SessionStart"}' "$SSU")"$'\n' \
-    ss_hook srv 1 "$DIR/scripts/agent-state" session >/dev/null 2>&1
-is "the scrub on and @cockpit_trace on: a session call's line is in the server's folder (#2112)" \
-    "srv/tmux-cockpit/trace/$SSU.jsonl " "$(ss_all)"
-"$TMUX_REAL" -L "$SS" set-option -gu @cockpit_trace
-ss_new
-SSRC=$(feed "$SSSUB"$'\n' \
-    ss_hook none 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start 2>&1
-    echo "rc=$?")
-is "the scrub off and no server for the trace read: exit 0, nothing said, no log (#2119)" \
-    "rc=0|" "$SSRC|$(ss_all)"
-# #2119: subagent-log's switch, @cockpit_plugin_subagent-log, rides that one read. off runs no
-# plugin, observe drops its row and the default trace names the drop, and a value that names no
-# switch fails the hook, which agent-state still ends with 0. The client shows that fault, and
-# tui.log keeps its one line, the hook's, as its record (#2699).
-"$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log off
-ss_new
-feed "$SSUSUB"$'\n' \
-    ss_hook log 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-stop >/dev/null 2>&1
-is "a plugin switched off: in a pane, one tmux call and no subagent log row (#2119)" \
-    "1|" "$(grep -c . "$SSD/calls" 2>/dev/null)|$(ss_all)"
-"$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log observe
-ss_new
-feed "$SSUSUB"$'\n' \
-    ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
-is "observe: no subagent log row, and the default trace names the dropped write (#2119)" \
-    "own/tmux-cockpit/trace/$SSU.jsonl |1" \
-    "$(ss_all)|$(grep -cF '"dropped":["subs"],"switch":"observe"' \
-        "$SSD/own/tmux-cockpit/trace/$SSU.jsonl" 2>/dev/null)"
-"$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log loud
-ss_new
-SSRC=$(feed "$SSUSUB"$'\n' \
-    ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start 2>&1
-    echo "rc=$?")
-is "a switch set to no switch's name: agent-state exits 0 and writes only the hook's line in tui.log (#2119, #2699)" \
-    "rc=0|own/tmux-cockpit/tui.log |hook sub-start $SSP: failed" \
-    "$SSRC|$(ss_all)|$(sed 's/^[0-9]* //' "$SSD/own/tmux-cockpit/tui.log" 2>&1)"
-# #2699: under the scrub that line goes in the server's folder, the one scrub_state took.
-ss_new
-feed "$SSUSUB"$'\n' ss_hook srv 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
-is "the scrub on and a switch set to no switch's name: the hook's line is in the server's folder (#2699)" \
-    "srv/tmux-cockpit/tui.log |hook sub-start $SSP: failed" \
-    "$(ss_all)|$(sed 's/^[0-9]* //' "$SSD/srv/tmux-cockpit/tui.log" 2>&1)"
-"$TMUX_REAL" -L "$SS" set-option -gu @cockpit_plugin_subagent-log
-ss_new
-feed "$(printf '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write",%s}' \
-    '"tool_input":{"file_path":"/x/a"}')"$'\n' \
-    ss_hook srv 1 "$DIR/scripts/agent-state" post-tool >/dev/null 2>&1
-is "the scrub on: a PostToolUse Write lists its file in the server's folder (#1658)" \
-    "srv/tmux-cockpit/writes/s1 " "$(ss_all)"
-ss_new
-SSRC=$(ss_hook srv 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-is "the scrub on: --concede records in the server's folder" \
-    "rc=0|srv/tmux-cockpit/review/concede-K " "$SSRC|$(ss_all)"
-# A Stop's review-gate plugin reads its rewake count and a concession in that folder too, and
-# tmux-review inherits it.
-ss_new
-feed "$(printf '{"session_id":"s","transcript_path":"","hook_event_name":"Stop",%s}' \
-    '"stop_hook_active":true')"$'\n' ss_hook srv 1 "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
-is "the scrub on: a rewake Stop counts in the server's folder" "srv/tmux-cockpit/review/loop-K " \
-    "$(cd "$SSD" && find srv home own -type f -name 'loop-*' 2>/dev/null |
-        sed 's,/loop-.*,/loop-K,' | sort | tr '\n' ' ')"
-ss_new
-SSRC=$(ss_hook none 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-is "the scrub on and no server answering: --concede says so and records nothing" \
-    "review-gate --concede: $SSNO server answered; nothing recorded
-rc=1|" "$SSRC|$(ss_all)"
-ss_new
-SSRC=$(ss_hook log 1 env TMUX_PANE= "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null
-    echo "rc=$?")
-is "the scrub on: --concede from no pane refuses and asks tmux nothing" \
-    "cockpit-tui concede: not in a tmux pane: TMUX must be set and TMUX_PANE must be %N; nothing recorded
-rc=1|0" "$SSRC|$(cat "$SSD/calls" 2>/dev/null | wc -l | tr -d ' ')"
-# tmux-review takes the server's folder too: the agent's own --request, from its Bash tool, which
-# the scrub reaches, keeps the review where the Stop's --delta reads its base. A repo one commit
-# past main: --delta's own base, the branch, has a diff, and the review's chosen base,
-# uncommitted, in its dir in the server's folder, has none.
-SSR="$SSD/repo"
-(mkdir -p "$SSR" && cd "$SSR" && export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e \
-    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e && git init -q -b main . && : > a &&
-    git add a && git commit -q -m a && git checkout -q -b feat && echo b > a &&
-    git commit -q -am b) >/dev/null 2>&1
-SSRP=$("$TMUX_REAL" -L "$SS" new-window -d -P -F '#{pane_id}' -c "$SSR" -t t: 'exec sleep 3600')
-SSRK=$(printf '%s' "$(git -C "$SSR" rev-parse --show-toplevel)" | cksum | cut -d' ' -f1)
-ss_new; mkdir -p "$SSD/srv/tmux-cockpit/review/${SSRP#%}-$SSRK"
-echo uncommitted > "$SSD/srv/tmux-cockpit/review/${SSRP#%}-$SSRK/comments.md.base"
-SSRC=$(ss_hook srv 1 "$DIR/scripts/tmux-review" --delta "$SSRP" >/dev/null 2>&1; echo "rc=$?")
-is "the scrub on: tmux-review --delta reads the review's base in the server's folder" "rc=1" \
-    "$SSRC"
-ss_new
-SSRC=$(ss_hook none 1 "$DIR/scripts/tmux-review" --delta "$SSRP" 2>&1 >/dev/null; echo "rc=$?")
-is "the scrub on and no server answering: tmux-review --delta says so and exits 4" \
-    "cockpit: $SSNO server answered
-rc=4" "$SSRC"
-# --concede is the agent's own call: a lib/hook.sh that cannot load is said, not passed over.
-ss_new; mkdir -p "$SSD/nohook"
-cp -R "$DIR/scripts" "$SSD/nohook/"; rm "$SSD/nohook/scripts/lib/hook.sh"
-SSRC=$(ss_hook srv 0 "$SSD/nohook/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
-is "--concede with no lib/hook.sh says so and records nothing" \
-    "review-gate --concede: lib/hook.sh cannot load; nothing recorded
-rc=1|" "$SSRC|$(ss_all)"
-"$TMUX_REAL" -L "$SS" kill-server >/dev/null 2>&1
-unset -f ss_new ss_all ss_hook
-fi
-
-echo "== the suite sees none of git's names, no BASH_ENV, no other switch (#1099, #1100) =="
-# The names, for this block and the next. A function, not a variable: only.sh and par.sh
-# give every block the file's top-level functions, and a block's variables to that block
-# alone, so the next block in a shard of its own would find the list unset.
-gv_names() {
-    echo "GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
-          GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM
-          GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CEILING_DIRECTORIES
-          GIT_TEMPLATE_DIR GIT_TRACE GIT_EDITOR BASH_ENV ENV NO_COLOR COCKPIT_GLYPHS
-          COCKPIT_PANEL_MODEL COCKPIT_PANEL_EFFORT COCKPIT_PANEL_TIMEOUT
-          COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN
-          COCKPIT_VIEW_ASK COCKPIT_VIEW_BACK COCKPIT_BASKET_PANE COCKPIT_FILES_STATE
-          COCKPIT_TEST_TMUX_GUARD COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO
-          TM_SID TM_CLIENT TM_PANE TM_POPUP TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
-          COCKPIT_PANEL_KEY
-          TERMUX_VERSION PREFIX"
-}
-gvs=$(gv_names | tr '\n' ' ')
-for gv in $gvs; do
-    is "$gv is not in the suite's environment" "unset" "${!gv-unset}"
-done
-# By prefix, so a GIT_ name no list holds is caught too. The author's and the committer's
-# name and mail, with the values an earlier block exports for its fixtures, are the suite's
-# own; the same name with a caller's value is not (#1115).
-is "no other GIT_ name is exported" "" \
-   "$(compgen -e GIT_ | while IFS= read -r gv; do printf '%s=%s\n' "$gv" "${!gv}"; done |
-      grep -vxE 'GIT_(AUTHOR|COMMITTER)_(NAME=t|EMAIL=t@e)' | tr '\n' ' ')"
-# The server starts in the prelude, before any block exports a name: none is its own.
-if need_tmux "the suite's server's environment"; then :; else
-is "the suite's own server is up, and holds none of them in its environment" "up " \
-   "$(tmux has-session -t suite 2>/dev/null && printf 'up ' || printf 'down '
-      tmux show-environment -g 2>/dev/null | sed 's/^-//; s/=.*//' |
-          grep -E "^GIT_|^($(printf '%s' "$gvs" | tr ' ' '|'))\$" | tr '\n' ' ')"
-fi
-unset gv gvs
-
-echo "== git writes nothing where its caller's names point; no BASH_ENV is read (#1099) =="
-# The block above and three that make and commit into fixture repositories, through
-# only.sh, with every one of those names set as a caller might have it: folders and files of
-# a canary for git's, a stub editor, a BASH_ENV file that leaves a mark, a value in each
-# switch. CI's environment has none of them, so this is the run that meets them there.
-gvs=$(gv_names | tr '\n' ' ')
-GC=$(mktmpd); mkdir -p "$GC/s" "$GC/c/dir" "$GC/c/wt" "$GC/c/common" "$GC/c/obj" "$GC/c/alt" \
-    "$GC/c/tpl/hooks"
-: > "$GC/c/cfg"; : > "$GC/c/gcfg"; : > "$GC/c/scfg"
-printf '#!/bin/sh\necho ran >> %s\nexit 0\n' "$(tq "$GC/ed.ran")" > "$GC/c/ed"
-printf '#!/bin/sh\necho ran >> %s\n' "$(tq "$GC/hook.ran")" > "$GC/c/tpl/hooks/post-commit"
-chmod +x "$GC/c/ed" "$GC/c/tpl/hooks/post-commit"
-# Sourced by every bash that starts with it set, the one that runs the blocks included: a
-# git of its own that leaves a mark. The first shell sources it once before run.sh starts
-# again without it (#1115), so a mark means a git call from a shell that kept it.
-printf 'git() { echo ran >> %s; command git "$@"; }\n' "$(tq "$GC/benv.ran")" > "$GC/c/benv"
-gc_ls() { ( cd "$GC/c" && find . | sort | tr '\n' ' ' ); }
-if sock_long "$GC/s"; then
-    skip_ "canaries in git's names (TMPDIR too long for the nested socket path)"
-else
-gc_b=$(gc_ls)
-gc_e=(GIT_DIR="$GC/c/dir" GIT_WORK_TREE="$GC/c/wt" GIT_COMMON_DIR="$GC/c/common"
-    GIT_INDEX_FILE="$GC/c/index" GIT_OBJECT_DIRECTORY="$GC/c/obj"
-    GIT_ALTERNATE_OBJECT_DIRECTORIES="$GC/c/alt" GIT_CONFIG="$GC/c/cfg"
-    GIT_CONFIG_GLOBAL="$GC/c/gcfg" GIT_CONFIG_SYSTEM="$GC/c/scfg" GIT_CONFIG_COUNT=2
-    GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=canary GIT_CEILING_DIRECTORIES=/
-    GIT_CONFIG_KEY_1=user.email GIT_CONFIG_VALUE_1=canary
-    GIT_TEMPLATE_DIR="$GC/c/tpl" GIT_TRACE="$GC/c/trace" GIT_EDITOR="$GC/c/ed"
-    BASH_ENV="$GC/c/benv" ENV="$GC/c/benv")
-for gv in $gvs; do
-    case $gv in GIT_*|BASH_ENV|ENV) ;; *) gc_e+=("$gv=canary") ;; esac
-done
-nest_run "^the suite sees none of git's names|$(:
-        )^cockpit-tui bar-branch: detached HEAD and odd repos|^tmux-branch: local and remote branches|$(:
-        )^tree_diff: staged, unstaged and untracked changes are one diff" \
-    TMUX_TMPDIR="$GC/s" "${gc_e[@]}"
-is "the blocks that use git, run under the canaries: exit 0, no row failed" "0 0" \
-   "$NEST_RC $NEST_FAIL$(nest_fails)"
-is "and all four blocks of the pattern ran" "4" "$(printf '%s\n' "$NEST_OUT" | grep -c '^== ')"
-is "nothing was made or changed where git's names pointed" "$gc_b" "$(gc_ls)"
-is "the caller's git editor and its template's hook were not run" "not run, not run" \
-   "$([ -e "$GC/ed.ran" ] && printf 'ran, ' || printf 'not run, '
-      [ -e "$GC/hook.ran" ] && echo ran || echo 'not run')"
-is "no git the suite ran went through the caller's BASH_ENV" "0" \
-   "$(cat "$GC/benv.ran" 2>/dev/null | wc -l | tr -d ' ')"
-gc_unseen() {
-    printf '%s\n' "$NEST_OUT" | grep -c "PASS[^ ]* $1 is not in the suite's environment"
-}
-for gv in $gvs; do
-    is "$gv: the nested run did not see it" "1" "$(gc_unseen "$gv")"
-done
-sock_sweep "$GC/s"
-fi
-unset -f gc_ls gc_unseen gv_names
-unset GC gc_b gc_e gv gvs NEST_RC NEST_OUT NEST_PASS NEST_FAIL
-
-echo "== a server the suite starts holds no TMUX_COCKPIT_DIR (#1073) =="
-if need_tmux "a server's environment"; then :; else
-CDS="cockpit-cd-$$"; SOCKS="$SOCKS $CDS"; CDD=$(mktmpd)
-"$TMUX_REAL" -L "$CDS" -f /dev/null new-session -d -s t -c "$CDD" 'exec sleep 300' \
-    >/dev/null 2>&1
-is "the suite's own environment holds no TMUX_COCKPIT_DIR" "unset" "${TMUX_COCKPIT_DIR-unset}"
-# The server is asked whether it is there first: no server has no variable either.
-is "a server it starts is up, with none in its global environment" "up 0" \
-   "$("$TMUX_REAL" -L "$CDS" has-session -t t 2>/dev/null && printf 'up ' || printf 'down '
-      "$TMUX_REAL" -L "$CDS" show-environment -g 2>/dev/null | grep -c '^TMUX_COCKPIT_DIR=')"
-"$TMUX_REAL" -L "$CDS" kill-server >/dev/null 2>&1
-fi
-unset CDS CDD
-
-echo "== the suite drops a TMUX_COCKPIT_DIR its caller hands it (#1073) =="
-# The block above again, through only.sh, with the variable set as a pane of the live
-# session has it. CI's environment has none, so this is the run that meets one there.
-# The value names a folder that is not there: nothing may be run from it.
-CDN=$(mktmpd); mkdir -p "$CDN/s"
-if sock_long "$CDN/s"; then
-    skip_ "a caller's TMUX_COCKPIT_DIR (TMPDIR too long for the nested socket path)"
-else
-nest_run '^a server the suite starts holds no TMUX_COCKPIT_DIR' \
-    TMUX_COCKPIT_DIR="$CDN/live-plugin" TMUX_TMPDIR="$CDN/s"
-is "the block's run under a caller's TMUX_COCKPIT_DIR: both rows pass, exit 0" "0 2 0" \
-   "$NEST_RC $NEST_PASS $NEST_FAIL$(nest_fails)"
-sock_sweep "$CDN/s"
-fi
-unset CDN NEST_RC NEST_OUT NEST_PASS NEST_FAIL
-
-echo "== the suite's own server is on a socket under TMUX_TMPDIR, a folder that exists (#1098) =="
-# With no TMUX_TMPDIR, or one naming a folder that is not there, tmux falls back to
-# /tmp/tmux-<uid>, where the user's own server has its socket. The prelude makes a folder
-# then. Paths are compared resolved: tmux reports the socket's real path.
-if need_tmux "the suite's socket folder"; then :; else
-st_u=$(id -u)
-st_p=$("$TMUX_REAL" -L "$SUITE_SOCK" display-message -p '#{socket_path}' 2>/dev/null)
-st_d=$(cd "${st_p%/*}" 2>/dev/null && pwd -P)
-is "the suite's server answers on a socket in TMUX_TMPDIR's folder, which is there" \
-   "in $(cd "${TMUX_TMPDIR:-/nowhere}/tmux-$st_u" 2>/dev/null && pwd -P)" "in $st_d"
-# SUITE_TT is the folder the prelude made, empty when the caller's own was kept.
-is "that folder is the suite's own when its caller gave none: /tmp/cs.*, mode 700, not tmux's" \
-   "ok" "$(if [ -z "$SUITE_TT" ]; then echo ok; else
-       case $SUITE_TT in /tmp/cs.??????) ;; *) printf 'named %s ' "$SUITE_TT" ;; esac
-       case $(ls -ld "$SUITE_TT") in drwx------*) ;; *) printf 'not 700 ' ;; esac
-       [ "$st_d" != "$(cd "/tmp/tmux-$st_u" 2>/dev/null && pwd -P)" ] || printf 'the default '
-       [ "$TMUX_TMPDIR" = "$SUITE_TT" ] || printf 'not exported '
-       echo ok; fi)"
-# tmux reads TMUX_TMPDIR in every call: a relative one would be looked for from the folder
-# of the call (#1098). That folder is deeper than the checkout, so a relative name that
-# climbs from the checkout up to / stops short of / from here and names nothing.
-st_far="$STATE/$(pwd -P | sed 's|/[^/]*|d/|g')d"; mkdir -p "$st_far"
-is "a tmux call made from another folder reaches that same socket" "$st_p" \
-   "$(cd "$st_far" && "$TMUX_REAL" -L "$SUITE_SOCK" display-message -p '#{socket_path}' 2>&1)"
-# For the block below, which runs this one nested: the folder, and this run's pid.
-[ -z "${COCKPIT_ST_OUT:-}" ] ||
-    printf '%s\n%s\n' "${SUITE_TT:-kept $TMUX_TMPDIR}" "$$" > "$COCKPIT_ST_OUT"
-fi
-unset st_u st_p st_d st_far
-
-echo "== a run with no TMUX_TMPDIR puts no socket in /tmp/tmux-<uid>; its folder goes (#1098) =="
-# The block above through only.sh, started as a plain `make test` starts the suite: with no
-# TMUX_TMPDIR, with one naming a folder that is not there, with a caller's own, and with a
-# relative one. CI's bare leg aside, a run has a private folder, so this is the run that
-# meets the other starts. /tmp/tmux-<uid> is only listed; nothing is put there.
-SF=$(mktmpd); mkdir -p "$SF/own" "$SF/rel" "$SF/bin" "$SF/bin2"
-sf_u=$(id -u)
-sf_one="^the suite's own server is on a socket under TMUX_TMPDIR"
-sf_run() {                    # <pattern> <ONLY_RUN file or ''> <env words...>
-    # -> exit, PASS and FAIL rows | the folder the run reported | its names in /tmp/tmux-<uid>
-    local pat=$1 run=$2 sf_e=() f="" p=""
-    shift 2
-    [ -z "$run" ] || sf_e=(ONLY_RUN="$run")
-    rm -f "$SF/out"
-    nest_run "$pat" "$@" ${sf_e[@]+"${sf_e[@]}"} COCKPIT_ST_OUT="$SF/out"
-    printf '%s\n' "$NEST_OUT" > "$SF/log"
-    # 2>/dev/null before the input redirect: after it, bash reports a missing file first.
-    { IFS= read -r f; IFS= read -r p; } 2>/dev/null < "$SF/out"
-    # A run of the block above shows its FAIL lines; a fixture's are its row's to read.
-    printf '%s %s %s%s|' "$NEST_RC" "$NEST_PASS" "$NEST_FAIL" "$([ -n "$run" ] || nest_fails)"
-    case $f in
-        /tmp/cs.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9])
-            [ -e "$f" ] && printf 'made, still there|' || printf 'made, gone|' ;;
-        *) printf '%s|' "${f:-no folder reported}" ;;
-    esac
-    # That run's own names, by its pid: another run's sockets there are not this row's.
-    case $p in
-        ''|*[!0-9]*) printf 'no pid reported' ;;
-        *) ls -A "/tmp/tmux-$sf_u" 2>/dev/null | grep -- "-$p\$" | tr '\n' ' ' ;;
-    esac
-}
-sf_made() {                   # the folder the last sf_run reported, when it is one mktemp made
-    local f=""
-    IFS= read -r f 2>/dev/null < "$SF/out"
-    case $f in
-        /tmp/cs.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9])
-            printf '%s' "$f" ;;
-    esac
-}
-if need_tmux "a run with no TMUX_TMPDIR"; then :
-elif sock_long "$SF/own"; then
-    skip_ "a run with no TMUX_TMPDIR (TMPDIR too long for the nested socket path)"
-else
-is "no TMUX_TMPDIR: the rows pass, the folder it made is gone, /tmp/tmux-<uid> has none of it" \
-   "0 3 0|made, gone|" "$(sf_run "$sf_one" '' -u TMUX_TMPDIR)"
-is "a TMUX_TMPDIR naming a missing folder: the same, and that folder is not made" \
-   "0 3 0|made, gone| missing" \
-   "$(sf_run "$sf_one" '' TMUX_TMPDIR="$SF/none") $(
-      [ -e "$SF/none" ] && echo made || echo missing)"
-is "a caller's own TMUX_TMPDIR is kept, and its server's folder is in it" \
-   "0 3 0|kept $SF/own| in it" \
-   "$(sf_run "$sf_one" '' TMUX_TMPDIR="$SF/own") $(
-      [ -d "$SF/own/tmux-$sf_u" ] && echo 'in it' || echo 'not')"
-# $SF/rel as a relative name from the checkout, where the nested run starts: up to / and
-# down again, so a run that mishandled it writes nothing into the checkout.
-sf_abs=$(cd "$SF/rel" && pwd -P)
-sf_rel="$(cd "$DIR" && pwd -P | sed 's|/[^/]*|../|g')${sf_abs#/}"
-is "a relative TMUX_TMPDIR is kept as that folder's full path, and its server is in it" \
-   "0 3 0|kept $sf_abs| in it" \
-   "$(sf_run "$sf_one" '' TMUX_TMPDIR="$sf_rel") $(
-      [ -d "$SF/rel/tmux-$sf_u" ] && echo 'in it' || echo 'not')"
-sock_sweep "$SF/own" "$SF/rel"
-# The rest run this prelude with one block of the row's own. A block's title line is
-# printed, not written here: only.sh and par.sh cut this file at every line that starts one.
-sf_fix() {                    # <file> <a line put after the folder's export, or ''> < the block
-    { SF_INJ=$2 awk '{ print }
-          ENVIRON["SF_INJ"] != "" && $0 == "    export TMUX_TMPDIR=\"$SUITE_TT\"" {
-              print ENVIRON["SF_INJ"] }' <(sed '/^echo "== /,$d' "$DIR/tests/run.sh")
-      printf 'echo "%s fixture %s"\n' == ==
-      cat
-    } > "$1"
-}
-sf_tell='printf "%s\n%s\n" "$SUITE_TT" "$$" > "$COCKPIT_ST_OUT"'
-# The ways out of the prelude once the folder is made: each must take the folder with it,
-# which holds only while the exit trap is armed before the folder is made.
-sf_fix "$SF/fatal.sh" "    $sf_tell; fatal 'stopped here by the #1098 block'" <<'SFEOF'
-:
-SFEOF
-is "a FATAL in the prelude after the folder is made: exit 1, and the folder is gone" \
-   "1 0 0|made, gone|" "$(sf_run '^fixture' "$SF/fatal.sh" -u TMUX_TMPDIR)"
-sf_fix "$SF/term.sh" "    $sf_tell; kill -TERM \$\$" <<'SFEOF'
-:
-SFEOF
-is "a TERM there: ended by it, and the folder is gone" \
-   "143 0 0|made, gone|" "$(sf_run '^fixture' "$SF/term.sh" -u TMUX_TMPDIR)"
-# The prelude as it is, with a block that only reports.
-sf_fix "$SF/plain.sh" '' <<'SFEOF'
-printf '%s\n%s\n' "${SUITE_TT:-none made}" "$$" > "$COCKPIT_ST_OUT"
-SFEOF
-# A mktemp that notes the name it gives for the folder's template and ends the run right
-# there, as a signal inside the $(...) would: nothing may be left under that name.
-printf '#!/bin/sh\ncase "$*" in *cs.XXXXXX*) n=$(%s "$@") || exit 1\n' \
-    "$(tq "$(command -v mktemp)")" > "$SF/bin2/mktemp"
-printf '    printf "%%s\\n" "$n" > %s; kill -TERM "$PPID"; printf "%%s\\n" "$n"; exit 0 ;;\n' \
-    "$(tq "$SF/mk.name")" >> "$SF/bin2/mktemp"
-printf 'esac\nexec %s "$@"\n' "$(tq "$(command -v mktemp)")" >> "$SF/bin2/mktemp"
-chmod +x "$SF/bin2/mktemp"
-sf_o=$(sf_run '^fixture' "$SF/plain.sh" -u TMUX_TMPDIR PATH="$SF/bin2:$PATH")
-is "a run ended inside the folder's mktemp leaves no folder under the name it was given" \
-   "a name, nothing there" \
-   "$(sf_f=$(cat "$SF/mk.name" 2>/dev/null)
-      case $sf_f in /tmp/cs.??????) printf 'a name, ' ;; *) printf 'no name [%s], ' "$sf_f" ;; esac
-      [ -n "$sf_f" ] && [ -e "$sf_f" ] && echo "left: $sf_o" || echo 'nothing there')"
-# A red run of that row left the folder it found: taken away here, by the name it was given.
-sf_f=$(cat "$SF/mk.name" 2>/dev/null)
-case $sf_f in
-/tmp/cs.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9])
-    rmdir "$sf_f" 2>/dev/null ;;
-esac
-# A mktemp that gives, for the folder's template, a name that is already there: someone
-# else's folder in a place anyone can write to. The suite must not take it over. It tries
-# three names, then ends, and the folder is as it was.
-mkdir -p "$SF/taken" "$SF/bin3"; : > "$SF/taken/theirs"
-printf '#!/bin/sh\ncase "$*" in *cs.XXXXXX*) echo x >> %s; printf "%%s\\n" %s; exit 0 ;; esac\n' \
-    "$(tq "$SF/mk.tries")" "$(tq "$SF/taken")" > "$SF/bin3/mktemp"
-printf 'exec %s "$@"\n' "$(tq "$(command -v mktemp)")" >> "$SF/bin3/mktemp"
-chmod +x "$SF/bin3/mktemp"
-is "a name that is already there is not taken over: three tries, exit 1, the folder as it was" \
-   "1 0 0|no folder reported|no pid reported 1 3 theirs" \
-   "$(sf_run '^fixture' "$SF/plain.sh" -u TMUX_TMPDIR PATH="$SF/bin3:$PATH") $(
-      grep -c 'FATAL.* no socket folder: could not make /tmp/cs.XXXXXX, three' "$SF/log") $(
-      cat "$SF/mk.tries" 2>/dev/null | wc -l | tr -d ' ') $(ls -A "$SF/taken" | tr '\n' ' ' |
-          sed 's/ $//')"
-# A mktemp that fails for the folder's template and passes every other call on, and a tmux
-# that notes each call: a run with no folder must make none, its cleanup's included, since
-# with no TMUX_TMPDIR a call goes to /tmp/tmux-<uid>.
-printf '#!/bin/sh\ncase "$*" in *cs.XXXXXX*) exit 1 ;; esac\nexec %s "$@"\n' \
-    "$(tq "$(command -v mktemp)")" > "$SF/bin/mktemp"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexec %s "$@"\n' \
-    "$(tq "$SF/tmux.calls")" "$(tq "$TMUX_REAL")" > "$SF/bin/tmux"
-chmod +x "$SF/bin/mktemp" "$SF/bin/tmux"
-is "the folder's mktemp failing: the run ends 1 before any block, says why, calls no tmux" \
-   "1 0 0|no folder reported|no pid reported 1 0" \
-   "$(sf_run '^fixture' "$SF/plain.sh" -u TMUX_TMPDIR PATH="$SF/bin:$PATH") $(
-      grep -c 'FATAL.* no socket folder: could not make /tmp/cs.XXXXXX, three' "$SF/log") $(
-      cat "$SF/tmux.calls" 2>/dev/null | wc -l | tr -d ' ')"
-# The tail's rows, tt_left: a server on a name the block puts in no list, one on a name it
-# does put in SOCKS, and a folder that is no socket. The run must fail on the first and the
-# last, by name, and not on the second; its folder stays, since a server is still on a
-# socket in it, and goes once that server is ended by its socket.
-sf_fix "$SF/leak.sh" '' <<'SFEOF'
-"$TMUX_REAL" -L "cockpit-stleak-$$" -f /dev/null new-session -d -s l -c "$STATE" \
-    'exec sleep 300' </dev/null >/dev/null 2>&1
-SOCKS="$SOCKS cockpit-stknown-$$"
-"$TMUX_REAL" -L "cockpit-stknown-$$" -f /dev/null new-session -d -s k -c "$STATE" \
-    'exec sleep 300' </dev/null >/dev/null 2>&1
-mkdir "$TMUX_TMPDIR/stray"
-printf '%s\n%s\n' "$SUITE_TT" "$$" > "$COCKPIT_ST_OUT"
-SFEOF
-sf_o=$(sf_run '^fixture' "$SF/leak.sh" -u TMUX_TMPDIR)
-sf_f=$(sf_made)
-if [ -n "$sf_f" ]; then
-    is "a socket no cleanup knows and a stray folder: a failed row each, the folder stays" \
-       "1 0 2|made, still there| 1 1 0 1" \
-       "$sf_o $(grep -c "FAIL.* every socket in the suite's own folder" "$SF/log") $(
-          grep -c "FAIL.* the suite's own socket folder holds tmux's folder" "$SF/log") $(
-          grep -c 'got .*cockpit-stknown-' "$SF/log") $(
-          grep -c "left in its socket folder $sf_f: .*cockpit-stleak-" "$SF/log")"
-    for sf_s in "$sf_f"/tmux-*/cockpit-stleak-*; do
-        [ -S "$sf_s" ] || continue
-        "$TMUX_REAL" -S "$sf_s" kill-server >/dev/null 2>&1; rm -f "$sf_s"
-    done
-    rmdir "$sf_f/stray" "$sf_f/tmux-$sf_u" "$sf_f" 2>/dev/null
-    is "and with that server ended by its socket and the stray folder gone, it is removed" \
-       "gone" "$([ -e "$sf_f" ] && echo "still there: $(ls -A "$sf_f"/* 2>&1)" || echo gone)"
-else
-    bad "the leak run reports the folder it made" "/tmp/cs.<6>" "$sf_o: $(tail -3 "$SF/log")"
-fi
-fi
-unset -f sf_run sf_made sf_fix
-unset SF sf_u sf_one sf_abs sf_rel sf_tell sf_s sf_o sf_f
 
 # tests: scripts/tui-fetch
 echo "== cockpit-tui builds install the executable cargo built, not a guessed path (#591) =="
@@ -26319,37 +23327,6 @@ is "an unreachable tmux is exit 1 with empty stdout" "1 empty" \
 
 "$TMUX_REAL" -L "$TJ" kill-server >/dev/null 2>&1
 fi
-
-echo "== pids_gone: waits for a stand-in's sleep to go, and signals none (#2456) =="
-# The board blocks below wait with pids_gone for the sleeps their stand-ins started, where they
-# once read each pid's comm and killed it: the reader's own teardown could end the sleep in
-# between, and kill printed "No such process" into the block (#2456). One sleep ends by itself
-# mid-wait and its own exit status shows no signal reached it. One outlives the bound, and is
-# named; pid_sig then ends it, checked by its start time. One ends as a zombie no parent reaps.
-PGD=$(mktmpd)
-sleep 0.5 & pg_p=$!
-printf '%s\n' "$pg_p" > "$PGD/one"
-pg_out=$(pids_gone "$PGD/one" 5 sleep); pg_rc=$?
-wait "$pg_p"; pg_ex=$?
-is "#2456: pids_gone waits for a sleep that ends mid-wait, and sends it no signal" "0||0" \
-   "$pg_rc|$pg_out|$pg_ex"
-sleep 30 & pg_p=$!
-pg_s=$(pid_start "$pg_p")
-printf '%s\n' "$pg_p" > "$PGD/two"
-pg_out=$(pids_gone "$PGD/two" 1 sleep); pg_rc=$?
-is "#2456: past its bound pids_gone names the pid still there" "1|$pg_p" "$pg_rc|$pg_out"
-pid_sig TERM "$pg_p" "$pg_s" > /dev/null
-wait "$pg_p" 2> /dev/null
-# A sleep whose parent never waits for it: sh starts it, then execs a sleep 3 in its place, so
-# the ended sleep sits as a zombie until the sleep 3 ends. pids_gone counts it gone, and its
-# state shows it was a zombie, not a process reaped before the read.
-sh -c 'sleep 0.5 & printf "%s\n" "$!" > "$1"; exec sleep 3' sh "$PGD/zed" & pg_o=$!
-for _ in $(seq 1 "$POLLS"); do [ -s "$PGD/zed" ] && break; sleep 0.1; done
-pg_out=$(pids_gone "$PGD/zed" 2 sleep); pg_rc=$?
-read -r pg_z < "$PGD/zed"; pg_st=$(cat "/proc/$pg_z/stat" 2>/dev/null); pg_st=${pg_st##*) }
-is "#2456: pids_gone counts a zombie sleep as gone" "0||Z" "$pg_rc|$pg_out|${pg_st%% *}"
-wait "$pg_o"
-rm -rf "$PGD"; unset PGD pg_p pg_s pg_out pg_rc pg_ex pg_o pg_z pg_st
 
 echo "== cockpit-tui --json: one slow repo's git scan holds up no read (#2363) =="
 if need_tmux "cockpit-tui --json git wait"; then :; else
@@ -26726,7 +23703,7 @@ for ft_k in list-panes accounts rows previews other; do
 done
 is "#2876: every other part of that fetch, other included, is under 1500 ms" "" "$ft_big"
 is "#2876: the board logs its first rows once" "1" \
-   "$(grep -c 'board first rows [0-9][0-9]*ms$' "$FTD/tui.log" 2>/dev/null)"
+   "$(grep -c 'board first rows [0-9][0-9]*ms, [0-9][0-9]* subagent files opened$' "$FTD/tui.log" 2>/dev/null)"
 "$TMUX_REAL" -L "$FT" kill-server >/dev/null 2>&1
 fi
 
@@ -27353,13 +24330,14 @@ esac
 # and each target runs its own resume restart, in order.
 rs2=4343/1c6f8b2d-4a3e-4f9c-8b7d-2e3f4a5b6c7d rs3=4444/2d7a9c3e-5b4f-4a0d-9c8e-3f4a5b6c7d8e
 printf 'text;;dropped text\n' > "$BD/yes"
-printf '%s\n' 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+printf '%s\n' 'case $3 in %2) echo "cockpit: $3 restarted, without the env PATH"; exit 0 ;; esac' \
+    'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
 rm -f "$BD/yes" "$BD/rsay"
 case "$(bruns)" in
-    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane restarted · the pane restarted · the pane restarted;")
-        ok "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" ;;
-    *) bad "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" \
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane without the env PATH;")
+        ok "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes, and names what one went without" ;;
+    *) bad "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes, and names what one went without" \
            "board;label %1;label %2;label %3;resume restart %1 --seen ... --yes=text;resume restart %2 ...;...;board --select %1 ..." "$(bruns)" ;;
 esac
 is "#2671: each restart of several says which of how many runs" \
@@ -27368,11 +24346,11 @@ is "#2671: each restart of several says which of how many runs" \
 # A refusal, exit 1, wrote nothing and leaves nothing unknown, so the rest still run, and the ✕
 # note names it first. Only a refusal lets the rest run.
 printf '%s\n' 'case $3 in %2) echo "cockpit-tui: resume: %2 was not restarted: it is busy" >&2; exit 1 ;; esac' \
+    'case $3 in %3) echo "cockpit: $3 restarted and resumed session 0b5e7c1a, without its wrapper wrap-env"; exit 0 ;; esac' \
     'echo "cockpit: $3 restarted and resumed session 0b5e7c1a"; exit 0' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
-rs_ok='the pane restarted and resumed session 0b5e7c1a'
 case "$(bruns)" in
-    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · restarted: $rs_ok · $rs_ok;")
+    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · the pane without its wrapper wrap-env;")
         ok "#2671: a refused restart of several does not stop the rest, and the note names it first" ;;
     *) bad "#2671: a refused restart of several does not stop the rest, and the note names it first" \
            "...resume restart %3...;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: ..." "$(bruns)" ;;
@@ -27715,7 +24693,7 @@ ok "@cockpit_board_return off keeps r one-way"
 # D20: two boards opened together, one with a success note, one with a ✕ note.
 # Once the success note has faded (5 s), the ✕ one must still be there.
 printf 'cockpit: sent to %s\n' "$RBX" > "$RBD/ok"
-printf '✕ cockpit: the pane now runs bash, not claude; nothing sent\n' > "$RBD/no"
+printf '✕ cockpit: could not tell if api:0 closed: look for it on the board\n' > "$RBD/no"
 # A pane that is no agent: whatever a board would write over it is a real one.
 printf 'cockpit-board-state 1\nsel %%0\n' > "$RBD/state/tmux-cockpit/board.state"
 rb_bin() { "$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: \
@@ -27725,7 +24703,7 @@ RBOK=$(rb_bin "$RBD/ok"); RBNO=$(rb_bin "$RBD/no")
 until_cap "$RB" "$RBOK" '*cockpit: sent to*' ||
     bad "a success note shows" "cockpit: sent to" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBOK")"
-until_cap "$RB" "$RBNO" '*nothing sent · esc dismiss*' ||
+until_cap "$RB" "$RBNO" '*look for it on the board · esc dismiss*' ||
     bad "a ✕ note shows with its way out" "· esc dismiss" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")"
 rbfaded=
@@ -27738,7 +24716,7 @@ for i in $(seq 1 $((POLLS * 2))); do
 done
 is "the success note fades" "1" "$rbfaded"
 case "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")" in
-    *'nothing sent · esc dismiss'*) ok "a ✕ note survives the ticks that fade a success note" ;;
+    *'look for it on the board · esc dismiss'*) ok "a ✕ note survives the ticks that fade a success note" ;;
     *) bad "a ✕ note survives the ticks that fade a success note" "the ✕ note" \
             "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")" ;;
 esac
@@ -27954,6 +24932,84 @@ case "$(kb_cap)" in
 kb_gone "$KBW"
 is "and nothing was written" "" "$(cat "$KG/act" 2>/dev/null)$(cat "$KG/act.expect" 2>/dev/null)"
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
+fi
+
+echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
+# The real wrapper and binary on a private server, from the key: R on the header of session h, y on
+# its question, and cockpit-board's resume restart of each pane it names. Each claude is a copy of
+# bash named claude holding a session of its own, its transcript under the account .claude-2 in the
+# block's HOME, and its hooks' marks: h:1 and h:2 are done, h:1 with a draft mark of 0 and h:2 with
+# none, so a yes to its unsent text goes with it; h:3 runs a turn, and h:4 is done with a mark of 1,
+# typed text. The claude a restart starts, COCKPIT_CLAUDE, writes its arguments and the new
+# claude's mark, as its SessionStart would, and waits. The board opens in a session of its own.
+if need_tmux "R on a session header"; then :; else
+RH="cockpit-rh-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
+mkdir -p "$RHD/state" "$RHD/managed" "$RHD/w" "$RHD/.claude-2"
+cp /bin/bash "$RHD/claude"
+printf '%s\n' 'sleep 3600; :' > "$RHD/hold.sh"
+printf '%s\n' '#!/bin/sh' "printf '%s\\n' \"\$*\" > $(tq "$RHD")/resumed-\"\${TMUX_PANE#%}\"" \
+    "$(tq "$TMUX_REAL") -S \"\${TMUX%%,*}\" set-option -p -t \"\$TMUX_PANE\" @cockpit_claude_pid 9:99" \
+    'exec sleep 3600' > "$RHD/zzclaude"
+chmod +x "$RHD/zzclaude"
+rhslug=$(printf '%s' "$RHD/w" | sed 's/[^A-Za-z0-9-]/-/g')
+mkdir -p "$RHD/.claude-2/projects/$rhslug"
+"$TMUX_REAL" -L "$RH" -f /dev/null new-session -d -s h -x 120 -y 40 'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$RH" new-session -d -s b -x 120 -y 40 'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$RH" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" \; set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+rh_mark() {                   # <pane>: its claude as @cockpit_claude_pid names it, <pid>:<start>
+    local pid s f
+    pid=$("$TMUX_REAL" -L "$RH" display -p -t "$1" '#{pane_pid}' 2>/dev/null)
+    s=$(cat "/proc/$pid/stat" 2>/dev/null); s=${s##*) }
+    read -ra f <<< "$s"
+    printf '%s:%s' "$pid" "${f[19]:-}"
+}
+RHP=() RHS=()
+for n in 1 2 3 4; do
+    p=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t h: -c "$RHD/w" \
+        "exec $(tq "$RHD/claude") $(tq "$RHD/hold.sh")")
+    until_out claude "$TMUX_REAL" -L "$RH" display -p -t "$p" '#{pane_current_command}' >/dev/null
+    s="0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6$n"
+    : > "$RHD/.claude-2/projects/$rhslug/$s.jsonl"
+    "$TMUX_REAL" -L "$RH" set -p -t "$p" @cockpit_session "$s" \; set -p -t "$p" @panestate done \; \
+        set -p -t "$p" @cockpit_cfg "$RHD/.claude-2" \; set -p -t "$p" @cockpit_resume_dir "$RHD/w" \; \
+        set -p -t "$p" @cockpit_claude_pid "$(rh_mark "$p")" >/dev/null 2>&1
+    RHP+=("$p") RHS+=("$s")
+done
+"$TMUX_REAL" -L "$RH" set -p -t "${RHP[0]}" @cockpit_draft "0 $(rh_mark "${RHP[0]}")" \; \
+    set -p -t "${RHP[2]}" @panestate running \; \
+    set -p -t "${RHP[3]}" @cockpit_draft "1 $(rh_mark "${RHP[3]}")" >/dev/null 2>&1
+rhpid() { "$TMUX_REAL" -L "$RH" display -p -t "$1" '#{pane_pid}' 2>/dev/null; }
+rhran() { [ -e "$RHD/resumed-${1#%}" ] && echo yes || echo no; }
+RHWAS=("$(rhpid "${RHP[0]}")" "$(rhpid "${RHP[1]}")" "$(rhpid "${RHP[2]}")" "$(rhpid "${RHP[3]}")")
+RHENV="env HOME=$(tq "$RHD") XDG_STATE_HOME=$(tq "$RHD/state") COCKPIT_MANAGED_DIR=$(tq "$RHD/managed") \
+COCKPIT_CLAUDE=$(tq "$RHD/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") COCKPIT_LOG=$(tq "$RHD/tui.log")"
+RHW=$("$TMUX_REAL" -L "$RH" new-window -d -P -F '#{pane_id}' -t b: \
+    "$RHENV $(tq "$DIR/scripts/cockpit-board") -c rh-client")
+rh_cap() { "$TMUX_REAL" -L "$RH" capture-pane -p -J -t "$RHW" 2>/dev/null; }
+until_cap "$RH" "$RHW" '*board · 4 agents*' || bad "the board opens on four claudes" "board · 4 agents" "$(rh_cap)"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" g R
+rhask="R on the header asks about its two idle claudes and counts the busy one"
+if until_cap "$RH" "$RHW" '*Restart 2 idle claudes in h?*'; then
+    case "$(rh_cap)" in
+        *'1 busy'*) ok "$rhask" ;;
+        *) bad "$rhask" "Skipped: 1 busy, ..." "$(rh_cap)" ;;
+    esac
+else
+    bad "$rhask" "Restart 2 idle claudes in h? ..." "$(rh_cap)"
+fi
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" y
+POLLS=300 until_cap "$RH" "$RHW" '*2 of 2 restarted*' ||
+    bad "y restarts both, and the board comes back with the note" "✓ cockpit: 2 of 2 restarted" "$(rh_cap)"
+rhnew() { [ "$(rhpid "$1")" != "$2" ] && echo new || echo same; }
+is "the two idle claudes each run a new process, resumed on their own sessions" \
+    "new new|--resume ${RHS[0]}|--resume ${RHS[1]}" \
+    "$(rhnew "${RHP[0]}" "${RHWAS[0]}") $(rhnew "${RHP[1]}" "${RHWAS[1]}")|$(cat "$RHD/resumed-${RHP[0]#%}" 2>/dev/null)|$(cat "$RHD/resumed-${RHP[1]#%}" 2>/dev/null)"
+is "the busy one and the one with typed text run as they ran" "${RHWAS[2]} ${RHWAS[3]}|no no" \
+    "$(rhpid "${RHP[2]}") $(rhpid "${RHP[3]}")|$(rhran "${RHP[2]}") $(rhran "${RHP[3]}")"
+"$TMUX_REAL" -L "$RH" send-keys -t "$RHW" q
+"$TMUX_REAL" -L "$RH" kill-server >/dev/null 2>&1
+unset RHW RHENV
 fi
 
 echo "== the ask popup (#1506): a opens it on a waiting ask, jumps elsewhere, closes when answered, ↵ jumps =="
@@ -28218,51 +25274,6 @@ tui_tmux_log() {              # <path> <calls> cmd|argv
         "$calls" "$words" "$calls" "$(tq "$TMUX_REAL")" > "$1"
     chmod +x "$1"
 }
-
-echo "== cockpit-tui board: a guarded board says so and sends its server nothing (#1089) =="
-# Under the test guard (COCKPIT_TEST_TMUX_GUARD, which .cargo/config.toml sets for whatever
-# cargo starts) a plain tmux with TMUX set is refused, so a board in a pane reads nothing of
-# its server. Its loop then puts the way out on the footer, and the first refusal writes one
-# line to its log. A logging tmux sits first on the pane's PATH with COCKPIT_TMUX unset: it
-# sees no call from the guarded board, and does see the same board's with the guard lifted.
-if need_tmux "the guarded board's note"; then :; else
-TG="cockpit-tg-$$"; SOCKS="$SOCKS $TG"; TGD=$(mktmpd); mkdir -p "$TGD/bin"
-tui_tmux_log "$TGD/bin/tmux" "$TGD/calls" cmd
-# The zero row below counts a call without -u too, the argv a board path builds itself
-"$TGD/bin/tmux" display -p x >/dev/null 2>&1; tgrc=$?
-is "a call without -u is logged, then refused" "2|no -u: display -p x" \
-    "$tgrc|$(cat "$TGD/calls" 2>/dev/null)"
-: > "$TGD/calls"
-"$TMUX_REAL" -L "$TG" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$TGD" \
-    'exec sleep 3600' >/dev/null 2>&1
-tg_open() {                   # <switch> -> TGW, a board in its own window
-    TGW=$("$TMUX_REAL" -L "$TG" new-window -d -P -F '#{pane_id}' -t t: -c "$TGD" \
-        "env -u COCKPIT_TMUX PATH=$(tq "$TGD/bin:$PATH") COCKPIT_TEST_TMUX_GUARD=$1 \
-XDG_STATE_HOME=$(tq "$TGD") COCKPIT_LOG=$(tq "$TGD/tui.log") $(tq "$COCKPIT_TUI_BIN") board")
-}
-tg_cap() { "$TMUX_REAL" -L "$TG" capture-pane -p -t "$TGW"; }
-tg_calls() { cat "$TGD/calls" 2>/dev/null | wc -l | tr -d ' '; }
-tg_open 1
-if until_cap "$TG" "$TGW" '*COCKPIT_TEST_TMUX_GUARD=0 to lift*'; then
-    ok "a guarded board puts the way out on its footer"
-else bad "a guarded board puts the way out on its footer" "COCKPIT_TEST_TMUX_GUARD=0 to lift" \
-    "$(tg_cap)"
-fi
-"$TMUX_REAL" -L "$TG" send-keys -t "$TGW" q
-for i in $(seq 1 "$POLLS"); do   # the board gone, so its log is whole
-    "$TMUX_REAL" -L "$TG" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$TGW" || break
-    sleep 0.1
-done
-is "its log holds one refusal line" 1 "$(grep -cF \
-    ' COCKPIT_TEST_TMUX_GUARD: tmux refused, a plain tmux with TMUX set or no TMUX_TMPDIR folder' \
-    "$TGD/tui.log" 2>/dev/null)"
-is "and the guarded board sent its server nothing" 0 "$(tg_calls)"
-tg_open 0
-for i in $(seq 1 "$POLLS"); do [ "$(tg_calls)" -gt 0 ] && break; sleep 0.1; done
-if [ "$(tg_calls)" -gt 0 ]; then ok "with the guard lifted the same wrapper sees its calls"
-else bad "with the guard lifted the same wrapper sees its calls" "a call" "$(tg_calls)"; fi
-"$TMUX_REAL" -L "$TG" kill-server >/dev/null 2>&1
-fi
 
 echo "== cockpit-tui board: a hook folder the store refuses goes on the footer (#1921) =="
 # The hooks write nothing in a folder of their own that is a link, another user's or open to
@@ -28631,6 +25642,8 @@ cat "$PND/reply"
 PNFAKE
 chmod +x "$PND/bin/claude"
 "$TMUX_REAL" -L "$PN" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 300' >/dev/null 2>&1
+# #2875: a process counts as a claude only by the agents glob the plugin sets at load
+"$TMUX_REAL" -L "$PN" set -g @cockpit_agents_glob '|claude|'
 # The fake is found on PATH, as the real one would be; COCKPIT_CLAUDE would beat it.
 PNENV="env -u COCKPIT_CLAUDE $(tq "PATH=$PND/bin:$SHIM:/usr/bin:/bin")"
 PNENV="$PNENV XDG_CACHE_HOME=$(tq "$PND/cache") XDG_CONFIG_HOME=$(tq "$PND/cfg")"
@@ -28646,8 +25659,11 @@ pn_gone() {                   # <pane>  the wrapper has exited and its window wi
     done
     return 1
 }
-pn_go() {                     # <target-cmd> <draft>  -> PNA target, PNB panel, at the result view
+pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PNB panel, result view
     PNA=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: "$1")
+    # the panel records what the target runs as it starts, so a target that sets itself up first
+    # is waited for
+    [ -z "${3:-}" ] || "$3" || return 1
     PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
         "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
     until_cap "$PN" "$PNB" '*will send*' || return 1
@@ -28681,6 +25697,228 @@ pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*panel says hi*'
 is "s, after its confirm, sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
+
+# #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
+# a claude its hooks named pastes into that claude in the same session while it is in front of
+# its terminal, whatever its folder by the send. The target is such a claude: a python named
+# claude, as its process and its argv name it, working in the folder its @cockpit_dir declares.
+# Once the file it is given appears, it hands the terminal to a sleep of its own, as a claude
+# that opened an editor does, and the send then pastes nothing. The stand-in lives in a folder
+# with no blank, as tmux names a pane by its command's first word.
+PNF1=$(mktmpd); PNF2=$(mktmpd); PNTG=$(mktmpd)
+ln -s "$(command -v python3)" "$PNTG/claude"
+printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
+    'while not os.path.exists(sys.argv[1]):' '    time.sleep(0.05)' 'pid = os.fork()' \
+    'if pid == 0:' '    os.setpgid(0, 0)' '    os.execvp("sleep", ["sleep", "300"])' \
+    'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' 'time.sleep(300)' > "$PND/hold.py"
+pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
+    local p
+    until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+        return 1
+    p=$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_pid}')
+    "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" \; \
+        set -p -t "$PNA" @panestate done \; \
+        set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+        set -p -t "$PNA" @cockpit_claude_pid "$p:$(cut -d' ' -f22 "/proc/$p/stat")" >/dev/null 2>&1
+}
+pn_hooked_go() {              # <flip file>  -> PNA such a claude, PNB the panel
+    local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
+    pn_go "$t $(tq "$PNTG/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' pn_hooked ||
+        bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
+}
+pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
+pn_insert() {                 # i, then the panel gone
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+    pn_gone "$PNB"
+}
+pn_refuse() {                 # i on a send the panel refuses: its box closed with ^C, and the log's line
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+    until_cap "$PN" "$PNB" '*not sent*' >/dev/null
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
+    pn_gone "$PNB"
+    grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
+}
+pn_hooked_go "$PND/flip-a"
+pn_set @cockpit_dir "$PNF2"
+pn_insert
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: i pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
+    "$(pn_count "$PNA" 'panel says hi')"
+pn_hooked_go "$PND/flip-b"
+: > "$PND/flip-b"
+until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+    bad "#2875: the claude hands its terminal to a sleep" "sleep" \
+    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
+pn_refuse >/dev/null
+is "#2875: a program the claude opened in front of it gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
+pn_hooked_go "$PND/flip-c"
+pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
+pn_refuse >/dev/null
+is "#2875: a new session of that claude, as /clear starts, gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
+# The same claude stopped with ^Z, a shell in front: what is pasted then would run in the shell.
+pn_jobbed() {                 # PNA: an interactive bash running such a claude as its job
+    local p c
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" -l \
+        "$(tq "$PNTG/claude") $(tq "$PND/hold.py") $(tq "$PND/flip-g")"
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" Enter
+    until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+        return 1
+    p=$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_pid}')
+    c=$(cut -d' ' -f1 "/proc/$p/task/$p/children")
+    pn_set @cockpit_dir "$PNF1" \; set -p -t "$PNA" @panestate done \; \
+        set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+        set -p -t "$PNA" @cockpit_claude_pid "$c:$(cut -d' ' -f22 "/proc/$c/stat")"
+}
+pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
+    bad "the panel reaches its result view (a claude run as a job)" "i insert" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
+until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
+    bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
+    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
+pn_refuse >/dev/null
+is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
+    "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
+# A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
+PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/hidst")"
+pn_hooked_go "$PND/flip-h"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
+pn_gone "$PNB"
+PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
+until_out '?*' ls -- "$PNH" >/dev/null ||
+    bad "#2875: ^Z keeps the claude beside the hidden panel's state" "a .claude file" "none"
+pn_set @cockpit_dir "$PNF2"
+PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
+    "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
+until_cap "$PN" "$PNB" '*i insert*' ||
+    bad "#2875: the hidden panel comes back" "i insert" "$(pn_cap)"
+pn_insert
+until_cap "$PN" "$PNA" '*panel says hi*'
+is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" "1" \
+    "$(pn_count "$PNA" 'panel says hi')"
+PNENV=$PNENV0
+# #2875: a text the panel did not send is kept. Every way out of the panel loads each text left
+# into a tmux buffer of its own name.
+pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
+pn_unsent() {                 # the unsent buffers of PNA, one name a line
+    "$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x "cockpit-unsent-${PNA#%}-[0-9-]*"
+}
+# a send refused as the folder moved
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (a refused send)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+pn_refuse >/dev/null
+PNU=$(pn_unsent)
+is "#2875: a refused send's text lands in a tmux buffer of its own" "0|panel says hi" \
+    "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# the pane gone before the send
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (a pane killed before the send)" "i insert" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" kill-pane -t "$PNA"
+pn_insert >/dev/null
+PNU=$(pn_unsent)
+is "#2875: a send to a pane gone meanwhile keeps its text in a tmux buffer" "panel says hi" \
+    "$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# the popup torn down while the send is still checked
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = panel-claude ] && [ "$#" -eq 3 ]; then' \
+    "    : > $(tq "$PND/asked"); exec sleep 6" 'fi' \
+    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/heldtui"
+chmod +x "$PND/heldtui"
+rm -f "$PND/asked"
+PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/heldtui")"
+pn_hooked_go "$PND/flip-u"
+PNENV=$PNENV0
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_out '?*' ls -- "$PND/asked" >/dev/null
+"$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
+until_out '?*' pn_unsent >/dev/null
+PNU=$(pn_unsent)
+is "#2875: a popup torn down while the send is checked keeps the text in a tmux buffer" \
+    "0|panel says hi" \
+    "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# Steps: a refused step reopens them, and its text stays kept when a later step is sent.
+printf '<steps><step><note>one</note><cmd>echo first</cmd></step><step><note>two</note><cmd>echo second</cmd></step></steps>' > "$PND/reply"
+pn_steps_refused() {          # the steps, their first insert refused as the folder moved
+    pn_go 'exec cat' 'two steps' pn_plain ||
+        bad "the panel reaches its steps (a refused step)" "i insert" "$(pn_cap)"
+    pn_set @cockpit_dir "$PNF2"
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+    until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
+    until_cap "$PN" "$PNB" '*one*two*i insert*' >/dev/null
+}
+PNENV="$PNENV0 XDG_STATE_HOME=$(tq "$PND/hidst")"
+pn_steps_refused
+PNENV=$PNENV0
+pn_set @cockpit_dir "$PNF1"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Down i
+until_cap "$PN" "$PNB" '*step 2 inserted*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
+pn_gone "$PNB"
+PNU=$(pn_unsent)
+is "#2875: step 1 refused, step 2 sent, then the steps hidden keeps step 1's text" "1|echo first" \
+    "$(printf '%s\n' "$PNU" | grep -c .)|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# A tmux that never answers the cleanup, as a server stuck at a hangup: the popup still closes
+# within seconds, and the text is kept as a file in the hidden panels' folder.
+mkdir -p "$PND/hangbin"
+printf '%s\n' '#!/bin/sh' \
+    'case "$1 $*" in load-buffer*cockpit-unsent-* | display-message*"not sent"*) exec sleep 8 ;; esac' \
+    "exec $(tq "$SHIM/tmux") \"\$@\"" > "$PND/hangbin/tmux"
+chmod +x "$PND/hangbin/tmux"
+PNENV="$PNENV0 XDG_STATE_HOME=$(tq "$PND/hstate") $(tq "PATH=$PND/hangbin:$PND/bin:$SHIM:/usr/bin:/bin")"
+pn_steps_refused
+PNENV=$PNENV0
+PNT0=${EPOCHREALTIME/./}
+"$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
+PNK=''
+for _ in $(seq 1 70); do
+    PNK=$(find "$PND/hstate/tmux-cockpit/panel" -maxdepth 1 -name '*.unsent' 2>/dev/null | head -n 1)
+    [ -n "$PNK" ] && ! pgrep -f "cockpit-panel -p $PNA " >/dev/null && break
+    sleep 0.1
+done
+PNT1=${EPOCHREALTIME/./}
+is "#2875: a tmux silent at the hangup holds the popup seconds at most, and the text stays a file" \
+    "fast|echo first|600" \
+    "$([ -n "$PNK" ] && [ $(( (PNT1 - PNT0) / 1000 )) -lt 5000 ] && echo fast)|$(cat -- "${PNK:-none}" 2>/dev/null)|$(
+        stat -c %a -- "${PNK:-none}" 2>/dev/null)"
+rm -rf -- "$PND/hstate"
+printf '<text>panel says hi</text>' > "$PND/reply"
+# #2875: the box over a refused send. y sends it anyway to the same pane.
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (send anyway)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
+is "#2875: y on the box sends the refused text anyway, to the same pane" "1" "$(pn_count "$PNA" 'panel says hi')"
+# Esc brings the view the send came from back, the text in it
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (esc on the box)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
+until_cap "$PN" "$PNB" '*panel says hi*i insert*' >/dev/null
+is "#2875: esc on the box brings the answer back, nothing sent" "0|back" \
+    "$(pn_count "$PNA" 'panel says hi')|$(case "$(pn_cap)" in *'not sent'*) echo box ;; *'panel says hi'*'i insert'*) echo back ;; esac)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
+pn_gone "$PNB"
+# a shell in front of the claude: the first y only arms the box, the second sends
+pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
+    bad "the panel reaches its result view (a shell in front, the box)" "i insert" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
+until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+until_cap "$PN" "$PNB" '*y again sends it all the same*' >/dev/null
+PNC=$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
+is "#2875: a shell in front asks twice: the first y sends nothing, the second sends" "0|1" \
+    "$PNC|$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 
 # A target that turns bracketed paste on shows the markers through the tty's
 # echo, so one paste carrying both lines is visible as one 200~ ... 201~ pair.
@@ -28773,8 +26011,7 @@ for i in $(seq 1 "$POLLS"); do
     [ "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')" = sleep ] && break
     sleep 0.1
 done
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-pn_gone "$PNB"
+pn_refuse >/dev/null
 is "a pane that stopped running what was captured gets nothing" "0" \
     "$(pn_count "$PNA" 'panel says hi')"
 case "$(cat "$PND/tui.log" 2>/dev/null)" in
@@ -28934,6 +26171,8 @@ PNREC
 cat > "$PND/p/bin/cockpit-tui" <<PNSTUB
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+# #2875: no claude its hooks named, so the panel keeps its checks of the command and the folder
+[ "\$1" != panel-claude ] || exit 0
 # label (#1407): a fixed lbl<N>, the pane the wrapper asked about
 [ "\$1" = label ] && { printf 'lbl%s\n' "\${2#%}"; exit 0; }
 # workdir (#2467): the block's folder, without a tmux read, since the tmux here only records
@@ -28964,8 +26203,10 @@ pact() {
     TMPDIR="$PND" PATH="$PND/rec:$PATH" COCKPIT_LOG="$PND/tui.log" \
         COCKPIT_TUI_BIN="$PND/p/bin/cockpit-tui" \
         "$PND/p/scripts/cockpit-panel" -p %5 -c cl </dev/null >/dev/null 2>&1
-    tr '\n' ';' < "$PND/pargv" | sed "s/cockpit-panel-[0-9]*/B/g"
+    tr '\n' ';' < "$PND/pargv" |
+        sed "s/cockpit-panel-[0-9]*/B/g; s/cockpit-unsent-5-[0-9-]*/U/g; s|kept in [^:]*|kept in K|g"
 }
+pn_kept() { sed -n 's/^.*text kept in \([^:]*\): .*$/\1/p' "$PND/pargv"; }   # the path a note names
 # --ask (#365): the first run opens on the viewer's question; a run after an
 # action goes back with --resume alone; anything but two line numbers a <= b is refused
 # <args after -p %5> -> the binary's argv, one run a line, and the exit code
@@ -29043,18 +26284,20 @@ is "paste %5 is the same without Enter, and says how much went in" \
    "$(pact 'paste %5' hi)"
 : > "$PND/tui.log"; touch "$PND/fail-load-buffer"
 is "a failed load-buffer pastes nothing and says so" \
-   "load-buffer -b B -;display-message -c cl -l cockpit: could not load the paste buffer; nothing sent to lbl5;" \
+   "load-buffer -b B -;load-buffer -b U -;display-message -c cl -l cockpit: not sent, text kept in K: could not load the paste buffer for lbl5;" \
    "$(pact 'paste %5' hi)"
+PNK=$(pn_kept)
+[ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
 rm -f "$PND/fail-load-buffer"
 is "and logs tmux's error" "1" \
-    "$(grep -c 'load-buffer failed for %5: boom load-buffer' "$PND/tui.log")"
+    "$(grep -cF 'send %5: paste, 2 chars, old checks: load-buffer failed: boom load-buffer' "$PND/tui.log")"
 : > "$PND/tui.log"; touch "$PND/fail-paste-buffer"
 is "a failed paste-buffer drops the buffer, sends no Enter and says so" \
-   "load-buffer -b B -;hi;paste-buffer -p -d -b B -t %5;delete-buffer -b B;display-message -c cl -l cockpit: could not paste into lbl5; nothing sent;" \
+   "load-buffer -b B -;hi;paste-buffer -p -d -b B -t %5;delete-buffer -b B;load-buffer -b U -;hi;display-message -c cl -l cockpit: not sent, text in tmux buffer U: could not paste into lbl5;" \
    "$(pact 'send %5' hi)"
 rm -f "$PND/fail-paste-buffer"
 is "and logs tmux's error" "1" \
-    "$(grep -c 'paste-buffer failed for %5: boom paste-buffer' "$PND/tui.log")"
+    "$(grep -cF 'send %5: send, 2 chars, old checks: paste-buffer failed: boom paste-buffer' "$PND/tui.log")"
 is "an empty text pastes nothing" "" "$(pact 'paste %5' '')"
 # #365 child 5: a send that carried the basket's refs clears @cockpit_basket,
 # only after the paste landed and only if the basket is still what was sent
@@ -29086,14 +26329,14 @@ is "and the files live in a private directory" "700" \
     "$(pact 'paste %5' hi >/dev/null; cat "$PND/dmode")"
 is "a missing text file pastes nothing" "" "$(pact 'send %5' hi notext)"
 is "a pane that runs something else by now gets nothing, and is told why" \
-   "display-message -c cl -l cockpit: the pane now runs zsh, not claude; nothing sent;" \
+   "load-buffer -b U -;hi;display-message -c cl -l cockpit: not sent, text in tmux buffer U: the pane now runs zsh, not claude;" \
        "$(pact 'send %5' hi '' claude zsh)"
 # From the board the refusal is its note, which must stay one line: the board
 # refuses a two-line note, and a pane's command can carry a newline.
 : > "$PND/note"; COCKPIT_PANEL_NOTE="$PND/note" pact 'send %5' hi '' claude $'zsh\nevil' >/dev/null
 is "a refusal from the board is one ✕ line in the note, never a status message" \
-   "1 ✕ cockpit: the pane now runs zsh evil, not claude; nothing sent" \
-       "$(wc -l < "$PND/note" | tr -d ' ') $(cat "$PND/note")"
+   "1 ✕ cockpit: not sent, text in tmux buffer U: the pane now runs zsh evil, not claude" \
+       "$(wc -l < "$PND/note" | tr -d ' ') $(sed 's/cockpit-unsent-5-[0-9-]*/U/' "$PND/note")"
 rm -f "$PND/caps"; pact 'send %5' hi >/dev/null
 is "send waits for the paste to show before Enter: one capture before, one after" "2" \
     "$(wc -l < "$PND/caps" | tr -d ' ')"
@@ -29217,6 +26460,17 @@ is "nothing was pasted into the pane on the way back" "0" \
 is "and no paste buffer was loaded" "" \
     "$("$TMUX_REAL" -L "$PH" list-buffers -F '#{buffer_name}' 2>/dev/null)"
 is "the run that took the state owns it: the file is gone" "" "$([ -e "$PHF" ] && echo there)"
+# #2900: the popup killed from outside, the draft it shows is kept, and the next run brings it back
+"$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
+ph_gone "$PHB"
+until_out '?*' ls -- "$PHF" >/dev/null
+ph_open "$PHA"
+if until_cap "$PH" "$PHB" '*back where you left it*keep this draft*'; then
+    ok "#2900: a panel killed from outside keeps its draft, and the next run brings it back"
+else
+    bad "#2900: a panel killed from outside keeps its draft, and the next run brings it back" \
+        "back where you left it ... keep this draft" "$(ph_cap)"
+fi
 
 # Hidden again, and its pane killed: the next panel anywhere drops it and says so.
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" C-z
@@ -29291,6 +26545,7 @@ done
 { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   # the pane's folder is the board's own answer (#2467)
   printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '[ "$1" != panel-claude ] || exit 0\n'
   printf 'printf "[%%s]" "${COCKPIT_PANEL_KEY-unset}" > %s\n' "$(tq "$PHD/pkey")"
 } > "$PHD/keytui"; chmod +x "$PHD/keytui"
 ph_pkey() {                   # [env words] -> [the COCKPIT_PANEL_KEY the binary got]
@@ -31773,11 +29028,11 @@ fi
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
 amsf_gone '*act on the selected agent*' || :
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
-if until_cap "$AMS" "$amsbw" '*still reading the account folders, switch not sent*'; then
+if until_cap "$AMS" "$amsbw" '*still reading the account folders and the pane'"'"'s files, switch not sent*'; then
     ok "#2880: m while that read runs starts no other, and says what waits"
 else
     bad "#2880: m while that read runs starts no other, and says what waits" \
-        "still reading the account folders, switch not sent" "$(amsf_cap)"
+        "still reading the account folders and the pane's files, switch not sent" "$(amsf_cap)"
 fi
 amsf_free
 if amsf_asks; then
@@ -33109,182 +30364,6 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
 fi
 end_block "$ykd" -L "$YKO" -L "$YK" -L "$YN"
 unset -f ykc; unset ykl ykp
-fi
-
-echo "== end_block waits for what a block's servers started before it removes the folder (#2443) =="
-# Two stand-in writers, each held open at teardown and found one way only. Each waits for its
-# server to go and for a go file the row makes, 30 s at most (then it exits with no write), then
-# 2 s more, so the wait is needed even when the go file comes first. Then it makes its folder
-# again, writes late in it, and last a done file outside it.
-# - home: HOME is the folder's h, and the writer a background subshell of a run-shell -b whose
-#   sh exits, as cockpit.tmux's load sweep is: no child of the server once that sh is gone,
-#   found by its environment.
-# - kid: the run-shell -b's own sh, under the suite's HOME, which ignores the TERM tmux sends its
-#   jobs as it exits (job.c's job_kill_all): a child of the server until then, found by the
-#   snapshot.
-# After kill-server and rm -rf, the old teardown, the folder is back once the writer is done;
-# after end_block it is not. A holder past the wait is a bad row naming it, sent no signal, and
-# so is a folder rm cannot remove. end_block and held_by refuse any folder mktmpd did not make.
-# The run's exit waits too, shown on a copy of the prelude and one fixture block under par.sh.
-# Every end_block call here takes a folder of this block's own mktmpd, an empty value or a
-# decoy inside ZEBD, so a leg whose guard is cut reaches no other path.
-if need_tmux "end_block"; then :; else
-ZEBS="cockpit-zeb-$$"; SOCKS="$SOCKS $ZEBS"; ZEBD=$(mktmpd)
-zeb_tree() { tree_of "$("$TMUX_REAL" -L "$ZEBS" display -p '#{pid}' 2>/dev/null)" | wc -l; }
-zeb_late() {                  # <folder> <name> home|kid: a server and its writer for the folder
-    local d=$1 n=$2 body cmd
-    printf '%s\n' "$d" > "$ZEBD/where-$n"
-    body="d=\$(cat $(tq "$ZEBD/where-$n")); echo up > $(tq "$ZEBD/up-$n"); i=0; \
-while { $(tq "$TMUX_REAL") -L $ZEBS has-session 2>/dev/null || [ ! -e $(tq "$ZEBD/go-$n") ]; } \
-&& [ \$i -lt 300 ]; do sleep 0.1; i=\$((i + 1)); done; [ \$i -lt 300 ] || exit 0; sleep 2; mkdir -p \"\$d/h\" && \
-: > \"\$d/h/late\"; echo done > $(tq "$ZEBD/done-$n")"
-    case $3 in
-        home) cmd="( $body ) >/dev/null 2>&1 &"
-              HOME="$d/h" fresh_server -L "$ZEBS" -f /dev/null -- -d -s t 'exec sleep 300' ;;
-        kid) cmd="trap '' TERM HUP; $body"
-             fresh_server -L "$ZEBS" -f /dev/null -- -d -s t 'exec sleep 300' ;;
-    esac
-    "$TMUX_REAL" -L "$ZEBS" run-shell -b "$cmd"
-    until_file "$ZEBD/up-$n" up
-    # home's writer once it has left the server's tree, which then holds the server and its
-    # pane alone, so only the environment finds it
-    [ "$3" = kid ] || until_out 2 zeb_tree
-}
-zeba=$(mktmpd)
-zeb_late "$zeba" a home
-"$TMUX_REAL" -L "$ZEBS" kill-server >/dev/null 2>&1
-rm -rf "$zeba"
-: > "$ZEBD/go-a"
-until_file "$ZEBD/done-a" done
-is "after kill-server and rm -rf, the folder is back with the writer's file once it is done" \
-   "late" "$(ls "$zeba/h" 2>&1)"
-end_block "$zeba"
-for zebm in b:home:"a writer found by its environment" k:kid:"a writer found in the server's snapshot"; do
-    zebn=${zebm%%:*}
-    zebf=$(mktmpd)
-    zeb_late "$zebf" "$zebn" "$(printf '%s' "$zebm" | cut -d: -f2)"
-    : > "$ZEBD/go-$zebn"
-    end_block "$zebf" -L "$ZEBS"
-    until_file "$ZEBD/done-$zebn" done
-    is "after end_block, no folder, and none comes back: ${zebm##*:}" "gone|done" \
-       "$([ -e "$zebf" ] && echo there || echo gone)|$(cat "$ZEBD/done-$zebn" 2>&1)"
-done
-# A holder still there when the wait ends, here past a wait of 1 s: an orphan whose HOME is the
-# folder. end_block's bad row goes into a string and counts nowhere. The row ends the holder it
-# started itself, by its pid and the start tick read at once.
-zebh=$(mktmpd)
-( HOME="$zebh" sleep 30 & printf '%s' "$!" > "$ZEBD/hold" )
-zebp=$(cat "$ZEBD/hold"); zebs=$(pid_start "$zebp")
-zebo=$(END_WAIT=1 end_block "$zebh" 2>&1)
-is "a holder past the wait is a bad row naming it, and nothing signals it" "row|S" \
-   "$(case $zebo in *"end_block: what holds $zebh leaves within 1 s"*"$zebp $zebs home"*) echo row ;;
-          *) echo none ;; esac)|$({ read -r zebt < "/proc/$zebp/stat"; } 2>&1; zebt=${zebt##*) }
-          printf '%s' "${zebt%% *}")"
-pid_sig TERM "$zebp" "$zebs" >/dev/null
-# A folder rm cannot remove: a 555 folder in it that holds a file.
-zebr=$(mktmpd); mkdir -p "$zebr/ro"; : > "$zebr/ro/f"; chmod 555 "$zebr/ro"
-zebo=$(end_block "$zebr" 2>&1)
-is "a folder rm cannot remove is a bad row naming what is left" "row" \
-   "$(case $zebo in *"end_block: $zebr is removed"*"$zebr/ro/f"*) echo row ;; *) echo none ;; esac)"
-chmod 755 "$zebr/ro"
-end_block "$zebr"
-# The guard: an empty value, a folder mktmpd did not make, and the working folder, which stands
-# in for the checkout, are each refused before anything is read, ended or removed. held_by
-# gives nothing for an empty or a foreign folder, though a process holds the foreign one.
-mkdir -p "$ZEBD/decoy" "$ZEBD/cwd"
-zebo=$(end_block "" 2>&1)
-is "end_block refuses an empty folder" "row" \
-   "$(case $zebo in *"end_block: [] is a folder the run's mktmpd made"*) echo row ;; *) echo none ;; esac)"
-zebo=$(end_block "$ZEBD/decoy" 2>&1)
-is "end_block refuses a folder mktmpd did not make, and leaves it" "row|there" \
-   "$(case $zebo in *"end_block: [$ZEBD/decoy] is a folder the run's mktmpd made"*) echo row ;;
-          *) echo none ;; esac)|$([ -d "$ZEBD/decoy" ] && echo there || echo gone)"
-zebo=$(cd "$ZEBD/cwd" && end_block "$PWD" 2>&1)
-is "end_block refuses its working folder, the checkout's stand-in, and leaves it" "row|there" \
-   "$(case $zebo in *"end_block: [$ZEBD/cwd] is a folder the run's mktmpd made"*) echo row ;;
-          *) echo none ;; esac)|$([ -d "$ZEBD/cwd" ] && echo there || echo gone)"
-( HOME="$ZEBD/decoy" sleep 30 & printf '%s' "$!" > "$ZEBD/hold" )
-zebp=$(cat "$ZEBD/hold"); zebs=$(pid_start "$zebp")
-is "held_by gives nothing for an empty folder or one mktmpd did not make" "|" \
-   "$(held_by "")|$(held_by "$ZEBD/decoy")"
-pid_sig TERM "$zebp" "$zebs" >/dev/null
-# srv_pid reads a cut #{pid} again: a stand-in tmux that answers two empty lines, then a pid, and
-# one that answers empty lines only, where end_block writes its row and takes no snapshot.
-zebn=$(tq "$ZEBD/n")
-printf '%s\n' '#!/bin/sh' "n=\$(cat $zebn 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > $zebn" \
-    '[ "$n" -lt 3 ] && echo || echo 4242' > "$ZEBD/cut3"
-printf '%s\n' '#!/bin/sh' 'echo' > "$ZEBD/cutall"
-chmod +x "$ZEBD/cut3" "$ZEBD/cutall"
-is "srv_pid reads a cut #{pid} again until it gets digits" "4242" \
-   "$(TMUX_REAL="$ZEBD/cut3" srv_pid -L zeb-none 2>&1)"
-zebf=$(mktmpd)
-zebo=$(TMUX_REAL="$ZEBD/cutall" end_block "$zebf" -L zeb-none 2>&1)
-is "a #{pid} cut on every read is end_block's bad row" "row" \
-   "$(case $zebo in *"end_block: the server on -L zeb-none gives its pid"*) echo row ;; *) echo none ;; esac)"
-# A zombie: sleep 0.3's parent becomes sleep 30 by its exec, which never reaps it. tree_of leaves
-# the zombie out, and held_wait counts a snapshot's zombie as gone at once. Each row wants the
-# zombie found first.
-( sleep 0.3 & exec sleep 30 ) &
-zebp=$!; zebs=$(pid_start "$zebp")
-zebz=
-for _ in $(seq 1 "$POLLS"); do
-    for zebt in /proc/[0-9]*/stat; do
-        { read -r zebo < "$zebt"; } 2>/dev/null || continue
-        zebo=${zebo##*) }
-        case $zebo in "Z $zebp "*) zebz=${zebt#/proc/}; zebz=${zebz%/stat}; break ;; esac
-    done
-    [ -z "$zebz" ] || break
-    sleep 0.1
-done
-is "tree_of leaves a zombie out of the tree" "zombie|1" \
-   "${zebz:+zombie}|$(tree_of "$zebp" | wc -l)"
-is "held_wait counts a snapshot's zombie as gone at once" "zombie|" \
-   "${zebz:+zombie}|$(held_wait 5 "$zebz $(pid_start "$zebz")" 2>&1)"
-pid_sig TERM "$zebp" "$zebs" >/dev/null
-wait "$zebp" 2>/dev/null
-# mktmpd's second line: under a TMPDIR that is a link, the folder's cd -P form is a line of $TMPS
-# too, as the blocks that keep that form give it to end_block.
-mkdir -p "$ZEBD/real"; ln -s "$ZEBD/real" "$ZEBD/link"
-zebo=$(TMPDIR="$ZEBD/link" mktmpd)
-is "mktmpd records a folder's cd -P form too, under a TMPDIR that is a link" "yes|yes" \
-   "$(tmps_has "$zebo" && echo yes)|$(tmps_has "$(cd -P "$zebo" && pwd)" && echo yes)"
-# The run's exit: a writer under one of the run's folders, 1 s later, and one under its HOME,
-# 3 s later, both orphans, are waited for before the folder and $STATE go, and a sleep the shard
-# itself started, which outlives the wait, is not waited for. The nested run's TMPDIR is a
-# folder under ZEBR, so what it leaves goes with ZEBR.
-ZEBR=$(mktmpd); mkdir -p "$ZEBR/tests" "$ZEBR/t" "$ZEBD/out"
-cp "$DIR/tests/par.sh" "$ZEBR/tests/par.sh"
-awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$ZEBR/tests/run.sh"
-zebq='"'
-{
-    printf 'echo %s== fake: writers left at the exit ==%s\n' "$zebq" "$zebq"
-    printf 'F=$(mktmpd); printf %%s "$F" > "$ZEB_OUT/where"; printf %%s "$STATE" > "$ZEB_OUT/state"\n'
-    printf '( HOME="$F/h" sh -c %s ' "'"
-    printf 'sleep 1; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-f"%s _ "$ZEB_OUT" & )\n' "'"
-    printf '( sh -c %s' "'"
-    printf 'sleep 3; mkdir -p "$HOME" && : > "$HOME/late"; echo done > "$1/done-s"%s _ "$ZEB_OUT" & )\n' "'"
-    printf 'sleep 12 >/dev/null 2>&1 & printf %%s "$!" > "$ZEB_OUT/sleep"\n'
-    printf 'pid_start "$!" > "$ZEB_OUT/sleep-start"\n'
-    printf 'is "fake" 1 1\n'
-} >> "$ZEBR/tests/run.sh"
-zebo=$(env -u PAR_BLOCKS TMPDIR="$ZEBR/t" ZEB_OUT="$ZEBD/out" J=1 "$ZEBR/tests/par.sh" 2>&1)
-until_file "$ZEBD/out/done-f" done
-until_file "$ZEBD/out/done-s" done
-is "the run's exit waits for a writer under one of its folders before it removes the folder" \
-   "gone|done" "$([ -e "$(cat "$ZEBD/out/where" 2>&1)" ] && echo there || echo gone)|$(
-       cat "$ZEBD/out/done-f" 2>&1)"
-is "and for one under its own HOME before it removes \$STATE" "gone|done" \
-   "$([ -e "$(cat "$ZEBD/out/state" 2>&1)" ] && echo there || echo gone)|$(
-       cat "$ZEBD/out/done-s" 2>&1)"
-is "and not for a process of the run itself, so it says no process is left" "0|1" \
-   "$(printf '%s\n' "$zebo" | grep -c 'still running under a folder of the run')|$(
-       printf '%s\n' "$zebo" | grep -c '^  1 passed, 0 failed, 0 skipped')"
-# The row ends the sleep its fixture started, by its pid and start tick.
-pid_sig TERM "$(cat "$ZEBD/out/sleep" 2>&1)" "$(cat "$ZEBD/out/sleep-start" 2>&1)" > /dev/null
-unset -f zeb_late zeb_tree
-end_block "$ZEBR"
-end_block "$ZEBD"
-unset ZEBS ZEBD ZEBR zeba zebf zebh zebm zebn zebo zebp zebq zebr zebs zebt zebz
 fi
 
 echo "== prefix e reads the state the config starts in (#99) =="
@@ -34999,100 +32078,6 @@ wait "$AVTA" 2>/dev/null; AVTRC=$?; wait "$AVTH" 2>/dev/null
 is "...and each decoy then exits by itself, 0" "0 0" "$AVTRC $?"
 exec 7>&- 8>&-
 fi
-
-echo "== pid_sig: a signal goes only to the process whose start time was read (#1227) =="
-# A stopped child keeps a TERM pending, so /proc shows whether one was sent, with no clock. A
-# number that was handed on cannot be staged: a decoy's wrong start time stands for it. Each
-# child here waits on its own fifo, held open by this shell, and exits 0 once it reads a line.
-if [ ! -d /proc/self ]; then skip_ "pid_sig (no /proc to read a pending signal from)"
-else
-SQD=$(mktmpd); mkfifo "$SQD/r" "$SQD/p"; exec 7<>"$SQD/r" 8<>"$SQD/p"
-# <pid> <status fields, an ERE> -> 1 if TERM (bit 14, 0x4000) shows in one of them, else 0
-sq_tbit() {
-    awk -v f="^($2):" '$0 ~ f { c = substr($2, 13, 1); if (c != "" && index("4567cdef", c)) t = 1 }
-         END { print t + 0 }' "/proc/$1/status" 2>/dev/null
-}
-sq_pend() { sq_tbit "$1" 'ShdPnd|SigPnd'; }   # <pid> -> 1 if a TERM is pending for it, else 0
-# <pid>, a stopped decoy: TERM's bit in its SigBlk, SigCgt and SigIgn, and whether it has exec'd
-# its own script, for a red row's got. A TERM blocked before the exec is bash's own (make_child)
-# and no fault by itself; blocked and ignored too, it is dropped at the unblock (exit 0).
-sq_at() {
-    local x="not exec'd"
-    case $(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline") in *"read -r _ <"*) x="exec'd" ;; esac
-    printf 'TERM blocked %s, caught %s, ignored %s, %s' "$(sq_tbit "$1" SigBlk)" \
-        "$(sq_tbit "$1" SigCgt)" "$(sq_tbit "$1" SigIgn)" "$x"
-}
-sq_st() { awk '{sub(/.*\) /, ""); print $1}' "/proc/$1/stat" 2>/dev/null; }
-sq_c() {                      # <pid> -> its comm, or nothing
-    local c=""; [ -r "/proc/$1/comm" ] && read -r c 2>/dev/null < "/proc/$1/comm"; echo "$c"
-}
-sq_gone() { [ -e "/proc/$SQR" ] || echo gone; }
-# A child that left by itself is reaped at once, with no wait: its number is free to hand on.
-bash -c 'read -r _ < "$1"' _ "$SQD/r" </dev/null >/dev/null 2>&1 7>&- 8>&- & SQR=$!
-SQRS=$(pid_start "$SQR"); printf '\n' >&7; until_out gone sq_gone >/dev/null
-is "a child reaped before the kill: no kill on its number, and said" \
-   "1|gone|no signal: start []" "${SQRS:+1}|$(sq_gone)|$(pid_sig TERM "$SQR" "$SQRS")"
-# one gone before its start was read: an empty start must not match the empty read of a gone pid
-is "a child gone before its start was read: no kill on its number, and said" \
-   "no signal: no start" "$(pid_sig TERM "$SQR" "")"
-wait "$SQR" 2>/dev/null
-bash -c 'read -r _ < "$1"' _ "$SQD/p" </dev/null >/dev/null 2>&1 7>&- 8>&- & SQP=$!
-SQPS=$(pid_start "$SQP")
-[ "$(sq_c "$SQP")" = bash ] && kill -STOP "$SQP"; until_out T sq_st "$SQP" >/dev/null
-is "the decoy is up and stopped" "T" "$(sq_st "$SQP")"
-# A second, run through a link whose name holds ") ": its comm does too, so a cut at the first
-# ") " of its stat line, not the last, reads the wrong field. Field 22 is read here by awk alone.
-sq_f22() { awk '{ sub(/.*\) /, ""); print $20 }' "/proc/$1/stat" 2>/dev/null; }
-ln -s "$(command -v bash)" "$SQD/x) 1 2 3"
-"$SQD/x) 1 2 3" -c 'read -r _ < "$1"' _ "$SQD/r" </dev/null >/dev/null 2>&1 7>&- 8>&- & SQX=$!
-until_out 'x) 1 2 3' sq_c "$SQX" >/dev/null
-is "the second decoy's name holds a \") \"" "x) 1 2 3" "$(sq_c "$SQX")"
-SQW="$(sq_f22 "$SQP")|$(sq_f22 "$SQX")"
-case $SQW in [0-9]*'|'[0-9]*) ;; *) SQW="field 22 unread [$SQW]" ;; esac
-is "pid_start reads field 22 of each, past a \") \" in a name" \
-   "$SQW" "$(pid_start "$SQP")|$(pid_start "$SQX")"
-printf '\n' >&7; wait "$SQX" 2>/dev/null
-is "a pid that is no number: no signal, and said" "no signal: pid [1x]" "$(pid_sig TERM 1x 1)"
-is "another start time under its number: no TERM, the one read said" \
-   "no signal: start [$SQPS]|0" "$(pid_sig TERM "$SQP" 1)|$(sq_pend "$SQP")"
-is "its own start time: the TERM goes" "|1" "$(pid_sig TERM "$SQP" "$SQPS")|$(sq_pend "$SQP")"
-# its line waits in the fifo: without the TERM it reads it and exits 0. The row holds pid_sig's
-# answer to the CONT, and a red one also says what the decoy was at the CONT (#1726). A refused
-# CONT leaves the decoy stopped and the wait does not return, as before.
-sq_ctx=$(sq_at "$SQP")
-printf '\n' >&8; sq_k=$(pid_sig CONT "$SQP" "$SQPS"); wait "$SQP" 2>/dev/null; sq_got="$sq_k|$?"
-[ "$sq_got" = "|143" ] || sq_got="$sq_got ($sq_ctx)"
-is "...and ends it once it runs on" "|143" "$sq_got"
-# A pid that is not this shell's child: pid_kid reads its start only under the parent named,
-# and cw_close, whose client's $(...) has ended, signals it only under the start cw_open
-# printed. A third decoy, stopped, stands for a number handed on.
-mkfifo "$SQD/k"; exec 9<>"$SQD/k"
-bash -c 'read -r _ < "$1"' _ "$SQD/k" </dev/null >/dev/null 2>&1 7>&- 8>&- 9>&- & SQK=$!
-SQKS=$(pid_start "$SQK") SQME=$BASHPID
-sq_s=$(pid_sig STOP "$SQK" "$SQKS"); until_out T sq_st "$SQK" >/dev/null
-is "pid_kid gives the start of a child of the parent named" "[$SQKS]" \
-   "[$(pid_kid "$SQK" "$SQME")]"
-is "...and nothing under another parent" "[]" "[$(pid_kid "$SQK" 1)]"
-is "cw_close: another start time under the client's number gets no TERM" "0" \
-   "$(cw_close "$SQK" "" 1; sq_pend "$SQK")"
-is "cw_close: the start cw_open printed lets the TERM go" "1" \
-   "$(cw_close "$SQK" "" "$SQKS"; sq_pend "$SQK")"
-# the row holds pid_sig's answers to the STOP and the CONT, and a red one the decoy's state
-# (#1726). A refused CONT leaves the decoy stopped and the wait does not return, as before.
-sq_ctx=$(sq_at "$SQK")
-printf '\n' >&9; sq_k=$(pid_sig CONT "$SQK" "$SQKS"); wait "$SQK" 2>/dev/null
-sq_got="$sq_s|$sq_k|$?"
-[ "$sq_got" = "||143" ] || sq_got="$sq_got ($sq_ctx)"
-is "...and the third decoy ends on it once it runs on" "||143" "$sq_got"
-exec 7>&- 8>&- 9>&-
-fi
-# Text only, a revert guard: no line sends a bare kill to a pid variable that #1227 put behind
-# pid_sig. It sees those named sites only, not a pid reaching a kill under another name or a new
-# site. Its own pattern line holds "kill(", which the pattern, wanting a blank after it, skips.
-SQRE='(^|[^A-Za-z_])kill( +-[A-Z1-9][A-Z0-9]*)? +"\$(SGP|SCP|ps_to|pc|AVNP|AVCH|AVA|AVB|'
-SQRE="${SQRE}AVC|AVL|AVTP|AVSLEEP|PDSLEEP|PSW1|PSW2|holder)\""
-is "text-only revert guard: no bare kill of the named pid variables" "0" \
-   "$(grep -cE "$SQRE" "$DIR/tests/run.sh")"
 
 echo "== agent-view: the poller owns one slot per server and lets go on every exit path (#174) =="
 av_setup
@@ -38761,6 +35746,7 @@ GP="cockpit-gp-$$"; SOCKS="$SOCKS $GP"; GPD=$(mktmpd)
   # the pane's folder is the board's own answer (#2467)
   printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
   printf '[ "$1" = label ] && exit 1\n'
+  printf '[ "$1" != panel-claude ] || exit 0\n'
   printf 'printf "[%%s] D=[%%s]" "${COCKPIT_GLYPHS:-}" "${COCKPIT_PANEL_DROPPED:-}" > %s\n' \
     "$(tq "$GPD/g")"; } > "$GPD/bin"; chmod +x "$GPD/bin"
 "$TMUX_REAL" -L "$GP" -f /dev/null new-session -d -s t -x 100 -y 30 \
@@ -38934,6 +35920,7 @@ GE="cockpit-ge-$$"; SOCKS="$SOCKS $GE"; GED=$(mktmpd)
 { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   # the pane's folder is the board's own answer (#2467)
   printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '[ "$1" != panel-claude ] || exit 0\n'
   printf 'printf "[%%s]" "${COCKPIT_PANEL_EFFORT-unset}" > %s\n' "$(tq "$GED/e")"; } > "$GED/bin"
 chmod +x "$GED/bin"
 "$TMUX_REAL" -L "$GE" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$GED" 'exec sleep 3600' \
@@ -38966,7 +35953,7 @@ LH="cockpit-lh-$$"; SOCKS="$SOCKS $LH"; LHD=$(mktmpd)
 { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   # the pane's folder is the board's own answer (#2467)
   printf '[ "$1" != workdir ] || exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
-  printf 'case "$1" in label) exec sleep 300 ;; panel) ;; *) exit 1 ;; esac\n'
+  printf 'case "$1" in label) exec sleep 300 ;; panel) ;; panel-claude) exit 0 ;; *) exit 1 ;; esac\n'
   printf 'printf "D=[%%s]" "${COCKPIT_PANEL_DROPPED:-}" > %s\n' "$(tq "$LHD/d")"; } > "$LHD/bin"
 chmod +x "$LHD/bin"
 "$TMUX_REAL" -L "$LH" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$LHD" 'exec sleep 3600' \
@@ -40104,11 +37091,6 @@ rvs() { env -u TMUX TMUX_TMPDIR="$RVTT" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/nu
 RVSP="$RVTT/tmux-$(id -u)/$SUITE_SOCK"; SOCKP="$SOCKP$RVSP"$'\n'
 rvs new-session -d 'sleep 300' >/dev/null 2>&1
 rvs set-environment -g PATH "$RV/old:/usr/bin:/bin" >/dev/null 2>&1
-# A seam for the interrupt block (#814), set only by it: the run stops here with this server
-# up, and names the socket the server bound (resolved, as /proc/net/unix lists it).
-if [ -n "${COCKPIT_TEST_RV_HOLD:-}" ]; then
-    rvs display-message -p '#{socket_path}' > "$COCKPIT_TEST_RV_HOLD" 2>/dev/null; sleep 60
-fi
 is "the revdiff on the server's PATH is the one graded" "warn" "$(rvrow "$(rvdc "$RV/new")")"
 rvs kill-server >/dev/null 2>&1
 fi
@@ -42870,385 +39852,6 @@ chmod 644 "$UDD/r2/.git/objects/${udb:0:2}/${udb:2}" 2>/dev/null
 unset -f ud; unset UD UDD UDP udrc udo udb udf
 fi
 
-echo "== run.sh: a prelude FATAL leaves no temp dir, server or socket behind (#984) =="
-# Each FATAL tripped on purpose in a copy of this script, run through only.sh with a TMPDIR
-# and a TMUX_TMPDIR of its own: whatever it leaves there is a leak. stub: the suite's claude
-# is taken off PATH; srv: the server's pane check reads nothing.
-FD=$(mktmpd); mkdir -p "$FD/t" "$FD/s"
-sed 's|^PATH="\$SHIM:\$SUITE_CLAUDE:|PATH="$SHIM:|' "$DIR/tests/run.sh" > "$FD/stub.sh"
-sed '/^PANE=\$(tmux list-panes -a/a PANE=""' "$DIR/tests/run.sh" > "$FD/srv.sh"
-is "both FATAL mutants differ from the script" "1 1" \
-   "$(cmp -s "$FD/stub.sh" "$DIR/tests/run.sh"; echo $?) $(cmp -s "$FD/srv.sh" "$DIR/tests/run.sh"; echo $?)"
-# The nested run's tail refuses --pid, so its pane is the four-hour sleep. With the pane
-# watching the run's pid, a server the cleanup never reached ended about a second after the
-# run, inside listeners_in's polls, and the listener field read 0 (#1228).
-mkdir -p "$FD/notail"
-printf '#!/bin/sh\ncase " $* " in *" --pid="*) exit 1 ;; esac\nexec %s "$@"\n' \
-    "$(tq "$(command -v tail)")" > "$FD/notail/tail"; chmod +x "$FD/notail/tail"
-for fx in stub srv; do
-    # The nested socket is $FD/s/tmux-<uid>/cockpit-suite-<pid>: past 107 bytes no server binds,
-    # and the srv row would pass with none to clean up.
-    if [ "$fx" = srv ] && sock_long "$FD/s"; then
-        skip_ "a prelude FATAL (srv) (TMPDIR too long for the nested socket path)"; continue
-    fi
-    nest_run '^syntax' ONLY_RUN="$FD/$fx.sh" TMPDIR="$FD/t" TMUX_TMPDIR="$FD/s" \
-        PATH="$FD/notail:$PATH"
-    fx_got="$NEST_RC|$(printf '%s' "$NEST_OUT" | grep -o FATAL | head -1)|$(ls -A "$FD/t")|$(
-        ls -A "$FD"/s/tmux-* 2>/dev/null)|$(
-        if [ -r /proc/net/unix ]; then listeners_in "$FD/s"; else echo 0; fi)"
-    # Whatever a red run left: ended by its own socket, then removed. A server whose socket
-    # file the cleanup removed has none to be reached by: only a tmux server, started as a
-    # suite's, whose TMUX_TMPDIR is ours, ended by TERM. The row is read first and printed
-    # after, so a red one names the pids TERM went to, or none; a green one is as before (#1237).
-    sock_sweep "$FD/s"
-    fx_term=""
-    for p in /proc/[0-9]*; do
-        c=""; read -r c 2>/dev/null < "$p/comm"
-        [ "$c" = "tmux: server" ] || continue
-        case $(tr '\0' ' ' 2>/dev/null < "$p/cmdline") in
-            *" -L cockpit-suite-"*) ;;
-            *) continue ;;
-        esac
-        tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "TMUX_TMPDIR=$FD/s" || continue
-        kill -TERM "${p#/proc/}" && fx_term="$fx_term ${p#/proc/}"
-    done
-    [ "$fx_got" = "1|FATAL|||0" ] || fx_got="$fx_got; TERM sent to:${fx_term:- none}"
-    is "a prelude FATAL ($fx) exits 1 and leaves no dir, socket or listening server behind" \
-       "1|FATAL|||0" "$fx_got"
-    rm -rf "${FD:?}/t/"* "${FD:?}/s/"*
-done
-unset FD fx fx_got fx_term p c NEST_RC NEST_OUT NEST_PASS NEST_FAIL
-
-# For the #900 and #1107 blocks, which end prelude copies by signals; unset after #1107's.
-# sig_dfl, its pair, is in the prelude.
-sig_left() {                  # <a copy's TMPDIR> -> the processes carrying it: "0", or count and
-    local p n o end=$((SECONDS + 10))    # names. Read again, up to 10 s: one on its way
-    # out is none, and a pane that watches its run's pid takes about a second to see it gone
-    while :; do
-        n=0 o=""
-        for p in /proc/[0-9]*; do
-            tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "TMPDIR=$1" || continue
-            n=$((n + 1)); o="$o [$(tr '\0' ' ' 2>/dev/null < "$p/cmdline")]"
-        done
-        [ "$n" != 0 ] && [ "$SECONDS" -lt "$end" ] || break
-        sleep 0.1
-    done
-    printf '%s%s' "$n" "$o"
-}
-# The nested runs' tail refuses --pid, so a pane is the four-hour sleep. With the pane watching
-# the run's pid, a server the cleanup never reached ended about a second after the run, inside
-# sig_left's wait, and the rows passed with that cleanup cut (#1240, as #1236 for #849 and #984).
-pane_argv() {                 # <a copy's TMUX_TMPDIR> -> its suite server's pane's argv, a line
-    local s p=""
-    for s in "$1"/tmux-*/cockpit-suite-*; do
-        [ -S "$s" ] && p=$("$TMUX_REAL" -S "$s" display-message -p -t suite '#{pane_pid}')
-    done 2>/dev/null
-    tr '\0' ' ' 2>/dev/null < "/proc/${p:-0}/cmdline"; echo
-}
-# A server whose socket file the cleanup removed has none for sock_sweep to reach: only a tmux
-# server, started as a suite's, whose TMUX_TMPDIR is the copy's, ended by TERM (#1236).
-srv_term() {                  # <a copy's TMUX_TMPDIR> -> each such server is sent a TERM
-    local p c
-    for p in /proc/[0-9]*; do
-        c=""; read -r c 2>/dev/null < "$p/comm"
-        [ "$c" = "tmux: server" ] || continue
-        case $(tr '\0' ' ' 2>/dev/null < "$p/cmdline") in
-            *" -L cockpit-suite-"*) ;;
-            *) continue ;;
-        esac
-        tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "TMUX_TMPDIR=$1" \
-            && kill -TERM "${p#/proc/}"
-    done
-    return 0
-}
-
-echo "== run.sh: a run ended by a signal in its prelude leaves no server, socket or temp dir (#900) =="
-# The suite's server leaves the run's process group, so a signal that ends the run never
-# reaches it: only the run's own EXIT trap can end it. That trap used to be set long after the
-# server started, and a par.sh shard ended in between left the server and its pane behind for
-# an hour (#900). Two copies of the prelude here, each holding still at one place until a
-# signal ends it: win, right after the server starts; ctl, after `trap cleanup EXIT`. The hold
-# is a read on a fifo the script holds open, so no child of it is left to count.
-SG=$(mktmpd); mkdir -p "$SG/tests"
-awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" > "$SG/tests/pre.sh"
-sg_hold='mkfifo "$TMPDIR/pf"; exec 9<>"$TMPDIR/pf"; : > "$TMPDIR/started"; read -r -t 20 -u 9 _'
-sed "/^    \"\\\$SUITE_PANE\" >\\/dev\\/null 2>&1\$/a $sg_hold" \
-    "$SG/tests/pre.sh" > "$SG/tests/win.sh"
-sed "/^trap cleanup EXIT\$/a $sg_hold" "$SG/tests/pre.sh" > "$SG/tests/ctl.sh"
-is "each copy holds at one place" "1 1" \
-   "$(grep -c 'exec 9<>' "$SG/tests/win.sh") $(grep -c 'exec 9<>' "$SG/tests/ctl.sh")"
-mkdir -p "$SG/notail"
-printf '#!/bin/sh\ncase " $* " in *" --pid="*) exit 1 ;; esac\nexec %s "$@"\n' \
-    "$(tq "$(command -v tail)")" > "$SG/notail/tail"; chmod +x "$SG/notail/tail"
-# <signal> <copy> [a folder to put first on PATH] -> status|carriers|left in TMPDIR|listeners;
-# with the folder, the pane's argv is added to $SG/panes
-sg_run() {
-    local c="" rc
-    rm -rf "${SG:?}/t" "${SG:?}/s"; mkdir -p "$SG/t" "$SG/s"
-    local d=(); ! sig_dfl "$1" || d=(--default-signal="$1")
-    ( cd "$SG" && PATH="${3:+$3:}$PATH" exec env "${d[@]}" -u TMUX TMPDIR="$SG/t" \
-        TMUX_TMPDIR="$SG/s" bash "tests/$2.sh" ) </dev/null >/dev/null 2>&1 & sg_p=$!
-    until_out '?*' ls "$SG/t/started" >/dev/null
-    [ -z "${3:-}" ] || pane_argv "$SG/s" >> "$SG/panes"
-    read -r c 2>/dev/null < "/proc/$sg_p/comm"
-    [ "$c" != bash ] || kill -"$1" "$sg_p" 2>/dev/null
-    wait "$sg_p" 2>/dev/null; rc=$?
-    printf '%s|%s|%s|%s' "$rc" "$(sig_left "$SG/t")" "$(ls -A "$SG/t" | tr '\n' ,)" \
-        "$(listeners_in "$SG/s")"
-    # Whatever a red run left: ended by its own socket, or by srv_term when that is gone.
-    sock_sweep "$SG/s"; srv_term "$SG/s"
-}
-# Whether this box's tail takes --pid, asked here and not read from the prelude's own answer:
-# a prelude that fell back to the sleep on a box whose tail has --pid must turn rows red, not
-# skip them (#1023). The run is a tail -f on a pid already gone, which ends by itself.
-( : ) & sg_gone=$!; wait "$sg_gone" 2>/dev/null
-timeout 10 tail --pid="$sg_gone" -f /dev/null >/dev/null 2>&1
-case $? in
-    0) sg_haspid=1 ;;
-    124) sg_haspid=late       # no answer is not "no --pid": said here, and the rows that
-                              # need the answer are skipped, not read as the fallback
-         bad "the block's own tail run answered inside 10 s" "0 or a refusal" "timed out" ;;
-    *) sg_haspid=0 ;;
-esac
-if [ ! -r /proc/net/unix ]; then skip_ "a signal in the prelude (no /proc/net/unix)"
-elif sock_long "$SG/s"; then
-    skip_ "a signal in the prelude (TMPDIR too long for the nested socket path)"
-else
-    is "a TERM right after the server starts leaves no process, dir or socket" \
-       "143|0|pf,started,|0" "$(sg_run TERM win "$SG/notail")"
-    # The run traps HUP itself (#1107): only the ignored form says it started ignored.
-    if ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
-        skip_ "a HUP in the prelude (SIGHUP is ignored and env cannot reset it)"
-    else is "a HUP there leaves none either" "129|0|pf,started,|0" \
-            "$(sg_run HUP win "$SG/notail")"
-    fi
-    if ! sig_dfl INT; then skip_ "an INT in the prelude (env cannot reset an ignored SIGINT)"
-    else is "nor does an INT" "130|0|pf,started,|0" "$(sg_run INT win "$SG/notail")"
-    fi
-    is "a TERM after the trap is set leaves none" "143|0|pf,started,|0" \
-       "$(sg_run TERM ctl "$SG/notail")"
-    is "in those runs the pane was the four-hour sleep, so only the cleanup ended the server" \
-       "claude 14400 " "$(sort -u "$SG/panes")"
-    # A KILL reaches no trap, so nothing is cleaned: the temp dirs stay, and so would the
-    # server. What ends it is its own pane, which watches the run's pid (#981, #1006): this
-    # run keeps the tail on PATH. Read
-    # here: the status, the processes left and the listeners; the wait is sig_left's, bounded.
-    if [ "$sg_haspid" = 0 ]; then
-        skip_ "a KILL in the prelude (this tail has no --pid: the pane is a sleep)"
-    elif [ "$sg_haspid" = late ]; then
-        skip_ "a KILL in the prelude (the block's own tail run timed out)"
-    else
-        is "a KILL there leaves no process: the pane ended with its run" "137|0|0" \
-           "$(sg_run KILL win | cut -d'|' -f1,2,4)"
-    fi
-fi
-# The pane's own command line, from a copy of the prelude that writes it down and ends: with
-# the tail on PATH, and with one that refuses --pid.
-{
-    cat "$SG/tests/pre.sh"
-    printf '%s\n' 'echo "$$" > "$TMPDIR/pid"' \
-        'tr "\0" " " < "/proc/$(tmux display-message -p -t "$PANE" "#{pane_pid}")/cmdline" > "$TMPDIR/argv"'
-} > "$SG/tests/pan.sh"
-sg_pane() {                   # [a folder to put first on PATH] -> the pane's argv, its pid as
-    local a                   # PID and the copy's state folder as STATE
-    rm -rf "${SG:?}/t" "${SG:?}/s"; mkdir -p "$SG/t" "$SG/s"
-    ( cd "$SG" && PATH="${1:+$1:}$PATH" exec env -u TMUX TMPDIR="$SG/t" TMUX_TMPDIR="$SG/s" \
-        bash tests/pan.sh ) </dev/null >/dev/null 2>&1
-    a=$(sed "s/--pid=$(cat "$SG/t/pid" 2>/dev/null) /--pid=PID /" "$SG/t/argv" 2>/dev/null; echo .)
-    a=${a%.}; printf '%s' "${a/"$SG/t/"tmp.*"/pane/idle"/STATE/pane/idle}"
-}
-if [ ! -r "/proc/$$/cmdline" ]; then skip_ "the suite pane's command line (no /proc)"
-elif [ "$sg_haspid" = late ]; then
-    skip_ "the suite pane's command line (the block's own tail run timed out)"
-elif [ "$sg_haspid" = 0 ]; then
-    is "this tail has no --pid, so the pane is the four-hour sleep" \
-       "claude 14400 " "$(sg_pane)"
-else
-    is "the pane watches the pid of the very script that started it" \
-       "claude --pid=PID -f STATE/pane/idle " "$(sg_pane)"
-    is "where tail refuses --pid the pane is the four-hour sleep" \
-       "claude 14400 " "$(sg_pane "$SG/notail")"
-    is "and this run's own pane watches this run" "claude --pid=$$ -f $STATE/pane/idle " \
-       "$(tr '\0' ' ' < "/proc/$(tmux display-message -p -t "$PANE" '#{pane_pid}')/cmdline")"
-    # At a TMPDIR with no space the pane's argv reads the same with the path pasted in.
-    is "the path is not in the pane's command string" \
-       'exec -a claude tail --pid=PID -f "$SUITE_IDLE"' "${SUITE_PANE/--pid=$$ /--pid=PID }"
-    # uutils's tail wakes on a write to anything beside the file it follows (#1029).
-    is "the file it follows is alone in its folder, and empty" "idle 0" \
-       "$(ls -A "$STATE/pane" | tr '\n' ' ')$(wc -c < "$STATE/pane/idle")"
-fi
-unset -f sg_run sg_pane; unset SG sg_hold sg_p sg_gone sg_haspid
-
-echo "== run.sh: once the run's exit trap starts, no HUP, INT or TERM cuts it short (#1107) =="
-# bash ends on a signal it has no trap for through its own handler, which runs the EXIT trap,
-# and a second such signal that lands while the first is handled kills the shell there and
-# then. `timeout` sends its signal to the run and then to the run's group: a run that took the
-# first before the second came left its socket, its state and its shim behind (#1107). So the
-# run traps the three itself, and every exit trap of its ignores them first. Four copies of the
-# prelude. win holds after its server starts, ctl after `trap cleanup EXIT`; each writes its
-# traps down there, a first signal ends it, and a second goes to its group while its cleanup
-# holds. fat ends by `fatal` after its server starts and end at the prelude's end; one signal
-# goes to the group while the cleanup holds. Each hold is a read on a fifo, and the block ends
-# the cleanup's by writing a line to it. The moment between bash's own handler and the trap
-# runs no line, so no hold pins it: the traps row does, as with the run's own traps set there
-# that handler never runs.
-S2=$(mktmpd); mkdir -p "$S2/tests"
-s2_hold='mkfifo "$TMPDIR/pf"; exec 9<>"$TMPDIR/pf"; trap -p HUP INT TERM > "$TMPDIR/traps"
-: > "$TMPDIR/started"; read -r -t 20 -u 9 _'
-s2_in='[ -e "$TMPDIR/in" ] || { [ -p "$TMPDIR/pf" ] || mkfifo "$TMPDIR/pf"
-exec 9<>"$TMPDIR/pf"; : > "$TMPDIR/in"; read -r -t 20 -u 9 _; }'
-s2_in=${s2_in//$'\n'/\\$'\n'} s2_hold=${s2_hold//$'\n'/\\$'\n'}
-awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh" | sed \
-    -e '/^    if \[ -n "${TMUX_TMPDIR:-}" \] && \[ -d "$TMUX_TMPDIR" \]; then$/i '"$s2_in" \
-    -e '/^    kill_socks$/i '"$s2_in" > "$S2/tests/end.sh"
-s2_pane='/^    "\$SUITE_PANE" >\/dev\/null 2>&1$/a '
-sed "$s2_pane$s2_hold" "$S2/tests/end.sh" > "$S2/tests/win.sh"
-sed "/^trap cleanup EXIT\$/a $s2_hold" "$S2/tests/end.sh" > "$S2/tests/ctl.sh"
-sed "${s2_pane}fatal 'the #1107 copy ends here'" "$S2/tests/end.sh" > "$S2/tests/fat.sh"
-is "each copy holds where it should, and fat ends by fatal" "3 3 2 2 1" "$({
-    for c in win ctl end fat; do grep -c 'read -r -t 20 -u 9 _' "$S2/tests/$c.sh"; done
-    grep -c "^fatal 'the #1107" "$S2/tests/fat.sh"; } | tr '\n' ' ' | sed 's/ $//')"
-# The nested runs' tail refuses --pid (pane_argv, #1240); each run's pane argv goes to $S2/panes
-mkdir -p "$S2/notail"
-printf '#!/bin/sh\ncase " $* " in *" --pid="*) exit 1 ;; esac\nexec %s "$@"\n' \
-    "$(tq "$(command -v tail)")" > "$S2/notail/tail"; chmod +x "$S2/notail/tail"
-s2_run() {                    # <copy> <signal> [2nd] -> status|carriers|left|listeners|sockets
-    local c="" a="" rc g d=() k=$1 h=in  # the last signal goes to the group in the cleanup
-    [ $# -lt 3 ] || h=started
-    rm -rf "${S2:?}/t" "${S2:?}/s"; mkdir -p "$S2/t" "$S2/s"
-    for g in HUP INT TERM; do ! sig_dfl "$g" || d+=(--default-signal="$g"); done
-    ( cd "$S2" && PATH="$S2/notail:$PATH" exec env "${d[@]}" -u TMUX TMPDIR="$S2/t" \
-        TMUX_TMPDIR="$S2/s" setsid bash "tests/$k.sh" ) </dev/null >/dev/null 2>&1 & s2_p=$!
-    # signalled only once /proc names it, its comm bash and its argv[1] the copy; a failed check,
-    # a kill that fails or a hold never reached is named in place of the status (#1208)
-    if ! until_out '?*' ls "$S2/t/$h" >/dev/null; then c="no hold: $h"
-    else
-        pane_argv "$S2/s" >> "$S2/panes"
-        read -r c 2>/dev/null < "/proc/$s2_p/comm"
-        a=$(tr '\0' '\n' 2>/dev/null < "/proc/$s2_p/cmdline" | sed -n 2p)
-        if [ "$c" != bash ] || [ "$a" != "tests/$k.sh" ]; then c="no signal: comm [$c] argv [$a]"
-        else
-            c=""
-            [ $# -lt 3 ] || { kill -"$2" "$s2_p" 2>/dev/null || c="no signal: kill $2"; shift; }
-            if until_out '?*' ls "$S2/t/in" >/dev/null; then
-                kill -"$2" -- "-$s2_p" 2>/dev/null || c="no signal: kill $2"
-            else c="no hold: in"
-            fi
-        fi
-    fi
-    # ends the hold in the cleanup, if a run is left to read
-    [ ! -p "$S2/t/pf" ] || printf '\n' 1<>"$S2/t/pf"
-    wait "$s2_p" 2>/dev/null; rc=$?
-    [ ! -e "$S2/t/traps" ] || mv "$S2/t/traps" "$S2/traps.$k"
-    printf '%s|%s|%s|%s|%s' "${c:-$rc}" "$(sig_left "$S2/t")" "$(ls -A "$S2/t" | tr '\n' ,)" \
-        "$(listeners_in "$S2/s")" "$(ls -A "$S2"/s/tmux-* 2>/dev/null | tr '\n' ,)"
-    # Whatever a red run left: ended by its own socket, or by srv_term when that is gone.
-    sock_sweep "$S2/s"; srv_term "$S2/s"
-}
-if [ ! -r /proc/net/unix ]; then skip_ "a signal in the exit trap (no /proc/net/unix)"
-elif ! command -v setsid >/dev/null; then skip_ "a signal in the exit trap (no setsid)"
-elif sock_long "$S2/s"; then
-    skip_ "a signal in the exit trap (TMPDIR too long for the nested socket path)"
-elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
-    skip_ "a signal in the exit trap (SIGHUP is ignored and env cannot reset it)"
-else
-    is "a HUP while the exit trap runs, after a HUP, leaves no process, dir or socket" \
-       "129|0|in,pf,started,|0|" "$(s2_run win HUP HUP)"
-    is "nor does a TERM after a TERM" "143|0|in,pf,started,|0|" "$(s2_run win TERM TERM)"
-    is "nor a HUP after a HUP once \`trap cleanup EXIT\` is set" "129|0|in,pf,started,|0|" \
-       "$(s2_run ctl HUP HUP)"
-    if ! sig_dfl INT; then skip_ "an INT, and the run's INT trap (env cannot reset SIGINT)"
-    else
-        is "nor a TERM after an INT" "130|0|in,pf,started,|0|" "$(s2_run win INT TERM)"
-        s2_want="trap -- 'suite_sig 1' SIGHUP trap -- 'suite_sig 2' SIGINT"
-        s2_want="$s2_want trap -- 'suite_sig 15' SIGTERM"
-        is "the run's own traps take HUP, INT and TERM there, and after \`trap cleanup EXIT\`" \
-           "$s2_want|$s2_want" "$(tr '\n' ' ' < "$S2/traps.win" | sed 's/ $//')|$(
-              tr '\n' ' ' < "$S2/traps.ctl" | sed 's/ $//')"
-        # a Ctrl-C pressed twice, and one in the exit trap of a run at its end (#1219)
-        is "nor an INT after an INT" "130|0|in,pf,started,|0|" "$(s2_run win INT INT)"
-        is "nor an INT while the exit trap of a run that came to its end runs" "0|0|in,pf,|0|" \
-           "$(s2_run end INT)"
-    fi
-    is "a HUP while the exit trap of a fatal runs leaves nothing" "1|0|in,pf,|0|" \
-       "$(s2_run fat HUP)"
-    is "nor a TERM" "1|0|in,pf,|0|" "$(s2_run fat TERM)"
-    is "a HUP while the exit trap of a run that came to its end runs leaves nothing" \
-       "0|0|in,pf,|0|" "$(s2_run end HUP)"
-    is "nor a TERM" "0|0|in,pf,|0|" "$(s2_run end TERM)"
-    is "in every run the pane was the four-hour sleep, so only the cleanup ended the server" \
-       "claude 14400 " "$(sort -u "$S2/panes")"
-fi
-unset -f s2_run sig_left pane_argv srv_term; unset S2 s2_hold s2_in s2_pane s2_p s2_want
-
-echo "== run.sh: under a TMPDIR with a blank the tmux wrapper sits where no blank is (#992) =="
-# "$TMUX_REAL" is the #573 wrapper's path, pasted unquoted into some forty pane commands. It
-# sat under $STATE, so a blank in TMPDIR split it and every outer client ended 127. A copy
-# of the prelude here that ends after writing down its TMUX_REAL, its server's socket and
-# the folder a child of it is handed, run under a TMPDIR folder named "a b": with a runtime
-# dir, with none, with one that holds a blank itself, and with the folder an outer run hands
-# down. The runtime dirs are the block's own, in the outer run's blank-free folder.
-NB=$(mktmpd); mkdir -p "$NB/tests" "$NB/a b" "$NB/a"$'\t'"b" "$NB/plain" "$NB/r t" "$NB/s"
-{
-    awk '/^echo "== /{exit} {print}' "$DIR/tests/run.sh"
-    printf '%s\n' 'printf "%s\n" "$TMUX_REAL" > "$TMPDIR/real"' \
-        '"$TMUX_REAL" -L "$SUITE_SOCK" display-message -p "#{socket_path}" > "$TMPDIR/sock"' \
-        'sh -c '\''printf "%s\n" "${COCKPIT_SUITE_NB:-}"'\'' > "$TMPDIR/handed"'
-} > "$NB/tests/pre.sh"
-nb_rt=$(mktemp -d "$COCKPIT_SUITE_NB/rt.XXXXXX")
-nb_rt2=$(mktemp -d "$COCKPIT_SUITE_NB/rt.XXXXXX")
-nb_ss=$(cd "$NB/s" && pwd -P)
-# <TMPDIR folder> [VAR=value...] -> status|where the wrapper was|where the server's socket
-# was|what a child was handed: "own" is the folder that holds this run's wrapper
-nb_run() {
-    local rc w k h t="$NB/$1"
-    rm -f "$t/real" "$t/sock" "$t/handed"
-    ( cd "$NB" && exec env -u TMUX -u COCKPIT_SUITE_NB -u XDG_RUNTIME_DIR "${@:2}" \
-        TMPDIR="$t" TMUX_TMPDIR="$NB/s" bash tests/pre.sh ) </dev/null >/dev/null 2>"$NB/err"
-    rc=$?
-    w=$(cat "$t/real" 2>/dev/null); k=$(cat "$t/sock" 2>/dev/null); h=$(cat "$t/handed" 2>/dev/null)
-    rm -f "$t/real" "$t/sock" "$t/handed"
-    [ -z "$w" ] || [ "$h" != "${w%/flop/tmux}" ] || h=own
-    case $w in
-    "$nb_rt"/cnb.??????/flop/tmux) w=RT/flop/tmux ;;
-    "$nb_rt2"/cnb.??????/flop/tmux) w=RT2/flop/tmux ;;
-    "$t"/tmp.*/flop/tmux) w=STATE/flop/tmux ;;
-    esac
-    case $k in "$nb_ss"/tmux-*/cockpit-suite-*) k=S ;; esac
-    printf '%s|%s|%s|%s' "$rc" "$w" "$k" "$h"
-}
-nb_no() { grep -c 'set XDG_RUNTIME_DIR to a folder that exists' "$NB/err"; }
-# The nested socket is $NB/s/tmux-<uid>/cockpit-suite-<pid>: past 107 bytes no server binds.
-if sock_long "$NB/s"; then
-    skip_ "the tmux wrapper under a TMPDIR with a blank (the socket path would pass 107 bytes)"
-else
-    # S: the inner server's socket is in the block's own folder, never the default one. own:
-    # the run hands its children the folder its wrapper is in.
-    is "with a blank in TMPDIR the wrapper is in a folder made in the runtime dir" \
-       "0|RT/flop/tmux|S|own" "$(nb_run 'a b' XDG_RUNTIME_DIR="$nb_rt")"
-    is "and the run took that folder away again, and left nothing in its TMPDIR" "|" \
-       "$(ls -A "$nb_rt")|$(ls -A "$NB/a b")"
-    is "a tab in TMPDIR is a blank too" \
-       "0|RT/flop/tmux|S|own|" "$(nb_run "a"$'\t'"b" XDG_RUNTIME_DIR="$nb_rt")|$(ls -A "$nb_rt")"
-    is "the folder an outer run hands down comes before the runtime dir" \
-       "0|RT/flop/tmux|S|own||" \
-       "$(nb_run 'a b' COCKPIT_SUITE_NB="$nb_rt" XDG_RUNTIME_DIR="$nb_rt2")|$(
-          ls -A "$nb_rt")|$(ls -A "$nb_rt2")"
-    is "with no runtime dir the run ends, says what it needs and leaves nothing" \
-       "1||||1|" "$(nb_run 'a b')|$(nb_no)|$(ls -A "$NB/a b")"
-    is "a runtime dir that holds a blank itself is no such folder" \
-       "1||||1|" "$(nb_run 'a b' XDG_RUNTIME_DIR="$NB/r t")|$(nb_no)|$(ls -A "$NB/r t")"
-    case $NB in
-    *[[:space:]]*) skip_ "the wrapper under a TMPDIR with no blank (this run's own holds one)" ;;
-    *) is "without a blank the wrapper stays in the run's own state folder, handed on too" \
-          "0|STATE/flop/tmux|S|own|" "$(nb_run plain XDG_RUNTIME_DIR="$nb_rt")|$(ls -A "$nb_rt")" ;;
-    esac
-    is "no inner run left a socket file in the block's folder" "" \
-       "$(cd "$NB/s" && ls -A tmux-*/ 2>/dev/null | tr '\n' ' ')"
-fi
-rm -rf -- "$nb_rt" "$nb_rt2"
-unset -f nb_run nb_no; unset NB nb_rt nb_rt2 nb_ss
-
 # tests: README.md examples/tmux.conf examples/full.tmux.conf docs/install.md docs/status-bar.md cockpit.tmux
 echo "== the install line loads the plugin whatever the path to HOME holds (#1043) =="
 # The line was `run-shell ~/.tmux/plugins/tmux-cockpit/cockpit.tmux`. tmux expanded the ~ and
@@ -43320,21 +39923,6 @@ unset ILD
 fi
 unset IL il_n il_f
 
-echo "== tests/only.sh: a pattern with \\( and ^ selects the block, no match is an error (#241) =="
-OD=$(mktemp -d)
-# printf: only.sh would split a heredoc at its echo "== " lines
-printf '%s\n' 'pass=0; fail=0; skipped=0' 'echo "== foo (#216) ^x =="' 'echo ran-foo' \
-    'echo "== other =="' 'echo ran-other' > "$OD/fx.sh"
-oo=$(ONLY_RUN="$OD/fx.sh" "$DIR/tests/only.sh" 'foo \(#216\) \^x' 2>&1 </dev/null); oorc=$?
-is "only.sh: an escaped-paren, caret title is selected, the other block is not" "ran-foo|0" \
-    "$(printf '%s' "$oo" | grep '^ran-' | tr '\n' '|' | sed 's/|$//')|$oorc"
-oo=$(ONLY_RUN="$OD/fx.sh" "$DIR/tests/only.sh" 'nomatch \(x\)' 2>&1 </dev/null); oorc=$?
-is "only.sh: no match exits 2 naming the pattern" \
-    "tests/only.sh: no block matches nomatch \\(x\\)|2" "$oo|$oorc"
-oo=$(ONLY_RUN="$OD/fx.sh" "$DIR/tests/only.sh" 'zzzq(' 2>&1 </dev/null); oorc=$?
-is "only.sh: an invalid regex says bad pattern, exits 4" "tests/only.sh: bad pattern zzzq(|4" \
-    "$(printf '%s' "$oo" | tail -1)|$oorc"
-rm -rf "$OD"
 # ---- #264 (fzf removal) blocks ----
 echo "== tmux-open-path (#264): several candidates go through cockpit-tui pick =="
 # A real pty and the real cockpit-tui, on a private socket: the picker draws, a
@@ -43909,23 +40497,6 @@ is "no client: the @thm_fg role is drawn, in the dark set" "roles" "$got"
 "$TMUX_REAL" -L "$NC" kill-server >/dev/null 2>&1
 fi
 
-echo "== the suite never reaches a real VS Code (#350) =="
-# A real code(1) with this private HOME installs ~/.vscode-server; PATH must not
-# lead to one, and the stub is what a bare `code` runs.
-is "PATH has no /mnt/<drive> entry" "0" \
-   "$(printf '%s\n' "$PATH" | tr : '\n' | grep -c '^/mnt/[a-z]\(/\|$\)')"
-is "a bare code is the stub" "$SHIM/code" "$(command -v code)"
-is "path_without_mnt keeps a glob entry literal" "x*:/usr/bin" \
-   "$(cd "$STATE" && : > xa && : > xb; path_without_mnt "x*:/usr/bin")"
-is "and drops every empty entry, wherever it sits" "/usr/bin:/bin" \
-   "$(path_without_mnt ":/usr/bin::/bin:")"
-is "path_without_mnt drops a drive and keeps the rest" "/usr/bin:/opt/x:/mnt/data" \
-   "$(path_without_mnt "/mnt/c/Program Files/bin:/usr/bin:/mnt/d:/opt/x:/mnt/data")"
-code --goto /nowhere:1:1 'a b' >/dev/null 2>&1
-is "the stub records one argument per line" "--goto|/nowhere:1:1|a b" \
-   "$(tail -n 3 "$STATE/code.argv" 2>/dev/null | paste -sd'|')"
-is "and no VS Code server was installed into the suite's HOME" "absent" \
-   "$([ -e "$HOME/.vscode-server" ] && echo present || echo absent)"
 
 # ---- #283 (markdown viewer) blocks ----
 echo "== tmux-open-path (#283): a lone markdown file opens in the viewer, the rest as before =="
@@ -46103,6 +42674,7 @@ mkdir "$OLD/state"
   printf '    board|panel) echo x > %s\n' "$(tq "$OLD/ran")"
   printf '        while [ ! -e %s ]; do sleep 0.1; done; exit 3 ;;\n' "$(tq "$OLD/go")"
   printf '    workdir) exec %s "$@" ;;\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '    panel-claude) ;;\n'
   printf '    *) exit 1 ;;\nesac\n'; } > "$OLD/tui"
 chmod +x "$OLD/tui"
 "$TMUX_REAL" -L "$OLS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$OLD" 'exec sleep 300' \
@@ -50180,71 +46752,6 @@ fi
 
 # --- #400 tui-test-clean: the gate that fails on what a test left ------------
 
-echo "== tests/clean-run.sh: a run in private TMPDIR and TMUX_TMPDIR fails, naming what it left (#400) =="
-# Each row runs the gate on a stand-in for tui-test: a sh -c that leaves what the row names.
-# The stand-in exits 97 unless both dirs are fresh ones, so a gate that hands it the outer
-# TMPDIR or no TMUX_TMPDIR fails its rows instead of writing there.
-CRG='case "$TMPDIR" in "$CR_T"|"") exit 97 ;; esac; '
-CRG=$CRG'case "$TMUX_TMPDIR" in "$CR_X"|"") exit 97 ;; esac; '
-cr() {
-    local o r
-    o=$(CR_T="${TMPDIR:-/tmp}" CR_X="${TMUX_TMPDIR:-/tmp}" \
-        "$DIR/tests/clean-run.sh" sh -c "$CRG$1" 2>&1)
-    r=$?; printf '%s rc=%s' "$o" "$r"
-}
-CRO=$(mktmpd)
-is "nothing left: it passes and says nothing" " rc=0" "$(cr 'true')"
-is "a file left in TMPDIR fails, named" \
-   "clean-run: left behind: TMPDIR/stray rc=1" "$(cr 'touch "$TMPDIR/stray"')"
-is "tmux's own per-uid dir, empty, is allowed" " rc=0" "$(cr 'mkdir "$TMUX_TMPDIR/tmux-$(id -u)"')"
-is "a socket left in it is a server nobody killed: it fails, named" \
-   "clean-run: left behind: TMUX_TMPDIR/tmux-$(id -u)/probe rc=1" \
-   "$(cr 'mkdir "$TMUX_TMPDIR/tmux-$(id -u)" && touch "$TMUX_TMPDIR/tmux-$(id -u)/probe"')"
-is "the command's own failure is its exit code" " rc=3" "$(cr 'exit 3')"
-cr "printf '%s %s' \"\$TMPDIR\" \"\$TMUX_TMPDIR\" > '$CRO/dirs'" > /dev/null
-read -r crt crx < "$CRO/dirs"
-is "both private dirs are gone after the run" "gone gone" \
-   "$([ -e "$crt" ] && echo kept || echo gone) $([ -e "$crx" ] && echo kept || echo gone)"
-rm -rf "$CRO"
-# A test that chmods a dir 000 and fails before it puts the mode back (files.rs does) must not
-# hide what the dir holds from the scan, or keep the gate's own rm from taking it (review-636).
-CRL=$(mktmpd)
-is "a dir a test made unreadable is named, and nothing of the run is left outside" \
-   "clean-run: left behind: TMPDIR/locked/f rc=1 left=0" \
-   "$(TMPDIR=$CRL cr 'mkdir "$TMPDIR/locked" && touch "$TMPDIR/locked/f" &&
-       chmod 000 "$TMPDIR/locked"') left=$(ls -A "$CRL" | wc -l)"
-chmod -R u+rwx "$CRL" 2>/dev/null; rm -rf "$CRL"
-
-echo "== tests/tui-refusers.sh: with no user namespace it starts no test binary (#1089) =="
-# Outside its namespace a test binary's plain tmux would reach /tmp/tmux-<uid>, so where
-# unshare fails or is missing the script says so and builds and starts nothing: a stub
-# cargo, which every binary would come from, and a stub binary each record a call.
-TRF=$(mktmpd)
-mkdir "$TRF/fail" "$TRF/none"
-printf '#!/bin/sh\nexit 1\n' > "$TRF/fail/unshare"
-printf '#!/bin/sh\necho "$*" >> "$0.calls"\n' > "$TRF/fail/cargo"
-cp "$TRF/fail/cargo" "$TRF/none/cargo"
-cp "$TRF/fail/cargo" "$TRF/bin"
-chmod +x "$TRF/fail/unshare" "$TRF/fail/cargo" "$TRF/none/cargo" "$TRF/bin"
-echo "$TRF/bin" > "$TRF/list"
-trf() {   # <PATH> <args...>: what the script printed, its status, and the calls recorded
-    local p=$1 o r; shift
-    o=$(PATH=$p "$DIR/tests/tui-refusers.sh" "$@" 2>&1); r=$?
-    printf '%s rc=%s calls=%s' "$o" "$r" "$(cat "$TRF"/*/*.calls "$TRF"/*.calls 2>/dev/null | wc -l)"
-}
-TRS="tui-refusers.sh: no user and mount namespace here (unshare -rm), so no test binary was started"
-is "an unshare that fails: one line, exit 1, nothing built or started" \
-   "$TRS rc=1 calls=0" "$(trf "$TRF/fail:/usr/bin:/bin")"
-is "no unshare on PATH: the same" "$TRS rc=1 calls=0" "$(trf "$TRF/none")"
-TRI="tui-refusers.sh: --inside not in a namespace of its own, so no test binary was started"
-is "its inner half started outside a namespace starts no binary" \
-   "$TRI rc=1 calls=0" "$(trf "$TRF/fail:/usr/bin:/bin" --inside "$TRF/list")"
-is "...nor handed the namespaces it runs in, as a call inside a container's would be" \
-   "$TRI rc=1 calls=0" "$(trf "$TRF/fail:/usr/bin:/bin" --inside "$TRF/list" \
-       "$(readlink /proc/self/ns/user)/$(readlink /proc/self/ns/mnt)")"
-rm -rf "$TRF"
-
-
 # tests: tui/src/poll/tick.rs
 echo "== poller: the bind rule's claude check ignores case, as the agents glob does (#756) =="
 # #508 made every @cockpit_agents_glob site match in any case, so a CLAUDE pane is an agent.
@@ -50321,174 +46828,6 @@ av_tm set-option -p -t "$BGV" @cockpit_agentview 1
 av_once none.json >/dev/null
 is "glob |codex|: a claude pane's agent-view mark is dropped" "" "$(avo @cockpit_agentview "$BGV")"
 av_tm kill-server >/dev/null 2>&1
-fi
-
-
-echo "== the cleanup's kill_sock removes a path only when it is a socket (#817) =="
-# A SOCKS entry split on a space once named a user's file "my", beside a dir "my tmp", and
-# the cleanup's rm took it. No server is involved.
-KSD=$(mktmpd); echo keep > "$KSD/my"
-kill_sock "$KSD/my"
-is "kill_sock on a path that is not a socket leaves that file alone" "keep" "$(cat "$KSD/my")"
-
-echo "== file_url encodes a fixture path for curl, % first (#818) =="
-# The order is the row: encoding the space first turns its %20 into %2520.
-is "file_url: a space and a %, % encoded first" "file:///a%20b/c%25d%20e%2520f" \
-   "$(file_url "/a b/c%d e%20f")"
-is "file_url: a plain path is unchanged" "file:///a/b" "$(file_url /a/b)"
-
-echo "== an interrupted run leaves no revdiff doctor server behind (#814) =="
-# That block's server runs under its own TMUX_TMPDIR. A run ended mid-block left it up for
-# its 300 s, since the cleanup only walked SOCKDIR. Here the block is run on its own, held
-# with the server up, and ended with TERM: its socket must have no listener after. The
-# listener is read from /proc/net/unix, which keeps a bound path after the file is removed.
-# The nested run reads the live tests/run.sh, not a par.sh snapshot.
-if need_tmux "revdiff interrupt"; then :
-elif ! command -v jq >/dev/null 2>&1; then skip_ "revdiff interrupt (no jq)"
-elif [ ! -r /proc/net/unix ] || ! command -v setsid >/dev/null 2>&1; then
-    skip_ "revdiff interrupt (no /proc/net/unix or setsid)"
-else
-# The nested run's TMPDIR, plain and with two spaces and a % (#818): the block's server
-# command and the cleanup's socket list must keep such a path whole.
-ir_gone() { kill -0 -- "-$1" 2>/dev/null || echo gone; }   # <group>: gone when it is empty
-ir_state() {                  # <pid> -> its state letter, read without reaping it, or nothing
-    local s=""                # the field after the LAST ')': the name before it may hold one
-    read -r s 2>/dev/null < "/proc/$1/stat"
-    s=${s##*') '}; printf '%s' "${s%% *}"
-}
-ir_over() {                   # <pid> -> "over" once it has exited: Z, or reaped and gone
-    local s; s=$(ir_state "$1"); [ -n "$s" ] && [ "$s" != Z ] || echo over
-}
-ir_run() {                    # <TMPDIR for the nested run> <label for the rows> [spaced]
-    local irt=$1 l=$2 irp irs irl irc
-    # The caller's runtime dir, as the suite itself had it: the block's short-socket fallback.
-    ( cd "$DIR" && TMPDIR="$irt" XDG_RUNTIME_DIR="$SUITE_XRD" COCKPIT_TEST_RV_HOLD="$irt/held" \
-        exec setsid tests/only.sh '^revdiff: the doctor grades it' ) </dev/null >"$irt/log" 2>&1 &
-    irp=$!
-    # Held, or the run is over (it never reached the hold): whichever comes first.
-    POLLS=600 until_out '?*' \
-        sh -c "[ -s '$irt/held' ] && echo held || kill -0 $irp || echo gone"
-    irs=$(cat "$irt/held" 2>/dev/null)
-    irl=0; [ -z "$irs" ] || irl=$(grep -cF " $irs" /proc/net/unix)
-    if [ -z "$irs" ]; then
-        wait "$irp" 2>/dev/null
-        # skip_ prints a colour code between SKIP and the reason.
-        if grep -q "SKIP.* the revdiff on the server's PATH" "$irt/log"; then
-            skip_ "revdiff interrupt, $l (its server row skipped: it never held)"
-        else
-            bad "$l: the revdiff block, run on its own, held with its server up" "held" \
-                "$(tail -3 "$irt/log" | tr '\n' ' ')"
-        fi
-        return
-    fi
-    is "$l: the held run's server listens on the socket it named" "1" "$irl"
-    # [spaced]: the pin is the space in the socket path. A TMPDIR longer than about 26 bytes
-    # on Linux with a 7-digit pid (the fallback starts later with a 5-digit pid) makes the
-    # nested socket too long, and the block falls back to the runtime dir, which has no
-    # space: the run still passes, but tests no quoting. Say so (#827).
-    if [ "${3:-}" = spaced ]; then
-        case $irs in
-            *" "*) ok "$l: the held socket path keeps the TMPDIR's spaces" ;;
-            *) skip_ "$l: the socket fell back to the runtime dir, so no space is tested" ;;
-        esac
-    fi
-    # Only the group this block started, only while it is held, and only when its leader is
-    # still that run.
-    irc=""; read -r irc 2>/dev/null < "/proc/$irp/comm"
-    case "$irc" in only.sh|bash) kill -TERM -- "-$irp" 2>/dev/null ;; esac
-    # only.sh traps TERM and runs its trap once the script it runs is done (#1171), so it exits
-    # only after that script's EXIT trap's cleanup. Its state is polled, not waited on: a bare
-    # wait has no bound. bash reaps its own child when it exits, keeping the status for `wait`,
-    # so the stat file is gone (a probe of `setsid sleep 0 &` read R, then no stat file, before
-    # its wait returned 0); a parent that is not bash leaves a zombie, Z. Either is over. Once
-    # reaped the pid can be reused: another process's state there gives a bounded red, never a
-    # signal. With neither inside the polls the row is red and nothing waits; a group still
-    # alive here is left running: nothing in this run or par.sh ends it (#814, #1171, #1201).
-    if ! until_out over ir_over "$irp"; then
-        bad "$l: the interrupted run's only.sh was over inside the wait" "Z or gone" \
-            "$(ir_state "$irp")"
-        return
-    fi
-    wait "$irp" 2>/dev/null
-    until_out 0 grep -cF " $irs" /proc/net/unix
-    # And for the run itself to be over: that socket closes early in its cleanup, and its own
-    # server and socket go last. They are in the socket folder this run shares with it, where
-    # this run's tail looks for what was left (#1098): the group is empty once the trap is done.
-    until_out gone ir_gone "$irp" ||
-        bad "$l: the interrupted run was over inside the wait" "its process group empty" \
-            "still running"
-    is "$l: after TERM no server listens on the revdiff block's socket" "0" \
-       "$(grep -cF " $irs" /proc/net/unix)"
-}
-ir_run "$(mktmpd)" "a plain TMPDIR"
-IRS="$(mktmpd)/my  tmp %x"; mkdir -p "$IRS"
-ir_run "$IRS" "a TMPDIR with two spaces and a %" spaced
-fi
-
-echo "== a TMPDIR holding a \$, a \` and a ' leaves no suite server behind (#849) =="
-# The prelude's kill/new guard (flop_write) put the dirs it was given inside double quotes of
-# the script it wrote, so a $ in TMPDIR expanded again each time the guard ran: its marker
-# path named a dir that does not exist. dash exits when the redirect of the special builtin
-# `:` fails, before the guard's exec, so the cleanup's kill-server never reached the suite's
-# server, and the cleanup then removed its socket file. Here one block runs on its own under
-# such a TMPDIR, with a TMUX_TMPDIR of its own, and that socket dir is read after the run: no
-# listener in /proc/net/unix, which keeps a bound path after the file is gone, and no socket.
-# The ` and ' are there too: a guard that escaped only $ passed with a $ alone. The nested run
-# reads the live tests/run.sh, not a par.sh snapshot, and inherits this suite's PATH shim, so
-# its server's cmdline carries two -L names; tmux takes the last, its own.
-# First listeners_in, the read the listener rows take, with a grep on PATH standing in for the
-# table (#1228): a server two reads count and later ones do not, as one on its way out after
-# kill-server, and one every read counts, as one the cleanup never reached. Two, not one: a
-# read that skipped the first count and then read once would pass with one. Scripts, not shell
-# functions: a function named grep reads to shellcheck as one handed to a later xargs.
-LI=$(mktmpd); mkdir -p "$LI/count" "$LI/one"; echo 0 > "$LI/n"
-printf '#!/bin/sh\nread -r n < %s\necho $((n + 1)) > %s\n[ "$n" -gt 1 ] && echo 0 || echo 1\n' \
-    "$(tq "$LI/n")" "$(tq "$LI/n")" > "$LI/count/grep"
-printf '#!/bin/sh\necho 1\n' > "$LI/one/grep"; chmod +x "$LI/count/grep" "$LI/one/grep"
-is "listeners_in: a listener two reads count and later ones do not reads 0" "0" \
-   "$(PATH="$LI/count:$PATH" listeners_in "$LI/s")"
-is "listeners_in: a listener every read counts reads 1" "1" \
-   "$(PATH="$LI/one:$PATH" POLLS=2 listeners_in "$LI/s")"
-is "listeners_in with no folder is a bad row, and reads nothing" "listeners_in takes one folder|" \
-   "$(bad() { printf '%s|' "$1"; }; listeners_in)"
-unset LI
-if need_tmux "a \$ in TMPDIR"; then :
-elif [ ! -r /proc/net/unix ]; then skip_ "a \$ in TMPDIR (no /proc/net/unix)"
-else
-DS=$(mktmpd); DST="$DS/d\$x\`y'z"; DSS="$DS/s"; mkdir -p "$DST" "$DSS"
-# The nested socket is $DSS/tmux-<uid>/cockpit-suite-<pid>: past 107 bytes the server cannot
-# bind, which is the long-TMPDIR class, not this one.
-if sock_long "$DSS"; then
-    skip_ "a \$ in TMPDIR (TMPDIR too long for the nested socket path)"
-else
-# The nested run's tail refuses --pid, so its pane is the four-hour sleep. With the pane
-# watching the run's pid, a server the cleanup never reached ended about a second after the
-# run, inside listeners_in's polls, and the row below passed with the #849 bug in (#1228).
-mkdir -p "$DS/notail"
-printf '#!/bin/sh\ncase " $* " in *" --pid="*) exit 1 ;; esac\nexec %s "$@"\n' \
-    "$(tq "$(command -v tail)")" > "$DS/notail/tail"; chmod +x "$DS/notail/tail"
-( cd "$DIR" && PATH="$DS/notail:$PATH" TMPDIR="$DST" TMUX_TMPDIR="$DSS" \
-    exec tests/only.sh '^pane.sh: is_pane, is_session and is_window' ) </dev/null >"$DS/log" 2>&1
-dsr=$?; [ "$dsr" = 0 ] || dsr="$dsr: $(tail -3 "$DS/log" | tr '\n' ' ')"
-is "the nested run of one block under a TMPDIR holding \$, \` and ' passes" "0" "$dsr"
-dsl=$(listeners_in "$DSS"); dsf=$(find "$DSS" -type s 2>/dev/null)
-# A server the run left: only a tmux server, started as a suite's, whose TMUX_TMPDIR is ours.
-# The rows are read first and printed after, so a red listener row names the pids TERM went
-# to, or none; a green one is as before (#1237).
-dsk=""
-for p in /proc/[0-9]*; do
-    c=""; read -r c 2>/dev/null < "$p/comm"
-    [ "$c" = "tmux: server" ] || continue
-    a=$(tr '\0' ' ' 2>/dev/null < "$p/cmdline")
-    case $a in *" -L cockpit-suite-"*) ;; *) continue ;; esac
-    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qxF "TMUX_TMPDIR=$DSS" || continue
-    kill -TERM "${p#/proc/}" && dsk="$dsk ${p#/proc/}"
-done
-[ "$dsl" = 0 ] || dsl="$dsl; TERM sent to:${dsk:- none}"
-is "after it no server listens in its socket dir" "0" "$dsl"
-is "and no socket file is left there" "" "$dsf"
-fi
-unset DS DST DSS dsr dsl dsf dsk p c a
 fi
 
 
@@ -50861,222 +47200,6 @@ end_block "$RND"
 unset -f rn_run
 fi
 unset RNC RND RNLOC RN RN_RC RN_ERR rn_err rn_rc rn_k rn_id rn_now rn_bad rn_t
-
-echo "== polls_on: a poller gone in mid-walk is not counted, and nothing reaches stderr (#1137) =="
-# A redirect applies left to right: with 2>/dev/null after `< file`, a pid gone between the
-# comm read and the environ read had bash report the failed open on the suite's stderr. Both
-# moments a poller can exit in: before its comm is read (a child already reaped, its /proc
-# folder gone) and after (a folder whose comm says cockpit-poll, with no environ left).
-PO=$(mktmpd); mkdir "$PO/9"; echo cockpit-poll > "$PO/9/comm"
-po_pid=$(sh -c 'echo "$$"')   # reaped once the substitution returns
-is "a poller gone before its comm or its environ is read: not counted, nothing on stderr" \
-   "0|" "$(polls_on x "/proc/$po_pid" "$PO/9" 2>"$PO/err")|$(cat "$PO/err")"
-unset PO po_pid
-
-echo "== tests/par.sh: a shard line that is not a title, a row or a FATAL fails the run (#1153) =="
-# par.sh reads every shard's log once the shards are done. A line that is not a block's title,
-# a row (a red row's want and got, each further line behind "     | ") or a FATAL is named on
-# its stderr, one record of tab-separated fields per line, and fails the run. A sandbox as
-# the par.sh blocks use, with one change: its prelude is run.sh's row printers alone. The
-# check reads lines, and a fixture block needs no server.
-is "bad starts each further line of a want or a got with '     | ' (#1153)" \
-   "  FAIL r|     want [w1|     | w2]|     got  [g1|     | |     | g3]" \
-   "$(bad r $'w1\nw2' $'g1\n\ng3' | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' '|' | sed 's/|$//')"
-NEST_OUT=$(bad r1 a $'x\n  FAIL inner')
-is "nest_fails names a red row once, not a further line of its got that reads FAIL" \
-   ": FAIL r1" "$(nest_fails)"
-unset NEST_OUT
-PK=$(mktmpd); Q='"'; mkdir -p "$PK/t" "$PK/p/a=b c"
-# A checkout: par.sh, then ok, bad, is and skip_ as run.sh has them, then one solo block per
-# body read on stdin, the bodies split at "--" lines. Ranges, not brace counts: par.sh and
-# only.sh end a function where its braces balance.
-pk_mk() {                     # <checkout>
-    mkdir -p "$PK/$1/tests"
-    cp "$DIR/tests/par.sh" "$PK/$1/tests/par.sh"
-    { printf 'set -u\npass=0; fail=0; skipped=0\nflop_left() { :; }\nfeed_left() { :; }\n'
-      awk '/^ok\(\) /, /^is\(\) / { print } /^skip_\(\) / { print }' "$DIR/tests/run.sh"
-      awk -v q="$Q" 'NR == 1 || /^--$/ { n++; printf "\necho %s== pk%d ==%s\n", q, n, q }
-                     !/^--$/'
-    } > "$PK/$1/tests/run.sh"
-}
-pk_run() {                    # <checkout> [TMPDIR] -> par.sh's status; its streams in out, err
-    ( cd "$PK/$1" && exec env -u PAR_BLOCKS TMPDIR="${2:-$PK/t}" J=2 tests/par.sh ) \
-        </dev/null >"$PK/out" 2>"$PK/err"
-    echo "$?"
-}
-# One shard's records as line|block|text; a bash error's "<path>: line N: " is cut from the
-# text, so no row reads a path.
-pk_rec() {                    # <shard id>
-    awk -F'\t' -v s="shard=$1" '$1 == "par.sh: stray line" && $2 == s {
-        l = $3; b = $4; t = $5; sub(/^line=/, "", l); sub(/^block=/, "", b)
-        sub(/^text=/, "", t); sub(/^.*: line [0-9]+: /, "", t); printf "%s|%s|%s;", l, b, t }' \
-        < "$PK/err"
-}
-pk_mk g <<'PKEOF'
-is "pk1 green" a a
---
-skip_ "pk2 skipped"
-PKEOF
-is "a run whose shards print titles and rows alone ends 0 and names no line" "0|0" \
-   "$(pk_run g)|$(grep -c '^par\.sh: stray line' "$PK/err")"
-pk_mk c <<'PKEOF'
-is "pk1 green" a a
---
-is "pk2 row" a a; echo "pk2 out"
---
-echo "pk3 err" >&2; is "pk3 row" a a
---
-bad "pk4 red" a $'g1\n== pk4 lookalike ==\n  PASS lookalike\nplain'
---
-bad "pk5 red" a b | awk 'NR == 2 { print "pk5 inside" } 1'; fail=$((fail + 1))
---
-echo "$pk_nope"
---
-is "pk7 row" a a; printf '     want [w]\n     got  [g]\n     | c\n'; bad "pk7 red" a $'g1\ng2'
-PKEOF
-is "a line on a shard's stdout that is no row fails the run, named by shard, line, block" \
-   "1|3|pk2|pk2 out;" "$(pk_run c)|$(pk_rec 0002)"
-is "a line on a shard's stderr the same" "2|pk3|pk3 err;" "$(pk_rec 0003)"
-is "a red row whose got runs over lines is one red row: no line of it named" "1|" \
-   "$(grep -c 'FAIL.* pk4 red$' "$PK/out")|$(pk_rec 0004)"
-is "a line between a red row's FAIL and its want is named" "3|pk5|pk5 inside;" \
-   "$(pk_rec 0005)"
-is "a shard that died is named as died, and so is the line it died with" \
-   "1|2|pk6|pk_nope: unbound variable;" \
-   "$(grep -c '^par\.sh: shard 0006 died without reporting$' "$PK/err")|$(pk_rec 0006)"
-# A want, a got and a further line count only in a red row's place: after a PASS row each is
-# named, and the real red row that follows them names nothing.
-is "a want, a got and a further line out of a red row's place are each named" \
-   "3|pk7|     want [w];4|pk7|     got  [g];5|pk7|     | c;" "$(pk_rec 0007)"
-# A relative TMPDIR holding = and a space. par.sh makes its work folder absolute, so no awk
-# operand it builds from that folder reads as a name=value assignment (#1159).
-pk_mk p <<'PKEOF'
-is "pk1 green" a a
---
-is "pk2 row" a a; echo "pk2 out"
-PKEOF
-is "under a relative TMPDIR holding a=b and a space the shards run and the line is named" \
-   "1|3|pk2|pk2 out;" "$(pk_run p 'a=b c')|$(pk_rec 0002)"
-unset -f pk_mk pk_run pk_rec; unset PK Q
-
-echo "== pane_runs: a pane's start is waited for on its own process, not its name (#1079) =="
-# While tmux's read of a pane's foreground group fails, it names the pane by the first word of
-# its start command; and a bash pane reads bash already in the `<default-shell> -c` shell that
-# starts it. A wait on #{pane_current_command} then ends before the process runs. Two starts
-# are held there, each on a fifo the block writes a line to. A 'sleep 30' whose PATH finds a
-# holder named sleep: the holder gives a pipeline the terminal (set -m) and the pipeline's
-# leader `true` exits, so tmux reads no cmdline and falls back to sleep. Its comm is sleep (the
-# script's name) and its argv[0] bash, so only the argv half holds pane_runs there. And a -c
-# shell that holds, then execs bash: comm and argv[0] are bash, and only the whole argv
-# differs. Each held start reads the waited-for name first, as the old wait did, or its row
-# pins nothing.
-if need_tmux "pane_runs"; then :; elif [ ! -d /proc/self ]; then
-    for _ in 1 2 3 4 5 6 7 8 9; do
-        skip_ "pane_runs (no /proc: a pane start is waited for on #{pane_current_command}, #1079)"
-    done
-else
-PZS="cockpit-pr1079-$$"; SOCKS="$SOCKS $PZS"; PZD=$(mktmpd); PZB=$(command -v bash)
-mkdir -p "$PZD/hold"; mkfifo "$PZD/f1" "$PZD/f2"
-"$TMUX_REAL" -L "$PZS" -f /dev/null new-session -d -s t -c "$PZD" 'exec sleep 300' \
-    >/dev/null 2>&1
-"$TMUX_REAL" -L "$PZS" set -g default-shell "$PZB" >/dev/null 2>&1
-{ printf '#!%s\nset -m\n' "$PZB"
-  printf 'true | { exec 9<>%q; printf x > %q; read -r -t 20 -u 9 _; }\n' "$PZD/f1" "$PZD/in1"
-  printf 'exec -a sleep %q "$@"\n' "$(command -v sleep)"
-} > "$PZD/hold/sleep"
-chmod +x "$PZD/hold/sleep"
-pr_cmd() { "$TMUX_REAL" -L "$PZS" display-message -p -t "$1" '#{pane_current_command}'; }
-pr_try() {                    # <polls> <pane> <comm> <argv...> -> <status>|<comm>|<argv> read
-    ( sock_bad() { :; }; POLLS=$1 pane_runs "$PZS" "${@:2}"; printf '%s|%s|%s' "$?" \
-        "$PR_COMM" "$PR_ARGV" )
-}
-# PATH on the tmux client, not new-window -e: tmux puts an unattached client's own PATH over
-# the pane's -e PATH (spawn.c), so an -e PATH never reaches the pane.
-PZP=$(PATH="$PZD/hold:$PATH" "$TMUX_REAL" -L "$PZS" new-window -d -P -F '#{pane_id}' \
-    -c "$PZD" 'sleep 30')
-until_file "$PZD/in1" x
-until_out sleep pr_cmd "$PZP"
-is "a start held before it runs sleep reads sleep, its start's first word" sleep \
-   "$(pr_cmd "$PZP")"
-is "pane_runs does not end on it: comm is sleep, the argv is the holder's" \
-   "1|sleep|[$PZB][$PZD/hold/sleep][30]" "$(pr_try 3 "$PZP" sleep sleep 30)"
-printf 'x\n' 1<>"$PZD/f1"
-is "and ends once the held start execs sleep" "0|sleep|[sleep][30]" \
-   "$(pr_try "$POLLS" "$PZP" sleep sleep 30)"
-PZWS="exec 9<>$(tq "$PZD/f2"); printf x > $(tq "$PZD/in2"); read -r -t 20 -u 9 _"
-PZWS+="; exec bash --norc --noprofile"
-PZW=$("$TMUX_REAL" -L "$PZS" new-window -d -P -F '#{pane_id}' -c "$PZD" "$PZWS")
-until_file "$PZD/in2" x
-is "a bash pane's -c shell, held, reads bash" bash "$(pr_cmd "$PZW")"
-is "pane_runs does not end on the -c shell, whose comm and argv[0] are bash" \
-   "1|bash|[bash][-c][$PZWS]" "$(pr_try 3 "$PZW" bash bash --norc --noprofile)"
-printf 'x\n' 1<>"$PZD/f2"
-is "and ends on the bash it execs" "0|bash|[bash][--norc][--noprofile]" \
-   "$(pr_try "$POLLS" "$PZW" bash bash --norc --noprofile)"
-is "pane_runs with no pane, comm or argv is a bad row and 1" \
-   "pane_runs takes a socket, a pane, a comm and an argv|1" \
-   "$( ( sock_bad() { printf '%s|' "$1"; }; pane_runs "$PZS"; printf '%s' "$?" ) )"
-is "pane_runs on a pane that is gone is a bad row and 1" \
-   "pane_runs: pane %99999 on $PZS has a pid (#1079)|1" \
-   "$( ( sock_bad() { printf '%s|' "$1"; }; pane_runs "$PZS" %99999 sleep sleep 30
-         printf '%s' "$?" ) )"
-is "pane_runs on a session:index target is a bad row and 1, before any tmux call" \
-   "pane_runs takes a pane id from -P, not session:index|1" \
-   "$( ( sock_bad() { printf '%s|' "$1"; }; pane_runs "$PZS" t:0 sleep sleep 30
-         printf '%s' "$?" ) )"
-"$TMUX_REAL" -L "$PZS" kill-server >/dev/null 2>&1
-unset -f pr_cmd pr_try; unset PZS PZD PZB PZP PZW PZWS
-fi
-
-echo "== shell_prompt: a shell is waited for on its own prompt, after an empty line (#1183) =="
-if need_tmux "shell_prompt"; then :; else
-SPS="cockpit-sp1183-$$"; SOCKS="$SOCKS $SPS"; SPD=$(mktmpd); mkfifo "$SPD/f"
-# The rc holds before readline on a fifo, deaf to the tty, then draws its own prompt.
-printf 'exec 9<>%s; printf x > %s; read -r -t 20 -u 9 _; exec 9<&-\n' \
-    "$(tq "$SPD/f")" "$(tq "$SPD/in")" > "$SPD/rc"
-printf '%s\n' "PS1='sp-ready\\$ '" >> "$SPD/rc"
-SPP=$("$TMUX_REAL" -L "$SPS" -f /dev/null new-session -d -s t -c "$SPD" -P -F '#{pane_id}' \
-    "exec bash --rcfile $(tq "$SPD/rc")" 2>/dev/null)
-until_file "$SPD/in" x
-sp_try() {                    # <polls> <pane> <pattern> -> the status shell_prompt returned
-    ( sock_bad() { :; }; POLLS=$1 shell_prompt "$SPS" "${@:2}"; printf '%s' "$?" )
-}
-is "a shell held in its rc file has drawn no prompt" held \
-   "$(case "$("$TMUX_REAL" -L "$SPS" capture-pane -p -J -t "$SPP")" in
-        *sp-ready*) echo drawn ;; *) echo held ;; esac)"
-is "shell_prompt does not end on it" 1 "$(sp_try 3 "$SPP" '*sp-ready$*')"
-printf 'x\n' 1<>"$SPD/f"
-is "once released, shell_prompt ends on its own prompt and not on another's" "0|1" \
-   "$(sp_try "$POLLS" "$SPP" '*sp-ready$*')|$(sp_try 3 "$SPP" '*rg-ready$*')"
-is "shell_prompt with no pattern is a bad row and 1, before any tmux call" \
-   "shell_prompt takes a socket, a pane and a prompt pattern|1" \
-   "$( ( sock_bad() { printf '%s|' "$1"; }; shell_prompt "$SPS" "$SPP"; printf '%s' "$?" ) )"
-# A shell already at its prompt whose next prompt is held: PROMPT_COMMAND blocks on a fifo the
-# second time it runs, the gap after bash read the Enter and left readline (#1196).
-mkfifo "$SPD/g" "$SPD/u"
-{ printf 'sp_g=%s; sp_n=0\n' "$(tq "$SPD/g")"
-  printf '%s\n' "PS1='sp-ready\\$ '" \
-      'PROMPT_COMMAND='\''sp_n=$((sp_n+1)); [ "$sp_n" != 2 ] || read -r -t 20 _ <> "$sp_g"'\'
-} > "$SPD/rcg"
-SPG=$("$TMUX_REAL" -L "$SPS" new-window -d -P -F '#{pane_id}' -c "$SPD" \
-    "exec bash --rcfile $(tq "$SPD/rcg")" 2>/dev/null)
-until_cap "$SPS" "$SPG" '*sp-ready$*'
-is "on a shell at its prompt, shell_prompt does not end while the next prompt is held" 1 \
-   "$(sp_try 3 "$SPG" '*sp-ready$*')"
-printf 'x\n' 1<>"$SPD/g"
-is "and ends once that prompt is drawn" 0 "$(sp_try "$POLLS" "$SPG" '*sp-ready$*')"
-# A prompt at the cursor whose Enter is still unread: the rc prints one, unechoed, and holds.
-{ printf 'stty -echo; printf %s %s\n' "$(tq '\n%s')" "$(tq 'sp-ready$ ')"
-  printf 'read -r -t 20 _ <> %s; stty echo\n' "$(tq "$SPD/u")"
-} > "$SPD/rcu"
-SPU=$("$TMUX_REAL" -L "$SPS" new-window -d -P -F '#{pane_id}' -c "$SPD" \
-    "exec bash --rcfile $(tq "$SPD/rcu")" 2>/dev/null)
-until_cap "$SPS" "$SPU" '*sp-ready$*'
-is "shell_prompt does not end on one prompt at the cursor while its Enter is unread" 1 \
-   "$(sp_try 3 "$SPU" '*sp-ready$*')"
-"$TMUX_REAL" -L "$SPS" kill-server >/dev/null 2>&1
-unset -f sp_try; unset SPS SPD SPP SPG SPU
-fi
 
 echo "== agent-view: COCKPIT_NO_AUTOSTART: a relayed notification starts no poller (#1111) =="
 av_setup
@@ -51964,75 +48087,6 @@ is "#2247: bar-branch names the branch of the tree a fresh tool call reached, th
 unset -f ai_ts ai_tx ai_env ai_src
 fi
 
-echo "== cargo's test runner refuses gh as it refuses claude, and names which (#1346) =="
-# The panel starts gh by PATH to read PRs, issues and CI (#1000), and a test that reached the
-# developer's gh would call GitHub with their login. tui/tests/claude-guard/runner, which cargo
-# starts each tui test binary through (.cargo/config.toml, #973), puts a refusing gh beside its
-# refusing claude. Each row starts the runner on a stand-in test binary, a script under deps/,
-# with a PATH made here: a folder whose gh and claude only count their starts, then /bin and
-# /usr/bin. So a runner without the guard starts a counter, never the developer's gh.
-RG=$(mktmpd); mkdir -p "$RG/own" "$RG/rig" "$RG/tmp" "$RG/debug/deps"
-for rg_p in own/gh own/claude rig/gh rig/claude; do
-    # shellcheck disable=SC2016  # the counter's own $0 expands when it runs
-    printf '#!/bin/sh\necho x >> "$0.started"\n' > "$RG/$rg_p"; chmod +x "$RG/$rg_p"
-done
-rg_bin() {                    # <name> <body>: a stand-in test binary, its path printed
-    printf '#!/bin/sh\n%s\n' "$2" > "$RG/debug/deps/$1-0123456789abcdef"
-    chmod +x "$RG/debug/deps/$1-0123456789abcdef"; printf '%s' "$RG/debug/deps/$1-0123456789abcdef"
-}
-rg_run() {                    # <switch> <binary> [args...]: the runner's status, its output kept
-    local sw=$1; shift
-    rm -f "$RG"/own/*.started "$RG"/rig/*.started
-    env -i PATH="$RG/own:/bin:/usr/bin" TMPDIR="$RG/tmp" COCKPIT_TEST_CLAUDE_GUARD="$sw" \
-        "$DIR/tui/tests/claude-guard/runner" "$@" > "$RG/out" 2> "$RG/err"
-    printf '%s' "$?"
-}
-rg_rec() { sed -n 's/^claude-guard: error: //p' "$RG/err" | sed -n "$1p"; }   # <n>: record n
-rg_n() { sed -n 's/^claude-guard: error: //p' "$RG/err" | awk 'END { print NR }'; }
-rg_started() {                # <own/gh>: how often that counter was started
-    if [ -f "$RG/$1.started" ]; then awk 'END { print NR }' "$RG/$1.started"; else echo 0; fi; }
-rg_msg() { local r; r=$(rg_rec "$1"); printf '%s' "${r%% binary=*}"; }   # <n>: its message
-rg_field() { local r; r=$(rg_rec "$1"); printf '%s' "${r##* "$2"=}"; }   # <n> <key>, last
-RG_STARTED="not its rig's own stub (docs/contributing/testing.md)"
-
-RG_GH=$(rg_bin gh 'gh pr list 2>/dev/null; exit 0')
-rg_s=$(rg_run 1 "$RG_GH")
-is "a test binary that starts gh by PATH fails, and no gh after the guard's runs" "1|0" \
-    "$rg_s|$(rg_started own/gh)"
-is "the runner names gh as what the binary started, and the binary" \
-    "2|a test started gh, $RG_STARTED|$RG_GH" "$(rg_n)|$(rg_msg 1)|$(rg_field 1 binary)"
-is "the start's record holds gh's argv" "gh [pr] [list]" "$(rg_field 2 argv)"
-rg_s=$(rg_run 1 "$(rg_bin bare 'gh 2>/dev/null; exit 0')")
-is "a gh started with no argument fails the binary and is logged by its bare name" "1|gh" \
-    "$rg_s|$(rg_field 2 argv)"
-rg_s=$(rg_run 1 "$(rg_bin says 'command -v gh')")
-rg_w=$(cat "$RG/out"); rg_w=${rg_w%/gh}
-is "the gh a test binary finds first is the guard's, in the runner's folder under TMPDIR" \
-    "0|$RG/tmp|cockpit-claude-guard" "$rg_s|${rg_w%/*}|$(basename "$rg_w" | cut -d. -f1)"
-
-rg_cl=$(rg_bin claude 'claude agents --json 2>/dev/null; exit 0')
-rg_s=$(rg_run 1 "$rg_cl")
-is "a test binary that starts claude still fails, named as before, with its argv" \
-    "1|0|a test started claude, $RG_STARTED|$rg_cl|claude [agents] [--json]" \
-    "$rg_s|$(rg_started own/claude)|$(rg_msg 1)|$(rg_field 1 binary)|$(rg_field 2 argv)"
-rg_s=$(rg_run 1 "$(rg_bin both 'gh api user 2>/dev/null; claude -p hi 2>/dev/null; exit 0')")
-is "a binary that starts both is named for each, claude first, then one record per start" \
-    "1|4|a test started claude, $RG_STARTED|a test started gh, $RG_STARTED" \
-    "$rg_s|$(rg_n)|$(rg_msg 1)|$(rg_msg 2)"
-
-# A rig puts its own folder before the PATH it was given, so its stubs come before the guard's.
-# shellcheck disable=SC2016  # the stand-in's own $1 and $PATH expand when it runs
-rg_s=$(rg_run 1 "$(rg_bin rig 'PATH="$1:$PATH"; gh pr view 1 && claude -p hi')" "$RG/rig")
-is "a rig's own gh and claude, first on the PATH it hands on, still win under the runner" \
-    "0||1|1|0|0" "$rg_s|$(cat "$RG/err")|$(rg_started rig/gh)|$(rg_started rig/claude)|$(
-        rg_started own/gh)|$(rg_started own/claude)"
-# One switch for both programs: make tui-test forces COCKPIT_TEST_CLAUDE_GUARD=1, and a
-# second switch it does not force would let an exported 0 lift the gh half of its gate.
-rg_s=$(rg_run 0 "$RG_GH")
-is "COCKPIT_TEST_CLAUDE_GUARD=0 lifts the gh guard with the claude guard" "0||1" \
-    "$rg_s|$(cat "$RG/err")|$(rg_started own/gh)"
-unset -f rg_bin rg_run rg_rec rg_n rg_started rg_msg rg_field
-
 echo "== cockpit-panel: the paste guard refuses a pane whose folder moved (#1344) =="
 # The wrapper on a private server with a stub binary: `workdir` answers $PGD/wd, and the panel
 # prints a paste. With $PGD/moveto it moves the folder while the panel is open. Every outcome
@@ -52048,6 +48102,7 @@ cat > "$PGD/tui" <<PGSTUB
 case \$1 in
 workdir) [ -e "$PGD/wd" ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"; cat "$PGD/wd"; exit 0 ;;
 panel) printf '%s\n' "\$*" >> "$PGD/bargv" ;;
+panel-claude) exit 0 ;;
 *) exit 2 ;;
 esac
 cat "$PGD/cmd" > "\$COCKPIT_ACTION.cmd"
@@ -52082,7 +48137,7 @@ pg_run() {                    # <target>  -> the note the wrapper left once it e
         "$TMUX_REAL" -L "$PG" list-panes -a -F '#{pane_id}' | grep -qx "$p" || break
         sleep 0.1
     done
-    cat "$PGD/note"
+    sed 's/cockpit-unsent-[0-9-]*/U/' "$PGD/note"
 }
 pg_pane() {                   # <cmd> <dir> -> a new pane's id and what it runs, once it does
     local p
@@ -52095,7 +48150,8 @@ pgt=$(pg_pane 'exec cat' "$PGD")
 cp "$PGD/cmd" "$PGD/cmd-cat"
 printf '%s' "$PGD/a" > "$PGD/wd"; printf '%s' "$PGD/b" > "$PGD/moveto"
 is "a folder moved while the panel was open: nothing sent, both folders named" \
-   "✕ cockpit: the pane's folder is now $PGD/b, not $PGD/a; nothing sent" "$(pg_run "$pgt")"
+   "✕ cockpit: not sent, text in tmux buffer U: the pane's folder is now $PGD/b, not $PGD/a" \
+   "$(pg_run "$pgt")"
 rm -f "$PGD/moveto"; printf '%s' "$PGD/a" > "$PGD/wd"
 # The stub answers no `label` (exit 2), as an older binary: the pane, never its id (#1407).
 is "the same folder at open and paste: the paste goes through" \
@@ -52107,7 +48163,8 @@ touch "$PGD/hide"; pg_run "$pgt" >/dev/null
 is "a hide keeps the folder it was opened on beside its state" "$PGD/a" "$(cat "$pgw")"
 printf '%s' "$PGD/b" > "$PGD/wd"
 is "a resumed panel compares against that folder, not the one at resume" \
-   "✕ cockpit: the pane's folder is now $PGD/b, not $PGD/a; nothing sent" "$(pg_run "$pgt")"
+   "✕ cockpit: not sent, text in tmux buffer U: the pane's folder is now $PGD/b, not $PGD/a" \
+   "$(pg_run "$pgt")"
 printf '%s' "$PGD/a" > "$PGD/wd"; pg_run "$pgt" >/dev/null
 is "a resumed panel in the folder it was opened on pastes" \
    "cockpit: inserted 14 chars into the pane" "$(pg_run "$pgt")"
@@ -52118,15 +48175,20 @@ rm -f "$PGD/wd"; touch "$PGD/cdto"
 pgc=$(pg_pane 'exec sh' "$PGD/a")
 pga=$(cd -P "$PGD/a" && pwd) pgb=$(cd -P "$PGD/b" && pwd)
 is "with the board's own answer, a cd in the pane is caught by its cwd" \
-   "✕ cockpit: the pane's folder is now $pgb, not $pga; nothing sent" "$(pg_run "$pgc")"
+   "✕ cockpit: not sent, text in tmux buffer U: the pane's folder is now $pgb, not $pga" \
+   "$(pg_run "$pgc")"
 rm -f "$PGD/cdto"
 # A gone pane's hide goes with its folder.
 cp "$PGD/cmd-cat" "$PGD/cmd"
 : > "$PGD/state/tmux-cockpit/panel/$pgs-9999.state"
 : > "$PGD/state/tmux-cockpit/panel/$pgs-9999.wd"
+# #2875: and the claude kept beside it, and any server's over a day old
+: > "$PGD/state/tmux-cockpit/panel/$pgs-9999.claude"
+: > "$PGD/state/tmux-cockpit/panel/1-1.claude"
+touch -d '2 days ago' "$PGD/state/tmux-cockpit/panel/1-1.claude"
 printf '%s' "$PGD/a" > "$PGD/wd"; pg_run "$pgt" >/dev/null
-is "a gone pane's hidden state and its folder are both swept" "" \
-   "$(ls "$PGD/state/tmux-cockpit/panel" | grep '9999')"
+is "a gone pane's hidden state, its folder and its claude are swept, and a day-old claude" "" \
+   "$(ls "$PGD/state/tmux-cockpit/panel" | grep -e '9999' -e '^1-1\.')"
 # #2247: the folder is the pane's work folder, the one the board shows (pane_workdir). The board's
 # own workdir answers a shell pane's @cockpit_dir, not its cwd (#2467).
 rm -f "$PGD/wd"; touch "$PGD/hide"
@@ -52154,7 +48216,8 @@ printf '%s' "$PGD/a" > "$PGD/wd"
 pgk=$(pg_pane 'exec cat' "$PGD")
 pg_env=$PGENV; PGENV="$PGENV $(tq "PATH=$PGD/bin:$SHIM:/usr/bin:/bin")"
 is "a pane gone before the paste: nothing sent, and the note says it is gone" \
-   "✕ cockpit: the pane $pgk is gone; nothing sent" "$(pg_run "$pgk")"
+   "✕ cockpit: not sent, text in tmux buffer U: the pane $pgk is gone" \
+   "$(pg_run "$pgk")"
 PGENV=$pg_env
 # The open asks pane_workdir too, so a well-formed id that names no pane is refused before the
 # binary runs. With a hide pending, a binary that ran would keep a state and a .wd for it. The

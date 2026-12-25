@@ -1066,6 +1066,10 @@ pub struct Pane {
     pub subs_n: u32,
     /// every subagent in the session's `subagents/` dir, oldest first (data::subagents)
     pub subs: Vec<subagents::Sub>,
+    /// #2876: the session's `subagents/` dir while its files are unread: the board's fetch leaves
+    /// them to its subagent thread, and [`Pane::subs`] stays empty until that thread's read lands.
+    /// `None` once read, and for a pane with no such dir.
+    pub subs_unread: Option<std::path::PathBuf>,
     /// #301: @panestate is set but no agent runs in the pane any more (a crash
     /// or a kill that let no hook run). The board draws it dimmed as ended.
     pub ended: bool,
@@ -1410,6 +1414,7 @@ impl Hash for Pane {
             win,
             subs_n,
             subs,
+            subs_unread,
             ended,
             job,
             agent_name,
@@ -1435,6 +1440,8 @@ impl Hash for Pane {
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
         subs.hash(h);
+        // #2876: drawn as whether it is read, never by where
+        subs_unread.is_some().hash(h);
     }
 }
 
@@ -2590,7 +2597,7 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
 /// as `--rows` and `--json` have said, or a listing tmux cut at each read in its own words
 /// ([`ReadFail::Listing`], #2718).
 pub fn list_panes() -> Result<Vec<Pane>, String> {
-    list_fleet(GIT_WAIT).map(|f| f.panes).map_err(|e| match e {
+    list_fleet(GIT_WAIT, true).map(|f| f.panes).map_err(|e| match e {
         ReadFail::Call { .. } => UNREACHABLE.to_string(),
         ReadFail::Listing(why) => why,
     })
@@ -2658,8 +2665,10 @@ fn spent((t0, o0): (Instant, Duration)) -> Duration {
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
 /// waits for the git scans it starts ([`fill_git_at`]): the board passes none, as its next read
-/// takes what lands. The fleet holds how long each part took ([`Parts`]), its previews none.
-pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
+/// takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
+/// the board's fetch does not, as its subagent thread does (#2876). The fleet holds how long each
+/// part took ([`Parts`]), its previews none.
+pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
     let (start, mut parts) = (mark(), Parts::default());
     let rows = pane_listing("fleet listing", FIELDS, SEP).map_err(|e| match e {
@@ -2712,7 +2721,7 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[Field::Allowance.i()]);
         p.spent = spent_live(f[Field::Spent.i()], sessions::now());
-        fill_subs(&mut p, &f, &roots);
+        fill_subs(&mut p, &f, &roots, read_subs);
         ps.push(p);
     }
     parts.rows = spent(at);
@@ -2818,12 +2827,18 @@ fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Ca
 /// #1984: `p`'s subagents off its FIELDS row `f`: the hook's count, `@cockpit_subs` (Field::Subs),
 /// read by [`subagents::hook_count`] (#2029), and the files of its session's `subagents/` dir,
 /// which [`subagents::dir_of`] finds under `roots` ([`transcript::roots`]) by `@cockpit_transcript`
-/// (Field::Transcript), the session and the cwd, read now. The fetch and [`agent_at`], `accounts
-/// switch`'s read, fill them so, for [`Pane::subs_running`].
-fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) {
+/// (Field::Transcript), the session and the cwd, read now when `read`, else left to the board's
+/// subagent thread and marked ([`Pane::subs_unread`], #2876). [`agent_at`], `accounts switch`'s
+/// read, and `--json` and `--rows` read them, for [`Pane::subs_running`].
+fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf], read: bool) {
     p.subs_n = subagents::hook_count(&p.id, f[Field::Subs.i()]);
     if let Some(d) = subagents::dir_of(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
-        p.subs = subagents::read(&d, sessions::now());
+        if read {
+            p.subs = subagents::read(&d, sessions::now());
+        } else if d.is_dir() {
+            // a session with no subagents folder has none to read: nothing is unread
+            p.subs_unread = Some(d);
+        }
     }
 }
 
@@ -3788,6 +3803,15 @@ pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 /// ([`when_no_draft`]), and so does a hand restart with no yes to that text. [`draft_of`] reads it.
 pub(crate) const DRAFT: &str = "@cockpit_draft";
 
+/// #2671: the mark `cockpit-tui resume restart` sets on the pane after its respawn, in the same
+/// tmux call: the new process's `#{pane_pid}` (`resume::restart`). The session plugin's read
+/// (`hook::session::READ`, which spells the name) says yes only while it equals the pane's
+/// `#{pane_pid}`, so it holds for that one process: a mark left on an older process, or by a resume
+/// that never started, says no to the next. It tells the new claude's start note, and any
+/// SessionStart unsets it (`hook::session::calls`). Not in [`CLAUDE_RECORD`]: it is for
+/// the claude that starts, not the one before.
+pub(crate) const RESTARTED: &str = "@cockpit_restarted";
+
 /// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent or queued text in the claude the
 /// pane runs: a prompt in its box, or one sent over a running turn (#2806).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3951,7 +3975,7 @@ fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pan
     let (mut p, row) = one_row(pane)?;
     let f: Vec<&str> = row.iter().map(String::as_str).collect();
     let roots = transcript::roots(listed);
-    fill_subs(&mut p, &f, &roots);
+    fill_subs(&mut p, &f, &roots, true);
     let (sess, path) = (p.sess.clone(), p.path.clone());
     esc_cut(&mut p, || {
         transcript::locate(&roots, f[Field::Transcript.i()], &sess, &path).is_some_and(|t| read_facts(&t.to_string_lossy()).interrupted)
@@ -4012,7 +4036,31 @@ pub(crate) enum Seen {
 /// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
 /// claude cannot be found there would have no name to compare.
 pub(crate) fn claude_id(p: &Pane) -> String {
-    format!("{}/{}", p.pid, p.sess)
+    claude_id_of(&p.pid, &p.sess)
+}
+
+/// #2875: [`claude_id`] of pane process `pid` and session `sess`, as one read of the pane gives them
+/// without a whole row: the one place that spells the id.
+pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
+    format!("{pid}/{sess}")
+}
+
+/// #2875: whether the claude in the tree of pane process `pane_pid`, as [`claude_proc`] reads it
+/// from `/proc` (its pid and start time), is `named`, the claude its hooks named in
+/// `@cockpit_claude_pid`: the one test of a pane running the claude its hooks named, for
+/// `resume restart` and the panel's send. `None` when its claude process cannot be read.
+pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Option<bool> {
+    claude_proc(pane_pid).map(|now| now == named)
+}
+
+/// #2875: whether claude process `pid` is in front of its terminal: its process group is the
+/// terminal's foreground group, read off its stat as [`fg_job`] reads a pane's. Not so for a
+/// claude stopped with ^Z or put in the background with a shell in front, nor for one that opened
+/// a program of its own there, as an editor: text pasted then would go to that program.
+/// `None` when its stat cannot be read.
+pub(crate) fn in_front(pid: &str) -> Option<bool> {
+    let stat = proc_file(pid, "stat", 4096)?;
+    Some(agents::stat_field(&stat, 2)? == agents::stat_field(&stat, 5)?)
 }
 
 /// #2671: what reads a pane again right before it writes ([`unchanged`]), for the words of its
