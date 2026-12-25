@@ -288,7 +288,7 @@ fn command_refuses_anything_but_a_session_id_a_folder_and_a_pane() {
             .unwrap();
         (out.status.code(), text(&out.stdout), text(&out.stderr))
     };
-    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane>\n";
+    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--yes[=text|=background|=dropped]...]\n";
     for args in [
         &["command", "x; rm", "/w", "%1"][..],
         &["command", ID, "w", "%1"],
@@ -521,5 +521,772 @@ fn a_listing_cut_at_each_read_makes_running_and_live_refuse() {
     let why = "cockpit-tui: resume: tmux cut the pane listing three times: run it again\n";
     for args in [&["running", ID][..], &["live"]] {
         assert_eq!(cut_resume(&r, 3, args), (Some(1), String::new(), why.to_string(), 3), "{args:?}");
+    }
+}
+
+/// #2671: a pane for `resume restart`: a copy of bash named claude running a script, so its argv
+/// holds no flag a save would refuse, with the session `id`, the hooks' done, the account
+/// `.claude-2` under the rig's folder (its HOME in [`Rig::restart`]) holding the session's
+/// transcript for the rig's folder, that folder as its start folder, its claude named by its own
+/// process in `@cockpit_claude_pid` ([`Rig::mark`]), and the draft mark that says it holds no
+/// unsent or queued text.
+/// The pane is waited for until its process runs so.
+fn claude_pane(r: &Rig, id: &str) -> String {
+    let bin = r.dir.join("claude");
+    if !bin.exists() {
+        fake::copy_exec(Path::new("/bin/bash"), &bin);
+    }
+    // two commands: bash would exec a lone last one, and the pane would run sleep
+    let hold = r.dir.join("hold.sh");
+    std::fs::write(&hold, "sleep 300; :\n").unwrap();
+    let (b, h, d) = (bin.display().to_string(), hold.display().to_string(), r.dir.display().to_string());
+    let pane = r.tmux(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        "t:",
+        "-c",
+        &d,
+        &format!("exec {b} {h}"),
+    ]);
+    fake::settle(&r.sock, &pane, "claude", &[&b, &h]);
+    claude_opts(r, &pane, id);
+    // #2673: the account mod's draft mark for that claude: no unsent or queued text
+    r.mark(&pane, &r.pid(&pane), "0");
+    pane
+}
+
+/// #2671: the options a claude's hooks write on `pane` for session `id`: its transcript for the
+/// rig's folder in the config dir `.claude-2`, that folder as its start folder, and its turn done.
+fn claude_opts(r: &Rig, pane: &str, id: &str) {
+    let d = r.dir.display().to_string();
+    let cfg = r.dir.join(".claude-2");
+    let slug: String = d
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+        .collect();
+    let projects = cfg.join("projects").join(slug);
+    std::fs::create_dir_all(&projects).unwrap();
+    std::fs::write(projects.join(format!("{id}.jsonl")), "{}\n").unwrap();
+    for (o, v) in [
+        ("@cockpit_session", id),
+        ("@panestate", "done"),
+        ("@cockpit_cfg", cfg.to_str().unwrap()),
+        ("@cockpit_resume_dir", d.as_str()),
+    ] {
+        r.tmux(&["set-option", "-p", "-t", pane, o, v]);
+    }
+}
+
+/// #2671: the name `@cockpit_claude_pid` gives process `pid`, `<pid>:<start>`, its start the
+/// 22nd field of its `/proc` stat, counted after the comm's last `)`, as a claude's SessionStart
+/// writes it.
+fn proc_mark(pid: &str) -> String {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let after = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
+    let start = after.split_whitespace().nth(19).unwrap_or_default();
+    format!("{pid}:{start}")
+}
+
+/// #2671: a pane whose shell runs claude as its foreground job with `env` set for it alone, as an
+/// alias or `env VAR=x claude` gives it: an interactive bash, whose job control puts claude in a
+/// process group of its own, so tmux names the pane claude. Its claude's marks name the child.
+fn shell_claude_pane(r: &Rig, id: &str, env: &str) -> String {
+    let bin = r.dir.join("claude");
+    if !bin.exists() {
+        fake::copy_exec(Path::new("/bin/bash"), &bin);
+    }
+    let hold = r.dir.join("hold.sh");
+    std::fs::write(&hold, "sleep 300; :\n").unwrap();
+    let (b, h, d) = (bin.display().to_string(), hold.display().to_string(), r.dir.display().to_string());
+    let run = format!("exec /bin/bash --norc --noprofile -i -c '{env} {b} {h}; sleep 300'");
+    let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", &d, &run]);
+    let shell = r.pid(&pane);
+    let mut child = String::new();
+    for _ in 0..100 {
+        child = std::fs::read_to_string(format!("/proc/{shell}/task/{shell}/children")).unwrap_or_default();
+        if r.tmux(&["display-message", "-p", "-t", &pane, "#{pane_current_command}"]) == "claude" && !child.trim().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let child = child.split_whitespace().next().unwrap_or_default().to_string();
+    claude_opts(r, &pane, id);
+    r.mark(&pane, &child, "0");
+    pane
+}
+
+/// #2671: the claude a restart resumes, COCKPIT_CLAUDE: it writes its arguments to `resumed`, then
+/// by the file `mode`: `fail` says why and exits 1, as `claude --resume` of a conversation it
+/// cannot find does, `quiet` runs on with no SessionStart, `gone` exits 0 at once, which closes
+/// the pane, `kill` dies by SIGKILL, and else it writes the new claude's mark, as its SessionStart
+/// would, and runs on.
+fn resumed_claude(r: &Rig) -> PathBuf {
+    let d = r.dir.display();
+    let body = format!(
+        concat!(
+            "#!/bin/sh\n",
+            "printf '%s\\n' \"$@\" > '{d}/resumed'\n",
+            "case \"$(cat '{d}/mode' 2>/dev/null)\" in\n",
+            "  fail) echo 'No conversation found with that session ID'; exit 1 ;;\n",
+            "  quiet) exec sleep 300 ;;\n",
+            "  gone) exit 0 ;;\n",
+            "  kill) kill -KILL $$ ;;\n",
+            "esac\n",
+            // its own server by its socket, as TMUX names it: never a tmux found by name alone
+            "tmux -S \"${{TMUX%%,*}}\" set-option -p -t \"$TMUX_PANE\" @cockpit_claude_pid 9:99\n",
+            "exec sleep 300\n"
+        ),
+        d = d
+    );
+    let at = r.dir.join("resumed-claude");
+    std::fs::write(&at, body).unwrap();
+    std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    at
+}
+
+impl Rig {
+    /// #2671: `cockpit-tui resume restart` with `args` on the rig's server, its folder as HOME and
+    /// the state folder, an empty managed settings folder and [`resumed_claude`] as the claude.
+    fn restart(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        self.restart_by(&self.own(), args)
+    }
+
+    /// [`Rig::restart`] with `tmux` as COCKPIT_TMUX, as a [`Rig::shim`].
+    fn restart_by(&self, tmux: &str, args: &[&str]) -> (Option<i32>, String, String) {
+        self.restart_env(tmux, &[], args)
+    }
+
+    /// [`Rig::restart_by`] with the variables `env` set too.
+    fn restart_env(&self, tmux: &str, env: &[(&str, &Path)], args: &[&str]) -> (Option<i32>, String, String) {
+        let state = self.dir.join("state");
+        let managed = self.dir.join("managed");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&managed).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .arg("resume")
+            .arg("restart")
+            .args(args)
+            .env("COCKPIT_TMUX", tmux)
+            .env("COCKPIT_LOG", self.dir.join("tui.log"))
+            .env("HOME", &self.dir)
+            .env("XDG_STATE_HOME", &state)
+            .env("COCKPIT_MANAGED_DIR", &managed)
+            .env("COCKPIT_CLAUDE", resumed_claude(self))
+            .envs(env.iter().copied())
+            .env_remove("TMUX")
+            .output()
+            .unwrap();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    }
+
+    /// The pane's process, which a respawn replaces.
+    fn pid(&self, pane: &str) -> String {
+        self.tmux(&["display-message", "-p", "-t", pane, "#{pane_pid}"])
+    }
+
+    /// #2671: names process `claude` as `pane`'s claude in `@cockpit_claude_pid`, as its
+    /// SessionStart does, and sets the account mod's draft mark `<draft> <that name>`: `0` no
+    /// unsent or queued text, `1` some.
+    fn mark(&self, pane: &str, claude: &str, draft: &str) {
+        let m = proc_mark(claude);
+        self.tmux(&["set-option", "-p", "-t", pane, "@cockpit_claude_pid", &m]);
+        self.tmux(&["set-option", "-p", "-t", pane, "@cockpit_draft", &format!("{draft} {m}")]);
+    }
+
+    /// #2671: a tmux for COCKPIT_TMUX that runs the shell `case` arms `arms` on its arguments
+    /// first, then the rig's server with them.
+    fn shim(&self, arms: &str) -> String {
+        let at = self.dir.join("tmux-shim");
+        let body = format!("#!/bin/sh\ncase \"$*\" in\n{arms}\nesac\nexec tmux -L {} \"$@\"\n", self.sock);
+        std::fs::write(&at, body).unwrap();
+        std::fs::set_permissions(&at, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        at.display().to_string()
+    }
+}
+
+/// #2671: `resume restart` resumes the pane's session in the same pane, with `--resume` and the id,
+/// and once the new claude's mark is there it unsets the `remain-on-exit` it set for the start, so a
+/// later exit of that claude closes the pane as before.
+#[test]
+fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
+    let Some(r) = Rig::start("restart") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    let was = r.pid(&pane);
+    let (code, out, err) = r.restart(&[&pane]);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            Some(0),
+            format!("cockpit: {pane} restarted and resumed session 0b5e7c1a\n").as_str()
+        ),
+        "{err}"
+    );
+    let resumed = std::fs::read_to_string(r.dir.join("resumed")).unwrap_or_default();
+    assert_eq!(resumed, format!("--resume\n{ID}\n"));
+    assert_ne!(r.pid(&pane), was, "the same pane runs a new process");
+    assert_eq!(
+        r.tmux(&["show-options", "-pv", "-t", &pane, "remain-on-exit"]),
+        "",
+        "unset once the claude is there"
+    );
+    assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_session"]), ID);
+}
+
+/// #2671, #2673: each yes restarts the pane it covers. A yes to unsent or queued text goes past a
+/// draft mark that says the pane holds such text, with no draft gate around the restart: the person
+/// said yes to losing it. A yes to the background goes past a claude with no state from its hooks,
+/// as before its first prompt or after Esc, behind the draft gate, which its mark of no unsent or
+/// queued text lets through. Each row on a pane of its own, the one before closed first.
+#[test]
+fn restart_with_a_yes_goes_past_what_it_covers() {
+    let Some(r) = Rig::start("restartyes") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let typed = |r: &Rig, p: &str| r.mark(p, &r.pid(p), "1");
+    let no_state = |r: &Rig, p: &str| {
+        r.tmux(&["set-option", "-pu", "-t", p, "@panestate"]);
+    };
+    // how each row sets its pane up before the restart
+    type Setup<'a> = &'a dyn Fn(&Rig, &str);
+    let rows: [(&str, Setup); 2] = [("--yes=text", &typed), ("--yes=background", &no_state)];
+    for (yes, set) in rows {
+        let pane = claude_pane(&r, ID);
+        set(&r, &pane);
+        let (code, out, err) = r.restart(&[&pane, yes]);
+        assert_eq!(
+            (code, out.as_str()),
+            (
+                Some(0),
+                format!("cockpit: {pane} restarted and resumed session 0b5e7c1a\n").as_str()
+            ),
+            "{yes}: {err}"
+        );
+        r.tmux(&["kill-pane", "-t", &pane]);
+    }
+}
+
+/// #2671: a flag a save leaves out is not passed to the resumed claude. Before any write the
+/// restart refuses to drop it without a yes to what it drops, `--yes=dropped`, as `--yes=text` and
+/// `--yes=background` cover other things, and with that yes its line names it, as the layout
+/// restore does.
+#[test]
+fn a_restart_names_the_flags_it_leaves_out() {
+    let Some(r) = Rig::start("restartleft") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    let (b, h) = (r.dir.join("claude"), r.dir.join("hold.sh"));
+    let (b, h) = (b.display().to_string(), h.display().to_string());
+    // the same claude with one more flag, its pane options kept by the respawn
+    r.tmux(&["respawn-pane", "-k", "-t", &pane, &format!("exec {b} {h} --verbose")]);
+    fake::settle(&r.sock, &pane, "claude", &[&b, &h, "--verbose"]);
+    r.mark(&pane, &r.pid(&pane), "0");
+    let was = r.pid(&pane);
+    // each refusal names the words the yes gave and the one it needs, never a plain --yes
+    for (yes, flags) in [
+        (&[][..], "--yes=dropped"),
+        (&["--yes=text"], "--yes=dropped --yes=text"),
+        (&["--yes=background"], "--yes=dropped --yes=background"),
+    ] {
+        let mut args = vec![pane.as_str()];
+        args.extend_from_slice(yes);
+        let why = format!(
+            "cockpit-tui: resume: {pane} was not restarted: a resume starts it without --verbose: pass {flags} to restart it anyway\n"
+        );
+        assert_eq!(r.restart(&args), (Some(1), String::new(), why), "{yes:?}");
+    }
+    assert_eq!(r.pid(&pane), was, "nothing restarted");
+    let (code, out, err) = r.restart(&[&pane, "--yes=dropped"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            Some(0),
+            format!("cockpit: {pane} restarted and resumed session 0b5e7c1a, without --verbose\n").as_str()
+        ),
+        "{err}"
+    );
+    let resumed = std::fs::read_to_string(r.dir.join("resumed")).unwrap_or_default();
+    assert_eq!(resumed, format!("--resume\n{ID}\n"));
+}
+
+/// #2671: a resume that claude ends in an error keeps the pane, dead, with claude's words on it, and
+/// the restart says so with claude's exit status. It never starts a new conversation in its place.
+#[test]
+fn a_failed_resume_keeps_the_pane_with_claudes_words() {
+    let Some(r) = Rig::start("restartfail") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    std::fs::write(r.dir.join("mode"), "fail").unwrap();
+    let (code, out, err) = r.restart(&[&pane]);
+    let why = format!(
+        "cockpit-tui: resume: {pane} did not resume 0b5e7c1a: claude exited with status 1. The pane stays open with claude's words: read them, then close it with x on the board\n"
+    );
+    assert_eq!((code, out, err), (Some(1), String::new(), why));
+    assert_eq!(r.tmux(&["display-message", "-p", "-t", &pane, "#{pane_dead}"]), "1");
+    let screen = r.tmux(&["capture-pane", "-p", "-t", &pane]);
+    assert!(screen.contains("No conversation found with that session ID"), "{screen}");
+    assert!(screen.contains("Pane is dead (status 1"), "{screen}");
+}
+
+/// #2671: a new claude that never shows in 30 s leaves whether it resumed unknown: exit 4, and the
+/// line says what the person sees on the pane and what to do.
+#[test]
+fn a_restart_whose_new_claude_never_shows_says_what_to_look_at() {
+    let Some(r) = Rig::start("restartquiet") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    std::fs::write(r.dir.join("mode"), "quiet").unwrap();
+    let (code, out, err) = r.restart(&[&pane]);
+    let why = format!(
+        "cockpit-tui: resume: {pane} showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open with it until you close it with x on the board\n"
+    );
+    assert_eq!((code, out, err), (Some(4), String::new(), why));
+    // the old claude's account mod marks went in the restart's own call: a new claude whose mod
+    // never writes its own leaves no mark that names the old one
+    assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_draft"]), "");
+    assert_ne!(
+        r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_session"]),
+        "",
+        "the session stays"
+    );
+}
+
+/// #2671: a claude that is not the one its hooks last named in `@cockpit_claude_pid`, as one
+/// started with its hooks off, may hold another conversation than the pane's session: the restart
+/// refuses it before any write, so it never ends that claude to resume another conversation.
+#[test]
+fn restart_refuses_a_claude_its_hooks_did_not_name() {
+    let Some(r) = Rig::start("restartother") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_claude_pid", "1:1"]);
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_draft", "0 1:1"]);
+    let why = format!(
+        "cockpit-tui: resume: {p} was not restarted: its claude is not the claude its hooks last named, as with a claude started with its hooks off, so session 0b5e7c1a may not be its conversation\n"
+    );
+    assert_eq!(r.restart(&[&p]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
+/// #2671: a claude whose process cannot be read, here under a COCKPIT_PROC_DIR with nothing in it,
+/// cannot be checked against the claude its hooks named, so the restart refuses it before any
+/// write.
+#[test]
+fn restart_refuses_a_claude_whose_process_cannot_be_read() {
+    let Some(r) = Rig::start("restartproc") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    let empty = r.dir.join("proc");
+    std::fs::create_dir_all(&empty).unwrap();
+    let why = format!(
+        "cockpit-tui: resume: {p} was not restarted: its claude process cannot be read, so cockpit cannot tell whether it holds session 0b5e7c1a\n"
+    );
+    assert_eq!(
+        r.restart_env(&r.own(), &[("COCKPIT_PROC_DIR", empty.as_path())], &[&p]),
+        (Some(1), String::new(), why)
+    );
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
+/// #2671: the last look reads the pane's account again, as the switch's does: a pane on another
+/// account since the restart's first read, here the account folder `.claude-3` set as its
+/// `@cockpit_cfg` as the restart lists the panes, is left as it is.
+#[test]
+fn a_restart_reads_the_account_again_before_it_writes() {
+    let Some(r) = Rig::start("restartacct") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    let three = r.dir.join(".claude-3");
+    std::fs::create_dir_all(three.join("projects")).unwrap();
+    let once = r.dir.join("listed");
+    let shim = r.shim(&format!(
+        "  *list-panes*'#{{pane_current_command}}'*) [ -e '{o}' ] || {{ : > '{o}'; tmux -L {s} set-option -p -t {p} @cockpit_cfg '{t}'; }} ;;",
+        o = once.display(),
+        s = r.sock,
+        t = three.display()
+    ));
+    let why = format!("cockpit-tui: resume: {p} is on 3, not 2 as when the restart read it: nothing changed\n");
+    assert_eq!(r.restart_by(&shim, &[&p]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
+/// #2671: a login, provider or base URL variable the claude got that its pane's shell was not
+/// started with, as an API key, changes its session: the restart refuses to drop it before any
+/// write without a yes to what it drops, `--yes=dropped`, as `--yes=text` and `--yes=background` cover
+/// other things, and names it by its name, never its value.
+#[test]
+fn a_restart_refuses_to_drop_an_api_key_without_a_yes_to_it() {
+    let Some(r) = Rig::start("restartdrop") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let value = "sk-ant-test-0123456789";
+    let key = shell_claude_pane(&r, ID, &format!("ANTHROPIC_API_KEY={value}"));
+    let was = r.pid(&key);
+    for (yes, flags) in [
+        (&[][..], "--yes=dropped"),
+        (&["--yes=text"], "--yes=dropped --yes=text"),
+        (&["--yes=background"], "--yes=dropped --yes=background"),
+        (&["--yes=text", "--yes=background"], "--yes=dropped --yes=text --yes=background"),
+    ] {
+        let mut args = vec![key.as_str()];
+        args.extend_from_slice(yes);
+        let why = format!(
+            "cockpit-tui: resume: {key} was not restarted: a resume starts it without the env ANTHROPIC_API_KEY: pass {flags} to restart it anyway\n"
+        );
+        let (code, out, err) = r.restart(&args);
+        assert_eq!((code, out.as_str(), err.as_str()), (Some(1), "", why.as_str()), "{yes:?}");
+        assert!(!err.contains(value), "no value in the refusal: {err}");
+    }
+    assert_eq!(r.pid(&key), was, "nothing restarted");
+}
+
+/// #2671: one refusal names all a restart with no yes may lose, unsent or queued text, a background
+/// command of a claude with no state from its hooks, and an API key its resume drops, and the word
+/// for each, never a plain --yes, which would say yes to more than it named.
+#[test]
+fn a_restart_names_all_it_may_lose_at_once() {
+    let Some(r) = Rig::start("restartall") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let key = shell_claude_pane(&r, ID, "ANTHROPIC_API_KEY=sk-ant-test-0123456789");
+    let m = r.tmux(&["display-message", "-p", "-t", &key, "#{@cockpit_claude_pid}"]);
+    r.tmux(&["set-option", "-p", "-t", &key, "@cockpit_draft", &format!("1 {m}")]);
+    r.tmux(&["set-option", "-pu", "-t", &key, "@panestate"]);
+    let was = r.pid(&key);
+    let why = format!(
+        "cockpit-tui: resume: {key} was not restarted: it holds unsent or queued text, and a restart loses any such text, and it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it, and a resume starts it without the env ANTHROPIC_API_KEY: pass --yes=dropped --yes=text --yes=background to restart it anyway\n"
+    );
+    assert_eq!(r.restart(&[&key]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&key), was, "nothing restarted");
+}
+
+/// #2671: what no yes can solve is refused before the yes line: a pane that holds unsent or queued
+/// text and that the account mod bills is refused for its bill, so a person who says yes to the
+/// text is not refused for the bill after all.
+#[test]
+fn a_restart_refuses_what_no_yes_solves_first() {
+    let Some(r) = Rig::start("restartorder") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    r.mark(&p, &r.pid(&p), "1");
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_bill", "3"]);
+    let was = r.pid(&p);
+    let why = format!(
+        "cockpit-tui: resume: {p} was not restarted: the account mod bills it to 3, and a restart would end that bill, so it would run on its login account\n"
+    );
+    assert_eq!(r.restart(&[&p]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
+/// #2671: a variable that changes nothing of the session, PATH here, as a shell's startup files
+/// export many, asks no yes: the restart goes, and its line names it.
+#[test]
+fn a_restart_goes_without_a_path_and_names_it() {
+    let Some(r) = Rig::start("restartpath") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = shell_claude_pane(&r, ID, "PATH=/usr/bin:/bin:/zz2671");
+    let (code, out, err) = r.restart(&[&p]);
+    let head = format!("cockpit: {p} restarted and resumed session 0b5e7c1a, without the env ");
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.starts_with(&head) && out.contains("PATH"), "{out}");
+}
+
+/// #2671: a yes to what the resume drops is no yes to unsent or queued text: a pane that holds such
+/// text and a flag the resume leaves out is refused with `--yes=dropped` alone, and left as it is.
+/// The refusal names both words, as `--yes=text` alone would drop the yes it was given.
+#[test]
+fn a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text() {
+    let Some(r) = Rig::start("restartdroptext") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    let (b, h) = (r.dir.join("claude"), r.dir.join("hold.sh"));
+    let (b, h) = (b.display().to_string(), h.display().to_string());
+    r.tmux(&["respawn-pane", "-k", "-t", &pane, &format!("exec {b} {h} --verbose")]);
+    fake::settle(&r.sock, &pane, "claude", &[&b, &h, "--verbose"]);
+    r.mark(&pane, &r.pid(&pane), "1");
+    let was = r.pid(&pane);
+    let why = format!(
+        "cockpit-tui: resume: {pane} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=dropped --yes=text to restart it anyway\n"
+    );
+    assert_eq!(r.restart(&[&pane, "--yes=dropped"]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&pane), was, "nothing restarted");
+}
+
+/// #2671: the draft gate that leaves a pane through R says what to do in R's words: a turn that
+/// started when tmux was to restart it is restarted once it is done. Here the turn starts as the
+/// gate's call reaches tmux.
+#[test]
+fn a_restart_the_gate_leaves_says_restart_it_once_it_is_done() {
+    let Some(r) = Rig::start("restartgate") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    let shim = r.shim(&format!(
+        "  *respawn-pane*) tmux -L {} set-option -p -t {p} @panestate running ;;",
+        r.sock
+    ));
+    let why =
+        format!("cockpit-tui: resume: {p} was not restarted: its turn started when tmux was to restart it: restart it once it is done\n");
+    assert_eq!(r.restart_by(&shim, &[&p]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
+/// #2671: right before its write the restart reads the pane again: a turn that started after its
+/// first read, here as it lists the panes for its session elsewhere, leaves the pane as it is.
+#[test]
+fn a_restart_reads_the_pane_again_before_it_writes() {
+    let Some(r) = Rig::start("restartagain") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let was = r.pid(&p);
+    let once = r.dir.join("listed");
+    let shim = r.shim(&format!(
+        "  *list-panes*'#{{pane_current_command}}'*) [ -e '{o}' ] || {{ : > '{o}'; tmux -L {s} set-option -p -t {p} @panestate running; }} ;;",
+        o = once.display(),
+        s = r.sock
+    ));
+    let why =
+        format!("cockpit-tui: resume: {p} started working (running) after the restart read it, so it was not restarted: nothing changed\n");
+    assert_eq!(r.restart_by(&shim, &[&p]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
+/// #2671: a new claude that exits 0 at once closes the pane, as `remain-on-exit failed` keeps only
+/// a failed one: the wait ends when the pane is gone, and says the session did not resume there.
+#[test]
+fn a_restart_whose_pane_closes_says_it_did_not_resume() {
+    let Some(r) = Rig::start("restartgone") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    std::fs::write(r.dir.join("mode"), "gone").unwrap();
+    let why = format!(
+        "cockpit-tui: resume: {pane} closed before its new claude showed, so session 0b5e7c1a did not resume in it: a claude that exits with status 0 closes its pane\n"
+    );
+    assert_eq!(r.restart(&[&pane]), (Some(1), String::new(), why));
+    assert_eq!(
+        r.tmux(&["list-panes", "-a", "-F", "#{pane_id}"])
+            .lines()
+            .filter(|l| *l == pane)
+            .count(),
+        0
+    );
+}
+
+/// #2671: a resumed claude a signal killed keeps its pane, dead, and the line names the signal.
+#[test]
+fn a_resume_a_signal_ends_names_the_signal() {
+    let Some(r) = Rig::start("restartkill") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let pane = claude_pane(&r, ID);
+    std::fs::write(r.dir.join("mode"), "kill").unwrap();
+    let why = format!(
+        "cockpit-tui: resume: {pane} did not resume 0b5e7c1a: claude was killed by signal 9. The pane stays open with claude's words: read them, then close it with x on the board\n"
+    );
+    assert_eq!(r.restart(&[&pane]), (Some(1), String::new(), why));
+    assert_eq!(r.tmux(&["display-message", "-p", "-t", &pane, "#{pane_dead}"]), "1");
+}
+
+/// #2671: a new claude that showed, whose `remain-on-exit` tmux would not unset, resumed: exit 4,
+/// and the line says a later exit of its claude leaves the pane open, with tmux's words.
+#[test]
+fn a_restart_that_cannot_unset_remain_on_exit_says_so() {
+    let Some(r) = Rig::start("restartkeep") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    // the shim sees the -u that every COCKPIT_TMUX call starts with (data::split_tmux_argv)
+    let shim = r.shim(&format!(
+        "  \"-u set-option -pu -t {p} remain-on-exit\") echo 'refused by the test' >&2; exit 1 ;;"
+    ));
+    let (code, out, err) = r.restart_by(&shim, &[&p]);
+    let head = format!(
+        "cockpit-tui: resume: {p} resumed 0b5e7c1a, but tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: "
+    );
+    assert_eq!((code, out.as_str()), (Some(4), ""), "{err}");
+    assert!(err.starts_with(&head) && err.contains("refused by the test"), "{err}");
+}
+
+/// #2671: each refusal comes before any write: the pane runs the process it ran, and stderr says
+/// why. A transcript that is gone, a claude that ended while the question was open, a busy claude, a
+/// doubted one without --yes, a bill of the account mod, the session in another pane too, a start
+/// folder that is gone. Then a job's
+/// viewer, a pane with no session id, an account that is gone, no start folder recorded, and an
+/// agent on the list that is not claude.
+#[test]
+fn restart_refuses_before_any_write_and_says_why() {
+    let Some(r) = Rig::start("restartno") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let refused = |pane: &str, args: &[&str], why: String| {
+        let was = r.pid(pane);
+        let mut all = vec![pane];
+        all.extend_from_slice(args);
+        assert_eq!(
+            r.restart(&all),
+            (Some(1), String::new(), format!("cockpit-tui: resume: {why}\n")),
+            "{args:?}"
+        );
+        assert_eq!(r.pid(pane), was, "{why}: nothing restarted");
+    };
+    let p = claude_pane(&r, ID);
+    let d = r.dir.display().to_string();
+    let slug: String = d
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' })
+        .collect();
+    let transcript = r.dir.join(".claude-2/projects").join(&slug).join(format!("{ID}.jsonl"));
+    std::fs::remove_file(&transcript).unwrap();
+    refused(&p, &[], format!("{p} was not restarted: no transcript of 0b5e7c1a for {d}"));
+    std::fs::write(&transcript, "{}\n").unwrap();
+
+    r.tmux(&["set-option", "-p", "-t", &p, "@panestate", "running"]);
+    refused(&p, &[], format!("{p} is running a turn: restart it once it is done"));
+    r.tmux(&["set-option", "-pu", "-t", &p, "@panestate"]);
+    refused(
+        &p,
+        &[],
+        format!(
+            "{p} was not restarted: it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it: pass --yes=background to restart it anyway"
+        ),
+    );
+    r.tmux(&["set-option", "-p", "-t", &p, "@panestate", "done"]);
+
+    // #2673: unsent or queued text, as the account mod's draft mark says, needs a yes to it
+    r.mark(&p, &r.pid(&p), "1");
+    refused(
+        &p,
+        &[],
+        format!(
+            "{p} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway"
+        ),
+    );
+    r.mark(&p, &r.pid(&p), "0");
+
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_bill", "3"]);
+    refused(
+        &p,
+        &[],
+        format!(
+            "{p} was not restarted: the account mod bills it to 3, and a restart would end that bill, so it would run on its login account"
+        ),
+    );
+    r.tmux(&["set-option", "-pu", "-t", &p, "@cockpit_bill"]);
+
+    let twin = claude_pane(&r, ID);
+    refused(&p, &[], format!("{p} was not restarted: its session 0b5e7c1a runs in {twin} too"));
+    r.tmux(&["kill-pane", "-t", &twin]);
+
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_resume_dir", &format!("{d}/gone")]);
+    refused(&p, &[], format!("{p} was not restarted: folder gone: {d}/gone"));
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_resume_dir", &d]);
+
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_job_name", "build"]);
+    refused(
+        &p,
+        &[],
+        format!("{p} shows a background job's session, not a claude of its own, so there is nothing to restart"),
+    );
+    r.tmux(&["set-option", "-pu", "-t", &p, "@cockpit_job_name"]);
+
+    r.tmux(&["set-option", "-pu", "-t", &p, "@cockpit_session"]);
+    refused(&p, &[], format!("{p} holds no session id, so there is nothing to resume"));
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_session", ID]);
+
+    let cfg = r.tmux(&["show-options", "-pv", "-t", &p, "@cockpit_cfg"]);
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_cfg", &format!("{d}/.claude-9")]);
+    refused(&p, &[], format!("{p} was not restarted: account gone: {d}/.claude-9"));
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_cfg", &cfg]);
+
+    r.tmux(&["set-option", "-pu", "-t", &p, "@cockpit_resume_dir"]);
+    refused(
+        &p,
+        &[],
+        format!("{p} was not restarted: its hooks recorded no start folder for its session"),
+    );
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_resume_dir", &d]);
+
+    // another agent on the list in the pane, its options kept: an agent's row, but no claude's
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|codex|"]);
+    let codex = r.dir.join("codex");
+    fake::copy_exec(Path::new("/bin/bash"), &codex);
+    let (c, h) = (codex.display().to_string(), r.dir.join("hold.sh").display().to_string());
+    r.tmux(&["respawn-pane", "-k", "-t", &p, &format!("exec {c} {h}")]);
+    fake::settle(&r.sock, &p, "codex", &[&c, &h]);
+    refused(&p, &[], format!("{p} is gone or runs no claude, so there is nothing to restart"));
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+
+    // its claude ended while the question was open: the pane runs a shell, its options kept
+    r.tmux(&["respawn-pane", "-k", "-t", &p, "exec sleep 300"]);
+    refused(&p, &[], format!("{p} is gone or runs no claude, so there is nothing to restart"));
+}
+
+/// #2671: `resume restart` takes a pane id, then a plain `--yes` or any of `--yes=text`,
+/// `--yes=background` and `--yes=dropped`, each at most once, and nothing else: no `--seen`, which
+/// is the switch's. None of these reads tmux.
+#[test]
+fn restart_takes_a_pane_then_yes() {
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .arg("resume")
+            .args(args)
+            .env("COCKPIT_TMUX", "/nonexistent/zz-tmux")
+            .output()
+            .unwrap();
+        out.status.code()
+    };
+    for args in [
+        &["restart"][..],
+        &["restart", "5"],
+        &["restart", "%5", "--seen"],
+        &["restart", "%5", "--seen", ID],
+        &["restart", "%5", "--seen", ID, "--yes"],
+        &["restart", "%5", "--yes", "--seen", ID],
+        &["restart", "%5", "--yes", "--yes"],
+        &["restart", "%5", "--yes", "--yes=dropped"],
+        &["restart", "%5", "--yes=dropped", "--yes=dropped"],
+        &["restart", "%5", "--now"],
+        &["restart", "%5", "--yes=now"],
+    ] {
+        assert_eq!(run(args), Some(2), "{args:?}");
     }
 }
