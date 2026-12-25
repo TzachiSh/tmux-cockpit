@@ -439,10 +439,12 @@ fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
         .map(String::from)
         .to_vec();
     // tmux(1): remain-on-exit-format is "the text shown at the bottom of exited panes when
-    // remain-on-exit is enabled". tmux's server_destroy_pane (server-fn.c) draws it on the pane's
-    // last line after a linefeed there, which scrolls the screen's top line into the history: a
-    // claude that printed one line and exited would show only "Pane is dead". The empty line
-    // printed first is the one that goes, so claude's words and tmux's line both stay in view.
+    // remain-on-exit is enabled". tmux 3.8's server_destroy_pane (server-fn.c:402-411) moves the
+    // cursor to the pane's last line and writes a linefeed there before it draws that text, which
+    // scrolls the screen's top line into the history: a claude that printed one line and exited
+    // would show only "Pane is dead". The empty line printed first is the one that goes, so
+    // claude's words and tmux's line both stay in view. The cost: one empty line above claude
+    // after a good restart.
     // tmux runs the line with its default shell, and fish, dash, bash and zsh each read `echo;`
     // alike, as they read the rest of the line ([`in_folder`]).
     args.extend(respawn_args(pane, &folder, &format!("echo; {line}")));
