@@ -26,5 +26,5 @@
 "│ x          kill its pane, after a confirm; on an ended agent, close the pane                     │"
 "│ o          on an ended agent: claude --resume its session in a new pane                          │"
 "│ m          move its claude to the next open account, through the account mod or a restart        │"
-"│ R          restart its claude in the same pane and resume its conversation, after a confirm      │"
+"│ R          restart and resume its claude, after a confirm; on a header, every idle claude there  │"
 "╰ ↑↓ scroll  any other key closes ─────────────────────────────────────────────────────────────────╯"

@@ -367,19 +367,25 @@ pub const WRITE_SAFE: usize = 9;
 /// words (#331): such a driver cannot be blanked by `-c`, so nothing that writes runs.
 pub const REFUSAL: &str = "cockpit: refusing this repo: a git filter driver name contains '=' (see #331)";
 
+/// The refusal for a repo whose filter driver name is not valid UTF-8, in
+/// `scripts/lib/git.sh`'s words (#2887, #2896): no `-c` built from it could be trusted to
+/// name the same driver, so nothing that writes runs.
+pub const REFUSAL_UTF8: &str = "cockpit: refusing this repo: a git filter driver name is not valid UTF-8 (see #2887)";
+
 /// A git that writes the work tree (a branch switch): [`SAFE`] up to [`WRITE_SAFE`],
 /// every filter driver the repo names blanked ([`no_filters`]), no submodule checked
 /// out, the [`REDIRECT`] and [`PATHSPEC`] variables gone, no prompt on the terminal the
 /// popup holds. A submodule's own config names drivers [`no_filters`] never reads, and
 /// `submodule.recurse` would have the switch check that submodule out (#1272). Either way
 /// the text is git's own words (stderr, where `switch` says what it did, else
-/// stdout); `Err` may also be [`REFUSAL`], or [`unread`]'s words when the repo's filter config
-/// could not be read (#2538), or [`not_run`]'s when that read did not end (#2367). The write
+/// stdout); `Err` may also be [`REFUSAL`] or [`REFUSAL_UTF8`], or [`unread`]'s words when
+/// the repo's filter config could not be read (#2538), or [`not_run`]'s when that read did not end (#2367). The write
 /// itself has no time limit (#2367): a git killed in the middle of a write can leave
 /// index.lock or a half-written index in the user's repo.
 pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
     let drv = no_filters(dir).map_err(|e| match e {
         NoFilters::Planted => REFUSAL.to_string(),
+        NoFilters::NotUtf8 => REFUSAL_UTF8.to_string(),
         NoFilters::Unread(code) => format!("cockpit: refusing this repo: {}", unread(code)),
         NoFilters::NotRun(why) => format!("cockpit: refusing this repo: {why}"),
     })?;
@@ -415,7 +421,7 @@ pub fn no_filters(root: &str) -> Result<Vec<String>, NoFilters> {
     }
     let end = Instant::now() + PROBE_WAIT;
     let (code, out) = run_by(root, &[], None, &FILTER_CONFIG, end).map_err(|e| NoFilters::NotRun(not_run(e, PROBE_WAIT)))?;
-    filters_read(code, &String::from_utf8_lossy(&out))
+    filters_read(code, &out)
 }
 
 /// Why a repo's filter drivers cannot be blanked, so no git that could run one may start.
@@ -424,6 +430,9 @@ pub enum NoFilters {
     /// A name holds `=`: git splits `-c` at the first one, so `filter.a=b.clean=` would set
     /// `filter.a` and leave the planted driver live (#331).
     Planted,
+    /// A name is not valid UTF-8: read lossily it would be another name, and the real driver
+    /// would stay live (#2896).
+    NotUtf8,
     /// The config read ended any other way than exit 0 or 1, with this exit code, `None` for
     /// a signal or a git that never ran (#2538).
     Unread(Option<i32>),
@@ -441,12 +450,12 @@ pub fn unread(code: Option<i32>) -> String {
 }
 
 /// The one reading of the repo's filter-config read ([`FILTER_CONFIG`]), from git config's exit
-/// code and stdout (#2538): exit 0 names the drivers to blank ([`filter_flags`]), exit 1 is no
+/// code and raw stdout (#2538): exit 0 names the drivers to blank ([`filter_flags`]), exit 1 is no
 /// match and so no driver. Any other end leaves the drivers unknown, and the caller starts no
 /// git that could run one: nothing a repo's config plants may run as the user.
-pub fn filters_read(code: Option<i32>, out: &str) -> Result<Vec<String>, NoFilters> {
+pub fn filters_read(code: Option<i32>, out: &[u8]) -> Result<Vec<String>, NoFilters> {
     match code {
-        Some(0) => filter_flags(out).ok_or(NoFilters::Planted),
+        Some(0) => filter_flags(out),
         Some(1) => Ok(vec![]),
         _ => Err(NoFilters::Unread(code)),
     }
@@ -456,24 +465,30 @@ pub fn filters_read(code: Option<i32>, out: &str) -> Result<Vec<String>, NoFilte
 pub const FILTER_CONFIG: [&str; 4] = ["config", "-z", "--get-regexp", r"^filter\."];
 
 /// The flags that blank every driver `out`, the output of `git config` run with
-/// [`FILTER_CONFIG`], names, as [`filters_read`] takes it. None when a name holds `=`.
-pub fn filter_flags(out: &str) -> Option<Vec<String>> {
-    let mut names: Vec<&str> = out
-        .split('\0')
-        .filter_map(|r| r.split('\n').next()?.strip_prefix("filter.")?.rsplit_once('.').map(|(n, _)| n))
-        .collect();
-    if names.iter().any(|n| n.contains('=')) {
-        return None;
+/// [`FILTER_CONFIG`], names, as [`filters_read`] takes it: its raw bytes, never a lossy
+/// copy. [`NoFilters::Planted`] when a name holds `=`, [`NoFilters::NotUtf8`] when one is
+/// not valid UTF-8.
+pub fn filter_flags(out: &[u8]) -> Result<Vec<String>, NoFilters> {
+    let mut names: Vec<&str> = vec![];
+    for r in out.split(|b| *b == 0) {
+        let key = r.split(|b| *b == b'\n').next().unwrap_or_default();
+        let Some(rest) = key.strip_prefix(b"filter.") else { continue };
+        let Some(dot) = rest.iter().rposition(|b| *b == b'.') else {
+            continue;
+        };
+        let n = std::str::from_utf8(&rest[..dot]).map_err(|_| NoFilters::NotUtf8)?;
+        if n.contains('=') {
+            return Err(NoFilters::Planted);
+        }
+        names.push(n);
     }
     names.sort_unstable();
     names.dedup();
-    Some(
-        names
-            .iter()
-            .flat_map(|n| ["clean=", "smudge=", "process=", "required=false"].map(|k| ["-c".to_string(), format!("filter.{n}.{k}")]))
-            .flatten()
-            .collect(),
-    )
+    Ok(names
+        .iter()
+        .flat_map(|n| ["clean=", "smudge=", "process=", "required=false"].map(|k| ["-c".to_string(), format!("filter.{n}.{k}")]))
+        .flatten()
+        .collect())
 }
 
 /// tmux-review's BIGCAP: past this a file is never hashed, only reported.
@@ -798,7 +813,7 @@ fn write_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// and `cockpit-tui nested-repos` reads its nested repos ([`nested_repo`]).
 fn listed(root: &str, end: Instant) -> Result<(Vec<String>, Vec<u8>), NoStat> {
     let (code, cfg) = run_by(root, &[], None, &FILTER_CONFIG, end)?;
-    let filters = filters_read(code, &String::from_utf8_lossy(&cfg)).map_err(|_| NoStat::Failed)?;
+    let filters = filters_read(code, &cfg).map_err(|_| NoStat::Failed)?;
     // One pass lists every path the count can see change: `1` (changed) and `u`
     // (unmerged) records, and `?` for each untracked file. --no-renames keeps one
     // record per path, and the diff's -M below pairs a rename's two ends. A
@@ -1144,6 +1159,10 @@ pub fn git_flags(args: &[String]) -> i32 {
             Ok(w) => w,
             Err(NoFilters::Planted) => {
                 crate::out::err_line("cockpit-tui: refusing: filter driver name contains '='");
+                return 1;
+            }
+            Err(NoFilters::NotUtf8) => {
+                crate::out::err_line("cockpit-tui: refusing: filter driver name is not valid UTF-8");
                 return 1;
             }
             Err(NoFilters::Unread(code)) => {
