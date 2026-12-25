@@ -65,7 +65,7 @@ impl Plugin for Session {
         // resume for --resume, --continue and an interactive /resume, which keeps its process, so a
         // new process is one the hook names and the pane's @cockpit_claude_pid does not. An unread
         // CLAUDE_PID names none, and is never taken for a new one. #2671: a new process in a pane
-        // `resume restart` marked was restarted by cockpit on a person's request.
+        // `resume restart` marked was restarted in place by cockpit.
         let note = match &ev.body {
             Body::SessionStart(e) if matches!(e.source, Some("resume" | "clear")) => {
                 let new_process = e.source == Some("resume") && matches!(&seen.claude, Some(Some(p)) if *p != had.pid);

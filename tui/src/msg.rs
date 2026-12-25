@@ -759,7 +759,7 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
 /// names no process are not, so their note says nothing of the process. The session plugin plans
 /// it (hook/plugins/session.rs), and the dispatcher makes it once the writes are in. #2671:
 /// `by_cockpit` when that new process runs in a pane `cockpit-tui resume restart` marked
-/// `@cockpit_restarted`, which only a person's request does.
+/// `@cockpit_restarted`.
 #[derive(Debug, PartialEq)]
 pub struct Note {
     pub me: String,
@@ -774,9 +774,9 @@ const RESUMED: &str = concat!(
 );
 
 /// What the start note says after [`RESUMED`] of a claude `cockpit-tui resume restart` started
-/// (#2671): R on the board, or the command run by hand. Auto mode restarts through
-/// `accounts switch`, which sets no mark, so the words stay true.
-const RESTARTED_BY: &str = "Cockpit restarted it in place, at a person's request.";
+/// (#2671). The board's R runs it, and a person, an agent or a script can type it, so the words
+/// name no one who asked. Auto mode restarts through `accounts switch`, which sets no mark.
+const RESTARTED_BY: &str = "Cockpit restarted it in place.";
 
 /// The most senders a start note names; it counts the rest (#2672).
 const SENDERS_MAX: usize = 3;

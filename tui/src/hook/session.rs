@@ -97,8 +97,8 @@ pub struct Had {
     pub cur: String,
     pub seen: String,
     pub was: String,
-    /// #2671: [`RESTARTED`] is set: `cockpit-tui resume restart` respawned the pane on a person's
-    /// request, and no SessionStart has run since.
+    /// #2671: [`RESTARTED`] is set: `cockpit-tui resume restart` respawned the pane, and no
+    /// SessionStart has run since.
     pub restarted: bool,
     /// @cockpit_dir_before is set.
     pub rec: bool,

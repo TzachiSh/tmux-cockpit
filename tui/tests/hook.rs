@@ -5649,10 +5649,7 @@ fn a_resume_with_no_mail_hands_the_two_sentences_alone() {
     let marked = format!("%5\u{1f}\u{1f}\u{1f}{ROUTED}\u{1f}\u{1f}\u{1f}1\u{1f}0");
     let (code, out, err) = started_note("note-restarted", "resume", &marked, &rows, Some(BIN), Some(&pid), |_| ());
     assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(
-        note_text(&out),
-        format!("Cockpit, T: {RESUMED} Cockpit restarted it in place, at a person's request.")
-    );
+    assert_eq!(note_text(&out), format!("Cockpit, T: {RESUMED} Cockpit restarted it in place."));
 }
 
 /// #2672: an interactive /resume stays in the claude process the pane's @cockpit_claude_pid names,

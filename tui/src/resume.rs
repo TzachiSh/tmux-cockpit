@@ -329,8 +329,8 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// account too.
 ///
 /// The write is one tmux call: [`RESTARTED`](data::RESTARTED), twice with `-q`
-/// ([`twice_q`](data::twice_q)), which the new claude's start note reads as a restart on a
-/// person's request (#2671), then `remain-on-exit failed`, so a resume that claude ends in an error
+/// ([`twice_q`](data::twice_q)), which the new claude's start note reads as a restart in place
+/// (#2671), then `remain-on-exit failed`, so a resume that claude ends in an error
 /// keeps its pane and its words, then [`respawn_args`], whose line prints one empty line before
 /// claude starts, so the line tmux draws on a dead pane pushes only that one off, then the unset of
 /// the old claude's account mod marks ([`MOD_RECORD`](data::MOD_RECORD)), behind the switch's draft

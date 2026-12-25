@@ -1510,8 +1510,8 @@ first two start a new claude process. So the note speaks of the process only whe
 the session plugin's start note reaches Claude Code as `additionalContext` on the session verb's
 stdout: `Cockpit, <time>: this session was resumed in a new claude process. Background shells and
 sub-agents of the earlier process are not running in this one.` After a restart by `cockpit-tui
-resume restart`, R on the board or the command run by hand, it goes on `Cockpit restarted it in
-place, at a person's request.` (#2671). The restart sets the pane's `@cockpit_restarted` to `1`
+resume restart`, the board's R or the command run by a person, an agent or a script, it goes on
+`Cockpit restarted it in place.` (#2671). The restart sets the pane's `@cockpit_restarted` to `1`
 in its respawn's own tmux call, behind the same draft gate, so a respawn that does not run sets
 none. Auto mode restarts through `accounts switch`, which sets none. The session plugin reads the
 mark, and any `SessionStart` unsets it, so a mark whose claude never started goes at the pane's
