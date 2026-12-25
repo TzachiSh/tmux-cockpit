@@ -26965,6 +26965,8 @@ printf 'cockpit: sent to %%1\n' > "$BD/pnote"
 # The fake binary acts once and then exits with no action, the ordinary q, so a
 # verb that returns runs it exactly twice; $BD/bargv is every run's argv, and
 # the note it was handed.
+bd_dfl=()
+for g in HUP INT TERM; do ! sig_dfl "$g" || bd_dfl+=(--default-signal="$g"); done
 wact() {                      # <action-line> [-] [<expect>] -> every argv the wrapper produced; - gives no -c
     local -a bwc=(-c cl)
     [ "${2:-}" != - ] || bwc=()
@@ -26986,8 +26988,12 @@ cat "$BD/line" > "\$COCKPIT_ACTION"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
-    PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
-        "$BD/p/scripts/cockpit-board" ${bwc[@]+"${bwc[@]}"} </dev/null >/dev/null 2>&1
+    # #2671: BD_PTY runs the wrapper on a pty of $BD/ptyrun.py's, its pid in $BD/ptypid. HUP, INT
+    # and TERM go back to their defaults where they can (sig_dfl), as a suite in the background
+    # starts the wrapper with INT ignored, which bash cannot trap.
+    env ${bd_dfl[@]+"${bd_dfl[@]}"} PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
+        ${BD_PTY:+python3 -I "$BD/ptyrun.py" "$BD/ptypid"} \
+        "$BD/p/scripts/cockpit-board" ${bwc[@]+"${bwc[@]}"} </dev/null >"$BD/wout" 2>&1
     tr '\n' ';' < "$BD/wargv"
 }
 # jump is three tmux calls and NOT tmux-jump: that script cycles to the next
@@ -27211,6 +27217,152 @@ done
 rm -f "$BD/rsay"
 is "#2671: a refused restart and one that may have run come back with its last line as a ✕ note" "" "$bdyes"
 rm -f "$BD/ret"
+# The pane's label takes the place of its own id only: %12 in the line stays %12.
+printf '%s\n' 'echo "cockpit-tui: resume: %1 was not restarted: session 0b5e7c1a runs in %12 too" >&2' 'exit 1' > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: the pane was not restarted: session 0b5e7c1a runs in %12 too;")
+        ok "#2671: a restart's note puts the label for its own pane id, not inside a longer one" ;;
+    *) bad "#2671: a restart's note puts the label for its own pane id, not inside a longer one" \
+           "...;✕ cockpit: the pane was not restarted: session 0b5e7c1a runs in %12 too;" "$(bruns)" ;;
+esac
+# #2671 PR 4a: restart takes several targets, as R on a header will name them. The action line
+# names each pane, .expect each one's claude, space apart, and .yes each one's words, ";" apart,
+# and each target runs its own resume restart, in order.
+rs2=4343/1c6f8b2d-4a3e-4f9c-8b7d-2e3f4a5b6c7d rs3=4444/2d7a9c3e-5b4f-4a0d-9c8e-3f4a5b6c7d8e
+printf 'text;;dropped text\n' > "$BD/yes"
+printf '%s\n' 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rm -f "$BD/yes" "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane restarted · the pane restarted · the pane restarted;")
+        ok "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" ;;
+    *) bad "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" \
+           "board;label %1;label %2;label %3;resume restart %1 --seen ... --yes=text;resume restart %2 ...;...;board --select %1 ..." "$(bruns)" ;;
+esac
+is "#2671: each restart of several says which of how many runs" \
+    "restarting 1 of 3: the pane...;restarting 2 of 3: the pane...;restarting 3 of 3: the pane...;" \
+    "$(tr '\n' ';' < "$BD/wout")"
+# A refusal or a resume that failed, exit 1, leaves nothing unknown, so the rest still run, and the
+# ✕ note names it first.
+printf '%s\n' 'case $3 in %2) echo "cockpit-tui: resume: %2 was not restarted: it is busy" >&2; exit 1 ;; esac' \
+    'echo "cockpit: $3 restarted and resumed session 0b5e7c1a"; exit 0' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rs_ok='the pane restarted and resumed session 0b5e7c1a'
+case "$(bruns)" in
+    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · restarted: $rs_ok · $rs_ok;")
+        ok "#2671: a refused restart of several does not stop the rest, and the note names it first" ;;
+    *) bad "#2671: a refused restart of several does not stop the rest, and the note names it first" \
+           "...resume restart %3...;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: ..." "$(bruns)" ;;
+esac
+# Exit 4 may leave tmux stuck, so no other pane is tried, and the note names them.
+printf '%s\n' 'echo "cockpit-tui: resume: $3 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known" >&2' \
+    'exit 4' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+case "$(bruns)" in
+    *"resume restart %2"*) bad "#2671: an exit 4 stops the rest, and the note names those not tried" \
+           "no resume restart %2" "$(bruns)" ;;
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 not known, 2 not tried · the pane showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known · not tried: the pane, the pane;")
+        ok "#2671: an exit 4 stops the rest, and the note names those not tried" ;;
+    *) bad "#2671: an exit 4 stops the rest, and the note names those not tried" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;board --select %1 ...;✕ cockpit: 0 of 3 restarted, 1 not known, 2 not tried · ..." "$(bruns)" ;;
+esac
+# A popup closed half way (TERM to cockpit-board, HUP to the terminal's group, or Ctrl-C's INT):
+# the running restart ignores it and ends, the rest are not tried, the log names them, and the
+# board does not come back. The stub sends the signal to cockpit-board and to itself.
+bdyes=
+for s in TERM HUP INT; do
+    if ! sig_dfl "$s"; then
+        skip_ "#2671: a popup closed during a restart of several, by $s: the suite started with $s ignored"
+        continue
+    fi
+    rm -f "$BD/r1done" "$BD/tui.log"
+    printf '%s\n' "kill -s $s \$PPID \$\$" ": > $(tq "$BD/r1done")" 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+    wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+    case "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(grep -cF 'stopped after 1 of 3: the popup closed. Not tried: the pane, the pane' "$BD/tui.log" 2>/dev/null)" in
+        "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;|done|1") ;;
+        *) bdyes="${bdyes}[$s: $(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(tail -n 1 "$BD/tui.log" 2>/dev/null)]" ;;
+    esac
+done
+rm -f "$BD/rsay" "$BD/r1done"
+is "#2671: a popup closed during a restart of several lets it end and tries no other" "" "$bdyes"
+# One target whose popup closes logs no "Not tried", and bash says nothing of an empty list.
+rm -f "$BD/tui.log"
+printf '%s\n' 'kill -s TERM $PPID $$' 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/rsay"
+case "$(grep -c 'stopped after 1 of 1: the popup closed\.$' "$BD/tui.log" 2>/dev/null)|$(cat "$BD/wout")" in
+    "1|restarting the pane...") ok "#2671: one restart whose popup closes logs nothing not tried" ;;
+    *) bad "#2671: one restart whose popup closes logs nothing not tried" \
+           "1|restarting the pane..." "$(tail -n 1 "$BD/tui.log" 2>/dev/null)|$(cat "$BD/wout")" ;;
+esac
+# Exit 3, a resume that failed with the old claude ended, stops the rest: a claude that cannot
+# start would otherwise end every claude after it.
+printf '%s\n' 'echo "cockpit-tui: resume: $3 did not resume 0b5e7c1a: claude exited with status 1" >&2' 'exit 3' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rm -f "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 did not resume, 2 not tried · the pane did not resume 0b5e7c1a: claude exited with status 1 · not tried: the pane, the pane;")
+        ok "#2671: a resume of several that failed stops the rest, and the note says it did not resume" ;;
+    *) bad "#2671: a resume of several that failed stops the rest, and the note says it did not resume" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;...;✕ cockpit: 0 of 3 restarted, 1 did not resume, 2 not tried · ..." "$(bruns)" ;;
+esac
+# The same with the terminal gone: cockpit-board runs on a pty whose master end closes, as a
+# closed popup's does, while its first restart runs. The kernel's hangup sends SIGHUP, the restart
+# writes only to cockpit-board's pipe and ends, and the rest are not tried. The board outlives the
+# pty, so the row waits for its log line.
+cat > "$BD/ptyrun.py" <<'BDPTY'
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+with open(sys.argv[1], "w") as f:
+    f.write(str(os.getpid()))
+try:
+    while os.read(fd, 1024):
+        pass
+except OSError:
+    pass
+os.waitpid(pid, 0)
+BDPTY
+rm -f "$BD/r1done" "$BD/tui.log" "$BD/ptypid"
+printf '%s\n' "kill -KILL \"\$(cat $(tq "$BD/ptypid"))\"" 'sleep 1' 'echo "a line after the terminal closed"' \
+    ": > $(tq "$BD/r1done")" 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+BD_PTY=1 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+for _ in $(seq 1 50); do
+    grep -qF 'stopped after' "$BD/tui.log" 2>/dev/null && break
+    sleep 0.2
+done
+case "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(grep -cF 'stopped after 1 of 3: the popup closed. Not tried: the pane, the pane' "$BD/tui.log" 2>/dev/null)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;|done|1")
+        ok "#2671: a terminal closed during a restart of several lets it end and tries no other" ;;
+    *) bad "#2671: a terminal closed during a restart of several lets it end and tries no other" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;|done|1" \
+           "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(tail -n 1 "$BD/tui.log" 2>/dev/null)" ;;
+esac
+rm -f "$BD/rsay" "$BD/r1done" "$BD/ptypid" "$BD/ptyrun.py"
+# .expect and .yes must name each target once: another count runs no restart.
+bdyes=
+for w in "$rseen" "$rseen $rs2 $rs3"; do
+    wact 'restart %1 %2' '' "$w" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;label %2;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board named no claude to check;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+is "#2671: an .expect with another count than the targets runs no restart" "" "$bdyes"
+bdyes=
+for w in 'text' 'text;;text' ';'; do
+    printf '%s\n' "$w" > "$BD/yes"
+    wact 'restart %1 %2' '' "$rseen $rs2" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;label %2;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+is "#2671: a .yes with another count than the targets, or no word, runs no restart" "" "$bdyes"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
 'printf x >> %s\nexit 3\n' "$(tq "$BD/bfail")" > "$BD/p/bin/cockpit-tui"
@@ -27228,6 +27380,9 @@ is "a verb carrying a command separator runs nothing"        "" "$(inject 'jump;
 is "a target written as a command substitution runs nothing" "" "$(inject 'jump $(touch @)')"
 is "a verb written as a command substitution runs nothing"   "" "$(inject '$(touch @) %9')"
 is "a third field on the action line runs nothing"           "" "$(inject 'jump %9 extra')"
+is "#2671: a second pane id on a verb other than restart runs nothing" "" "$(inject 'jump %9 %8')"
+wact 'restart %9 %8x' >/dev/null
+is "#2671: a restart target that is not %<digits> runs nothing" "board;" "$(bruns)"
 is "a target that is not %<digits> runs nothing"             "" "$(inject 'jump %9x')"
 is "an upper-case verb runs nothing"                         "" "$(inject 'JUMP %9')"
 is "a verb from a newer binary runs nothing, and says so" "$(pw_unk frobnicate)" \
