@@ -127,8 +127,9 @@ fn ci(s: &str, i: usize, pat: &str) -> Option<usize> {
 /// one its hooks named in `@cockpit_claude_pid` ([`runs_named`](crate::data::runs_named)), it
 /// prints `<that name> <claude id>` ([`claude_id`](crate::data::claude_id)), else nothing, and
 /// the panel keeps its checks of the command and the folder. With `seen`, that line, at the send:
-/// exit 0 when the pane runs the same claude in the same session, whatever its folder or command
-/// now, else 1 with why: a new session of the same claude, as `/clear` starts, or another claude.
+/// exit 0 when the pane runs the same claude in the same session and that claude has its terminal
+/// ([`in_front`](crate::data::in_front)), whatever its folder or command now, else 1 with why: a
+/// new session of the same claude, as `/clear` starts, another claude, or one with a shell in front.
 /// 4 for a pane that is gone, 3 when tmux did not answer, with why on stderr, 2 for a usage error.
 pub fn claude_main(args: &[String]) -> i32 {
     let (pane, seen) = match args {
@@ -160,7 +161,19 @@ pub fn claude_main(args: &[String]) -> i32 {
         return 0;
     };
     if now.as_deref() == Some(seen) {
-        return 0;
+        // the same claude, but text pasted while a shell is in front of it would run there
+        let pid = crate::data::agents::split_key(&named).map_or("", |(p, _)| p);
+        return match crate::data::in_front(pid) {
+            Some(true) => 0,
+            Some(false) => {
+                crate::out::line("its claude is stopped or in the background, with another program in front of it");
+                1
+            }
+            None => {
+                crate::out::line("its claude's process cannot be read, so cockpit cannot tell what is in front of it");
+                1
+            }
+        };
     }
     let was = seen.split_once(' ').map_or(seen, |(n, _)| n);
     crate::out::line(if now.is_some() && was == named {

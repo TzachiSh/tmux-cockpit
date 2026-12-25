@@ -327,6 +327,9 @@ working claude moves its folder with each `cd`, and tmux can name another comman
 Otherwise it pastes nothing and says why: `cockpit: its claude started a new session since the
 panel opened, as /clear does; nothing sent`, or `cockpit: it no longer runs the claude its hooks
 named when the panel opened; nothing sent`. So a `/clear` in that claude refuses the send. The
+same claude must also have its terminal: its process group in front, or a command of its own
+there. A claude stopped with ^Z or put in the background, with a shell in front, gets `cockpit:
+its claude is stopped or in the background, with another program in front of it; nothing sent`. The
 test runs within 3 s, and one past that pastes nothing and says so. A pane with no such claude,
 and a panel hidden before #2875, keep the checks of the command and the folder. Each send writes
 one line to the log: the pane, the verb, the characters, `same claude` or `old checks`, and
