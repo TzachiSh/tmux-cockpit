@@ -2,7 +2,7 @@
 //! figure off `agent-<id>.jsonl`. Its own test binary: the reader keeps a thread-local
 //! cache and a read counter, and each test runs on a thread of its own.
 use cockpit_tui::data::subagents::{
-    END_UNKNOWN_AFTER, Reconcile, Sub, SubKind, SubState, read_in, reads, reconcile, reconcile_line, state_dir, take_unread,
+    END_UNKNOWN_AFTER, Reconcile, Sub, SubKind, SubState, read_bytes, read_in, reads, reconcile, reconcile_line, state_dir, take_unread,
 };
 use std::fs::{FileTimes, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -782,6 +782,148 @@ fn a_grown_transcript_is_read_again_and_its_meta_is_not() {
     rows(&d, "a", &[FIRST, &usage(1, 1, 0, 0), &usage(500, 500, 0, 0)]);
     assert_eq!(one(&d).tokens, 1000);
     assert_eq!(reads() - n, 1, "the transcript once, the meta not at all");
+}
+
+/// A row of type `ty` at `T0 + secs` (no timestamp for None), with `body`'s members and `pad`
+/// bytes of content.
+fn row(ty: &str, secs: Option<u64>, body: &str, pad: usize) -> String {
+    let at = secs.map_or(String::new(), |s| {
+        format!(r#""timestamp":"2026-11-03T10:{:02}:{:02}Z","#, s / 60, s % 60)
+    });
+    format!(r#"{{"type":"{ty}",{at}{body}"pad":"{}"}}"#, "x".repeat(pad))
+}
+
+/// What an end reads as: tokens, state and end time.
+type Want = (u64, SubState, Option<u64>);
+/// An end's id, whole rows, half-written last row and want.
+type End = (&'static str, Vec<String>, String, Want);
+
+/// #2876: the tail grows from 8 KB until it holds the newest usage row, assistant row and
+/// timestamp, so each end reads as the whole 256 KB window reads it: every file here is under
+/// 256 KB, and the wants are what a read of the whole file gives.
+#[test]
+fn the_growing_tail_says_what_a_256_kb_read_says_for_every_end() {
+    let d = fixture("tail-grow");
+    let u = |t: u64| format!(r#""message":{{"usage":{{"input_tokens":{t}}}}},"#);
+    let err = r#""isApiErrorMessage":true,"#;
+    let start = || vec![FIRST.to_string(), row("assistant", Some(9), &u(100), 0)];
+    let ends: [End; 8] = [
+        (
+            "api-error",
+            [
+                start(),
+                vec![
+                    row("user", None, "", 20_000),
+                    row("assistant", Some(20), err, 0),
+                    row("user", Some(30), "", 20_000),
+                ],
+            ]
+            .concat(),
+            String::new(),
+            (100, SubState::Failed, Some(T0 + 30)),
+        ),
+        (
+            "long-answer",
+            [start(), vec![row("assistant", Some(40), &u(15), 40_000)]].concat(),
+            String::new(),
+            (15, SubState::Done, Some(T0 + 40)),
+        ),
+        (
+            "no-assistant",
+            vec![
+                FIRST.to_string(),
+                row("user", Some(12), "", 10_000),
+                row("attachment", Some(14), "", 0),
+            ],
+            String::new(),
+            (0, SubState::Done, Some(T0 + 14)),
+        ),
+        (
+            "cut-front",
+            [
+                start(),
+                vec![
+                    row("user", None, "", 100_000),
+                    row("assistant", Some(60), &u(3), 12_000),
+                    row("attachment", Some(70), "", 0),
+                ],
+            ]
+            .concat(),
+            String::new(),
+            (3, SubState::Done, Some(T0 + 70)),
+        ),
+        (
+            "half-written",
+            [start(), vec![row("attachment", Some(80), "", 0)]].concat(),
+            row("assistant", Some(85), &u(7), 20_000)[..15_000].to_string(),
+            (100, SubState::Done, Some(T0 + 80)),
+        ),
+        (
+            "small-end",
+            [start(), vec![row("attachment", Some(90), "", 0)]].concat(),
+            String::new(),
+            (100, SubState::Done, Some(T0 + 90)),
+        ),
+        (
+            "usage-not-assistant",
+            vec![
+                FIRST.to_string(),
+                row("assistant", Some(5), err, 0),
+                row("user", None, "", 20_000),
+                row("system", Some(95), &u(3), 0),
+            ],
+            String::new(),
+            (3, SubState::Failed, Some(T0 + 95)),
+        ),
+        (
+            "no-time-assistant",
+            vec![
+                FIRST.to_string(),
+                row("attachment", Some(15), "", 0),
+                row("user", None, "", 20_000),
+                row("assistant", None, &u(4), 0),
+            ],
+            String::new(),
+            (4, SubState::Done, Some(T0 + 15)),
+        ),
+    ];
+    for (id, lines, cut, _) in &ends {
+        meta(&d, id, r#"{"agentType":"x","finished":true}"#);
+        std::fs::write(d.join(format!("agent-{id}.jsonl")), lines.join("\n") + "\n" + cut).unwrap();
+        touch(&d, id, 5000);
+    }
+    let got = read(&d);
+    let bad: Vec<String> = ends
+        .iter()
+        .filter_map(|(id, _, _, want)| {
+            let s = got.iter().find(|s| s.id == *id)?;
+            let have = (s.tokens, s.state, s.finished_at, s.started);
+            (have != (want.0, want.1, want.2, Some(T0))).then(|| format!("{id}: {have:?}, want {want:?}"))
+        })
+        .collect();
+    assert_eq!((got.len(), bad), (ends.len(), Vec::<String>::new()));
+}
+
+/// #2876: a small end is found in the first 8 KB window, so a thousand transcripts of 32 KB read
+/// the first row's 8 KB buffer and the 8 KB tail each, not the 256 KB window. The files are
+/// links to one, so the disk holds it once.
+#[test]
+fn a_thousand_subagents_with_small_ends_read_about_16_kb_each() {
+    let d = fixture("tail-small");
+    let mut lines = vec![FIRST.to_string()];
+    lines.extend((0..8).map(|_| row("user", None, "", 4_000)));
+    lines.push(usage(1, 1, 0, 0));
+    let src = d.join("src.jsonl");
+    std::fs::write(&src, lines.join("\n") + "\n").unwrap();
+    for i in 0..1000 {
+        meta(&d, &format!("a{i}"), r#"{"agentType":"x"}"#);
+        std::fs::hard_link(&src, d.join(format!("agent-a{i}.jsonl"))).unwrap();
+    }
+    let before = read_bytes();
+    let got = read(&d);
+    let per = (read_bytes() - before) / 1000;
+    assert_eq!((got.len(), got.iter().filter(|s| s.tokens == 2).count()), (1000, 1000));
+    assert!(per < 24 * 1024, "{per} bytes a file, not the 256 KB window");
 }
 
 #[test]
