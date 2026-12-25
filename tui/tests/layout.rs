@@ -205,6 +205,42 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     assert_eq!(list.lines().count(), 1);
 }
 
+/// Claim 9: a save that cannot be written leaves the good save as it was, and the list still
+/// offers it. The saves folder made 0500 is still a private folder, so the next save reads tmux
+/// and the newest save, then fails at its temp file. Root writes into a 0500 folder: skipped.
+#[test]
+fn a_save_that_cannot_be_written_leaves_the_good_save_whole() {
+    use std::os::unix::fs::PermissionsExt;
+    if cockpit_tui::store::euid() == 0 {
+        eprintln!("root writes into a read-only folder -- skipping");
+        return;
+    }
+    let Some(r) = Rig::start("unwritten") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let good = r.layout(&["save"]);
+    assert!(good.status.success(), "{}", text(&good.stderr));
+    let file = r.saves().remove(0);
+    let name = file.file_name().unwrap().to_string_lossy().into_owned();
+    let bytes = std::fs::read(&file).unwrap();
+    // another layout, so the next save is no `same as`
+    r.tmux(&["rename-window", "-t", "alpha", "renamed"]);
+    let folder = r.dir.join("state/tmux-cockpit/layouts");
+    let mode = |m: u32| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    let failed = r.layout(&["save"]);
+    let list = text(&r.layout(&["list"]).stdout);
+    mode(0o700);
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stdout));
+    let said = text(&failed.stderr);
+    assert!(said.contains("cockpit-tui: layout: cannot write "), "{said}");
+    assert_eq!(r.saves(), vec![file.clone()], "no new save and no temp file left");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "the good save, byte for byte");
+    assert!(list.starts_with(&format!("{name}\tmanual\t")), "{list}");
+    assert_eq!(list.lines().count(), 1, "{list}");
+}
+
 /// #1691: tmux names this pane claude by its argv0, but the foreground job is another agent, one
 /// on the agent list, started with a flag that a save keeps for Claude Code. Its argv is not
 /// saved as Claude Code's: the pane has a reason in place of its flags.
