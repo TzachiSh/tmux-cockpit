@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 #[allow(unused_imports)]
-pub use test_env::{EnvHeld, env_lock, env_poisoned, remove_var, set_var};
+pub use test_env::{EnvHeld, env_lock, remove_var, set_var};
 
 mod exec;
 #[allow(unused_imports)]
@@ -348,12 +348,10 @@ pub fn at_default(c: &mut Command, signals: &'static [libc::c_int]) {
 }
 
 /// How long [`rows_pass_handed`] gives its child: past the rows' own bounds, so
-/// theirs fire first and a row still ends what it started. The longest is
-/// claude_guard.rs's signal row, whose waits are checked against this when
-/// that file builds. A bound at or under a row's own killed that child
-/// before it could kill its runner, and left the runner running (#1061). A
-/// child alive after this is killed, so a hung harness cannot hold the suite for
-/// good.
+/// theirs fire first and a row still ends what it started. A bound at or
+/// under a row's own killed that child before it could kill its runner, and
+/// left the runner running (#1061). A child alive after this is killed, so a
+/// hung harness cannot hold the suite for good.
 #[allow(dead_code)]
 pub const HANDED_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -386,7 +384,6 @@ pub fn status_bits(pid: u32, field: &str) -> Option<u64> {
 /// which a red row writing more than a pipe holds would fill and then wait on
 /// for the whole bound (#1061). The spawn takes [`env_lock`]'s lock and the wait
 /// does not, so the child starts with no write a sibling holds under it (#1142).
-/// Under that lock already, [`handed_held`]: the rule for a holder is test-env's.
 #[allow(dead_code)]
 pub fn handed(
     rows: &[&str],
@@ -404,18 +401,6 @@ pub fn handed(
     })
 }
 
-/// [`handed`] for a caller that holds [`env_lock`]'s lock, as `held` proves.
-#[allow(dead_code)]
-pub fn handed_held(
-    held: &EnvHeld,
-    rows: &[&str],
-    signals: &'static [libc::c_int],
-    env: &[(&str, &str)],
-    bound: std::time::Duration,
-) -> Result<u32, String> {
-    handed_with(rows, signals, env, bound, |c| spawn_held(held, c).unwrap())
-}
-
 /// What shows that this thread holds [`env_lock`]'s lock at a spawn: the guard a
 /// guard-less start takes for it, or a holder's token.
 #[allow(dead_code)]
@@ -424,9 +409,9 @@ impl Holds for std::sync::MutexGuard<'static, ()> {}
 impl Holds for EnvHeld {}
 
 /// `c` spawned while `_lock` is alive, so the child starts with no write a sibling holds
-/// under the lock (#1142). The one spawn of handed, handed_held, handed_start, run_by_hand,
-/// run_by_hand_held, [`spawn_held`] and [`spawn`], so a spawn there after the
-/// guard was let go does not build: the guard is gone before it can be lent. The file's
+/// under the lock (#1142). The one spawn of handed, run_by_hand, [`spawn_held`] and
+/// [`spawn`], so a spawn there after the guard was let go does not build: the guard is
+/// gone before it can be lent. The file's
 /// other starts of a child stay outside the lock (#1206): each sets what its child reads
 /// itself, as [`Watch::start`] does, or lives only in binaries with no transient writer,
 /// one that sets a value under the lock and puts it back later. And `write_exec`'s `cp`,
@@ -545,34 +530,6 @@ pub struct Handed {
     _dir: Scratch,
 }
 
-/// [`handed`]'s child, started as it starts it, for a row that ends it itself: by
-/// [`Handed::end_at_bound`], the bound's own end, without waiting the bound out (#1205).
-#[allow(dead_code)]
-pub fn handed_start(rows: &[&str], signals: &'static [libc::c_int], env: &[(&str, &str)]) -> Handed {
-    start_handed(rows, signals, env, |c| {
-        let spawned = {
-            let env = test_env::for_check("handed");
-            spawn_under(&env, c)
-        };
-        spawned.unwrap()
-    })
-}
-
-/// [`handed_start`]'s child with no environment at all, so its /proc environ reads empty
-/// for its whole life, for a row that checks what the start stored from that read,
-/// [`Handed::tmpdir`] (#1255).
-#[allow(dead_code)]
-pub fn handed_start_bare(rows: &[&str]) -> Handed {
-    start_handed(rows, &[], &[], |c| {
-        c.env_clear();
-        let spawned = {
-            let env = test_env::for_check("handed");
-            spawn_under(&env, c)
-        };
-        spawned.unwrap()
-    })
-}
-
 /// [`handed`]'s start, its child started by `spawn`.
 #[allow(dead_code)]
 fn start_handed(
@@ -643,17 +600,6 @@ fn start_handed(
 
 #[allow(dead_code)]
 impl Handed {
-    /// The child's pid.
-    pub fn pid(&self) -> u32 {
-        self.pid
-    }
-
-    /// The TMUX_TMPDIR read from the child's environ at its start, or why that read gave no
-    /// answer: what its end sweeps by (#1255).
-    pub fn tmpdir(&self) -> Result<Option<std::ffi::OsString>, String> {
-        self.tmpdir.clone()
-    }
-
     /// The run's report: how it ended, then all it wrote.
     fn said(&self, status: &str) -> String {
         let read = |p: &Path| std::fs::read(p).unwrap_or_default();
@@ -1075,7 +1021,7 @@ fn state_refusal() -> Option<String> {
 /// environment and no runner between it and this one: how it ended and all it
 /// wrote, for a row that holds a refusal word for word. Not the row's own name.
 /// As in [`handed`], the spawn takes [`env_lock`]'s lock and the wait does not
-/// (#1142). Under that lock already, [`run_by_hand_held`].
+/// (#1142).
 #[allow(dead_code)]
 pub fn run_by_hand(test: &str, set: &[(&str, &str)]) -> (Option<i32>, String) {
     let mut c = by_hand(test, set);
@@ -1084,12 +1030,6 @@ pub fn run_by_hand(test: &str, set: &[(&str, &str)]) -> (Option<i32>, String) {
         spawn_under(&env, &mut c)
     };
     said_by_hand(spawned.unwrap())
-}
-
-/// [`run_by_hand`] for a caller that holds [`env_lock`]'s lock, as `held` proves.
-#[allow(dead_code)]
-pub fn run_by_hand_held(held: &EnvHeld, test: &str, set: &[(&str, &str)]) -> (Option<i32>, String) {
-    said_by_hand(spawn_held(held, &mut by_hand(test, set)).unwrap())
 }
 
 /// [`run_by_hand`]'s command. Its own pipes: a spawn hands the child this
@@ -1159,7 +1099,7 @@ pub fn unchecked_tmux_calls(skip: &str) -> Vec<String> {
 /// socket went beside it, and tmux 3.8 puts a socket in /tmp when TMUX_TMPDIR
 /// names no folder. Read under [`env_lock`]'s lock, which it takes and lets go before
 /// it panics: outside it, a sibling's value written under it passed the check (#1089,
-/// #1110). Under that lock already, [`checked_tmux_held`].
+/// #1110).
 #[allow(dead_code)]
 pub fn checked_tmux() -> PathBuf {
     let read = {
@@ -1167,12 +1107,6 @@ pub fn checked_tmux() -> PathBuf {
         tmux_read()
     };
     read.unwrap_or_else(|why| panic!("{why}"))
-}
-
-/// [`checked_tmux`] for a caller that holds [`env_lock`]'s lock, as `held` proves.
-#[allow(dead_code)]
-pub fn checked_tmux_held(_held: &EnvHeld) -> PathBuf {
-    tmux_read().unwrap_or_else(|why| panic!("{why}"))
 }
 
 /// TMUX_TMPDIR, or [`tmux_refusal`]'s line. Read under [`env_lock`]'s lock.
