@@ -1303,6 +1303,96 @@ fn a_claude_pane_with_no_panestate_is_saved_and_resumed_under_its_account() {
     assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("{acct_s}|--resume {ID}\n"));
 }
 
+/// #2859: a restore resumed a conversation, and its claude runs with `--resume <id>`, but no
+/// SessionStart hook has marked its pane yet: the stand-in marks it, so the first restore sees it
+/// start, and the mark is taken off after, as before the hook ran. A second restore finds the
+/// window by that argv: it adds nothing, and the pane's line names the live pane the conversation
+/// runs in. With that window gone, a third restore adds it again, as it did before.
+#[test]
+fn a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag() {
+    let Some(mut r) = Rig::start("unmarked") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    save_claude_beside_a_shell(&r, &[]);
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
+    let (c_s, acct_s) = (c.display().to_string(), acct.display().to_string());
+    // the stand-in marks its pane, then runs on as a process named claude whose argv holds the
+    // words the restore gave it, `--resume <id>` last, and runs no hook
+    let (bin, real) = (r.dir.join("bin"), r.dir.join("real"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&real).unwrap();
+    fake::copy_exec(Path::new("/bin/bash"), &real.join("claude"));
+    fake::write_exec(
+        &bin.join("claude-stub"),
+        &format!(
+            "#!/bin/sh\nfor id; do :; done\ntmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$id\"\n\
+             exec '{}' -c 'sleep 300; :' claude \"$@\"\n",
+            real.join("claude").display()
+        ),
+    );
+    r.server.stop();
+    assert!(r.server.start(|cmd| {
+        cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    r.list_agents();
+    let restore = |r: &Rig| {
+        Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .args(["layout", "restore", "latest"])
+            .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+            .env("XDG_STATE_HOME", r.dir.join("state"))
+            .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+            .env_remove("TMUX")
+            .env_remove("COCKPIT_READONLY")
+            .env("COCKPIT_CLAUDE", "claude-stub")
+            .output()
+            .unwrap()
+    };
+    let restored = format!("w:0.0  restored: claude 0b5e7c1a ({acct_s}) in {c_s}\n");
+    let first = restore(&r);
+    let report = text(&first.stdout);
+    assert_eq!(first.status.code(), Some(0), "{}{report}", text(&first.stderr));
+    assert!(report.contains(&restored), "{report}");
+    let pane = |f: &str| r.tmux(&["display-message", "-p", "-t", "=w:0.0", f]);
+    let mut runs = String::new();
+    for _ in 0..50 {
+        runs = pane("#{pane_current_command}");
+        if runs == "claude" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(runs, "claude");
+    r.tmux(&["set-option", "-p", "-u", "-t", "=w:0.0", "@cockpit_session"]);
+    assert_eq!(pane("#{@cockpit_session}"), "", "no session id, as before the hook ran");
+
+    let again = restore(&r);
+    let id = pane("#{pane_id}");
+    assert_eq!(
+        (again.status.code(), text(&again.stdout), text(&again.stderr)),
+        (
+            Some(0),
+            format!(
+                "alpha:0.0  already there\nw:0.0  already there, claude 0b5e7c1a runs in {id}\nw:0.1  already there\n\
+                 restored 0 of 3 panes, 3 already there or running, 0 failed\n"
+            ),
+            String::new()
+        )
+    );
+    assert_eq!(
+        r.tmux(&["list-windows", "-t", "=w:", "-F", "#{window_index}"]),
+        "0",
+        "no window added"
+    );
+
+    // no window landed: the restore adds it, as it did before
+    r.tmux(&["kill-session", "-t", "=w"]);
+    let third = restore(&r);
+    let report = text(&third.stdout);
+    assert_eq!(third.status.code(), Some(0), "{}{report}", text(&third.stderr));
+    assert!(report.contains(&restored), "{report}");
+}
+
 /// #2077, the owner's case: a Claude pane holds its session id with no `@cockpit_resume_dir`, as
 /// one saved before that option (#1744), and `claude --resume <id>` there carries the same id. The
 /// resume's SessionStart hook (`cockpit-tui hook session`, `source` `resume`) writes the folder

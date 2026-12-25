@@ -30747,6 +30747,15 @@ printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'k=${ANTHROPIC_A
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
+# #2838: auto mode's restart reads the pane's claude by its process name in /proc, which exec -a
+# leaves as the command's own, so a pane auto mode restarts runs python3 through a link named
+# claude, as the account mod blocks' panes do: its process is then named claude too. python3 runs
+# as itself under any name, where a multicall coreutils (uutils, as Ubuntu 26.04 ships) refuses a
+# link named claude to sleep or tail, and it reaps no child it did not start, so a sleep the pane's
+# shell started before the exec stays a zombie once stopped. The pane no longer ends with the
+# suite: end_block kills its server, as for the account mod block.
+ln -s "$(command -v python3)" "$aswd/claude"
+aswpane="exec -a claude $(tq "$aswd/claude") -c 'import time; time.sleep(14400)'"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/2"
 # The folder reaches each pane's shell in the server's environment, never in its command string.
@@ -30908,7 +30917,7 @@ is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" 
 ASWO="cockpit-aswo-$$"; SOCKS="$SOCKS $ASWO"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/3"
-"$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
+"$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $aswpane" \; \
     set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
     set -p -t "$aswp" @cockpit_bill_mod loaded \; \
     set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' \; \
@@ -30954,9 +30963,10 @@ cat > "$aswd/flip-tmux" <<ASWEOF
 exec $(tq "$TMUX_REAL") "\$@"
 ASWEOF
 chmod +x "$aswd/flip-tmux"
-# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7
+# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7,
+# running ASW_CMD when set, else aswpane
 asw_mark() {
-    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
+    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; ${ASW_CMD:-$aswpane}" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
         set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
         set -p -t "$aswp" @cockpit_bill_mod loaded \; \
@@ -30978,11 +30988,15 @@ asw_kept() {
 # flip-tmux writing that option as that value when given: its pid kept or not, then the log's
 # last line after its time
 asw_draft() {
-    local was
     asw_mark "$1"
+    asw_auto "${@:2}"
+}
+# [option value]: asw_draft on the pane as it is, with no new process
+asw_auto() {
+    local was
     was=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
     env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" COCKPIT_LOG="$aswd/log" \
-        ${2:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$2" ASW_FV="$3"} TMUX="$SOCKDIR/$ASW,0,0" \
+        ${1:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$1" ASW_FV="$2"} TMUX="$SOCKDIR/$ASW,0,0" \
         "$COCKPIT_TUI_BIN" accounts auto "$aswp" \
         >/dev/null 2>&1
     asw_kept "$was"
@@ -31005,6 +31019,56 @@ is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane
 is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
     "$(asw_draft '0 7:7' @panestate running)"
+# #2838: after a turn that ended in an error, auto mode restarts no pane whose claude still runs a
+# background command, read in the real /proc: the pane's shell starts one sleep in the pane's
+# session, as an MCP server or a helper is, and one in a session of its own, as Claude Code's
+# backgrounded shell is, writes that one's pid to bgpid and becomes the claude, whose children both
+# stay. The pane is then set to error, and its @cockpit_claude_pid and its draft mark's 0 name that
+# claude by its pid and start time, as the hooks and the mod write them. Then the second child is
+# stopped, which this test started and checks first (a sleep, its own session's leader, the
+# claude's child), and auto mode restarts the pane. Each sleep ends after 300 s on its own whatever
+# happens here. The claude reaps no child, so the stopped one stays a zombie under it, which runs
+# nothing.
+aswbgrule="; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand"
+rm -f "$aswd/bgpid"
+ASW_CMD="sleep 300 & setsid sleep 300 & printf '%s\n' \$! > $(tq "$aswd/bgpid"); $aswpane" asw_mark '0 7:7'
+until_out '[0-9]*' cat "$aswd/bgpid" >/dev/null
+aswbg=$(cat "$aswd/bgpid" 2>/dev/null)
+aswbgp=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+# the claude as @cockpit_claude_pid names it: its pid and its stat's start time, field 22
+aswbgm=$aswbgp:$(sed 's/.*) //' "/proc/$aswbgp/stat" 2>/dev/null | cut -d' ' -f20)
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate error \; set -p -t "$aswp" @cockpit_claude_pid "$aswbgm" \; \
+    set -p -t "$aswp" @cockpit_draft "0 $aswbgm" >/dev/null 2>&1
+# the state of aswbg while it is still that sleep, the claude's child leading its own session, else gone
+asw_bgstate() {
+    local s
+    s=$(cat "/proc/$aswbg/stat" 2>/dev/null) && [ "$(cat "/proc/$aswbg/comm" 2>/dev/null)" = sleep ] ||
+        { echo gone; return; }
+    # shellcheck disable=SC2086  # the stat's fields after the comm, one word each
+    set -- ${s##*) }
+    if [ "$2" = "$aswbgp" ] && [ "$4" = "$aswbg" ]; then echo "$1"; else echo gone; fi
+}
+# the pane's shell has become the claude, and the sleep has run setsid and is its child in a
+# session of its own, before auto mode reads them
+until_out claude cat "/proc/$aswbgp/comm" >/dev/null
+until_out '[SD]' asw_bgstate >/dev/null
+is "#2838: auto mode restarts no pane whose claude still runs a background command, and logs why" \
+    "kept|$aswleft a background command it started is still running (1), and a restart would lose track of it$aswbgrule" \
+    "$(asw_auto)"
+case $aswbg in
+    '' | *[!0-9]*) ;;
+    *) case $(asw_bgstate) in [RSD]) kill "$aswbg" 2>/dev/null ;; esac ;;
+esac
+until_out '[Zg]*' asw_bgstate >/dev/null
+aswgot=$(asw_auto)
+aswrow="#2838: once that background command has ended, auto mode restarts the pane"
+case $aswgot in
+    "restarted|accounts auto $aswp: "*" moved from 3 to main: 3 closed "*", restarted: "*) ok "$aswrow" ;;
+    *) bad "$aswrow" "restarted|accounts auto $aswp: ... moved from 3 to main: 3 closed ..., restarted: ..." \
+            "$aswgot" ;;
+esac
+unset -f asw_bgstate
+unset aswbg aswbgp aswbgm aswgot aswbgrule
 # #2673: the pane's spent mark: <end> for an end past now in digits, then its claude
 asw_spent() {
     local v e
@@ -31566,7 +31630,8 @@ echo "== accounts switch, cut at each clock call of its bill write and read back
 # mod writing on 2 between the write and the read counts as billed, an empty bill counts as the
 # login account whatever else is left, and a pane killed before the write is said as gone. Each
 # cut answer of the read back writes its line in the log, labelled bill read (#2699). The pane's
-# claude, its token and its login are those of the account mod block above.
+# claude, its token and its login are those of the account mod block above. The claude also starts
+# a sleep in a session of its own, as Claude Code's backgrounded shell is, for the #2838 row.
 if need_tmux "accounts switch cut"; then :; else
 ACX="cockpit-acx-$$"; SOCKS="$SOCKS $ACX"
 acxd=$(cd -P "$(mktmpd)" && pwd); acxh="$acxd/h"
@@ -31578,7 +31643,7 @@ ln -s "$(command -v python3)" "$acxd/bin/claude"
 printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'exit 1' > "$acxd/zzclaude"
 chmod +x "$acxd/zzclaude"
 cut_server "$acxd" "$ACX" -d -s t -x 120 -y 30 -c "$acxd" \
-    "exec -a claude $(tq "$acxd/bin/claude") -c 'import time; time.sleep(14400)'"; acxr=$?
+    "exec -a claude $(tq "$acxd/bin/claude") -c 'import subprocess, time; subprocess.Popen([\"setsid\", \"sleep\", \"3600\"]); time.sleep(14400)'"; acxr=$?
 if [ "$acxr" = 2 ]; then skip_ "accounts switch cut ($CUT_WHY)"
 elif [ "$acxr" != 0 ]; then
     bad "the accounts switch cut block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
@@ -31734,6 +31799,42 @@ ACX_MODE=cutread HOME="$acxh" XDG_STATE_HOME="$acxd/state" XDG_CONFIG_HOME="$acx
 is "#2774: auto mode's log for a read back tmux cuts each time gives the line and no \"stays\"" \
     "accounts auto $acxp: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of pane $acxp three times" \
     "$(grep -F "accounts auto $acxp: " "$acxd/tui.log" | tail -n 1 | cut -d' ' -f2-)"
+# #2838: a move through the account mod restarts nothing, so auto mode reads no processes for it,
+# even after a turn that ended in an error while the claude's background command runs. The pane is
+# set to error, and its @cockpit_claude_pid and its draft mark's 0 name the claude by its pid and
+# start time, as the hooks and the mod write them. The pane is billed to 2 and keeps its claude.
+# Then the sleep is stopped, which this test checks first (a sleep, its own session's leader, the
+# claude's child), and the pane is put back as the rows after it read it.
+# the state and pid of the claude's one child while it is that sleep, leading its own session, else
+# gone
+acx_bgstate() {
+    local k s
+    k=$(cat "/proc/$acxpid/task/"*/children 2>/dev/null | tr -d ' ')
+    case $k in '' | *[!0-9]*) echo gone; return ;; esac
+    s=$(cat "/proc/$k/stat" 2>/dev/null) && [ "$(cat "/proc/$k/comm" 2>/dev/null)" = sleep ] ||
+        { echo gone; return; }
+    # shellcheck disable=SC2086  # the stat's fields after the comm, one word each
+    set -- ${s##*) }
+    if [ "$2" = "$acxpid" ] && [ "$4" = "$k" ]; then echo "$1 $k"; else echo gone; fi
+}
+acx_set "" "" "" "main 2 3"
+acxm="$acxpid:$(cut -d' ' -f22 "/proc/$acxpid/stat" 2>/dev/null)"
+"$TMUX_REAL" -L "$ACX" set -p -t "$acxp" @panestate error \; set -p -t "$acxp" @cockpit_claude_pid "$acxm" \; \
+    set -p -t "$acxp" @cockpit_draft "0 $acxm" >/dev/null 2>&1
+until_out '[SD] *' acx_bgstate >/dev/null
+HOME="$acxh" XDG_STATE_HOME="$acxd/state" XDG_CONFIG_HOME="$acxd/cfg" \
+    COCKPIT_CLAUDE="$acxd/zzclaude" COCKPIT_TMUX="$acxd/tm" COCKPIT_LOG="$acxd/tui.log" \
+    TMUX="$SOCKDIR/$ACX,0,0" "$COCKPIT_TUI_BIN" accounts auto "$acxp" >/dev/null 2>&1
+is "#2838: after an error turn, auto mode moves a claude with a background command through the account mod" \
+    "2|$acxtok| $acxpid running" \
+    "$(acx_bill) $("$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{pane_pid}' 2>/dev/null) $(case $(acx_bgstate) in [RSD]' '*) echo running ;; *) echo gone ;; esac)"
+read -r acxs acxk <<< "$(acx_bgstate)"
+case $acxs in [RSD]) kill "$acxk" 2>/dev/null ;; esac
+"$TMUX_REAL" -L "$ACX" set -p -t "$acxp" @panestate done \; set -pu -t "$acxp" @cockpit_claude_pid \; \
+    set -pu -t "$acxp" @cockpit_draft >/dev/null 2>&1
+acx_set "" "" "" "main 2 3"
+unset -f acx_bgstate
+unset acxm acxs acxk
 "$TMUX_REAL" -L "$ACX" set -gu @cockpit_switch >/dev/null 2>&1
 rm -f "$acxd/state/tmux-cockpit/accounts/main"
 # last, as it ends the pane: a pane gone before the write, which -q hides, is said by the read back
@@ -43991,6 +44092,21 @@ cqread() {
     echo "the walk's read of %P $why"
     return 1
 }
+# <name> <format> <want> <setup>: a row's setup, the tmux call <setup> on the cut server, read back
+# in one display of the pane's <format> and made again until the read is <want>, up to three tries
+# (#2861). A stall can cut an option's name, which fails that set and drops the rest of the call
+# (#2774), and the row would then read the setup's loss as the hook's fault. With exit 1 it prints
+# the row's words: the setup did not land, and what the third read got.
+cqland() {
+    local name=$1 f=$2 want=$3 got n=0
+    shift 3
+    while [ $((n += 1)) -le 3 ]; do
+        cqt "$@"
+        got=$(cqread "$f") && [ "$got" = "$want" ] && return 0
+    done
+    echo "setup $name did not land in 3 tries: got [$got]"
+    return 1
+}
 # The walk of a hook verb's run (#2112). The hook reads the pane in one tmux call and writes in the
 # next, so each J is placed in its call by inv, from the count's run: CQW is the write's first clock
 # call, the one after those the server made before the write, which sets @panestate to the new
@@ -44477,14 +44593,19 @@ is "#2719: a newer ask written between a cut state write and its resend stays, i
 # stand-in that logs its first word, the J, for each run.
 printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\n' "$(tq "$CQD/auto")" > "$CQD/autocmd"
 chmod +x "$CQD/autocmd"
-cqt set -g @cockpit_plugin_review-gate off \; set -g @cockpit_switch auto \; \
-    set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") 0"
+if cqg=$(cqland "of the account-auto stand-in" \
+    '#{@cockpit_plugin_review-gate}|#{@cockpit_switch}|#{@cockpit_state_cmd}' \
+    "off|auto|$(tq "$CQD/autocmd") 0" set -g @cockpit_plugin_review-gate off \; \
+    set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") 0"); then
 cqreset running =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQW=$(awk 'index($0, "@panestate done") { print $1 + 1; exit }' "$CQD/inv")
-: > "$CQD/auto"
+: > "$CQD/auto"; cqsl=""
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqreset running =/b "" ""; cqt set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j"
+    cqreset running =/b "" ""
+    # the J's stand-in through cqland: lost once, the last J's would log that J twice
+    cqg=$(cqland "of the account-auto stand-in at J=$j" '#{@cockpit_state_cmd}' "$(tq "$CQD/autocmd") $j" \
+        set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j") || { cqsl=$cqg; break; }
     # bare, not through cqstep: a run made again would log this J twice and red the dup check
     cqat "$j" cqE
 done
@@ -44495,7 +44616,9 @@ for _ in $(seq 1 20); do
 done
 cqdup=$(sort "$CQD/auto" | uniq -d | paste -sd' ')
 is "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" \
-    "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup"
+    "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup${cqsl:+, $cqsl}"
+unset cqsl
+else bad "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" "$cqg"; fi
 cqt set -gu @cockpit_plugin_review-gate \; set -gu @cockpit_switch \; set -gu @cockpit_state_cmd
 fi
 cqt kill-server
@@ -44519,7 +44642,8 @@ cqsetup
 # say a cut read as the read rows above collect it. A J that runs pane-state as on writes done.
 # review-gate's switch is off too, as for cqE's walk above: on, the plugin drains the buffer cqreset
 # queues, and a cut inside that drain says the review lost, which is no read cut (#2112).
-cqt set -g @cockpit_plugin_pane-state off \; set -g @cockpit_plugin_review-gate off
+if cqg=$(cqland "of the plugin switches" '#{@cockpit_plugin_pane-state}|#{@cockpit_plugin_review-gate}' \
+    'off|off' set -g @cockpit_plugin_pane-state off \; set -g @cockpit_plugin_review-gate off); then
 cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
@@ -44535,10 +44659,12 @@ for cqj in $(cqjs "$CQN"); do
     else cqon+=" J=$cqj [$cqg] [$cqw]"
     fi
 done
-cqt set -gu @cockpit_plugin_pane-state \; set -gu @cockpit_plugin_review-gate
 is "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: each runs as off or says a cut read" \
     "bad=none, an option cut said" \
     "bad=${cqon:-none}, $([ "$cqsaid" = yes ] && echo "an option cut said" || echo "no option cut said")${cqon:+, calls [$CQCALLS]}"
+else bad "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: each runs as off or says a cut read" \
+    "bad=none, an option cut said" "$cqg"; fi
+cqt set -gu @cockpit_plugin_pane-state \; set -gu @cockpit_plugin_review-gate
 unset cqon cqsaid cqj cqg cqw
 # #2704: a read that tmux's format time limit cuts is taken again (data::reread), and its whole
 # answer runs the hook. One cut at any J of an idle Notification's read, the clock armed once and
@@ -44659,17 +44785,51 @@ is "#2755: a hook run whose read tmux never answers in 2 s ends the step in its 
 rm -f "$CQD/late" "$CQD/runs"; unset -f cqlate; unset cqrn cqwn cqg cqsr
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
-# the fleet is not counted (#2112).
-cqgone() { cqt set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
-    \; set -g @cockpit_fleet_nb 7 \; set -gu @cockpit_cfg_any; }
-cqgone; cqhook sub-end %999999 "$CQD/end.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
+# the fleet is not counted (#2112). <verb> <stdin>: the setup through cqland (#2861), then that
+# verb's hook for the gone pane and the read of what it may not write, or the setup's own words.
+cqgone() {
+    local g
+    g=$(cqland cqgone '#{@cockpit_fmt_v}|#{@panestate}|#{@cockpit_fleet_nb}|#{@cockpit_cfg_any}' \
+        '|needs-input|7|' set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
+        \; set -g @cockpit_fleet_nb 7 \; set -gu @cockpit_cfg_any) || { printf '%s\n' "$g"; return 1; }
+    cqhook "$1" %999999 "$2" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
+    cqread '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}'
+}
 is "#2112: a SessionEnd's hook of a pane that is gone writes nothing" "7|needs-input|" \
-    "$(cqt display -p -t "$CQP" '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}')"
+    "$(cqgone sub-end "$CQD/end.json")"
 # The hook's Stop for a pane that is gone plans nothing: its read of the pane's id is empty (#2336).
-cqgone; cqhook sub-reconcile %999999 "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
 is "#2112: a Stop's hook of a pane that is gone writes nothing" "7|needs-input|" \
-    "$(cqt display -p -t "$CQP" '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}')"
-unset -f cqgone
+    "$(cqgone sub-reconcile "$CQD/stop.json")"
+# #2861: cqgone's setup cut. A stand-in for cqt drops each set call while the cut file is there,
+# the call failing as a cut name fails it, and goes with once on it after the first; it counts
+# every set call in sets. The pane starts running with no fleet sum, so a setup that never landed
+# reads apart from one that did.
+cat > "$CQD/drop" <<CQDROPEOF
+#!/bin/sh
+if [ "\$3" = set ]; then
+    echo set >> $(tq "$CQD/sets")
+    if [ -e $(tq "$CQD/cut") ]; then
+        [ "\$(cat $(tq "$CQD/cut"))" = all ] || rm -f $(tq "$CQD/cut")
+        exit 1
+    fi
+fi
+exec $(tq "$TMUX_REAL") "\$@"
+CQDROPEOF
+chmod +x "$CQD/drop"
+: > "$CQD/sets"
+cqg=$(cqland "of a running pane with no fleet sum" '#{@panestate}|#{@cockpit_fleet_nb}' 'running|' \
+    set -p -t "$CQP" @panestate running \; set -gu @cockpit_fleet_nb) &&
+    { echo once > "$CQD/cut"; cqg=$(CQSTAND=$CQD/drop cqgone sub-end "$CQD/end.json"); }
+is "#2861: a gone pane's setup the clock cuts once is set again and the row reads its set values" \
+    "7|needs-input|, 2 sets" "$cqg, $(grep -c . "$CQD/sets") sets"
+: > "$CQD/sets"
+cqg=$(cqland "of a running pane with no fleet sum" '#{@panestate}|#{@cockpit_fleet_nb}' 'running|' \
+    set -p -t "$CQP" @panestate running \; set -gu @cockpit_fleet_nb) &&
+    { echo all > "$CQD/cut"; cqg=$(CQSTAND=$CQD/drop cqgone sub-end "$CQD/end.json"); }
+is "#2861: a gone pane's setup the clock cuts at every try ends the row in its own words, no hook run" \
+    "setup cqgone did not land in 3 tries: got [|running||], 3 sets" "$cqg, $(grep -c . "$CQD/sets") sets"
+rm -f "$CQD/drop" "$CQD/cut" "$CQD/sets"
+unset -f cqgone; unset cqg
 fi
 cqt kill-server
 fi

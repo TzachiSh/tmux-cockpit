@@ -779,6 +779,10 @@ struct PassAgain<'a> {
     /// Each JSON value of `--settings` in `args`, which a restore tests as it tests a settings
     /// file (`restore::check_flags`, #2008).
     settings_json: Vec<&'a str>,
+    /// The value of `--resume`, as `--resume=<id>` or the word after `--resume` when that is no
+    /// flag, which a restore reads as the conversation a claude runs (`restore::unmarked`, #2859).
+    /// None when the words also hold `--fork-session`: that claude runs a new conversation.
+    resumes: Option<&'a str>,
 }
 
 /// A path that a flag was given.
@@ -847,6 +851,7 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 /// listed one.
 fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     let mut pass = PassAgain::default();
+    let mut forks = false;
     let mut it = flags.iter().map(String::as_str).peekable();
     while let Some(tok) = it.next() {
         if tok == "--" {
@@ -877,6 +882,10 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         let kind = match rule {
             Rule::Pass(kind) => kind,
             Rule::Drop(note) => {
+                if flag == "--resume" {
+                    pass.resumes = inline.or_else(|| it.peek().copied().filter(|v| !is_flag(v)));
+                }
+                forks |= flag == "--fork-session";
                 let bypass = flag == "--permission-mode" && values == [BYPASS];
                 let note = if bypass { Some(BYPASS) } else { note };
                 if let Some(note) = note.filter(|note| !pass.left_out.iter().any(|n| n == note)) {
@@ -909,6 +918,7 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
             pass.args.extend(kept.into_iter().flat_map(|v| [flag, v]));
         }
     }
+    pass.resumes = pass.resumes.filter(|_| !forks);
     Ok(pass)
 }
 
@@ -1834,6 +1844,7 @@ mod tests {
             session: session.into(),
             window,
             window_name: format!("w{window}"),
+            id: format!("%{}", u64::from(window) * 10 + u64::from(pane)),
             layout: format!("lay{window}"),
             auto_name: true,
             pane,
@@ -2417,6 +2428,34 @@ mod tests {
             "",
             &[],
         );
+    }
+
+    /// #2859: the conversation `--resume` names, as its next word or its `=value`. A flag after
+    /// it is no id, and neither is the end of the words.
+    #[test]
+    fn pass_again_reads_the_conversation_a_resume_names() {
+        for (flags, resumes) in [
+            ("--resume|x", Some("x")),
+            ("--resume=x|--verbose", Some("x")),
+            ("--resume|--verbose", None),
+            ("--resume|--verbose|x", None),
+            ("--verbose|--resume", None),
+        ] {
+            assert_eq!(pass_again(&words(flags)).unwrap().resumes, resumes, "{flags:?}");
+        }
+    }
+
+    /// #2859: with `--fork-session` anywhere in the words, `--resume` names no conversation that
+    /// claude runs: it runs a new one.
+    #[test]
+    fn pass_again_reads_no_conversation_a_forked_resume_names() {
+        for flags in [
+            "--resume|x|--fork-session",
+            "--fork-session|--resume=x",
+            "--fork-session|--resume|x",
+        ] {
+            assert_eq!(pass_again(&words(flags)).unwrap().resumes, None, "{flags:?}");
+        }
     }
 
     /// #1691: one row per fault, for which none of the flags are kept: the flags, and the reason.
