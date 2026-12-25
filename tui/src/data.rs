@@ -4255,6 +4255,14 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc;
 
+    /// #2671: the last look's refusal names who read the pane first and what it did not do, for the
+    /// switch and for the restart alike.
+    #[test]
+    fn each_act_names_its_reader_and_what_it_did_not_do() {
+        assert_eq!(Act::Switch.words(), ("the switch", "its account was not switched"));
+        assert_eq!(Act::Restart.words(), ("the restart", "it was not restarted"));
+    }
+
     /// #2646: a loaded mark names its claude after `loaded `; a held mark, or any other, names none.
     #[test]
     fn a_loaded_mark_names_its_claude() {
