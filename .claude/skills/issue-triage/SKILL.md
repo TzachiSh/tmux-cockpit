@@ -32,14 +32,13 @@ UI that draws as the UI docs say, speed or memory. Grade it:
   or time-out a slow or busy machine can cause is reached, even when only a
   stub shows it.
 
-A defect in the tests, CI or the merge gate is graded by what it does to the
-gate in a normal run of the CI the project runs: if it can make the gate
-flaky, pass when it should fail or hide a regression, it is at least Major,
-though no end user meets it. A leftover or a red row seen in a plain run
-counts, whatever trigger the title names. An agent's run that its tool
-timeout cuts off is a normal run, so what it leaves counts too. One that
-needs an abnormal run (a KILL by hand, an odd path or variable) is Not
-relevant.
+A test issue is graded by what the test would be. If it would be the check
+of a claim in AGENTS.md "What must always hold", or of a main user flow
+that has no check, it is Major, though no end user meets it. Otherwise it
+is Not relevant, and a test it names is deleted rather than fixed. A
+defect in CI or the merge gate that can make it pass when it should fail
+is graded the same way, by the claim or flow it hides. A flaky test needs
+no issue. It is fixed if it guards the list, and otherwise deleted.
 
 Read the whole issue with its comments, since a later measurement outranks the
 first guess. Try to refute each step, and judge the code at the head, not as
