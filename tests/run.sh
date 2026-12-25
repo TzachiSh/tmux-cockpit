@@ -26737,7 +26737,7 @@ for ft_k in list-panes accounts rows previews other; do
 done
 is "#2876: every other part of that fetch, other included, is under 1500 ms" "" "$ft_big"
 is "#2876: the board logs its first rows once" "1" \
-   "$(grep -c 'board first rows [0-9][0-9]*ms$' "$FTD/tui.log" 2>/dev/null)"
+   "$(grep -c 'board first rows [0-9][0-9]*ms, [0-9][0-9]* subagent files opened$' "$FTD/tui.log" 2>/dev/null)"
 "$TMUX_REAL" -L "$FT" kill-server >/dev/null 2>&1
 fi
 
@@ -31972,11 +31972,11 @@ fi
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
 amsf_gone '*act on the selected agent*' || :
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
-if until_cap "$AMS" "$amsbw" '*still reading the account folders, switch not sent*'; then
+if until_cap "$AMS" "$amsbw" '*still reading the account folders and the pane'"'"'s files, switch not sent*'; then
     ok "#2880: m while that read runs starts no other, and says what waits"
 else
     bad "#2880: m while that read runs starts no other, and says what waits" \
-        "still reading the account folders, switch not sent" "$(amsf_cap)"
+        "still reading the account folders and the pane's files, switch not sent" "$(amsf_cap)"
 fi
 amsf_free
 if amsf_asks; then
