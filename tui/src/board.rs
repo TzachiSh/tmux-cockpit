@@ -3915,8 +3915,39 @@ pub struct Exit {
     pub line: String,
     pub expect: Option<String>,
     /// #2673: what the person said yes to on the action's confirm ([`ConfirmAsk::yes`]), the words
-    /// `$COCKPIT_ACTION.yes` carries
+    /// `$COCKPIT_ACTION.yes` carries, `;` between targets ([`exit_for`])
+    pub yes: Option<String>,
+}
+
+/// #2671: one pane an action acts on: its id, the value `$COCKPIT_ACTION.expect` carries for it,
+/// and the words of the person's yes to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub pane: String,
+    pub expect: Option<String>,
     pub yes: Option<&'static str>,
+}
+
+/// #2671: the board's exit for `verb` on `targets`, its three parts from that one list in its
+/// order, so a pane, its value and its yes never fall out of step: the action line names each
+/// pane, `.expect` holds each pane's value space apart (`restart` alone names several, whose
+/// values hold no space), and `.yes` each pane's words with `;` between panes, none when no pane
+/// has a yes. A pane with no value leaves `.expect` out. One target gives the line, value and
+/// words as they are. Every caller passes at least one target: an empty list would give an
+/// empty `.expect`, which `write_expect` refuses, so the board would write nothing.
+pub fn exit_for(verb: &str, targets: &[Target]) -> Exit {
+    let panes: Vec<&str> = targets.iter().map(|t| t.pane.as_str()).collect();
+    // every pane's value or none, so no value stands beside another pane
+    let values: Option<Vec<&str>> = targets.iter().map(|t| t.expect.as_deref()).collect();
+    let yes = targets
+        .iter()
+        .any(|t| t.yes.is_some())
+        .then(|| targets.iter().map(|t| t.yes.unwrap_or("")).collect::<Vec<_>>().join(";"));
+    Exit {
+        line: format!("{verb} {}", panes.join(" ")),
+        expect: values.map(|v| v.join(" ")),
+        yes,
+    }
 }
 
 /// A confirm that is open: the action it writes on `y` and what it says.
@@ -4001,21 +4032,23 @@ impl Confirm {
     }
 
     pub fn exit(&self) -> Exit {
-        Exit {
-            line: format!("{} {}", self.verb, self.id),
+        let t = Target {
+            pane: self.id.clone(),
             expect: self.expect.clone(),
             yes: self.covers,
-        }
+        };
+        exit_for(self.verb, &[t])
     }
 }
 
 /// An action with no confirm, written as soon as its key is pressed.
 pub fn at_once(e: &Extra, p: &Pane) -> Exit {
-    Exit {
-        line: format!("{} {}", e.verb, p.id),
+    let t = Target {
+        pane: p.id.clone(),
         expect: e.expect.map(|f| f(p)),
         yes: None,
-    }
+    };
+    exit_for(e.verb, &[t])
 }
 
 /// #2880: a confirm's question as its read on a thread gives it ([`Extra::confirm`]).
