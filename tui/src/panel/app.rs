@@ -183,8 +183,9 @@ pub enum View {
     },
     /// #2875: a send cockpit-panel refused, drawn over the view it came from (`back`): `lines` say
     /// why, as cockpit-panel wrote them. No key here loses the text: y sends it anyway with `verb`,
-    /// c copies it into a named tmux buffer, and Esc, e or Enter go back to `back`. With a shell in
-    /// front, or a front tmux did not name, y only arms the box, and a second y sends.
+    /// c copies it into a named tmux buffer, and Esc or Enter go back to `back`. With a shell in
+    /// front, a front tmux did not name, or a text of several lines that [`line_hazard`] flags, y
+    /// only arms the box, and a second y sends.
     Refused {
         lines: Vec<String>,
         verb: &'static str,
@@ -513,8 +514,10 @@ impl App {
     /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
     /// is the hidden body of the view the send came from ([`hide_body`](super::action::hide_body)),
     /// restored as a hidden panel is, with the refusal drawn over it. `last`'s first line is the
-    /// verb, a tab and the program in front of the pane now (empty when tmux did not say), then the
-    /// box's lines, at most five. A shell in front, or none named, makes y ask twice.
+    /// verb, a tab, the program in front of the pane now (empty when tmux did not say), a tab and
+    /// the text's line count, then the box's lines, at most five. A shell in front, none named, or
+    /// a multi-line text the program may run line by line ([`line_hazard`]) makes y
+    /// ask twice.
     pub fn refused_file(&mut self, back: &Path, last: &str, now: u64) {
         let pane = self.pane.clone();
         match super::action::read_hidden(back, &pane, now) {
@@ -529,11 +532,14 @@ impl App {
             }
         }
         let (head, why) = last.split_once('\n').unwrap_or((last, ""));
-        let (verb, front) = head.split_once('\t').unwrap_or((head, ""));
+        let mut head = head.split('\t');
+        let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
+        let n: usize = head.next().and_then(|n| n.parse().ok()).unwrap_or(1);
         let verb = if verb == "send" { "send" } else { "paste" };
-        let shell = front.is_empty() || LOCAL_CMDS[..SHELLS].contains(&front);
+        let runs = LOCAL_CMDS[..SHELLS].contains(&front) || line_hazard(n, front);
+        let shell = front.is_empty() || runs;
         let mut lines: Vec<String> = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
-        if shell && !front.is_empty() {
+        if runs {
             lines.push(format!("{} may run each line as a command.", sanitize(front)));
         }
         let under = std::mem::replace(&mut self.view, View::Busy);
@@ -547,7 +553,7 @@ impl App {
     }
 
     /// #2875: a key on the refusal ([`View::Refused`]): y and c end the panel with their action
-    /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc, e and Enter go back to the
+    /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc and Enter go back to the
     /// view the send came from. Any other key leaves the box as it is. With a shell in front the
     /// first y only arms the box. A send anyway from the steps keeps them, as any step's send does.
     fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, verb: &'static str, shell: bool, armed: bool, back: Box<View>) {
@@ -555,7 +561,7 @@ impl App {
             KeyCode::Char('y') if shell && !armed => "",
             KeyCode::Char('y') => "anyway",
             KeyCode::Char('c') => "copy",
-            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('e') => return self.view = *back,
+            KeyCode::Esc | KeyCode::Enter => return self.view = *back,
             _ => "",
         };
         if act.is_empty() {
@@ -677,7 +683,7 @@ impl App {
     /// The multi-line hazard of pasting `text` into this pane, if any.
     pub fn line_warning(&self, text: &str) -> Option<String> {
         let n = text.trim_end_matches('\n').split('\n').count();
-        (n > 1 && !bracketed_ok(&self.cap.cmd)).then(|| format!("⚠ {n} lines – '{}' may run each line", self.cap.cmd))
+        line_hazard(n, &self.cap.cmd).then(|| format!("⚠ {n} lines – '{}' may run each line", self.cap.cmd))
     }
 
     pub fn key(&mut self, k: KeyEvent) {
@@ -2532,6 +2538,12 @@ fn asked(q: &Query) -> String {
 
 pub fn bracketed_ok(cmd: &str) -> bool {
     BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
+}
+
+/// Whether a paste of `n` lines into `cmd` may run each line: the confirm's rule, and the refusal
+/// box's (#2875).
+fn line_hazard(n: usize, cmd: &str) -> bool {
+    n > 1 && !bracketed_ok(cmd)
 }
 
 /// What to do about a failure the panel knows; claude's own words stay on the line above.

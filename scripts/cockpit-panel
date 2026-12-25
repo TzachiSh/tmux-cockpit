@@ -155,6 +155,9 @@ UNSENT_WHY='the panel closed before the send was done'
 unsent_k=0 unsent_why=() panel_exit='' textkeep=''
 # #2875: the box's text, verb, key, basket and lines, for its y and c; reopen is the box to show
 kept_txt='' kept_verb='' kept_key='' kept_basket='' kept_head='' kept_body='' reopen=''
+# #2875: whether the last send went through, so the way out does not call it not sent; and a
+# copied text's refusal, which the way out says as the text is no longer among the unsent
+sent_ok='' copied_why='' kept_buf=''
 panel_rm() {
     local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
@@ -197,6 +200,11 @@ panel_rm() {
     esac
     if [ -n "$where" ]; then
         x="cockpit: not sent, $where: $why${panel_exit:+; $panel_exit}"
+        [ -z "$sent_ok" ] || x="cockpit: sent; an earlier $where: $why${panel_exit:+; $panel_exit}"
+    elif [ -n "$copied_why" ]; then
+        x="cockpit: not sent, the text is in tmux buffer $kept_buf: $copied_why${panel_exit:+; $panel_exit}"
+    fi
+    if [ -n "$where" ] || [ -n "$copied_why" ]; then
         if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
             log "not said, as tmux did not answer: $x"
         else
@@ -222,7 +230,7 @@ act() {
     # a refusal the panel reopens on the same view, a box over it, and its y and c answer
     # `anyway` and `copy` for the text kept beside it.
     local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc x
-    local anyway='' key='' front='' paneless='' nrc=0 name bk="$f.basket" reasons=() logs=()
+    local anyway='' key='' front='' paneless='' nrc=0 name bk="$f.basket" reasons=() logs=() ncid=''
     reopen=''
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
@@ -245,11 +253,12 @@ act() {
             log "the unsent text of $target: kept in tmux buffer $name"
             # in a buffer now, so the way out keeps it no more; y still sends it
             x="$d/copied.${kept_txt##*.}"
-            mv -f -- "$kept_txt" "$x" && kept_txt=$x
-            reopen="refused:$kept_head"$'\n'"$kept_body"$'\n\n'"$(esc_line "copied: prefix = lists it as $name")"
+            mv -f -- "$kept_txt" "$x" && kept_txt=$x kept_buf=$name
+            # first, as the box shows at most five lines
+            reopen="refused:$kept_head"$'\n'"$(esc_line "copied: prefix = lists it as $name")"$'\n'"$kept_body"
         else
             log "the unsent text of $target: tmux did not take it for c"
-            reopen="refused:$kept_head"$'\n'"$kept_body"$'\n\n'"not copied, as tmux did not take the text."
+            reopen="refused:$kept_head"$'\n'"not copied, as tmux did not take the text."$'\n'"$kept_body"
         fi
         return 0
     fi
@@ -292,8 +301,10 @@ act() {
             reasons+=("$why") logs+=("$why")
             [ "$rc" -ne 4 ] || paneless=1
             front=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
+            # the claude the pane runs now, so a pane on yet another session asks again
+            ncid=$(claude_ask "$target")
         fi
-        key="claude|$rc|$why|$front"
+        key="claude|$rc|$why|$front|$ncid"
     else
         how='old checks'
         # The answer was written for what the pane ran at capture time; a Claude Code
@@ -358,6 +369,7 @@ act() {
     rm -f -- "$txt"
     last=ok
     sent_log "ok${anyway:+, sent anyway}"
+    sent_ok=1
     rm -f -- "$d/back"
     kept_txt='' kept_key='' kept_basket=''
     # #365 child 5: the refs went with this text, so the basket is spent; cleared
@@ -409,6 +421,8 @@ refused() {                   # <why> [<log words>]
     last="failed:$1"
     sent_log "${2:-$1; nothing sent}"
     unsent_why[${txt##*.}]=$1
+    sent_ok=''
+    case $txt in "$d"/copied.*) copied_why=$1 ;; esac
 }
 # #2875: act's refusal as a box over the view the send came from, when the binary kept that view
 # (.back) and the pane is there to send to. It reads act's locals. The box names what is in front
@@ -426,7 +440,9 @@ box() {
         l="tmux did not answer, so cockpit can not tell what $target runs now."
     fi
     kept_txt=$txt kept_verb=$verb kept_key=$key kept_basket=$bk
-    kept_head="$verb"$'\t'"$(esc_line "$front")"
+    # the text's lines, for the panel's rule on a multi-line paste (bracketed_ok)
+    kept_head="$verb"$'\t'"$(esc_line "$front")"$'\t'"$(strip | awk 'END { print NR }')"
+    copied_why=''
     kept_body=$(esc_line "$l")
     for x in "${reasons[@]}"; do kept_body+=$'\n'"$(esc_line "$x.")"; done
     reopen="refused:$kept_head"$'\n'"$kept_body"

@@ -970,7 +970,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             };
         }
         // #2875: the refusal over the draft, as the send's confirm is: its lines, then its keys
-        View::Refused { lines, armed, back, .. } => {
+        View::Refused { lines, armed, .. } => {
             b.head.extend(many("not sent", w, "", bold));
             for l in lines {
                 b.lines.extend(many(l, w, "", Style::new().fg(th.error)));
@@ -981,19 +981,20 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.lines.push(plain(""));
                 b.lines.extend(many("y again sends it all the same.", w, "", bold));
             }
+            b.more = true;
             let key = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
             let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
             b.footer = if app.tablet {
-                // armed, yes moves to the far end: a double tap on "send anyway" lands on back
+                // armed, yes moves to the far end: a double tap on "send" lands on back. Short
+                // words, so three buttons fit in 40 columns.
                 b.big = if *armed {
-                    vec![("back".into(), esc), ("copy".into(), key('c')), (yes.into(), key('y'))]
+                    vec![("back".into(), esc), ("copy".into(), key('c')), ("send!".into(), key('y'))]
                 } else {
-                    vec![(yes.into(), key('y')), ("copy".into(), key('c')), ("back".into(), esc)]
+                    vec![("send".into(), key('y')), ("copy".into(), key('c')), ("back".into(), esc)]
                 };
                 vec![]
             } else {
-                let esc = format!("back to {}", named(Some(back)));
-                pills(&[("y", yes), ("c", "copy"), ("esc", &esc)])
+                pills(&[("y", yes), ("c", "copy"), help, ("esc", "back")])
             };
         }
         View::Error { line, hint } => {
@@ -1217,7 +1218,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Refused { back, .. } => vec![
             s("y", "send it anyway: the pane is read again first"),
             s("c", "copy it into a named tmux buffer"),
-            s(&format!("esc e {ret}"), &format!("back to {}", named(Some(back)))),
+            s(&format!("esc {ret}"), &format!("back to {}", named(Some(back)))),
             help,
             s("^C", "close the panel"),
         ],
