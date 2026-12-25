@@ -839,6 +839,9 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
         "unset once the claude is there"
     );
     assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_session"]), ID);
+    // #2671: the mark the new claude's start note reads, its process; this stand-in runs no hook,
+    // so it stays
+    assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_restarted"]), r.pid(&pane));
 }
 
 /// #2671, #2673: each yes restarts the pane it covers. A yes to unsent or queued text goes past a
@@ -1306,6 +1309,8 @@ fn text_typed_after_the_question_leaves_the_pane_through_the_draft_gate() {
     let why = format!("cockpit-tui: resume: {p} was not restarted: it holds unsent or queued text: pass --yes=text to restart it anyway\n");
     assert_eq!(r.restart_by(&shim, &[&p]), (Some(1), String::new(), why));
     assert_eq!(r.pid(&p), was, "nothing restarted");
+    // #2671: the mark rides the gated respawn, so a pane left as it is gets none
+    assert_eq!(r.tmux(&["show-options", "-pqv", "-t", &p, "@cockpit_restarted"]), "", "no mark");
 }
 
 /// #2671: under COCKPIT_READONLY the restart writes nothing, as the switch writes nothing: tmux's

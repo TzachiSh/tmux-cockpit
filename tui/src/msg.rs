@@ -757,11 +757,14 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
 /// process runs it: a SessionStart of `resume` whose hook names a claude process other than the one
 /// the pane's @cockpit_claude_pid names. An interactive /resume, a /clear, and a resume whose hook
 /// names no process are not, so their note says nothing of the process. The session plugin plans
-/// it (hook/plugins/session.rs), and the dispatcher makes it once the writes are in.
+/// it (hook/plugins/session.rs), and the dispatcher makes it once the writes are in. #2671:
+/// `by_cockpit` when that new process runs in a pane `cockpit-tui resume restart` marked
+/// `@cockpit_restarted`.
 #[derive(Debug, PartialEq)]
 pub struct Note {
     pub me: String,
     pub new_process: bool,
+    pub by_cockpit: bool,
 }
 
 /// What the start note of a new claude process says of it (#2672).
@@ -770,12 +773,18 @@ const RESUMED: &str = concat!(
     "Background shells and sub-agents of the earlier process are not running in this one."
 );
 
+/// What the start note says after [`RESUMED`] of a claude `cockpit-tui resume restart` started
+/// (#2671). The board's R runs it, and a person, an agent or a script can type it, so the words
+/// name no one who asked. Auto mode restarts through `accounts switch`, which sets no mark.
+const RESTARTED_BY: &str = "Cockpit restarted it in place.";
+
 /// The most senders a start note names; it counts the rest (#2672).
 const SENDERS_MAX: usize = 3;
 
 /// The start note of `note` at unix second `now` (#2672), as the hook prints it for Claude Code: a
 /// SessionStart's `additionalContext`. A new claude process's gives the time, that a new process runs
 /// the session and that the earlier one's background shells and sub-agents are not running in it,
+/// then for one `resume restart` started that cockpit restarted it ([`RESTARTED_BY`], #2671),
 /// then the unread mail ([`waiting`]). Any other note is the time and the mail, and there is none with
 /// nothing unread. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
 /// list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports. With none, or on any
@@ -791,6 +800,10 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
         text.push(' ');
         text.push_str(RESUMED);
         said = true;
+    }
+    if note.by_cockpit {
+        text.push(' ');
+        text.push_str(RESTARTED_BY);
     }
     let listed = mail.map(|(panes, word, rows)| {
         if !rows.is_empty() {

@@ -64,14 +64,16 @@ impl Plugin for Session {
         // #2672: a resume's note, or a /clear's, on the session the payload names. Claude Code fires
         // resume for --resume, --continue and an interactive /resume, which keeps its process, so a
         // new process is one the hook names and the pane's @cockpit_claude_pid does not. An unread
-        // CLAUDE_PID names none, and is never taken for a new one.
+        // CLAUDE_PID names none, and is never taken for a new one. #2671: a new process in a pane
+        // `resume restart` marked was restarted in place by cockpit.
         let note = match &ev.body {
             Body::SessionStart(e) if matches!(e.source, Some("resume" | "clear")) => {
                 let new_process = e.source == Some("resume") && matches!(&seen.claude, Some(Some(p)) if *p != had.pid);
-                seen.sid
-                    .as_deref()
-                    .and_then(crate::msg::sid_hex)
-                    .map(|me| crate::msg::Note { me, new_process })
+                seen.sid.as_deref().and_then(crate::msg::sid_hex).map(|me| crate::msg::Note {
+                    me,
+                    new_process,
+                    by_cockpit: new_process && had.restarted == Some(true),
+                })
             }
             _ => None,
         };
@@ -119,7 +121,7 @@ mod tests {
             us: 0,
             pane: Some("%1"),
             config: None,
-            said: Some("%1\u{1f}\u{1f}\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\n"),
+            said: Some("%1\u{1f}\u{1f}\u{1f}old\u{1f}/w\u{1f}/w\u{1f}0\u{1f}0\n"),
             tmux_review: None,
             root: None,
             tmux: None,
@@ -154,7 +156,7 @@ mod tests {
         let me = std::process::id().to_string();
         let mark = crate::data::agents::proc_mark(&crate::data::agents::proc_root(), &me).expect("this test's start time");
         let last = |pid: &str, claude_pid| {
-            let said = format!("%1\u{1f}{pid}\u{1f}\u{1f}{ID}\u{1f}/w\u{1f}/w\u{1f}1\n");
+            let said = format!("%1\u{1f}{pid}\u{1f}\u{1f}{ID}\u{1f}/w\u{1f}/w\u{1f}0\u{1f}1\n");
             let cx = Ctx {
                 now: 0,
                 us: 0,
@@ -197,7 +199,7 @@ mod tests {
     fn started(source: &str, cur: &str, root: &std::path::Path) -> Effects {
         let p = format!(r#"{{"session_id":"{ID}","cwd":"/w","hook_event_name":"SessionStart","source":"{source}"}}"#);
         let ev = event::read(Verb::Session, p.as_bytes()).expect("the payload types");
-        let said = format!("%1\u{1f}1:1\u{1f}\u{1f}{cur}\u{1f}/w\u{1f}/w\u{1f}1\n");
+        let said = format!("%1\u{1f}1:1\u{1f}\u{1f}{cur}\u{1f}/w\u{1f}/w\u{1f}0\u{1f}1\n");
         let cx = Ctx {
             now: 0,
             us: 0,

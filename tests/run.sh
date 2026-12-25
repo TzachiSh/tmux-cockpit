@@ -2231,6 +2231,15 @@ RAENV="PATH=$(printf '%q' "$RAB"):\$PATH FAKE_RD_DIR=$(printf '%q' "$RAW")"
   git init -q -b main .; printf 'a\nb\n' > src.go; git add -A; git commit -q -m init
   printf 'a\nb\nCHANGED\n' > src.go; printf 'brand new\n' > new.txt
 ) >/dev/null 2>&1
+# What a review must leave as it found it: the working files, the index (ls-files reads it
+# without a refresh) and the branches; and every ref, of which approve adds only its own.
+ra_snap() {
+    ( cd "$RADIR" || exit
+      find . -path ./.git -prune -o -type f -exec cksum {} + | sort
+      git ls-files -s; git for-each-ref refs/heads; git symbolic-ref HEAD ) 2>/dev/null
+}
+ra_refs() { git -C "$RADIR" for-each-ref --format='%(refname) %(objectname)' 2>/dev/null; }
+RASNAP=$(ra_snap); RAREFS=$(ra_refs)
 "$TMUX_REAL" -L "$RA" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$RADIR" \
     'exec -a claude bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$RA" set -g @cockpit_agents_glob \
@@ -2281,12 +2290,16 @@ is "approve never writes the real index" "$RAIDXBEFORE" \
 RAREF=$(git -C "$RADIR" rev-parse -q --verify refs/cockpit/reviewed/main 2>/dev/null)
 is "a wrote the checkpoint ref to a tree" "tree" \
     "$(git -C "$RADIR" cat-file -t "$RAREF" 2>/dev/null)"
+is "a review and its approve leave the working files, the index and the branches as they were" \
+    "$RASNAP" "$(ra_snap)"
+is "approve adds or moves no ref but refs/cockpit/reviewed/main" "refs/cockpit/reviewed/main" \
+    "$({ printf '%s\n' "$RAREFS"; ra_refs; } | sort | uniq -u | cut -d' ' -f1 | sort -u)"
 # --delta asks tmux about the pane, so it runs on THIS server (run-shell), not the suite's.
 is "--delta says so (exit 1)" "D=1" \
     "$("$TMUX_REAL" -L "$RA" \
     run-shell "XDG_STATE_HOME=$(printf '%q' "$RASTATE") '$DIR/scripts/tmux-review' --delta $RAAP; echo D=\$?" \
     2>/dev/null | tail -1)"
-unset -f ra_shell
+unset RASNAP RAREFS; unset -f ra_shell ra_snap ra_refs
 "$TMUX_REAL" -L "$RA" kill-server >/dev/null 2>&1
 fi
 

@@ -4679,11 +4679,11 @@ const ROUTED: &str = "aaaaaaaa-1111-4222-8333-444444444444";
 
 /// The session plugin's pane read for %5 as tmux answers it whole (`READ` in
 /// tui/src/hook/session.rs): the pane's id, no claude process named, no account mod mark, no id
-/// saved, no folder, and no record of one.
-const WHOLE: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
+/// saved, no folder, no restart mark (#2671), and no record of one.
+const WHOLE: &str = "%5\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0\u{1f}0";
 
 /// That read as another pane answers it: the session plugin plans no write for it.
-const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0";
+const OTHER: &str = "%6\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}\u{1f}0\u{1f}0";
 
 /// #2112: a UserPromptSubmit of [`ROUTED`] through `session` in pane %5, its tmux a stub
 /// ([`fake::stub_tmux`]) that logs each call after a `\x1e`, as a format holds a newline. The stub
@@ -5463,7 +5463,7 @@ fn a_session_start_through_session_writes_off_with_the_own_part_after_the_sets()
 fn a_clear_links_the_inbox_or_fails_the_verb_after_the_pane_writes() {
     use std::os::unix::fs::PermissionsExt;
     let old = "bbbbbbbb-1111-4222-8333-444444444444";
-    let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0");
+    let read = format!("%5\u{1f}\u{1f}\u{1f}{old}\u{1f}\u{1f}\u{1f}0\u{1f}0");
     let p = format!(r#"{{"hook_event_name":"SessionStart","session_id":"{ROUTED}","cwd":"/","source":"clear"}}"#);
     // #2672: the start note's pane list
     let more = [("STUB_ROWS", "1"), ("COCKPIT_MSG", env!("CARGO_BIN_EXE_cockpit-tui"))];
@@ -5549,9 +5549,9 @@ fn mailed(d: &Path, to: &str, n: u8, from: &str, s: u8) {
 const BIN: &str = env!("CARGO_BIN_EXE_cockpit-tui");
 
 /// #2672: the session plugin's pane read for %5, as tmux answers it: @cockpit_claude_pid `pid` and
-/// @cockpit_session `cur`.
+/// @cockpit_session `cur`, with no restart mark (#2671).
 fn read_of(pid: &str, cur: &str) -> String {
-    format!("%5\u{1f}{pid}\u{1f}\u{1f}{cur}\u{1f}\u{1f}\u{1f}0")
+    format!("%5\u{1f}{pid}\u{1f}\u{1f}{cur}\u{1f}\u{1f}\u{1f}0\u{1f}0")
 }
 
 /// #2672: the hook `session` in pane %5 for a SessionStart of `source` with ROUTED's id, the session

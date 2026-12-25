@@ -40,7 +40,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 3 | A review never writes the agent's index | `tree_diff never writes the agent's index` | tests/run.sh |
 | 3 | A review runs nothing the repo configures | `repo git config cannot run commands through a review` | tests/run.sh |
 | 3 | A filter driver named with = is refused | `git.sh refusal is shown by tmux-review (#330)` | tests/run.sh |
-| 3 | A review leaves the files, the index and the branches alone, and approve adds no ref but its own | none yet |  |
+| 3 | A review leaves the files, the index and the branches alone, and approve adds no ref but its own | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 3 | Approve writes only objects and its checkpoint ref, never the real index | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 3 | Approve runs no gitlink filter, and a raced link keeps the victim | `tmux-review: approve keeps out of every gitlink, in a private temp dir (#441)` | tests/run.sh |
 | 3 | The board's own git reads run nothing the repo configures (also the git guard function `gitsafe::command`) | `planted_git_config_never_runs` | tui/tests/data.rs |
@@ -127,7 +127,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 9 | A save whose name is taken is refused, and the other file is kept | `a_save_whose_name_is_taken_is_refused_and_the_other_file_kept` | tui/src/layout.rs (inline) |
 | 9 | With the agent list unread, the layout save is refused | `with_the_agent_list_unread_the_save_is_refused` | tui/tests/layout.rs |
 | 9 | The automatic layout save is started by its timer | `no record: a tick saves, by the timer trigger, and the record says so` | tests/run.sh, the poller timer block |
-| 9 | A failed write (temp, sync, link) writes no new save, and the good save stays | none yet (#2889) |  |
+| 9 | A failed write (temp, sync, link) writes no new save, and the good save stays | `a_save_that_cannot_be_written_leaves_the_good_save_whole` | tui/tests/layout.rs |
 | 10 | Uninstall removes only cockpit's entries | `install.sh --uninstall --hooks removes only cockpit's entries` | tests/run.sh |
 | 10 | Install and uninstall touch only their own links | `install.sh only ever touches its own links` | tests/run.sh |
 | 10 | Uninstall keeps the user's own statusLine | `install.sh --hooks sets cockpit's statusLine in a folder that has none, and keeps one there (#1813)` | tests/run.sh |
