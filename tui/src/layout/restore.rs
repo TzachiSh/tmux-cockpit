@@ -1051,10 +1051,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         if let Err(e) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
             // the late line names the role and the pane too, as the refused one does
             let role = quoted(&p.role);
-            win.notes.push(match e {
-                WriteError::Late(_) => format!("role {role} on {id}: {e}"),
-                e => format!("role {role} not set on {id}: tmux: {e}"),
-            });
+            win.notes.push(e.named_as(&format!("role {role} on {id}"), |s| {
+                format!("role {role} not set on {id}: tmux: {s}")
+            }));
         }
     }
     Added::Made
