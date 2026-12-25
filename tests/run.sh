@@ -1387,8 +1387,18 @@ else
     done
     if [ -z "$dqj" ]; then
         dqsk="no cut of the idle arm's calls $((dqn + dqq - 1))-$((dqn + dqc)) lands the control on $("$TMUX_REAL" -V)"
-        skip_ "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once ($dqsk)"
-        skip_ "#2774: control: the same cut on an arm with one plain unset hands the older review over twice ($dqsk)"
+        # On tmux 3.8, the floor, the cut must land: a skip there would let claim 1's check go
+        # quiet with the run green. On another tmux the rows skip and say why.
+        case $("$TMUX_REAL" -V) in
+            'tmux 3.8'|'tmux 3.8'[a-z]*)
+                bad "#2774: control: the same cut on an arm with one plain unset hands the older review over twice" \
+                    "a J in the idle arm where the control hands the older review over twice" "$dqsk"
+                bad "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once, never handed over twice" \
+                    "a J the control found" "$dqsk" ;;
+            *)
+                skip_ "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once ($dqsk)"
+                skip_ "#2774: control: the same cut on an arm with one plain unset hands the older review over twice ($dqsk)" ;;
+        esac
     else
         ok "#2774: control: the same cut on an arm with one plain unset hands the older review over twice (J=$dqj on $("$TMUX_REAL" -V))"
         dqstep "$dqj" dqwalk done "cut$dqj"
@@ -2387,6 +2397,9 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
     POLLS=300 until_out '[0-9]*' cat "$GH/rv.rc"
     is "#2887: a review's revdiff still shows the text file's change" "yes" "$ghs"
     is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
+    # revdiff ends without waiting for the gits it started: a short wait lets a late one land
+    # before the marker is read.
+    sleep 1
     is "and nothing either repo's config names ran: fsmonitor, textconv, filters, hooks" "" \
        "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
     # A filter driver whose name is not UTF-8 cannot be blanked the same way on every system (a
