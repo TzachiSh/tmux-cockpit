@@ -3008,6 +3008,19 @@ bgcase "a shell task alone holds the pane (#1561)" running \
 # The window and session counters stay as they were too: no state is written, so no sum runs.
 bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
 bgis "#1561: a Stop with a running shell, on a running pane" running running 0
+# #1565: a held Stop records the ids of its shells and monitors, which the poller reads for a stop
+# in /tasks, and none when anything else holds beside them. The next prompt drops them.
+BGMON='{"id":"m1","type":"monitor","status":"running"}'
+bgst session "$BGU"; bgst sub-reconcile "$(bgstop "$BGSH},$BGMON")"
+is "#1565: a Stop held by a shell and a monitor records both ids" "running|2|b1.m1" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+bgst session "$BGU"
+is "#1565: the next prompt drops the ids with the count" "|" "$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+bgst sub-reconcile "$(bgstop "$BGSH},$BGMON")"
+bgst sub-reconcile "$(bgstop "$BGSH},"'{"id":"w1","type":"workflow","status":"running"}')"
+is "#1565: a later Stop with a workflow beside the shell drops the ids" "running|2|" \
+    "$(bgo @panestate)|$(bgo @cockpit_bg)|$(bgo @cockpit_bg_ids)"
+unset BGMON
 # Hand-made: no workflow payload is recorded (#1566), so the entry takes the recorded shell's
 # shape.
 bgcase "a workflow task alone holds the pane (#1561)" running \
@@ -12890,6 +12903,126 @@ end_block "$LTD" -L "$LTS"
 wait "$lt_p" 2>/dev/null
 unset -f lt_tm lt_once lt_list lt_saves lt_last lt_win lt_ago lt_saved lt_none
 unset LTD LTS lt_env lt_p lt_d lt_rec lt_why
+fi
+
+echo "== poller: a start replaces a poller whose board was replaced, and no other (#2844) =="
+# An update installs a new board over the file a running poller was started from: install unlinks
+# or renames over the old one, so the poller's /proc/<pid>/exe reads "<path> (deleted)" and its
+# inode has no name left. A start (the sweep's ensure, and ensure_one for each config dir a pane holds)
+# then takes the poller for gone, starts one by the new board, and the new poller's claim takes
+# the slot: no signal is sent. The old one sees another pid in the slot at its next tick and
+# leaves, and its release leaves the new one's slot and wake FIFO alone (tui/src/poll.rs).
+# R1: the replacement, for the default poller and a dir poller, then a poke the new pollers take:
+# with @cockpit_bg_poll 300, a pane's stray foreground mark dropped within 10 s is a poke's tick
+# (a tick drops it on a pane that runs no agent). R2: a board at another path, both files live,
+# replaces nothing, so two boards on one server never take the slot in turn. R3: a sweep whose
+# board path names no file replaces nothing. R4: a sweep whose board path holds another file than
+# the one it runs, as an install still writing it, replaces nothing. R5: a sweep begun before a
+# new board moved to its own path replaces nothing, and the next sweep, by the new board, does.
+# The boards are copies of this tree's, each put in place under a new inode, as install does.
+if need_tmux "poller replaced board" || [ ! -d /proc/self ]; then :; else
+RPD=$(mktmpd); RPS="cockpit-rp-$$"; SOCKS="$SOCKS $RPS"
+mkdir -p "$RPD/w" "$RPD/h" "$RPD/state" "$RPD/b" "$RPD/c" "$RPD/d" "$RPD/cfg"
+rp() { "$TMUX_REAL" -L "$RPS" "$@"; }
+rp_put() { cp "$COCKPIT_TUI_BIN" "$1.new" && mv -f "$1.new" "$1"; }   # <file>: a new board there, a new inode
+rp_sweep() {                  # <board to run> [<COCKPIT_TUI_BIN>]: a sweep, as agent-state runs it
+    env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$RPS,0,0" HOME="$RPD/h" \
+        XDG_STATE_HOME="$RPD/state" COCKPIT_TUI_BIN="${2:-$1}" "$1" state sweep </dev/null >/dev/null 2>&1
+}
+rp_slot() { rp show-option -gqv "${1:-@cockpit_poll_pid}"; }
+rp_key() { rp show-options -g | sed -n 's/^@cockpit_poll_pid_\([0-9][0-9]*\) .*/\1/p' | head -n 1; }
+rp_live() { [ "$(cat "/proc/$1/comm" 2>/dev/null)" = cockpit-poll ] && echo yes || echo no; }   # <pid>
+rp_up() { rp_live "$(rp_slot "$@")"; }   # [<slot>]: yes while the slot names a live poller
+rp_fifo() {                   # <pid> <0 or key>: yes when one of its fds is that wake FIFO
+    local f w; w="$RPD/state/tmux-cockpit/wake/$(rp display -p '#{pid}').$2"
+    [ -p "$w" ] || { echo no; return; }
+    for f in /proc/"$1"/fd/*; do [ "$w" -ef "$f" ] && { echo yes; return; }; done
+    echo no
+}
+rp_new() { [ -n "$1" ] && [ "$1" != "$2" ] && echo new || echo "same [$1]"; }   # <now> <before>
+fresh_server -L "$RPS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$RPD/w" 'exec sleep 300'
+rp new-session -d -s u -c "$RPD/w" 'exec sleep 300'
+rp set-environment -gu COCKPIT_TUI_BIN \; set-environment -g HOME "$RPD/h" \; \
+    set-environment -g XDG_STATE_HOME "$RPD/state" \; set-environment -g TMUX_COCKPIT_DIR "$DIR" \; \
+    set -g @cockpit_bg_poll 1 \; set -g @cockpit_layout_interval off \; \
+    set -g @cockpit_agents_glob '|claude|' \; set -g @cockpit_cfg_any 1 \; \
+    set -p -t t: @cockpit_cfg "$RPD/cfg"
+rp_put "$RPD/b/cockpit-tui"
+rp_sweep "$RPD/b/cockpit-tui"
+until_out yes rp_up; until_out '?*' rp_key; RPK=$(rp_key); until_out yes rp_up "@cockpit_poll_pid_$RPK"
+RP1=$(rp_slot); RPD1=$(rp_slot "@cockpit_poll_pid_$RPK")
+# R1: the update, then the next sweep, by the new board
+rp_put "$RPD/b/cockpit-tui"
+rp_sweep "$RPD/b/cockpit-tui"
+until_out no rp_live "$RP1"; until_out no rp_live "$RPD1"
+RP2=$(rp_slot); RPD2=$(rp_slot "@cockpit_poll_pid_$RPK")
+is "#2844: a sweep by a new board over the poller's file starts one that takes the slot, and the old one leaves" \
+   "new|yes|no|yes|no|new|yes|no|yes|no" "$(rp_new "$RP2" "$RP1")|$(rp_live "$RP2")|$(rp_live "$RP1")|$(
+       rp_fifo "$RP2" 0)|$(rp_fifo "$RP1" 0)|$(rp_new "$RPD2" "$RPD1")|$(rp_live "$RPD2")|$(
+       rp_live "$RPD1")|$(rp_fifo "$RPD2" "$RPK")|$(rp_fifo "$RPD1" "$RPK")"
+rp set -g @cockpit_bg_poll 300
+sleep 2   # each new poller's next tick reads 300
+rp set -p -t t: @cockpit_fg x \; set -p -t u: @cockpit_fg x
+XDG_STATE_HOME="$RPD/state" timeout 5 "$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
+until_out '' rp display -p -t u: '#{@cockpit_fg}'; until_out '' rp display -p -t t: '#{@cockpit_fg}'
+is "#2844: ...and a poke reaches the new pollers: each drops its pane's stray foreground mark in a tick" \
+   "|$RP2|$RPD2" "$(rp display -p -t u: '#{@cockpit_fg}')$(rp display -p -t t: '#{@cockpit_fg}')|$(
+       rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")"
+# R2: another board, at a path of its own, with both files live
+rp_put "$RPD/c/cockpit-tui"
+rp_sweep "$RPD/c/cockpit-tui"; rp_sweep "$RPD/b/cockpit-tui"; rp_sweep "$RPD/c/cockpit-tui"
+sleep 2   # a poller a sweep started would have claimed by now
+is "#2844: ...a sweep by a board at another path, both live, leaves the slots to the pollers there" \
+   "$RP2|$RPD2|yes|yes" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(rp_live "$RPD2")"
+# R3: COCKPIT_TUI_BIN names no file: the start could not run one, so nothing is replaced, and no
+# run-shell's exit shows in a pane
+cp "$COCKPIT_TUI_BIN" "$RPD/d/cockpit-tui"
+rp_sweep "$RPD/d/cockpit-tui" "$RPD/gone/cockpit-tui"
+sleep 2
+is "#2844: ...a sweep whose board path names no file replaces nothing" \
+   "$RP2|$RPD2|yes|yes|0" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(
+       rp_live "$RPD2")|$(rp list-panes -a -F '#{pane_in_mode}' | grep -c 1)"
+# R4: the pollers' file replaced by one still open for writing, and a sweep by another copy that
+# names that path: the board there is not the file the sweep runs, so it replaces nothing. A start
+# would fail to exec it, and tmux would show that run-shell's exit in a pane.
+exec 9>"$RPD/b/cockpit-tui.new"
+cat "$COCKPIT_TUI_BIN" >&9; chmod 755 "$RPD/b/cockpit-tui.new"; mv -f "$RPD/b/cockpit-tui.new" "$RPD/b/cockpit-tui"
+rp_sweep "$RPD/d/cockpit-tui" "$RPD/b/cockpit-tui"
+sleep 2
+is "#2844: ...a sweep whose board path holds another file than the one it runs replaces nothing" \
+   "$RP2|$RPD2|yes|yes|0" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(
+       rp_live "$RPD2")|$(rp list-panes -a -F '#{pane_in_mode}' | grep -c 1)"
+exec 9>&-
+# R5: a sweep that began from the board path's file, after which a new board moved to that path.
+# The sweep runs from fd 8, the file the path held, which now has no name. The path holds a whole
+# board it does not run, so it replaces nothing. The next sweep, by the new board, replaces both
+# pollers, whose file R4 replaced.
+exec 8<"$RPD/b/cockpit-tui"
+rp_put "$RPD/b/cockpit-tui"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$RPS,0,0" HOME="$RPD/h" \
+    XDG_STATE_HOME="$RPD/state" COCKPIT_TUI_BIN="$RPD/b/cockpit-tui" /dev/fd/8 state sweep \
+    </dev/null >/dev/null 2>&1
+sleep 2
+is "#2844: ...a sweep begun before a new board moved to its own path replaces nothing" \
+   "$RP2|$RPD2|yes|yes|0" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(
+       rp_live "$RPD2")|$(rp list-panes -a -F '#{pane_in_mode}' | grep -c 1)"
+exec 8<&-
+# the old pollers wait 300 s between ticks: back to 1, and a poke before the sweep, while their
+# FIFOs still have their names (a new poller unlinks the name and makes its own), so they wake,
+# read 1 and see the new slots at their next tick
+rp set -g @cockpit_bg_poll 1
+XDG_STATE_HOME="$RPD/state" timeout 5 "$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
+rp_sweep "$RPD/b/cockpit-tui"
+until_out no rp_live "$RP2"; until_out no rp_live "$RPD2"
+RP3=$(rp_slot); RPD3=$(rp_slot "@cockpit_poll_pid_$RPK")
+is "#2844: ...and the next sweep, by the new board, replaces both pollers" "new|yes|no|new|yes|no" \
+   "$(rp_new "$RP3" "$RP2")|$(rp_live "$RP3")|$(rp_live "$RP2")|$(rp_new "$RPD3" "$RPD2")|$(
+       rp_live "$RPD3")|$(rp_live "$RPD2")"
+rp set -g @cockpit_bg_poll off
+until_out 0 polls_on "$RPS" /proc/[0-9]*
+end_block "$RPD" -L "$RPS"
+unset -f rp rp_put rp_sweep rp_slot rp_key rp_live rp_up rp_fifo rp_new
+unset RPD RPS RPK RP1 RP2 RP3 RPD1 RPD2 RPD3
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
@@ -26771,6 +26904,7 @@ printf '%s\\n' "\$*" >> "$BD/bargv"
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
 [ ! -e "$BD/expect" ] || cat "$BD/expect" > "\$COCKPIT_ACTION.expect"
+[ ! -e "$BD/yes" ] || : > "\$COCKPIT_ACTION.yes"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
@@ -26836,23 +26970,25 @@ case "$(bruns)" in
 esac
 wact 'deliver %1' >/dev/null
 is "deliver, still reserved, ends the loop" "board;" "$(bruns)"
-# The binary creates .expect new and refuses one that is there: the loop
+# The binary creates .expect and .yes new and refuses one that is there: the loop
 # clears the last trip's before each run, so it never stands in for the next.
 cat > "$BD/p/bin/cockpit-tui" <<BDBIN
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 if [ -e "$BD/once" ]; then
     [ -e "\$COCKPIT_ACTION.expect" ] && printf stale >> "$BD/bexp"
+    [ -e "\$COCKPIT_ACTION.yes" ] && printf ' stale-yes' >> "$BD/bexp"
     exit 0
 fi
 : > "$BD/once"
 printf 'server\n' > "\$COCKPIT_ACTION.expect"
+: > "\$COCKPIT_ACTION.yes"
 printf 'review %%1\n' > "\$COCKPIT_ACTION"
 BDBIN
 chmod +x "$BD/p/bin/cockpit-tui"; rm -f "$BD/once" "$BD/bexp"
 PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
     "$BD/p/scripts/cockpit-board" -c cl </dev/null >/dev/null 2>&1
-is "a trip's .expect is gone before the board runs again" "" "$(cat "$BD/bexp" 2>/dev/null)"
+is "a trip's .expect and .yes are gone before the board runs again (#2671)" "" "$(cat "$BD/bexp" 2>/dev/null)"
 printf 'off\n' > "$BD/ret"
 is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1 -c cl;" \
    "$(wact 'review %1')"
@@ -26886,6 +27022,17 @@ case "$(bruns)" in
         ok "#2583: and a ✓ note, a switch that moved the pane, stays one-way" ;;
     *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
            "board;...accounts switch %1 --seen main;" "$(bruns)" ;;
+esac
+# #2671: the yes to the board's question before a restart, .yes beside the action, goes to
+# accounts switch as --yes.
+: > "$BD/yes"
+wact 'switch %1' '' main >/dev/null
+rm -f "$BD/yes"
+case "$(bruns)" in
+    "board;"*"accounts switch %1 --seen main --yes;")
+        ok "#2671: a switch the person said yes to passes --yes" ;;
+    *) bad "#2671: a switch the person said yes to passes --yes" \
+           "board;...accounts switch %1 --seen main --yes;" "$(bruns)" ;;
 esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
@@ -27324,6 +27471,8 @@ KBW0=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[0]}" '#{window_id}')
 KBW1=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[1]}" '#{window_id}')
 is "and the pane and its window id, not the shared name, as .expect, 0600" "${KBP[0]} $KBW0 600" \
     "$(cat "$KA/act.expect" 2>/dev/null) $(stat -c %a "$KA/act.expect" 2>/dev/null)"
+is "and the confirm's yes as .yes, 0600 (#2671)" "yes 600" \
+    "$(cat "$KA/act.yes" 2>/dev/null) $(stat -c %a "$KA/act.yes" 2>/dev/null)"
 is "which tells it from the other window named claude" "yes" \
     "$([ -n "$KBW0" ] && [ "$KBW0" != "$KBW1" ] && echo yes)"
 is "and the board killed nothing itself" "${KBP[0]}" \
@@ -27336,6 +27485,18 @@ kb_open "${KBP[1]}" "$KR"
 kb_gone "$KBW" || bad "q closes the board after R" "the window closes" "$(kb_cap)"
 is "R writes no action and no .expect" " no" \
    "$(cat "$KR/act" 2>/dev/null) $([ -e "$KR/act.expect" ] && echo yes || echo no)"
+
+# #2671: a yes whose .yes cannot be written, as one is there already, sends nothing: the board
+# says so on its stderr and exits 1 before the action line
+KY=$(mktmpd)
+: > "$KY/act.yes"
+kb_open "${KBP[1]}" "$KY"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
+until_cap "$KB" "$KBW" "*kill pane t:2 · claude?*" ||
+    bad "x asks about the second" "kill pane t:2 · claude?" "$(kb_cap)"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
+kb_gone "$KBW" || bad "a yes whose .yes cannot be written closes the board" "the window closes" "$(kb_cap)"
+is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$KY/act" 2>/dev/null)"
 
 # the target goes while it is asked about: the confirm closes with a ✕ note
 KG=$(mktmpd)
@@ -30818,6 +30979,52 @@ is "a switch onto the pane's own login account clears the bill and restarts noth
     "$(ams_pid)|$(ams_bill)|$amso"
 is "a switch through the account mod asks no folder's login, though claude would say it is out (#2696)" \
     "" "$(cat "$amsd/auth" 2>/dev/null)"
+# #2671: a claude with no state from its hooks, as after Esc, moves through the account mod with
+# no --yes, as the mod ends nothing.
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @panestate >/dev/null 2>&1
+amso=$(ams_run "$amsp")
+is "a claude with no state from its hooks moves through the account mod with no --yes (#2671)" \
+    "$amspid|2|cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_pid)|$(ams_bill | cut -d'|' -f1)|$amso"
+# #2671: the real board asks before a restart from the switch's own first pick. The pane, on its
+# login main again with no state from its hooks, would go on to 2: with 2's setup-token file in
+# place the mod moves it, so m asks nothing and the board exits with switch %N; with the file moved
+# away the pick is a restart, so m shows the owner's question. The file comes back after.
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill \; set -pu -t "$amsp" @cockpit_bill_file \; \
+    set -pu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+ams_board() {                 # <action-dir> -> amsbw, a board on the pane
+    amsbw=$("$TMUX_REAL" -L "$AMS" new-window -d -P -F '#{pane_id}' -t t: \
+        "env HOME=$(tq "$amsh") XDG_STATE_HOME=$(tq "$amsd/state") XDG_CONFIG_HOME=$(tq "$amsd/cfg") \
+COCKPIT_READONLY=1 COCKPIT_ACTION=$(tq "$1/act") $(tq "$COCKPIT_TUI_BIN") board --select $amsp" 2>/dev/null)
+    until_cap "$AMS" "$amsbw" '*board · 1 agent*'
+}
+ams_board_gone() {
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        "$TMUX_REAL" -L "$AMS" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$amsbw" || return 0
+        sleep 0.1
+    done
+    return 1
+}
+amsa=$(mktmpd)
+ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
+    "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
+mv "$amstok" "$amstok.away"
+amsb=$(mktmpd)
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+if until_cap "$AMS" "$amsbw" '*A background command may still be running*'; then
+    ok "m on the same claude, 2's token file moved away, shows the owner's question (#2671)"
+else
+    bad "m on the same claude, 2's token file moved away, shows the owner's question (#2671)" \
+        "A background command may still be running" \
+        "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
     set -p -t "$amsp" @cockpit_bill 2 \; set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
@@ -31082,7 +31289,7 @@ cockpit-tui: accounts: $amsp is billed to its login account main again; passed o
     "$(ams_run "$amsp")"
 rm -f "$amsd/auth.out"
 end_block "$amsd" -L "$AMS"
-unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
+unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded ams_board ams_board_gone
 fi
 
 echo "== accounts switch, cut at each clock call of its bill write and read back, holds what it says (#2774) =="
@@ -33314,6 +33521,107 @@ is "#2255: with claude and no jq or timeout on the minimal PATH the poll does wr
 av_tm kill-server >/dev/null 2>&1
 fi
 
+echo "== poller: a pane held by background tasks stopped in /tasks leaves running (#1565) =="
+# A background shell or a monitor stopped in /tasks fires no hook. Claude Code 2.1.358 writes a
+# killed task-notification line to the transcript instead, which it does not document. The poller
+# reads it for each id the held Stop recorded in @cockpit_bg_ids. The lines here are hand-made in
+# the measured shape.
+av_setup
+if need_tmux "poller held tasks"; then :; else
+av_srv held
+AVKC="$(mktmpd)/claude"; mkdir -p "$AVKC/projects/p"
+AVKT="$AVKC/projects/p/s1.jsonl"
+av_tm set-option -p -t "$AVP" @cockpit_cfg "$AVKC"
+av_tm set-option -p -t "$AVP" @cockpit_transcript "$AVKT"
+avk_note() {                  # <operation> <task id> <status>: one queue line in the transcript
+    printf '{"type":"queue-operation","operation":"%s","timestamp":"t","sessionId":"s1","content":"<task-notification>\\n<task-id>%s</task-id>\\n<status>%s</status>\\n</task-notification>"}\n' \
+        "$1" "$2" "$3" >> "$AVKT"; }
+avk_held() {                  # <state>: as a held Stop of shell b1 and monitor m1 left the pane
+    : > "$AVKT"
+    av_tm set-option -p -t "$AVP" @panestate "$1" \; set-option -p -t "$AVP" @cockpit_bg 2 \
+        \; set-option -p -t "$AVP" @cockpit_bg_ids b1.m1; }
+AVKL="${AVKC%/*}/tui.log"
+avk_is() {                    # <name> <want state|count|ids> [fresh]: one poll, then the pane
+    # the poller waits for a transcript unwritten 5 s, so the lines are dated 10 s back, and a
+    # fresh one a minute ahead, which no slow run ages past the wait
+    local at=-10; [ "${3:-}" = fresh ] && at=60
+    touch -d "@$(( $(date +%s) + at ))" "$AVKT"
+    av_once none.json CLAUDE_CONFIG_DIR="$AVKC" COCKPIT_LOG="$AVKL" >/dev/null
+    is "$1" "$2" "$(avo @panestate)|$(avo @cockpit_bg)|$(avo @cockpit_bg_ids)"; }
+avk_held running; avk_note enqueue b1 killed
+avk_is "#1565: one of two held tasks stopped: the pane stays running" "running|2|b1.m1"
+avk_note enqueue m1 killed
+avk_is "#1565: both stopped in a transcript written under 5 s ago: the pane waits for claude's own turn" \
+    "running|2|b1.m1" fresh
+avk_is "#1565: both stopped: done, the count and the ids gone, as a Stop with none held" "done||"
+avk_held running
+avk_note enqueue b1 completed; avk_note enqueue x9 killed; avk_note remove b1 killed
+avk_note dequeue b1 killed; printf 'not json {\n' >> "$AVKT"; avk_note enqueue m1 killed
+avk_is "#1565: another status, a foreign id, a dequeue, a removal or a broken line ends nothing" \
+    "running|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 lost; : > "$AVKL"
+avk_is "#1565: an unknown status on a held id: the pane stays running" "running|2|b1.m1"
+is "#1565: ...and the poller logs it" "1" \
+    "$(grep -cF "poll: $AVP: held task m1 has status lost, which ends no hold" "$AVKL")"
+# #1565: the status is read from the notification's header alone: a monitor event's output after
+# its summary may hold any tag.
+avk_held running; avk_note enqueue b1 killed
+printf '%s\n' '{"type":"queue-operation","operation":"enqueue","content":"<task-notification>\n<task-id>m1</task-id>\n<summary>Monitor event</summary>\n<status>killed</status>\n</task-notification>"}' >> "$AVKT"
+avk_is "#1565: a killed status in a monitor event's output, after its summary, ends nothing" \
+    "running|2|b1.m1"
+avk_held done; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+avk_is "#1565: a pane done since is refused in the server: no second done, its counts kept" \
+    "done|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @cockpit_bg_ids
+avk_is "#1565: no ids, as a workflow or a subagent among the held tasks leaves, stays running" \
+    "running|2|"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @panestate
+avk_is "#1565: a pane with no state is left with none" "|2|b1.m1"
+avk_held running; avk_note enqueue b1 killed; avk_note enqueue m1 killed
+av_tm set-option -pu -t "$AVP" @cockpit_transcript
+avk_is "#1565: no transcript recorded: the pane stays running" "running|2|b1.m1"
+# #1565: a held Stop that lists a subagent, a workflow or a task of a type cockpit does not know
+# beside the shell records no ids, as that task may still run once the shell is killed. The Stop
+# goes through the hook, and the shell's killed line then ends nothing.
+avk_hook() {                  # <verb> <payload>: one hook on the pane, through agent-state
+    feed "$2"$'\n' env HOME="$HOME" CLAUDE_CONFIG_DIR="$AVKC" TMUX="$AVT" TMUX_PANE="$AVP" \
+        "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
+avk_stop() {                  # <task json|""> [buffer]: a prompt, then a Stop that lists shell b1
+    # and the task, with a review queued in the buffer between the two. The ids an earlier row set
+    # by hand go first, so a tree whose hooks never touch them starts each row the same.
+    av_tm set-option -pu -t "$AVP" @cockpit_bg_ids
+    avk_hook session '{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"go"}'
+    if [ -n "${2:-}" ]; then
+        printf 'Code review from the human\n\nAVKQ\n' | av_tm load-buffer -b "$2" -
+        av_tm set-option -p -t "$AVP" @cockpit_review_queued "$2"
+    fi
+    avk_hook sub-reconcile '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false,'\
+'"background_tasks":[{"id":"b1","type":"shell","status":"running"}'"${1:+,$1}"']}'
+    : > "$AVKT"; av_tm set-option -p -t "$AVP" @cockpit_transcript "$AVKT"; }
+avk_stop '{"id":"a1","type":"subagent","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a subagent held, the shell stopped: the pane stays running" "running|2|"
+avk_stop '{"id":"w1","type":"workflow","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a workflow held, the shell stopped: the pane stays running" "running|2|"
+avk_stop '{"id":"x1","type":"some new kind","status":"running"}'; avk_note enqueue b1 killed
+avk_is "#1565: a shell and a task of an unknown type, the shell stopped: the pane stays running" \
+    "running|1|"
+# #1565: a turn that starts with no prompt drops the ids, so the shell's killed line then ends
+# nothing: the turn a held Stop starts as it hands over a queued review, and a tool call, as in a
+# turn a teammate's wake started.
+avk_stop "" "cockpit-review-${AVP#%}"; avk_note enqueue b1 killed
+avk_is "#1565: a held Stop that hands over a queued review drops the ids: the shell's stop ends nothing" \
+    "running|1|"
+is "#1565: ...as the review was handed over" "" "$(avo @cockpit_review_queued)"
+avk_stop ""
+avk_hook pre-tool '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash"}'
+avk_note enqueue b1 killed
+avk_is "#1565: a tool call after a held Stop drops the ids: the shell's stop ends nothing" "running|1|"
+unset -f avk_note avk_held avk_is avk_hook avk_stop; unset AVKL
+av_tm kill-server >/dev/null 2>&1
+fi
+
 echo "== poller: a pane whose screen shows a job's marker shows that job (#448, #2255) =="
 av_setup
 # The bind rule: the pane runs claude, and its screen shows the job marker (#2255) of exactly one
@@ -34975,9 +35283,10 @@ pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
 av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
 is "#1997: ...and leaves a hook's message written over it while its read fails" "yes|$AVCFGMSG" \
    "$AVR|$AVUC"
-# #2009: a poller takes back its own read error as it leaves, and only while the slot is its own: a
-# second poller refused at its claim leaves the read error it took on at its start. The first
-# sleeps 30 s between ticks by then, so no put-back of its own lands while the second runs.
+# #2009: a poller takes back its own read error as it leaves after a tick, and one refused at its
+# claim, before any tick, leaves the read error it took on at its start: no read of its own has
+# said otherwise. The first sleeps 30 s between ticks by then, so no put-back of its own lands
+# while the second runs.
 cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err \; set-option -g @cockpit_bg_poll 1
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
@@ -35269,6 +35578,20 @@ av_gone "$AVCP" || av_lend
 is "#2377: a running poller whose interval read tmux refuses leaves, as when its server goes" \
    "gone|" "$AVR|$(av_tm show-option -gqv @cockpit_poll_pid)"
 rm -f "$AVIV/fail"
+# #2844: a poller whose held interval read wrote E_IVAL, and whose slot names another pid by its
+# next tick, as after a start replaced it, takes E_IVAL back as it leaves: the new poller never
+# wrote it, so no one else would. The slot stays the other's. The shell's own pid stands in.
+av_ival
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]'
+: > "$AVIV/hold"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVI" ]' && AVR=yes || AVR=no
+av_tm set-option -g @cockpit_poll_pid "$$"
+rm -f "$AVIV/hold"
+av_wait "av_gone $AVCP" && AVR="$AVR gone" || AVR="$AVR live"
+av_gone "$AVCP" || av_lend
+is "#2844: a poller that leaves holding E_IVAL, its slot another's, takes E_IVAL back" \
+   "yes gone||$$" "$AVR|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_tm show-option -gqv @cockpit_poll_pid)"
+av_tm set-option -gu @cockpit_poll_pid
 unset -f av_ival
 unset AVIV AVI
 av_tm set-option -gu @cockpit_bg_poll

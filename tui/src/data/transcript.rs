@@ -274,6 +274,87 @@ fn ppid(pid: i64) -> Option<i64> {
     super::agents::stat_field(&stat, 1)?.parse().ok()
 }
 
+/// #1565: how long the transcript must stand unwritten before the poller reads its task
+/// notifications. In the measured run Claude Code took the queued notifications into a turn of
+/// its own about 3 s after the last stop, and that turn's prompt and Stop clear the pane
+/// themselves. 5 s lets that turn come first, and stays under one tick at the poller's default
+/// 10 s: a turn that starts writes the transcript, so the poller waits again.
+const QUIET: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// #1565: one read of a transcript's task notifications by [`task_notes`]: the file's time and size
+/// as it was read, and `tasks`, the (task id, status) of each notification it queued.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notes {
+    modified: SystemTime,
+    len: u64,
+    pub tasks: Vec<(String, String)>,
+}
+
+/// #1565: the task notifications that the transcript at `opt`, a pane's `@cockpit_transcript`,
+/// queued, from its last lines ([`last_lines`]) by [`task_notes_in`]. The path must pass the
+/// hook's rule under one of `roots` ([`roots`], [`under`]), as [`file()`]'s first step reads it: the
+/// poller's scan reads the roots once for all its panes. None when it does not, when the file
+/// cannot be read, and while it was written in the last [`QUIET`]: no other lookup stands in, as a
+/// session id or a folder could name another session's file. `last` is the scan before's read of
+/// the same option: a file whose time and size are still the ones it read is not read again, and
+/// its tasks stand. A file the wait refused is not kept, so it is read once the wait has passed.
+pub fn task_notes(roots: &[PathBuf], opt: &str, last: Option<&Notes>) -> Option<Notes> {
+    let path = roots.iter().find_map(|r| under(r, opt))?;
+    let meta = std::fs::metadata(&path).ok()?;
+    let (modified, len) = (meta.modified().ok()?, meta.len());
+    if let Some(l) = last.filter(|l| l.modified == modified && l.len == len) {
+        return Some(l.clone());
+    }
+    let age = SystemTime::now().duration_since(modified).unwrap_or_default();
+    if age < QUIET {
+        return None;
+    }
+    let tasks = task_notes_in(&last_lines(&path)?);
+    Some(Notes { modified, len, tasks })
+}
+
+/// The task id and status of each queued task notification in `tail` (#1565). Claude Code calls
+/// its transcript format internal (code.claude.com/docs/en/sessions), and documents no such
+/// line. Measured once on 2.1.358 for a background Bash and a Monitor stopped in /tasks, which
+/// fire no hook: Claude Code queues the notification for the next turn and writes the queueing to
+/// the transcript as one line, a JSON object with `type` `queue-operation`, `operation`
+/// `enqueue` and a string `content` that starts with `<task-notification>` and holds
+/// `<task-id>ID</task-id>` and `<status>killed</status>`, the id the Stop's `background_tasks` gave
+/// the task. Both are read from the notification's [`header`] alone. A line of any other shape, a
+/// dequeue or a removal names nothing, and a line without `queue-operation` is not parsed.
+fn task_notes_in(tail: &str) -> Vec<(String, String)> {
+    tail.lines()
+        .filter(|l| l.contains("queue-operation"))
+        .filter_map(|l| {
+            let v: Value = serde_json::from_str(l).ok()?;
+            if v["type"] != "queue-operation" || v["operation"] != "enqueue" {
+                return None;
+            }
+            let c = v["content"].as_str()?.strip_prefix("<task-notification>")?;
+            let head = header(c);
+            let tag = |t: &str| head.iter().find(|&&(n, _)| n == t).map(|&(_, text)| text.to_string());
+            Some((tag("task-id")?, tag("status")?))
+        })
+        .collect()
+}
+
+/// The header of a task notification, `c` after its `<task-notification>` (#1565): the
+/// `<name>text</name>` elements it starts with, up to a `<summary>` or the first other text. A
+/// monitor's event and a summary carry the task's own output, which may hold any tag,
+/// `<status>killed</status>` too, so a tag after the header names nothing.
+fn header(c: &str) -> Vec<(&str, &str)> {
+    let mut rest = c;
+    let mut head = Vec::new();
+    while let Some((name, after)) = rest.trim_start().strip_prefix('<').and_then(|r| r.split_once('>')) {
+        let Some((text, next)) = after.split_once(&format!("</{name}>")).filter(|_| name != "summary") else {
+            break;
+        };
+        head.push((name, text));
+        rest = next;
+    }
+    head
+}
+
 /// `tail -n 300`: a final line with no newline still counts as a line.
 fn last_lines(path: &Path) -> Option<String> {
     const N: usize = 300;
@@ -1221,5 +1302,73 @@ mod tests {
             let it = serde_json::json!({"name": c[0], "input": c[1]});
             assert!(!tlabel(&it).trim_end().ends_with(':'), "{l}");
         }
+    }
+
+    /// #1565: a queued task notification names its task and status, in the shape measured on
+    /// Claude Code 2.1.358 (hand-made lines), another tag between them too. A dequeue or a removal,
+    /// content that is no notification or no string, and a line that is no JSON name nothing, and a
+    /// status after the header, a monitor event's text, names none (m2, m3, m4).
+    #[test]
+    fn a_queued_task_notification_names_its_task_and_status_and_nothing_else_does() {
+        let note = |op: &str, id: &str, status: &str| {
+            let content = format!(
+                "<task-notification>\n<task-id>{id}</task-id>\n<status>{status}</status>\n<summary>s</summary>\n</task-notification>"
+            );
+            serde_json::json!({"type": "queue-operation", "operation": op, "timestamp": "t", "content": content}).to_string()
+        };
+        let raw = |content: &str| serde_json::json!({"type": "queue-operation", "operation": "enqueue", "content": content}).to_string();
+        let tail = [
+            note("enqueue", "b1", "killed"),
+            note("enqueue", "b2", "completed"),
+            note("dequeue", "b3", "killed"),
+            note("remove", "b4", "killed"),
+            note("enqueue", "m1", "killed"),
+            raw("<task-notification>\n<task-id>b10</task-id>\n<output-file>/o</output-file>\n<status>killed</status>\n</task-notification>"),
+            raw("<task-notification>\n<task-id>m2</task-id>\n<summary>Monitor event</summary>\n<status>killed</status>\n</task-notification>"),
+            raw("<task-notification>\n<task-id>m3</task-id>\n<event>out <status>killed</status></event>\n</task-notification>"),
+            raw("<task-notification>\n<task-id>m4</task-id>\nout <status>killed</status>\n</task-notification>"),
+            r#"{"type":"queue-operation","operation":"enqueue","content":"<status>killed</status><task-id>b5</task-id>"}"#.into(),
+            r#"{"type":"queue-operation","operation":"enqueue","content":["<task-notification><task-id>b6</task-id><status>killed</status>"]}"#.into(),
+            r#"{"type":"user","operation":"enqueue","content":"<task-notification><task-id>b7</task-id><status>killed</status>"}"#.into(),
+            "<task-notification><task-id>b8</task-id><status>killed</status>".into(),
+            r#"{"type":"queue-operation","operation":"enqueue","content":"<task-notification><task-id>b9</task-id><status>killed"#.into(),
+        ]
+        .join("\n");
+        let want = [("b1", "killed"), ("b2", "completed"), ("m1", "killed"), ("b10", "killed")];
+        assert_eq!(task_notes_in(&tail), want.map(|(i, s)| (i.to_string(), s.to_string())));
+        assert_eq!(task_notes_in(""), Vec::<(String, String)>::new());
+    }
+
+    /// #1565: [`task_notes`] reads a transcript once it stood unwritten for [`QUIET`], and none
+    /// while it is fresh, here a minute ahead so no slow run ages it past the wait. A file whose
+    /// time and size are the last read's is not read again: that read's tasks stand. Another time
+    /// or another size is read, and a write since starts the wait over.
+    #[test]
+    fn task_notes_wait_for_a_quiet_file_and_skip_an_unchanged_one() {
+        let (root, _t) = tree();
+        let f = root.join("-p/a.jsonl");
+        let line = r#"{"type":"queue-operation","operation":"enqueue","content":"<task-notification><task-id>b1</task-id><status>killed</status></task-notification>"}"#;
+        let now = SystemTime::now();
+        let min = |n: u64| std::time::Duration::from_secs(60 * n);
+        let stamp = |lines: usize, at: SystemTime| {
+            std::fs::write(&f, format!("{line}\n").repeat(lines)).unwrap();
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(at).unwrap();
+        };
+        let (roots, opt) = ([root.clone()], f.to_str().expect("a UTF-8 path"));
+        let read = |last: Option<&Notes>| task_notes(&roots, opt, last).map(|n| n.tasks.len());
+        stamp(1, now + min(1));
+        assert_eq!(task_notes(&roots, opt, None), None, "written within the wait");
+        stamp(1, now - min(2));
+        let n = task_notes(&roots, opt, None).expect("read past the wait");
+        assert_eq!(n.tasks, [("b1".to_string(), "killed".to_string())]);
+        let last = Notes { tasks: Vec::new(), ..n };
+        let again = task_notes(&roots, opt, Some(&last));
+        assert_eq!(again, Some(last.clone()), "unchanged: not read again");
+        stamp(1, now - min(3));
+        assert_eq!(read(Some(&last)), Some(1), "the same size at another time");
+        stamp(2, now - min(2));
+        assert_eq!(read(Some(&last)), Some(2), "another size at the same time");
+        stamp(2, now + min(1));
+        assert_eq!(read(Some(&last)), None, "written again: the wait starts over");
     }
 }
