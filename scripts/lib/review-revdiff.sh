@@ -194,7 +194,7 @@ review_loop() {
         say_to "$REVIEW_CLIENT" "cockpit: $msg"
         printf 'cockpit: %s\n' "$msg" > "$errf"
         [ -s "$store" ] || drop_store "$store"
-        exit 125
+        exit 124                  # no review opened, the reason in revdiff.err
     fi
     while :; do
         # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.

@@ -19543,7 +19543,7 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
       && git config filter.embf.clean "$GH/embclean" && printf 'b\n' > e && touch -d 2001-01-01 e \
       && cd .. && git add emb && printf 'f.txt diff=%s filter=%s\n' "$ghn" "$ghn" >> .gitattributes \
       && git config "diff.$ghn.textconv" "$GH/textconv" && git config "filter.$ghn.clean" "$GH/embclean" \
-      && git -c user.name=t -c user.email=t@t -c "filter.$ghn.clean=" -c "filter.$ghn.required=false" \
+      && git -c user.name=t -c user.email=t@t -c filter.evil.clean= -c filter.evil.required=false \
              commit -qm emb -- emb .gitattributes
     ) </dev/null >/dev/null 2>&1
     printf 'cockpit-shown-2887\n' >> "$GH/r/f.txt"

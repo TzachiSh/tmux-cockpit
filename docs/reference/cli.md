@@ -161,7 +161,7 @@ in the middle of a write can leave `index.lock` or a half-written index.
 Every script that sources `scripts/lib/git.sh` runs git through it, `tmux-branch` (the
 script before the picker) and the worktree hooks among them. It waits 10 s for each git and
 its filter-config read, 60 s for the reads of the whole tree (`add`, `diff`, `diff-index`,
-`diff-tree`, `ls-files`, `write-tree`, `cat-file` and `update-index`), and 300 s for the
+`diff-tree`, `ls-files`, `write-tree`, `cat-file`, `update-index` and `blame`), and 300 s for the
 hooks' `worktree add` and `worktree remove` (#2572). A git past that is killed. Most start no
 other process and are killed alone, so a signal to the script's group still reaches them at
 once. `worktree add`, `worktree remove`, `add`, `diff` and `diff-index` start other gits
