@@ -19,9 +19,9 @@ pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
         set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
         set -p -t "$PNA" @cockpit_claude_pid "$p:$(cut -d' ' -f22 "/proc/$p/stat")" >/dev/null 2>&1
 }
-pn_hooked_go() {              # <flip file>  -> PNA such a claude, PNB the panel at its result view
+pn_hooked_go() {              # <flip file> [<wait>]  -> PNA such a claude, PNB the panel
     local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
-    pn_go "$t $(tq "$PND/tgt/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' pn_hooked ||
+    pn_go "$t $(tq "$PND/tgt/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' "${2:-pn_hooked}" ||
         bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
 }
 pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
@@ -59,6 +59,15 @@ PNL=$(pn_insert)
 PNY="it no longer runs the claude its hooks named when the panel opened; nothing sent"
 is "#2875: a claude its hooks did not name gets nothing, and the log says why" \
     "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+# a claude that is not the one its hooks named, as one started with its hooks off, takes the
+# checks of the command and the folder
+pn_misnamed() { pn_hooked && pn_set @cockpit_claude_pid 1:1; }
+pn_hooked_go "$PND/flip-f" pn_misnamed
+pn_set @cockpit_dir "$PNF2"
+PNL=$(pn_insert)
+is "#2875: a claude not the one its hooks named takes the old checks: a moved folder refuses" \
+    "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
+    "$(pn_count "$PNA" 'panel says hi')|$PNL"
 # a pane whose claude no hooks named keeps the folder check of #1344
 pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
 pn_go 'exec cat' 'say hi' pn_plain ||
