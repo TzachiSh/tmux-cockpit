@@ -805,6 +805,14 @@ mod tests {
         include!("../../tests/fake/exec.rs");
     }
 
+    /// #2671: a base URL changes the session as a login variable does, and PATH does not.
+    #[test]
+    fn a_base_url_changes_the_session() {
+        assert!(super::changes_session("ANTHROPIC_BASE_URL"));
+        assert!(super::changes_session("ANTHROPIC_API_KEY"));
+        assert!(!super::changes_session("PATH"));
+    }
+
     /// main runs with CLAUDE_CONFIG_DIR unset, so its global config is in home; another account's is
     /// in its folder.
     #[test]

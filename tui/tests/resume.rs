@@ -789,13 +789,18 @@ fn a_restart_names_the_flags_it_leaves_out() {
     fake::settle(&r.sock, &pane, "claude", &[&b, &h, "--verbose"]);
     r.mark(&pane, &r.pid(&pane), "0");
     let was = r.pid(&pane);
-    let why = format!(
-        "cockpit-tui: resume: {pane} was not restarted: a resume starts it without --verbose: pass --yes=dropped to restart it anyway\n"
-    );
-    for yes in [&[][..], &["--yes=text"], &["--yes=background"]] {
+    // each refusal names the words the yes gave and the one it needs, never a plain --yes
+    for (yes, flags) in [
+        (&[][..], "--yes=dropped"),
+        (&["--yes=text"], "--yes=dropped --yes=text"),
+        (&["--yes=background"], "--yes=dropped --yes=background"),
+    ] {
         let mut args = vec![pane.as_str()];
         args.extend_from_slice(yes);
-        assert_eq!(r.restart(&args), (Some(1), String::new(), why.clone()), "{yes:?}");
+        let why = format!(
+            "cockpit-tui: resume: {pane} was not restarted: a resume starts it without --verbose: pass {flags} to restart it anyway\n"
+        );
+        assert_eq!(r.restart(&args), (Some(1), String::new(), why), "{yes:?}");
     }
     assert_eq!(r.pid(&pane), was, "nothing restarted");
     let (code, out, err) = r.restart(&[&pane, "--yes=dropped"]);
@@ -937,16 +942,42 @@ fn a_restart_refuses_to_drop_an_api_key_without_a_yes_to_it() {
     let value = "sk-ant-test-0123456789";
     let key = shell_claude_pane(&r, ID, &format!("ANTHROPIC_API_KEY={value}"));
     let was = r.pid(&key);
-    let why = format!(
-        "cockpit-tui: resume: {key} was not restarted: a resume starts it without the env ANTHROPIC_API_KEY: pass --yes=dropped to restart it anyway\n"
-    );
-    for yes in [&[][..], &["--yes=text"], &["--yes=background"], &["--yes=text", "--yes=background"]] {
+    for (yes, flags) in [
+        (&[][..], "--yes=dropped"),
+        (&["--yes=text"], "--yes=dropped --yes=text"),
+        (&["--yes=background"], "--yes=dropped --yes=background"),
+        (&["--yes=text", "--yes=background"], "--yes=dropped --yes=text --yes=background"),
+    ] {
         let mut args = vec![key.as_str()];
         args.extend_from_slice(yes);
+        let why = format!(
+            "cockpit-tui: resume: {key} was not restarted: a resume starts it without the env ANTHROPIC_API_KEY: pass {flags} to restart it anyway\n"
+        );
         let (code, out, err) = r.restart(&args);
         assert_eq!((code, out.as_str(), err.as_str()), (Some(1), "", why.as_str()), "{yes:?}");
         assert!(!err.contains(value), "no value in the refusal: {err}");
     }
+    assert_eq!(r.pid(&key), was, "nothing restarted");
+}
+
+/// #2671: one refusal names all a restart with no yes may lose, unsent or queued text, a background
+/// command of a claude with no state from its hooks, and an API key its resume drops, and the word
+/// for each, never a plain --yes, which would say yes to more than it named.
+#[test]
+fn a_restart_names_all_it_may_lose_at_once() {
+    let Some(r) = Rig::start("restartall") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let key = shell_claude_pane(&r, ID, "ANTHROPIC_API_KEY=sk-ant-test-0123456789");
+    let m = r.tmux(&["display-message", "-p", "-t", &key, "#{@cockpit_claude_pid}"]);
+    r.tmux(&["set-option", "-p", "-t", &key, "@cockpit_draft", &format!("1 {m}")]);
+    r.tmux(&["set-option", "-pu", "-t", &key, "@panestate"]);
+    let was = r.pid(&key);
+    let why = format!(
+        "cockpit-tui: resume: {key} was not restarted: it holds unsent or queued text, and a restart loses any such text, and it has no state from its hooks, as before its first prompt or after Esc, so a background command may still be running, and claude would lose track of it, and a resume starts it without the env ANTHROPIC_API_KEY: pass --yes=dropped --yes=text --yes=background to restart it anyway\n"
+    );
+    assert_eq!(r.restart(&[&key]), (Some(1), String::new(), why));
     assert_eq!(r.pid(&key), was, "nothing restarted");
 }
 
@@ -967,6 +998,7 @@ fn a_restart_goes_without_a_path_and_names_it() {
 
 /// #2671: a yes to what the resume drops is no yes to unsent or queued text: a pane that holds such
 /// text and a flag the resume leaves out is refused with `--yes=dropped` alone, and left as it is.
+/// The refusal names both words, as `--yes=text` alone would drop the yes it was given.
 #[test]
 fn a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text() {
     let Some(r) = Rig::start("restartdroptext") else {
@@ -981,7 +1013,7 @@ fn a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text() {
     r.mark(&pane, &r.pid(&pane), "1");
     let was = r.pid(&pane);
     let why = format!(
-        "cockpit-tui: resume: {pane} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway\n"
+        "cockpit-tui: resume: {pane} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=dropped --yes=text to restart it anyway\n"
     );
     assert_eq!(r.restart(&[&pane, "--yes=dropped"]), (Some(1), String::new(), why));
     assert_eq!(r.pid(&pane), was, "nothing restarted");
