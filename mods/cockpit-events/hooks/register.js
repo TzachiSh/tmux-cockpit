@@ -44,7 +44,8 @@ export const register = on => {
     draftWait($, seen)
     return r
   })
-  // map.js gives a subagent's start no line, so the push needs no test of its own.
+  // map.js gives a subagent's start no line, so the push needs no agentId test of its own. The
+  // draft count's start is the main turn's alone (draftTurn).
   on('turn.start', async ($, e, next) => {
     const out = push($, 'turn.start', e).then(p => p.ran, () => false)
     if (e.agentId === undefined) draftTurn($, e.text, out.then(r => r !== false))

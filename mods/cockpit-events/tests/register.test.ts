@@ -417,7 +417,8 @@ test('a main turn start ends the 1 of a prompt sent over the turn, and a subagen
     const hooks: Record<string, Hook> = {}
     register((event: string, ...rest: unknown[]) => {
       if (['session.start', 'prompt.submit', 'turn.start', 'turn.complete'].includes(event)) {
-        hooks[event] = rest[rest.length - 1] as Hook
+        // the first hook of each: wakes.js hooks prompt.submit too, after draft.js
+        hooks[event] ??= rest[rest.length - 1] as Hook
       }
       return { catch: () => undefined }
     })
@@ -479,7 +480,8 @@ test("a main turn's end asks for its wait only once the hooks beneath it ran", a
   const hooks: Record<string, Hook> = {}
   register((event: string, ...rest: unknown[]) => {
     if (['session.start', 'prompt.submit', 'turn.complete'].includes(event)) {
-      hooks[event] = rest[rest.length - 1] as Hook
+      // the first hook of each: wakes.js hooks prompt.submit too, after draft.js
+      hooks[event] ??= rest[rest.length - 1] as Hook
     }
     return { catch: () => undefined }
   })
@@ -534,7 +536,8 @@ test("a main turn start's 0 waits for its turn.start line's run", async () => {
   const hooks: Record<string, Hook> = {}
   register((event: string, ...rest: unknown[]) => {
     if (['session.start', 'prompt.submit', 'turn.start'].includes(event)) {
-      hooks[event] = rest[rest.length - 1] as Hook
+      // the first hook of each: wakes.js hooks prompt.submit too, after draft.js
+      hooks[event] ??= rest[rest.length - 1] as Hook
     }
     return { catch: () => undefined }
   })
@@ -590,7 +593,8 @@ test("a counted start whose turn.start run is refused twice writes no 0 and says
   const hooks: Record<string, Hook> = {}
   register((event: string, ...rest: unknown[]) => {
     if (['session.start', 'prompt.submit', 'turn.start'].includes(event)) {
-      hooks[event] = rest[rest.length - 1] as Hook
+      // the first hook of each: wakes.js hooks prompt.submit too, after draft.js
+      hooks[event] ??= rest[rest.length - 1] as Hook
     }
     return { catch: () => undefined }
   })
