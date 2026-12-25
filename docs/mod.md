@@ -477,9 +477,8 @@ were read.
   ([Messages between sessions](reference/states.md#messages-between-sessions)).
   Not measured in a real session: a sender under the scrub with a receiver
   without it, and whether the variable reaches the send tool's
-  `$.process.run` child. The run.sh rows test both directions with a tmux stub
-  and on a private server, setting the variable themselves, and no CI test runs
-  a real session.
+  `$.process.run` child. No test covers either direction, and no CI test runs a
+  real session.
 
 ## Account switch
 

@@ -1053,7 +1053,7 @@ fn diffstat_reads_a_linked_worktree_and_refuses_a_non_repo() {
     assert_eq!(diffstat(&[&r.dir.join(".git").display().to_string()]), (String::new(), 1));
 }
 
-/// git.sh keeps a static copy of SAFE, pinned to `cockpit-tui git-flags` by tests/run.sh.
+/// git.sh keeps a static copy of SAFE. No test compares the two.
 #[test]
 fn the_flag_lists() {
     assert_eq!(

@@ -142,7 +142,7 @@ fn claude_and_its_version_title_read_at_mentions_and_nothing_else_does() {
 /// under a bash default shell a pane wanted as bash reads comm bash and argv[0]
 /// bash before the bash it execs exists. Held on a fifo in that -c stage, a
 /// bounded settle is red; let go, settle ends on the exec'd bash, whose whole
-/// argv is the one wanted. As tests/run.sh block 313 holds pane_runs (#1079).
+/// argv is the one wanted.
 #[test]
 fn settle_does_not_end_on_the_default_shells_c_stage() {
     use std::os::unix::ffi::OsStrExt;

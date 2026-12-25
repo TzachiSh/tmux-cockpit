@@ -6198,9 +6198,8 @@ mod tests {
     }
 
     /// tests/fixtures/transcript-rule.tsv's cfg lines: the dir lib/claudedir.sh finds for
-    /// CLAUDE_CONFIG_DIR and HOME, each unset, empty or a value. tests/run.sh runs them through
-    /// claude_cfg_dir, which install.sh and bootstrap.sh call, so they and the board keep one
-    /// rule (#1623).
+    /// CLAUDE_CONFIG_DIR and HOME, each unset, empty or a value. install.sh and bootstrap.sh find
+    /// the dir through claude_cfg_dir, and no test runs these lines through it (#1623).
     #[test]
     fn config_dir_for_takes_the_hooks_cases() {
         let var = |v: &'static str| match v {

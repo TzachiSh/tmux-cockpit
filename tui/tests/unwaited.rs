@@ -1,8 +1,8 @@
 //! What a failed wait says (#2459), on the lib, where no main has put SIGCHLD back to its default.
 //! Each test runs this binary again as its own child with SIGCHLD ignored, so the kernel reaps
 //! every child it starts and each wait fails with ECHILD (waitpid(2)); no other test thread sees
-//! that disposition. The binary's own main resets it (panics::sigchld_default), so tests/run.sh
-//! holds that a parent that ignores SIGCHLD no longer breaks its waits.
+//! that disposition. The binary's own main resets it (panics::sigchld_default), so a parent that
+//! ignores SIGCHLD no longer breaks its waits. No test runs the binary under such a parent.
 mod fake;
 
 use std::os::unix::process::CommandExt;
