@@ -5,7 +5,7 @@ mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{read_hidden, write_hidden};
-use cockpit_tui::panel::app::App;
+use cockpit_tui::panel::app::{App, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::envelope::OutType;
 

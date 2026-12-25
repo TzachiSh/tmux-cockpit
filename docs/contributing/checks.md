@@ -88,7 +88,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A switch without the account mod forgets the old session on the pane | none yet |  |
 | 6 | R restart from the board key keeps the old session resumable and asks before typed text, seen from the outside | none yet: only the Rust tests in tui/tests/resume.rs |  |
 | 6 | Which account Anthropic bills, and Claude Code's own guard against the account mod | none yet: outside cockpit |  |
-| 6 | R and restore find the session of a folder with accents | `a_non_ascii_cwd_finds_its_transcript` | tui/tests/data.rs |
+| 6 | A second restore does not resume a conversation that already runs | `a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag` | tui/tests/layout.rs |
 | 7 | No state stays stuck when its claude is gone | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
