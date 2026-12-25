@@ -8,7 +8,6 @@ mod fake;
 
 use cockpit_tui::data::Field;
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

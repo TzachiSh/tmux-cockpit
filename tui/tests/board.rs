@@ -12,15 +12,6 @@ use fake::Scratch;
 
 use std::collections::BTreeSet;
 
-/// TestBackend's Display quotes every row, which is two columns a width check
-/// must not count.
-fn rows(screen: &str) -> Vec<&str> {
-    screen
-        .lines()
-        .map(|l| l.strip_prefix('"').and_then(|l| l.strip_suffix('"')).unwrap_or(l))
-        .collect()
-}
-
 fn pane(id: &str, wher: &str, title: &str, state: &str) -> Pane {
     Pane {
         id: id.into(),
@@ -202,10 +193,6 @@ fn a_fold_never_hides_an_urgent_row_and_never_opens_by_itself() {
 }
 
 // ------------------------------------------- extra actions and the confirm (#228)
-
-fn id(ps: &[Pane], id: &str) -> Pane {
-    ps.iter().find(|p| p.id == id).unwrap().clone()
-}
 
 // ------------------------------------------------------------- find (D7, D21)
 

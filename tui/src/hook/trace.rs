@@ -564,8 +564,6 @@ fn placeless(l: &Line) -> usize {
 
 #[cfg(test)]
 pub(in crate::hook) mod tests {
-    use super::*;
-
     /// The examples' session, as a payload sends it.
     pub(in crate::hook) const SESSION: &str = "3fd5f063-a82e-4ed9-9645-b1d2864fe1a3";
 }

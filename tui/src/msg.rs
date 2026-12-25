@@ -919,7 +919,7 @@ fn mark(dir: &Path, id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::os::unix::fs::{MetadataExt, symlink};
 
     /// A test's own folder under TMPDIR, removed when it drops.
     struct Tmp(PathBuf);

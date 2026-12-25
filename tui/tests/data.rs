@@ -3,10 +3,10 @@
 //! fixture is a literal, so a failure names one behaviour and not the box.
 mod fake;
 
-use cockpit_tui::data::{Field, Pane, State, git_facts, list_panes, screen};
+use cockpit_tui::data::{Field, Pane, git_facts, list_panes, screen};
 use fake::write_exec;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// `vars` set under fake's lock, whose token this keeps, and put back when it drops.
 struct Env<'a> {
@@ -126,42 +126,12 @@ impl Rig {
         std::fs::write(&p, body).unwrap();
         p
     }
-
-    /// #1602: `@cockpit_warn_5h` and `@cockpit_warn_7d`, as the fake's show-option prints them. A
-    /// file not there is an option not set: the fake prints nothing and exits 0, as tmux does.
-    fn lines(&self, five: &str, week: &str) {
-        std::fs::write(self.dir.join("warn_5h"), five).unwrap();
-        std::fs::write(self.dir.join("warn_7d"), week).unwrap();
-    }
 }
 
 impl Drop for Rig {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
-}
-
-/// One `list-panes -F` row: 13 `\037` fields, `-` where the option is unset.
-fn row_at(id: &str, wher: &str, cmd: &str, state: &str, sess: &str, pid: &str, path: &str) -> String {
-    fake::fields_row(&[
-        (Field::Id, id),
-        (Field::Wher, wher),
-        (Field::Name, "win"),
-        (Field::Cmd, cmd),
-        (Field::State, state),
-        (Field::Title, "-"),
-        (Field::Msg, "-"),
-        (Field::Sess, sess),
-        (Field::Path, path),
-        (Field::Pid, pid),
-        (Field::Review, "-"),
-        (Field::Queued, "-"),
-        (Field::Win, "@1"),
-    ])
-}
-
-fn row(id: &str, cmd: &str, state: &str, sess: &str, pid: &str) -> String {
-    row_at(id, "w:0", cmd, state, sess, pid, "/w")
 }
 
 fn get<'a>(ps: &'a [Pane], id: &str) -> &'a Pane {

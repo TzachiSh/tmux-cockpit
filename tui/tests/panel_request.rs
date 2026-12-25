@@ -324,10 +324,4 @@ fn read_dir_ok_refuses_a_link_to_home() {
 
 // ------------------------------------------------ settings and effort (#623)
 
-/// The word after `flag` in `argv`.
-fn value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
-    let i = argv.iter().position(|a| a == flag)?;
-    argv.get(i + 1).map(String::as_str)
-}
-
 // ------------------------------------------------------------- stream-json (#1881)
