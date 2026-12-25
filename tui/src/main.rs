@@ -290,7 +290,7 @@ fn main() {
                 }
                 // #2671: so is `.yes`, what the confirm's yes covers, which the wrapper passes to
                 // accounts switch or resume restart as their --yes flags (#2673)
-                if let Some(words) = a.yes
+                if let Some(words) = a.yes.as_deref()
                     && let Err(err) = action::write_yes(std::path::Path::new(&f), words)
                 {
                     out::err_line(format_args!("cockpit-tui: cannot write the confirm's yes: {err}; nothing was sent"));
