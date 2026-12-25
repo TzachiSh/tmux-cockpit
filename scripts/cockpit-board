@@ -136,6 +136,19 @@ join_by() {
     printf '%s' "$out"
 }
 
+# #2671: <item>...: the items with " · " between them, past five only the first five and "and N
+# more, see the log", as the board reads at most NOTE_MAX bytes of a note, a refusal's line can
+# run to 200 bytes, and a note cut there shows nothing
+join_cut() {
+    local c=$#
+    if [ "$c" -le 5 ]; then
+        join_by ' · ' "$@"
+        return
+    fi
+    join_by ' · ' "${@:1:5}"
+    printf ' · and %d more, see the log' $((c - 5))
+}
+
 # #2671: restart_one on each of tgs, with wants, ywd and lbls, in order, then one note for all. It
 # goes on only after exit 1, a refusal with nothing written. Exit 3 (the old claude ended and the
 # new one did not start, as a claude that cannot start would end every claude after it), exit 4 (not
@@ -143,7 +156,7 @@ join_by() {
 # (a closed popup, Ctrl-C) waits for the running restart, tries no other, logs the rest and ends
 # the board.
 restart_all() {
-    local k t lbl sig='' halt='' ok=() failed=() left=() nref=0 nend=0 nunk=0 counts=''
+    local k t lbl sig='' halt='' ok=() failed=() left=() lost=() nref=0 nend=0 nunk=0 counts='' wo=''
     trap 'sig=${sig:-HUP}' HUP
     trap 'sig=${sig:-INT}' INT
     trap 'sig=${sig:-TERM}' TERM
@@ -161,7 +174,11 @@ restart_all() {
         fi
         restart_one "$t" "${wants[k]}" "${ywd[k]:-}" "$lbl"
         case $? in
-            0) ok+=("$RLINE") ;;
+            0)
+                ok+=("$RLINE")
+                # what the restart did without (resume.rs), asked about nowhere before
+                if [[ $RLINE == *', without '* ]]; then lost+=("$lbl without ${RLINE#*, without }"); fi
+                ;;
             1) failed+=("$RLINE") nref=$((nref + 1)) ;;
             3) failed+=("$RLINE") nend=$((nend + 1)) halt=1 ;;
             *) failed+=("$RLINE") nunk=$((nunk + 1)) halt=1 ;;
@@ -176,15 +193,15 @@ restart_all() {
     [ "$nend" = 0 ] || counts+=", $nend did not resume"
     [ "$nunk" = 0 ] || counts+=", $nunk not known"
     [ "${#left[@]}" = 0 ] || counts+=", ${#left[@]} not tried"
+    [ "${#lost[@]}" = 0 ] || wo=" · $(join_cut "${lost[@]}")"
     if [ "$n" = 1 ]; then
         if [ "${#ok[@]}" = 1 ]; then printf '✓ cockpit: %s\n' "${ok[0]}"; else printf '✕ cockpit: %s\n' "${failed[0]}"; fi
     elif [ "${#ok[@]}" = "$n" ]; then
-        printf '✓ cockpit: %d of %d restarted · %s\n' "$n" "$n" "$(join_by ' · ' "${ok[@]}")"
+        printf '✓ cockpit: %d of %d restarted%s\n' "$n" "$n" "$wo"
     else
         printf '✕ cockpit: %d of %d restarted%s · %s%s%s\n' "${#ok[@]}" "$n" "$counts" \
-            "$(join_by ' · ' "${failed[@]}")" \
-            "${left[0]+ · not tried: $(join_by ', ' "${left[@]}")}" \
-            "${ok[0]+ · restarted: $(join_by ' · ' "${ok[@]}")}"
+            "$(join_cut "${failed[@]}")" \
+            "${left[0]+ · not tried: $(join_by ', ' "${left[@]}")}" "$wo"
     fi > "$note"
 }
 
