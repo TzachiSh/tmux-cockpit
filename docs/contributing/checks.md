@@ -40,7 +40,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 3 | Approve writes only objects and its checkpoint ref, never the real index | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 3 | Approve runs no gitlink filter, and a raced link keeps the victim | `tmux-review: approve keeps out of every gitlink, in a private temp dir (#441)` | tests/run.sh |
 | 3 | The board's own git reads run nothing the repo configures (also the git guard function `gitsafe::command`) | `planted_git_config_never_runs` | tui/tests/data.rs |
-| 3 | revdiff 1.13.0 runs nothing the repo configures (fsmonitor, textconv, filters, the post-index-change hook) | none yet (#2891): revdiff runs them today |  |
+| 3 | revdiff 1.13.0 runs nothing the repo configures (fsmonitor, textconv, filters, the post-index-change hook) | `repo git config cannot run commands through a review` (its revdiff rows skip in CI, which installs no revdiff) | tests/run.sh |
 | 4 | A name or path never runs as a tmux format (shell `fesc`) | `a name, path or error line never runs as a tmux format (#289)` | tests/run.sh |
 | 4 | A folder name never runs through a shell in the status job (since tmux 3.8, `#{q:}` escapes newline and tab too) | `a directory name can no longer run code through the status job` | tests/run.sh |
 | 4 | A folder name never runs as tmux commands through the menu | `the menu is not a way for a directory name to run tmux commands` | tests/run.sh |
