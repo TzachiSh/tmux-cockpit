@@ -2309,7 +2309,7 @@ bs_pinned() {
         ln -s "$DIR/scripts" "$o/p/scripts"
 }
 
-echo "== bootstrap.sh's tmux build and revdiff fetch rm -rf no dir mktemp did not make (#947) =="
+echo "== bootstrap.sh's tmux build refuses a tarball off its pin and configures nothing (#947) =="
 # Each row runs on bs_box's faked box, and nothing leaves it. COCKPIT_GITHUB is an empty file://
 # dir. The tmux stub prints version 3.7, so the build runs; a revdiff stub at the pin keeps it
 # off fetch_tool. The curl stub serves a local tarball whose configure only leaves a mark and
@@ -2706,7 +2706,7 @@ unset RGD RGRC RGQ rga rgb RGSAID RGRCODE
 fi
 
 
-echo "== tmux-review: a delivery into a busy pane is queued — the store is archived, the pane's buffer holds the review, nothing is pasted =="
+echo "== tmux-review: a delivery into a busy pane still archives the comment store =="
 # The mirror of the block above, now for a busy target. review_pane() chains
 # the store cleanup after --deliver inside `tmux run-shell -b`, and --deliver
 # runs AFTER the popup is torn down -- but deliver() no longer refuses a busy
@@ -2808,7 +2808,7 @@ end_block "$RKTMPDIR" -L "$RK"
 rm -rf "$RK_DIRTY"
 fi
 
-echo "== review-gate plugin: a queued review is the Stop's whole additionalContext, once, and drains on a rewake too =="
+echo "== review-gate plugin: a queued review is the Stop's whole additionalContext =="
 if need_tmux "review-gate plugin queued review"; then :; else
 RH="cockpit-rh-$$"; SOCKS="$SOCKS $RH"; RHSTATE=$(mktmpd); RHDIR=$(mktmpd)
 ( cd "$RHDIR" || exit
@@ -2991,7 +2991,7 @@ is "#2364: a read whose tmux sleeps 10 s on list-panes ends in under 3 s" "under
 "$TMUX_REAL" -L "$XW" kill-server >/dev/null 2>&1
 fi
 
-echo "== cockpit-board: the return trip lands on the same pane, and a ✕ note stays =="
+echo "== cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop =="
 # The real binary in a real window: the loop, --select and board.state end to
 # end. tmux-review is a stub that records its argv; the panel is the real one.
 if need_tmux "the board's return trip"; then :; else
@@ -4204,7 +4204,7 @@ STUB
 sv_names() { "$TMUX_REAL" -L "$SVS" list-sessions -F '#{session_name}' 2>/dev/null | sort |
         tr '\n' ' '
 }
-echo "== tm sessions picker: switch, create, kill, rename and --needs from a login shell (#245) =="
+echo "== tm sessions picker: switch, create, kill and rename from a login shell (#245) =="
 # No $TMUX: the shape of a shell outside tmux. tm runs in a pty of its own, so
 # the picker is the real cockpit-tui; attach-session lands as a client of SVS.
 if [ ! -x "$DIR/bin/cockpit-tui" ]; then
@@ -4361,7 +4361,7 @@ br_repo() {                   # br_repo <dir> <bare-remote-dir>
 }
 br_cur() { git -C "$1" branch --show-current; }
 
-echo "== tmux-branch (#246): the popup's keys switch, track, create and refuse =="
+echo "== tmux-branch (#246): the popup's keys switch, track and create =="
 if need_tmux "branch popup keys"; then :; else
 BRR=$(mktmpd); BRM=$(mktmpd); br_repo "$BRR" "$BRM"
 BRS="cockpit-br246-$$"; SOCKS="$SOCKS $BRS"
@@ -4887,7 +4887,7 @@ av_wait '[ "$(pd_polls)" = 0 ]'
 end_block "$PD"
 fi
 
-echo "== the bounded reads end by their bounds, and with no timeout on PATH run nothing and say so (#746, #2154) =="
+echo "== workdir_ask and the poller's claude agents read end by their bounds (#746, #2255) =="
 # workdir_ask (3 s) runs under timeout (#746), and
 # the poller's claude agents read is its own, under its own 5 s deadline (#2255). On
 # the suite's PATH the stdin read gets a writer that sends neither a newline nor EOF, and the two
