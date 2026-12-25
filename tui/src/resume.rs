@@ -472,7 +472,8 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
 /// dead, its exit status or signal and the mark ([`pane_read`](crate::layout::pane_read)). A pane
 /// that is gone ends the wait: `remain-on-exit failed` closes it when claude exits 0, so the
 /// session did not resume there. A dead pane is a resume that failed: it stays, with claude's
-/// words. A mark set and not `claude` is the new claude, and `remain-on-exit` is unset. An unset
+/// words. A mark set and not `claude` is the new claude, and `remain-on-exit` is unset: an unset
+/// tmux did not answer in 2 s is said as not known, as it may still land (#2695). An unset
 /// mark is no start yet: the new claude's SessionStart may not have written it, and the old
 /// claude's SessionEnd unsets the old one. A read tmux cut or did not answer is read again.
 fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
@@ -506,12 +507,15 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
             )));
         }
         if !now.is_empty() && now != claude {
-            return data::tmux_write_said(&["set-option", "-pu", "-t", pane, "remain-on-exit"]).map(drop).map_err(|e| {
-                Unrestarted::Unsure(format!(
-                    "{pane} resumed {}, but tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: {e}",
-                    short(id)
-                ))
-            });
+            return data::tmux_write_said(&["set-option", "-pu", "-t", pane, "remain-on-exit"])
+                .map(drop)
+                .map_err(|e| {
+                    let said = e.named_as(
+                        "whether tmux unset its remain-on-exit is not known, so a later exit of its claude may leave the pane open",
+                        |e| format!("tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: {e}"),
+                    );
+                    Unrestarted::Unsure(format!("{pane} resumed {}, but {said}", short(id)))
+                });
         }
     }
     let secs = START_WAIT.as_secs();

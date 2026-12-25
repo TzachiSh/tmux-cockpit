@@ -1189,6 +1189,22 @@ fn a_restart_that_cannot_unset_remain_on_exit_says_so() {
     assert!(err.starts_with(&head) && err.contains("refused by the test"), "{err}");
 }
 
+/// #2671, #2695: an unset of `remain-on-exit` tmux does not answer in 2 s may still land, so the
+/// line says whether it did is not known and that the pane may stay open, still exit 4.
+#[test]
+fn a_restart_whose_unset_of_remain_on_exit_tmux_answers_late_says_it_is_not_known() {
+    let Some(r) = Rig::start("restartlate") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let shim = r.shim(&format!("  \"-u set-option -pu -t {p} remain-on-exit\") sleep 3 ;;"));
+    let said = format!(
+        "cockpit-tui: resume: {p} resumed 0b5e7c1a, but whether tmux unset its remain-on-exit is not known, so a later exit of its claude may leave the pane open: tmux did not answer set-option in 2 s; it may still do it\n"
+    );
+    assert_eq!(r.restart_by(&shim, &[&p]), (Some(4), String::new(), said));
+}
+
 /// #2671: the board's R passes the claude its row showed, `--seen <pid>/<session>`: the same claude
 /// restarts, and a pane that runs another claude by the last read before the write, as one
 /// restarted since the key press, is left as it is, in words that say so.
