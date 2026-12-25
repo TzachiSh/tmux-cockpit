@@ -512,7 +512,7 @@ impl App {
     }
 
     /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
-    /// is the hidden body of the view the send came from ([`hide_body`](super::action::hide_body)),
+    /// is the hidden body of the view the send came from ([`hide_body`]),
     /// restored as a hidden panel is, with the refusal drawn over it. `last`'s first line is the
     /// verb, a tab, the program in front of the pane now (empty when tmux did not say), a tab and
     /// the text's line count, then the box's lines, at most five. A shell in front, none named, or
