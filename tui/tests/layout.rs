@@ -129,6 +129,173 @@ fn transcript(account: &Path, cwd: &Path) -> PathBuf {
     account.join("projects").join(slug).join(format!("{ID}.jsonl"))
 }
 
+/// A save, the server killed, a fresh one: under `COCKPIT_READONLY` the restore makes nothing;
+/// then it brings back each session, window and pane, its folder, name (one tmux would read as
+/// a format) and role, and Claude Code resumed under its account, in the folder its session
+/// started in and not the pane's own, with the flags it was started with, a flag of many values
+/// written again before each value after the first (#1980). A second restore finds
+/// everything there; a folder gone since the save fails its pane alone.
+#[test]
+fn a_saved_layout_comes_back_into_a_fresh_server() {
+    let Some(mut r) = Rig::start("restore") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, s, acct) = (r.dir.join("a"), r.dir.join("s"), r.dir.join("acct"));
+    let ts = transcript(&acct, &s);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (a_s, s_s, acct_s) = (a.display().to_string(), s.display().to_string(), acct.display().to_string());
+    // in c, after a session that started in s. tmux reads -n as a format: `##api` names the
+    // window `#api`
+    let mut flags = vec!["--add-dir", a_s.as_str()];
+    flags.extend("--tools Edit Foo-bar Baz-qux --allowedTools Read Foo-bar Baz-qux".split(' '));
+    let words = format!(
+        "--add-dir {a_s} --tools Edit --tools Foo-bar --tools Baz-qux --allowedTools Read --allowedTools Foo-bar --allowedTools Baz-qux"
+    );
+    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "##api"], "claude", "c", &flags);
+    for (opt, val) in [
+        ("@panestate", "idle"),
+        ("@cockpit_session", ID),
+        ("@cockpit_cfg", &acct_s),
+        ("@cockpit_role", "api"),
+        ("@cockpit_resume_dir", &s_s),
+    ] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    r.tmux(&["new-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
+    r.tmux(&["split-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
+    fake::folders(&r.sock, "=w");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    // a fresh server; `claude-stub`, the restore's COCKPIT_CLAUDE, says what it ran with, marks
+    // its pane with its session, its last word, as the SessionStart hook does (`cockpit-tui hook
+    // session`), which the restore waits for, then runs on as a process named claude, as
+    // the board's agent test reads a pane. It is found on the PATH of the restore: a new
+    // session's panes get the environment of the client that makes it, as `tm` run from the
+    // user's shell gives them its PATH
+    let (bin, real) = (r.dir.join("bin"), r.dir.join("real"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&real).unwrap();
+    fake::copy_exec(Path::new("/bin/bash"), &real.join("claude"));
+    let ran = r.dir.join("claude.ran");
+    fake::write_exec(
+        &bin.join("claude-stub"),
+        &format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\nfor id; do :; done\n\
+             tmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$id\"\nexec '{}' -c 'sleep 300; :'\n",
+            ran.display(),
+            real.join("claude").display()
+        ),
+    );
+    let fresh = |r: &mut Rig| {
+        r.server.stop();
+        assert!(r.server.start(|c| {
+            c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+        }));
+        r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    };
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let command = |r: &Rig| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+        c.args(["layout", "restore", "latest"])
+            .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+            .env("XDG_STATE_HOME", r.dir.join("state"))
+            .env("PATH", &path)
+            .env_remove("TMUX")
+            .env_remove("COCKPIT_READONLY")
+            .env("COCKPIT_CLAUDE", "claude-stub");
+        c
+    };
+    let restore = |r: &Rig| command(r).output().unwrap();
+    fresh(&mut r);
+    let ro = command(&r).env("COCKPIT_READONLY", "1").output().unwrap();
+    assert_eq!(
+        (ro.status.code(), text(&ro.stderr)),
+        (
+            Some(1),
+            "cockpit-tui: layout: COCKPIT_READONLY is set: nothing restored\n".to_string()
+        )
+    );
+    assert_eq!(r.tmux(&["list-sessions", "-F", "#{session_name}"]), "keep");
+    let act = r.dir.join("act");
+    let out = command(&r).env("COCKPIT_ACTION", &act).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stderr), text(&out.stdout));
+    // the save's first session, for `tm` to attach to
+    let alpha = r.tmux(&["display-message", "-p", "-t", "=alpha:", "#{session_id}"]);
+    assert_eq!(std::fs::read_to_string(&act).unwrap(), format!("switch {alpha}\n"));
+    assert_eq!(text(&out.stderr), "starting Claude 1 of 1: w:0.0\n", "one Claude, started and seen");
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "alpha:0.0  restored: shell in {a_s}\n\
+             w:0.0  restored: claude 0b5e7c1a ({acct_s}) {words} in {s_s}\n\
+             w:1.0  restored: shell in {a_s}\n\
+             w:1.1  restored: shell in {a_s}\n\
+             restored 4 of 4 panes, 0 already there or running, 0 failed\n"
+        )
+    );
+    let windows = r.tmux(&[
+        "list-windows",
+        "-t",
+        "=w:",
+        "-F",
+        "#{window_index} #{window_name} #{automatic-rename}",
+    ]);
+    let windows: Vec<&str> = windows.lines().collect();
+    assert_eq!((windows.len(), windows[0]), (2, "0 #api 0"), "{windows:?}");
+    assert!(windows[1].starts_with("1 ") && windows[1].ends_with(" 1"), "{windows:?}");
+    let pane = |t: &str, f: &str| r.tmux(&["display-message", "-p", "-t", t, f]);
+    assert_eq!(pane("=w:0.0", "#{pane_current_path}|#{@cockpit_role}"), format!("{s_s}|api"));
+    fake::folders(&r.sock, "=w");
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=w:1", "-F", "#{pane_current_path}"]),
+        format!("{a_s}\n{a_s}")
+    );
+    let mut said = String::new();
+    for _ in 0..50 {
+        said = std::fs::read_to_string(&ran).unwrap_or_default();
+        if !said.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(said, format!("{acct_s}|{words} --resume {ID}\n"));
+    let mut runs = String::new();
+    for _ in 0..50 {
+        runs = pane("=w:0.0", "#{pane_current_command}");
+        if runs == "claude" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(runs, "claude");
+
+    // the resumed claude marked its pane; everything is there
+    let again = restore(&r);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(
+        text(&again.stdout),
+        "alpha:0.0  already there\nw:0.0  already there\nw:1.0  already there\nw:1.1  already there\n\
+         restored 0 of 4 panes, 4 already there or running, 0 failed\n"
+    );
+
+    // a folder gone since the save: that pane fails, its window with it, the rest is restored
+    fresh(&mut r);
+    std::fs::remove_dir_all(&s).unwrap();
+    let part = restore(&r);
+    assert_eq!(part.status.code(), Some(3), "{}", text(&part.stderr));
+    let lines = text(&part.stdout);
+    let gone = format!("w:0.0  failed: folder gone: {s_s} (claude 0b5e7c1a ({acct_s}) {words})\n");
+    assert!(lines.contains(&gone), "{lines}");
+    assert!(lines.contains("w:0    failed: no pane restored\n"), "{lines}");
+    assert!(
+        lines.ends_with("restored 3 of 4 panes, 0 already there or running, 1 failed\n"),
+        "{lines}"
+    );
+}
+
 /// #1795: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
 /// it a session's name with `-s`, a window's with `-n` and a folder with `-c`. A session, a window
 /// and a folder named so come back whole: new-session, split-window and new-window each start

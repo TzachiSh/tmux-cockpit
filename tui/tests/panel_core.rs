@@ -17,6 +17,14 @@ fn hid(s: &str) -> String {
 }
 
 #[test]
+fn a_private_key_block_goes_whole_even_when_cut_off() {
+    let pem = "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIx\nabc\n-----END RSA PRIVATE KEY-----\nb";
+    assert_eq!(redact(pem), ("a\n[hidden]\nb".into(), 1));
+    assert_eq!(hid("x -----BEGIN PRIVATE KEY-----\nMIIx"), "x [hidden]");
+    assert_eq!(hid("-----BEGIN PUBLIC KEY-----\nMIIx"), "-----BEGIN PUBLIC KEY-----\nMIIx");
+}
+
+#[test]
 fn each_token_shape_is_hidden() {
     let cases = [
         ("k sk-ant-api03-abcdefghij end", "k [hidden] end"),

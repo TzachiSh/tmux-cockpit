@@ -334,6 +334,46 @@ fn said<'a>(why: &'a str, dir: &Path) -> Option<&'a str> {
     why.strip_prefix(shown.as_str())
 }
 
+/// The whole read-dir check, one row per refusal. `--add-dir` of `/`, home or a
+/// folder above home opens all of home; a glob character is refused though no
+/// rule holds the path today, in case one does again (owner's call).
+#[test]
+fn read_dir_ok_refuses_each_class() {
+    use std::os::unix::ffi::OsStrExt;
+    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
+    let root = "the root folder holds every file; refused";
+    let is_home = "is your home folder or holds it; refused";
+    let glob = "holds a glob character; refused";
+    let unsafe_char = "holds a control, bidi, line separator or paragraph separator character; refused";
+    let not_utf8 = PathBuf::from(std::ffi::OsStr::from_bytes(b"/r/a\xff"));
+    let home_slash = PathBuf::from(format!("{}/", home.display()));
+    // Whether the refusal starts with the quoted folder, or is the message whole.
+    let (quoted, whole) = (true, false);
+    let rows: [(&str, PathBuf, bool, &str); 16] = [
+        ("root", PathBuf::from("/"), whole, root),
+        ("root, doubled", PathBuf::from("//"), whole, root),
+        ("home", home.clone(), quoted, is_home),
+        ("home, trailing slash", home_slash, quoted, is_home),
+        ("home through ..", home.join("x/.."), quoted, is_home),
+        ("above home", home.parent().unwrap_or(Path::new("/")).to_path_buf(), quoted, is_home),
+        ("a star", PathBuf::from("/r/a*"), quoted, glob),
+        ("braces", PathBuf::from("/r/a{b,c}"), quoted, glob),
+        ("question mark", PathBuf::from("/r/a?b"), quoted, glob),
+        ("brackets", PathBuf::from("/r/[ab]"), quoted, glob),
+        ("backslash", PathBuf::from("/r/a\\b"), quoted, glob),
+        ("empty", PathBuf::new(), whole, "the folder name is empty; refused"),
+        ("not UTF-8", not_utf8, quoted, "is not UTF-8; refused"),
+        ("bidi", PathBuf::from("/r/a\u{202e}b"), quoted, unsafe_char),
+        ("line separator", PathBuf::from("/r/a\u{2028}b"), quoted, unsafe_char),
+        ("paragraph separator", PathBuf::from("/r/a\u{2029}b"), quoted, unsafe_char),
+    ];
+    for (row, d, quotes, says) in rows {
+        let why = read_dir_ok(&d).expect_err(row);
+        let got = if quotes { said(&why, &d) } else { Some(why.as_str()) };
+        assert_eq!(got, Some(says), "{row}: {why}");
+    }
+}
+
 /// A link to home is home: the check reads where a folder leads, too.
 #[test]
 fn read_dir_ok_refuses_a_link_to_home() {

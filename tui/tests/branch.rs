@@ -203,6 +203,23 @@ fn acted(r: &Scratch, line: &[u8]) -> String {
     branch::act(r.s(), line).unwrap_or_else(|e| panic!("{}: {e}", String::from_utf8_lossy(line)))
 }
 
+#[test]
+fn the_switch_blanks_the_repos_filter_driver() {
+    let (r, _rm) = act_repo();
+    let (smudged, d) = (r.0.join("smudged"), "2020-01-01T00:00:00Z");
+    // attr changes `a`, so the switch writes it and a live smudge would run
+    git(&r.0, d, &["switch", "-q", "-c", "attr"]);
+    std::fs::write(r.0.join(".gitattributes"), "a filter=x\n").unwrap();
+    std::fs::write(r.0.join("a"), "attr\n").unwrap();
+    git(&r.0, d, &["add", ".gitattributes", "a"]);
+    git(&r.0, d, &["commit", "-q", "-m", "attr"]);
+    git(&r.0, d, &["switch", "-q", "main"]);
+    let smudge = format!("touch '{}'; cat", smudged.display());
+    git(&r.0, d, &["config", "filter.x.smudge", &smudge]);
+    acted(&r, b"switch attr");
+    assert!(!smudged.exists(), "the repo's smudge ran");
+}
+
 /// The act repo with submodule `sub` (`*.t filter=evil`, two commits to f.t) on its newer
 /// commit, and branch `oldsub` pinning the older one. The smudge, named in the submodule's
 /// own config, touches the file returned; the superproject sets submodule.recurse.
@@ -230,6 +247,17 @@ fn sub_repo() -> (Scratch, Scratch, Scratch, std::path::PathBuf) {
     git(&r.0.join("sub"), d, &["config", "filter.evil.smudge", &smudge]);
     git(&r.0, d, &["config", "submodule.recurse", "true"]);
     (r, rm, sub, smudged)
+}
+
+#[test]
+fn the_switch_runs_no_filter_driver_a_submodules_own_config_names() {
+    let (r, _rm, _sub, smudged) = sub_repo();
+    assert_eq!(out(&r.0.join("sub"), &["log", "-1", "--format=%s"]), "two", "fixture: newer");
+    acted(&r, b"switch oldsub");
+    assert_eq!(branches::current(r.s()).unwrap(), "oldsub");
+    // a smudge that fails silently leaves no marker, but a checkout moves the submodule
+    let after = (out(&r.0.join("sub"), &["log", "-1", "--format=%s"]), smudged.exists());
+    assert_eq!(after, ("two".to_string(), false), "(the submodule's commit, its smudge ran)");
 }
 
 #[test]
