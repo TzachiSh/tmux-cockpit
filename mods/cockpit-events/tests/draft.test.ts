@@ -1277,7 +1277,16 @@ const typeIn = (w: ReturnType<typeof world>, text: string) =>
 const changeTo = (w: ReturnType<typeof world>, text: string, kind: string) =>
   w.hooks['prompt.change'](w.$, { text, cursor: 0, origin: { kind } }, async (e: unknown) => e)
 
-test('an edit or a change that empties the box over a 1 asks for one retry once its 0 landed', async () => {
+// Each wait the mod asked for so far, ended by hand, and every promise that can settle let settle
+const fire = async (w: ReturnType<typeof world>) => {
+  await settle()
+  for (const t of w.waits.splice(0)) t.fn()
+  await settle()
+}
+
+// #2673: the retry waits 10 s once the 0 landed, outside the write queue, and asks only while no
+// edit came and the box still reads empty for the mod.
+test('a box an edit or a change empties over a 1 asks for one retry 10 s after its 0 landed', async () => {
   let release = () => {}
   const held = new Promise<void>(r => (release = r))
   const w = world(n => (n === 3 ? held.then(() => OK) : OK))
@@ -1286,14 +1295,86 @@ test('an edit or a change that empties the box over a 1 asks for one retry once 
   await typeIn(w, '')
   await settle()
   expect(w.order()).toEqual(['0', '1', '0'])
+  expect(w.waits).toEqual([])
   release()
   await settle()
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  expect(w.order()).toEqual(['0', '1', '0'])
+  await fire(w)
   expect(w.order()).toEqual(['0', '1', '0', 'retry'])
   await changeTo(w, 'up', 'history')
   await changeTo(w, '', 'undo')
   await settle()
+  await fire(w)
   expect(w.order()).toEqual(['0', '1', '0', 'retry', '1', '0', 'retry'])
   expect(w.logs).toEqual([])
+})
+
+test('an emptied box typed in again before the wait ends asks for no retry', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  await typeIn(w, 'x')
+  await settle()
+  await fire(w)
+  expect(w.order()).toEqual(['0', '1', '0', '1'])
+})
+
+test('a box typed in and emptied again asks for one retry, from its last wait', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
+  await fire(w)
+  expect(w.order()).toEqual(['0', '1', '0', '1', '0', 'retry'])
+})
+
+test("a 1 typed while a retry's run is held is written at once", async () => {
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const w = world(n => (n === 4 ? held.then(() => OK) : OK))
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  await fire(w)
+  await typeIn(w, 'x')
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'retry', '1'])
+  release()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'retry', '1'])
+})
+
+test('an unload during the wait asks for no retry', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  await fire(w)
+  expect(w.order()).toEqual(['0', '1', '0', '-'])
+})
+
+// a session start marks the box with no edit counted, so the mark the retry reads decides
+test('a session start during the wait that finds text in the box asks for no retry', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  w.state.box = 'x'
+  await draftStart(w.$)
+  await fire(w)
+  expect(w.order()).toEqual(['0', '1', '0', '1'])
 })
 
 test("a 0 that a turn start or a session start writes over a 1 asks for no retry", async () => {
@@ -1307,7 +1388,7 @@ test("a 0 that a turn start or a session start writes over a 1 asks for no retry
   await draftStart(w.$)
   w.state.box = ''
   await draftStart(w.$)
-  await settle()
+  await fire(w)
   expect(w.order()).toEqual(['1', '0', '1', '0'])
 })
 
@@ -1331,14 +1412,19 @@ test("a prompt at idle lets go with a retry, and a turn end's wait with the Stop
 })
 
 test("an edit's 0 over a 1 that failed, or a 0 that fails, asks for no retry", async () => {
-  const w = world(n => ([2, 3, 6, 7].includes(n) ? { ...OK, exitCode: 1, stderr: 'refused' } : OK))
-  await draftStart(w.$)
-  await typeIn(w, 'h')
-  await typeIn(w, '')
-  await typeIn(w, 'h')
-  await typeIn(w, '')
-  await settle()
-  expect(w.order()).toEqual(['0', '1', '1', '0', '1', '0', '0'])
+  const refused = { ...OK, exitCode: 1, stderr: 'refused' }
+  const one = world(n => ([2, 3].includes(n) ? refused : OK))
+  await draftStart(one.$)
+  await typeIn(one, 'h')
+  await typeIn(one, '')
+  await fire(one)
+  expect(one.order()).toEqual(['0', '1', '1', '0'])
+  const zero = world(n => ([3, 4].includes(n) ? refused : OK))
+  await draftStart(zero.$)
+  await typeIn(zero, 'h')
+  await typeIn(zero, '')
+  await fire(zero)
+  expect(zero.order()).toEqual(['0', '1', '0', '0'])
 })
 
 test('a nested claude, and one outside tmux, ask for no retry', async () => {
@@ -1350,12 +1436,13 @@ test('a nested claude, and one outside tmux, ask for no retry', async () => {
   await typeIn(w, '')
   release()
   await settle()
+  await fire(w)
   expect(w.order()).toEqual(['0', '1'])
   const out = world(undefined, '')
   await draftStart(out.$)
   await typeIn(out, 'h')
   await typeIn(out, '')
-  await settle()
+  await fire(out)
   expect(out.runs).toEqual([])
 })
 
@@ -1367,11 +1454,46 @@ test('a retry that fails is tried once more at once, and two failures are said o
   await draftStart(w.$)
   await typeIn(w, 'h')
   await typeIn(w, '')
-  await settle()
+  await fire(w)
   await typeIn(w, 'h')
   await typeIn(w, '')
-  await settle()
+  await fire(w)
   expect(w.order()).toEqual(['0', '1', '0', 'retry', 'retry', '1', '0', 'retry', 'retry'])
   expect(w.logs.map(s => s.to)).toEqual(['transcript', 'debug'])
   expect(w.logs[0]!.text).toContain('auto mode was not asked to try %3 again: the pane could not be read')
+})
+
+test('a TMUX_PANE read that rejects at the retry asks for nothing, and says so', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  w.$.env.get = async () => {
+    throw new Error('env refused')
+  }
+  await fire(w)
+  expect(w.order()).toEqual(['0', '1', '0'])
+  expect(w.logs.map(s => s.to)).toEqual(['transcript'])
+  expect(w.logs[0]!.text).toContain('auto mode was not asked to try the pane again')
+})
+
+// each request's failure is said on the transcript the first time, apart from the other's
+test('a failed auto request leaves the first failed retry on the transcript', async () => {
+  const w = world(n => {
+    if ([4, 5, 8, 9].includes(n)) throw new Error('timed out')
+    return OK
+  })
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  await fire(w)
+  expect(w.order()).toEqual(['0', '1', '0', 'auto', 'auto'])
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  await fire(w)
+  expect(w.order()).toEqual(['0', '1', '0', 'auto', 'auto', '1', '0', 'retry', 'retry'])
+  expect(w.logs.map(s => s.to)).toEqual(['transcript', 'transcript'])
+  expect(w.logs[1]!.text).toContain('auto mode was not asked to try %3 again')
 })

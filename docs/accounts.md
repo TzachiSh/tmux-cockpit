@@ -535,12 +535,14 @@ A turn that started writes none. The board shows the words only for that claude,
 the board's own read, only before that end, which must be digits alone, and only while `m` is
 offered on the pane: a pane that runs a turn shows none. The pane's next auto run drops the mark,
 and so do a switch by `m` and a restart. An edit or a change that empties the box writes the draft
-mark's `0` over its `1`, and the mod then asks for that run at once, through `agent-state request
-retry %N`: the Stop's account-auto, while the switch is set, the pane reads `done` or `error`, and
-its spent mark names its own claude, in one tmux call. On a pane a background command holds, that
-run finds the command still running and leaves the pane again. A box that still holds text keeps
-the spent mark until the pane's next turn end or the account's next closing edge. A claude that
-ends, or another that starts, changes
+mark's `0` over its `1`. 10 s after that write, with no edit since and the box still empty, the mod
+asks for that run through `agent-state request retry %N`: the Stop's account-auto, while the switch
+is set, the pane reads `done` or `error`, and its spent mark names its own claude, in one tmux
+call. The wait lets a person who empties the box to type anew keep the new text, and it lets a spent
+mark auto mode writes after it read the `1` land first. A clear keeps the `1` (below), so it asks
+for no retry. On a pane a background command holds, that run finds the command still running and
+leaves the pane again. A box that still holds text keeps the spent mark until the pane's next turn
+end or the account's next closing edge. A claude that ends, or another that starts, changes
 `@cockpit_claude_pid`, so the mark shows nothing then. The board does not read the account's kept
 reading, so an account that opens again before that end, as by a reset its reading did not foresee,
 keeps the words until then, and `m` still switches the pane. The other accounts may close in that

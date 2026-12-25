@@ -5547,12 +5547,15 @@ is "#2806: an auto request runs account-auto on a done pane, and none on a runni
     "account-auto $PANE" "$(cat "$RCB/auto")"
 # #2673: retry is auto's run behind the pane's spent mark naming its own claude too. A done pane
 # with no mark, with another claude's, and a running pane with its own run none. The control, a
-# done pane with its own, comes last and runs one, as each run is decided in its own call.
+# done pane with its own, comes last and runs one, as each run is decided in its own call. Each
+# run logs the word its @cockpit_state_cmd gives, which tmux expands in the request's own call:
+# early for the first three, control for the last, so the wait for the control's line is not met
+# by an early run's.
 : > "$RCB/auto"
 rqst=$(tmux display -p -t "$PANE" '#{@panestate}')
 rqcp=$(tmux display -p -t "$PANE" '#{@cockpit_claude_pid}')
 rqsp=$(tmux display -p -t "$PANE" '#{@cockpit_spent}')
-tmux set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$RCB/autocmd")" \; \
+tmux set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$RCB/autocmd") early" \; \
     set-option -p -t "$PANE" @panestate done \; set-option -p -t "$PANE" @cockpit_claude_pid 4:5 \; \
     set-option -pu -t "$PANE" @cockpit_spent >/dev/null 2>&1
 TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
@@ -5561,9 +5564,10 @@ TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_spent '1793700000 4:5' \; \
     set-option -p -t "$PANE" @panestate running >/dev/null 2>&1
 TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
-tmux set-option -p -t "$PANE" @panestate done >/dev/null 2>&1
+tmux set-option -p -t "$PANE" @panestate done \; \
+    set -g @cockpit_state_cmd "$(tq "$RCB/autocmd") control" >/dev/null 2>&1
 TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
-until_file "$RCB/auto" '?*'
+until_file "$RCB/auto" '*control account-auto*'
 tmux set -gu @cockpit_switch \; set -gu @cockpit_state_cmd \; \
     set-option -p -t "$PANE" @panestate "$rqst" >/dev/null 2>&1
 for rqo in "@cockpit_claude_pid|$rqcp" "@cockpit_spent|$rqsp"; do
@@ -5571,7 +5575,7 @@ for rqo in "@cockpit_claude_pid|$rqcp" "@cockpit_spent|$rqsp"; do
     else tmux set-option -pu -t "$PANE" "${rqo%%|*}"; fi >/dev/null 2>&1
 done
 is "#2673: a retry runs account-auto on a done pane whose spent mark names its claude, and none else" \
-    "account-auto $PANE" "$(cat "$RCB/auto")"
+    "control account-auto $PANE" "$(cat "$RCB/auto")"
 unset rcrc rqp rqv rqst rqcp rqsp rqo
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"

@@ -42,8 +42,9 @@
 // asked for (letGo).
 //
 // A 1 may have made auto mode leave the pane on its closed account as spent (#2673). An edit or
-// a change that empties the box writes the 0 over it, and then asks auto mode to try the pane
-// again (retry), which runs only while the pane's spent mark names this claude.
+// a change that empties the box writes the 0 over it, and 10 s later, with the box still empty and
+// no edit since, asks auto mode to try the pane again (retry), which runs only while the pane's
+// spent mark names this claude.
 
 import { PERSON } from './wakes.js'
 
@@ -137,16 +138,32 @@ const NO_READ = why => `cockpit: the draft mark was left as it was, as the promp
 
 // mark: the mark for a box that holds text (has) or not, 1 also while a prompt is counted or its
 // start's line runs, queued when it differs from the last one written. An edit's or a change's
-// (edit) 0 over a 1 asks for the retry once it landed.
+// (edit) 0 over a 1 starts the retry's wait once its write ended (settle), and a 0 that failed
+// leaves typed unknown, which the wait reads.
 export function mark($, has, edit = false) {
   const v = has || waiting.length > 0 || starting > 0
   if (nested || typed === v) return queue
   const over = edit && typed === true && !v
   typed = v
   queue = queue.then(async () => {
-    if ((await write($, v ? '1' : '0')) && over) await retry($)
+    await write($, v ? '1' : '0')
+    if (over) settle($)
   })
   return queue
+}
+
+// settle: SETTLE_MS after an edit's 0 landed over a 1, the retry, only while no edit, change, count
+// change or unload came since (edits) and the mark still reads 0 for the mod (typed). A person who
+// empties the box to type something new holds a new 1, which a restart would lose (#2673). It runs
+// outside the write queue, so a 1 typed while the retry's run is held is written at once. The wait
+// also covers a spent mark auto mode writes after its gate read the 1 (tui/src/fleet.rs,
+// auto_pane): a box emptied in between finds the mark written by the time the retry runs.
+function settle($) {
+  const seen = edits
+  $.clock.after(SETTLE_MS, () => {
+    if (edits !== seen || typed !== false) return
+    void retry($)
+  })
 }
 
 // write: the verb run for value v (0, 1 or - to unset), tried once more at once when it fails: one
@@ -157,13 +174,13 @@ export function mark($, has, edit = false) {
 // cannot tell, and it leaves the pane. It needs no board, and as it waits in the queue a 0 or a
 // "-" asked for meanwhile lands after it. A failed 0 leaves the 1, on which auto mode leaves the
 // pane. A failed write's mark is then unknown to the mod, so the next edit writes it again, and
-// the failure is said (say). True when the write went through (run).
+// the failure is said (say).
 async function write($, v) {
   let r = await run($, v)
   if (!r.ok) r = await run($, v)
   if (r.ok) {
     failing.delete(v)
-    return true
+    return
   }
   if (v !== '-' && typed === (v === '1')) typed = undefined
   let what = v
@@ -175,7 +192,6 @@ async function write($, v) {
     auto = u.auto
   }
   await say($, v, `${NOT_WRITTEN[what]}: ${r.why}`, NOT_WRITTEN[what], auto)
-  return false
 }
 
 // run: one run of agent-state's account-mod draft, `{ ok }`, ok when it wrote, had nothing to
@@ -367,11 +383,11 @@ async function letGo($, verb) {
   await twice($, verb, pane)
 }
 
-// retry: the ask after an edit's 0 landed over a 1 (mark). Auto mode may have left the pane as
-// spent on that 1, and nothing runs it again until the pane's next turn end or its account's next
-// closing edge, so it asks for agent-state's request retry: letGo's run, which also runs only
-// while the pane's spent mark names its own claude (tui/src/panestate.rs, Req::Retry). Tried and
-// said as letGo's request is. A nested claude, or one outside tmux, asks for nothing.
+// retry: the ask once an edit's 0 landed over a 1 and settled (settle). Auto mode may have left
+// the pane as spent on that 1, and nothing runs it again until the pane's next turn end or its
+// account's next closing edge, so it asks for agent-state's request retry: letGo's run, which
+// also runs only while the pane's spent mark names its own claude (tui/src/panestate.rs,
+// Req::Retry). Tried and said as letGo's request is. A nested claude, or one outside tmux, asks for nothing.
 async function retry($) {
   let pane
   try {

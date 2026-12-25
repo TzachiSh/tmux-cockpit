@@ -788,13 +788,18 @@ failed write or box read of the mark is.
 A `1` may also have made auto mode leave the pane on its closed account as
 spent (#2673), and nothing runs auto mode on it again until its next turn end
 or its account's next closing edge. So an edit, or a change but a clear, that
-empties the box over a `1` writes the `0`, and once that lands the mod runs
-`agent-state request retry %N`: the same run, which also runs only while the
-pane's spent mark names its own claude (`panestate::Req::Retry`), tried and
-said as the auto request is. A `0` written at a turn's start or the session's
-start asks for none, and so does a `0` after a `1` that failed, a `0` that
-fails, and a nested claude's. A prompt sent at idle that started no turn asks
-for the same retry once its 10 s wait lets its count go (#2862).
+empties the box over a `1` writes the `0`. 10 s after that write, with no
+edit, change, unload or change of the count since and the mark still `0`,
+the mod runs `agent-state request retry %N`: the same run, which also runs
+only while the pane's spent mark names its own claude
+(`panestate::Req::Retry`), tried and said as the auto request is. The wait
+runs outside the write queue, so a `1` typed meanwhile is written at once and
+a person who empties the box to type anew gets no restart. It also lets a
+spent mark auto mode writes after it read the `1` land before the retry. A `0`
+written at a turn's start or the session's start asks for none, and so does a
+`0` after a `1` that failed, a `0` that fails, and a nested claude's. A prompt
+sent at idle that started no turn asks for the same retry once its 10 s wait
+lets its count go (#2862).
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
