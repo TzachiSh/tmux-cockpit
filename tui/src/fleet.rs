@@ -710,7 +710,7 @@ fn accounts_switch(
             Way::Clear => break (next, Go::Clear),
             Way::Restart(why) => why,
         };
-        state_seen = hand_yes(pane, by, doubt)?;
+        state_seen = hand_yes(pane, by, doubt, &[], "switch")?;
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
@@ -788,19 +788,21 @@ fn accounts_switch(
 }
 
 /// #2671, #2673: a hand restart goes only on a person's yes to each thing it may lose, a background
-/// command the rule doubts for `doubt` and unsent or queued text, and the refusal names each the yes
-/// does not cover ([`yes_line`]). `Ok` with the @panestate read beside the draft mark: when the
-/// person said yes to the background, [`gated_launch`] restarts the pane only while it still reads
-/// that. `Ok(None)` when there was no read: auto mode ([`Asker::Auto`]) asks no yes, and a yes to
-/// unsent or queued text needs no look at the mark.
-pub(crate) fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>) -> Result<Option<String>, String> {
+/// command the rule doubts for `doubt`, unsent or queued text, and for `resume restart` what its
+/// resume starts the claude without that changes its session, `dropped`, and one refusal names
+/// each the yes does not cover ([`yes_line`]), `verb` naming the act. `Ok` with the @panestate
+/// read beside the draft mark: when the person said yes to the background, [`gated_launch`]
+/// restarts the pane only while it still reads that. `Ok(None)` when there was no read: auto mode
+/// ([`Asker::Auto`]) asks no yes, and a yes to unsent or queued text needs no look at the mark.
+pub(crate) fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>, dropped: &[String], verb: &str) -> Result<Option<String>, String> {
     let Asker::Person { yes } = by else {
         return Ok(None);
     };
     let doubt = doubt.filter(|_| !yes.background);
+    let dropped: &[String] = if yes.dropped { &[] } else { dropped };
     let look = if yes.text { None } else { Some(draft_read(pane)) };
     let unsent = look.as_ref().and_then(|r| restart_asks(r.as_deref()));
-    if let Some(line) = yes_line(pane, yes, doubt, unsent.as_deref()) {
+    if let Some(line) = yes_line(pane, yes, doubt, unsent.as_deref(), dropped, verb) {
         return Err(line);
     }
     Ok(look
@@ -992,21 +994,53 @@ fn doubt_why(doubt: Doubt) -> String {
     format!("it {why}, so a background command may still be running, and claude would lose track of it")
 }
 
-/// #2671, #2673: the switch's refusal to restart `pane` by hand, for each thing the restart may
-/// lose that the person's yes does not cover: a background command [`Pane::busy`] doubts for
-/// `doubt` ([`doubt_why`]), and unsent or queued text for `unsent`'s reason
-/// ([`restart_asks`]). It says why, then the flag that covers what it names: the board's question,
-/// asked again. After a `yes` that names one of the two, only the other is left, and its flag alone
-/// would drop the first, so it names `--yes`. `None` when neither is there: nothing to ask.
-fn yes_line(pane: &str, yes: crate::data::Yes, doubt: Option<Doubt>, unsent: Option<&str>) -> Option<String> {
-    let (why, flag) = match (unsent, doubt) {
-        (Some(u), Some(d)) => (format!("{u}, and a restart loses any such text, and {}", doubt_why(d)), "--yes"),
-        (Some(u), None) => (format!("{u}, and a restart loses any such text"), "--yes=text"),
-        (None, Some(d)) => (doubt_why(d), "--yes=background"),
-        (None, None) => return None,
-    };
-    let flag = if yes.text || yes.background { "--yes" } else { flag };
-    Some(format!("{pane} was not restarted: {why}: pass {flag} to restart it anyway"))
+/// #2671, #2673: the refusal to restart `pane` by hand, for each thing the restart may lose that
+/// the person's yes does not cover: unsent or queued text for `unsent`'s reason
+/// ([`restart_asks`]), a background command [`Pane::busy`] doubts for `doubt` ([`doubt_why`]), and
+/// what the resume starts the claude without that changes its session, `dropped`, all in one line.
+/// It says why, then the flags of what `yes` covered and what it names ([`yes_flags`]), `verb`
+/// naming the act: the board's question, asked again. `None` when none is there: nothing to ask.
+fn yes_line(
+    pane: &str,
+    yes: crate::data::Yes,
+    doubt: Option<Doubt>,
+    unsent: Option<&str>,
+    dropped: &[String],
+    verb: &str,
+) -> Option<String> {
+    let (mut why, mut need) = (Vec::new(), yes);
+    if let Some(u) = unsent {
+        why.push(format!("{u}, and a restart loses any such text"));
+        need.text = true;
+    }
+    if let Some(d) = doubt {
+        why.push(doubt_why(d));
+        need.background = true;
+    }
+    if !dropped.is_empty() {
+        why.push(format!("a resume starts it without {}", dropped.join(", ")));
+        need.dropped = true;
+    }
+    if why.is_empty() {
+        return None;
+    }
+    let (why, flags) = (why.join(", and "), yes_flags(need, verb));
+    Some(format!("{pane} was not restarted: {why}: pass {flags} to restart it anyway"))
+}
+
+/// #2671: `yes` as the flags that say it, for a refusal that names what to pass. `resume restart`
+/// (`verb` `restart`) names each word, as its plain `--yes` would also say yes to what the
+/// refusal did not name. The switch names `--yes` for text and background, its two words.
+fn yes_flags(yes: crate::data::Yes, verb: &str) -> String {
+    if verb != "restart" && yes.text && yes.background {
+        return "--yes".to_string();
+    }
+    let words = [
+        (yes.dropped, "--yes=dropped"),
+        (yes.text, "--yes=text"),
+        (yes.background, "--yes=background"),
+    ];
+    words.iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect::<Vec<_>>().join(" ")
 }
 
 /// #2671: what [`accounts_switch`] reads of a pane, after its claude and its turn, for its pick:
@@ -1116,11 +1150,11 @@ pub(crate) fn restarts(pane: &str) -> bool {
         .is_ok_and(|(_, way)| matches!(way, Way::Restart(_)))
 }
 
-/// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s: `--seen <account>`,
-/// the switch's alone, which its caller checks, then a plain `--yes` for all of [`Yes`], or any of
-/// `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume restart`'s)
-/// `--yes=dropped`, each at most once and in any order. `None` for any other words, another
-/// `--yes=` value included, and `--yes=dropped` without `dropped`.
+/// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s:
+/// `--seen <account>`, the switch's alone, which its caller checks, then a plain `--yes` for all of
+/// [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
+/// restart`'s) `--yes=dropped`, each at most once and in any order. `None` for any other words,
+/// another `--yes=` value included, and `--yes=dropped` without `dropped`.
 ///
 /// [`Yes`]: crate::data::Yes
 pub(crate) fn switch_flags<'a>(rest: &[&'a str], dropped: bool) -> Option<(Option<&'a str>, crate::data::Yes)> {
@@ -1448,17 +1482,16 @@ fn launch(args: &[String]) -> Result<String, crate::data::WriteError> {
 
 /// #2673: why the draft gate left a hand restart that wanted the `@panestate` `want` ([`draft_why`]),
 /// and what to do: `verb` it once its turn is done for a turn that started, which no yes moves,
-/// `switch` for `accounts switch` and `restart` for `resume restart` (#2671), else pass
-/// `--yes=text`, or `--yes` after a `yes` to the background, which `--yes=text` alone would drop
-/// ([`yes_line`]).
+/// `switch` for `accounts switch` and `restart` for `resume restart` (#2671), else pass the flags
+/// of what `yes` covered and `--yes=text` ([`yes_flags`]), as `--yes=text` alone would drop the
+/// rest.
 fn hand_left(read: Option<&str>, want: Option<&str>, yes: crate::data::Yes, verb: &str) -> String {
     let why = draft_why(read, want);
     let then = if why == TURN_STARTED {
         format!("{verb} it once it is done")
-    } else if yes.background {
-        "pass --yes to restart it anyway".to_string()
     } else {
-        "pass --yes=text to restart it anyway".to_string()
+        let need = crate::data::Yes { text: true, ..yes };
+        format!("pass {} to restart it anyway", yes_flags(need, verb))
     };
     format!("{why}: {then}")
 }
@@ -2357,19 +2390,20 @@ mod tests {
     /// #2671, #2673: the hand switch's refusal names each thing the yes does not cover, and the flag
     /// that covers what it names: unsent or queued text alone `--yes=text`, a background command
     /// alone `--yes=background`, both `--yes`, and the one a yes did not name `--yes`, as its own flag
-    /// would drop what the yes named. With neither there is nothing to ask.
+    /// would drop what the yes named. With neither there is nothing to ask. `resume restart`'s
+    /// refusal joins what its resume drops, and names each word, those the yes gave too.
     #[test]
     fn a_refusal_names_what_the_yes_does_not_cover() {
         let typed = "it holds unsent or queued text";
         let bg = "so a background command may still be running, and claude would lose track of it";
         assert_eq!(
-            yes_line("%5", Yes::default(), None, Some(typed)).as_deref(),
+            yes_line("%5", Yes::default(), None, Some(typed), &[], "switch").as_deref(),
             Some(
                 "%5 was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway"
             )
         );
         assert_eq!(
-            yes_line("%5", Yes::default(), Some(Doubt::Error), Some(typed)),
+            yes_line("%5", Yes::default(), Some(Doubt::Error), Some(typed), &[], "switch"),
             Some(format!(
                 "%5 was not restarted: {typed}, and a restart loses any such text, and it ended its turn in an error, {bg}: pass --yes to restart it anyway"
             ))
@@ -2380,7 +2414,7 @@ mod tests {
             dropped: false,
         };
         assert_eq!(
-            yes_line("%5", background, None, Some(typed)),
+            yes_line("%5", background, None, Some(typed), &[], "switch"),
             Some(format!(
                 "%5 was not restarted: {typed}, and a restart loses any such text: pass --yes to restart it anyway"
             ))
@@ -2391,17 +2425,44 @@ mod tests {
             dropped: false,
         };
         assert_eq!(
-            yes_line("%5", text, Some(Doubt::Error), None),
+            yes_line("%5", text, Some(Doubt::Error), None, &[], "switch"),
             Some(format!(
                 "%5 was not restarted: it ended its turn in an error, {bg}: pass --yes to restart it anyway"
             ))
         );
-        assert_eq!(yes_line("%5", Yes::default(), None, None), None);
+        assert_eq!(yes_line("%5", Yes::default(), None, None, &[], "switch"), None);
+        // resume restart names each word it needs and each the yes gave, never a plain --yes
+        let dropped = Yes {
+            text: false,
+            background: false,
+            dropped: true,
+        };
+        let key = ["the env ANTHROPIC_API_KEY".to_string()];
+        assert_eq!(
+            yes_line("%5", Yes::default(), Some(Doubt::Error), Some(typed), &key, "restart"),
+            Some(format!(
+                "%5 was not restarted: {typed}, and a restart loses any such text, and it ended its turn in an error, {bg}, and a resume starts it without the env ANTHROPIC_API_KEY: pass --yes=dropped --yes=text --yes=background to restart it anyway"
+            ))
+        );
+        assert_eq!(
+            yes_line("%5", dropped, None, Some(typed), &[], "restart"),
+            Some(format!(
+                "%5 was not restarted: {typed}, and a restart loses any such text: pass --yes=dropped --yes=text to restart it anyway"
+            ))
+        );
+        assert_eq!(
+            yes_line("%5", text, None, None, &["--verbose".to_string()], "restart"),
+            Some(
+                "%5 was not restarted: a resume starts it without --verbose: pass --yes=dropped --yes=text to restart it anyway"
+                    .to_string()
+            )
+        );
     }
 
-    /// #2673: the gate's refusal of a hand restart says to pass `--yes=text`, or `--yes` after a yes
-    /// to the background, but for a turn that started, which no yes moves: switch it once it is done,
-    /// or for `resume restart` restart it once it is done (#2671).
+    /// #2673: the gate's refusal of a hand restart says to pass `--yes=text`, or `--yes` after a
+    /// yes to the background, but for a turn that started, which no yes moves: switch it once it
+    /// is done, or for `resume restart` restart it once it is done (#2671). `resume restart`
+    /// names each word.
     #[test]
     fn a_hand_restart_the_gate_left_says_what_to_do() {
         let background = Yes {
@@ -2426,6 +2487,36 @@ mod tests {
         assert_eq!(
             hand_left(Some("0 4:5\u{1f}4:5\u{1f}running\n"), Some("running"), background, "switch"),
             "its draft mark did not read 0 for its claude when tmux was to restart it: pass --yes to restart it anyway"
+        );
+        // resume restart names each word: the yes it gave, and text
+        let dropped = Yes {
+            text: false,
+            background: false,
+            dropped: true,
+        };
+        assert_eq!(
+            hand_left(
+                Some(
+                    "1 4:54:5done
+"
+                ),
+                None,
+                dropped,
+                "restart"
+            ),
+            "it holds unsent or queued text: pass --yes=dropped --yes=text to restart it anyway"
+        );
+        assert_eq!(
+            hand_left(
+                Some(
+                    "0 4:54:5running
+"
+                ),
+                Some("running"),
+                background,
+                "restart"
+            ),
+            "its draft mark did not read 0 for its claude when tmux was to restart it: pass --yes=text --yes=background to restart it anyway"
         );
     }
 
@@ -2518,9 +2609,9 @@ mod tests {
         }
     }
 
-    /// #2671: `accounts switch %N` takes `--seen <account>`, then a plain `--yes`, which says yes to
-    /// all, or `--yes=text` and `--yes=background` (#2673), each at most once and in any order, and
-    /// no other words: another `--yes=` value is a usage error, never a yes, and so is
+    /// #2671: `accounts switch %N` takes `--seen <account>`, then a plain `--yes`, which says yes
+    /// to all, or `--yes=text` and `--yes=background` (#2673), each at most once and in any order,
+    /// and no other words: another `--yes=` value is a usage error, never a yes, and so is
     /// `--yes=dropped`, `resume restart`'s alone, which it takes with `dropped`.
     #[test]
     fn the_switch_takes_seen_then_yes() {
