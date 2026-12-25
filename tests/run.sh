@@ -27244,8 +27244,8 @@ esac
 is "#2671: each restart of several says which of how many runs" \
     "restarting 1 of 3: the pane...;restarting 2 of 3: the pane...;restarting 3 of 3: the pane...;" \
     "$(tr '\n' ';' < "$BD/wout")"
-# A refusal or a resume that failed, exit 1, leaves nothing unknown, so the rest still run, and the
-# ✕ note names it first.
+# A refusal, exit 1, wrote nothing and leaves nothing unknown, so the rest still run, and the ✕
+# note names it first. Only a refusal lets the rest run.
 printf '%s\n' 'case $3 in %2) echo "cockpit-tui: resume: %2 was not restarted: it is busy" >&2; exit 1 ;; esac' \
     'echo "cockpit: $3 restarted and resumed session 0b5e7c1a"; exit 0' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null

@@ -292,18 +292,24 @@ file that is there. It is one `\n`-terminated line, every control character drop
 exits 1 with nothing written, as is an empty one. For `kill` it is the target pane's id and
 `#{window_id}` (`%12 @9`) when the confirm opened, not its name: agent windows tend to share
 one (`claude`), and a pane moved into a namesake would pass a name check. The wrapper reads the
-pane's `#{window_id}` again and refuses with a `✕` note when it differs. For `resume` it is the
-session id the row showed. The wrapper resumes only a lowercase UUID (`8-4-4-4-12` hex) that the
+pane's `#{window_id}` again and refuses with a `✕` note when it differs. For `restart` it is
+the claude each target pane ran when the row was read, `<pid>/<session-id>`, space apart in the
+action line's order, one for each pane (#2671). For `resume` it is the session id the row
+showed. The wrapper resumes only a lowercase UUID (`8-4-4-4-12` hex) that the
 pane's `@cockpit_session` still holds. A pane with no `@N` window id is not offered the kill:
 `x` shows `✕ nothing done: <sess:idx> has no window id to check, kill not sent` and opens no
 confirm. Only ASCII control characters are dropped (`is_ascii_control`), so the bytes match
 what a shell `read` sees, and a C1 character such as U+009B stays. With `COCKPIT_ACTION` unset
 such an action is refused, exit 1. An action sent by a yes on the board's confirm also writes
 `$COCKPIT_ACTION.yes` when its question says what a yes covers: one line, `text`, `background` or
-`text background` (#2673), under the same rules, before the action line, and the board exits 1 with
-nothing sent when it cannot (#2671). The wrapper passes it to `accounts switch` as `--yes=text`,
-`--yes=background` or `--yes`, and refuses a `.yes` that holds anything else, or is a link, with
-`✕ cockpit: not switched: the board wrote a yes the switch does not know`. A kill's confirm writes
+`text background` (#2673), and for `restart` `dropped` too, under the same rules, before the
+action line, and the board exits 1 with nothing sent when it cannot (#2671). The wrapper passes it
+to `accounts switch` as `--yes=text`, `--yes=background` or `--yes`, and refuses a `.yes` that
+holds anything else, or is a link, with `✕ cockpit: not switched: the board wrote a yes the switch
+does not know`. For `restart` it holds each target pane's words, `;` between panes
+(`text;;dropped text`), each word passed as `--yes=<word>`, and the wrapper refuses another word,
+a word twice, a count of groups other than the panes', no word at all or a link with `✕ cockpit:
+not restarted: the board wrote a yes the restart does not know`. A kill's confirm writes
 no `.yes`. `scripts/cockpit-board` removes `act.expect` and `act.yes` before each run of the
 board, so one trip's value never stands in for the next.
 

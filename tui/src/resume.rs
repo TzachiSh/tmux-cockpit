@@ -261,10 +261,10 @@ pub(crate) fn resume_line(
     Ok(Some(in_folder(folder, "", &words)))
 }
 
-/// #2671: why `resume restart` did not restart a pane: `Refused`, it was not restarted, by a
-/// refusal before any write or a resume that failed (exit 1), or `Unsure`, tmux took the restart,
-/// or may still, and whether claude resumed, or whether its pane closes after it, is not known
-/// (exit 4).
+/// #2671: why `resume restart` did not restart a pane: `Refused`, a refusal with nothing
+/// written (exit 1), `Ended`, a resume that failed after the old claude ended (exit 3), or
+/// `Unsure`, tmux took the restart, or may still, and whether claude resumed, or whether its pane
+/// closes after it, is not known (exit 4).
 #[derive(Debug, PartialEq)]
 enum Unrestarted {
     Refused(String),
