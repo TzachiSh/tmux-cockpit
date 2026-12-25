@@ -165,7 +165,8 @@ its filter-config read, 60 s for the reads of the whole tree (`add`, `diff`, `di
 hooks' `worktree add` and `worktree remove` (#2572). A git past that is killed. Most start no
 other process and are killed alone, so a signal to the script's group still reaches them at
 once. `worktree add`, `worktree remove`, `add`, `diff` and `diff-index` start other gits
-(`add`, `diff` and `diff-index` a `git status` in each dirty submodule), and are killed
+(`add` and `diff-index` a `git status` in each dirty submodule, and `diff` keeps that mode
+though it now passes `--ignore-submodules=dirty`), and are killed
 with the gits they start, so a signal to the script's group no longer reaches them: they end
 at their own end or their bound. `tmux-branch` then fails with
 `cockpit: git rev-parse timed out after 10 s in <dir>`, or names the filter-driver read, and

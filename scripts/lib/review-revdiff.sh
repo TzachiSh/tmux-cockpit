@@ -115,21 +115,24 @@ review_loop() {
 
     # 125: refused, so --request can tell it from "reviewed, no comments" (0). A pinned batch stays.
     # A filter read past its bound, or none run for want of timeout, is no review opened (124),
-    # said as that (#2572).
-    local frc=0
-    git_refused "$dir" || frc=$?
-    if [ "$frc" -eq 0 ]; then
-        [ -z "$REVIEW_CLIENT" ] || say_to "$REVIEW_CLIENT" "$GIT_REFUSAL"   # stderr has it below
-        printf '%s\n' "$GIT_REFUSAL" >&2
-        [ -s "$store" ] || drop_store "$store"
-        exit 125
-    fi
-    if git_why "$frc" config; then
-        say_to "$REVIEW_CLIENT" "cockpit: $REPLY, reading the filter drivers in $dir"
-        printf '%s, reading the filter drivers in %s\n' "$REPLY" "$dir" > "${store%/*}/revdiff.err"
-        [ -s "$store" ] || drop_store "$store"
-        exit 124
-    fi
+    # said as that (#2572). Each review, r and b too, reads the drivers again (#2887).
+    check_drivers() {
+        local frc=0
+        git_refused "$dir" || frc=$?
+        if [ "$frc" -eq 0 ]; then
+            [ -z "$REVIEW_CLIENT" ] || say_to "$REVIEW_CLIENT" "$GIT_REFUSAL"   # stderr has it below
+            printf '%s\n' "$GIT_REFUSAL" >&2
+            [ -s "$store" ] || drop_store "$store"
+            exit 125
+        fi
+        if git_why "$frc" config; then
+            say_to "$REVIEW_CLIENT" "cockpit: $REPLY, reading the filter drivers in $dir"
+            printf '%s, reading the filter drivers in %s\n' "$REPLY" "$dir" > "${store%/*}/revdiff.err"
+            [ -s "$store" ] || drop_store "$store"
+            exit 124
+        fi
+    }
+    check_drivers
 
     # The base chosen with b, kept beside the store so a resumed review keeps it.
     local base_line label mode nxt rev
@@ -180,6 +183,11 @@ review_loop() {
 
     local rc n key choice to msg hrc errf="${store%/*}/revdiff.err"
     local -a args rdx
+    # revdiff starts git by name: scripts/revdiff-git/git goes first on its PATH and runs each
+    # through git.sh's git(), on the git found here, before PATH changes (#2887). A git() that
+    # refuses fails with its reason on stderr, which revdiff shows as an error.
+    local realgit
+    realgit=$(type -P git)
     while :; do
         # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
         # Its 2 starts no revdiff: 124, never 0, which --request reads as a
@@ -206,15 +214,8 @@ review_loop() {
         write_preload "$store" "$store.rdin" && args+=(--annotations "$store.rdin")
         [ "$mode" = uncommitted ] || args+=("$rev")
         rm -f -- "$store.rdout"
-        # revdiff's git takes git()'s guards from its environment (git_env). A refusal is 125 as
-        # git_refused's above; a config read past its bound, or none run, is no review (124).
-        git_env "$dir" 2>"$errf" || {
-            rc=$?
-            say_to "$REVIEW_CLIENT" "cockpit: $(head -n 1 -- "$errf" 2>/dev/null)"
-            if [ -s "$store" ]; then drop_scratch "$store"; else drop_store "$store"; fi
-            case $rc in 124|125) exit 124 ;; *) exit 125 ;; esac
-        }
-        (cd "$dir" && env "${GIT_ENV[@]}" revdiff "${args[@]}" 2>"$errf")
+        (cd "$dir" && PATH="${SELF%/*}/revdiff-git:$PATH" COCKPIT_GIT=$realgit \
+            revdiff "${args[@]}" 2>"$errf")
         rc=$?
         case "$rc" in
             10) if [ -f "$store.rdout" ] && [ ! -L "$store.rdout" ]; then
@@ -269,10 +270,11 @@ review_loop() {
                    say_to "$REVIEW_CLIENT" \
                        "cockpit: could not mark the branch reviewed"
                    continue ;;
-                r) break ;;
+                r) check_drivers; break ;;
                 b) [ -n "$nxt" ] || continue
                    printf '%s\n' "$nxt" > "$store.base"
                    COCKPIT_REVIEW_BASE=$nxt; export COCKPIT_REVIEW_BASE
+                   check_drivers
                    set_base_line
                    if ! tdo=$(tree_diff "$dir" --numstat); then
                        msg="cockpit: could not read the diff against $label"

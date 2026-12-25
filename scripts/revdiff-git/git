@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# revdiff's git (#2887). review_loop puts this folder first on revdiff's PATH, so each git
+# revdiff starts runs here, through git.sh's git(), with the guards cockpit's own git has.
+# COCKPIT_GIT is the real git, found by review_loop before it changed PATH. Its folder goes
+# first on PATH again here, so git() runs that git and never this file. git()'s refusal is
+# its status and its reason on stderr, which revdiff shows as an error.
+case ${COCKPIT_GIT-} in
+    /*/git) ;;
+    *) echo "cockpit: revdiff's git was started without COCKPIT_GIT, the path of the real git" >&2
+       exit 125 ;;
+esac
+if [ "$COCKPIT_GIT" -ef "${BASH_SOURCE[0]}" ]; then
+    echo "cockpit: COCKPIT_GIT names revdiff's git itself, not the real git" >&2
+    exit 125
+fi
+PATH=${COCKPIT_GIT%/*}:$PATH
+# shellcheck source=../lib/git.sh
+. "${BASH_SOURCE[0]%/*}/../lib/git.sh" || exit 125
+git "$@"

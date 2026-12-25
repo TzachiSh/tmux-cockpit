@@ -22,7 +22,7 @@ GIT_BOUND_WORKTREE=300
 # and "children of COMMAND will not be timed out" (timeout(1)). So every git that starts no
 # child runs with --foreground, and those that do keep the group kill: worktree add and remove,
 # and add, diff and diff-index, which start a "git status --porcelain=2" in each dirty
-# submodule. Those five end at their own end or their bound, not at a HUP to the caller's group.
+# submodule (diff no longer does, as git() passes --ignore-submodules=dirty, and keeps the mode). Those five end at their own end or their bound, not at a HUP to the caller's group.
 # GIT_TRACE=1 with git.sh's flags, git 2.53: worktree add starts 4 gits (git branch, git reset
 # --hard ...), worktree remove 2, add -A, add -N, diff and diff-index 1 per dirty submodule, and
 # list, prune, show-ref, check-ref-format, rev-parse, diff-tree, ls-files, write-tree, cat-file,
@@ -52,70 +52,6 @@ GIT_SAFE=(--no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/nul
 GIT_NOFETCH=(-c protocol.allow=never -c protocol.file.allow=never -c protocol.ssh.allow=never -c protocol.git.allow=never
     -c protocol.http.allow=never -c protocol.https.allow=never -c protocol.ext.allow=never)
 
-# The repo's drivers by name, read once per dir: GIT_DRV, the -c flags that blank each filter
-# driver, and GIT_TCV, the diff drivers that set a textconv. 1, 124 or 125 when git() must refuse.
-git_drivers() {                # <dir>
-    # git-flags --filters: every key of every driver blanked, and an empty
-    # driver is no filter; required=false keeps that legal. A name with `=`
-    # cannot be blanked (git splits -c at the first `=`), so it is refused.
-    # Cached for the shell's lifetime per dir, which assumes a single -C. git config
-    # exits 0 with names or 1 with none; any other end, or no rc record (the
-    # substitution killed), leaves the drivers unknown, so it refuses (#2538). The rc
-    # rides in the stream, as bash 4 has no wait for a process substitution.
-    # A -C dir that is not empty and no directory holds no config to plant a driver, and
-    # git fails on it before it reads one: nothing to blank, and the git below says why
-    # (#2538). An empty -C is git's current dir (git.c chdirs only for a non-empty
-    # path), so it is read. The loop reads to the end, the rc record too, also past a
-    # refused name.
-    local dir=$1
-    GIT_DRV=() GIT_TCV=()
-    if [ -z "$dir" ] || [ -d "$dir" ]; then
-        # The cache key is set or not, apart from its value: an empty -C matches an
-        # unset key read as "", which skipped the read and its flags (#2538).
-        if [ -z "${_git_dir+set}" ] || [ "$_git_dir" != "$dir" ]; then
-            _git_dir=$dir _git_drv=() _git_tcv=() _git_bad='' _git_rc=''
-            local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
-            while IFS= read -r -d '' k; do
-                case $k in
-                    rc=*) _git_rc=${k#rc=}; continue ;;
-                    # git_env's textconv drivers. Its pairs go through the environment, which
-                    # splits at no `=`, so such a name needs no refusal.
-                    diff.*.textconv)
-                        n=${k#diff.}; n=${n%.textconv}
-                        case $seen in *"${nl}d $n$nl"*) continue ;; esac
-                        seen+="d $n$nl"; _git_tcv+=("$n"); continue ;;
-                esac
-                k=${k#filter.}
-                case $k in *.*) n=${k%.*} ;; *) continue ;; esac
-                case $n in *=*) _git_bad=1; continue ;; esac
-                case $seen in *"${nl}f $n$nl"*) continue ;; esac
-                seen+="f $n$nl"
-                _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
-            done < <(git_bound config
-                     GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' bound "${GIT_HOW[@]}" git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
-                         config -z --name-only --get-regexp '^filter\.|^diff\..*\.textconv$' 2>/dev/null </dev/null
-                         printf 'rc=%d\0' "$?")
-        fi
-        if [ -n "$_git_bad" ]; then
-            echo "git.sh: refusing: filter driver name contains '='" >&2
-            return 1
-        fi
-        case $_git_rc in
-            0|1) ;;
-            124|125)
-                unset _git_dir   # read again next time
-                git_why "$_git_rc" config
-                echo "git.sh: refusing: $REPLY, reading the filter drivers" >&2
-                return "$_git_rc" ;;
-            *)
-                unset _git_dir   # read again next time, -C "" too
-                echo "git.sh: refusing: git config could not read the filter drivers (rc ${_git_rc:-none})" >&2
-                return 1 ;;
-        esac
-        GIT_DRV=(${_git_drv[@]+"${_git_drv[@]}"}) GIT_TCV=(${_git_tcv[@]+"${_git_tcv[@]}"})
-    fi
-}
-
 git() {
     local i=1 n=$# dir=. a
     while [ "$i" -le "$n" ]; do
@@ -138,11 +74,66 @@ git() {
         rev-parse|symbolic-ref|for-each-ref|show-ref|config|log|show|cat-file|merge-base|rev-list|ls-tree|describe|name-rev|update-ref|branch|worktree) ;;
         # Anything else might; the repo names the driver, so neutralise it by name.
         *)
-            git_drivers "$dir" || return
-            drv=(${GIT_DRV[@]+"${GIT_DRV[@]}"}) ;;
+            # git-flags --filters: every key of every driver blanked, and an empty
+            # driver is no filter; required=false keeps that legal. A name with `=`
+            # cannot be blanked (git splits -c at the first `=`), so it is refused.
+            # Cached for the shell's lifetime per dir, which assumes a single -C. git config
+            # exits 0 with names or 1 with none; any other end, or no rc record (the
+            # substitution killed), leaves the drivers unknown, so it refuses (#2538). The rc
+            # rides in the stream, as bash 4 has no wait for a process substitution.
+            # A -C dir that is not empty and no directory holds no config to plant a driver, and
+            # git fails on it before it reads one: nothing to blank, and the git below says why
+            # (#2538). An empty -C is git's current dir (git.c chdirs only for a non-empty
+            # path), so it is read. The loop reads to the end, the rc record too, also past a
+            # refused name.
+            if [ -z "$dir" ] || [ -d "$dir" ]; then
+                # The cache key is set or not, apart from its value: an empty -C matches an
+                # unset key read as "", which skipped the read and its flags (#2538).
+                if [ -z "${_git_dir+set}" ] || [ "$_git_dir" != "$dir" ]; then
+                    _git_dir=$dir _git_drv=() _git_bad='' _git_rc=''
+                    local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
+                    while IFS= read -r -d '' k; do
+                        case $k in rc=*) _git_rc=${k#rc=}; continue ;; esac
+                        k=${k#filter.}
+                        case $k in *.*) n=${k%.*} ;; *) continue ;; esac
+                        case $n in *=*) _git_bad=1; continue ;; esac
+                        case $seen in *"$nl$n$nl"*) continue ;; esac
+                        seen+=$n$nl
+                        _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
+                    done < <(git_bound config
+                             GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' LC_ALL=C bound "${GIT_HOW[@]}" git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
+                                 config -z --name-only --get-regexp '^filter\.' 2>/dev/null </dev/null
+                                 printf 'rc=%d\0' "$?")
+                fi
+                if [ -n "$_git_bad" ]; then
+                    echo "git.sh: refusing: filter driver name contains '='" >&2
+                    return 1
+                fi
+                case $_git_rc in
+                    0|1) ;;
+                    124|125)
+                        unset _git_dir   # read again next time
+                        git_why "$_git_rc" config
+                        echo "git.sh: refusing: $REPLY, reading the filter drivers" >&2
+                        return "$_git_rc" ;;
+                    *)
+                        unset _git_dir   # read again next time, -C "" too
+                        echo "git.sh: refusing: git config could not read the filter drivers (rc ${_git_rc:-none})" >&2
+                        return 1 ;;
+                esac
+                drv=(${_git_drv[@]+"${_git_drv[@]}"})
+            fi ;;
     esac
+    # No external diff and no textconv: a textconv file shows as git's "Binary files differ" or
+    # its plain text. A diff runs no git status in a submodule or an embedded repo, which would
+    # run under that repo's own config, and no second diff inside one (diff.submodule=diff):
+    # --ignore-submodules=dirty still shows a moved commit, --submodule=short as one line. A
+    # caller's own --ignore-submodules comes later and wins. revdiff's git takes these too
+    # (scripts/revdiff-git/git, #2887).
     case ${!i-} in
-        diff|log|show) set -- "${@:1:i}" --no-ext-diff --no-textconv "${@:i+1}" ;;
+        diff) set -- "${@:1:i}" --no-ext-diff --no-textconv --ignore-submodules=dirty --submodule=short "${@:i+1}" ;;
+        log|show) set -- "${@:1:i}" --no-ext-diff --no-textconv "${@:i+1}" ;;
+        blame) set -- "${@:1:i}" --no-textconv "${@:i+1}" ;;
     esac
     case ${!i-} in
         # A lazy fetch runs the remote the repo names. GIT_ALLOW_PROTOCOL= refuses every transport,
@@ -153,31 +144,6 @@ git() {
     rc=$?
     git_why "$rc" "$sub" "$arg" && echo "git.sh: $REPLY" >&2
     return "$rc"
-}
-
-# revdiff runs its own git, with our environment and none of git()'s flags: git_env gives that git
-# the same guards. GIT_CONFIG_COUNT, GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n> override the config
-# files as -c does (git 2.31, git-config(1) ENVIRONMENT); GIT_OPTIONAL_LOCKS=0 is --no-optional-locks.
-git_env() {                    # <dir>: GIT_ENV, NAME=value words for env(1); git_drivers' refusal
-    local i=0 n
-    git_drivers "$1" || return
-    GIT_ENV=(GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= GIT_PAGER=cat)
-    set -- "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" ${GIT_DRV[@]+"${GIT_DRV[@]}"} -c core.attributesFile=/dev/null
-    while [ $# -gt 0 ]; do
-        case $1 in
-            --no-optional-locks) GIT_ENV+=(GIT_OPTIONAL_LOCKS=0) ;;
-            -c) GIT_ENV+=("GIT_CONFIG_KEY_$i=${2%%=*}" "GIT_CONFIG_VALUE_$i=${2#*=}")
-                i=$((i + 1)); shift ;;
-            *) echo "git.sh: git_env has no environment for $1" >&2; return 1 ;;
-        esac
-        shift
-    done
-    # revdiff's diff passes no --no-textconv, and an empty textconv is still a set one that git
-    # fails to run (userdiff.c): cat gives the raw text.
-    for n in ${GIT_TCV[@]+"${GIT_TCV[@]}"}; do
-        GIT_ENV+=("GIT_CONFIG_KEY_$i=diff.$n.textconv" "GIT_CONFIG_VALUE_$i=cat"); i=$((i + 1))
-    done
-    GIT_ENV+=("GIT_CONFIG_COUNT=$i")
 }
 
 # git() on an index copy, GIT_INDEX_FILE=<copy>, with the copy written whole. A copy git splits
@@ -195,11 +161,13 @@ copy_git() {                   # <index copy> <git args...>
 
 # One line for every caller that would otherwise show an empty or "no changes" result
 # for a repo git() refuses. `version` is not on the allowlist above, so it takes the
-# same driver scan and fails the same way; the scan is cached for the dir.
+# same driver scan and fails the same way. It reads the drivers again each time, and git()
+# keeps that read for the dir's later calls.
 # shellcheck disable=SC2034  # read by the callers
 GIT_REFUSAL="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
 git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 when not, and
     local rc                    # git()'s 124 or 125 when the filter read could not tell
+    unset _git_dir              # read the drivers now, not from an earlier review (#2887)
     git -C "$1" version >/dev/null 2>&1; rc=$?
     case $rc in
         1) return 0 ;;

@@ -19520,17 +19520,31 @@ tdiff "$GH/r" </dev/null >/dev/null 2>&1
 is "and nothing it names runs under tree_diff" "" "$(cat "$GHM" 2>/dev/null)"
 is "while tree_diff still counts the change" "1" \
    "$(tdiff "$GH/r" --numstat </dev/null 2>/dev/null | grep -cxF "1	0	f.txt")"
-# #2887: revdiff runs its own git, with none of git()'s flags, so the review hands them to it
-# through the environment (git_env). The real revdiff in a private pane, on the repo above with a
-# smudge filter and a post-index-change hook added. CI installs no revdiff: there these rows skip.
+# #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
+# which runs each through git(). The real revdiff in a private pane, on the repo above with a
+# smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
+# filter of its own, and f.txt's textconv driver and filter named with a non-UTF-8 byte, which git config's
+# regex misses in a UTF-8 locale. The embedded file changes at its size under an old mtime, so a
+# git status inside that repo hashes it through its filter. CI installs no revdiff: there these
+# rows skip.
 if ! command -v revdiff >/dev/null 2>&1; then
     skip_ "#2887: a review's revdiff runs nothing the repo's config names (no revdiff on PATH)"
 elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names"; then :; else
     GHS="cockpit-rgc-$$"; SOCKS="$SOCKS $GHS"; mkdir -p "$GH/s"; : > "$GH/s/comments.md"
     printf '#!/bin/sh\necho smudge >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/smudge"
     printf '#!/bin/sh\necho hook >> %s\n' "$(tq "$GHM")" > "$GH/r/hk/post-index-change"
-    chmod +x "$GH/smudge" "$GH/r/hk/post-index-change"
+    printf '#!/bin/sh\necho embclean >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/embclean"
+    chmod +x "$GH/smudge" "$GH/r/hk/post-index-change" "$GH/embclean"
     git -C "$GH/r" config filter.evil.smudge "$GH/smudge"
+    ghn=$(printf 'n\377')
+    ( cd "$GH/r" && git init -q emb && cd emb && printf 'a\n' > e \
+      && printf '* filter=embf\n' > .gitattributes \
+      && git add -A && git -c user.name=t -c user.email=t@t commit -qm i \
+      && git config filter.embf.clean "$GH/embclean" && printf 'b\n' > e && touch -d 2001-01-01 e \
+      && cd .. && git add emb && printf 'f.txt diff=%s filter=%s\n' "$ghn" "$ghn" >> .gitattributes \
+      && git config "diff.$ghn.textconv" "$GH/textconv" && git config "filter.$ghn.clean" "$GH/embclean" \
+      && git -c user.name=t -c user.email=t@t commit -qm emb -- emb .gitattributes
+    ) </dev/null >/dev/null 2>&1
     printf 'cockpit-shown-2887\n' >> "$GH/r/f.txt"
     "$TMUX_REAL" -L "$GHS" -f /dev/null new-session -d -s t -x 160 -y 40 -c "$GH/r" \
         'exec sleep 3600' >/dev/null 2>&1
@@ -19558,9 +19572,9 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
     POLLS=300 until_out '[0-9]*' cat "$GH/rv.rc"
     is "#2887: a review's revdiff still shows the text file's change" "yes" "$ghs"
     is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
-    is "and nothing the repo's config names ran: fsmonitor, textconv, filters, hooks" "" \
+    is "and nothing either repo's config names ran: fsmonitor, textconv, filters, hooks" "" \
        "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
-    unset -f gh_run gh_key; unset ghp ghs
+    unset -f gh_run gh_key; unset ghp ghs ghn
     end_block "$GH" -L "$GHS"
 fi
 
