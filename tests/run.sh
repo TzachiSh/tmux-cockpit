@@ -26990,10 +26990,12 @@ BDBIN
     # The copy's stub, named: the suite exports its own real binary.
     # #2671: BD_PTY runs the wrapper on a pty of $BD/ptyrun.py's, its pid in $BD/ptypid. HUP, INT
     # and TERM go back to their defaults where they can (sig_dfl), as a suite in the background
-    # starts the wrapper with INT ignored, which bash cannot trap.
-    env ${bd_dfl[@]+"${bd_dfl[@]}"} PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
-        ${BD_PTY:+python3 -I "$BD/ptyrun.py" "$BD/ptypid"} \
-        "$BD/p/scripts/cockpit-board" ${bwc[@]+"${bwc[@]}"} </dev/null >"$BD/wout" 2>&1
+    # starts the wrapper with INT ignored, which bash cannot trap. A wrapper a signal ends, or the
+    # pty runner a row kills, makes this shell print a line of its own: the outer 2>/dev/null takes
+    # it, as td_kill's does, and the wrapper's own output still goes to $BD/wout.
+    { env ${bd_dfl[@]+"${bd_dfl[@]}"} PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" \
+        COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" ${BD_PTY:+python3 -I "$BD/ptyrun.py" "$BD/ptypid"} \
+        "$BD/p/scripts/cockpit-board" ${bwc[@]+"${bwc[@]}"} </dev/null >"$BD/wout" 2>&1; } 2>/dev/null
     tr '\n' ';' < "$BD/wargv"
 }
 # jump is three tmux calls and NOT tmux-jump: that script cycles to the next
