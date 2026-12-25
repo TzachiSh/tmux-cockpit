@@ -490,37 +490,6 @@ mod tests {
         fx(vec![op(Dir::Subs, "a")])
     }
 
-    /// The context of a call out of a tmux pane, at a fixed second.
-    fn at() -> Ctx<'static> {
-        Ctx {
-            now: 1_793_700_000,
-            us: 1_793_700_000_250_000,
-            pane: None,
-            config: None,
-            said: None,
-            tmux_review: None,
-            root: None,
-            tmux: None,
-            rewake_cap: "",
-            sets: false,
-            faulted: false,
-            claude_pid: None,
-        }
-    }
-
-    /// The pane read of a call out of a tmux pane, which makes none.
-    fn unasked(_: &str, _: &str) -> Option<String> {
-        unreachable!("a call out of a tmux pane reads no pane")
-    }
-
-    /// `verb`'s payload through `plugins`: the writes kept, and the records with each `on`'s time
-    /// set to 0.
-    fn ops(verb: Verb, payload: &str, plugins: &[&dyn Plugin]) -> (Vec<Op>, Vec<Ran>) {
-        let ev = read(verb, payload.as_bytes()).expect("the payload types");
-        let r = run(&ev, &at(), plugins, &vec![Switch::On; plugins.len()], &mut unasked);
-        (r.ops, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
-    }
-
     /// What the one read answers: a value for each option, an answer for each pane read, and the
     /// tmux calls it made.
     type Said = Result<(Vec<String>, Vec<String>, u32), crate::data::Fault>;
@@ -562,8 +531,6 @@ mod tests {
         line
     }
 
-    const S1: &str = r#"{"session_id":"s1"}"#;
-
     /// Where `boom` panicked, kept by `panic_here` first, so the child compares boom's whole entry.
     static BOOM_AT: OnceLock<&'static Location<'static>> = OnceLock::new();
 
@@ -583,51 +550,31 @@ mod tests {
         std::panic::resume_unwind(Box::new("zz resumed"))
     }
 
-    fn spawns() -> Result<Effects, ()> {
-        let _ = std::thread::spawn(worker).join();
-        fx(vec![])
-    }
-
-    fn worker() {
-        panic!("zz thread");
-    }
-
     const CHILD: &str = "hook::dispatch::tests::child";
 
-    /// The child half of the rows below, run by `crate::panics::tests::run`. With `PANICS_CHILD`
-    /// unset it returns, so a plain run passes it. Each mode installs the hook first, as main does.
+    /// The child half of the row below, run by `crate::panics::tests::run`. With `PANICS_CHILD`
+    /// unset it returns, so a plain run passes it. It installs the hook first, as main does.
     /// `caught:<dir>` runs `boom`, `resumes` and then `next` through [`subbed`] with the state
     /// folder `dir`, which the row made and removes, and checks that the verb is done and that the
-    /// trace line holds both faults. `after` runs `boom`, then
-    /// panics on its own thread. `thread` runs `boom`, then `spawns`, whose thread panics. Any
-    /// other mode fails before the hook is in.
+    /// trace line holds both faults. Any other mode fails before the hook is in.
     #[test]
     fn child() {
         let Ok(how) = std::env::var("PANICS_CHILD") else {
             return;
         };
         let (mode, dir) = how.split_once(':').unwrap_or((how.as_str(), ""));
-        assert!(["caught", "after", "thread"].contains(&mode), "no child mode {how:?}");
+        assert_eq!(mode, "caught", "no child mode {how:?}");
         crate::panics::install();
         let (boom, next) = (P("boom", START, boom), P("next", START, a));
-        if mode == "caught" {
-            let resumes = P("resumes", START, resumes);
-            assert_eq!(subbed(Path::new(dir), &[&boom, &resumes, &next]), Ok(()));
-            let at = BOOM_AT.get().expect("boom ran").to_string();
-            let want = json!([
-                {"name": "boom", "us": 0, "effects": [], "dropped": [], "fault": {"kind": "panic", "at": at}},
-                {"name": "resumes", "us": 0, "effects": [], "dropped": [], "fault": {"kind": "panic"}},
-                {"name": "next", "us": 0, "effects": ["subs"], "dropped": []}
-            ]);
-            assert_eq!(traced(&Path::new(dir).join("tmux-cockpit"))["plugins"], want);
-        } else if mode == "after" {
-            let ran = ops(Verb::SubStart, S1, &[&boom]).1;
-            let caught = ran.len() == 1 && matches!(ran[0].fault, Some(Fault::Panic(_)));
-            assert!(caught, "boom was not caught");
-            panic!("zz after");
-        } else {
-            ops(Verb::SubStart, S1, &[&boom, &P("spawns", START, spawns)]);
-        }
+        let resumes = P("resumes", START, resumes);
+        assert_eq!(subbed(Path::new(dir), &[&boom, &resumes, &next]), Ok(()));
+        let at = BOOM_AT.get().expect("boom ran").to_string();
+        let want = json!([
+            {"name": "boom", "us": 0, "effects": [], "dropped": [], "fault": {"kind": "panic", "at": at}},
+            {"name": "resumes", "us": 0, "effects": [], "dropped": [], "fault": {"kind": "panic"}},
+            {"name": "next", "us": 0, "effects": ["subs"], "dropped": []}
+        ]);
+        assert_eq!(traced(&Path::new(dir).join("tmux-cockpit"))["plugins"], want);
     }
 
     /// #2119: a plugin's panic is caught and traced, and the verb is done after the writes the

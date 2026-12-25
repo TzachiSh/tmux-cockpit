@@ -2,7 +2,7 @@
 //! with the read_only profile: `Read(//**/.env)` refused `x/.env/key` with "File
 //! is in a directory that is denied", and read a plain file beside it. So
 //! `read_denied` holds a rule against every folder on the path, not only the
-//! file's own name, and a ref there is noted as not read.
+//! file's own name. panel_write_refs.rs checks that a ref there is noted as not read.
 use cockpit_tui::panel::request::read_denied;
 use std::path::Path;
 

@@ -233,8 +233,6 @@ pub fn at_default(c: &mut Command, signals: &'static [libc::c_int]) {
     unsafe { c.pre_exec(reset) };
 }
 
-// --- the runner's death, by any signal, ends its handed children (#1241) ---
-
 /// Whether a spawn by this user could start `p`: a file the kernel lets it
 /// execute, which a mode without the owner's bit or a noexec mount does not.
 #[allow(dead_code)]
@@ -357,7 +355,7 @@ fn tmux_refusal() -> Option<String> {
 /// socket went beside it, and tmux 3.8 puts a socket in /tmp when TMUX_TMPDIR
 /// names no folder. Read under [`env_lock`]'s lock, which it takes and lets go before
 /// it panics: outside it, a sibling's value written under it passed the check (#1089,
-/// #1110). Under that lock already, [`checked_tmux_held`].
+/// #1110). On a thread that holds that lock already it panics instead of waiting.
 #[allow(dead_code)]
 pub fn checked_tmux() -> PathBuf {
     let read = {

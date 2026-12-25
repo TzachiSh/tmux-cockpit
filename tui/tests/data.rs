@@ -51,7 +51,7 @@ pub struct Rig {
 impl Rig {
     fn new(tag: &str) -> Rig {
         // the runner unset the caller's log, cache and state, which a lookup uses (#1066);
-        // checked under the lock, as a sibling sets COCKPIT_LOG under it (#1089, #1110)
+        // checked under the lock, as every write of the environment here is (#1089, #1110)
         let lock = fake::env_lock();
         fake::checked_state_held(&lock);
         let dir = std::env::temp_dir().join(format!("cockpit-tui-{tag}-{}", std::process::id()));
@@ -297,8 +297,8 @@ fn usage_row(model: &str, u: [u64; 4]) -> String {
     format!("{v}\n")
 }
 
-/// [`card_foot`] on a board `w` columns wide, the pane's `@panestate_rl` (Field::Allowance,
-/// #1600) `rl`.
+/// The card's bottom border on a board `w` columns wide, for a done pane whose transcript is
+/// `body` and whose `@panestate_rl` (Field::Allowance, #1600) is `rl`.
 fn card_foot_at(tag: &str, body: &str, rl: &str, w: u16) -> String {
     let r = Rig::new(tag);
     r.transcript("s1", body);

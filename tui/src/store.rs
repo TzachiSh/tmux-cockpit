@@ -216,11 +216,6 @@ impl LocalStore {
         LocalStore::new(root_from(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?).ok()
     }
 
-    /// How often a watch reads its keys again.
-    pub fn with_poll(self, poll: Duration) -> LocalStore {
-        LocalStore { poll, ..self }
-    }
-
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -552,7 +547,7 @@ impl Store for LocalStore {
         Ok(next)
     }
 
-    /// Polls: reads every key under `prefix` each [`LocalStore::with_poll`]
+    /// Polls: reads every key under `prefix` each poll (250 ms)
     /// and sends one whose revision changed. The first batch is read before
     /// this returns. No history, no order across keys, no deletes.
     fn watch(&self, prefix: &Key) -> Watch {

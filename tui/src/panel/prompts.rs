@@ -156,10 +156,6 @@ pub fn write(ctx: &Ctx) -> String {
     write_noted(ctx).0
 }
 
-pub fn write_explore(ctx: &Ctx) -> String {
-    write_explore_noted(ctx).0
-}
-
 pub fn explain() -> String {
     explain_noted().0
 }

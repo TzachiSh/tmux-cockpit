@@ -70,10 +70,6 @@ fn block(dir: &str, screen: &str) -> String {
     repo_state_within(dir, screen, BUDGET)
 }
 
-// The three rows below give master's paths, so they pass on master too. Plain
-// quotes, double, single or back, are read word by word, as on master: a quoted
-// command or sentence that starts with a path is not one path (#1434 review).
-
 #[test]
 fn a_submodules_own_clean_filter_never_runs() {
     let sub = Repo::new("sub-inner");

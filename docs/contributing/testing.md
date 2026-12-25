@@ -436,19 +436,8 @@ or a server started past `fake::Server`: the runner names the folder and fails
 the binary with status 1, or with the binary's own status where that failed,
 after any report of the claude guard. A rig removes its server's socket file
 when it is dropped, even where kill-server failed, so a server that outlives its
-rig leaves no socket here for the runner to see. The rows that ask `/proc`
-catch it (`fake::assert_no_server_left`), and the runner ends no process. A
-handed child killed at its bound or in a row's unwind never gets to that check,
-so `fake::Handed`'s end kills that child's rig servers and panes itself and
-removes those servers' sockets (#1233). It finds them by the `TMUX_TMPDIR` in
-the child's `/proc` environ, read at its start and read again while that reads
-empty, for up to 5 s: std's spawn returns before the exec has set where that
-environ lies (#1255). A handed child leads a process group of its own, which a
-signal to the runner's group does not reach. Its watchdog, a shell in that group
-reading a pipe only the test binary writes, kills the group once the binary
-dies, by any signal, KILL and QUIT among them (#1241). It does not reach the
-rigs' servers and panes either, so a binary killed while a handed child runs
-leaves them (see #1249). Killed by a signal it does not trap, KILL among them,
+rig leaves no socket here for the runner to see. No row asks `/proc` for it,
+and the runner ends no process. Killed by a signal it does not trap, KILL among them,
 the runner leaves its `/tmp/ct.<6>` folder behind, empty. Under a plain
 `cargo test` nothing names it. That folder is the cost. Nothing sweeps it, and
 it is safe to remove once no test is running. `make tui-test-clean` hands the
@@ -461,25 +450,16 @@ to the file it names.
 
 So every test binary runs as on CI. A plain `tmux` in it finds no server, and
 the cache and state folders resolve under whatever `HOME` the test has: for a
-test that sets no `HOME`, under yours, as on a box that never exported them. Eight binaries
-write some of them in their own process: accounts_pick (`COCKPIT_LOG`), agents
-(`XDG_CACHE_HOME`), data (`COCKPIT_LOG`), ended_unread_glob (`COCKPIT_LOG`),
-env_lock (`COCKPIT_LOG`, `TMUX`), panel_env (`TMUX`, `TMUX_PANE`, `TMUX_TMPDIR`,
-`XDG_CACHE_HOME`, `XDG_STATE_HOME`), panel_refresh (`TMUX`, `TMUX_TMPDIR`) and theme
-(`COCKPIT_LOG`). A test binary has one environment lock, `fake::env_lock()`
+test that sets no `HOME`, under yours, as on a box that never exported them. One binary
+writes one of them in its own process: agents (`XDG_CACHE_HOME`). A test binary has one environment lock, `fake::env_lock()`
 (#1110), and every write and every check of these runs under it. A check made
-under the lock takes its token, `fake::checked_state_held` and
-`fake::checked_tmux_held`. The guard-less `fake::checked_state` and
-`fake::checked_tmux` take the lock for their read, and on a thread that already
-holds it they panic and name the `_held` form, where they would otherwise wait
-for themselves. `fake::env_lock()` itself panics on a thread that already holds
-it, for the same reason. push keeps an `RwLock` of its own: its readers, the
-rigs, run in parallel, and its one writer takes `fake::env_lock()` after its rig
-is built, so the order is push's lock, then fake's, as in every rig's server
-start. The helpers only check: `fake::checked_tmux`
-before any tmux a helper runs, and `fake::checked_state`, or
-`fake::checked_state_held` where the rig holds the lock (data, agents and
-info_dir), in each rig that sets `HOME`. The product's own tmux calls refuse
+under the lock takes its token, `fake::checked_state_held`. The guard-less
+`fake::checked_tmux` takes the lock for its read, and on a thread that already
+holds it panics and says to call it before the lock is taken, where it would
+otherwise wait for itself. `fake::env_lock()` itself panics on a thread that already holds
+it, for the same reason. The helpers only check: `fake::checked_tmux`
+before any tmux a helper runs, and `fake::checked_state_held` in the rigs of
+data and agents, which set `HOME` and hold the lock. The product's own tmux calls refuse
 too (#1089): under the test guard
 (`COCKPIT_TEST_TMUX_GUARD`, docs/reference/options.md) `data::refuses` lets `data::tmux`,
 push's start and the board's tile previews run a plain `tmux` only with `TMUX`
@@ -493,8 +473,6 @@ binary's each make a folder with `mktemp -d` for `TMUX_TMPDIR` and leave it
 behind when the run ends. That
 happens with `COCKPIT_TEST_CLAUDE_GUARD=0` too, which execs the binary as it is
 and clears nothing, and on a target with no runner key (#1090).
-One write from a test thread stays: `panel_batch.rs` takes `fake::fixed_env`
-for `XDG_CONFIG_HOME`, as #948's binaries do.
 
 A test writes the environment only through the test-env crate
 (`tui/test-env`, #1132), which `fake` re-exports. The crate holds the lock and

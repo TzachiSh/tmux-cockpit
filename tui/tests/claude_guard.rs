@@ -72,8 +72,7 @@ fn why_no_guard(found: &str, target: Option<&str>, config: Option<&str>) -> Stri
 /// read before and cannot tell the four apart. The file is cargo's own and no
 /// documented contract. None where neither folder holds it: a binary started
 /// by hand, `CARGO_CACHE_RUSTC_INFO=0`, or a cargo that no longer writes it.
-/// Then [`built_for`] asks rustc, and [`plain_target`] has none, so the rows
-/// that need it print their SKIPPED line. It only chooses words and skips: no
+/// Then [`built_for`] asks rustc. It only chooses the words of the failure: no
 /// row that fails without the guard reads it.
 fn built_into(exe: &Path) -> Option<(PathBuf, Option<String>)> {
     let above = exe.parent()?.parent()?.parent()?;
@@ -117,10 +116,3 @@ fn this_run_is_behind_the_guard_where_one_was_asked_for() {
         panic!("{}", why_no_guard(&found, target.as_deref(), config.ok().as_deref()));
     }
 }
-
-// --- gh, refused beside claude (#1346) ---
-//
-// The panel starts `gh` by PATH to read PRs, issues and CI (#1000). A test that
-// reached the developer's gh would call GitHub with their login.
-
-// --- the caller's tmux session, cleared for a test binary (#1066) ---

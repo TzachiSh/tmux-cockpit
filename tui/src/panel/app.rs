@@ -493,12 +493,6 @@ impl App {
         self.view = View::Steps { label, items, sel, done };
     }
 
-    /// Back where ^Z left it. Nothing is inserted or sent: the draft and the
-    /// reply wait for a key, and the first view gets the resume's tap guard.
-    pub fn unhide(&mut self, h: Hidden) {
-        self.unhide_in(h, None);
-    }
-
     /// The hidden panel `--resume <state> --last hidden` names, back where ^Z left it,
     /// with the work folder cockpit-panel kept beside the state as `<state>.wd` (#1344);
     /// or a note on why it was dropped. `now` is unix seconds, for the state's age.
@@ -517,8 +511,9 @@ impl App {
         }
     }
 
-    /// [`App::unhide`], `was` being the work folder the panel was hidden on, as
-    /// cockpit-panel kept it beside the state (#1344), when it kept one.
+    /// Back where ^Z left it, `was` being the work folder the panel was hidden on, as
+    /// cockpit-panel kept it beside the state (#1344), when it kept one. Nothing is inserted or
+    /// sent: the draft and the reply wait for a key, and the first view gets the resume's tap guard.
     pub fn unhide_in(&mut self, h: Hidden, was: Option<&str>) {
         // as in a steps resume: the wrapper's guard checks what it was written for
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
@@ -1463,13 +1458,6 @@ impl App {
     /// The system prompt, the user prompt and the model for the pending call.
     pub fn request_parts(&self) -> Option<(String, String, String)> {
         self.request_noted().map(|(parts, ..)| parts)
-    }
-
-    /// [`App::request_parts`], and for a write or an Explain (#1405) the
-    /// [`prompts::files_hash`] of the prompt files this same call read, so a file
-    /// edited after it does not change the hash (#711). `None` for any other flow.
-    pub fn request_hashed(&self) -> Option<((String, String, String), Option<String>)> {
-        self.request_noted().map(|(parts, _, hash)| (parts, hash))
     }
 
     /// [`App::request_parts`], why a prompt override was not used, and the hash.
