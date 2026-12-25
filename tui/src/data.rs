@@ -3192,7 +3192,8 @@ pub enum BgTree {
 /// #2838: whether the claude in the pane whose process is `pane_pid` still runs a background
 /// command: a process under it, to [`proc_tree`]'s depth, that leads its own session (its stat's
 /// session, [`agents::stat_field`] 3, is its own pid), as a shell Claude Code backgrounds or a
-/// command monitor does; its MCP servers and helpers stay in its session. The claude is the one
+/// command monitor does; its MCP servers and helpers stay in its session. One that ended and that
+/// its claude has not reaped yet (state Z) runs nothing. The claude is the one
 /// [`tree_claude`] finds in the same walk the pane's tree takes, so its pid is read fresh, never
 /// taken from an option such as `@cockpit_claude_pid` (AGENTS.md's rule for a published pid), and
 /// it is only read, never signalled. Linux's /proc alone, under [`agents::proc_root`]: no claude
@@ -3215,10 +3216,12 @@ fn bg_under(root: &std::path::Path, claude: &str) -> BgTree {
         let Ok(stat) = std::fs::read_to_string(root.join(p).join("stat")) else {
             return BgTree::CannotTell(format!("the stat of process {p} under its claude cannot be read"));
         };
-        match agents::stat_field(&stat, 3) {
-            Some(s) if s == p => n += 1,
-            Some(_) => {}
-            None => return BgTree::CannotTell(format!("the stat of process {p} under its claude names no session")),
+        // an ended process its claude has not reaped yet, state Z, runs nothing
+        match (agents::stat_field(&stat, 0), agents::stat_field(&stat, 3)) {
+            (Some("Z"), _) => {}
+            (_, Some(s)) if s == p => n += 1,
+            (_, Some(_)) => {}
+            (_, None) => return BgTree::CannotTell(format!("the stat of process {p} under its claude names no session")),
         }
     }
     if n == 0 { BgTree::None } else { BgTree::Running(n) }
@@ -4939,12 +4942,12 @@ mod tests {
         assert_eq!(bg_at(&r, "10"), BgTree::None);
     }
 
-    /// #2838: a claude with several processes under it, an MCP server and a hook with a child of
-    /// its own, none of them leading a session, runs no background command, as most idle claudes
-    /// read on a real box.
+    /// #2838: a claude with several processes under it, an MCP server with a child of its own and
+    /// a hook, all in the claude's session and none of them leading one, runs no background command,
+    /// as most idle claudes read on a real box.
     #[test]
     fn bg_under_counts_none_among_several_that_lead_no_session() {
-        let r = fake_proc(&[("10", &["11 12 "]), ("11", &[""]), ("12", &["13 "]), ("13", &[""])]);
+        let r = fake_proc(&[("10", &["11 12 "]), ("11", &["13 "]), ("12", &[""]), ("13", &[""])]);
         fake_stat(&r, &[("10", "9"), ("11", "9"), ("12", "9"), ("13", "9")]);
         assert_eq!(bg_at(&r, "10"), BgTree::None);
     }
@@ -4956,6 +4959,15 @@ mod tests {
         let r = fake_proc(&[("10", &["11 12 "]), ("11", &[""]), ("12", &["13 "]), ("13", &[""])]);
         fake_stat(&r, &[("10", "9"), ("11", "11"), ("12", "9"), ("13", "13")]);
         assert_eq!(bg_at(&r, "10"), BgTree::Running(2));
+    }
+
+    /// #2838: a background command that ended, a zombie its claude has not reaped yet, runs nothing.
+    #[test]
+    fn bg_under_counts_no_zombie() {
+        let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);
+        fake_stat(&r, &[("10", "9")]);
+        std::fs::write(r.join("11/stat"), "11 (sleep) Z 10 11 11 0 -1 0\n").unwrap();
+        assert_eq!(bg_at(&r, "10"), BgTree::None);
     }
 
     /// #2838: a claude with no children file, or one gone mid-walk, cannot be told about.

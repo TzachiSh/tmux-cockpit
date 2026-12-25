@@ -504,15 +504,19 @@ hook state says whether one still runs. Right before the restart, after the swit
 auto mode reads the claude's processes in /proc: the claude is the first one in the pane's process
 tree, as for a resume, and each process under it that leads its own session is a background
 command. A shell Claude Code backgrounds and a command monitor do. Its MCP servers and helpers stay
-in its session. Such a command survives the restart, but claude loses track of it, so the pane
-stays, and the log says why: `... was not restarted under <b>: a background command it started is
-still running (1), and a restart would lose track of it; auto mode restarts no pane whose claude
+in its session, and one that ended and that its claude has not reaped yet runs nothing. Such a
+command survives the restart, but claude loses track of it, so the pane stays, and the log says
+why: `... was not restarted under <b>: a background command it started is still running (1), and
+a restart would lose track of it; auto mode restarts no pane whose claude
 may still run a background command, and m restarts it by hand`. A pane whose processes cannot be
 read stays too, with `cannot tell whether a background command it started still runs: <why>`:
 no claude in its tree, a process list or stat that cannot be read. A background subagent or a
 WebSocket monitor runs no process of its own, so this read does not see one. A subagent holds the
 pane already (above). A move through the account mod restarts nothing and reads no processes, and
-neither does the switch by hand.
+neither does the switch by hand. Nothing runs auto mode again when such a command ends: no hook
+fires at a background shell's end, and the poller ends a hold (#1565) only for the task ids a
+`Stop` held, which a turn that failed on its limit leaves none of. The pane waits for its claude's
+next turn end, or the account's next closing edge.
 
 Some gaps stay. A background command started after auto mode reads the claude's processes and
 before tmux restarts the pane is not seen. A key pressed after the call reads the mark and before

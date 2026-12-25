@@ -30705,6 +30705,11 @@ printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'k=${ANTHROPIC_A
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
+# #2838: auto mode's restart reads the pane's claude by its process name in /proc, which exec -a
+# leaves as the command's own, so a pane auto mode restarts runs SUITE_PANE's command through a
+# link named claude: its process is then named claude too.
+ln -s "$(command -v "$(printf '%s\n' "$SUITE_PANE" | sed -n 's/^exec -a claude \([^ ]*\).*/\1/p')")" "$aswd/claude"
+aswpane=$(printf '%s\n' "$SUITE_PANE" | sed "s|^exec -a claude [^ ]*|exec -a claude $(tq "$aswd/claude")|")
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/2"
 # The folder reaches each pane's shell in the server's environment, never in its command string.
@@ -30866,7 +30871,7 @@ is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" 
 ASWO="cockpit-aswo-$$"; SOCKS="$SOCKS $ASWO"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/3"
-"$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
+"$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $aswpane" \; \
     set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
     set -p -t "$aswp" @cockpit_bill_mod loaded \; \
     set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' \; \
@@ -30912,9 +30917,10 @@ cat > "$aswd/flip-tmux" <<ASWEOF
 exec $(tq "$TMUX_REAL") "\$@"
 ASWEOF
 chmod +x "$aswd/flip-tmux"
-# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7
+# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7,
+# running ASW_CMD when set, else aswpane
 asw_mark() {
-    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
+    "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; ${ASW_CMD:-$aswpane}" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
         set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
         set -p -t "$aswp" @cockpit_bill_mod loaded \; \
@@ -30936,11 +30942,15 @@ asw_kept() {
 # flip-tmux writing that option as that value when given: its pid kept or not, then the log's
 # last line after its time
 asw_draft() {
-    local was
     asw_mark "$1"
+    asw_auto "${@:2}"
+}
+# [option value]: asw_draft on the pane as it is, with no new process
+asw_auto() {
+    local was
     was=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
     env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" COCKPIT_LOG="$aswd/log" \
-        ${2:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$2" ASW_FV="$3"} TMUX="$SOCKDIR/$ASW,0,0" \
+        ${1:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$1" ASW_FV="$2"} TMUX="$SOCKDIR/$ASW,0,0" \
         "$COCKPIT_TUI_BIN" accounts auto "$aswp" \
         >/dev/null 2>&1
     asw_kept "$was"
@@ -30963,6 +30973,43 @@ is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane
 is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
     "$(asw_draft '0 7:7' @panestate running)"
+# #2838: auto mode restarts no pane whose claude still runs a background command, read in the real
+# /proc: the pane's shell starts a sleep in a session of its own, as Claude Code's backgrounded
+# shell is, writes its pid to bgpid and becomes the claude, whose child the sleep stays. Then that
+# child is stopped, which this test started and checks first (a sleep, its own session's leader, the
+# claude's child), and auto mode restarts the pane. The sleep ends after 300 s on its own whatever
+# happens here. The claude reaps no child, so the stopped one stays a zombie under it, which runs
+# nothing.
+aswbgrule="; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand"
+rm -f "$aswd/bgpid"
+is "#2838: auto mode restarts no pane whose claude still runs a background command, and logs why" \
+    "kept|$aswleft a background command it started is still running (1), and a restart would lose track of it$aswbgrule" \
+    "$(ASW_CMD="setsid sleep 300 & printf '%s\n' \$! > $(tq "$aswd/bgpid"); $aswpane" asw_draft '0 7:7')"
+aswbg=$(cat "$aswd/bgpid" 2>/dev/null)
+aswbgp=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+# the state of aswbg while it is still that sleep, the claude's child leading its own session, else gone
+asw_bgstate() {
+    local s
+    s=$(cat "/proc/$aswbg/stat" 2>/dev/null) && [ "$(cat "/proc/$aswbg/comm" 2>/dev/null)" = sleep ] ||
+        { echo gone; return; }
+    # shellcheck disable=SC2086  # the stat's fields after the comm, one word each
+    set -- ${s##*) }
+    if [ "$2" = "$aswbgp" ] && [ "$4" = "$aswbg" ]; then echo "$1"; else echo gone; fi
+}
+case $aswbg in
+    '' | *[!0-9]*) ;;
+    *) case $(asw_bgstate) in [RSD]) kill "$aswbg" 2>/dev/null ;; esac ;;
+esac
+until_out '[Zg]*' asw_bgstate >/dev/null
+aswgot=$(asw_auto)
+aswrow="#2838: once that background command has ended, auto mode restarts the pane"
+case $aswgot in
+    "restarted|accounts auto $aswp: "*" moved from 3 to main: 3 closed "*", restarted: "*) ok "$aswrow" ;;
+    *) bad "$aswrow" "restarted|accounts auto $aswp: ... moved from 3 to main: 3 closed ..., restarted: ..." \
+            "$aswgot" ;;
+esac
+unset -f asw_bgstate
+unset aswbg aswbgp aswgot aswbgrule
 # #2673: m asks when a restart could lose unsent or queued text, and so does accounts switch by hand. On a
 # mark of 1 it restarts nothing and says how to restart anyway, before it asks claude for a login.
 # With --yes it restarts. A mark that turns 1 before the restart's own tmux call leaves the pane.
