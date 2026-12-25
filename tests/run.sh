@@ -43959,7 +43959,7 @@ cqland() {
     shift 3
     while [ $((n += 1)) -le 3 ]; do
         cqt "$@"
-        got=$(cqt display -p -t "$CQP" "$f") && [ "$got" = "$want" ] && return 0
+        got=$(cqread "$f") && [ "$got" = "$want" ] && return 0
     done
     echo "setup $name did not land in 3 tries: got [$got]"
     return 1
@@ -44456,10 +44456,13 @@ if cqg=$(cqland "of the account-auto stand-in" \
     set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") 0"); then
 cqreset running =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQW=$(awk 'index($0, "@panestate done") { print $1 + 1; exit }' "$CQD/inv")
-: > "$CQD/auto"
+: > "$CQD/auto"; cqsl=""
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqreset running =/b "" ""; cqt set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j"
+    cqreset running =/b "" ""
+    # the J's stand-in through cqland: lost once, the last J's would log that J twice
+    cqg=$(cqland "of the account-auto stand-in at J=$j" '#{@cockpit_state_cmd}' "$(tq "$CQD/autocmd") $j" \
+        set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j") || { cqsl=$cqg; break; }
     # bare, not through cqstep: a run made again would log this J twice and red the dup check
     cqat "$j" cqE
 done
@@ -44470,7 +44473,8 @@ for _ in $(seq 1 20); do
 done
 cqdup=$(sort "$CQD/auto" | uniq -d | paste -sd' ')
 is "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" \
-    "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup"
+    "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup${cqsl:+, $cqsl}"
+unset cqsl
 else bad "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" "$cqg"; fi
 cqt set -gu @cockpit_plugin_review-gate \; set -gu @cockpit_switch \; set -gu @cockpit_state_cmd
 fi
@@ -44646,7 +44650,7 @@ cqgone() {
         '|needs-input|7|' set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
         \; set -g @cockpit_fleet_nb 7 \; set -gu @cockpit_cfg_any) || { printf '%s\n' "$g"; return 1; }
     cqhook "$1" %999999 "$2" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
-    cqt display -p -t "$CQP" '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}'
+    cqread '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}'
 }
 is "#2112: a SessionEnd's hook of a pane that is gone writes nothing" "7|needs-input|" \
     "$(cqgone sub-end "$CQD/end.json")"
@@ -44669,14 +44673,16 @@ fi
 exec $(tq "$TMUX_REAL") "\$@"
 CQDROPEOF
 chmod +x "$CQD/drop"
-cqt set -p -t "$CQP" @panestate running \; set -gu @cockpit_fleet_nb
-echo once > "$CQD/cut"; : > "$CQD/sets"
-cqg=$(CQSTAND=$CQD/drop cqgone sub-end "$CQD/end.json")
-is "#2861: a gone pane's setup the clock cuts once is set again and the row reads 7|needs-input|" \
+: > "$CQD/sets"
+cqg=$(cqland "of a running pane with no fleet sum" '#{@panestate}|#{@cockpit_fleet_nb}' 'running|' \
+    set -p -t "$CQP" @panestate running \; set -gu @cockpit_fleet_nb) &&
+    { echo once > "$CQD/cut"; cqg=$(CQSTAND=$CQD/drop cqgone sub-end "$CQD/end.json"); }
+is "#2861: a gone pane's setup the clock cuts once is set again and the row reads its set values" \
     "7|needs-input|, 2 sets" "$cqg, $(grep -c . "$CQD/sets") sets"
-cqt set -p -t "$CQP" @panestate running \; set -gu @cockpit_fleet_nb
-echo all > "$CQD/cut"; : > "$CQD/sets"
-cqg=$(CQSTAND=$CQD/drop cqgone sub-end "$CQD/end.json")
+: > "$CQD/sets"
+cqg=$(cqland "of a running pane with no fleet sum" '#{@panestate}|#{@cockpit_fleet_nb}' 'running|' \
+    set -p -t "$CQP" @panestate running \; set -gu @cockpit_fleet_nb) &&
+    { echo all > "$CQD/cut"; cqg=$(CQSTAND=$CQD/drop cqgone sub-end "$CQD/end.json"); }
 is "#2861: a gone pane's setup the clock cuts at every try ends the row in its own words, no hook run" \
     "setup cqgone did not land in 3 tries: got [|running||], 3 sets" "$cqg, $(grep -c . "$CQD/sets") sets"
 rm -f "$CQD/drop" "$CQD/cut" "$CQD/sets"
