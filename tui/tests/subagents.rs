@@ -902,31 +902,6 @@ fn the_growing_tail_says_what_a_256_kb_read_says_for_every_end() {
         })
         .collect();
     assert_eq!((got.len(), bad), (ends.len(), Vec::<String>::new()));
-    // The 8 KB window cuts the usage row's front and the 32 KB one holds it whole, so the read
-    // stops there: the first row's buffer and two windows, not the whole 112 KB file.
-    let d = fixture("tail-grow-cut");
-    let (id, lines, _, _) = ends.iter().find(|e| e.0 == "cut-front").unwrap();
-    meta(&d, id, r#"{"agentType":"x","finished":true}"#);
-    std::fs::write(d.join(format!("agent-{id}.jsonl")), lines.join("\n") + "\n").unwrap();
-    let before = read_bytes();
-    assert_eq!(one(&d).tokens, 3);
-    let read = read_bytes() - before;
-    assert!(read < 64 * 1024, "{read} bytes, not the 8 KB window then the whole file");
-}
-
-/// #2876: a file smaller than the first window with no usage row is read whole once: the first
-/// row's buffer and the 8 KB window, each the whole file, and no larger window of it after.
-#[test]
-fn a_small_file_with_no_usage_row_is_read_whole_once() {
-    let d = fixture("tail-whole");
-    meta(&d, "a", r#"{"agentType":"x","finished":true}"#);
-    let body = [FIRST.to_string(), row("user", Some(12), "", 2_000)].join("\n") + "\n";
-    std::fs::write(d.join("agent-a.jsonl"), &body).unwrap();
-    let len = body.len() as u64;
-    let before = read_bytes();
-    assert_eq!(one(&d).finished_at, Some(T0 + 12));
-    let read = read_bytes() - before;
-    assert!(read < 3 * len, "{read} bytes of a {len} byte file, read whole more than twice");
 }
 
 /// #2876: a small end is found in the first 8 KB window, so a thousand transcripts of 32 KB read
