@@ -72,6 +72,9 @@ pub(super) enum PaneFate {
     /// In a window that is there; `missing` is the session id (8 chars) of its Claude Code that
     /// the live window does not hold.
     There { missing: Option<String> },
+    /// In a window that is there, its Claude Code, session id `id` (8 chars), run by the claude
+    /// of live pane `at`, by its argv: its pane holds no session id yet ([`unmarked`], #2859).
+    Resumed { id: String, at: String },
 }
 
 /// Every saved window and pane, and what a restore does with each.
@@ -167,24 +170,48 @@ fn split(at: &[u32]) -> String {
     format!("its claudes run in windows {list} of the session, so which one it is cannot be told")
 }
 
-/// The panes of `win`, a window that is there at `index`: one whose Claude Code no live pane of
-/// it runs is `missing`.
+/// The panes of `win`, a window that is there at `index`: one whose Claude Code a live pane of it
+/// runs by its argv alone is [`PaneFate::Resumed`] ([`unmarked`], #2859), and one whose Claude
+/// Code no live pane of it runs is `missing`.
 fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
+    let panes: Vec<&LayoutPane> = live.iter().filter(|p| p.session == win.session && p.window == index).collect();
     // the sessions the window's claudes run (`LayoutPane::claude_session`, #2048)
-    let held: Vec<&str> = live
-        .iter()
-        .filter(|p| p.session == win.session && p.window == index)
-        .filter_map(|p| p.claude_session.as_deref())
-        .collect();
+    let held: Vec<&str> = panes.iter().filter_map(|p| p.claude_session.as_deref()).collect();
     for p in &mut win.panes {
         if let Run::Claude { id: Some(id), .. } = &p.run
             && !held.contains(&id.as_str())
         {
-            p.fate = PaneFate::There {
-                missing: Some(short(id).to_string()),
+            p.fate = match panes.iter().find(|l| unmarked(l) == Some(id.as_str())) {
+                Some(l) => PaneFate::Resumed {
+                    id: short(id).to_string(),
+                    at: l.id.clone(),
+                },
+                None => PaneFate::There {
+                    missing: Some(short(id).to_string()),
+                },
             };
         }
     }
+}
+
+/// #2859: the conversation live pane `p` runs, for a restore's match: its session id
+/// ([`LayoutPane::claude_session`]), else the one its argv resumes ([`unmarked`]).
+fn conversation(p: &LayoutPane) -> Option<&str> {
+    p.claude_session.as_deref().or_else(|| unmarked(p))
+}
+
+/// #2859: the conversation the claude of live pane `p` resumes by its argv, `--resume <id>` or
+/// `--resume=<id>` (`super::pass_again`), while the pane holds no session id: a claude this or an
+/// earlier restore started, whose SessionStart hook has not marked its pane yet, so a second
+/// restore does not resume its conversation again. Once the pane holds a session id the argv is
+/// not read: after a `/clear` it still names the conversation before. The limit: a claude whose
+/// hooks are off and that was moved to another conversation still counts as the one its argv
+/// names.
+fn unmarked(p: &LayoutPane) -> Option<&str> {
+    let (crate::data::Runs::Claude(Some(argv)), None) = (&p.runs, &p.claude_session) else {
+        return None;
+    };
+    super::pass_again(argv.split_first()?.1).ok()?.resumes
 }
 
 /// Save `save` from `dir`: `latest`, the newest, or a name the folder holds. A name is matched
@@ -239,7 +266,8 @@ fn pane_fate(
         running = w
             .running(id)
             .map_err(|e| format!("{target}, claude {}: whether it runs cannot be told: {e}", short(id)))?
-            .or_else(first);
+            .or_else(first)
+            .or_else(|| live.iter().find(|l| unmarked(l) == Some(id)).map(|l| l.id.clone()));
     }
     let folder = match (&running, &mut p.run) {
         (
@@ -1302,6 +1330,10 @@ fn lines(p: &Plan, done: bool) -> String {
                     fail += 1;
                     format!("{}: {} ({}){read}", word("fail", "failed"), escaped(why), what(&pane.run))
                 }
+                PaneFate::Resumed { id, at } => {
+                    there += 1;
+                    format!("already there, claude {} runs in {at}", flag_word(id))
+                }
                 PaneFate::There { missing } => {
                     there += 1;
                     missing.as_ref().map_or("already there".into(), |id| {
@@ -1399,7 +1431,7 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
 /// The fate of each of one session's saved windows against the live panes, in the save's order.
 /// A window named by hand matches by its name wherever it is. One tmux names (`auto_name`) whose
 /// panes ran Claude Code matches the live window that runs one of their sessions
-/// ([`LayoutPane::claude_session`]) wherever it is (#2453), and with two it is
+/// ([`conversation`]) wherever it is (#2453), and with two it is
 /// [`WindowFate::Split`]. With none anywhere, its claudes exited: it is the live window at its
 /// index when no claude runs in that one, and else it is added. One whose claude runs in a live
 /// window matched already, as a pane joined to another window, is added. One tmux names with no
@@ -1440,7 +1472,7 @@ fn session_fates(session: &str, saved: &[SavedWindow], live: &[LayoutPane]) -> R
                 let runs: BTreeSet<u32> = live
                     .iter()
                     .filter(|p| p.session == session)
-                    .filter(|p| p.claude_session.as_ref().is_some_and(|s| w.ids.contains(s)))
+                    .filter(|p| conversation(p).is_some_and(|s| w.ids.iter().any(|i| i == s)))
                     .map(|p| p.window)
                     .collect();
                 let at: Vec<u32> = runs.iter().copied().filter(|i| !taken.contains(i)).collect();
@@ -1758,14 +1790,62 @@ mod tests {
             fates(&s, &[live("s", 0, "zsh", true), runs(1, ID2)]),
             [("s".into(), 1, add(2, Some(("2.1.318", false)), false))]
         );
-        // a claude whose session id its pane holds not, as one just started, is a claude too
-        let unmarked = LayoutPane {
-            runs: Runs::Claude(None),
-            ..live("s", 1, "2.1.318", true)
+        // #2859: a claude whose session id its pane holds not, as one just started, runs the
+        // conversation its argv resumes: another one's, or none read, is another claude there
+        for argv in [Some(&["claude", "--resume", ID2][..]), None] {
+            assert_eq!(
+                fates(&s, &[live("s", 0, "zsh", true), resuming(1, argv)]),
+                [("s".into(), 1, add(2, Some(("2.1.318", false)), false))],
+                "{argv:?}"
+            );
+        }
+    }
+
+    /// A live pane of session s's window `w` whose claude runs `argv`, `None` where it cannot be
+    /// read, and whose pane holds no session id, as before its SessionStart hook ran.
+    fn resuming(w: u32, argv: Option<&[&str]>) -> LayoutPane {
+        LayoutPane {
+            runs: Runs::Claude(argv.map(|a| a.iter().map(|s| s.to_string()).collect())),
+            ..live("s", w, "2.1.318", true)
+        }
+    }
+
+    /// #2859: a restore made the window and its claude runs with `--resume`, but its hook has not
+    /// marked its pane: the live window that runs it is the saved one, wherever it is, and a second
+    /// restore does not add it again and resume the conversation twice.
+    #[test]
+    fn a_claude_its_hook_has_not_marked_runs_the_conversation_its_resume_flag_names() {
+        let s = save(json!([{ "name": "s", "windows": [ran(1, &[ID])] }]));
+        let argv = ["claude", "--add-dir", "/d", "--resume", ID];
+        assert_eq!(
+            fates(&s, &[live("s", 1, "zsh", true), resuming(3, Some(&argv[..]))]),
+            [("s".into(), 1, WindowFate::There { index: 3 })]
+        );
+    }
+
+    /// #2859: `--resume=<id>` names it too.
+    #[test]
+    fn a_claude_its_hook_has_not_marked_runs_the_conversation_its_resume_value_names() {
+        let s = save(json!([{ "name": "s", "windows": [ran(1, &[ID])] }]));
+        let argv = format!("--resume={ID}");
+        assert_eq!(
+            fates(&s, &[live("s", 1, "zsh", true), resuming(3, Some(&["claude", argv.as_str()][..]))]),
+            [("s".into(), 1, WindowFate::There { index: 3 })]
+        );
+    }
+
+    /// #2859: once its hook marked the pane, its session id rules and the argv is not read: after a
+    /// `/clear` the argv still names the conversation before.
+    #[test]
+    fn a_claude_its_hook_marked_runs_its_session_not_the_one_its_argv_names() {
+        let s = save(json!([{ "name": "s", "windows": [ran(1, &[ID])] }]));
+        let cleared = LayoutPane {
+            claude_session: Some(ID2.into()),
+            ..resuming(3, Some(&["claude", "--resume", ID][..]))
         };
         assert_eq!(
-            fates(&s, &[live("s", 0, "zsh", true), unmarked]),
-            [("s".into(), 1, add(2, Some(("2.1.318", false)), false))]
+            fates(&s, &[live("s", 1, "zsh", true), cleared]),
+            [("s".into(), 1, WindowFate::There { index: 1 })]
         );
     }
 
@@ -4146,6 +4226,73 @@ mod tests {
         }]);
         let lines = go(&w, &["plan", "latest"]).unwrap();
         assert_eq!(lines.lines().next(), Some("s:0.0  already there"), "{lines}");
+    }
+
+    /// #2859: in a window that is there, a claude its hook has not marked yet runs the saved
+    /// conversation by its argv: the pane's line names the live pane it runs in. Once the hook
+    /// marked the pane with another session, as after a `/clear`, the argv is not read.
+    #[test]
+    fn a_window_there_names_the_pane_whose_argv_resumes_its_claude() {
+        let (_t, w, r) = rig("unmarked", &[]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let unmarked = LayoutPane {
+            runs: Runs::Claude(Some(["claude", "--resume", ID].map(String::from).to_vec())),
+            ..live("s", 0, "api", false)
+        };
+        *w.panes.borrow_mut() = Some(vec![unmarked.clone()]);
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [{ "index": 0, "name": "api", "auto_name": false, "layout": LAY2, "panes": [
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] }] }]),
+        );
+        let lines = go(&w, &["plan", "latest"]).unwrap();
+        assert_eq!(
+            lines.lines().next(),
+            Some("s:0.0  already there, claude 0b5e7c1a runs in %0"),
+            "{lines}"
+        );
+        *w.panes.borrow_mut() = Some(vec![LayoutPane {
+            claude_session: Some(ID2.into()),
+            ..unmarked
+        }]);
+        let lines = go(&w, &["plan", "latest"]).unwrap();
+        assert_eq!(
+            lines.lines().next(),
+            Some("s:0.0  already there, no claude 0b5e7c1a in it"),
+            "{lines}"
+        );
+    }
+
+    /// #2859: a saved window whose claude runs, by its argv alone, in a pane joined to a live
+    /// window another saved window matched is added, and its pane is a shell: its conversation
+    /// runs in that live pane already, and is not resumed twice.
+    #[test]
+    fn a_pane_whose_claude_runs_by_its_argv_in_another_window_is_a_shell() {
+        let (_t, w, r) = rig("joinedargv", &[ID2]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let first = LayoutPane {
+            runs: Runs::Claude(None),
+            claude_session: Some(ID.into()),
+            ..live("s", 0, "2.1.318", true)
+        };
+        let joined = LayoutPane {
+            pane: 1,
+            id: "%1".into(),
+            runs: Runs::Claude(Some(["claude", "--resume", ID2].map(String::from).to_vec())),
+            ..live("s", 0, "2.1.318", true)
+        };
+        *w.panes.borrow_mut() = Some(vec![first, joined]);
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 0, "name": "2.1.318", "auto_name": true, "layout": LAY2, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] },
+                { "index": 1, "name": "2.1.318", "auto_name": true, "layout": LAY2, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))) ] } ] }]),
+        );
+        let lines = go(&w, &["plan", "latest"]).unwrap();
+        let shell = format!("s:1.0  already running in %1: claude 1c2d3e4f, a shell in {b}\n");
+        assert!(lines.contains(&shell), "{lines}");
     }
 
     #[test]

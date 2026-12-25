@@ -779,6 +779,9 @@ struct PassAgain<'a> {
     /// Each JSON value of `--settings` in `args`, which a restore tests as it tests a settings
     /// file (`restore::check_flags`, #2008).
     settings_json: Vec<&'a str>,
+    /// The value of `--resume`, as `--resume=<id>` or the word after `--resume` when that is no
+    /// flag, which a restore reads as the conversation a claude runs (`restore::unmarked`, #2859).
+    resumes: Option<&'a str>,
 }
 
 /// A path that a flag was given.
@@ -877,6 +880,9 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         let kind = match rule {
             Rule::Pass(kind) => kind,
             Rule::Drop(note) => {
+                if flag == "--resume" {
+                    pass.resumes = inline.or_else(|| it.peek().copied().filter(|v| !is_flag(v)));
+                }
                 let bypass = flag == "--permission-mode" && values == [BYPASS];
                 let note = if bypass { Some(BYPASS) } else { note };
                 if let Some(note) = note.filter(|note| !pass.left_out.iter().any(|n| n == note)) {
@@ -1834,6 +1840,7 @@ mod tests {
             session: session.into(),
             window,
             window_name: format!("w{window}"),
+            id: format!("%{}", window * 10 + pane),
             layout: format!("lay{window}"),
             auto_name: true,
             pane,

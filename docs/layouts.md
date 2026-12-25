@@ -759,6 +759,14 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   of that window runs now is named, `no claude <id8> in it`. Only a pane whose claude runs that
   session counts, by `data::session_runs` (#2048): a pane's `@cockpit_session` outlives its
   Claude Code, and one that is no session id names no session.
+- **A claude whose pane holds no session id yet**, as one a restore started before its
+  SessionStart hook ran, runs the conversation its argv resumes, `--resume <id>` or
+  `--resume=<id>` (`layout::restore::unmarked`, #2859). So a second restore does not resume it
+  again: its window matches as below, and its pane is
+  `already there, claude <id8> runs in <pane>`, the live pane's id, such as `%7`. Once the pane
+  holds a session id, the argv is not read: after a `/clear` it still names the conversation
+  before. The limit: a claude with its hooks off that was moved to another conversation still
+  counts as the one its argv names.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now. Not live, it is added at its saved index, or at the
   first free one above when another window holds it.
@@ -894,8 +902,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 
   They are checked once, as the plan is made. A path or a settings file can still change
   before its Claude Code starts.
-- **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
-  that an earlier pane of the same restore starts, is not started again: that pane is a shell in
+- **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`, or a
+  claude's argv while its pane holds no session id, #2859), or that an earlier pane of the same
+  restore starts, is not started again: that pane is a shell in
   its own folder, `already running in <pane>`. The save's `dir`, account, transcript and flags are
   not needed for it, so a session with no `@cockpit_resume_dir` still gets its shell. A window
   that is there uses none of them either. When whether it runs cannot be told, the plan is
