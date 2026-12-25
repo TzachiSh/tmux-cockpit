@@ -4915,7 +4915,7 @@ mod tests {
     }
 
     /// #2838: [`bg_under`] on `root`, which it then removes.
-    fn bg_of(root: &std::path::Path, claude: &str) -> BgTree {
+    fn bg_at(root: &std::path::Path, claude: &str) -> BgTree {
         let r = bg_under(root, claude);
         std::fs::remove_dir_all(root).unwrap();
         r
@@ -4927,7 +4927,7 @@ mod tests {
     fn bg_under_counts_no_child_in_its_claudes_session() {
         let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);
         fake_stat(&r, &[("10", "10"), ("11", "10")]);
-        assert_eq!(bg_of(&r, "10"), BgTree::None);
+        assert_eq!(bg_at(&r, "10"), BgTree::None);
     }
 
     /// #2838: a child that leads its own session, as a backgrounded shell or a command monitor does,
@@ -4936,7 +4936,7 @@ mod tests {
     fn bg_under_counts_each_process_that_leads_its_own_session() {
         let r = fake_proc(&[("10", &["11 12 "]), ("11", &[""]), ("12", &["13 "]), ("13", &[""])]);
         fake_stat(&r, &[("10", "9"), ("11", "11"), ("12", "9"), ("13", "13")]);
-        assert_eq!(bg_of(&r, "10"), BgTree::Running(2));
+        assert_eq!(bg_at(&r, "10"), BgTree::Running(2));
     }
 
     /// #2838: a claude with no children file, or one gone mid-walk, cannot be told about.
@@ -4944,7 +4944,7 @@ mod tests {
     fn bg_under_cannot_tell_without_a_children_file() {
         let r = fake_proc(&[("11", &[""])]);
         assert_eq!(
-            bg_of(&r, "10"),
+            bg_at(&r, "10"),
             BgTree::CannotTell("the processes under its claude cannot be read".into())
         );
     }
@@ -4956,11 +4956,11 @@ mod tests {
         let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);
         fake_stat(&r, &[("10", "10")]);
         let why = "the stat of process 11 under its claude cannot be read";
-        assert_eq!(bg_of(&r, "10"), BgTree::CannotTell(why.into()));
+        assert_eq!(bg_at(&r, "10"), BgTree::CannotTell(why.into()));
         let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);
         std::fs::write(r.join("11/stat"), "11 (x) S").unwrap();
         let why = "the stat of process 11 under its claude names no session";
-        assert_eq!(bg_of(&r, "10"), BgTree::CannotTell(why.into()));
+        assert_eq!(bg_at(&r, "10"), BgTree::CannotTell(why.into()));
     }
 
     #[test]
