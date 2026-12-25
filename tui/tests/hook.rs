@@ -2217,7 +2217,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
            [ -z \"$STUB_FAIL\" ] ;;\n\
          if-shell) st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
            case \"$5\" in\n\
-           *'#{{||:'*) case $st in done|error) ok=1 ;; esac ;;\n\
+           *'#{{m/r:^(done|error)$,#{{@panestate}}}}'*) case $st in done|error) ok=1 ;; esac ;;\n\
            *) w=$(printf '%s' \"$5\" | sed 's/.*#{{@panestate}},//; s/}}.*//'); [ \"$st\" != \"$w\" ] || ok=1 ;;\n\
            esac\n\
            [ -n \"$ok\" ] && [ \"$(cat '{d}/draft' 2>/dev/null || echo '0 4:5')\" = '0 4:5' ] || {{ echo cockpit-draft-left; exit 0; }}\n\
