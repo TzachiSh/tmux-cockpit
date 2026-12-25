@@ -1053,8 +1053,9 @@ from, with a box over it. The box says what the pane has in front now and gives 
 most five lines. A longer one is cut with the view's usual sign. The text is not lost on any key:
 
 - `y` sends it anyway. The wrapper reads the pane again first, and sends only when the pane
-  reads as the box said, with the same status, program in front, folder and claude. Otherwise a new
-  box replaces the old one. With a shell in front, a front tmux did not name, or a text of
+  reads as the box said. For a claude its hooks named that is the same claude, session and
+  program in front, and for any other pane the same command and folder. Otherwise a new box
+  replaces the old one. With a shell in front, a front tmux did not name, or a text of
   several lines for a program the confirm warns about (the same rule as a multi-line insert's
   confirm), the first `y` only arms the box and a second `y` sends. A send anyway from the
   steps comes back to the steps.

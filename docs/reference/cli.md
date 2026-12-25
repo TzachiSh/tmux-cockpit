@@ -413,8 +413,9 @@ front of the pane now, a tab and the text's line count, then the box's lines, wh
 in front now and give each reason. A pane that is gone gets no box, as the binary cannot open on
 it, and its text goes to a buffer as above. Esc and Enter go back to the view. `y` writes
 `anyway %N`, and the wrapper runs the checks again on the
-kept text and its kept basket. When the pane reads as the box said (the same status, program in
-front and folder) the text is sent, and otherwise a new box replaces the old. With a shell in
+kept text and its kept basket. When the pane reads as the box said, the text is sent, and
+otherwise a new box replaces the old. For a claude its hooks named that is the same claude,
+session and program in front, and for any other pane the same command and folder. With a shell in
 front, a front tmux did not name, or a text of several lines for a program the panel's confirm
 warns about, the first `y` only arms the box. A send anyway from the
 steps comes back to the steps. `c` writes `copy %N`, and the wrapper loads the text into a buffer

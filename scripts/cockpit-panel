@@ -262,8 +262,8 @@ act() {
         fi
         return 0
     fi
-    # a new send: the way out's word on the last one is not yet known
-    sent_ok=''
+    # a new send, a y included: the way out's word on the last one is not yet known
+    sent_ok='' copied_why=''
     if [ "$verb" = anyway ]; then
         anyway=1 verb=$kept_verb txt=$kept_txt bk=$kept_basket
     else

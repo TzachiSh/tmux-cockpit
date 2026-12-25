@@ -126,7 +126,8 @@ fn panel(args: &[String]) {
         }
         return;
     }
-    let Some(act) = a.action else { return };
+    // borrowed, as the view's body is read below for the .back file
+    let Some(act) = a.action.as_ref() else { return };
     // The text needs a file beside the action line; stdout has nowhere to put it.
     let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
         out::err_line(format_args!(
@@ -158,7 +159,7 @@ fn panel(args: &[String]) {
         }
         None => out::err_line("cockpit-tui: a refused send could not come back: too much to keep"),
     }
-    if let Err(e) = action::write_action(f, pane, &a.cap.cmd, &act) {
+    if let Err(e) = action::write_action(f, pane, &a.cap.cmd, act) {
         out::err_line(format_args!("cockpit-tui: cannot write the action: {e}"));
         std::process::exit(1);
     }
