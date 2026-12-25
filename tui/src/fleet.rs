@@ -710,20 +710,7 @@ fn accounts_switch(
             Way::Clear => break (next, Go::Clear),
             Way::Restart(why) => why,
         };
-        // #2671, #2673: a hand restart goes only on a person's yes to each thing it may lose, a
-        // background command the rule doubts and unsent text, and the refusal names each the yes
-        // does not cover
-        if let Asker::Person { yes } = by {
-            let doubt = doubt.filter(|_| !yes.background);
-            let look = if yes.text { None } else { Some(draft_read(pane)) };
-            let unsent = look.as_ref().and_then(|r| restart_asks(r.as_deref()));
-            if let Some(line) = yes_line(pane, yes, doubt, unsent.as_deref()) {
-                return Err(line.into());
-            }
-            state_seen = look
-                .flatten()
-                .and_then(|r| draft_fields(Some(r.as_str())).map(|(_, _, s)| s.to_string()));
-        }
+        state_seen = hand_yes(pane, by, doubt)?;
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
@@ -788,43 +775,7 @@ fn accounts_switch(
         Go::Restart { why, set, none, path, .. } => {
             let mut args = switch_args(pane, &next, &path, set, &crate::panel::request::claude_path(), &none)?;
             args.extend(crate::data::forget_claude(pane));
-            // #2673: auto mode's restart, and a hand one with no yes to unsent text, behind the
-            // draft gate
-            let gate = !matches!(by, Asker::Person { yes } if yes.text);
-            // auto mode, and a hand restart with no yes to the background, hold the restart to a
-            // turn that is over; one a person said yes to the background for, to the @panestate its
-            // look read, which a claude with no state or a cut turn holds too
-            let refused = |why: String| format!("{pane} was not restarted under {next}: {why}");
-            let want = match by {
-                Asker::Person { yes } if gate && yes.background => {
-                    Some(state_seen.as_deref().ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?)
-                }
-                _ => None,
-            };
-            if gate {
-                args = crate::data::when_no_draft(pane, &args, want).ok_or_else(|| {
-                    refused(format!(
-                        "its @panestate reads {:?}, which the draft gate cannot test",
-                        want.unwrap_or_default()
-                    ))
-                })?;
-            }
-            // #2673: the gate's call is an if-shell, and what tmux may still make of it is the restart
-            let said = launch(&args).map_err(|e| {
-                let e = match e {
-                    crate::data::WriteError::Late(_) if gate => crate::data::WriteError::Late("respawn-pane".into()),
-                    e => e,
-                };
-                Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane} under {next}")))
-            })?;
-            if gate && said.trim_end() == crate::data::LEFT {
-                let mark = draft_read(pane);
-                let why = match by {
-                    Asker::Auto => draft_left(mark.as_deref()),
-                    Asker::Person { yes } => hand_left(mark.as_deref(), want, yes),
-                };
-                return Err(format!("{pane} was not restarted under {next}: {why}").into());
-            }
+            gated_launch(pane, by, args, state_seen.as_deref(), &format!(" under {next}"))?;
             Ok(Moved {
                 said: format!("{pane} restarts under {next}, not through the account mod: {why}{also}"),
                 to: next,
@@ -834,6 +785,70 @@ fn accounts_switch(
             })
         }
     }
+}
+
+/// #2671, #2673: a hand restart goes only on a person's yes to each thing it may lose, a background
+/// command the rule doubts for `doubt` and unsent text, and the refusal names each the yes does not
+/// cover ([`yes_line`]). `Ok` with the @panestate the look at the draft mark read, which
+/// [`gated_launch`] holds a restart a person said yes to the background for to; `None` with no
+/// look, as for auto mode ([`Asker::Auto`]), which asks no yes, and a yes to unsent text.
+fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>) -> Result<Option<String>, String> {
+    let Asker::Person { yes } = by else {
+        return Ok(None);
+    };
+    let doubt = doubt.filter(|_| !yes.background);
+    let look = if yes.text { None } else { Some(draft_read(pane)) };
+    let unsent = look.as_ref().and_then(|r| restart_asks(r.as_deref()));
+    if let Some(line) = yes_line(pane, yes, doubt, unsent.as_deref()) {
+        return Err(line);
+    }
+    Ok(look
+        .flatten()
+        .and_then(|r| draft_fields(Some(r.as_str())).map(|(_, _, s)| s.to_string())))
+}
+
+/// #2673: tmux runs the restart `args` of `pane` for `by`, auto mode's restart, and a hand one with
+/// no yes to unsent text, behind the draft gate ([`when_no_draft`](crate::data::when_no_draft)).
+/// `state_seen` is [`hand_yes`]'s @panestate, and `under` follows "restarted" and "restart
+/// <pane>" in each refusal: ` under <account>` for the switch. `Err` when tmux refused or did not
+/// answer the call, and when the gate left the pane, with why ([`draft_left`], [`hand_left`]).
+fn gated_launch(pane: &str, by: Asker, mut args: Vec<String>, state_seen: Option<&str>, under: &str) -> Result<(), Unswitched> {
+    // #2673: auto mode's restart, and a hand one with no yes to unsent text, behind the
+    // draft gate
+    let gate = !matches!(by, Asker::Person { yes } if yes.text);
+    // auto mode, and a hand restart with no yes to the background, hold the restart to a
+    // turn that is over; one a person said yes to the background for, to the @panestate its
+    // look read, which a claude with no state or a cut turn holds too
+    let refused = |why: String| format!("{pane} was not restarted{under}: {why}");
+    let want = match by {
+        Asker::Person { yes } if gate && yes.background => Some(state_seen.ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?),
+        _ => None,
+    };
+    if gate {
+        args = crate::data::when_no_draft(pane, &args, want).ok_or_else(|| {
+            refused(format!(
+                "its @panestate reads {:?}, which the draft gate cannot test",
+                want.unwrap_or_default()
+            ))
+        })?;
+    }
+    // #2673: the gate's call is an if-shell, and what tmux may still make of it is the restart
+    let said = launch(&args).map_err(|e| {
+        let e = match e {
+            crate::data::WriteError::Late(_) if gate => crate::data::WriteError::Late("respawn-pane".into()),
+            e => e,
+        };
+        Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane}{under}")))
+    })?;
+    if gate && said.trim_end() == crate::data::LEFT {
+        let mark = draft_read(pane);
+        let why = match by {
+            Asker::Auto => draft_left(mark.as_deref()),
+            Asker::Person { yes } => hand_left(mark.as_deref(), want, yes),
+        };
+        return Err(format!("{pane} was not restarted{under}: {why}").into());
+    }
+    Ok(())
 }
 
 /// #2774: pane `pane`'s bill, its file and what the mod said, read back after the switch wrote
@@ -2206,15 +2221,11 @@ pub fn start_args(win: &str, name: &str, path: &str, dir: Option<&str>, claude: 
         .to_vec())
 }
 
-/// #1725: respawn-pane's arguments that restart `pane` under account `name`: `-k` ends what the
-/// pane runs, and [`start_line`] runs in its place, in `path` (`#` doubled, as tmux reads `-c`
-/// as a format). The pane keeps its id.
+/// #1725: respawn-pane's arguments that restart `pane` under account `name`: [`start_line`] in its
+/// place, in `path` ([`respawn_args`](crate::resume::respawn_args)).
 fn switch_args(pane: &str, name: &str, path: &str, dir: Option<&str>, claude: &str, none: &Path) -> Result<Vec<String>, String> {
     let run = start_line(name, path, dir, claude, none)?;
-    let at = crate::branch::fesc(path);
-    Ok(["respawn-pane", "-k", "-t", pane, "-c", at.as_str(), run.as_str()]
-        .map(String::from)
-        .to_vec())
+    Ok(crate::resume::respawn_args(pane, path, &run))
 }
 
 /// #1603: one line per account in `accounts`, a name and its folder as shown: its name and its
