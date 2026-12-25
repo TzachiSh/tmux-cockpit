@@ -222,6 +222,15 @@ files say: its badge counts none running, shows only a failure, in the meta
 role and dim, and its tree draws its running and idle subagents with `◌` and
 no age.
 
+The board draws its rows before it reads any subagent file (#2876). A thread
+of its own reads them after the first rows are drawn, one session at a time:
+the selected agent's first, then those that need you, then the rest, again
+after every fetch. Until an agent's read lands, its badge is `✦…` in the meta
+role, its tree has no line, a filter keeps it shown, and a done agent whose
+hook counted subagents at its last Stop is drawn running. A read that takes
+over 20 s is left to finish on its own: its agent keeps `✦…`, drawn by its
+own state, the other sessions go on, and the read is used when it lands.
+
 **Spent (#2673).** A pane that auto mode left on its closed account, as unsent or queued text may be
 lost or a background command its claude started may still run (#2838), reads `spent` after its
 badge, in the error role, and its tile reads `spent · m switches` after the account's name, while

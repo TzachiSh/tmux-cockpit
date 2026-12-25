@@ -1723,7 +1723,11 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
     ];
     // one line per field: a term holds no newline, so it never spans two
     let hay = fields.join("\n").to_lowercase();
-    filter.to_lowercase().split_whitespace().all(|t| hay.contains(t))
+    // #2876: subagents not read yet may hold any term, so their agent stays shown
+    filter
+        .to_lowercase()
+        .split_whitespace()
+        .all(|t| hay.contains(t) || p.subs_unread.is_some())
 }
 
 /// The longest filter the field takes; a `filter` line holds it whole.
@@ -2772,21 +2776,14 @@ fn head_row(name: &str, members: &[usize], ps: &[Pane], folded: bool, sel: bool,
     let live = [State::NeedsInput, State::Error, State::Running, State::Done, State::Unknown].map(Some);
     // #301: ended agents count under their own glyph, last
     for st in live.into_iter().chain([None]) {
-        let of: Vec<&Pane> = members
+        let n = members
             .iter()
-            .map(|&i| &ps[i])
-            .filter(|p| st.map_or(p.ended, |s| !p.ended && p.state == s))
-            .collect();
-        if !of.is_empty() {
+            .filter(|&&i| st.map_or(ps[i].ended, |s| !ps[i].ended && ps[i].state == s))
+            .count();
+        if n > 0 {
             let (gl, c) = st.map_or((g.ended, th.meta), |s| th.glyph(s));
-            // #2876: a done agent whose subagents are not read yet may still have some running
-            let n = if st == Some(State::Done) && of.iter().any(|p| p.subs_unread.is_some()) {
-                g.ellipsis.to_string()
-            } else {
-                of.len().to_string()
-            };
             counts.push(Span::styled(format!(" {gl}"), band(Style::new().fg(c), sel, th)));
-            counts.push(Span::styled(n, band(Style::new().fg(th.value), sel, th)));
+            counts.push(Span::styled(n.to_string(), band(Style::new().fg(th.value), sel, th)));
         }
     }
     if folded {
@@ -3712,7 +3709,7 @@ pub static EXTRAS: &[Extra] = &[
         label: "switch",
         help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
-        confirm: |p| Ok(switch_ask(p)),
+        confirm: switch_ask,
         // the account the tile showed: `accounts switch --seen` leaves a pane that has moved off it
         // since, as after a switch tmux answered late (#2695), and reads its state and pool again
         expect: Some(|p| p.account.clone().unwrap_or_default()),
@@ -3759,13 +3756,20 @@ pub fn switchable(p: &Pane) -> bool {
 /// #2671: `m`'s confirm: [`ask_before_restart`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`], #2673) and the switch's own first pick for the pane
 /// ([`crate::fleet::restarts`]), read only for a claude it doubts or that may hold unsent or
-/// queued text. It asks of its own read of the pane ([`agent_at`](crate::data::agent_at)), whose
-/// subagents are read whole, never of the board's, whose may not be read yet (#2876); a pane that
-/// read cannot find is asked nothing, as `restarts` would find no restart for it.
-pub fn switch_ask(p: &Pane) -> Option<ConfirmAsk> {
-    let found = crate::data::accounts::read().ok()?;
-    let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)?;
-    ask_before_restart(&own, || crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id))
+/// queued text. A pane whose subagents the board has not read yet (#2876) is asked of its own
+/// read ([`agent_at`](crate::data::agent_at)), whose subagents are read whole, and refused with a
+/// note when that read finds no agent there.
+pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
+    let (restarts, draft) = (|| crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id));
+    if p.subs_unread.is_none() {
+        return Ok(ask_before_restart(p, restarts, draft));
+    }
+    let own = crate::data::accounts::read()
+        .ok()
+        .and_then(|f| crate::data::agent_at(&p.id, &f.accounts))
+        .ok_or_else(|| format!("✕ not switched: {}: its subagents could not be read", p.wher))?
+        .0;
+    Ok(ask_before_restart(&own, restarts, draft))
 }
 
 /// #2671: the owner's words for a background command a restart would lose track of, which `m`'s
@@ -4812,7 +4816,9 @@ impl SubsRead {
                         hung.remove(&d);
                         got.insert(d, subs);
                         landed = true;
-                        unread = unread.or(u);
+                        if unread.is_none() {
+                            unread = u;
+                        }
                     }
                     Ok(SubsMsg::Start(_)) => {}
                     Err(TryRecvError::Empty) => break true,
@@ -4837,6 +4843,8 @@ impl SubsRead {
                 d.display(),
                 SUB_HANG.as_secs()
             ));
+            // its last read may be stale by now: the pane is drawn unread until this read lands
+            self.got.remove(&d);
             self.hung.insert(d);
             let (tx, rx) = Self::spawn();
             self.tx = tx;
@@ -4845,14 +4853,23 @@ impl SubsRead {
         (landed, unread)
     }
 
-    /// Fills each unread pane in `ps` whose dir has been read, and clears its mark.
-    fn fill(&self, ps: &mut [Pane]) {
+    /// Fills each unread pane in `ps` whose dir has been read, and clears its mark. A pane whose
+    /// dir is hung keeps its mark and loses the hook's count, which a read that hangs leaves
+    /// unchecked: it is drawn by its own state. Whether a pane changed.
+    fn fill(&self, ps: &mut [Pane]) -> bool {
+        let mut changed = false;
         for p in ps {
-            if let Some(subs) = p.subs_unread.as_ref().and_then(|d| self.got.get(d)) {
+            let Some(d) = p.subs_unread.as_ref() else { continue };
+            if let Some(subs) = self.got.get(d) {
                 p.subs = subs.clone();
                 p.subs_unread = None;
+                changed = true;
+            } else if self.hung.contains(d) && p.subs_n != 0 {
+                p.subs_n = 0;
+                changed = true;
             }
         }
+        changed
     }
 }
 
@@ -5058,8 +5075,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         }
         // #2876: subagent reads that landed fill their panes
         let (landed, unread) = subs.poll(Instant::now());
-        if landed {
-            subs.fill(&mut panes);
+        if landed && subs.fill(&mut panes) {
             nav.settle(&panes, list_room(area(term.size().unwrap_or_default())));
             dirty = true;
         }
@@ -5075,7 +5091,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 let ok = s.fail.is_none();
                 // #2876: the fetch's unread panes, for the subagent thread's order once the
                 // selection is placed; none before the first rows are drawn
-                let fetched_panes = (ok && unpainted.is_none()).then(|| s.panes.clone());
+                let fetched_panes = (ok && fetched.is_some() && unpainted.is_none()).then(|| s.panes.clone());
                 dirty |= !ok;
                 if ok {
                     sessions = s.sessions;

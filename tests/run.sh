@@ -26726,7 +26726,7 @@ for ft_k in list-panes accounts rows previews other; do
 done
 is "#2876: every other part of that fetch, other included, is under 1500 ms" "" "$ft_big"
 is "#2876: the board logs its first rows once" "1" \
-   "$(grep -c 'board first rows [0-9][0-9]*ms$' "$FTD/tui.log" 2>/dev/null)"
+   "$(grep -c 'board first rows [0-9][0-9]*ms, [0-9][0-9]* subagent files opened$' "$FTD/tui.log" 2>/dev/null)"
 "$TMUX_REAL" -L "$FT" kill-server >/dev/null 2>&1
 fi
 

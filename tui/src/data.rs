@@ -2835,7 +2835,8 @@ fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf], read: bool)
     if let Some(d) = subagents::dir_of(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
         if read {
             p.subs = subagents::read(&d, sessions::now());
-        } else {
+        } else if d.is_dir() {
+            // a session with no subagents folder has none to read: nothing is unread
             p.subs_unread = Some(d);
         }
     }
