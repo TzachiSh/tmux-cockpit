@@ -3678,13 +3678,15 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 
 /// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for the claude
 /// the pane runs, its `@cockpit_claude_pid`, and its `@panestate` reads `state`, all read in the
-/// same call. For auto mode `state` is `None`: the turn is over, `done` or `error`. A hand
-/// restart passes the `@panestate` its last look read, as a person may restart a claude with no
-/// state from its hooks, or one whose turn Esc cut, which tmux still holds `running`; a turn that
-/// starts since then moves it off that value, but for a cut turn's `running`, which a new prompt
-/// keeps. Only a state the hooks write goes into the format, `State`'s words or `""` for unset
-/// (`#{==:#{@panestate},}`, which an option set to `""` by hand, as no hook does, reads the same),
-/// so a `,`, `}` or `#` set by hand cannot change the test: `None` back for any other. A `0` of a claude that ended with no SessionEnd, or of
+/// same call. With `state` `None`, for auto mode and a hand restart without a yes to the
+/// background, the turn is over: `done` or `error`. A hand restart with a yes to the background
+/// passes the `@panestate` the switch read before its login check, as a person may restart a
+/// claude with no state from its hooks, or one whose turn Esc cut, which tmux still holds
+/// `running`; a turn that starts since then moves it off that value, but for a cut turn's
+/// `running`, which a new prompt keeps. Only a state the hooks write goes into the format,
+/// `State`'s words or `""` for unset (`#{==:#{@panestate},}`, which an option set to `""` by hand,
+/// as no hook does, reads the same), so a `,`, `}` or `#` set by hand cannot change the test:
+/// `None` back for any other. A `0` of a claude that ended with no SessionEnd, or of
 /// a mod since turned off, names a claude the pane no longer runs, and a prompt sent since the
 /// switch read the pane has made it `running`. The test is an `if-shell -F` that picks its `1`
 /// after every compare, so a test tmux's format time limit cuts reads "" and runs nothing, as an

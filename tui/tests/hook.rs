@@ -3025,9 +3025,9 @@ fn a_hand_restart_leaves_a_pane_whose_draft_mark_turns_1() {
 
 /// #2671, #2673: a yes covers only what it names. A claude whose turn ended in an error, so a
 /// background command may still run, with a draft mark of `1`, so text is typed: with no yes the
-/// switch names both and `--yes`; `--yes=background` still refuses for the text and names
-/// `--yes=text`; `--yes=text` with a mark of `0` still refuses for the background command and
-/// names `--yes=background`. Each exits 1, asks claude for no login and restarts nothing.
+/// switch names both and `--yes`; `--yes=background` still refuses for the text, and `--yes=text`
+/// with a mark of `0` still refuses for the background command, each naming `--yes`, as the other
+/// flag alone would drop the first. Each exits 1, asks claude for no login and restarts nothing.
 #[test]
 fn a_yes_covers_only_what_it_names() {
     let f = fixture("acct-switch-covers");
@@ -3041,13 +3041,9 @@ fn a_yes_covers_only_what_it_names() {
         (
             "1 4:5",
             Some("--yes=background"),
-            format!("{typed}: pass --yes=text to restart it anyway"),
+            format!("{typed}: pass --yes to restart it anyway"),
         ),
-        (
-            "0 4:5",
-            Some("--yes=text"),
-            format!("{bg}: pass --yes=background to restart it anyway"),
-        ),
+        ("0 4:5", Some("--yes=text"), format!("{bg}: pass --yes to restart it anyway")),
     ] {
         std::fs::write(f.0.join("draft"), mark).unwrap();
         let args: Vec<&str> = ["switch", "%5"].into_iter().chain(flag).collect();
@@ -3060,7 +3056,7 @@ fn a_yes_covers_only_what_it_names() {
 
 /// #2673: a yes to the background command alone keeps the draft gate in the restart's own tmux
 /// call: a mark that turns `1` while claude is asked for a login leaves the pane, and the switch
-/// names `--yes=text`.
+/// names `--yes`, as `--yes=text` alone would drop the yes to the background.
 #[test]
 fn a_yes_to_the_background_alone_keeps_the_draft_gate() {
     let f = fixture("acct-switch-bggate");
@@ -3068,7 +3064,7 @@ fn a_yes_to_the_background_alone_keeps_the_draft_gate() {
     row[Field::State.i()] = "error".into();
     put_row(&f, &row);
     std::fs::write(f.0.join("flip-draft"), "1 4:5").unwrap();
-    let why = "%5 was not restarted under 2: a prompt is being typed in it: pass --yes=text to restart it anyway";
+    let why = "%5 was not restarted under 2: a prompt is being typed in it: pass --yes to restart it anyway";
     let line = format!("{}cockpit-tui: accounts: {why}\n", checked(&["2"]));
     assert_eq!(accounts_on(&["switch", "%5", "--yes=background"], &env), (Some(1), line));
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
