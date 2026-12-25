@@ -50,6 +50,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | `sh_quote` (shell text written in Rust) | `a_json_value_comes_back_as_typed_and_no_output_shows_it` | tui/tests/layout.rs |
 | 4 | `start_cmd`, the poller's start line | `the_start_quotes_the_path_and_the_dir_for_sh_and_doubles_each_hash` | tui/src/poll.rs (inline) |
 | 4 | The draft gate's if-shell command text | `the_draft_gate_runs_the_restart_on_a_whole_0_alone` | tui/src/data.rs (inline) |
+| 4 | A hostile session id is never run by the resume command | `the_command_resumes_a_session_id_and_nothing_else` | tui/src/resume.rs (inline) |
 | 5 | Redaction on the envelope road (screen, repo, turn and ask-code sections) | `a_key_glued_to_a_word_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
@@ -73,6 +74,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A billed pane's request goes out on the billed token | `a model request goes out on the billed token` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A bill that cannot be set up sends nothing on the login | `a hook that fails before the send refuses the request, and nothing goes on the login` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A switch through the account mod loses no session | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
+| 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
 | 6 | No typed text is lost without asking (the m key rows are in `accounts switch hands a pane with the account mod to the mod (#1817)`) | `accounts switch restarts a pane's claude under the next open account (#1725)` | tests/run.sh |
 | 6 | The draft mark the switch reads is written | `register() starts the draft mark at the session start and hooks the edits` | mods/cockpit-events/tests/register.test.ts |
