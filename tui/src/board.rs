@@ -3761,8 +3761,10 @@ pub fn restartable(p: &Pane) -> bool {
 
 /// #2671: `R`'s confirm: [`ask_before_resume`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`]) and what its resume starts it without that changes its session,
-/// read once, on the key press ([`resume_changes`]). A pane no yes would let `resume restart`
-/// restart is refused there, with its reason as the note.
+/// read once, on the key press ([`resume_changes`]). A pane that cannot be read, one the account
+/// mod bills and flags a save cannot pass again are refused there, with the reason as the note.
+/// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
+/// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let changes = resume_changes(&p.id).map_err(|why| format!("✕ not restarted: {}: {why}", p.wher))?;
     Ok(Some(ask_before_resume(p, crate::fleet::draft_now(&p.id), changes)))

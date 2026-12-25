@@ -583,13 +583,31 @@ as `resume restart --seen`. It always asks (`board::ask_before_resume`): `restar
 resume its conversation? Unsent text in its prompt is lost.`, then for a claude `Pane::busy`
 doubts `A background command may still be running. Claude would lose track of it.`, and `It
 starts without <what>.` for what its resume starts it without that changes its session, read
-once on the key press through the restart's own `layout::resume_flags`. A pane no yes would let
-the restart restart, as one the account mod bills or whose flags a save cannot pass again, or one
-that cannot be read, is refused there instead, with the reason as the note (`board::restart_ask`:
-`confirm` gives `Err`). Its yes covers `dropped` for that list, `text` when the draft mark does
-not read `0`, and `background` for the doubt, each passed as `--yes=<word>`, so
+once on the key press through the restart's own `layout::resume_flags`. Three things are
+refused there instead, with the reason as the note (`board::restart_ask`: `confirm` gives
+`Err`): a pane that cannot be read, one the account mod bills, and flags a save cannot pass
+again. The rest that `resume restart` refuses, as its session in another pane, a gone account, a
+gone or unknown start folder or a missing transcript, comes back after `y` as the restart's own
+line. Its yes covers `dropped` for what it starts without, `text` when the draft mark
+does not read `0`, and `background` for the doubt, each passed as `--yes=<word>`, so
 with a `0` the draft gate still guards the restart. An entry whose `confirm`
 gives no question exits at once.
+
+`restart` alone may name several panes, `restart %3 %7 %9`, every other verb one (#2671).
+Its `.expect` is one line with each target's claude in target order, space apart, and its
+`.yes` one line with each target's words, `;` between targets (`text;;dropped text`), so one
+target reads as before. A count in either file that is not the targets' runs no restart, with
+the one-target notes. `cockpit-board` restarts the targets in order, one at a time, and says
+`restarting 2 of 3: <label>...` before each. It goes on only after a refusal (exit 1), which
+wrote nothing. After a resume that failed with the old claude ended (exit 3) it tries no other, as
+a claude that cannot start would end every claude after it, and after exit 4 too, as tmux may be
+stuck. Its note is one line, the restarts' own lines after the mark: `✓ cockpit: 3 of 3 restarted
+· <line> · ...`, or `✕ cockpit: 1 of 4 restarted, 1 not, 1 not known, 1 not tried · <failed
+lines> · not tried: <labels> · restarted: <lines>`, each count only when it is not 0 (`not`,
+`did not resume`, `not known`, `not tried`), the failures first, as the board cuts the end. A
+HUP, INT or TERM (the popup closed, or Ctrl-C) lets the running restart end, as it runs with the
+three ignored, so no pane is left respawned with its `remain-on-exit` still set. It tries no
+other, logs the ones not tried, and the board does not come back.
 
 **The confirm.** An entry whose `confirm` gives a question opens one frame, the focus frame,
 over the foot of the list or the tiles: the action and the target in its title,
