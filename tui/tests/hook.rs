@@ -1526,12 +1526,7 @@ fn accounts_login_copies_no_trust_while_a_claude_runs_on_the_folder() {
     let f = fixture("acct-login-busy");
     let mut env = add_rig(&f);
     // a proc where pid 4242 runs a shell and nothing under it: an agent that ended
-    let pid = f.0.join("proc/4242");
-    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
-    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
-    std::fs::write(pid.join("task/4242/children"), "").unwrap();
-    std::fs::write(pid.join("comm"), "bash\n").unwrap();
-    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    env.push(("COCKPIT_PROC_DIR", fake_procs(&f, &[("4242", "", "bash", "4242")])));
     let four = claude_dir(&f.0, "4").display().to_string();
     let two = f.0.join(".claude-2").display().to_string();
     let main = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
@@ -1966,12 +1961,7 @@ fn blind_rig(name: &str, knob: &'static str) -> Blind {
     let mut env = add_rig(&f);
     env.push((knob, "1".into()));
     // a proc where pid 4242 runs claude and nothing under it
-    let pid = f.0.join("proc/4242");
-    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
-    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
-    std::fs::write(pid.join("task/4242/children"), "").unwrap();
-    std::fs::write(pid.join("comm"), "claude\n").unwrap();
-    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    env.push(("COCKPIT_PROC_DIR", fake_procs(&f, &[("4242", "", "claude", "4242")])));
     let two = f.0.join(".claude-2");
     let dir = two.display().to_string();
     let (target, own) = untrusted(&f.0, &two);
@@ -2187,6 +2177,8 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// state is the file `panestate`, done when it is not there, apart from the FIELDS row's. A read
 /// of `#{@cockpit_draft}` gives the file `draft`, the pane's claude 4:5 and that state, as the
 /// switch reads them. A file `flip-draft` takes the place of `draft` at the login check.
+/// #2673: each `set-option`, and an `if-shell` on the bill test of auto mode's spent mark as
+/// `if-shell <test> | <then> | <else>`, are added to the file `sets`, one call a line.
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
     claude_dir(&f.0, "3");
@@ -2197,7 +2189,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          display-message) case \"$*\" in\n\
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *'#{{@cockpit_draft}}'*) printf '%s\\0374:5\\037%s\\n' \"$(cat '{d}/draft' 2>/dev/null)\" \"$(cat '{d}/panestate' 2>/dev/null || echo done)\" ;;\n\
+           *'#{{@cockpit_draft}}'*) if [ -f '{d}/draft-one' ]; then printf '0 4:5\\n'; else printf '%s\\037%s\\037%s\\n' \"$(cat '{d}/draft' 2>/dev/null)\" \"$(cat '{d}/claude' 2>/dev/null || echo 4:5)\" \"$(cat '{d}/panestate' 2>/dev/null || echo done)\"; fi ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *'#{{@cockpit_bill_mod}}'*) cat '{d}/marks' 2>/dev/null || printf '\\037\\037\\n' ;;\n\
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
@@ -2213,9 +2205,11 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          esac ;;\n\
          list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            {{ cat '{d}/rows' 2>/dev/null || :; }} | listed \"$@\" ;;\n\
+         set-option) printf '%s\\n' \"$*\" >> '{d}/sets' ;;\n\
          respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
            [ -z \"$STUB_FAIL\" ] ;;\n\
-         if-shell) st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
+         if-shell) case \"$5\" in *'#{{==:#{{@cockpit_bill}},'*) printf 'if-shell %s | %s | %s\\n' \"$5\" \"$6\" \"$7\" >> '{d}/sets'; exit 0 ;; esac\n\
+           st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
            case \"$5\" in\n\
            *'#{{m/r:^(done|error)$,#{{@panestate}}}}'*) case $st in done|error) ok=1 ;; esac ;;\n\
            *) w=$(printf '%s' \"$5\" | sed 's/.*#{{@panestate}},//; s/}}.*//'); [ \"$st\" != \"$w\" ] || ok=1 ;;\n\
@@ -2817,6 +2811,7 @@ fn forgot(pane: &str) -> String {
         "@cockpit_claude_pid",
         "@cockpit_bg",
         "@cockpit_bg_ids",
+        "@cockpit_spent",
         "@cockpit_bill",
         "@cockpit_bill_file",
         "@cockpit_bill_mod",
@@ -2828,6 +2823,39 @@ fn forgot(pane: &str) -> String {
     .collect()
 }
 
+/// #2838: a fake proc under the fixture, for `COCKPIT_PROC_DIR`: each of `procs`, `(pid, children,
+/// comm, session)`, with its children file, its comm and a stat that names its session, as the
+/// walk to the pane's claude and [`cockpit_tui::data::bg_tree`] read them, every start time
+/// 987654. The proc's path, for the env.
+fn fake_procs(f: &Fix, procs: &[(&str, &str, &str, &str)]) -> String {
+    let root = f.0.join("proc");
+    std::fs::create_dir_all(root.join("self/task")).unwrap();
+    for (pid, kids, comm, sess) in procs {
+        let task = root.join(pid).join("task").join(pid);
+        std::fs::create_dir_all(&task).unwrap();
+        std::fs::write(task.join("children"), kids).unwrap();
+        std::fs::write(root.join(pid).join("comm"), format!("{comm}\n")).unwrap();
+        let stat = format!("{pid} ({comm}) S 1 {sess} {sess} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0\n");
+        std::fs::write(root.join(pid).join("stat"), stat).unwrap();
+    }
+    root.display().to_string()
+}
+
+/// #2838: [`auto_rig`]'s processes, as [`fake_procs`] takes them.
+const AUTO_PROCS: [(&str, &str, &str, &str); 2] = [("4242", "4243 ", "claude", "4242"), ("4243", "", "node", "4242")];
+
+/// #2838: [`AUTO_PROCS`] with one more child of claude, 4244, a shell that leads its own session,
+/// as Claude Code's backgrounded one does.
+const BG_PROCS: [(&str, &str, &str, &str); 3] = [
+    ("4242", "4243 4244 ", "claude", "4242"),
+    ("4243", "", "node", "4242"),
+    ("4244", "", "bash", "4244"),
+];
+
+/// #2838: the claude of [`AUTO_PROCS`] as `@cockpit_claude_pid` names it, its pid and the start
+/// time [`fake_procs`] writes.
+const AUTO_CLAUDE: &str = "4242:987654";
+
 /// #1604: [`switch_rig`] for `accounts auto`: `@cockpit_switch` is `mode`, or unset for none, the
 /// log is the file `tui.log`, and `main`, the pane's account, has a kept reading that keeps it
 /// closed or not. The pane is named `t:1 · l#[i]ne`, whose `#[` a tmux message reads as a style.
@@ -2835,9 +2863,12 @@ fn auto_rig(f: &Fix, mode: Option<&str>, closed: bool) -> (Vec<(&'static str, St
     let (mut env, mut row) = switch_rig(f);
     set_mode(f, mode);
     env.push(("COCKPIT_LOG", f.0.join("tui.log").display().to_string()));
+    // #2838: the pane runs claude 4242, and under it 4243, a helper in claude's session, as an MCP
+    // server is: no background command, so auto mode's restart goes
+    env.push(("COCKPIT_PROC_DIR", fake_procs(f, &AUTO_PROCS)));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     keep_reading(f, "main", &reading_at(now, if closed { 100 } else { 40 }));
-    (row[Field::Wher.i()], row[Field::Name.i()]) = ("t:1".into(), "l#[i]ne".into());
+    (row[Field::Wher.i()], row[Field::Name.i()], row[Field::Pid.i()]) = ("t:1".into(), "l#[i]ne".into(), "4242".into());
     put_row(f, &row);
     (env, row)
 }
@@ -2971,6 +3002,257 @@ fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
             "{mark:?}: {log:?}"
         );
     }
+}
+
+/// #2838: after a turn that ended in an error, auto mode restarts no pane whose claude still runs a
+/// background command, a child of it that leads its own session, nor one whose processes it cannot
+/// read or whose claude is not the one its `@cockpit_claude_pid` names, and logs why with the rule.
+/// The rig's helper in claude's session restarts
+/// ([`accounts_auto_restarts_a_claude_on_error_with_no_background_command`]).
+#[test]
+fn accounts_auto_leaves_a_claude_that_may_still_run_a_background_command() {
+    let f = fixture("acct-auto-bg");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    let rule = "; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand";
+    let no_claude = [("4242", "4243 ", "bash", "4242"), ("4243", "", "node", "4242")];
+    let cannot = "cannot tell whether a background command it started still runs";
+    for (procs, named, unreadable, why) in [
+        (
+            &BG_PROCS[..],
+            AUTO_CLAUDE,
+            false,
+            "a background command it started is still running (1), and a restart would lose track of it".to_string(),
+        ),
+        (
+            &no_claude[..],
+            AUTO_CLAUDE,
+            false,
+            format!("{cannot}: no claude was found in its process tree"),
+        ),
+        (
+            &AUTO_PROCS[..],
+            AUTO_CLAUDE,
+            true,
+            format!("{cannot}: the stat of process 4243 under its claude cannot be read"),
+        ),
+        (
+            &AUTO_PROCS[..],
+            "4:5",
+            false,
+            format!("{cannot}: the claude in its process tree is not the one its hooks named"),
+        ),
+    ] {
+        let _ = std::fs::remove_dir_all(f.0.join("proc"));
+        fake_procs(&f, procs);
+        std::fs::write(f.0.join("claude"), named).unwrap();
+        if unreadable {
+            // a folder where the stat goes: a read error that is not the process's end
+            std::fs::remove_file(f.0.join("proc/4243/stat")).unwrap();
+            std::fs::create_dir(f.0.join("proc/4243/stat")).unwrap();
+        }
+        let _ = std::fs::remove_file(f.0.join("tui.log"));
+        assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "{why}");
+        assert!(!f.0.join("respawn-pane").exists(), "{why}: nothing restarts");
+        let log = auto_log(&f);
+        assert!(
+            log.len() == 1
+                && log[0].starts_with("accounts auto %5: stays, main closed ")
+                && log[0].ends_with(&format!(": %5 was not restarted under 2: {why}{rule}")),
+            "{why}: {log:?}"
+        );
+    }
+}
+
+/// #2838: after a turn that ended in an error, a claude whose only child stays in its session, as
+/// an MCP server does, runs no background command, and auto mode restarts it: auto's main case.
+#[test]
+fn accounts_auto_restarts_a_claude_on_error_with_no_background_command() {
+    let f = fixture("acct-auto-bg-none");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(f.0.join("respawn-pane").exists(), "the pane restarts: {:?}", auto_log(&f));
+}
+
+/// #2838: a move through the account mod restarts nothing, so auto mode reads no processes for it,
+/// even after a turn that ended in an error while a background command runs. The claude's mod is
+/// loaded, its mark naming the claude in the pane, and account 2 keeps a setup-token file the mod
+/// would take.
+#[test]
+fn accounts_auto_through_the_account_mod_reads_no_processes() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-auto-bg-mod");
+    let (mut env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    fake_procs(&f, &BG_PROCS);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    std::fs::write(f.0.join("marks"), format!("4242\u{1f}loaded {AUTO_CLAUDE}\u{1f}\n")).unwrap();
+    let tokens = f.0.join(".config/tmux-cockpit/tokens");
+    std::fs::create_dir_all(&tokens).unwrap();
+    std::fs::set_permissions(&tokens, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(tokens.join("2"), "zz-token\n").unwrap();
+    std::fs::set_permissions(tokens.join("2"), std::fs::Permissions::from_mode(0o600)).unwrap();
+    env.push(("XDG_CONFIG_HOME", f.0.join(".config").display().to_string()));
+    let _ = accounts_on(&["auto", "%5"], &env);
+    assert!(!f.0.join("respawn-pane").exists(), "the mod restarts nothing");
+    let log = auto_log(&f);
+    assert!(!log.iter().any(|l| l.contains("background command")), "{log:?}");
+}
+
+/// #2838: the hand switch reads no processes: with a yes it restarts a claude whose turn ended in an
+/// error while a background command of it runs, as the person was asked.
+#[test]
+fn a_hand_switch_with_yes_reads_no_processes() {
+    let f = fixture("acct-switch-bg");
+    let (mut env, mut row) = switch_rig(&f);
+    env.push(("COCKPIT_PROC_DIR", fake_procs(&f, &BG_PROCS)));
+    (row[Field::State.i()], row[Field::Pid.i()]) = ("error".into(), "4242".into());
+    put_row(&f, &row);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    let (code, out) = accounts_on(&["switch", "%5", "--yes"], &env);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(f.0.join("respawn-pane").exists(), "{out}");
+}
+
+/// #2838, #2673: a pane auto mode's background hold leaves on its closed account gets the spent
+/// mark, as the draft gate's does: the closed window's end, a unix second past now, and the claude
+/// its `@cockpit_claude_pid` names, behind the if-shell on the bill it read.
+#[test]
+fn accounts_auto_marks_a_pane_its_background_hold_left_as_spent() {
+    let f = fixture("acct-auto-bg-spent");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    fake_procs(&f, &BG_PROCS);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+    let sets = last_sets(&f);
+    let set = sets.split(" | ").nth(1).unwrap_or_default();
+    let w: Vec<&str> = set.split(" ; ").next().unwrap_or_default().split(' ').collect();
+    assert!(
+        sets.starts_with("if-shell ")
+            && w.len() == 7
+            && w[..5] == ["set-option", "-pq", "-t", "%5", "@cockpit_spent"]
+            && w[5]
+                .strip_prefix('\'')
+                .and_then(|e| e.parse::<u64>().ok())
+                .is_some_and(|end| end > now)
+            && w[6] == format!("{AUTO_CLAUDE}'"),
+        "{sets:?}"
+    );
+}
+
+/// #2838: a draft read tmux answers with fewer fields names no claude, so auto mode's hold cannot
+/// tell and says tmux did not tell which claude its hooks named, and the spent mark is unset, as it
+/// names no claude.
+#[test]
+fn accounts_auto_cannot_tell_when_tmux_names_no_claude() {
+    let f = fixture("acct-auto-bg-noname");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("draft-one"), "").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+    let why = "cannot tell whether a background command it started still runs: tmux did not tell which claude its hooks named; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand";
+    let log = auto_log(&f);
+    assert!(
+        log.len() == 1 && log[0].ends_with(&format!(": %5 was not restarted under 2: {why}")),
+        "{log:?}"
+    );
+    let unset = "set-option -pqu -t %5 @cockpit_spent ; set-option -pqu -t %5 @cockpit_spent";
+    assert_eq!(last_sets(&f), unset);
+}
+
+/// #2838: after a turn that ended well, a `Stop` counted the claude's background shells, so auto
+/// mode reads no processes, and a claude with a child that leads its own session restarts.
+#[test]
+fn accounts_auto_reads_no_processes_after_a_turn_that_ended_well() {
+    let f = fixture("acct-auto-bg-done");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    fake_procs(&f, &BG_PROCS);
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(f.0.join("respawn-pane").exists(), "the pane restarts");
+}
+
+/// #2673: the last `set-option` call [`switch_rig`]'s stub saw, one argument a word, or the last
+/// `if-shell` behind the bill test, as `if-shell <test> | <then> | <else>`.
+fn last_sets(f: &Fix) -> String {
+    text_of(&f.0.join("sets"))
+        .unwrap_or_default()
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// #2673: auto mode leaves its spent mark on a pane whose restart its draft gate left, for a `1`,
+/// no mark or another claude's, twice with `-q` in one call behind an if-shell on the bill it read:
+/// the closed window's end, a unix second past now, and the claude the mark was read for, and else
+/// unsets it. The login account's bill is empty, and a bill of account 3 is that name. A mark that
+/// reads `0` for its claude once the turn started leaves the pane with the mark unset with no test,
+/// and so does a pane whose account its kept reading keeps open. A restart forgets it with the
+/// claude ([`accounts_auto_moves_a_pane_whose_account_is_closed`]'s [`forgot`]).
+#[test]
+fn accounts_auto_marks_a_pane_its_draft_gate_left_as_spent() {
+    let f = fixture("acct-auto-spent");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let marked = |bill: &str, what: &str| {
+        let sets = last_sets(&f);
+        let test = format!("if-shell #{{?#{{==:#{{@cockpit_bill}},{bill}}},1,0}} | ");
+        let unset = " | set-option -pqu -t %5 @cockpit_spent ; set-option -pqu -t %5 @cockpit_spent";
+        let body = sets.strip_prefix(&test).and_then(|s| s.strip_suffix(unset)).unwrap_or_default();
+        let one: Vec<&str> = body.split(" ; ").collect();
+        let w: Vec<&str> = one[0].split(' ').collect();
+        assert!(
+            one.len() == 2
+                && one[0] == one[1]
+                && w.len() == 7
+                && w[..5] == ["set-option", "-pq", "-t", "%5", "@cockpit_spent"]
+                && w[5]
+                    .strip_prefix('\'')
+                    .and_then(|e| e.parse::<u64>().ok())
+                    .is_some_and(|end| end > now)
+                && w[6] == "4:5'",
+            "{what}: {sets:?}"
+        );
+    };
+    for mark in ["1 4:5", "", "0 4:6"] {
+        std::fs::write(f.0.join("draft"), mark).unwrap();
+        assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "{mark:?}");
+        marked("", mark);
+    }
+    keep_reading(&f, "3", &reading_at(now, 100));
+    keep_reading(&f, "main", &reading_at(now, 40));
+    row[Field::Bill.i()] = "3".into();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "bill 3");
+    marked("3", "bill 3");
+    row[Field::Bill.i()] = String::new();
+    put_row(&f, &row);
+    keep_reading(&f, "main", &reading_at(now, 100));
+    let unset = "set-option -pqu -t %5 @cockpit_spent ; set-option -pqu -t %5 @cockpit_spent";
+    std::fs::write(f.0.join("draft"), "0 4:5").unwrap();
+    std::fs::write(f.0.join("panestate"), "running").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(!f.0.join("respawn-pane").exists(), "a turn started: nothing restarts");
+    assert_eq!(last_sets(&f), unset, "a turn started");
+    std::fs::remove_file(f.0.join("panestate")).unwrap();
+    std::fs::remove_file(f.0.join("sets")).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    keep_reading(&f, "main", &reading_at(now, 40));
+    std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(last_sets(&f), unset, "the account is open");
 }
 
 /// #2673: a hand switch with `--yes` restarts a pane whatever its draft mark reads, with no
@@ -3333,14 +3615,7 @@ fn accounts_switch_reads_a_turn_esc_cut_as_the_board_does() {
 fn accounts_switch_takes_a_refused_token_file_as_a_restart_it_asks_about() {
     let f = fixture("acct-switch-token");
     let (mut env, mut row) = switch_rig(&f);
-    let pid = f.0.join("proc/4242");
-    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
-    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
-    std::fs::write(pid.join("task/4242/children"), "").unwrap();
-    std::fs::write(pid.join("comm"), "claude\n").unwrap();
-    let stat = "4242 (claude) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0\n";
-    std::fs::write(pid.join("stat"), stat).unwrap();
-    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    env.push(("COCKPIT_PROC_DIR", fake_procs(&f, &[("4242", "", "claude", "4242")])));
     std::fs::write(f.0.join("marks"), "4242\u{1f}loaded 4242:987654\u{1f}\n").unwrap();
     (row[Field::State.i()], row[Field::Sess.i()]) = ("-".into(), SESSION.into());
     put_row(&f, &row);

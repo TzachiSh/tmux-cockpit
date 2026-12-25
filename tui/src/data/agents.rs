@@ -221,8 +221,15 @@ pub fn mark_gone(root: &Path, mark: &str) -> bool {
     };
     match read_start(root, pid) {
         Ok(read) => read.is_some_and(|s| s != start),
-        Err(e) => e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH),
+        Err(e) => proc_ended(&e),
     }
+}
+
+/// #2711, #2838: a read under a process's /proc folder failed because the process is not there:
+/// NotFound, or ESRCH from one that exits during the read. The one test [`mark_gone`] and
+/// [`crate::data::bg_tree`] use for a process that ended.
+pub fn proc_ended(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH)
 }
 
 /// #2290: process `pid` under `root` as `@cockpit_claude_pid` and the account mod's loaded mark
@@ -247,8 +254,9 @@ pub(crate) fn stat_field(stat: &str, n: usize) -> Option<&str> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(n)
 }
 
-/// `pid:start` to its two halves, both non-empty digits.
-fn split_key(k: &str) -> Option<(&str, &str)> {
+/// `pid:start` to its two halves, both non-empty digits. #2673: also the claude of auto mode's
+/// spent mark, as it writes it and the board reads it.
+pub(crate) fn split_key(k: &str) -> Option<(&str, &str)> {
     let (p, s) = k.split_once(':')?;
     (all_digits(p) && all_digits(s)).then_some((p, s))
 }

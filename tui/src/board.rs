@@ -589,16 +589,22 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
 /// The card's bottom border: the account and its allowance, then the model and the context,
 /// else the account and its allowance alone, else the context alone, each whole in `w` or not
 /// at all (#1330 A2, #1600, #1601). A window at its warning line is drawn in the warning
-/// colour, and the rest in the meta one (#1602).
+/// colour, and the rest in the meta one (#1602). #2673: a tile that shows the spent notice
+/// ([`spent_shown`]) tries the account and the notice without the allowance, then the notice
+/// alone, before the context alone.
 fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let g = &th.g;
     let sep = format!(" {} ", g.dot);
-    let acct = acct_parts(p);
+    let acct = acct_parts(p, g);
     let ctx = ctx_text(p, g).map(|c| vec![(c, false)]);
     let both = acct.clone().zip(ctx.clone()).map(|(a, c)| [a, c].concat());
+    let spent = spent_shown(p).then(|| vec![(spent_tile(g), true)]);
+    let named = spent
+        .clone()
+        .map(|s| p.account.iter().map(|n| (n.clone(), false)).chain(s).collect::<Vec<_>>());
     let fits =
         |ps: &Vec<(String, bool)>| ps.iter().map(|(s, _)| s.width()).sum::<usize>() + sep.width() * ps.len().saturating_sub(1) + 2 <= w;
-    let parts = [both, acct, ctx].into_iter().flatten().find(fits)?;
+    let parts = [both, acct, named, spent, ctx].into_iter().flatten().find(fits)?;
     let meta = Style::new().fg(th.meta);
     let mut spans = vec![Span::styled(" ", meta)];
     for (i, (s, warn)) in parts.into_iter().enumerate() {
@@ -611,12 +617,32 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     Some(Line::from(spans))
 }
 
-/// #1601: the pane's account name, then its allowance (#1600), each part with whether it is
-/// at its warning line (#1602); `None` with neither.
-fn acct_parts(p: &Pane) -> Option<Vec<(String, bool)>> {
+/// #1601: the pane's account name, then the spent notice while auto mode leaves the pane there
+/// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with whether
+/// it is at its warning line (#1602), the notice drawn as one; `None` with neither.
+fn acct_parts(p: &Pane, g: &Glyphs) -> Option<Vec<(String, bool)>> {
     let name = p.account.iter().map(|n| (n.clone(), false));
-    let parts: Vec<(String, bool)> = name.chain(p.allow.iter().flat_map(allow_parts)).collect();
+    let spent = spent_shown(p).then(|| (spent_tile(g), true));
+    let parts: Vec<(String, bool)> = name.chain(spent).chain(p.allow.iter().flat_map(allow_parts)).collect();
     (!parts.is_empty()).then_some(parts)
+}
+
+/// #2673: whether the pane shows the spent notice: auto mode left its claude on its closed account
+/// (`Pane::spent`), and `m` is offered on it ([`switchable`]), so a pane that runs a turn shows
+/// none. The tile's and the list row's one test.
+fn spent_shown(p: &Pane) -> bool {
+    p.spent && switchable(p)
+}
+
+/// #2673: the spent notice's word, the owner's (2026-12-24): the list row's, and the start of the
+/// tile's ([`spent_tile`]). No tab word. The one place these words live.
+const SPENT_WORD: &str = "spent";
+
+/// #2673: the tile's spent notice, `spent · m switches`: auto mode left the claude on its closed
+/// account, as unsent or queued text or a background command it started may be lost (#2838), and
+/// `m` switches it, asking first before a restart that could lose either.
+fn spent_tile(g: &Glyphs) -> String {
+    format!("{SPENT_WORD} {} m switches", g.dot)
 }
 
 /// #1330 A2: `opus · 84k`, the model cut at 12 columns and the context floored to
@@ -2326,8 +2352,8 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 }
 
 /// The list row's extra cells (#253), drawn between the message and the age:
-/// the subagent badge (#313), the diff stat, then the branch (the review mark
-/// is the leading column's). `room` is the width they may take, which
+/// the subagent badge (#313), the spent notice (#2673), the diff stat, then the
+/// branch (the review mark is the leading column's). `room` is the width they may take, which
 /// `agent_row` sizes so the name and message keep at least 18 cells: 3 at 40
 /// columns, the narrow badge's. A cell that does not fit is dropped, with
 /// every cell to its right. The branch cell is [`loc_cell`]'s: `repo⑂branch`,
@@ -2350,6 +2376,14 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
     let mut out: Vec<Span<'static>> = badge(p, th, left, seen).into_iter().collect();
     left -= out.iter().map(|s| s.content.width()).sum::<usize>();
     let fits = |t: &str, left: usize| t.width() < left;
+    // #2673: the spent notice, after the badge
+    if spent_shown(p) {
+        if !fits(SPENT_WORD, left) {
+            return out;
+        }
+        out.push(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.error)));
+        left -= SPENT_WORD.width() + 1;
+    }
     let left = if stat.is_empty() {
         left
     } else if fits(&stat, left) {
@@ -5002,6 +5036,64 @@ pub fn run(o: &Opts) -> Option<Exit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #2673: a tile's foot with the spent notice drops the model and the context first, then the
+    /// allowance, then the account's name, and shows the context alone only where not even the
+    /// notice fits. A pane with no notice, or one that runs a turn, keeps today's foot at each
+    /// width.
+    #[test]
+    fn a_spent_tile_keeps_its_notice_before_the_context_alone() {
+        let th = Theme::fixed();
+        let foot = |p: &Pane, w: usize| tile_foot(p, &th, w).map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>());
+        let window = |used, left| Some(Window { used, left, warn: false });
+        let mut p = Pane {
+            cmd: "claude".into(),
+            state: "done".into(),
+            account: Some("main".into()),
+            allow: Some(Allowance {
+                age: 0,
+                five: window(40, 36000),
+                week: window(20, 3 * 86400),
+                ahead: false,
+            }),
+            model: "opus".into(),
+            ctx: Some(84000),
+            ..Pane::default()
+        };
+        // each foot counts its parts, " · " between them and a space each side: with no notice
+        // the whole foot is 44 columns, the account with the allowance 31, the context alone 12
+        let whole = Some(" main · 5h 60% 10h · 7d 80% 3d · opus · 84k ");
+        let today = [
+            (52, whole),
+            (51, whole),
+            (48, whole),
+            (27, Some(" opus · 84k ")),
+            (26, Some(" opus · 84k ")),
+            (20, Some(" opus · 84k ")),
+            (19, Some(" opus · 84k ")),
+        ];
+        for (w, want) in today {
+            assert_eq!(foot(&p, w).as_deref(), want, "no notice at {w}");
+        }
+        p.spent = true;
+        // with the notice the whole foot is 65 columns, the account, the notice and the allowance
+        // 52, the account and the notice 27, the notice alone 20: each edge held on both its sides
+        for (w, want) in [
+            (52, " main · spent · m switches · 5h 60% 10h · 7d 80% 3d "),
+            (51, " main · spent · m switches "),
+            (48, " main · spent · m switches "),
+            (27, " main · spent · m switches "),
+            (26, " spent · m switches "),
+            (20, " spent · m switches "),
+            (19, " opus · 84k "),
+        ] {
+            assert_eq!(foot(&p, w).as_deref(), Some(want), "the notice at {w}");
+        }
+        p.state = "running".into();
+        for (w, want) in today {
+            assert_eq!(foot(&p, w).as_deref(), want, "a turn runs at {w}");
+        }
+    }
 
     /// #2564: the pane-id refusal's one shape: each ASCII control character of the value a space,
     /// then the clause the caller gives.
