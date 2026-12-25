@@ -159,6 +159,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | guard | The test fixtures' guard rows | none yet |  |
 | lost work | Accounts login deletes only a folder its add made | `accounts_login_removes_only_a_folder_this_add_made` | tui/tests/hook.rs |
 | lost work | A text the panel could not send is kept | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
+| lost work | A kept draft's state is private per pane and never written over | `the_state_is_per_pane_private_and_never_overwritten` | tui/tests/panel_hide.rs |
 | lost work | Compose comes back after ^Z with its draft, cursor, type and model | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
