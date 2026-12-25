@@ -28297,8 +28297,11 @@ pn_gone() {                   # <pane>  the wrapper has exited and its window wi
     done
     return 1
 }
-pn_go() {                     # <target-cmd> <draft>  -> PNA target, PNB panel, at the result view
+pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PNB panel, result view
     PNA=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: "$1")
+    # the panel records what the target runs as it starts, so a target that sets itself up first
+    # is waited for
+    [ -z "${3:-}" ] || "$3" || return 1
     PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
         "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
     until_cap "$PN" "$PNB" '*will send*' || return 1
@@ -28333,10 +28336,20 @@ until_cap "$PN" "$PNA" '*panel says hi*panel says hi*'
 is "s, after its confirm, sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
 
-# A target that turns bracketed paste on shows the markers through the tty's
-# echo, so one paste carrying both lines is visible as one 200~ ... 201~ pair.
+# #1835: a target that turns bracketed paste on and its tty raw, with no echo, and whose cat
+# writes what it reads to a file. The file is the fact to wait on: only cat writes it, so the
+# tty's echo and cat's own output cannot interleave there as they can on the screen. Raw also
+# hands cat the end marker with no Enter. tmux(1), paste-buffer: "When output, any linefeed (LF)
+# characters in the paste buffer are replaced with a separator, by default carriage return (CR)",
+# and -p puts the bracket codes around it. The panel pastes with -p -d alone, so CR it is.
 printf '<text>line one\nline two</text>' > "$PND/reply"
-pn_go "printf '\\033[?2004h'; exec cat" 'two lines' ||
+PNO="$PND/paste.out"
+pn_raw() {                    # the target's tty is raw, and cat runs
+    until_cap "$PN" "$PNA" '*raw on*' &&
+        until_out cat "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}'
+}
+PNT="printf '\\033[?2004h'; stty raw -echo; printf 'raw on'; exec cat > $(tq "$PNO")"
+pn_go "$PNT" 'two lines' pn_raw ||
     bad "the panel reaches its result view (two lines)" "i insert" "$(pn_cap)"
 # cat is not a program known to take a paste whole, so Insert confirms first.
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
@@ -28344,12 +28357,13 @@ until_cap "$PN" "$PNB" '*may run each line*confirm*' ||
     bad "a multi-line insert into cat asks first" "may run each line" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
 pn_gone "$PNB"
-if until_cap "$PN" "$PNA" '*200~line one*line two*201~*'; then
-    ok "a multi-line answer arrives as one bracketed paste, its lines in order"
-else
-    bad "a multi-line answer arrives as one bracketed paste, its lines in order" \
-        "^[[200~line one ... line two^[[201~" "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA")"
-fi
+PNW=$(printf '\033[200~line one\rline two\033[201~')
+for _ in $(seq 1 "$POLLS"); do
+    [ "$(cat "$PNO" 2>/dev/null)" = "$PNW" ] && break
+    sleep 0.1
+done
+is "a multi-line answer arrives as one bracketed paste, its lines in order" \
+    "$(printf '%s' "$PNW" | cat -v)" "$(cat -v "$PNO" 2>/dev/null)"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
 pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "i insert" "$(pn_cap)"
