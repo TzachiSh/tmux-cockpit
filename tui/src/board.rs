@@ -5039,7 +5039,8 @@ mod tests {
 
     /// #2673: a tile's foot with the spent notice drops the model and the context first, then the
     /// allowance, then the account's name, and shows the context alone only where not even the
-    /// notice fits. A pane with no notice, or one that runs a turn, keeps today's foot at each width.
+    /// notice fits. A pane with no notice, or one that runs a turn, keeps today's foot at each
+    /// width.
     #[test]
     fn a_spent_tile_keeps_its_notice_before_the_context_alone() {
         let th = Theme::fixed();

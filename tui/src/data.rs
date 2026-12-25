@@ -2762,8 +2762,8 @@ fn row_options(f: &[&str]) -> Candidates {
 /// has no dir on record, not the default. A claude started where an older one ended is named by the
 /// ended session's account until its SessionStart hook records its own dir. A claude behind a
 /// wrapper, whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to
-/// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts the
-/// account mod's bill in its place (#1817).
+/// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts
+/// the account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
     let live = session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]));
@@ -3553,8 +3553,8 @@ fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
 }
 
-/// #1603: one pane's account by its id, off [`one_row`]'s read. One account is named too, unlike
-/// on a tile: the accounts picker shows its reading (#1814). Unlike [`agent_at`], the switch's read,
+/// #1603: one pane's account by its id, off [`one_row`]'s read. One account is named too, unlike on
+/// a tile: the accounts picker shows its reading (#1814). Unlike [`agent_at`], the switch's read,
 /// it reads no subagent (#1984): a caller would pay for a folder it does not use. #2673: with the
 /// pane's `@cockpit_bill` (Field::Bill) from the same read, as auto mode decides on both. `None`
 /// for a pane that is not there or not an agent's, or one the rule names no account for.
@@ -3564,10 +3564,11 @@ pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
     Some((account_of(&f, &accounts::listed())?, unsentinel(f[Field::Bill.i()])))
 }
 
-/// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for `acct-note`, which files the status line's reading under the pane's
-/// account, and `None` for a pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose
-/// allowance the status line reports once the account mod sends the pane's model requests on
-/// another account's token, so it files none rather than one under the wrong account.
+/// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
+/// `acct-note`, which files the status line's reading under the pane's account, and `None` for a
+/// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
+/// reports once the account mod sends the pane's model requests on another account's token, so it
+/// files none rather than one under the wrong account.
 pub fn note_account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
