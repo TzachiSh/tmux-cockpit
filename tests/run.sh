@@ -29206,14 +29206,14 @@ is "#2875: a refused text tmux does not take stays in the private folder, its on
 [ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
 rm -f "$PND/fail-load-buffer"
 is "and logs tmux's error" "1" \
-    "$(grep -c 'load-buffer failed for %5: boom load-buffer' "$PND/tui.log")"
+    "$(grep -cF 'send %5: paste, 2 chars, old checks: load-buffer failed: boom load-buffer' "$PND/tui.log")"
 : > "$PND/tui.log"; touch "$PND/fail-paste-buffer"
 is "a failed paste-buffer drops the buffer, sends no Enter and says so" \
    "load-buffer -b B -;hi;paste-buffer -p -d -b B -t %5;delete-buffer -b B;load-buffer -b U -;hi;display-message -c cl -l cockpit: could not paste into lbl5; nothing sent; the text is in tmux buffer U (prefix = lists it);" \
    "$(pact 'send %5' hi)"
 rm -f "$PND/fail-paste-buffer"
 is "and logs tmux's error" "1" \
-    "$(grep -c 'paste-buffer failed for %5: boom paste-buffer' "$PND/tui.log")"
+    "$(grep -cF 'send %5: send, 2 chars, old checks: paste-buffer failed: boom paste-buffer' "$PND/tui.log")"
 is "an empty text pastes nothing" "" "$(pact 'paste %5' '')"
 # #365 child 5: a send that carried the basket's refs clears @cockpit_basket,
 # only after the paste landed and only if the basket is still what was sent
