@@ -281,18 +281,18 @@ esac
 export COCKPIT_SUITE_NB="${SUITE_NB:-$STATE}"
 mkdir -p "$FLOP"
 if [ -x "$TMUX_BIN" ]; then flop_write "$FLOP" "$TMUX_BIN"; TMUX_REAL="$FLOP/tmux"; fi
-flop_left() {                 # [dir] -> a bad row for each r.* whose call was never retried, and
-                              # with no dir each socket refusal a subshell made (#195)
+flop_left() {                 # -> a bad row for each r.* whose call was never retried, and
+                              # each socket refusal a subshell made (#195)
     local r a k
-    for r in "${1:-$FLOP}"/r.*; do
+    for r in "$FLOP"/r.*; do
         [ -e "$r" ] || continue
         a=$(cat "$r") k=${r##*/r.}
         k=${k//__/$'\1'}; k=${k//_./\/}; k=${k//$'\1'/_}   # the key back to its socket path
         bad "new-session after kill-server on $k goes through fresh_server (#573)" \
             "a retry with the same argv" "${a%.}, refused and never retried"
     done
-    # the run's own tail (no dir): refusals a subshell made, whose count was lost (#195)
-    [ $# -gt 0 ] || { sock_left; beside_left; tt_left; }
+    # refusals a subshell made, whose count was lost (#195)
+    sock_left; beside_left; tt_left
 }
 # A TMPDIR holding a space: an unquoted path in a script the suite writes splits at it, and the
 # write lands on the part before the space, beside the run's scratch (#929). BESIDE is that
@@ -494,18 +494,7 @@ sock_long() {                 # <TMUX_TMPDIR> -> true when a suite's socket unde
     [ $# -eq 1 ] || { bad "sock_long takes one folder" "1" "$#"; return 0; }
     [ $((${#1} + ${#UID} + 28)) -gt 107 ]
 }
-# How many servers listen on a socket under <dir>, from /proc/net/unix, which keeps a bound
-# path after its file is gone. Read once none is left or the polls run out: kill-server
-# returns before its server has closed the socket (#547, #573), so one read right after a
-# nested run's cleanup could count a server on its way out (#1228). One that stays is
-# counted. The caller checks that /proc/net/unix can be read.
-listeners_in() {              # <dir> -> the count
-    [ $# -eq 1 ] && [ -n "$1" ] || { bad "listeners_in takes one folder" "<dir>" "$*"; return 1; }
-    until_out 0 grep -cF " $1/" /proc/net/unix
-    grep -cF " $1/" /proc/net/unix
-}
-# For a block that ends a copy by signals. In the prelude, so the par.sh block above #900 has
-# it too: bash defines a function where it reads it (#1145).
+# For a block that ends a copy by signals.
 # A background child starts with INT ignored, and a suite under nohup starts with HUP ignored
 # (#524); bash cannot trap a signal it started with ignored. env hands the default back where
 # it can, and where it cannot the row for that signal is skipped with the reason.
@@ -14619,9 +14608,8 @@ echo "== a reload that turns a cockpit key off or moves it gives the old key bac
 # SOCKDIR is. It is in TMPS, so an interrupted run removes it too, and removed at the end of
 # this block; its name carries the run's tag, so a check tells this run's from another's.
 # Production's give_back tries /tmp first for the same reason.
-GBTAG=${COCKPIT_TEST_GBTAG:-$$}
 if need_tmux "key give-back"; then :
-elif ! GBT=$(mktemp -d "/tmp/cockpit-gbt-$GBTAG.XXXXXX" 2>/dev/null); then
+elif ! GBT=$(mktemp -d "/tmp/cockpit-gbt-$$.XXXXXX" 2>/dev/null); then
     skip_ "key give-back (no writable /tmp for its stock sockets)"
 else
 printf '%s\n' "$GBT" >> "$TMPS"
@@ -14836,9 +14824,9 @@ unset -f gb_load gb_set gb_on gb_live gb_stock gb_state
 "$TMUX_REAL" -L "$GB" kill-server >/dev/null 2>&1
 rm -rf "$GBD" "$GBT"
 is "the block leaves no cockpit-gbt dir of its own in /tmp (#858)" "" \
-   "$(ls -d /tmp/cockpit-gbt-"$GBTAG".* 2>/dev/null)"
+   "$(ls -d /tmp/cockpit-gbt-"$$".* 2>/dev/null)"
 fi
-unset GBTAG GBT
+unset GBT
 
 echo "== upgrading from a load before the key notes leaves its note-less keys as the user's (#1379) =="
 # The last load before the notes tracked the menu and panel keys and bound them
@@ -36563,11 +36551,6 @@ rvs() { env -u TMUX TMUX_TMPDIR="$RVTT" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/nu
 RVSP="$RVTT/tmux-$(id -u)/$SUITE_SOCK"; SOCKP="$SOCKP$RVSP"$'\n'
 rvs new-session -d 'sleep 300' >/dev/null 2>&1
 rvs set-environment -g PATH "$RV/old:/usr/bin:/bin" >/dev/null 2>&1
-# A seam for the interrupt block (#814), set only by it: the run stops here with this server
-# up, and names the socket the server bound (resolved, as /proc/net/unix lists it).
-if [ -n "${COCKPIT_TEST_RV_HOLD:-}" ]; then
-    rvs display-message -p '#{socket_path}' > "$COCKPIT_TEST_RV_HOLD" 2>/dev/null; sleep 60
-fi
 is "the revdiff on the server's PATH is the one graded" "warn" "$(rvrow "$(rvdc "$RV/new")")"
 rvs kill-server >/dev/null 2>&1
 fi
