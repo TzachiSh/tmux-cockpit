@@ -1327,7 +1327,7 @@ fn accounts_auto_all(name: &str, managed: &Path) -> Result<(), String> {
 }
 
 /// #1604: auto mode for one pane. `pane`'s claude moves to the next open account when its own
-/// account, as the board names it ([`account_at`](crate::data::account_at)), is closed by its kept
+/// account, as the board names it ([`account_bill_at`](crate::data::account_bill_at)), is closed by its kept
 /// reading, as [`said`](crate::data::accounts::said) reads it for the switch's own pick
 /// ([`Said::closed`](crate::data::accounts::Said::closed)). The move is [`accounts_switch`]'s,
 /// with each of its refusals. A pane the board names no account for, `?` included, stays with

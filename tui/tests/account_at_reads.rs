@@ -1,4 +1,4 @@
-//! #1984: `account_at`, the acct-note hook's read of one pane, names the pane's account and opens
+//! #1984: `account_bill_at`, the one-pane read, names the pane's account and opens
 //! no subagent file, though the pane's session has a subagent that runs: only `accounts switch`'s
 //! read fills the subagents. The count is [`subagents::reads`], the files the subagent reader has
 //! opened on this thread. Its own test binary, as `subs_fields.rs` is: the reads, the reader's
@@ -8,7 +8,7 @@
 mod fake;
 
 use cockpit_tui::data::subagents::{self, SubState};
-use cockpit_tui::data::{Field, account_at, list_panes};
+use cockpit_tui::data::{Field, account_bill_at, list_panes};
 use fake::write_exec;
 
 #[test]
@@ -77,7 +77,11 @@ fn the_hooks_account_read_opens_no_subagent_file() {
 
     // the hook's read first, while the reader's cache of the folder is cold
     let before = subagents::reads();
-    assert_eq!(account_at("%5").as_deref(), Some("2"), "the hook's read names the pane's account");
+    assert_eq!(
+        account_bill_at("%5").map(|(n, _)| n).as_deref(),
+        Some("2"),
+        "the hook's read names the pane's account"
+    );
     assert_eq!(subagents::reads() - before, 0, "the hook's read opens no subagent file");
     // the fetch's read of the same row finds the folder and opens the subagent's file
     let ps = list_panes().unwrap();
@@ -135,7 +139,11 @@ fn the_hooks_account_read_names_a_claude_with_no_panestate() {
         fake::set_var(&held, "COCKPIT_READONLY", "1");
     }
     fake::assert_claude_is_the_rigs(&dir);
-    assert_eq!(account_at("%5").as_deref(), Some("2"), "the hook's read names the claude's account");
+    assert_eq!(
+        account_bill_at("%5").map(|(n, _)| n).as_deref(),
+        Some("2"),
+        "the hook's read names the claude's account"
+    );
 }
 
 /// #2050: a claude off the agent list with its `@panestate` unset is the board's agent by its
@@ -200,7 +208,11 @@ fn the_hooks_account_read_names_a_claude_off_the_agent_list_by_its_tree() {
         fake::set_var(&held, "COCKPIT_PROC_DIR", format!("{d}/proc"));
     }
     fake::assert_claude_is_the_rigs(&dir);
-    assert_eq!(account_at("%5").as_deref(), Some("2"), "the hook's read names the claude's account");
+    assert_eq!(
+        account_bill_at("%5").map(|(n, _)| n).as_deref(),
+        Some("2"),
+        "the hook's read names the claude's account"
+    );
     std::fs::write(dir.join("proc/101/comm"), "bash\n").unwrap();
-    assert_eq!(account_at("%5"), None, "with no agent in its tree the pane is no agent's");
+    assert_eq!(account_bill_at("%5"), None, "with no agent in its tree the pane is no agent's");
 }

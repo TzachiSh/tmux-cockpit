@@ -2762,7 +2762,7 @@ fn row_options(f: &[&str]) -> Candidates {
 /// has no dir on record, not the default. A claude started where an older one ended is named by the
 /// ended session's account until its SessionStart hook records its own dir. A claude behind a
 /// wrapper, whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to
-/// draw it, and [`account_at`] for the hook (#1603), each through [`account_of`], which puts the
+/// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts the
 /// account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
@@ -3553,24 +3553,18 @@ fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
 }
 
-/// #2673: [`account_at`], and the pane's `@cockpit_bill` (Field::Bill) in the same read, as auto
-/// mode decides on both.
-pub(crate) fn account_bill_at(pane: &str) -> Option<(String, String)> {
+/// #1603: one pane's account by its id, off [`one_row`]'s read. One account is named too, unlike
+/// on a tile: the accounts picker shows its reading (#1814). Unlike [`agent_at`], the switch's read,
+/// it reads no subagent (#1984): a caller would pay for a folder it does not use. #2673: with the
+/// pane's `@cockpit_bill` (Field::Bill) from the same read, as auto mode decides on both. `None`
+/// for a pane that is not there or not an agent's, or one the rule names no account for.
+pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
     Some((account_of(&f, &accounts::listed())?, unsentinel(f[Field::Bill.i()])))
 }
 
-/// #1603: one pane's account by its id, off [`one_row`]'s read, for the hook that keeps each
-/// account's newest reading. One account is named too, unlike on a tile: the accounts picker shows
-/// its reading (#1814). Unlike [`agent_at`], the switch's read, it reads no subagent (#1984): the
-/// hook would pay for a folder it does not use. `None` for a pane that is not there or not an
-/// agent's, or one the rule names no account for.
-pub fn account_at(pane: &str) -> Option<String> {
-    account_bill_at(pane).map(|(name, _)| name)
-}
-
-/// #1817: [`account_at`] for `acct-note`, which files the status line's reading under the pane's
+/// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for `acct-note`, which files the status line's reading under the pane's
 /// account, and `None` for a pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose
 /// allowance the status line reports once the account mod sends the pane's model requests on
 /// another account's token, so it files none rather than one under the wrong account.
