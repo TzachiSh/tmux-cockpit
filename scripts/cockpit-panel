@@ -166,6 +166,11 @@ hidden_beside() {
     printf '%s' "$wd" > "$wdf" 2>/dev/null ||
         log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
 }
+# true when tmux lists its panes and the pane given is not among them, false when tmux is silent
+pane_gone() {
+    local l
+    l=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null) && ! printf '%s\n' "$l" | grep -qxF -- "$1"
+}
 panel_rm() {
     local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
@@ -173,8 +178,9 @@ panel_rm() {
     # #2900: a draft the binary kept as it left with no action (Esc at Home, q, ^C, a hangup).
     # Its hidden body goes to the pane's hidden slot, which the next panel key brings back, and
     # the text beside it goes. When the slot cannot take the body, or there is none, as another
-    # panel holds the slot, the text is kept as an unsent text below.
-    if [ -n "${f:-}" ] && [ -s "$f.keep" ] && [ -n "$saved" ] &&
+    # panel holds the slot, or the pane is gone, as its next panel would drop the slot, the text
+    # is kept as an unsent text below.
+    if [ -n "${f:-}" ] && [ -s "$f.keep" ] && [ -n "$saved" ] && ! pane_gone "$PANE" &&
         ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
         chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
         hidden_beside
@@ -352,8 +358,7 @@ act() {
         front=$now
         if [ -z "$now" ]; then
             # no command: a pane gone, when tmux lists its panes without it, or tmux silent
-            if why=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null) &&
-                ! printf '%s\n' "$why" | grep -qxF -- "$target"; then
+            if pane_gone "$target"; then
                 why="the pane $target is gone" paneless=1
             else
                 why="tmux did not say what the pane $target runs"

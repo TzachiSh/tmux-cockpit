@@ -296,12 +296,11 @@ fn hide_json(a: &App, view: &View, cur: usize, now: u64) -> Option<Value> {
         Some(v) => view_out(v)?,
         None => Value::Null,
     };
-    let j = json!({
+    let mut j = json!({
         "pane": a.pane,
         "saved": now,
         "cmd": a.cap.cmd,
         "draft": a.draft,
-        "asked": a.draft_is_asked(),
         "cur": cur,
         "out": a.out.as_str(),
         "model": a.model,
@@ -310,6 +309,10 @@ fn hide_json(a: &App, view: &View, cur: usize, now: u64) -> Option<Value> {
         "busy_back": busy_back,
         "run": a.run.as_ref().map(run_out),
     });
+    // #2900: written only when true, so a draft no write or fix has had back has no key
+    if a.draft_is_asked() {
+        j["asked"] = json!(true);
+    }
     Some(j)
 }
 
@@ -323,8 +326,8 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
 /// #2900: the text the person typed that a panel leaving with no action keeps: a one-line box's
 /// text, then a draft no write or fix has had back ([`App::unsent_draft`]), a blank line between.
 pub fn keep_text(a: &App) -> Option<String> {
-    let boxed = match &a.view {
-        View::Input { text, .. } if !text.trim().is_empty() => text.as_str(),
+    let boxed = match typed_box(a) {
+        Some(View::Input { text, .. }) => text.as_str(),
         _ => "",
     };
     let draft = if a.unsent_draft() { a.draft.as_str() } else { "" };
@@ -336,14 +339,24 @@ pub fn keep_text(a: &App) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
+/// The one-line box with text in it the person is typing in, or the one a call that is in flight
+/// or failed went out from, as a first question's box does.
+fn typed_box(a: &App) -> Option<&View> {
+    let v = match &a.view {
+        View::Busy | View::Error { .. } => a.busy_back.as_ref()?,
+        v => v,
+    };
+    matches!(v, View::Input { text, .. } if !text.trim().is_empty()).then_some(v)
+}
+
 /// #2900: what such a panel keeps. The hidden panel's body on that box or on Compose, each cursor
 /// at its end so ^U empties it, for the pane's hidden slot, none when another panel holds the
 /// slot; and [`keep_text`] beside it, which the wrapper puts in a tmux buffer when the slot
 /// refuses.
 pub fn draft_keep(a: &App) -> Option<(Option<Value>, String)> {
     let text = keep_text(a)?;
-    let view = match &a.view {
-        View::Input { kind, text, back, .. } if !text.trim().is_empty() => View::Input {
+    let view = match typed_box(a) {
+        Some(View::Input { kind, text, back, .. }) => View::Input {
             kind: *kind,
             text: text.clone(),
             cur: text.len(),
@@ -377,9 +390,10 @@ pub fn keep_set(k: Option<Keep>) {
     }
 }
 
-/// #2900: writes what [`keep_set`] holds, once: `<action>.keep`, the body stamped with the time of
-/// this write, when it fits [`HIDE_MAX`], and `<action>.draft`, the text, each created fresh at
-/// 0600. A write that fails removes what it made, so nothing half written counts as kept. The exit
+/// #2900: writes what [`keep_set`] holds, once: `<action>.draft`, the text, then
+/// `<action>.keep`, the body stamped with the time of this write, when it fits [`HIDE_MAX`], each
+/// created fresh at 0600. A write that fails removes what it made, so nothing half written counts
+/// as kept; the text failing is the error. The exit
 /// with no action and the terminal's hangup watch both call it; the second waits at most a second
 /// for the first, then returns `None`, as does a call with nothing to keep.
 pub fn keep_once() -> Option<std::io::Result<()>> {
@@ -393,7 +407,7 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
         return None;
     }
     let k = KEEP.lock().ok().and_then(|mut g| g.take());
-    let r = k.map(|k| {
+    let r = k.map(|k| -> std::io::Result<()> {
         let (keep, draft) = (format!("{}.keep", k.path.display()), format!("{}.draft", k.path.display()));
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -403,11 +417,13 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
             format!("{HIDE_HEAD}\n{j}\n")
         });
         let body = body.filter(|b| b.len() as u64 <= HIDE_MAX);
-        body.map_or(Ok(()), |b| fresh(Path::new(&keep), &b)).and_then(|()| {
-            fresh(Path::new(&draft), &k.text).inspect_err(|_| {
-                let _ = std::fs::remove_file(&keep);
-            })
-        })
+        // the text first, so a folder with little room left keeps what the person typed; a body
+        // that does not fit then leaves the text to the wrapper's buffer
+        fresh(Path::new(&draft), &k.text)?;
+        if let Some(b) = body {
+            let _ = fresh(Path::new(&keep), &b);
+        }
+        Ok(())
     });
     KEPT.store(true, Ordering::SeqCst);
     r
@@ -845,7 +861,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     }
     // a panel hidden before #416 kept no toggle: it comes back off
     let explore = o.opt_flag("explore")?;
-    // #2900: whether a write or a fix has had this draft back; absent is not
+    // #2900: a write or a fix has had this draft back; the writer leaves the key out when not
     let asked = o.opt_flag("asked")?;
     let view = view_in(o.take("view")?, false)?;
     let busy_back = match o.take("busy_back")? {
