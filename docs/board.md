@@ -529,6 +529,7 @@ In the tiles (`v`):
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed as `--seen`, so a pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes `--yes=text`, or `--yes` for both, and each covers only what it names (#2673). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
+| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `restart <label> and resume its conversation? Unsent text in its prompt is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once when the key is pressed. `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>`, the claude the row showed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`. Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -557,10 +558,11 @@ the `?` help and the floor card are the panel's own, from `chrome`.
 
 **Extra actions.** `EXTRAS` in `board.rs`, the `// #228:` registry, holds the
 actions beyond the key table: a key, the footer's label, the `?` help row, the
-verb, `confirm`, the question for the selected `Pane`, or none, the one place
-each key's question lives, the optional `expect` (the value for `.expect`),
-and `offered`, whether the agent gets
-the key at all, with `not_here`, the note the key leaves where it does not.
+verb, `confirm`, the question for the selected `Pane`, or none, or the note of
+a refusal the key press already knows (`R`'s, #2671), the one place each key's
+question lives, the optional `expect` (the value for `.expect`), and
+`offered`, whether the agent gets the key at all, with `not_here`, the note the
+key leaves where it does not.
 Each entry is in the footer on an agent it is offered on (never a header), in
 `?` under "act on the selected agent", and in the dispatch. Its key may not be
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
@@ -574,7 +576,20 @@ writes `$COCKPIT_ACTION.yes` with what it covers, `text`, `background` or
 `text background` (`board::ConfirmAsk`), which `cockpit-board` passes to the switch as
 `--yes=text`, `--yes=background` or `--yes`. A pane the board
 names no account for is refused with `✕ nothing done: <sess:idx> has no account
-to check, switch not sent`. An entry whose `confirm` gives no question exits at once.
+to check, switch not sent`. `R` → `restart` (#2671) is offered where `m` is, on a claude
+with a session id and no job (`board::restartable`), and has the claude the row showed, its
+pane's process and session id (`data::claude_id`), as `.expect`, which `cockpit-board` passes
+as `resume restart --seen`. It always asks (`board::ask_before_resume`): `restart <label> and
+resume its conversation? Unsent text in its prompt is lost.`, then for a claude `Pane::busy`
+doubts `A background command may still be running. Claude would lose track of it.`, and `It
+starts without <what>.` for what its resume starts it without that changes its session, read
+once on the key press through the restart's own `layout::resume_flags`. A pane no yes would let
+the restart restart, as one the account mod bills or whose flags a save cannot pass again, or one
+that cannot be read, is refused there instead, with the reason as the note (`board::restart_ask`:
+`confirm` gives `Err`). Its yes covers `dropped` for that list, `text` when the draft mark does
+not read `0`, and `background` for the doubt, each passed as `--yes=<word>`, so
+with a `0` the draft gate still guards the restart. An entry whose `confirm`
+gives no question exits at once.
 
 **The confirm.** An entry whose `confirm` gives a question opens one frame, the focus frame,
 over the foot of the list or the tiles: the action and the target in its title,
@@ -582,7 +597,9 @@ over the foot of the list or the tiles: the action and the target in its title,
 the keys do, all in fg. It owns the keyboard (D18): `y` exits with the action,
 `n` and `esc` go back with nothing written, `?` shows its keys, `q` and `^C`
 close the board. Every other key does nothing, `↵` included, so a held Enter
-cannot send (D8). The footer lists those keys only (D19):
+cannot send (D8). A question too long for the body is never shown cut: the card says
+`make the window taller to read the whole question; y does nothing until then`, and `y` does
+nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
 `y kill   n back   esc back   ? keys   q close`. While it is open a refresh
 updates each row's age and text but no row moves, folds or goes. The list's
 title reads `sessions · held`. If the target's pane goes, the confirm closes

@@ -270,8 +270,8 @@ fn main() {
                     ));
                     std::process::exit(1);
                 }
-                // #2671: so is `.yes`, what the confirm's yes covers, which the wrapper passes as
-                // --yes, --yes=text or --yes=background (#2673)
+                // #2671: so is `.yes`, what the confirm's yes covers, which the wrapper passes to
+                // accounts switch or resume restart as their --yes flags (#2673)
                 if let Some(words) = a.yes
                     && let Err(err) = action::write_yes(std::path::Path::new(&f), words)
                 {

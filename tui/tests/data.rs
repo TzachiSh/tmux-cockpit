@@ -3552,7 +3552,7 @@ fn the_confirm_names_the_pane_with_its_name() {
     r.ps("400 1 claude\n");
     r.rows(&[named_row("%1", "w:0", "400", "fix the tests", "lead")]);
     let ps = list_panes().unwrap();
-    let c = board::Confirm::open(board::extra('x').unwrap(), get(&ps, "%1")).unwrap();
+    let c = board::Confirm::open(board::extra('x').unwrap(), get(&ps, "%1")).unwrap().unwrap();
     assert_eq!(c.title, "kill · w:0 · lead · fix the tests");
     assert_eq!(c.ask, "kill pane w:0 · lead · fix the tests?");
 }
@@ -3612,7 +3612,7 @@ fn the_confirm_title_cleans_its_place_and_its_title() {
     r.ps("400 1 claude\n");
     r.rows(&[titled_row("%1", DIRTY_PLACE, "400", DIRTY_TITLE)]);
     let ps = list_panes().unwrap();
-    let c = board::Confirm::open(board::extra('x').unwrap(), get(&ps, "%1")).unwrap();
+    let c = board::Confirm::open(board::extra('x').unwrap(), get(&ps, "%1")).unwrap().unwrap();
     assert_eq!(c.title, "kill · a b:0 · fix the tests");
     assert_eq!(c.ask, "kill pane a b:0 · fix the tests?");
 }

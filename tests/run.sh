@@ -26975,6 +26975,8 @@ wact() {                      # <action-line> [-] [<expect>] -> every argv the w
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 printf '%s\\n' "\$*" >> "$BD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$BD/bargv"
+# #2671: resume restart as $BD/rsay, a snippet a test writes, says and exits
+[ "\$1 \${2:-}" != "resume restart" ] || [ ! -e "$BD/rsay" ] || . "$BD/rsay"
 [ -e "$BD/once" ] && exit 0
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
@@ -27137,6 +27139,77 @@ case "$(bruns)" in
     *) bad "#2673: a .yes that is a link runs no switch and says so" \
            "board;label %1;board --select %1 --note .../note;✕ cockpit: not switched: the board wrote a yes ..." "$(bruns)" ;;
 esac
+# #2671: the board's R, restart %N: .expect is the claude the row showed, passed to resume restart
+# as --seen, and each word of .yes as --yes=<word>, in the board's order.
+rseen=4242/0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
+bdyes=
+for w in ':' 'text: --yes=text' 'dropped text background: --yes=dropped --yes=text --yes=background' \
+    'background dropped: --yes=background --yes=dropped'; do
+    rm -f "$BD/yes"
+    [ -z "${w%%:*}" ] || printf '%s\n' "${w%%:*}" > "$BD/yes"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    case "$(bruns)" in
+        "board;"*"resume restart %1 --seen $rseen${w#*:};") ;;
+        *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+is "#2671: restart %N passes the claude the row showed as --seen and each word of its yes" "" "$bdyes"
+# A .yes with a word the restart does not know, one twice or none, or a link, runs no restart.
+bdyes=
+for w in yes '' 'text text' 'text now'; do
+    printf '%s\n' "$w" > "$BD/yes"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+printf 'text\n' > "$BD/yeslink"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/yeslink"
+case "$(bruns)" in
+    "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+    *) bdyes="${bdyes}[link: $(bruns)]" ;;
+esac
+is "#2671: a .yes the restart does not know, or a link, runs no restart and says so" "" "$bdyes"
+# An .expect that is no pane process, /, and session id runs no restart.
+bdyes=
+for w in '' main 12/notasession "1a/${rseen#*/}" "/${rseen#*/}"; do
+    wact 'restart %1' '' "$w" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board named no claude to check;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+is "#2671: restart %N with no claude to check runs no restart and says so" "" "$bdyes"
+# resume restart's own lines are the note, as switch passes on the switch's: its line on success,
+# its last line on a refusal or exit 4, the pane by its label. A ✓ note shows with the board coming
+# back, so the option is on for that row.
+rm -f "$BD/ret"
+printf '%s\n' "echo 'cockpit: %1 restarted and resumed session 0b5e7c1a'; exit 0" > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+case "$(bruns)" in
+    "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✓ cockpit: the pane restarted and resumed session 0b5e7c1a;")
+        ok "#2671: a restart that resumed comes back with its line as a ✓ note" ;;
+    *) bad "#2671: a restart that resumed comes back with its line as a ✓ note" \
+           "board;label %1;resume restart ...;board --select %1 --note .../note;✓ cockpit: the pane restarted ..." "$(bruns)" ;;
+esac
+printf 'off\n' > "$BD/ret"
+bdyes=
+for w in 1:'cockpit-tui: resume: %1 was not restarted: the account mod bills it to 2' \
+    4:'cockpit-tui: resume: %1 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known'; do
+    printf '%s\n' "echo 'cockpit: checking' ; echo '${w#*:}' >&2; exit ${w%%:*}" > "$BD/rsay"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    want="✕ cockpit: ${w#*:cockpit-tui: resume: }"
+    case "$(bruns)" in
+        "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;${want//"%1"/the pane};") ;;
+        *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/rsay"
+is "#2671: a refused restart and one that may have run come back with its last line as a ✕ note" "" "$bdyes"
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
