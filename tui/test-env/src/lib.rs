@@ -50,7 +50,7 @@ impl Drop for EnvHeld {
 /// `fake::Server::start` check under this lock and let it go before the tmux that follows
 /// (`fixed_env` takes it again for its own write), so a binary that writes TMUX or
 /// TMUX_TMPDIR in its own process must not call them: a sibling's value could reach that
-/// tmux. None does (panel_env, env_lock). A binary that gains a transient writer, one
+/// tmux. None does (panel_env). A binary that gains a transient writer, one
 /// that sets a value under this lock and puts it back later, routes that binary's own
 /// starts of a child through `fake::spawn`, or `fake::spawn_held` under a
 /// holder's token: a child started without the lock takes whatever a sibling holds set
@@ -64,12 +64,6 @@ pub fn env_lock() -> EnvHeld {
     let guard = ENV.lock().unwrap_or_else(|e| e.into_inner());
     HOLDS.set(true);
     EnvHeld { _guard: guard }
-}
-
-/// Whether a holder panicked since the binary started, for the rows that hold what a
-/// refusing check leaves behind.
-pub fn env_poisoned() -> bool {
-    ENV.is_poisoned()
 }
 
 /// The lock for the read of a guard-less check named `form`, or for the spawn of a

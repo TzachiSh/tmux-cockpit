@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 #[allow(unused_imports)]
-pub use test_env::{EnvHeld, env_lock, env_poisoned, remove_var, set_var};
+pub use test_env::{EnvHeld, env_lock, remove_var, set_var};
 
 mod exec;
 #[allow(unused_imports)]
@@ -348,12 +348,10 @@ pub fn at_default(c: &mut Command, signals: &'static [libc::c_int]) {
 }
 
 /// How long [`rows_pass_handed`] gives its child: past the rows' own bounds, so
-/// theirs fire first and a row still ends what it started. The longest is
-/// claude_guard.rs's signal row, whose waits are checked against this when
-/// that file builds. A bound at or under a row's own killed that child
-/// before it could kill its runner, and left the runner running (#1061). A
-/// child alive after this is killed, so a hung harness cannot hold the suite for
-/// good.
+/// theirs fire first and a row still ends what it started. A bound at or
+/// under a row's own killed that child before it could kill its runner, and
+/// left the runner running (#1061). A child alive after this is killed, so a
+/// hung harness cannot hold the suite for good.
 #[allow(dead_code)]
 pub const HANDED_FOR: std::time::Duration = std::time::Duration::from_secs(300);
 
@@ -424,7 +422,7 @@ impl Holds for std::sync::MutexGuard<'static, ()> {}
 impl Holds for EnvHeld {}
 
 /// `c` spawned while `_lock` is alive, so the child starts with no write a sibling holds
-/// under the lock (#1142). The one spawn of handed, handed_held, handed_start, run_by_hand,
+/// under the lock (#1142). The one spawn of handed, handed_held, run_by_hand,
 /// run_by_hand_held, [`spawn_held`] and [`spawn`], so a spawn there after the
 /// guard was let go does not build: the guard is gone before it can be lent. The file's
 /// other starts of a child stay outside the lock (#1206): each sets what its child reads
@@ -545,34 +543,6 @@ pub struct Handed {
     _dir: Scratch,
 }
 
-/// [`handed`]'s child, started as it starts it, for a row that ends it itself: by
-/// [`Handed::end_at_bound`], the bound's own end, without waiting the bound out (#1205).
-#[allow(dead_code)]
-pub fn handed_start(rows: &[&str], signals: &'static [libc::c_int], env: &[(&str, &str)]) -> Handed {
-    start_handed(rows, signals, env, |c| {
-        let spawned = {
-            let env = test_env::for_check("handed");
-            spawn_under(&env, c)
-        };
-        spawned.unwrap()
-    })
-}
-
-/// [`handed_start`]'s child with no environment at all, so its /proc environ reads empty
-/// for its whole life, for a row that checks what the start stored from that read,
-/// [`Handed::tmpdir`] (#1255).
-#[allow(dead_code)]
-pub fn handed_start_bare(rows: &[&str]) -> Handed {
-    start_handed(rows, &[], &[], |c| {
-        c.env_clear();
-        let spawned = {
-            let env = test_env::for_check("handed");
-            spawn_under(&env, c)
-        };
-        spawned.unwrap()
-    })
-}
-
 /// [`handed`]'s start, its child started by `spawn`.
 #[allow(dead_code)]
 fn start_handed(
@@ -643,17 +613,6 @@ fn start_handed(
 
 #[allow(dead_code)]
 impl Handed {
-    /// The child's pid.
-    pub fn pid(&self) -> u32 {
-        self.pid
-    }
-
-    /// The TMUX_TMPDIR read from the child's environ at its start, or why that read gave no
-    /// answer: what its end sweeps by (#1255).
-    pub fn tmpdir(&self) -> Result<Option<std::ffi::OsString>, String> {
-        self.tmpdir.clone()
-    }
-
     /// The run's report: how it ended, then all it wrote.
     fn said(&self, status: &str) -> String {
         let read = |p: &Path| std::fs::read(p).unwrap_or_default();
