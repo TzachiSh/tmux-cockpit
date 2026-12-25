@@ -22,16 +22,16 @@ GIT_BOUND_WORKTREE=300
 # and "children of COMMAND will not be timed out" (timeout(1)). So every git that starts no
 # child runs with --foreground, and those that do keep the group kill: worktree add and remove,
 # and add, diff and diff-index, which start a "git status --porcelain=2" in each dirty
-# submodule. Those five end at their own end or their bound, not at a HUP to the caller's group.
+# submodule (diff no longer does, as git() passes --ignore-submodules=dirty, and keeps the mode). Those five end at their own end or their bound, not at a HUP to the caller's group.
 # GIT_TRACE=1 with git.sh's flags, git 2.53: worktree add starts 4 gits (git branch, git reset
-# --hard ...), worktree remove 2, add -A, add -N, diff and diff-index 1 per dirty submodule, and
-# list, prune, show-ref, check-ref-format, rev-parse, diff-tree, ls-files, write-tree, cat-file,
+# --hard ...), worktree remove 2, add -A, add -N and diff-index 1 per dirty submodule, and
+# diff (its --ignore-submodules=dirty), list, prune, show-ref, check-ref-format, rev-parse, diff-tree, ls-files, write-tree, cat-file,
 # update-index, config and branch -d none.
 git_bound() {                  # <subcommand> [<its first argument>]: GIT_HOW
     case "$1 ${2-}" in
         "worktree add"|"worktree remove") GIT_HOW=("$GIT_BOUND_WORKTREE") ;;
         "add "*|"diff "*|"diff-index "*) GIT_HOW=("$GIT_BOUND_TREE") ;;
-        "diff-tree "*|"ls-files "*|"write-tree "*|"cat-file "*|"update-index "*)
+        "diff-tree "*|"ls-files "*|"write-tree "*|"cat-file "*|"update-index "*|"blame "*)
             GIT_HOW=(--foreground "$GIT_BOUND_TREE") ;;
         *) GIT_HOW=(--foreground "$GIT_BOUND") ;;
     esac
@@ -51,6 +51,16 @@ git_why() {                    # <rc> <subcommand> [<its first argument>]: REPLY
 GIT_SAFE=(--no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.pager=cat -c log.showSignature=false)
 GIT_NOFETCH=(-c protocol.allow=never -c protocol.file.allow=never -c protocol.ssh.allow=never -c protocol.git.allow=never
     -c protocol.http.allow=never -c protocol.https.allow=never -c protocol.ext.allow=never)
+
+# <name>: "ok" for a name of printable ASCII or valid UTF-8, "bad" for one that is not UTF-8,
+# "noiconv" for one past ASCII with no iconv to check it. The ASCII test runs under the C locale, so
+# it reads bytes, and iconv starts only for a name past ASCII.
+git_name_text() {
+    local LC_ALL=C
+    case $1 in *[!\ -~]*) ;; *) echo ok; return ;; esac
+    command -v iconv >/dev/null 2>&1 || { echo noiconv; return; }
+    if printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then echo ok; else echo bad; fi
+}
 
 git() {
     local i=1 n=$# dir=. a
@@ -96,17 +106,27 @@ git() {
                         case $k in rc=*) _git_rc=${k#rc=}; continue ;; esac
                         k=${k#filter.}
                         case $k in *.*) n=${k%.*} ;; *) continue ;; esac
-                        case $n in *=*) _git_bad=1; continue ;; esac
+                        case $n in *=*) _git_bad='='; continue ;; esac
+                        # A name that is not UTF-8 cannot pass as an argument everywhere: a timeout
+                        # with a UTF-8 argument parser refuses it before git starts.
+                        case $(git_name_text "$n") in
+                            bad) _git_bad=utf8; continue ;;
+                            noiconv) _git_bad=noiconv; continue ;;
+                        esac
                         case $seen in *"$nl$n$nl"*) continue ;; esac
                         seen+=$n$nl
                         _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
                     done < <(git_bound config
-                             GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' bound "${GIT_HOW[@]}" git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
+                             GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' LC_ALL=C bound "${GIT_HOW[@]}" git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
                                  config -z --name-only --get-regexp '^filter\.' 2>/dev/null </dev/null
                                  printf 'rc=%d\0' "$?")
                 fi
                 if [ -n "$_git_bad" ]; then
-                    echo "git.sh: refusing: filter driver name contains '='" >&2
+                    case $_git_bad in
+                        utf8) echo "git.sh: refusing: filter driver name is not valid UTF-8" >&2 ;;
+                        noiconv) echo "git.sh: refusing: a filter driver name is not plain ASCII, and no iconv is on PATH to check it" >&2 ;;
+                        *) echo "git.sh: refusing: filter driver name contains '='" >&2 ;;
+                    esac
                     return 1
                 fi
                 case $_git_rc in
@@ -124,8 +144,16 @@ git() {
                 drv=(${_git_drv[@]+"${_git_drv[@]}"})
             fi ;;
     esac
+    # No external diff and no textconv: a textconv file shows as git's "Binary files differ" or
+    # its plain text. A diff runs no git status in a submodule or an embedded repo, which would
+    # run under that repo's own config, and no second diff inside one (diff.submodule=diff):
+    # --ignore-submodules=dirty still shows a moved commit, --submodule=short as one line. A
+    # caller's own --ignore-submodules comes later and wins. revdiff's git takes these too
+    # (scripts/revdiff-git/git, #2887).
     case ${!i-} in
-        diff|log|show) set -- "${@:1:i}" --no-ext-diff --no-textconv "${@:i+1}" ;;
+        diff) set -- "${@:1:i}" --no-ext-diff --no-textconv --ignore-submodules=dirty --submodule=short "${@:i+1}" ;;
+        log|show) set -- "${@:1:i}" --no-ext-diff --no-textconv "${@:i+1}" ;;
+        blame) set -- "${@:1:i}" --no-textconv "${@:i+1}" ;;
     esac
     case ${!i-} in
         # A lazy fetch runs the remote the repo names. GIT_ALLOW_PROTOCOL= refuses every transport,
@@ -153,14 +181,23 @@ copy_git() {                   # <index copy> <git args...>
 
 # One line for every caller that would otherwise show an empty or "no changes" result
 # for a repo git() refuses. `version` is not on the allowlist above, so it takes the
-# same driver scan and fails the same way; the scan is cached for the dir.
+# same driver scan and fails the same way. It reads the drivers again each time, and git()
+# keeps that read for the dir's later calls.
 # shellcheck disable=SC2034  # read by the callers
 GIT_REFUSAL="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
+GIT_REFUSAL_UTF8="cockpit: refusing this repo: a git filter driver name is not valid UTF-8 (see #2887)"
+GIT_REFUSAL_NOICONV="cockpit: refusing this repo: a git filter driver name is not plain ASCII, and no iconv is on PATH to check it (see #2887)"
 git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 when not, and
     local rc                    # git()'s 124 or 125 when the filter read could not tell
+    unset _git_dir              # read the drivers now, not from an earlier review (#2887)
     git -C "$1" version >/dev/null 2>&1; rc=$?
+    # shellcheck disable=SC2034  # GIT_REFUSAL is read by git_refused's callers
     case $rc in
-        1) return 0 ;;
+        1) case ${_git_bad-} in                                  # what callers say
+               utf8) GIT_REFUSAL=$GIT_REFUSAL_UTF8 ;;
+               noiconv) GIT_REFUSAL=$GIT_REFUSAL_NOICONV ;;
+           esac
+           return 0 ;;
         124|125) return "$rc" ;;
         *) return 1 ;;          # 128 is a bad -C, not a refusal
     esac
