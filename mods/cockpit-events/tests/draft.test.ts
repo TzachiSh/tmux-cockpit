@@ -6,6 +6,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { draft, draftEnd, draftStart, draftTurn, draftWait, mark } from '../hooks/draft.js'
+import { PERSON } from '../hooks/wakes.js'
 
 const OK = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 const VERB = ['/mod/../../scripts/agent-state', 'account-mod', '%3', 'draft']
@@ -159,12 +160,12 @@ test('each edit marks the box it leaves, and a change but a clear marks the box 
   expect(w.marks()).toEqual(['0', '1', '0', '1', '0'])
 })
 
-test('a clear keeps the 1, and the prompt the person sends writes the box once the hooks beneath ran', async () => {
+test("a clear keeps the 1, and the prompt the person sends writes its 0 only once its turn start's line ran", async () => {
   const w = world()
   await draftStart(w.$)
   await mark(w.$, true)
   await w.hooks['prompt.change'](w.$, { text: '', cursor: 0, origin: { kind: 'clear' } }, async (e: unknown) => e)
-  expect(w.matchers['prompt.submit']).toEqual({ origin: { kind: 'composer' } })
+  expect((w.matchers['prompt.submit'] as { origin: unknown }).origin).toBe(PERSON)
   let entered = () => {}
   const beneath = new Promise<void>(r => (entered = r))
   const sent = w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => {
@@ -176,10 +177,13 @@ test('a clear keeps the 1, and the prompt the person sends writes the box once t
   entered()
   expect(await sent).toEqual({ text: 'go' })
   await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go', RAN)
+  await settle()
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
 
-test("text typed while the submit's hooks run keeps the 1 the submit would have cleared", async () => {
+test("text typed while the submit's hooks run keeps the 1 its turn start would have cleared", async () => {
   const w = world()
   await draftStart(w.$)
   await mark(w.$, true)
@@ -194,20 +198,22 @@ test("text typed while the submit's hooks run keeps the 1 the submit would have 
   await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'x', cursor: 1 }))
   entered()
   await sent
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
 })
 
 // The ruling on the read and the mark: an edit that comes while a box read runs marks a newer box,
 // and the read, which saw the box before it, writes nothing over it.
-test("an edit while the submit's box read runs is not written over by that read", async () => {
+test("an edit while the start's box read runs is not written over by that read", async () => {
   const w = world()
   await draftStart(w.$)
   await mark(w.$, true)
   w.state.box = ''
   let done = () => {}
   w.state.read = new Promise<void>(r => (done = r))
-  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await w.send()
+  draftTurn(w.$, 'go', RAN)
   await settle()
   await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'x', cursor: 1 }))
   done()
@@ -228,14 +234,15 @@ test("an edit while the session start's box read runs is not written over by tha
   expect(w.marks()).toEqual(['1'])
 })
 
-test("a history change while the submit's box read runs is not written over by that read", async () => {
+test("a history change while the start's box read runs is not written over by that read", async () => {
   const w = world()
   await draftStart(w.$)
   await mark(w.$, true)
   w.state.box = ''
   let done = () => {}
   w.state.read = new Promise<void>(r => (done = r))
-  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await w.send()
+  draftTurn(w.$, 'go', RAN)
   await settle()
   await w.hooks['prompt.change'](w.$, { text: 'up', cursor: 2, origin: { kind: 'history' } }, async (e: unknown) => e)
   done()
@@ -243,14 +250,15 @@ test("a history change while the submit's box read runs is not written over by t
   expect(w.marks()).toEqual(['0', '1'])
 })
 
-test("a clear while the submit's box read runs marks nothing, and the read still writes the 0", async () => {
+test("a clear while the start's box read runs marks nothing, and the read still writes the 0", async () => {
   const w = world()
   await draftStart(w.$)
   await mark(w.$, true)
   w.state.box = ''
   let done = () => {}
   w.state.read = new Promise<void>(r => (done = r))
-  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await w.send()
+  draftTurn(w.$, 'go', RAN)
   await settle()
   await w.hooks['prompt.change'](w.$, { text: '', cursor: 0, origin: { kind: 'clear' } }, async (e: unknown) => e)
   expect(w.marks()).toEqual(['0', '1'])
@@ -259,14 +267,15 @@ test("a clear while the submit's box read runs marks nothing, and the read still
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
 
-test("an unload while the submit's box read runs leaves the unset last", async () => {
+test("an unload while the start's box read runs leaves the unset last", async () => {
   const w = world()
   await draftStart(w.$)
   await mark(w.$, true)
   w.state.box = ''
   let done = () => {}
   w.state.read = new Promise<void>(r => (done = r))
-  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await w.send()
+  draftTurn(w.$, 'go', RAN)
   await settle()
   await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
   done()
@@ -281,7 +290,8 @@ test('a box read that rejects writes no 0, leaves the 1, and says so in the debu
   w.$.prompt.read = async () => {
     throw new Error('no box here')
   }
-  await w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => ({ text: e.text }))
+  await w.send()
+  draftTurn(w.$, 'go', RAN)
   await settle()
   expect(w.marks()).toEqual(['0', '1'])
   expect(w.logs).toEqual([
@@ -454,14 +464,14 @@ test('a nested claude, whose write agent-state answers 3, writes no more marks',
   expect(w.marks()).toEqual(['0', '1'])
 })
 
-test('a prompt a hook beneath dropped writes nothing', async () => {
+test('a prompt sent at idle that a hook beneath dropped is counted no more, and the box is read again', async () => {
   const w = world()
   await draftStart(w.$)
   await mark(w.$, true)
   expect(await w.hooks['prompt.submit'](w.$, { text: 'go' }, async () => ({ drop: 'no' }))).toEqual({ drop: 'no' })
-  await mark(w.$, true)
   await settle()
-  expect(w.marks()).toEqual(['0', '1'])
+  expect(w.marks()).toEqual(['0', '1', '0'])
+  expect(w.waits).toEqual([])
 })
 
 test('a write the verb refuses is tried once more at once, and not again', async () => {
@@ -606,14 +616,255 @@ test('a prompt sent at idle while one is counted is counted too, as it may queue
   expect(w.marks()).toEqual(['0', '1', '0'])
 })
 
-test('a prompt sent at idle with none counted counts nothing', async () => {
+// #2862: a prompt sent at idle is counted too, so its 0 comes only from its own turn start's
+// line, which writes running. The settings hooks beneath the submit write running as well, but a
+// write tmux did not answer in time may land after a 0 written at the submit, and with no settings
+// hook nothing writes running before that line: an auto run in between would restart the turn.
+test("a prompt sent at idle writes no 0 until its turn start's line ran", async () => {
+  let ran = (_: boolean) => {}
+  const w = world()
+  await draftStart(w.$)
+  await mark(w.$, true)
+  await w.send()
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go', new Promise<boolean>(r => (ran = r)))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  ran(true)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+  // the wait from the submit then finds the turn started and lets nothing go
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0'])
+})
+
+// #2862: the turn a prompt at idle starts may begin before next(e) resolves, as a counted one's
+// may (above): the wait from the submit counts the starts from before it went down, so it finds
+// that start, and a 1 that start's failed line kept stays until the turn's end, with no auto run
+// asked for while the turn runs.
+test('a prompt at idle whose turn starts before its submit returns: the wait asks for no auto run', async () => {
+  const w = world()
+  await draftStart(w.$)
+  const e = { text: 'go', origin: { kind: 'composer' } }
+  await w.hooks['prompt.submit'](w.$, e, async (x: { text: string }) => {
+    draftTurn(w.$, 'go', Promise.resolve(false))
+    return { text: x.text }
+  })
+  await settle()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  w.end()
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: a prompt sent at idle may start no main turn: a built-in command such as /cost or
+// /clear, an empty prompt, or one the person stopped with Escape before its turn started. Its
+// count goes SETTLE_MS after the submit, and the auto run it held is asked for once.
+test('a prompt at idle that starts no turn: 10 s after the submit, the 0, then one auto request', async () => {
+  for (const text of ['/cost', '']) {
+    const w = world()
+    await draftStart(w.$)
+    await w.send(undefined, text)
+    await settle()
+    expect(w.order()).toEqual(['0', '1'])
+    expect(w.waits.map(t => t.ms)).toEqual([10000])
+    w.waits[0]!.fn()
+    await settle()
+    expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  }
+})
+
+// #2862: /clear starts no main turn and raises no session start for the mod (register.js), so
+// its count goes at the bound: the 0, then one auto request.
+test('a /clear sent at idle: the wait from its submit writes the 0, then one auto request', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send(undefined, '/clear')
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: a prompt stopped with Escape before its turn started has no turn start. Its turn's end,
+// if one comes, waits once more beside the submit's wait, and whichever ends first writes the 0
+// and asks for one auto run: the other finds the count gone.
+test('a prompt stopped with Escape before its turn started: the 0, then one auto request', async () => {
   const w = world()
   await draftStart(w.$)
   await w.send()
-  await settle()
-  expect(w.marks()).toEqual(['0'])
   w.end()
-  expect(w.waits).toEqual([])
+  expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  const none = world()
+  await draftStart(none.$)
+  await none.send()
+  none.waits[0]!.fn()
+  await settle()
+  expect(none.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: the 1 of a prompt sent at idle never stays for good. A peer's or a notification's turn
+// that starts inside the wait ends it with the count kept, and that turn's end waits again and
+// lets it go. A start whose line did not run puts the prompt back, and that turn's end lets it go.
+test("a prompt at idle keeps its 1 through another's turn or a start whose line failed, and that turn's end lets it go", async () => {
+  const peer = world()
+  await draftStart(peer.$)
+  await peer.send()
+  draftTurn(peer.$, '<task-notification>', RAN)
+  peer.waits[0]!.fn()
+  await settle()
+  expect(peer.order()).toEqual(['0', '1'])
+  peer.end()
+  expect(peer.waits.map(t => t.ms)).toEqual([10000, 10000])
+  peer.waits[1]!.fn()
+  await settle()
+  expect(peer.order()).toEqual(['0', '1', '0', 'auto'])
+  const lost = world()
+  await draftStart(lost.$)
+  await lost.send()
+  draftTurn(lost.$, 'go', Promise.resolve(false))
+  await settle()
+  lost.waits[0]!.fn()
+  await settle()
+  expect(lost.order()).toEqual(['0', '1'])
+  lost.end()
+  lost.waits[1]!.fn()
+  await settle()
+  expect(lost.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: a submit whose hooks beneath reject, as at an Escape while they still run, or whose
+// dispatch aborts with its next(e) never settled, still ends: its wait starts then, and lets the
+// count go with one auto request, so its 1 never stays for good.
+test("a submit at idle whose next(e) rejects, or whose signal aborts first, still lets its 1 go", async () => {
+  const w = world()
+  await draftStart(w.$)
+  const e = { text: 'go', origin: { kind: 'composer' } }
+  await expect(
+    w.hooks['prompt.submit'](w.$, e, async () => {
+      throw new Error('interrupted')
+    }),
+  ).rejects.toThrow('interrupted')
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  const a = world()
+  await draftStart(a.$)
+  const stop = new AbortController()
+  const never = Object.assign(() => new Promise(() => {}), { signal: stop.signal })
+  void a.hooks['prompt.submit'](a.$, e, never)
+  await settle()
+  expect(a.waits).toEqual([])
+  stop.abort()
+  expect(a.waits.map(t => t.ms)).toEqual([10000])
+  a.waits[0]!.fn()
+  await settle()
+  expect(a.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: a wait that ends while a later prompt's submit hooks still run waits once more, as that
+// prompt's own wait starts only once its submit ends: the 0 never lands under a submit in flight.
+test('a wait that ends while a later submit is still in flight waits once more', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  let entered = () => {}
+  const beneath = new Promise<void>(r => (entered = r))
+  const e = { text: 'next', origin: { kind: 'composer' } }
+  const sent = w.hooks['prompt.submit'](w.$, e, async (x: { text: string }) => {
+    await beneath
+    return { text: x.text }
+  })
+  // the submit is let go in a finally, so a red here leaves no submit in flight for the rows after
+  try {
+    await settle()
+    w.waits[0]!.fn()
+    await settle()
+    expect(w.order()).toEqual(['0', '1'])
+    expect(w.waits).toHaveLength(2)
+    w.waits[1]!.fn()
+    await settle()
+    expect(w.order()).toEqual(['0', '1'])
+  } finally {
+    entered()
+    await sent
+  }
+  w.waits[w.waits.length - 1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: the draft mark takes a prompt from each origin the person sends one through, typed,
+// through Remote Control or a Slack ping, the one list the wake limit's reset takes (wakes.js):
+// a prompt from Remote Control counts as one typed does.
+test("the person's prompts from every origin count, through the wake limit's one list", async () => {
+  const w = world()
+  await draftStart(w.$)
+  expect(PERSON.map(o => o.kind)).toEqual(['composer', 'bridge', 'slack-ping'])
+  expect((w.matchers['prompt.submit'] as { origin: unknown }).origin).toBe(PERSON)
+  await w.hooks['prompt.submit'](w.$, { text: 'go', origin: { kind: 'bridge' } }, async (x: { text: string }) => ({ text: x.text }))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+// #2862: two prompts sent at idle in a row, the second while the first still waits: each start
+// takes its own off, and the 0 comes with the second. One that never starts a turn is let go by
+// the end of the turn the first started.
+test('two prompts sent at idle in a row: each start takes its own off, and one never started goes at that turn end', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send(undefined, 'a')
+  await w.send(undefined, 'b')
+  expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
+  draftTurn(w.$, 'a', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'b', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+  const one = world()
+  await draftStart(one.$)
+  await one.send(undefined, 'a')
+  await one.send(undefined, 'b')
+  draftTurn(one.$, 'a', RAN)
+  one.waits[1]!.fn()
+  await settle()
+  expect(one.order()).toEqual(['0', '1'])
+  one.end()
+  one.waits[2]!.fn()
+  await settle()
+  expect(one.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test('a prompt sent at idle that a hook beneath rewrote is taken off by the text its turn proceeds with', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.hooks['prompt.submit'](w.$, { text: 'go', origin: { kind: 'composer' } }, async () => ({ text: 'go, with context' }))
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go, with context', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
 })
 
 // #2806: a prompt that went into the running turn starts no turn. The Stop's auto run found the 1
@@ -749,8 +1000,13 @@ test('a prompt sent at idle during the wait is not emptied by it, and the next w
   w.waits[0]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1'])
-  expect(w.waits).toHaveLength(2)
+  // the second prompt's own wait from its submit, and the first wait waiting once more
+  expect(w.waits).toHaveLength(3)
   w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  // the first wait's second round finds the count gone and asks for no second auto run
+  w.waits[2]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1', '0', 'auto'])
 })
