@@ -27353,13 +27353,14 @@ esac
 # and each target runs its own resume restart, in order.
 rs2=4343/1c6f8b2d-4a3e-4f9c-8b7d-2e3f4a5b6c7d rs3=4444/2d7a9c3e-5b4f-4a0d-9c8e-3f4a5b6c7d8e
 printf 'text;;dropped text\n' > "$BD/yes"
-printf '%s\n' 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+printf '%s\n' 'case $3 in %2) echo "cockpit: $3 restarted, without PATH"; exit 0 ;; esac' \
+    'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
 rm -f "$BD/yes" "$BD/rsay"
 case "$(bruns)" in
-    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane restarted · the pane restarted · the pane restarted;")
-        ok "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" ;;
-    *) bad "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" \
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane without PATH;")
+        ok "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes, and names what one went without" ;;
+    *) bad "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes, and names what one went without" \
            "board;label %1;label %2;label %3;resume restart %1 --seen ... --yes=text;resume restart %2 ...;...;board --select %1 ..." "$(bruns)" ;;
 esac
 is "#2671: each restart of several says which of how many runs" \
@@ -27368,14 +27369,24 @@ is "#2671: each restart of several says which of how many runs" \
 # A refusal, exit 1, wrote nothing and leaves nothing unknown, so the rest still run, and the ✕
 # note names it first. Only a refusal lets the rest run.
 printf '%s\n' 'case $3 in %2) echo "cockpit-tui: resume: %2 was not restarted: it is busy" >&2; exit 1 ;; esac' \
+    'case $3 in %3) echo "cockpit: $3 restarted and resumed session 0b5e7c1a, without PATH"; exit 0 ;; esac' \
     'echo "cockpit: $3 restarted and resumed session 0b5e7c1a"; exit 0' > "$BD/rsay"
 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
-rs_ok='the pane restarted and resumed session 0b5e7c1a'
 case "$(bruns)" in
-    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · restarted: $rs_ok · $rs_ok;")
+    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · the pane without PATH;")
         ok "#2671: a refused restart of several does not stop the rest, and the note names it first" ;;
     *) bad "#2671: a refused restart of several does not stop the rest, and the note names it first" \
            "...resume restart %3...;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: ..." "$(bruns)" ;;
+esac
+# The board reads at most 4 KiB of a note, so past five failed lines it names five and counts the rest.
+printf '%s\n' 'echo "cockpit-tui: resume: $3 was not restarted: it is busy" >&2; exit 1' > "$BD/rsay"
+r7=$(for p in 4201 4202 4203 4204 4205 4206 4207; do printf '%s/0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c ' "$p"; done)
+wact 'restart %1 %2 %3 %4 %5 %6 %7' '' "${r7% }" >/dev/null
+case "$(bruns)" in
+    "board;"*"resume restart %7 "*"board --select %1 --note "*"/note;✕ cockpit: 0 of 7 restarted, 7 not · the pane was not restarted: it is busy · the pane was not restarted: it is busy · the pane was not restarted: it is busy · the pane was not restarted: it is busy · the pane was not restarted: it is busy · and 2 more, see the log;")
+        ok "#2671: a note of seven failed restarts names five and counts the rest" ;;
+    *) bad "#2671: a note of seven failed restarts names five and counts the rest" \
+           "...;✕ cockpit: 0 of 7 restarted, 7 not · <five lines> · and 2 more, see the log;" "$(bruns)" ;;
 esac
 # Exit 4 may leave tmux stuck, so no other pane is tried, and the note names them.
 printf '%s\n' 'echo "cockpit-tui: resume: $3 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known" >&2' \
