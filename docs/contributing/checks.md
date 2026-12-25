@@ -55,6 +55,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the ^Z state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
+| 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
 | 5 | Redaction on the wrapper env note written to disk | `layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169)` | tests/run.sh |
 | 5 | Each secret shape (token shapes, PEM, secret names) on each road | none yet: each road uses one secret, and one test covers the token shapes |  |
@@ -77,6 +78,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
 | 6 | No typed text is lost without asking (the m key rows are in `accounts switch hands a pane with the account mod to the mod (#1817)`) | `accounts switch restarts a pane's claude under the next open account (#1725)` | tests/run.sh |
+| 6 | Text typed after the question leaves the pane through the draft gate | `text_typed_after_the_question_leaves_the_pane_through_the_draft_gate` | tui/tests/resume.rs |
+| 6 | A yes to what a resume drops is no yes to typed text | `a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text` | tui/tests/resume.rs |
 | 6 | The draft mark the switch reads is written | `register() starts the draft mark at the session start and hooks the edits` | mods/cockpit-events/tests/register.test.ts |
 | 6 | A switch without the account mod forgets the old session on the pane | none yet |  |
 | 6 | R restart from the board key keeps the old session resumable and asks before typed text, seen from the outside | none yet: only the Rust tests in tui/tests/resume.rs |  |
@@ -96,6 +99,9 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 8 | How Claude Code treats a hook's exit code, output and timeout | none yet: outside cockpit |  |
 | 9 | A layout save comes back whole | `a_saved_layout_comes_back_into_a_fresh_server` | tui/tests/layout.rs |
 | 9 | A cut save writes nothing | `a_save_whose_pane_listing_was_cut_at_each_read_writes_none_and_records_a_cut` | tui/tests/layout.rs |
+| 9 | A server read cut three times fails the save and removes nothing | `a_server_read_cut_three_times_fails_the_save_and_removes_nothing` | tui/src/layout.rs (inline) |
+| 9 | Past the kept count the oldest saves go, but the last save before the server started stays | `past_the_kept_count_the_oldest_go_but_the_last_save_before_the_server_started_stays` | tui/src/layout.rs (inline) |
+| 9 | A save whose name is taken is refused, and the other file is kept | `a_save_whose_name_is_taken_is_refused_and_the_other_file_kept` | tui/src/layout.rs (inline) |
 | 9 | A failed write (temp, sync, link) writes no new save, and the good save stays | none yet (#2889) |  |
 | 10 | Uninstall removes only cockpit's entries | `install.sh --uninstall --hooks removes only cockpit's entries` | tests/run.sh |
 | 10 | Install and uninstall touch only their own links | `install.sh only ever touches its own links` | tests/run.sh |
@@ -127,12 +133,14 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | git | A config read that fails refuses the switch | `a_switch_whose_filter_config_read_fails_refuses_and_runs_no_filter` | tui/tests/branch_act_unread.rs |
 | git | An inherited GIT_DIR never switches another repo | `an_inherited_git_dir_or_its_kin_never_switches_another_repo` | tui/tests/branch_act_env.rs |
 | denied | The model call's deny list covers the credentials in home and in CLAUDE_CONFIG_DIR | `a_set_config_dir_denies_its_credentials_beside_homes` | tui/tests/panel_env.rs |
+| denied | A set CLAUDE_CONFIG_DIR denies its global config beside home's | `a_set_config_dir_denies_its_global_config_beside_homes` | tui/tests/panel_env.rs |
 | denied | Every read-only profile denies the secret paths | `every_read_only_profile_denies_the_secret_paths` | tui/tests/panel_request.rs |
 | denied | A transcript path outside the projects folder | `under_takes_the_hooks_path_cases` | tui/src/data/transcript.rs (inline) |
 | denied | A session id that is a glob or a path | `file_refuses_a_session_id_that_is_a_glob_or_a_path` | tui/tests/transcript.rs |
 | denied | The hook's plain agent id | `an_id_is_plain_and_81_bytes_at_most` | tui/src/hook/subs.rs (inline) |
 | denied | The agents cache's session ids | `a_hostile_session_in_the_file_or_the_answer_is_dropped` | tui/tests/agents.rs |
 | denied | `read_denied` refuses a file under a denied folder | `a_file_under_a_denied_folder_is_denied` | tui/tests/panel_read_denied.rs |
+| denied | A written ref under a denied folder is noted, not read | `a_ref_under_a_denied_folder_is_noted_not_read` | tui/tests/panel_write_refs.rs |
 | denied | A link at the repo root reaches nothing outside it | `a_symlink_out_of_the_root_gets_no_answer` | tui/tests/panel_repo_root.rs |
 | denied | core.worktree cannot widen the explore root | `a_core_worktree_into_a_parent_repo_cannot_widen_the_root` | tui/tests/panel_explore.rs |
 | denied | An inherited GIT_DIR cannot move the explore root | `an_inherited_git_dir_cannot_move_the_root` | tui/tests/panel_explore_env.rs |
