@@ -19589,7 +19589,8 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
     is "#2887: a repo whose filter driver name is not UTF-8 is refused: exit 125" "125" \
        "$(cat "$GH/rq.rc" 2>/dev/null)"
     ghs=no
-    "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" | grep -qF 'filter driver name is not valid UTF-8' && ghs=yes
+    POLLS=300 until_out '*filter driver name is not valid UTF-8*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+        ghs=yes
     is "and it says why, in its own words" "yes" "$ghs"
     is "and nothing that repo's config names ran" "" "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
     unset -f gh_run gh_key; unset ghp ghs ghn

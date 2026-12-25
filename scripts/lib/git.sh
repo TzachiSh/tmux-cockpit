@@ -52,6 +52,16 @@ GIT_SAFE=(--no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/nul
 GIT_NOFETCH=(-c protocol.allow=never -c protocol.file.allow=never -c protocol.ssh.allow=never -c protocol.git.allow=never
     -c protocol.http.allow=never -c protocol.https.allow=never -c protocol.ext.allow=never)
 
+# <name>: "ok" for a name of printable ASCII or valid UTF-8, "bad" for one that is not UTF-8,
+# "noiconv" for one past ASCII with no iconv to check it. The ASCII test runs under the C locale, so
+# it reads bytes, and iconv starts only for a name past ASCII.
+git_name_text() {
+    local LC_ALL=C
+    case $1 in *[!\ -~]*) ;; *) echo ok; return ;; esac
+    command -v iconv >/dev/null 2>&1 || { echo noiconv; return; }
+    if printf '%s' "$1" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then echo ok; else echo bad; fi
+}
+
 git() {
     local i=1 n=$# dir=. a
     while [ "$i" -le "$n" ]; do
@@ -98,10 +108,11 @@ git() {
                         case $k in *.*) n=${k%.*} ;; *) continue ;; esac
                         case $n in *=*) _git_bad='='; continue ;; esac
                         # A name that is not UTF-8 cannot pass as an argument everywhere: a timeout
-                        # with a UTF-8 argument parser refuses it before git starts. iconv checks
-                        # the bytes whatever the locale, so every system refuses it the same way.
-                        printf '%s' "$n" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 ||
-                            { _git_bad=utf8; continue; }
+                        # with a UTF-8 argument parser refuses it before git starts.
+                        case $(git_name_text "$n") in
+                            bad) _git_bad=utf8; continue ;;
+                            noiconv) _git_bad=noiconv; continue ;;
+                        esac
                         case $seen in *"$nl$n$nl"*) continue ;; esac
                         seen+=$n$nl
                         _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
@@ -113,6 +124,7 @@ git() {
                 if [ -n "$_git_bad" ]; then
                     case $_git_bad in
                         utf8) echo "git.sh: refusing: filter driver name is not valid UTF-8" >&2 ;;
+                        noiconv) echo "git.sh: refusing: a filter driver name is not plain ASCII, and no iconv is on PATH to check it" >&2 ;;
                         *) echo "git.sh: refusing: filter driver name contains '='" >&2 ;;
                     esac
                     return 1
@@ -174,13 +186,17 @@ copy_git() {                   # <index copy> <git args...>
 # shellcheck disable=SC2034  # read by the callers
 GIT_REFUSAL="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
 GIT_REFUSAL_UTF8="cockpit: refusing this repo: a git filter driver name is not valid UTF-8 (see #2887)"
+GIT_REFUSAL_NOICONV="cockpit: refusing this repo: a git filter driver name is not plain ASCII, and no iconv is on PATH to check it (see #2887)"
 git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 when not, and
     local rc                    # git()'s 124 or 125 when the filter read could not tell
     unset _git_dir              # read the drivers now, not from an earlier review (#2887)
     git -C "$1" version >/dev/null 2>&1; rc=$?
     # shellcheck disable=SC2034  # GIT_REFUSAL is read by git_refused's callers
     case $rc in
-        1) [ "${_git_bad-}" != utf8 ] || GIT_REFUSAL=$GIT_REFUSAL_UTF8   # what callers say
+        1) case ${_git_bad-} in                                  # what callers say
+               utf8) GIT_REFUSAL=$GIT_REFUSAL_UTF8 ;;
+               noiconv) GIT_REFUSAL=$GIT_REFUSAL_NOICONV ;;
+           esac
            return 0 ;;
         124|125) return "$rc" ;;
         *) return 1 ;;          # 128 is a bad -C, not a refusal
