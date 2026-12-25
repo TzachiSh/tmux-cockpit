@@ -1146,13 +1146,16 @@ pub enum Asker {
 }
 
 /// #2673: what a person said yes to before a restart, each apart, as the board asked it or
-/// `accounts switch`'s `--yes` (both), `--yes=text` or `--yes=background` gives it: `text`, the
+/// `accounts switch`'s `--yes` (all), `--yes=text` or `--yes=background` gives it: `text`, the
 /// loss of unsent or queued text, and `background`, a background command claude would
-/// lose track of (#2671). A yes covers only what it names.
+/// lose track of (#2671). `dropped`, `resume restart`'s `--yes=dropped`, is what the resume
+/// starts the claude without that changes its session: a flag, bypassPermissions, or a login or
+/// provider variable (#2671). A yes covers only what it names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Yes {
     pub text: bool,
     pub background: bool,
+    pub dropped: bool,
 }
 
 /// #2671: why [`Pane::busy`] holds a pane's claude busy.
@@ -3004,6 +3007,8 @@ pub struct LayoutPane {
     pub session: String,
     pub window: u32,
     pub window_name: String,
+    /// `#{pane_id}`, as `%7`
+    pub id: String,
     /// `#{window_layout}`, the same on each pane of the window
     pub layout: String,
     /// Whether tmux names the window after its program (`#{automatic-rename}`); false for a
@@ -3136,6 +3141,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         session: session.to_string(),
         window: window.parse().ok()?,
         window_name: f[Field::Name.i()].to_string(),
+        id: f[Field::Id.i()].to_string(),
         layout: f[Field::Layout.i()].to_string(),
         // tmux prints a flag as 1 or 0; anything else is no row of this format
         auto_name: match f[Field::AutoRename.i()] {
@@ -3887,6 +3893,34 @@ fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pan
     Some((p, row))
 }
 
+/// #2671: what `cockpit-tui resume restart` reads of a pane, all off one read of its FIELDS row
+/// ([`agent_row`]), so each part is of the same claude.
+pub(crate) struct Restarting {
+    /// its agent, as [`agent_at`] reads it: the one idle rule's input ([`Pane::busy`])
+    pub(crate) pane: Pane,
+    /// what a layout save records of it off the same row ([`layout_pane`]): the config dir, the
+    /// start folder and the argv a resume passes again. `None` for a row a save leaves out.
+    pub(crate) layout: Option<LayoutPane>,
+    /// the account mod's bill, `@cockpit_bill` (Field::Bill), empty when unset
+    pub(crate) bill: String,
+    /// the account [`account_of`] names for it, as [`agent_at`] does, for the last look's
+    /// [`Seen::Account`]
+    pub(crate) on: Option<String>,
+}
+
+/// #2671: [`Restarting`] for pane `pane`, with `listed` the accounts, as [`agent_at`] takes
+/// them. `None` for a pane that is not there or not an agent's.
+pub(crate) fn restart_read(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<Restarting> {
+    let (p, row) = agent_row(pane, listed)?;
+    let f: Vec<&str> = row.iter().map(String::as_str).collect();
+    Some(Restarting {
+        layout: layout_pane(&f, &mut None),
+        bill: unsentinel(f[Field::Bill.i()]),
+        on: account_of(&f, listed),
+        pane: p,
+    })
+}
+
 /// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
 /// right before the switch writes: the switch can wait on claude in between (its login check), and
 /// a prompt sent then, or another run's restart, must not be cut by its write.
@@ -3898,8 +3932,8 @@ pub(crate) enum Seen {
     Idle { by: Asker, free: bool },
     /// Its claude, as [`claude_id`] names it.
     Claude(String),
-    /// The account [`account_of`] named for it.
-    Account(String),
+    /// The account [`account_of`] named for it, `None` for no account.
+    Account(Option<String>),
     /// #2695: the account the board's tile showed when `m` was pressed (`accounts switch
     /// --seen`): the person's view, not the switch's, and its words say so.
     Pressed(String),
@@ -3914,6 +3948,24 @@ pub(crate) fn claude_id(p: &Pane) -> String {
     format!("{}/{}", p.pid, p.sess)
 }
 
+/// #2671: what reads a pane again right before it writes ([`unchanged`]), for the words of its
+/// refusal: `accounts switch` or `resume restart`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    Switch,
+    Restart,
+}
+
+impl Act {
+    /// What read the pane first, and what was not done.
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Act::Switch => ("the switch", "its account was not switched"),
+            Act::Restart => ("the restart", "it was not restarted"),
+        }
+    }
+}
+
 /// #2696: `Ok` when pane `pane` still is as each of `seen` says, by one fresh read of it
 /// ([`agent_at`]), in `seen`'s order. Else why, the first that differs, in words that end
 /// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
@@ -3922,7 +3974,9 @@ pub(crate) fn claude_id(p: &Pane) -> String {
 /// it is on another account. An accounts list that cannot be read is its own reason. A pane on
 /// another account carries the pool's note ([`accounts::Found::with_pool_note`], #2714), as one
 /// billed to an account only the pool lets in reads as on no account when the pool cannot be read.
-pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
+/// #2671: `act` names who read it first, and what it did not do, in each refusal.
+pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), String> {
+    let (reader, undone) = act.words();
     let found = accounts::read()?;
     let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
         return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
@@ -3933,7 +3987,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
             Seen::Idle { by, free } => {
                 if let Some(why) = &unread {
                     return Err(format!(
-                        "{pane}'s background subagents cannot be read now ({why}), so its account was not switched: nothing changed"
+                        "{pane}'s background subagents cannot be read now ({why}), so {undone}: nothing changed"
                     ));
                 }
                 let now = match p.busy(*by) {
@@ -3943,18 +3997,19 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
                 };
                 if let Some(now) = now {
                     return Err(format!(
-                        "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
+                        "{pane} started working ({now}) after {reader} read it, so {undone}: nothing changed"
                     ));
                 }
             }
             Seen::Claude(id) if claude_id(&p) != *id => {
                 return Err(format!(
-                    "{pane} runs another claude than when the switch read it, as it was restarted: nothing changed"
+                    "{pane} runs another claude than when {reader} read it, as it was restarted: nothing changed"
                 ));
             }
-            Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
+            Seen::Account(a) if on != *a => {
                 let now = on.as_deref().unwrap_or("no account");
-                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed")));
+                let was = a.as_deref().unwrap_or("no account");
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {was} as when {reader} read it: nothing changed")));
             }
             Seen::Pressed(a) if on.as_deref() != Some(a.as_str()) => {
                 let now = on.as_deref().unwrap_or("no account");
@@ -6060,6 +6115,7 @@ mod tests {
         yes: Yes {
             text: false,
             background: false,
+            dropped: false,
         },
     };
 

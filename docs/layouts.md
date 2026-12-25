@@ -760,6 +760,16 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   of that window runs now is named, `no claude <id8> in it`. Only a pane whose claude runs that
   session counts, by `data::session_runs` (#2048): a pane's `@cockpit_session` outlives its
   Claude Code, and one that is no session id names no session.
+- **A claude whose pane holds no session id yet**, as one a restore started before its
+  SessionStart hook ran, runs the conversation its argv resumes, `--resume <id>` or
+  `--resume=<id>` (`layout::restore::unmarked`, #2859). So a second restore does not resume it
+  again: its window matches as below, and its pane is
+  `already there, claude <id8> runs in <pane>`, the live pane's id, such as `%7`. Once the pane
+  holds a session id, the argv is not read: after a `/clear` it still names the conversation
+  before. The limit: a claude with its hooks off that was moved to another conversation still
+  counts as the one its argv names. `-r` is not read: a restore always writes `--resume`, and
+  that claude is the one this is about. With `--fork-session` the argv names no conversation, as
+  that claude runs a new one.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now. Not live, it is added at its saved index, or at the
   first free one above when another window holds it.
@@ -895,8 +905,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 
   They are checked once, as the plan is made. A path or a settings file can still change
   before its Claude Code starts.
-- **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
-  that an earlier pane of the same restore starts, is not started again: that pane is a shell in
+- **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`, or a
+  claude's argv while its pane holds no session id, #2859), or that an earlier pane of the same
+  restore starts, is not started again: that pane is a shell in
   its own folder, `already running in <pane>`. The save's `dir`, account, transcript and flags are
   not needed for it, so a session with no `@cockpit_resume_dir` still gets its shell. A window
   that is there uses none of them either. When whether it runs cannot be told, the plan is
@@ -1118,6 +1129,14 @@ session in a new pane. The board's `o` calls `running` and `command`. No script 
 `scripts/lib/writes.sh`'s `writes_elsewhere` reads the live sessions from `cockpit-tui panes
 id,session,agent`, a pane that runs an agent by `data::runs_agent`, and not by `running`'s
 rule, so a pane's `◆` and the `o` key can still disagree on which sessions run (#1719, #2718).
+
+`cockpit-tui resume restart %N` resumes a pane's session in that same pane (#2671). It builds
+the line as a restore does (`resume::resume_line`), from what a save reads of the pane: the
+account its hooks recorded, the session's start folder, and the flags a save keeps
+(`layout::resume_flags`, which a save's `run_of` calls too). It checks them as a restore
+checks a pane, by `folder_reason`, the transcript under the account and `check_flags`, and it
+refuses a session that runs in another pane too. See the
+[command reference](reference/cli.md) for its refusals and exits.
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is Claude Code's by

@@ -44078,6 +44078,21 @@ cqread() {
     echo "the walk's read of %P $why"
     return 1
 }
+# <name> <format> <want> <setup>: a row's setup, the tmux call <setup> on the cut server, read back
+# in one display of the pane's <format> and made again until the read is <want>, up to three tries
+# (#2861). A stall can cut an option's name, which fails that set and drops the rest of the call
+# (#2774), and the row would then read the setup's loss as the hook's fault. With exit 1 it prints
+# the row's words: the setup did not land, and what the third read got.
+cqland() {
+    local name=$1 f=$2 want=$3 got n=0
+    shift 3
+    while [ $((n += 1)) -le 3 ]; do
+        cqt "$@"
+        got=$(cqread "$f") && [ "$got" = "$want" ] && return 0
+    done
+    echo "setup $name did not land in 3 tries: got [$got]"
+    return 1
+}
 # The walk of a hook verb's run (#2112). The hook reads the pane in one tmux call and writes in the
 # next, so each J is placed in its call by inv, from the count's run: CQW is the write's first clock
 # call, the one after those the server made before the write, which sets @panestate to the new
@@ -44564,14 +44579,19 @@ is "#2719: a newer ask written between a cut state write and its resend stays, i
 # stand-in that logs its first word, the J, for each run.
 printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\n' "$(tq "$CQD/auto")" > "$CQD/autocmd"
 chmod +x "$CQD/autocmd"
-cqt set -g @cockpit_plugin_review-gate off \; set -g @cockpit_switch auto \; \
-    set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") 0"
+if cqg=$(cqland "of the account-auto stand-in" \
+    '#{@cockpit_plugin_review-gate}|#{@cockpit_switch}|#{@cockpit_state_cmd}' \
+    "off|auto|$(tq "$CQD/autocmd") 0" set -g @cockpit_plugin_review-gate off \; \
+    set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") 0"); then
 cqreset running =/b "" ""; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQW=$(awk 'index($0, "@panestate done") { print $1 + 1; exit }' "$CQD/inv")
-: > "$CQD/auto"
+: > "$CQD/auto"; cqsl=""
 for j in $(cqjs "$CQN" "${CQW:-$((CQN + 1))}"); do
     [ "$j" -ge "${CQW:-$((CQN + 1))}" ] || continue
-    cqreset running =/b "" ""; cqt set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j"
+    cqreset running =/b "" ""
+    # the J's stand-in through cqland: lost once, the last J's would log that J twice
+    cqg=$(cqland "of the account-auto stand-in at J=$j" '#{@cockpit_state_cmd}' "$(tq "$CQD/autocmd") $j" \
+        set -g @cockpit_state_cmd "$(tq "$CQD/autocmd") $j") || { cqsl=$cqg; break; }
     # bare, not through cqstep: a run made again would log this J twice and red the dup check
     cqat "$j" cqE
 done
@@ -44582,7 +44602,9 @@ for _ in $(seq 1 20); do
 done
 cqdup=$(sort "$CQD/auto" | uniq -d | paste -sd' ')
 is "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" \
-    "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup"
+    "$([ "$cqa" -gt 0 ] && echo ran || echo 'never ran') dup=$cqdup${cqsl:+, $cqsl}"
+unset cqsl
+else bad "#2719: a Stop whose state write is sent again runs account-auto once" "ran dup=" "$cqg"; fi
 cqt set -gu @cockpit_plugin_review-gate \; set -gu @cockpit_switch \; set -gu @cockpit_state_cmd
 fi
 cqt kill-server
@@ -44606,7 +44628,8 @@ cqsetup
 # say a cut read as the read rows above collect it. A J that runs pane-state as on writes done.
 # review-gate's switch is off too, as for cqE's walk above: on, the plugin drains the buffer cqreset
 # queues, and a cut inside that drain says the review lost, which is no read cut (#2112).
-cqt set -g @cockpit_plugin_pane-state off \; set -g @cockpit_plugin_review-gate off
+if cqg=$(cqland "of the plugin switches" '#{@cockpit_plugin_pane-state}|#{@cockpit_plugin_review-gate}' \
+    'off|off' set -g @cockpit_plugin_pane-state off \; set -g @cockpit_plugin_review-gate off); then
 cqreset running =/b "" "" 1000; : > "$CQD/inv"; CQN=$(cqcount cqE)
 CQCALLS=$(awk '{ printf "%s%s %s at %s", (NR > 1 ? ", " : ""), $2, $3, $1 }' "$CQD/inv")
 cqon="" cqsaid=no
@@ -44622,10 +44645,12 @@ for cqj in $(cqjs "$CQN"); do
     else cqon+=" J=$cqj [$cqg] [$cqw]"
     fi
 done
-cqt set -gu @cockpit_plugin_pane-state \; set -gu @cockpit_plugin_review-gate
 is "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: each runs as off or says a cut read" \
     "bad=none, an option cut said" \
     "bad=${cqon:-none}, $([ "$cqsaid" = yes ] && echo "an option cut said" || echo "no option cut said")${cqon:+, calls [$CQCALLS]}"
+else bad "#2608: a Stop's hook with pane-state's switch off runs it as on at no J: each runs as off or says a cut read" \
+    "bad=none, an option cut said" "$cqg"; fi
+cqt set -gu @cockpit_plugin_pane-state \; set -gu @cockpit_plugin_review-gate
 unset cqon cqsaid cqj cqg cqw
 # #2704: a read that tmux's format time limit cuts is taken again (data::reread), and its whole
 # answer runs the hook. One cut at any J of an idle Notification's read, the clock armed once and
@@ -44746,17 +44771,51 @@ is "#2755: a hook run whose read tmux never answers in 2 s ends the step in its 
 rm -f "$CQD/late" "$CQD/runs"; unset -f cqlate; unset cqrn cqwn cqg cqsr
 # A hook of a pane that is gone. The stock formats come back first (no stamp). A SessionEnd's
 # plans nothing: its read of the pane's id is empty (#2336), so no set reaches another pane and
-# the fleet is not counted (#2112).
-cqgone() { cqt set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
-    \; set -g @cockpit_fleet_nb 7 \; set -gu @cockpit_cfg_any; }
-cqgone; cqhook sub-end %999999 "$CQD/end.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
+# the fleet is not counted (#2112). <verb> <stdin>: the setup through cqland (#2861), then that
+# verb's hook for the gone pane and the read of what it may not write, or the setup's own words.
+cqgone() {
+    local g
+    g=$(cqland cqgone '#{@cockpit_fmt_v}|#{@panestate}|#{@cockpit_fleet_nb}|#{@cockpit_cfg_any}' \
+        '|needs-input|7|' set -gu @cockpit_fmt_v \; set -p -t "$CQP" @panestate needs-input \
+        \; set -g @cockpit_fleet_nb 7 \; set -gu @cockpit_cfg_any) || { printf '%s\n' "$g"; return 1; }
+    cqhook "$1" %999999 "$2" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
+    cqread '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}'
+}
 is "#2112: a SessionEnd's hook of a pane that is gone writes nothing" "7|needs-input|" \
-    "$(cqt display -p -t "$CQP" '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}')"
+    "$(cqgone sub-end "$CQD/end.json")"
 # The hook's Stop for a pane that is gone plans nothing: its read of the pane's id is empty (#2336).
-cqgone; cqhook sub-reconcile %999999 "$CQD/stop.json" "$CQD/cfg" "$SOCKDIR/$CQ,0,0"
 is "#2112: a Stop's hook of a pane that is gone writes nothing" "7|needs-input|" \
-    "$(cqt display -p -t "$CQP" '#{@cockpit_fleet_nb}|#{@panestate}|#{@cockpit_cfg_any}')"
-unset -f cqgone
+    "$(cqgone sub-reconcile "$CQD/stop.json")"
+# #2861: cqgone's setup cut. A stand-in for cqt drops each set call while the cut file is there,
+# the call failing as a cut name fails it, and goes with once on it after the first; it counts
+# every set call in sets. The pane starts running with no fleet sum, so a setup that never landed
+# reads apart from one that did.
+cat > "$CQD/drop" <<CQDROPEOF
+#!/bin/sh
+if [ "\$3" = set ]; then
+    echo set >> $(tq "$CQD/sets")
+    if [ -e $(tq "$CQD/cut") ]; then
+        [ "\$(cat $(tq "$CQD/cut"))" = all ] || rm -f $(tq "$CQD/cut")
+        exit 1
+    fi
+fi
+exec $(tq "$TMUX_REAL") "\$@"
+CQDROPEOF
+chmod +x "$CQD/drop"
+: > "$CQD/sets"
+cqg=$(cqland "of a running pane with no fleet sum" '#{@panestate}|#{@cockpit_fleet_nb}' 'running|' \
+    set -p -t "$CQP" @panestate running \; set -gu @cockpit_fleet_nb) &&
+    { echo once > "$CQD/cut"; cqg=$(CQSTAND=$CQD/drop cqgone sub-end "$CQD/end.json"); }
+is "#2861: a gone pane's setup the clock cuts once is set again and the row reads its set values" \
+    "7|needs-input|, 2 sets" "$cqg, $(grep -c . "$CQD/sets") sets"
+: > "$CQD/sets"
+cqg=$(cqland "of a running pane with no fleet sum" '#{@panestate}|#{@cockpit_fleet_nb}' 'running|' \
+    set -p -t "$CQP" @panestate running \; set -gu @cockpit_fleet_nb) &&
+    { echo all > "$CQD/cut"; cqg=$(CQSTAND=$CQD/drop cqgone sub-end "$CQD/end.json"); }
+is "#2861: a gone pane's setup the clock cuts at every try ends the row in its own words, no hook run" \
+    "setup cqgone did not land in 3 tries: got [|running||], 3 sets" "$cqg, $(grep -c . "$CQD/sets") sets"
+rm -f "$CQD/drop" "$CQD/cut" "$CQD/sets"
+unset -f cqgone; unset cqg
 fi
 cqt kill-server
 fi

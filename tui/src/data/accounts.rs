@@ -154,6 +154,17 @@ const LOGIN_ENV: [&str; 13] = [
     "ANTHROPIC_ORGANIZATION_ID",
 ];
 
+/// #2671: whether a variable named `name` changes the session a claude runs, so that `resume
+/// restart` refuses to start its claude without it unless the person said yes to that
+/// (`--yes=dropped`): one of [`LOGIN_ENV`], which decide what the claude logs in with and which
+/// provider bills it, or `ANTHROPIC_BASE_URL`, which decides where its prompts go
+/// (<https://code.claude.com/docs/en/env-vars>). Not a member of [`LOGIN_ENV`]: that list is
+/// also what each claude [`run_under`] starts runs without, and a base URL set in tmux's
+/// environment is the person's own.
+pub(crate) fn changes_session(name: &str) -> bool {
+    LOGIN_ENV.contains(&name) || name == "ANTHROPIC_BASE_URL"
+}
+
 /// #1958: the words [`run_under`] puts after `env`, `-u` and each of [`LOGIN_ENV`], for the tests
 /// that build its command.
 #[cfg(test)]
@@ -792,6 +803,14 @@ mod tests {
     // the tests' write of a fake to exec (#2698)
     mod exec {
         include!("../../tests/fake/exec.rs");
+    }
+
+    /// #2671: a base URL changes the session as a login variable does, and PATH does not.
+    #[test]
+    fn a_base_url_changes_the_session() {
+        assert!(super::changes_session("ANTHROPIC_BASE_URL"));
+        assert!(super::changes_session("ANTHROPIC_API_KEY"));
+        assert!(!super::changes_session("PATH"));
     }
 
     /// main runs with CLAUDE_CONFIG_DIR unset, so its global config is in home; another account's is
