@@ -386,6 +386,8 @@ test('register() starts the draft mark at the session start and hooks the edits'
     },
     tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
     prompt: { read: async () => ({ text: 'half', cursor: 4 }) },
+    // the edit below empties the box over the 1, which starts the retry's wait (#2673)
+    clock: { after: () => ({ cancel: () => {} }) },
     process: {
       hookEnv: async () => ({ CLAUDE_PID: '42' }),
       run: async (argv: readonly string[]) => {
