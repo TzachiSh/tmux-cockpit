@@ -528,7 +528,7 @@ fn a_listing_cut_at_each_read_makes_running_and_live_refuse() {
 /// holds no flag a save would refuse, with the session `id`, the hooks' done, the account
 /// `.claude-2` under the rig's folder (its HOME in [`Rig::restart`]) holding the session's
 /// transcript for the rig's folder, that folder as its start folder, the claude mark `1:1`, and the
-/// draft mark that says its prompt box is empty.
+/// draft mark that says it holds no unsent or queued text.
 /// The pane is waited for until its process runs so.
 fn claude_pane(r: &Rig, id: &str) -> String {
     let bin = r.dir.join("claude");
@@ -566,7 +566,7 @@ fn claude_pane(r: &Rig, id: &str) -> String {
         ("@cockpit_cfg", cfg.to_str().unwrap()),
         ("@cockpit_resume_dir", d.as_str()),
         ("@cockpit_claude_pid", "1:1"),
-        // #2673: the account mod's draft mark for that claude: its prompt box is empty
+        // #2673: the account mod's draft mark for that claude: no unsent or queued text
         ("@cockpit_draft", "0 1:1"),
     ] {
         r.tmux(&["set-option", "-p", "-t", &pane, o, v]);
@@ -661,8 +661,8 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
     assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_session"]), ID);
 }
 
-/// #2673: a yes to unsent text restarts a pane whose draft mark says a prompt is being typed, with no
-/// draft gate around the restart: the person said yes to losing it.
+/// #2673: a yes to unsent or queued text restarts a pane whose draft mark says it holds such text,
+/// with no draft gate around the restart: the person said yes to losing it.
 #[test]
 fn restart_with_a_yes_to_text_goes_past_a_typed_prompt() {
     let Some(r) = Rig::start("restarttext") else {
@@ -764,13 +764,13 @@ fn restart_refuses_before_any_write_and_says_why() {
     );
     r.tmux(&["set-option", "-p", "-t", &p, "@panestate", "done"]);
 
-    // #2673: unsent text, as the account mod's draft mark says, needs a yes to it
+    // #2673: unsent or queued text, as the account mod's draft mark says, needs a yes to it
     r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_draft", "1 1:1"]);
     refused(
         &p,
         &[],
         format!(
-            "{p} was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes=text to restart it anyway"
+            "{p} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway"
         ),
     );
     r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_draft", "0 1:1"]);

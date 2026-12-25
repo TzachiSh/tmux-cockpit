@@ -299,24 +299,25 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// #2671: restarts pane `pane`'s claude in the same pane and resumes its session there, in the
 /// session's start folder, under the account its hooks recorded, with the flags a layout save
 /// keeps ([`resume_line`]). `seen` is the session the board's row showed, and `yes` what the person
-/// said yes to: a background command [`Pane::busy`](data::Pane::busy) doubts, unsent text, or both,
-/// as for the switch (#2673).
+/// said yes to: a background command [`Pane::busy`](data::Pane::busy) doubts, unsent or queued
+/// text, or both, as for the switch (#2673).
 ///
 /// Before any write it refuses a pane that is gone, runs no claude (as one whose claude ended) or a
 /// job's session, holds no session id, whose subagents cannot be read, that the one idle rule
 /// holds, that may lose what `yes` does not cover ([`hand_yes`](crate::fleet::hand_yes)), that
-/// the account mod bills, whose session runs in another pane too, and as the account ([`account`]), the start folder ([`folder_reason`](crate::layout::restore::folder_reason)),
-/// the transcript and the flags ([`check_flags`](crate::layout::restore::check_flags)) refuse, in
-/// that order. Right before the write it reads the pane again ([`data::unchanged`]).
+/// the account mod bills, whose session runs in another pane too, and as the account ([`account`]),
+/// the start folder ([`folder_reason`](crate::layout::restore::folder_reason)), the transcript and
+/// the flags ([`check_flags`](crate::layout::restore::check_flags)) refuse, in that order. Right
+/// before the write it reads the pane again ([`data::unchanged`]).
 ///
-/// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error keeps
-/// its pane and its words, then [`respawn_args`], behind the switch's draft gate unless the person
-/// said yes to unsent text ([`gated_launch`](crate::fleet::gated_launch)). It then waits up to
-/// [`START_WAIT`](crate::layout::restore::START_WAIT) for the pane's new claude, which its
-/// SessionStart names in `@cockpit_claude_pid` (hook/session.rs): set, and not the claude the pane
-/// ran. `@cockpit_session` is no sign, as the resume keeps it. Then it unsets `remain-on-exit`, so
-/// a later exit of that claude closes the pane as before. A pane that died first failed, and says
-/// claude's exit status. `Ok` says what was done, and what the resume left out.
+/// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error
+/// keeps its pane and its words, then [`respawn_args`], behind the switch's draft gate unless the
+/// person said yes to unsent or queued text ([`gated_launch`](crate::fleet::gated_launch)). It then
+/// waits up to [`START_WAIT`](crate::layout::restore::START_WAIT) for the pane's new claude, which
+/// its SessionStart names in `@cockpit_claude_pid` (hook/session.rs): set, and not the claude the
+/// pane ran. `@cockpit_session` is no sign, as the resume keeps it. Then it unsets
+/// `remain-on-exit`, so a later exit of that claude closes the pane as before. A pane that died
+/// first failed, and says claude's exit status. `Ok` says what was done, and what the resume left out.
 fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unrestarted> {
     use data::{Asker, Seen, Verdict};
     let found = data::accounts::read()?;

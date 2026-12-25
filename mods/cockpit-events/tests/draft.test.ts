@@ -5,7 +5,7 @@
 // the box at the start, and the verb's runs, which it keeps. No tmux and no verb run.
 import { expect, test } from 'claude-code/testing'
 
-import { draft, draftStart, mark } from '../hooks/draft.js'
+import { draft, draftEnd, draftStart, draftTurn, draftWait, mark } from '../hooks/draft.js'
 
 const OK = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 const VERB = ['/mod/../../scripts/agent-state', 'account-mod', '%3', 'draft']
@@ -18,6 +18,8 @@ const settle = async () => {
 type Hook = (...args: unknown[]) => unknown
 type Init = { env?: Record<string, string>; timeoutMs?: number }
 const US = String.fromCharCode(31)
+// A main turn start's line that ran, for draftTurn
+const RAN = Promise.resolve(true)
 
 // A pane %3 whose verb keeps each run's argv and init and answers with `answer` (OK when it gives
 // none), a box that holds `box` at the start, in `state` so a test can change it, the hooks
@@ -26,7 +28,7 @@ const US = String.fromCharCode(31)
 // mod's own calls from `tm`: @cockpit_switch as `tm.sw`, and the removal of the mark (`tm.unset`)
 // as tmux that removes it, keeps it, exits 1 or rejects, held until `tm.hold` settles when set.
 // `seq` lists the verb's values and tmux's calls, `unset` or `read`, in the order they started.
-// An empty `pane` is no tmux.
+// An empty `pane` is no tmux. Its clock keeps each wait asked for, which a test ends by hand.
 function world(answer: (n: number) => unknown = () => OK, pane = '%3', box = '') {
   const runs: { argv: readonly string[]; init: Init }[] = []
   const logs: { text: string; to: string }[] = []
@@ -49,10 +51,17 @@ function world(answer: (n: number) => unknown = () => OK, pane = '%3', box = '')
     return { ...OK, stdout: `${tm.sw}\n` }
   }
   const env = { CLAUDE_PID: '42' }
-  // `read`, when set, holds each box read until it settles
-  const state: { box: string; read?: Promise<void> } = { box }
+  // `read`, when set, holds each box read until it settles, and `fail` makes each one reject
+  const state: { box: string; read?: Promise<void>; fail?: boolean } = { box }
+  const waits: { ms: number; fn: () => void }[] = []
   const $ = {
     plugin: { root: '/mod' },
+    clock: {
+      after: (ms: number, fn: () => void) => {
+        waits.push({ ms, fn })
+        return { cancel: () => {} }
+      },
+    },
     env: { get: async (name: string) => (name === 'TMUX_PANE' ? pane : undefined) },
     ui: { log: (text: string, o: { to: string }) => void logs.push({ text, to: o.to }) },
     session: { redact: async (text: string) => text.replaceAll('sk-zz', '[masked]') },
@@ -60,6 +69,7 @@ function world(answer: (n: number) => unknown = () => OK, pane = '%3', box = '')
       read: async () => {
         const text = state.box
         await state.read
+        if (state.fail) throw new Error('read refused')
         return { text, cursor: text.length }
       },
     },
@@ -79,15 +89,34 @@ function world(answer: (n: number) => unknown = () => OK, pane = '%3', box = '')
     hooks[name] = rest[rest.length - 1] as Hook
     if (rest.length > 1) matchers[name] = rest[0]
   })
-  // each run's value, each checked to be the verb for %3 with this claude's CLAUDE_PID, bounded
+  // each draft run's value, each checked to be the verb for %3 with this claude's CLAUDE_PID,
+  // bounded
   const marks = () =>
-    runs.map(({ argv, init }) => {
+    runs.filter(({ argv }) => argv[1] === 'account-mod').map(({ argv, init }) => {
       expect(argv.slice(0, 4)).toEqual(VERB)
       expect(argv).toHaveLength(5)
       expect(init).toEqual({ env: { CLAUDE_PID: '42' }, timeoutMs: 1500 })
       return argv[4]
     })
-  return { $, runs, hooks, matchers, marks, env, state, logs, seq, tm }
+  // a prompt the person sends at this terminal, with the id of the turn it was typed over or none
+  const send = (turnId?: string, text = 'go') =>
+    hooks['prompt.submit'](
+      $,
+      { text, ...(turnId ? { turnId } : {}), origin: { kind: 'composer' } },
+      async (e: { text: string }) => ({ text: e.text }),
+    )
+  // a main turn's end as register.js hands it over: noted, then the wait once its hooks ran
+  const end = () => draftWait($, draftEnd())
+  // every run in order: a draft run's value, or auto for the auto request, checked to be
+  // agent-state's request auto for %3, bounded
+  const order = () =>
+    runs.map(({ argv, init }) => {
+      if (argv[1] === 'account-mod') return argv[4]
+      expect(argv).toEqual(['/mod/../../scripts/agent-state', 'request', 'auto', '%3'])
+      expect(init).toEqual({ timeoutMs: 1500 })
+      return 'auto'
+    })
+  return { $, runs, hooks, matchers, marks, order, env, state, waits, logs, seq, tm, send, end }
 }
 
 test('a session start writes the box as it stands: 0 when empty, 1 when it holds text', async () => {
@@ -262,10 +291,10 @@ test('a box read that rejects writes no 0, leaves the 1, and says so in the debu
 
 // The lines a write that fails says, by the mark it could not write (draft.js), before its why.
 const SAID_1 =
-  'cockpit: the draft mark could not say you are typing, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude with your unsent text'
-const REMOVED = 'cockpit: the draft mark could not say you are typing, so the mark was removed and auto mode leaves this Claude'
+  'cockpit: the draft mark could not say this pane holds your text, typed or queued, and this Claude has written no mark of its own yet, so a mark from before may still stand and auto mode may restart this Claude and lose that text'
+const REMOVED = 'cockpit: the draft mark could not say this pane holds your text, typed or queued, so the mark was removed and auto mode leaves this Claude'
 const KEPT =
-  'cockpit: the draft mark could not say you are typing, and removing it failed too, so auto mode may restart this Claude with your unsent text'
+  'cockpit: the draft mark could not say this pane holds your text, typed or queued, and removing it failed too, so auto mode may restart this Claude and lose that text'
 const SAID_0 = 'cockpit: the draft mark could not say the prompt box is empty, so auto mode leaves this Claude'
 const SAID_UNSET = 'cockpit: the draft mark could not be removed as the plugin unloads, so auto mode still reads it'
 const UNSET_GONE = 'cockpit: the draft mark could not be removed through agent-state as the plugin unloads, so tmux removed it itself'
@@ -508,4 +537,477 @@ test('outside tmux no verb runs', async () => {
   await draftStart(w.$)
   await mark(w.$, true)
   expect(w.runs).toEqual([])
+})
+
+// #2806: a prompt sent while a turn runs waits in Claude Code's queue, and a restart would lose
+// it, so the mark reads 1 for it until its turn starts, the box empty or not.
+test('a prompt sent over a running turn writes 1 with the box empty, and its turn start writes 0', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test("the 1 is written before the prompt goes down, as its turn may start first", async () => {
+  const w = world()
+  await draftStart(w.$)
+  let entered = () => {}
+  const beneath = new Promise<void>(r => (entered = r))
+  const e = { text: 'go', turnId: 't1', origin: { kind: 'composer' } }
+  const sent = w.hooks['prompt.submit'](w.$, e, async (x: { text: string }) => {
+    await beneath
+    return { text: x.text }
+  })
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  entered()
+  await sent
+})
+
+test('a turn start of another text, a notification or a peer, keeps the 1', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, '<task-notification>', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test('two prompts sent over a running turn: the first start keeps the 1, the second writes 0', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  await w.send('t1', 'more')
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'more', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test('a prompt sent at idle while one is counted is counted too, as it may queue behind it', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  await w.send(undefined, 'next')
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'next', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test('a prompt sent at idle with none counted counts nothing', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send()
+  await settle()
+  expect(w.marks()).toEqual(['0'])
+  w.end()
+  expect(w.waits).toEqual([])
+})
+
+// #2806: a prompt that went into the running turn starts no turn. The Stop's auto run found the 1
+// and left the pane, so once the count goes and its 0 is written, the auto request goes out, once,
+// and only after that write ended.
+test('an absorbed prompt: the turn ends, 10 s pass, the mark goes to 0, then one auto request', async () => {
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const w = world(n => (n === 3 ? held.then(() => OK) : OK))
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0'])
+  release()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  expect(w.logs).toEqual([])
+})
+
+test('a queued prompt: its turn starts before the wait ends, and the wait asks for no auto run', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0'])
+})
+
+test("a turn started during a turn end's wait keeps the count that wait would let go", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  await w.send('t1', 'more')
+  w.end()
+  draftTurn(w.$, 'go', RAN)
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+})
+
+test('text typed during the wait keeps the 1 when the count goes, and no auto run goes out', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.state.box = 'more'
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'more', cursor: 4 }))
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+})
+
+test('a compaction running when the wait ends, or one that ended during it, makes it wait once more', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  let done = () => {}
+  const compacted = new Promise<void>(r => (done = r))
+  const sub = { trigger: 'auto', agentId: 'a1', messages: [] }
+  await w.hooks['session.compact'](w.$, sub, async () => ({ messages: [] }))
+  const c = w.hooks['session.compact'](w.$, { trigger: 'manual', messages: [] }, async () => {
+    await compacted
+    return { messages: [] }
+  })
+  await settle()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
+  done()
+  await c
+  expect(w.waits).toHaveLength(2)
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits).toHaveLength(3)
+  w.waits[2]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test('a compaction that starts and ends inside the wait keeps the 1 for one more wait', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  await w.hooks['session.compact'](w.$, { trigger: 'auto', messages: [] }, async () => ({ messages: [] }))
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits).toHaveLength(2)
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test("a compaction whose next(e) rejects still ends, and the wait after it lets the count go", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  const failed = w.hooks['session.compact'](w.$, { trigger: 'auto', messages: [] }, async () => {
+    throw new Error('compaction failed')
+  })
+  let said = ''
+  try {
+    await failed
+  } catch (x) {
+    said = String(x)
+  }
+  expect(said).toContain('compaction failed')
+  w.waits[0]!.fn()
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test('a prompt sent at idle during the wait is not emptied by it, and the next wait lets both go', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  await w.send(undefined, 'next')
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits).toHaveLength(2)
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test('a 0 write that fails twice at the let-go asks for no auto run, and says so once', async () => {
+  const w = world(n => ([3, 4].includes(n) ? { ...OK, exitCode: 1 } : OK))
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', '0'])
+  expect(w.logs.map(s => s.to)).toEqual(['transcript'])
+})
+
+test('a let-go whose write an unload stopped says nothing', async () => {
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.state.read = held
+  w.waits[0]!.fn()
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  release()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '-'])
+  expect(w.logs).toEqual([])
+})
+
+test('two counted prompts of the same text: each start takes one off', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  await w.send('t1')
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test('a prompt a hook beneath rewrote is counted by the text its turn proceeds with', async () => {
+  const w = world()
+  await draftStart(w.$)
+  const e = { text: 'go', turnId: 't1', origin: { kind: 'composer' } }
+  await w.hooks['prompt.submit'](w.$, e, async () => ({ text: 'go, with context' }))
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go, with context', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test('an auto request that fails is tried once more at once, and two failures are said once', async () => {
+  // agent-state request exits 0 on its own failures: what fails is the run, rejected at its bound
+  const w = world(n => {
+    if ([4, 8, 9].includes(n)) throw new Error('timed out')
+    return OK
+  })
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto', 'auto'])
+  expect(w.logs).toEqual([])
+  await w.send('t2')
+  w.end()
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto', 'auto', '1', '0', 'auto', 'auto'])
+  expect(w.logs.map(s => s.to)).toEqual(['transcript'])
+  expect(w.logs[0]!.text).toContain('auto mode was not asked to move %3')
+})
+
+test('a box read that rejects at the let-go asks for no auto run, and says so in the debug log', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.state.fail = true
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.logs.map(s => s.to)).toEqual(['debug'])
+  expect(w.logs[0]!.text).toContain('the prompt box could not be read')
+})
+
+test('a TMUX_PANE read that rejects at the let-go asks for no auto run, and says so', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.$.env.get = async () => {
+    throw new Error('env refused')
+  }
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.logs.map(s => s.to)).toEqual(['transcript'])
+  expect(w.logs[0]!.text).toContain('auto mode was not asked to move the pane')
+})
+
+test('while @cockpit_switch is not auto a failed auto request goes to the debug log alone', async () => {
+  const w = world(n => {
+    if ([4, 5, 8, 9].includes(n)) throw new Error('timed out')
+    return OK
+  })
+  w.tm.sw = 'key'
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.logs.map(s => s.to)).toEqual(['debug'])
+  w.tm.sw = 'auto'
+  await w.send('t2')
+  w.end()
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto', 'auto', '1', '0', 'auto', 'auto'])
+  expect(w.logs.map(s => s.to)).toEqual(['debug', 'transcript'])
+  expect(w.logs[1]!.text).toContain('auto mode was not asked to move %3')
+})
+
+test('a subagent compaction alone inside the wait leaves it one wait', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  const sub = { trigger: 'auto', agentId: 'a1', messages: [] }
+  await w.hooks['session.compact'](w.$, sub, async () => ({ messages: [] }))
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.waits).toHaveLength(1)
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2806: a counted prompt's turn start takes it off the count at once, but its 0 waits for the
+// start's line, which writes running: a 0 that landed first, with the pane still done, would let
+// the Stop's auto run restart the turn the prompt just started.
+test("a counted prompt's turn start writes its 0 only once the start's line ran", async () => {
+  let ran = (_: boolean) => {}
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, 'go', new Promise<boolean>(r => (ran = r)))
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: '', cursor: 0 }))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  ran(true)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+test("a start whose line was never pushed, or that an unload overtook, keeps the 1", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, 'go', Promise.resolve(false))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  let ran = (_: boolean) => {}
+  const u = world()
+  await draftStart(u.$)
+  await u.send('t1')
+  draftTurn(u.$, 'go', new Promise<boolean>(r => (ran = r)))
+  await u.hooks['session.end'](u.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  ran(true)
+  await settle()
+  expect(u.marks()).toEqual(['0', '1', '-'])
+})
+
+test("a start whose line did not run puts the prompt back, and that turn's end lets it go", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, 'go', Promise.resolve(false))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  w.end()
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+test("a session start after an unload lets a start's line write its 0 again", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  await draftStart(w.$)
+  await w.send('t1')
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '-', '0', '1', '0'])
+})
+
+test('a reload during the wait ends the count, and the wait asks for no auto run', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  await draftStart(w.$)
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0'])
+})
+
+test('a nested claude, whose write agent-state answers 3, asks for no auto run', async () => {
+  const w = world(n => (n === 1 ? { ...OK, exitCode: 3 } : OK))
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0'])
+})
+
+test('an unload ends the count: a later mark of an empty box writes 0', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  await settle()
+  await w.hooks['session.end'](w.$, { reason: 'unload', sessionId: 's' }, async () => ({ sessionId: 's' }))
+  await mark(w.$, false)
+  expect(w.marks()).toEqual(['0', '1', '-', '0'])
+})
+
+test('a turn end with no prompt counted asks for no wait', async () => {
+  const w = world()
+  await draftStart(w.$)
+  w.end()
+  expect(w.waits).toEqual([])
+})
+
+test('text in the box keeps the 1 when the counted prompt starts its turn', async () => {
+  const w = world(undefined, '%3', '')
+  await draftStart(w.$)
+  await w.send('t1')
+  w.state.box = 'more'
+  await w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text: 'more', cursor: 4 }))
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+})
+
+test('a prompt sent over a running turn that a hook beneath dropped is counted no more', async () => {
+  const w = world()
+  await draftStart(w.$)
+  const e = { text: 'go', turnId: 't1', origin: { kind: 'composer' } }
+  expect(await w.hooks['prompt.submit'](w.$, e, async () => ({ drop: 'no' }))).toEqual({ drop: 'no' })
+  await settle()
+  await mark(w.$, false)
+  expect(w.marks()).toEqual(['0', '1', '0'])
 })

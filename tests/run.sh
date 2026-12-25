@@ -5498,7 +5498,39 @@ PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2799: a turn-start request to a board from before it gets make tui's fix, and exits 0" \
     "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
     "$rcrc|$(cat "$RCB/said4")"
-unset rcrc rqp rqv
+# #2806: a board from before the auto request, whose usage line names turn-start last, answers
+# state auto %N with it, exit 2. agent-state says make tui's fix for it too.
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }
+[ "$1" = state ] && { echo "usage: cockpit-tui state recount %%N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start %%N" >&2; exit 2; }
+exit 1
+' \
+    "$rqv" > "$RCB/board6"
+chmod +x "$RCB/board6"
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board6" st request auto "$PANE"; rcrc=$?
+is "#2806: an auto request to a board from before it gets make tui's fix, and exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
+    "$rcrc|$(cat "$RCB/said4")"
+# #2806: auto is the Stop's account-auto alone, run only while the pane reads done or error in its
+# one tmux call. @cockpit_state_cmd names a stand-in that logs its words for each run. A request
+# on a running pane runs none, and one on a done pane, the control, runs one: tmux decides each in
+# its call, so once the control's line is there, the first one's would be too.
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$RCB/auto")" > "$RCB/autocmd"
+chmod +x "$RCB/autocmd"; : > "$RCB/auto"
+rqst=$(tmux display -p -t "$PANE" '#{@panestate}')
+tmux set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$RCB/autocmd")" \; \
+    set-option -p -t "$PANE" @panestate running >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request auto "$PANE"
+tmux set-option -p -t "$PANE" @panestate done >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request auto "$PANE"
+until_file "$RCB/auto" '?*'
+tmux set -gu @cockpit_switch \; set -gu @cockpit_state_cmd \; \
+    set-option -p -t "$PANE" @panestate "$rqst" >/dev/null 2>&1
+is "#2806: an auto request runs account-auto on a done pane, and none on a running one" \
+    "account-auto $PANE" "$(cat "$RCB/auto")"
+unset rcrc rqp rqv rqst
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
@@ -30914,22 +30946,24 @@ asw_draft() {
     asw_kept "$was"
     tail -n 1 "$aswd/log" 2>/dev/null | cut -d' ' -f2- | sed 's/stays, 3 closed [^:]*:/stays, 3 closed <d>:/'
 }
-aswrule="; auto mode restarts no pane someone may be typing in, and m restarts it by hand"
+aswrule="; auto mode restarts no pane that may hold unsent or queued text, and m restarts it by hand"
 aswleft="accounts auto $aswp: stays, 3 closed <d>: $aswp was not restarted under main:"
-is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that a prompt is typed" \
-    "kept|$aswleft a prompt is being typed in it$aswrule" "$(asw_draft '1 7:7')"
+is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that it holds text" \
+    "kept|$aswleft it holds unsent or queued text$aswrule" \
+    "$(asw_draft '1 7:7')"
 is "#2673: auto mode restarts no pane with no draft mark, and logs that nobody can tell" \
-    "kept|$aswleft its claude has no draft mark from the account mod, so nobody can tell whether someone types in it$aswrule" \
+    "kept|$aswleft its claude has no draft mark from the account mod, so nobody can tell whether it holds unsent or queued text$aswrule" \
     "$(asw_draft -)"
 is "#2673: a draft mark that turns 1 before the restart's own tmux call leaves the pane" \
-    "kept|$aswleft a prompt is being typed in it$aswrule" "$(asw_draft '0 7:7' @cockpit_draft '1 7:7')"
+    "kept|$aswleft it holds unsent or queued text$aswrule" \
+    "$(asw_draft '0 7:7' @cockpit_draft '1 7:7')"
 is "#2673: auto mode restarts no pane whose 0 names another claude, one the pane no longer runs" \
-    "kept|$aswleft its draft mark is from another claude than the one it runs, so nobody can tell whether someone types in it$aswrule" \
+    "kept|$aswleft its draft mark is from another claude than the one it runs, so nobody can tell whether it holds unsent or queued text$aswrule" \
     "$(asw_draft '0 7:8')"
 is "#2673: a turn that starts before the restart's own tmux call leaves the pane" \
     "kept|$aswleft its turn started when tmux was to restart it$aswrule" \
     "$(asw_draft '0 7:7' @panestate running)"
-# #2673: m asks when a restart could lose unsent text, and so does accounts switch by hand. On a
+# #2673: m asks when a restart could lose unsent or queued text, and so does accounts switch by hand. On a
 # mark of 1 it restarts nothing and says how to restart anyway, before it asks claude for a login.
 # With --yes it restarts. A mark that turns 1 before the restart's own tmux call leaves the pane.
 # <mark> [option value] [--yes...] [- | cut]: the pane as asw_mark makes it, with no @panestate for
@@ -30963,13 +30997,13 @@ printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' \
     '{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}' \
     > "$aswcut"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes=text to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
     "$(asw_hand '1 7:7')"
 is "#2673: a hand switch with --yes restarts a pane whose draft mark reads 1" \
     "restarted|rc=0|$aswlogin restarts under main, not through the account mod: the account mod refused 3's token: it was answered 401" \
     "$(asw_hand '1 7:7' '' '' --yes)"
 is "#2673: a draft mark that turns 1 before a hand restart's own tmux call leaves the pane" \
-    "kept|rc=1|$aswlogin was not restarted under main: a prompt is being typed in it: pass --yes=text to restart it anyway" \
+    "kept|rc=1|$aswlogin was not restarted under main: it holds unsent or queued text: pass --yes=text to restart it anyway" \
     "$(asw_hand '0 7:7' @cockpit_draft '1 7:7')"
 # #2673: a yes to the background command holds the restart to the @panestate the switch read, not
 # to done or error: a claude with no state from its hooks and one whose turn Esc cut each restart
@@ -31114,11 +31148,11 @@ mv "$amstok" "$amstok.away"
 amsb=$(mktmpd)
 ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
-if until_cap "$AMS" "$amsbw" '*Unsent text may be lost, and Claude would lose track*'; then
-    ok "#2673: m on a restart whose draft mark reads 1 names the unsent text and the background command"
+if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
+    ok "#2673: m on a restart whose draft mark reads 1 names the unsent or queued text and the background command"
 else
-    bad "#2673: m on a restart whose draft mark reads 1 names the unsent text and the background command" \
-        "Unsent text may be lost, and Claude would lose track" \
+    bad "#2673: m on a restart whose draft mark reads 1 names the unsent or queued text and the background command" \
+        "Unsent or queued text may be lost, and Claude would lose" \
         "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
 fi
 # y writes the switch and, as .yes, what the question covers (#2673), 0600 as .expect is

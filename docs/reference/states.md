@@ -164,7 +164,9 @@ Each request runs as `agent-state request <request> <pane>`, which runs
 | `session.end` | `off` | The ended-session body (`Req::Off`): clears the state, the review mark, the queued review's option, `@cockpit_subs`, `@cockpit_bg` and `@cockpit_bg_ids` (`off_unset`, `ended_unset`). A request leaves the queued review's buffer. The hook's off deletes it too, as it reads its name. |
 
 No request writes the pane's own part (the agent view's mark, `@cockpit_fg`, the
-config dir and the scrub's note) or starts auto mode: the pane's hooks write those.
+config dir and the scrub's note): the pane's hooks write it. No request starts auto
+mode except `auto`, the draft mark's (#2806), which writes no state and runs the
+Stop's account-auto only while the pane reads `done` or `error` in that same call.
 So `interrupted` and `input-ended`, which no hook sends, no longer refresh
 `@cockpit_fg` at that transition, and the pane's next hook does.
 

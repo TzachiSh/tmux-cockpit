@@ -3670,19 +3670,19 @@ pub fn switchable(p: &Pane) -> bool {
 
 /// #2671: `m`'s confirm: [`ask_before_restart`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`], #2673) and the switch's own first pick for the pane
-/// ([`crate::fleet::restarts`]), read only for a claude it doubts or whose prompt box may hold
-/// text.
+/// ([`crate::fleet::restarts`]), read only for a claude it doubts or that may hold unsent or
+/// queued text.
 pub fn switch_ask(p: &Pane) -> Option<ConfirmAsk> {
     ask_before_restart(p, || crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id))
 }
 
 /// #2671: `m`'s question, when `restarts` says the switch would restart the pane, for a claude
 /// [`Pane::busy`] doubts, as a background command of it may still run (the owner's words,
-/// 2026-12-24), or whose prompt box `draft` says holds text or may (#2673: the owner's rule that
-/// `m` asks when unsent text may be lost). It names what may be lost, and a yes covers just that:
-/// `text`, `background` or `text background` ([`Exit::yes`]), which `cockpit-board` passes to
-/// `accounts switch` as `--yes=text`, `--yes=background` or `--yes`. A switch through the
-/// account mod ends nothing and asks nothing.
+/// 2026-12-24), or whose draft mark `draft` says holds unsent or queued text or may (#2673: the
+/// owner's rule that `m` asks when such text may be lost). It names what may be lost, and a yes
+/// covers just that: `text`, `background` or `text background` ([`Exit::yes`]), which
+/// `cockpit-board` passes to `accounts switch` as `--yes=text`, `--yes=background` or `--yes`. A
+/// switch through the account mod ends nothing and asks nothing.
 pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl FnOnce() -> Draft) -> Option<ConfirmAsk> {
     let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
     let draft = draft();
@@ -3695,11 +3695,11 @@ pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl
             "background",
         ),
         (true, _) => (
-            "Unsent text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?",
+            "Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?",
             "text background",
         ),
-        (false, Draft::Typed) => ("Unsent text in its prompt box would be lost. Restart anyway?", "text"),
-        (false, _) => ("It may have unsent text in its prompt box. Restart anyway?", "text"),
+        (false, Draft::Typed) => ("Unsent or queued text would be lost. Restart anyway?", "text"),
+        (false, _) => ("It may have unsent or queued text. Restart anyway?", "text"),
     };
     Some(ConfirmAsk {
         text: text.to_string(),
