@@ -606,11 +606,23 @@ fn run_of(p: &LayoutPane) -> Value {
 
 /// #2671: what a resume of `p`'s claude, whose `argv` this is, would pass again and leave out:
 /// the flags a save keeps ([`flags_to_save`]), with the notes on the wrapper ([`with_wrapper`])
-/// and the shell's variables ([`with_shell_env`]) it goes without. A save's ([`run_of`]).
+/// and the shell's variables ([`with_shell_env`]) it goes without. A save's ([`run_of`]) and
+/// `cockpit-tui resume restart`'s ([`resume_flags`]).
 fn kept_flags<'a>(p: &'a LayoutPane, argv: Option<&'a [String]>) -> Result<PassAgain<'a>, String> {
     flags_to_save(argv)
         .and_then(|pass| with_wrapper(pass, p.wrapper.as_ref(), p.cfg.is_some()))
         .and_then(|pass| with_shell_env(pass, p.shell_env.as_ref(), p.cfg.is_some()))
+}
+
+/// #2671: the flags `cockpit-tui resume restart` passes again to `p`'s claude, and the notes on what
+/// the resume leaves out ([`kept_flags`]). `Err` for a pane that runs no claude, and as
+/// [`kept_flags`] refuses.
+pub(crate) fn resume_flags(p: &LayoutPane) -> Result<(Vec<String>, Vec<String>), String> {
+    let Runs::Claude(argv) = &p.runs else {
+        return Err("it runs no claude a save can read".into());
+    };
+    let pass = kept_flags(p, argv.as_deref())?;
+    Ok((pass.args.iter().map(|a| a.to_string()).collect(), pass.left_out))
 }
 
 /// #2169: `pass` with the notes on the wrapper the claude ran under, which a resume does not run

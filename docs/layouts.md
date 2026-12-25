@@ -1118,6 +1118,14 @@ session in a new pane. The board's `o` calls `running` and `command`. No script 
 id,session,agent`, a pane that runs an agent by `data::runs_agent`, and not by `running`'s
 rule, so a pane's `◆` and the `o` key can still disagree on which sessions run (#1719, #2718).
 
+`cockpit-tui resume restart %N` resumes a pane's session in that same pane (#2671). It builds
+the line as a restore does (`resume::resume_line`), from what a save reads of the pane: the
+account its hooks recorded, the session's start folder, and the flags a save keeps
+(`layout::resume_flags`, which a save's `run_of` calls too). It checks them as a restore
+checks a pane, by `folder_reason`, the transcript under the account and `check_flags`, and it
+refuses a session that runs in another pane too. See the
+[command reference](reference/cli.md) for its refusals and exits.
+
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is Claude Code's by
   `data::session_runs` (#2039): `claude` while `@cockpit_agents_glob` names it or its hooks

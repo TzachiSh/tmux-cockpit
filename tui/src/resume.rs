@@ -9,9 +9,10 @@
 //! alike (#1746). [`resume_line`] is the whole line a layout restore's pane runs to resume its
 //! session (#2671).
 use crate::data::{self, SEP};
+use crate::layout::restore::short;
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane>";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <session-id>] [--yes]";
 /// One row per pane: its id, `@cockpit_session`, `@panestate` and command, the command last as the
 /// free-form field.
 const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@panestate}\u{1f}#{pane_current_command}";
@@ -19,8 +20,17 @@ const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@panestate}\u{1f
 /// `cockpit-tui resume running <id>`, `resume command <id> <folder> <pane>` and `resume live`:
 /// exit 0 done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is
 /// too, a folder that is not absolute ([`in_folder`] says why), and a pane that is no pane id.
+/// `resume restart` exits as [`restart_main`] says.
 pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["restart", pane, ref rest @ ..] = a[..] {
+        return match crate::fleet::switch_flags(rest) {
+            Some((seen, yes)) if crate::board::is_pane_id(pane) && seen.is_none_or(crate::board::is_session_id) => {
+                restart_main(pane, seen, yes)
+            }
+            _ => usage(),
+        };
+    }
     let said = match a[..] {
         ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
         ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
@@ -250,6 +260,217 @@ pub(crate) fn resume_line(
         return Ok(None);
     };
     Ok(Some(in_folder(folder, "", &words)))
+}
+
+/// #2671: why `resume restart` did not restart a pane: `Refused`, nothing was written, or `Unsure`,
+/// tmux took the restart, or may still, and whether claude resumed is not known.
+#[derive(Debug, PartialEq)]
+enum Unrestarted {
+    Refused(String),
+    Unsure(String),
+}
+
+impl From<String> for Unrestarted {
+    fn from(why: String) -> Self {
+        Unrestarted::Refused(why)
+    }
+}
+
+/// #2671: `cockpit-tui resume restart %N [--seen <session-id>] [--yes]`: exit 0 restarted, with
+/// [`restart`]'s line on stdout, 1 refused or failed, 4 not known, each with one line on stderr.
+fn restart_main(pane: &str, seen: Option<&str>, yes: bool) -> i32 {
+    match restart(pane, seen, yes) {
+        Ok(said) => {
+            crate::out::line(said);
+            0
+        }
+        Err(Unrestarted::Refused(why)) => {
+            crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
+            1
+        }
+        Err(Unrestarted::Unsure(why)) => {
+            crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
+            4
+        }
+    }
+}
+
+/// #2671: restarts pane `pane`'s claude in the same pane and resumes its session there, in the
+/// session's start folder, under the account its hooks recorded, with the flags a layout save
+/// keeps ([`resume_line`]). `seen` is the session the board's row showed, and `yes` the
+/// person's yes to a restart of a claude [`Pane::busy`](data::Pane::busy) doubts.
+///
+/// Before any write it refuses a pane that is gone, runs no claude (as one whose claude ended) or a
+/// job's session, holds no session id, whose subagents cannot be read, that the one idle rule
+/// holds, or doubts without `yes`, that the account mod bills, whose session runs in another pane too, and as the account
+/// ([`account`]), the start folder ([`folder_reason`](crate::layout::restore::folder_reason)),
+/// the transcript and the flags ([`check_flags`](crate::layout::restore::check_flags)) refuse, in
+/// that order. Right before the write it reads the pane again ([`data::unchanged`]).
+///
+/// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error keeps
+/// its pane and its words, then [`respawn_args`]. It then waits up to
+/// [`START_WAIT`](crate::layout::restore::START_WAIT) for the pane's new claude, which its
+/// SessionStart names in `@cockpit_claude_pid` (hook/session.rs): set, and not the claude the pane
+/// ran. `@cockpit_session` is no sign, as the resume keeps it. Then it unsets `remain-on-exit`, so
+/// a later exit of that claude closes the pane as before. A pane that died first failed, and says
+/// claude's exit status. `Ok` says what was done, and what the resume left out.
+fn restart(pane: &str, seen: Option<&str>, yes: bool) -> Result<String, Unrestarted> {
+    use data::{Asker, Seen, Verdict};
+    let found = data::accounts::read()?;
+    // an ended claude's pane is no agent's: restart_read gives none for it (row_pane)
+    let read = data::restart_read(pane, &found.accounts)
+        .filter(|r| data::agentid::is_claude(&r.pane.cmd, true))
+        .ok_or_else(|| format!("{pane} is gone or runs no claude, so there is nothing to restart"))?;
+    let p = &read.pane;
+    if !p.job.is_empty() {
+        return Err(format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to restart").into());
+    }
+    let id = p.sess.clone();
+    if !crate::board::is_session_id(&id) {
+        return Err(format!("{pane} holds no session id, so there is nothing to resume").into());
+    }
+    // #1984: nothing in this process reads subagents before restart_read, so the reason is its read's
+    if let Some(why) = data::subagents::take_unread() {
+        return Err(format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}").into());
+    }
+    let by = Asker::Person { yes };
+    let free = match p.busy(by) {
+        Verdict::Busy(busy) => return Err(crate::fleet::busy_line(pane, busy, "restart").into()),
+        Verdict::Ask(doubt) if !yes => return Err(crate::fleet::doubt_line(pane, doubt).into()),
+        Verdict::Ask(_) => false,
+        Verdict::Free => true,
+    };
+    let refused = |why: &str| format!("{pane} was not restarted: {why}");
+    if !read.bill.is_empty() {
+        let bill = &read.bill;
+        return Err(refused(&format!(
+            "the account mod bills it to {bill}, and a restart would end that bill, so it would run on its login account"
+        ))
+        .into());
+    }
+    if let Some(other) = elsewhere(&panes()?, &id, pane) {
+        return Err(refused(&format!("its session {} runs in {other} too", short(&id))).into());
+    }
+    let layout = read
+        .layout
+        .as_ref()
+        .ok_or_else(|| refused("tmux's row of it is not one a layout save reads"))?;
+    let home = std::env::var("HOME").ok();
+    let dir = account(layout.cfg.as_deref(), home.as_deref(), &data::accounts::managed_root()).map_err(|why| refused(&why))?;
+    let folder = layout
+        .resume_dir
+        .clone()
+        .ok_or_else(|| refused("its hooks recorded no start folder for its session"))?;
+    if let Some(why) = crate::layout::restore::folder_reason(&folder, false) {
+        return Err(refused(&why).into());
+    }
+    if !data::transcript::transcript_in(&dir, &id, &folder).is_some_and(|t| t.is_file()) {
+        return Err(refused(&format!("no transcript of {} for {folder}", short(&id))).into());
+    }
+    let (flags, left_out) = crate::layout::resume_flags(layout).map_err(|why| refused(&why))?;
+    let flags = Ok(flags);
+    crate::layout::restore::check_flags(&flags).map_err(|why| refused(&why))?;
+    let state = std::env::var("XDG_STATE_HOME").ok();
+    let config = layout.cfg.as_deref().unwrap_or_default();
+    let line = resume_line(
+        &id,
+        config,
+        &flags,
+        &folder,
+        &crate::panel::request::claude_path(),
+        state.as_deref(),
+        home.as_deref(),
+    )
+    .map_err(|why| refused(&why))?
+    .ok_or_else(|| refused(&format!("{id:?} is no session id")))?;
+    let claude = data::tmux_said(&["display-message", "-p", "-t", pane, "#{@cockpit_claude_pid}"])
+        .map_err(|said| refused(&format!("tmux did not say which claude it runs: {said}")))?;
+    let claude = claude.trim_end_matches('\n').to_string();
+    data::unchanged(
+        pane,
+        data::Act::Restart,
+        &[
+            Seen::Claude(data::claude_id(p)),
+            Seen::Idle { by, free },
+            Seen::Session(seen.unwrap_or(&id).to_string()),
+        ],
+    )?;
+    let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]
+        .map(String::from)
+        .to_vec();
+    args.extend(respawn_args(pane, &folder, &line));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    data::tmux_write_said(&args).map_err(|e| match e {
+        data::WriteError::Late(_) => Unrestarted::Unsure(format!("{pane}: {e}, and then claude resumes {} there", short(&id))),
+        e => Unrestarted::Refused(e.refused_as(|said| format!("tmux did not restart {pane}: {said}"))),
+    })?;
+    awaited(pane, &id, &claude)?;
+    let left = if left_out.is_empty() {
+        String::new()
+    } else {
+        format!(", without {}", left_out.join(", "))
+    };
+    Ok(format!("cockpit: {pane} restarted and resumed session {}{left}", short(&id)))
+}
+
+/// #2671: [`restart`]'s wait for pane `pane`'s new claude after the respawn, `claude` the
+/// `@cockpit_claude_pid` it read before: every [`START_POLL`](crate::layout::restore::START_POLL)
+/// for up to [`START_WAIT`](crate::layout::restore::START_WAIT), one read of whether the pane is
+/// dead, its exit status and the mark. A dead pane is a resume that failed: it stays, with claude's
+/// words, under `remain-on-exit failed`. A mark set and not `claude` is the new claude, and
+/// `remain-on-exit` is unset. An unset mark is no start: the respawn may come before the new
+/// claude's SessionStart writes it, and SessionEnd does not unset it.
+fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
+    use crate::layout::restore::{START_POLL, START_WAIT};
+    let reads = START_WAIT.as_millis() / START_POLL.as_millis();
+    for _ in 0..reads {
+        std::thread::sleep(START_POLL);
+        let Some(read) = data::tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_dead}\u{1f}#{pane_dead_status}\u{1f}#{@cockpit_claude_pid}",
+        ]) else {
+            continue;
+        };
+        let mut f = read.trim_end_matches('\n').splitn(3, SEP);
+        let (dead, status, now) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next().unwrap_or(""));
+        if dead == "1" {
+            return Err(Unrestarted::Refused(format!(
+                "{pane} did not resume {}: claude exited with status {status}. The pane stays open with claude's words: read them, then close it with x on the board",
+                short(id)
+            )));
+        }
+        if !now.is_empty() && now != claude {
+            return data::tmux_write_said(&["set-option", "-pu", "-t", pane, "remain-on-exit"]).map(drop).map_err(|e| {
+                Unrestarted::Unsure(format!(
+                    "{pane} resumed {}, but tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: {e}",
+                    short(id)
+                ))
+            });
+        }
+    }
+    let secs = START_WAIT.as_secs();
+    Err(Unrestarted::Unsure(format!(
+        "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open with it until you close it with x on the board",
+        short(id)
+    )))
+}
+
+/// #2671: a pane of [`panes`]' `out` other than `pane` that runs session `id` too ([`live_rows`]).
+fn elsewhere(out: &str, id: &str, pane: &str) -> Option<String> {
+    live_rows(out).find(|&(p, s)| s == id && p != pane).map(|(p, _)| p.to_string())
+}
+
+/// #1725, #2671: respawn-pane's arguments that restart `pane` with `line` in its place: `-k` ends
+/// what the pane runs, and `line` runs in `folder` (`#` doubled, as tmux reads `-c` as a format).
+/// The pane keeps its id.
+pub(crate) fn respawn_args(pane: &str, folder: &str, line: &str) -> Vec<String> {
+    let at = crate::branch::fesc(folder);
+    ["respawn-pane", "-k", "-t", pane, "-c", at.as_str(), line]
+        .map(String::from)
+        .to_vec()
 }
 
 /// What a pane runs to start the program `words` in `folder` (#1796): `/bin/sh` enters the

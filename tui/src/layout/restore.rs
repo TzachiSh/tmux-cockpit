@@ -317,7 +317,7 @@ fn pane_fate(
 /// when it could: the plan's reason, and that of a pane that closed before it ran. When `home`,
 /// `folder` is your home folder, taken as none was saved for the pane (#2689), and the reason
 /// says so: only this failure is one of that folder.
-fn folder_reason(folder: &str, home: bool) -> Option<String> {
+pub(crate) fn folder_reason(folder: &str, home: bool) -> Option<String> {
     let why = match folder_fault(folder)? {
         FolderFault::Gone => format!("folder gone: {folder}"),
         FolderFault::NoEntry => format!("folder can't be entered: {folder}"),
@@ -336,7 +336,7 @@ fn folder_reason(folder: &str, home: bool) -> Option<String> {
 /// Each path must be there, and the settings, of a file or JSON typed as the value, may set no
 /// permission mode but `default` or `manual` ([`settings_mode`]) and no `apiKeyHelper`
 /// ([`no_helper`], #2606).
-fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
+pub(crate) fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
     let args = flags.as_ref().map_err(String::clone)?;
     let pass = super::pass_again(args)
         .ok()
@@ -400,7 +400,7 @@ fn settings_mode(settings: &str) -> Result<(), String> {
 }
 
 /// A session id's first 8 characters, as the board shows one.
-fn short(id: &str) -> &str {
+pub(crate) fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
@@ -689,9 +689,10 @@ pub(super) fn report(dir: &Path) -> Result<Option<Report>, String> {
     }))
 }
 
-/// How long a restore waits for a Claude or ssh pane to run before it starts the next one.
-const START_WAIT: Duration = Duration::from_secs(30);
-const START_POLL: Duration = Duration::from_millis(250);
+/// How long a restore waits for a Claude or ssh pane to run before it starts the next one, and
+/// `cockpit-tui resume restart` for its pane's new claude (#2671).
+pub(crate) const START_WAIT: Duration = Duration::from_secs(30);
+pub(crate) const START_POLL: Duration = Duration::from_millis(250);
 
 /// The Claude panes a restore starts, one at a time: `n` started so far of `of`.
 struct Starts {
