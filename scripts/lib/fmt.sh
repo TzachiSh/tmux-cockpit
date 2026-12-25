@@ -76,6 +76,7 @@ gesc() {
 # cockpit_key_arg: tmux reads an argument that ends in ; as the end of its command, and the
 # text lost that ; (#1908). The text's trailing newlines are dropped, as $(...) drops them.
 # --bound <secs> first runs the call under lib/bound.sh's bound, as hook_fault does (#2395).
+# A KILL follows the TERM 1 s on, for a caller whose children ignore TERM (#2875).
 dmsg() {                      # [--bound <secs>] [display-message flags...] <text>
   local b='' t
   case ${1:-} in --bound) b=$2; shift 2 ;; esac
@@ -83,7 +84,7 @@ dmsg() {                      # [--bound <secs>] [display-message flags...] <tex
   t=$(cockpit_key_arg "${!#}")
   set -- "${@:1:$#-1}" -l
   case $t in -*) set -- "$@" -- ;; esac
-  ${b:+bound} ${b:+"$b"} tmux display-message "$@" "${t//#/##}"
+  ${b:+bound} ${b:+-k} ${b:+1} ${b:+"$b"} tmux display-message "$@" "${t//#/##}"
 }
 
 # A script's outcome line, said to the client whose key ran it: on that client's status line,

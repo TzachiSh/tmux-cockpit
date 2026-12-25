@@ -311,13 +311,13 @@ Beside `.text`, `$COCKPIT_ACTION.cmd` is one line: the pane's `#{pane_current_co
 panel captured it. Both files are written before the action line, each created new with
 `O_NOFOLLOW`. `scripts/cockpit-panel` reads the pane's current command again just before the
 paste. When the two differ (a Claude Code that exited would take the answer as shell input), it
-pastes nothing, logs it, and says `cockpit: the pane now runs <now>, not <then>; nothing sent`.
+pastes nothing and logs it. Its note's reason is `the pane now runs <now>, not <then>`.
 It also compares the pane's work folder, the one the board shows, with the one it read when the
 panel opened, since the same command in another folder is another session or repo. On a change
-it pastes nothing and says `cockpit: the pane's folder is now <now>, not <then>; nothing sent`.
-A pane gone by then gets `cockpit: the pane %N is gone; nothing sent`, as does a pane whose
-command tmux reads as nothing while it lists the panes without it. When tmux does not answer it
-says `cockpit: tmux did not say what the pane %N runs; nothing sent`.
+it pastes nothing, and the reason is `the pane's folder is now <now>, not <then>`. A pane
+gone by then gives `the pane %N is gone`, as does a pane whose command tmux reads as nothing
+while it lists the panes without it. When tmux does not answer, the reason is
+`tmux did not say what the pane %N runs`.
 
 A pane that runs a claude its hooks named takes another test (#2875). When the panel opens,
 `cockpit-tui panel-claude %N` reads the pane once (its process, `@cockpit_claude_pid` and
@@ -330,11 +330,11 @@ line, beside a hidden panel's state too, as it keeps the folder. At the send,
 claude is in front of its terminal (its process group is the terminal's foreground group, asked
 up to four times within half a second, as a hook may take the terminal for an instant), and
 the panel pastes whatever the pane's folder is by then: a working claude moves its folder with
-each `cd`. Otherwise it pastes nothing and says why: `cockpit: its claude started a new session
-since the panel opened, as /clear does; nothing sent`, `cockpit: it no longer runs the claude its
-hooks named when the panel opened; nothing sent`, `cockpit: no claude process can be read in it;
-nothing sent`, or `cockpit: another program is in front of its
-claude, as a shell after ^Z or a program the claude opened; nothing sent`. So a `/clear` in that
+each `cd`. Otherwise it pastes nothing, and the reason is one of
+`its claude started a new session since the panel opened, as /clear does`,
+`it no longer runs the claude its hooks named when the panel opened`,
+`no claude process can be read in it`, or
+`another program is in front of its claude, as a shell after ^Z or a program the claude opened`. So a `/clear` in that
 claude refuses the send. The test runs within 3 s, and one past that pastes nothing and says so.
 At the open, a read tmux did not answer, or a board without `panel-claude` (told with its fix, as
 for `workdir`), keeps the panel from opening. A pane with no such claude, and a panel hidden
@@ -369,24 +369,30 @@ for. The binary still executes nothing: every paste and Enter is the wrapper's.
 The wrapper ends every action in one line, a `display-message` on the client that pressed the
 key, or the `COCKPIT_PANEL_NOTE` file with a failure starting with `✕` when the board opened
 the panel:
-`cockpit: inserted N chars into <label>` for `paste`, `cockpit: sent to <label>` for `send`,
-`cockpit: could not load the paste buffer; nothing sent to <label>` or
-`cockpit: could not paste into <label>; nothing sent` when tmux refuses (tmux's error goes to
-the log). Under `COCKPIT_READONLY` it sends nothing to the pane and writes nothing to tmux. It
+`cockpit: inserted N chars into <label>` for `paste`, `cockpit: sent to <label>` for `send`, and for a
+send not done `cockpit: not sent, text in tmux buffer <name>: <reason>`, with the reasons above, or
+`could not load the paste buffer for <label>` or `could not paste into <label>` when tmux refuses
+(tmux's error goes to the log). Under `COCKPIT_READONLY` it sends nothing to the pane and writes nothing to tmux. It
 only logs what it would have sent, and a panel opened from the board notes
 `✕ cockpit: COCKPIT_READONLY is set; nothing sent`.
 
-A refused send keeps its text (#2875). The wrapper copies it into its private folder at the
-refusal, and on its way out, whether a plain exit, ^C, a hangup, a TERM or a binary that does not
-come back, it loads the copy into a tmux buffer named for the pane and the time, such as
-`cockpit-unsent-3-1798300000` for %3. The refusal's line then ends with
-`; the text is in tmux buffer cockpit-unsent-3-1798300000 (prefix = lists it)`, and the log names the
-buffer too. A buffer with a name of its own is never dropped by `buffer-limit` (tmux(1),
-BUFFERS), so it lasts until the server ends. A refused step that is sent later from the reopened
-steps, or steps hidden with ^Z that hold the same text, leave no buffer. Each tmux call on the
-way out has a bound of 2 s, so a silent tmux never holds a closing popup. When tmux does not take
-the text, the copy stays the private folder's one file (folder 0700, file 0600), and the line ends
-with `; tmux did not take the text, so it is kept in <path>` instead.
+A text not sent is kept (#2875). Before its checks the wrapper moves each action's text aside
+in its private folder, and a send that goes through removes it and every copy of the same text.
+On its way out, whether a plain exit, ^C, a hangup, a TERM or a binary that does not come back,
+it loads each text left into a tmux buffer of its own name, such as
+`cockpit-unsent-3-1798300000-4242-1` for %3 (the time, the wrapper's pid, the text's number). The
+note leads with the buffer, as the status line cuts a long line:
+`cockpit: not sent, text in tmux buffer cockpit-unsent-3-1798300000-4242-1: <reason>`, or
+`2 texts in tmux buffers ...`. A popup closed while a check still runs gives the reason
+`the panel closed before the send was done`, and a binary that exited with a status adds
+`; the panel exited N — see <log>`. The log names each buffer too. A buffer with a name of
+its own is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends.
+Steps hidden with ^Z hold their text, so they leave no buffer. Each tmux call on the way out has a
+bound of 2 s and a KILL 1 s later, and after a load tmux did not answer the note goes to the log
+only. A text tmux does not take goes to the hidden panels' folder as
+`<server pid>-<pane>-<time>-<pid>-<n>.unsent` (0600), which the one-day sweep clears, and the
+note says `text kept in <path>` instead. With the server's pid unknown it stays in the private
+folder. A binary that cannot write its action (a full temp folder) still loses the text.
 
 ## Exit codes
 
