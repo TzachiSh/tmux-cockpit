@@ -18,8 +18,11 @@ characters, since the kernel keeps no more. Where the name is not enough,
 check its command line or start time.
 
 `@cockpit_poll_pid` and each `@cockpit_poll_pid_<key>` are checked by name in
-`alive` (`tui/src/poll.rs`), which the claim and the poller's start both
-call. Its check has this shape:
+`alive` (`tui/src/poll.rs`). The claim and the poller's start call `current`,
+which is `alive` and one more check: a live poller whose `/proc/<pid>/exe`
+names a file with no name left, while the board path holds the file the caller
+runs, runs a replaced board, and the start replaces it with no signal (#2844).
+`alive`'s check has this shape:
 
 ```rust
 all_digits(pid)
