@@ -4243,8 +4243,9 @@ pub struct Snapshot {
     /// what `captures` chose, by pane id
     pub pvs: Vec<(String, Option<String>)>,
     pub took: Duration,
-    /// #2876: how long each part of the job took: a fetch that read tmux has its read's parts,
-    /// a failed read none, and every job its previews
+    /// #2876: how long each part of the job took: a fetch that read tmux has its read's parts, a
+    /// failed read its time on list-panes (the listing is the one call before it fails), and every
+    /// job its previews
     pub parts: Parts,
     /// how the list-panes read failed (#2378), `None` when it worked; `panes` is the last
     /// good one either way
@@ -4526,7 +4527,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             // the board waits for no git scan: the next read takes what lands
             match list_fleet(Duration::ZERO) {
                 Ok(got) => (parts, fleet, fail) = (got.parts, got, None),
-                Err(e) => fail = Some(e),
+                Err(e) => (parts.list, fail) = (t0.elapsed(), Some(e)),
             }
         }
         let shot = Instant::now();
@@ -4876,9 +4877,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Ok(_) => {
                     draw_fails = 0;
                     dirty = false;
-                    // #2876: once a run, how long the board took to draw its first rows
-                    if !panes.is_empty()
+                    // #2876: once a run, how long the board took to draw its first rows; the first
+                    // draw after a good read decides, and one with no row logs nothing
+                    if reads.good.is_some()
                         && let Some(t) = unpainted.take()
+                        && !panes.is_empty()
                     {
                         log(&format!("board first rows {}ms", t.elapsed().as_millis()));
                     }

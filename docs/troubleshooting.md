@@ -41,8 +41,10 @@ took over 500 ms or the read started or stopped failing. The tick's line ends wi
 each part of that fetch in whole ms (#2876): `list-panes=` the pane listing, `options=` the
 reads of the plugin's options, such as the agent list, `accounts=` the account folders and the
 pool, `rows=` every row's process tree, transcript and subagents, `previews=` the screen
-captures, and `other=` the rest of the fetch's time. Once a run, the board logs
-`board first rows <ms>`: the time from its start to the first frame that shows rows.
+captures, and `other=` the rest of the fetch's time. A read that failed at the listing has its time
+on `list-panes=`. Once a run, the board logs `board first rows <ms>`: the time from its start to
+the first frame drawn after a good read, when that frame shows rows. A board whose first read
+shows no agent writes no such line.
 
 **The glyphs shift the columns.** `▲ ● ✓ ◆` are East-Asian Ambiguous: a terminal
 with an emoji-preferring fallback draws them two cells wide. The 2-column gutter
