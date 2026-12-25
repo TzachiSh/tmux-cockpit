@@ -563,7 +563,7 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
     let keep = ["core.quotePath=false", "status.relativePaths=false", "diff.autoRefreshIndex=false"];
     filters.extend(keep.iter().flat_map(|k| ["-c".to_string(), k.to_string()]));
     let sub = "--ignore-submodules=all"; // a submodule's own filters would run
-    let status = spawn_git(dir, &filters, &["status", "--short", "--branch", sub]);
+    let status = spawn_git(dir, &filters, &["status", "--short", "--branch", "--untracked-files=normal", sub]);
     let log = spawn_git(dir, &filters, &["log", "-5", "--oneline", "--no-decorate"]);
     let diff = spawn_git(dir, &filters, &["diff", "--stat", "--no-ext-diff", "--no-textconv", sub, "HEAD"]);
     let Some(revs) = finish(top, end, "rev-parse").ok() else {
