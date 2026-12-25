@@ -2,7 +2,7 @@
 //! token. The tests run the built binary on a pipe and on a pty this process opens, each with a
 //! made-up token, and check that no byte of it reaches stdout, stderr or the terminal.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 use std::os::unix::process::CommandExt;
@@ -87,18 +87,6 @@ fn outputs(child: &mut Child) -> (String, String) {
     (out, err)
 }
 
-/// `input` piped to `accounts token 2` in `rig(tag)`: the exit, stdout, stderr and the folder.
-fn piped(tag: &str, input: &[u8]) -> (Option<ExitStatus>, String, String, PathBuf) {
-    let dir = rig(tag);
-    let mut child = token_cmd(&dir).stdin(Stdio::piped()).spawn().unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let _ = stdin.write_all(input);
-    drop(stdin);
-    let status = wait(&mut child);
-    let (out, err) = outputs(&mut child);
-    (status, out, err, dir)
-}
-
 /// The settings of the terminal on `fd`.
 fn settings(fd: &impl AsRawFd) -> libc::termios {
     // SAFETY: termios is plain integers, so all zeroes is a value of it.
@@ -115,14 +103,13 @@ fn same(a: &libc::termios, b: &libc::termios) -> bool {
 
 /// What `accounts token 2` did with its stdin on a pty, `keys` typed once it has turned canonical
 /// input off: its exit, stdout and stderr, what the pty echoed back, whether the settings are as
-/// they were before, the bytes it left unread, and the folder.
+/// they were before, and the folder.
 struct OnTty {
     status: Option<ExitStatus>,
     out: String,
     err: String,
     echoed: Vec<u8>,
     put_back: bool,
-    unread: libc::c_int,
     dir: PathBuf,
 }
 
@@ -158,9 +145,6 @@ fn on_tty(tag: &str, keys: &[u8]) -> OnTty {
     let status = wait(&mut child);
     let (out, err) = outputs(&mut child);
     let put_back = same(&before, &settings(&slave));
-    let mut unread: libc::c_int = 0;
-    // SAFETY: FIONREAD writes the count of bytes waiting on the slave into unread.
-    assert_eq!(unsafe { libc::ioctl(slave.as_raw_fd(), libc::FIONREAD, &mut unread) }, 0);
     let mut echoed = vec![];
     let mut buf = [0u8; 4096];
     loop {
@@ -177,7 +161,6 @@ fn on_tty(tag: &str, keys: &[u8]) -> OnTty {
         err,
         echoed,
         put_back,
-        unread,
         dir,
     }
 }
