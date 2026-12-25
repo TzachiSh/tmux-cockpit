@@ -1113,13 +1113,22 @@ fn bg_of(raw: &str) -> Count {
 }
 
 /// #2671: who asks whether a pane's turn is over ([`Pane::busy`]): a person at a key, with `yes`
-/// when they said yes to a restart that may cut off a background command (the board's question or
-/// `accounts switch --yes`), or a path that runs with no person, which takes only the hooks' done
-/// or error and has no yes to give.
+/// what they said yes to before a restart ([`Yes`]), or a path that runs with no person, which
+/// takes only the hooks' done or error and has no yes to give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
-    Person { yes: bool },
+    Person { yes: Yes },
     Auto,
+}
+
+/// #2673: what a person said yes to before a restart, each apart, as the board asked it or
+/// `accounts switch`'s `--yes` (both), `--yes=text` or `--yes=background` gives it: `text`, the
+/// loss of unsent or queued text, and `background`, a background command claude would
+/// lose track of (#2671). A yes covers only what it names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Yes {
+    pub text: bool,
+    pub background: bool,
 }
 
 /// #2671: why [`Pane::busy`] holds a pane's claude busy.
@@ -3577,10 +3586,37 @@ pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 /// mod runs in as [`@cockpit_claude_pid`](CLAUDE_RECORD) does. The mod writes it
 /// through agent-state's `account-mod <pane> draft`, whose launch gate lets no nested claude
 /// write it (#2797).
-/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether it holds such
-/// text. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
-/// ([`when_no_draft`]).
+/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether it holds unsent
+/// or queued text. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
+/// ([`when_no_draft`]), and so does a hand restart with no yes to that text. [`draft_of`] reads it.
 pub(crate) const DRAFT: &str = "@cockpit_draft";
+
+/// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent or queued text in the claude the
+/// pane runs: a prompt in its box, or one sent over a running turn (#2806).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draft {
+    /// `0` for the pane's claude: no unsent or queued text
+    Empty,
+    /// `1`: unsent or queued text
+    Typed,
+    /// unset, as from a claude without the account mod, or a value that is neither `0` nor `1`
+    /// and a claude: nobody can tell
+    Unknown,
+    /// `0` for another claude than the one the pane runs, one its claude outlived
+    Other,
+}
+
+/// #2673: [`Draft`] of the draft mark `mark` on a pane whose `@cockpit_claude_pid` is `claude`.
+/// The one reading of the mark in Rust. [`when_no_draft`] is the same rule as a tmux format, as
+/// it is read in the restart's own call: its test passes only for [`Draft::Empty`].
+pub fn draft_of(mark: &str, claude: &str) -> Draft {
+    match mark.split_once(' ') {
+        Some(("1", _)) => Draft::Typed,
+        Some(("0", c)) if c == claude && !c.is_empty() => Draft::Empty,
+        Some(("0", _)) => Draft::Other,
+        _ => Draft::Unknown,
+    }
+}
 
 /// #2290: the account mod's bill, its token file, its mark and what it said (#1817), which go with
 /// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
@@ -3651,8 +3687,16 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 }
 
 /// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for the claude
-/// the pane runs, its `@cockpit_claude_pid`, and that claude's turn is over, `@panestate` `done`
-/// or `error`, all read in the same call. A `0` of a claude that ended with no SessionEnd, or of
+/// the pane runs, its `@cockpit_claude_pid`, and its `@panestate` reads `state`, all read in the
+/// same call. With `state` `None`, for auto mode and a hand restart without a yes to the
+/// background, the turn is over: `done` or `error`. A hand restart with a yes to the background
+/// passes the `@panestate` the switch read before its login check, as a person may restart a
+/// claude with no state from its hooks, or one whose turn Esc cut, which tmux still holds
+/// `running`; a turn that starts since then moves it off that value, but for a cut turn's
+/// `running`, which a new prompt keeps. Only a state the hooks write goes into the format,
+/// `State`'s words or `""` for unset (`#{==:#{@panestate},}`, which an option set to `""` by hand,
+/// as no hook does, reads the same), so a `,`, `}` or `#` set by hand cannot change the test:
+/// `None` back for any other. A `0` of a claude that ended with no SessionEnd, or of
 /// a mod since turned off, names a claude the pane no longer runs, and a prompt sent since the
 /// switch read the pane has made it `running`. The test is an `if-shell -F` that picks its `1`
 /// after every compare, so a test tmux's format time limit cuts reads "" and runs nothing, as an
@@ -3664,19 +3708,26 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// command string and expands no format in, a `;` stays bare and every other argument goes in
 /// single quotes, each `'` in it as `'\''`. A key pressed after this call's test and before its
 /// respawn is not seen: the mark's write is one call of the mod's after the key.
-pub(crate) fn when_no_draft(pane: &str, args: &[String]) -> Vec<String> {
+pub(crate) fn when_no_draft(pane: &str, args: &[String], state: Option<&str>) -> Option<Vec<String>> {
     let word = |a: &str| {
         let a = a.strip_suffix("\\;").map_or_else(|| a.to_string(), |s| format!("{s};"));
         format!("'{}'", a.replace('\'', "'\\''"))
     };
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
     let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
-    let test = format!("#{{?#{{&&:{mine},{}}},1,0}}", crate::panestate::TURN_OVER);
+    let over = match state {
+        None => crate::panestate::TURN_OVER.to_string(),
+        Some(s) if State::from(s).as_str() == s => format!("#{{==:#{{@panestate}},{s}}}"),
+        Some(_) => return None,
+    };
+    let test = format!("#{{?#{{&&:{mine},{over}}},1,0}}");
     // -l prints the word as it is, never read as a format
     let left = format!("display-message -p -l {LEFT}");
-    ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
-        .map(String::from)
-        .to_vec()
+    Some(
+        ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
+            .map(String::from)
+            .to_vec(),
+    )
 }
 
 /// #2673: what [`when_no_draft`]'s other branch prints: the pane's draft mark did not read `0`.
@@ -5224,8 +5275,43 @@ mod tests {
             "display-message -p -l cockpit-draft-left",
         ]
         .map(String::from);
-        assert_eq!(when_no_draft("%5", &args), want);
+        assert_eq!(when_no_draft("%5", &args, None), Some(want.to_vec()));
         assert!(CLAUDE_RECORD.contains(&DRAFT) && MOD_RECORD.contains(&DRAFT) && !BILL.contains(&DRAFT));
+    }
+
+    /// #2673: a hand restart's gate wants the `@panestate` the switch read, an unset one and a cut
+    /// turn's `running` included, in place of auto mode's done or error. A state no hook writes
+    /// gives no call.
+    #[test]
+    fn the_hand_gate_wants_the_state_the_switch_read() {
+        let args = ["respawn-pane".to_string()];
+        let mine = "#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}}";
+        for (state, over) in [("", "#{==:#{@panestate},}"), ("running", "#{==:#{@panestate},running}")] {
+            let got = when_no_draft("%5", &args, Some(state)).expect("a state the format holds");
+            assert_eq!(got[4], format!("#{{?#{{&&:{mine},{over}}},1,0}}"), "{state:?}");
+        }
+        for odd in ["a,b", "x}", "#{e}", "Done", "idle"] {
+            assert_eq!(when_no_draft("%5", &args, Some(odd)), None, "{odd:?}");
+        }
+    }
+
+    /// #2673: the draft mark reads empty only as a `0` that names the pane's claude, typed as any
+    /// `1`, another claude's as a `0` that names another or none, and unknown when unset or odd.
+    #[test]
+    fn draft_of_reads_the_mark_against_the_panes_claude() {
+        for (mark, claude, want) in [
+            ("0 4:5", "4:5", Draft::Empty),
+            ("1 4:5", "4:5", Draft::Typed),
+            ("1 4:6", "4:5", Draft::Typed),
+            ("0 4:6", "4:5", Draft::Other),
+            ("0 4:5", "", Draft::Other),
+            ("0 ", "", Draft::Other),
+            ("", "4:5", Draft::Unknown),
+            ("0", "4:5", Draft::Unknown),
+            ("x 4:5", "4:5", Draft::Unknown),
+        ] {
+            assert_eq!(draft_of(mark, claude), want, "{mark:?} {claude:?}");
+        }
     }
 
     /// #1604: `f` as tmux reads it once [`forget_claude`] has unset [`CLAUDE_RECORD`]: each FIELDS
@@ -5699,7 +5785,12 @@ mod tests {
     }
 
     /// #2671: a person who gave no yes, which the rule does not read.
-    const PERSON: Asker = Asker::Person { yes: false };
+    const PERSON: Asker = Asker::Person {
+        yes: Yes {
+            text: false,
+            background: false,
+        },
+    };
 
     /// #2671: a claude the hooks set no state for, as from its SessionStart to its first prompt and
     /// after Esc: no job, no task holds its turn.

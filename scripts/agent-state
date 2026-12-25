@@ -267,7 +267,7 @@ account-auto|account-auto-all)
 # cannot run: a lib that did not load, or a listing the board refuses or fails, an older board's
 # among them. on and refused are @cockpit_bill_said: a request went out on the account's token, or
 # the mod refused that token and why. draft 0 and draft 1 are @cockpit_draft (#2673), the mod's
-# draft mark: the prompt box empty or holding text, as "<0|1> <pid>:<start>" for the claude the
+# draft mark: whether the pane holds unsent or queued text, as "<0|1> <pid>:<start>" for the claude the
 # CLAUDE_PID names, as loaded names it, with loaded's exits 1 and 2; draft - unsets it. Its sets
 # go twice with -q in one call that reads the mark back: a tmux that fails, or a mark that is not
 # the one written, says what it reads and exits 4.
