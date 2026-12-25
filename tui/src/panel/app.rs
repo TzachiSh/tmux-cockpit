@@ -1,7 +1,7 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
 use super::action::{Hidden, hide_body, sanitize, state_body};
-use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
+use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
@@ -182,11 +182,12 @@ pub enum View {
         scroll: usize,
     },
     /// #2875: a send cockpit-panel refused, drawn over the view it came from (`back`): `lines` say
-    /// why, as cockpit-panel wrote them. No key here loses the text: y sends it anyway, c copies it
-    /// into a named tmux buffer, and Esc, e or Enter go back to `back`. With a `shell` in front y
-    /// only arms the box, and a second y sends.
+    /// why, as cockpit-panel wrote them. No key here loses the text: y sends it anyway with `verb`,
+    /// c copies it into a named tmux buffer, and Esc, e or Enter go back to `back`. With a shell in
+    /// front, or a front tmux did not name, y only arms the box, and a second y sends.
     Refused {
         lines: Vec<String>,
+        verb: &'static str,
         shell: bool,
         armed: bool,
         back: Box<View>,
@@ -509,12 +510,12 @@ impl App {
         self.unhide_in(h, None);
     }
 
-    /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<why>`, or
-    /// `shell:<why>` when a shell is in front of the pane: `back` is the hidden body of the view
-    /// the send came from ([`hide_body`](super::action::hide_body)), restored as a hidden panel
-    /// is, with the refusal drawn over it. `<why>` holds its lines, at most five. The box speaks
-    /// for the pane, so a body restored whole leaves no note of its own.
-    pub fn refused_file(&mut self, back: &Path, shell: bool, why: &str, now: u64) {
+    /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
+    /// is the hidden body of the view the send came from ([`hide_body`](super::action::hide_body)),
+    /// restored as a hidden panel is, with the refusal drawn over it. `last`'s first line is the
+    /// verb, a tab and the program in front of the pane now (empty when tmux did not say), then the
+    /// box's lines, at most five. A shell in front, or none named, makes y ask twice.
+    pub fn refused_file(&mut self, back: &Path, last: &str, now: u64) {
         let pane = self.pane.clone();
         match super::action::read_hidden(back, &pane, now) {
             Ok(h) => {
@@ -527,10 +528,18 @@ impl App {
                 self.say(Level::Warn, format!("the draft could not come back, c still copies it: {e}"));
             }
         }
-        let lines = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
+        let (head, why) = last.split_once('\n').unwrap_or((last, ""));
+        let (verb, front) = head.split_once('\t').unwrap_or((head, ""));
+        let verb = if verb == "send" { "send" } else { "paste" };
+        let shell = front.is_empty() || LOCAL_CMDS[..SHELLS].contains(&front);
+        let mut lines: Vec<String> = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
+        if shell && !front.is_empty() {
+            lines.push(format!("{} may run each line as a command.", sanitize(front)));
+        }
         let under = std::mem::replace(&mut self.view, View::Busy);
         self.view = View::Refused {
             lines,
+            verb,
             shell,
             armed: false,
             back: Box::new(under),
@@ -540,21 +549,33 @@ impl App {
     /// #2875: a key on the refusal ([`View::Refused`]): y and c end the panel with their action
     /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc, e and Enter go back to the
     /// view the send came from. Any other key leaves the box as it is. With a shell in front the
-    /// first y only arms the box.
-    fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, shell: bool, armed: bool, back: Box<View>) {
-        let verb = match k.code {
+    /// first y only arms the box. A send anyway from the steps keeps them, as any step's send does.
+    fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, verb: &'static str, shell: bool, armed: bool, back: Box<View>) {
+        let act = match k.code {
             KeyCode::Char('y') if shell && !armed => "",
             KeyCode::Char('y') => "anyway",
             KeyCode::Char('c') => "copy",
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('e') => return self.view = *back,
             _ => "",
         };
-        if verb.is_empty() {
+        if act.is_empty() {
             let armed = armed || k.code == KeyCode::Char('y');
-            return self.view = View::Refused { lines, shell, armed, back };
+            return self.view = View::Refused {
+                lines,
+                verb,
+                shell,
+                armed,
+                back,
+            };
+        }
+        if act == "anyway" {
+            self.keep_steps(&back, verb);
         }
         self.view = *back;
-        self.action = Some(Action { verb, text: String::new() });
+        self.action = Some(Action {
+            verb: act,
+            text: String::new(),
+        });
         self.exit();
     }
 
@@ -851,7 +872,13 @@ impl App {
                         scroll,
                         warn,
                     } => self.confirm_key(k, text, send, warn, back, scroll),
-                    View::Refused { lines, shell, armed, back } => self.refused_key(k, lines, shell, armed, back),
+                    View::Refused {
+                        lines,
+                        verb,
+                        shell,
+                        armed,
+                        back,
+                    } => self.refused_key(k, lines, verb, shell, armed, back),
                     _ => unreachable!("matched above"),
                 }
             }
@@ -981,7 +1008,17 @@ impl App {
 
     /// `back` is the view the action was taken from, kept for a resume.
     fn act(&mut self, verb: &'static str, text: String, back: View) {
-        if let View::Steps { label, items, sel, done } = &back {
+        self.keep_steps(&back, verb);
+        self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
+        self.view = back;
+        self.action = Some(Action { verb, text });
+        self.exit();
+    }
+
+    /// A send from `back`, when it is the Steps view, keeps them for the wrapper to reopen on, the
+    /// step marked by `verb` once it lands.
+    fn keep_steps(&mut self, back: &View, verb: &'static str) {
+        if let View::Steps { label, items, sel, done } = back {
             let r = Resume {
                 label: label.clone(),
                 items: items.clone(),
@@ -995,10 +1032,6 @@ impl App {
                 crate::out::err_line("cockpit-tui: the steps are too long to keep open");
             }
         }
-        self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
-        self.view = back;
-        self.action = Some(Action { verb, text });
-        self.exit();
     }
 
     fn confirm_key(&mut self, k: KeyEvent, text: String, send: bool, warn: Vec<String>, back: Box<View>, scroll: usize) {

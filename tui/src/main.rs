@@ -76,11 +76,11 @@ fn panel(args: &[String]) {
         a.reopened = true;
         a.unhide_file(std::path::Path::new(f), unix_now());
     } else if let Some((f, last)) = resume
-        && let Some((kind @ ("refused" | "shell"), why)) = last.split_once(':')
+        && let Some(("refused", why)) = last.split_once(':')
     {
         // #2875: a send cockpit-panel refused, back on its text
         a.reopened = true;
-        a.refused_file(std::path::Path::new(f), kind == "shell", why, unix_now());
+        a.refused_file(std::path::Path::new(f), why, unix_now());
     } else if let Some((f, last)) = resume {
         a.reopened = true;
         match action::read_state(std::path::Path::new(f), pane) {

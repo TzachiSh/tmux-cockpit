@@ -1704,6 +1704,16 @@ fn every_view() -> Vec<(&'static str, App, &'static str, &'static str)> {
     key(&mut a, KeyCode::Esc);
     v.push(("answer-armed", a, "discard", "parser"));
     v.push(("confirm", long_confirm(), "Enter?", "echo step"));
+    // #2875: the box over a refused send
+    let mut a = app("work", "bash", "$ ");
+    a.view = View::Refused {
+        lines: vec!["%3 (api) has bash in front now.".into(), "its folder is now /w/b, not /w/a".into()],
+        verb: "paste",
+        shell: true,
+        armed: false,
+        back: Box::new(View::Compose),
+    };
+    v.push(("refused", a, "not sent", "has bash"));
     let mut a = app("work", "bash", "$ ");
     writing(&mut a, "x");
     a.reply(Err(cockpit_tui::panel::request::Fail::Timeout));

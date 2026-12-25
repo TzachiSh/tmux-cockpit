@@ -400,6 +400,19 @@ only. A text tmux does not take goes to the hidden panels' folder as
 note says `text kept in <path>` instead. With the server's pid unknown it stays in the private
 folder. A binary that cannot write its action (a full temp folder) still loses the text.
 
+A refused send opens a box over the view it came from (#2875). With every action the binary
+writes `$COCKPIT_ACTION.back`, that view in the hidden panel's format, created fresh, 0600, never
+through a symlink. On a refusal the wrapper runs every check, then runs the binary again with
+`--resume` on that view and `--last refused:` followed by the verb, a tab and the program in front
+of the pane now, then the box's lines, which say what is in front now and give each reason. A pane that is gone
+gets no box, as the binary cannot open on it, and its text goes to a buffer as above. Esc, `e` and
+Enter go back to the view. `y` writes `anyway %N`, and the wrapper runs the checks again on the
+kept text and its kept basket. When the pane reads as the box said (the same status, program in
+front and folder) the text is sent, and otherwise a new box replaces the old. With a shell in
+front, or a front tmux did not name, the first `y` only arms the box. A send anyway from the
+steps comes back to the steps. `c` writes `copy %N`, and the wrapper loads the text into a buffer
+of its own name now and names it in the box. ^C closes the panel, and the way out keeps the text.
+
 ## Exit codes
 
 `0` normal (an action was written, or none), `1` runtime failure (tmux unreachable, the board

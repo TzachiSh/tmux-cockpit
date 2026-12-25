@@ -982,9 +982,15 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.lines.extend(many("y again sends it all the same.", w, "", bold));
             }
             let key = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
+            let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
             b.footer = if app.tablet {
-                b.big = vec![(yes.into(), key('y')), ("copy".into(), key('c'))];
-                pills(&[help])
+                // armed, yes moves to the far end: a double tap on "send anyway" lands on back
+                b.big = if *armed {
+                    vec![("back".into(), esc), ("copy".into(), key('c')), (yes.into(), key('y'))]
+                } else {
+                    vec![(yes.into(), key('y')), ("copy".into(), key('c')), ("back".into(), esc)]
+                };
+                vec![]
             } else {
                 let esc = format!("back to {}", named(Some(back)));
                 pills(&[("y", yes), ("c", "copy"), ("esc", &esc)])
