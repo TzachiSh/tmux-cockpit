@@ -712,8 +712,11 @@ the mod writes the box as it stands
 text in the box. Then each edit writes the box it leaves, and each
 `prompt.change` but one of kind `clear` the box as it stands. A clear keeps
 the mark: the kind covers "a submit took the draft, a clear, a stash" (API
-types, `PromptChangeOrigin`). The prompt the person sends is counted, as
-below, so its `0` comes from its own turn start's line alone (#2862). A box
+types, `PromptChangeOrigin`). The prompt the person sends, typed, through
+Remote Control or as a Slack ping (the wake limit's own list of origins), is
+counted, as below, so its `0` comes from its own turn start's line alone
+(#2862). One whose hooks beneath reject, or whose dispatch aborts first,
+still starts its wait. A box
 read, at the start or after a turn start, writes nothing when an edit, a
 change but a
 clear, or an unload came while it ran, as that one marked a newer box. A clear

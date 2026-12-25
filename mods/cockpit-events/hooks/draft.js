@@ -40,6 +40,8 @@
 // Once that 0 is written, the Stop's auto run, which found the 1 and left the pane, is
 // asked for (letGo).
 
+import { PERSON } from './wakes.js'
+
 // The cockpit's state verbs, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const STATE = '/../../scripts/agent-state'
 // How long one write may take, as the account mod's runs (account.js, RUN_MS).
@@ -72,6 +74,9 @@ let compacting = 0
 let compacted = 0
 // The prompts counted so far, for a wait to see one counted during it.
 let sent = 0
+// The person's prompts whose submit hooks beneath still run: a wait that ends meanwhile waits once
+// more, as that prompt's own wait starts only once its submit ends (#2862).
+let submitting = 0
 // The counted prompts whose main turn started while its start's line still runs: the mark reads 1
 // for them until that line ran, so their 0 never lands while the pane still reads done (draftTurn).
 let starting = 0
@@ -305,8 +310,8 @@ export function draftWait($, seen) {
 }
 
 // wait: SETTLE_MS, then the count let go if no main turn started since seen and a prompt is still
-// counted. With a main compaction running then, or one ended or a prompt counted during it, it
-// waits once more (above).
+// counted. With a main compaction running then, or one ended or a prompt counted during it, or a
+// prompt's submit still running, it waits once more (above).
 function wait($, seen) {
   const ended = compacted
   const counted = sent
@@ -315,6 +320,7 @@ function wait($, seen) {
     if (compacting > 0) return wait($, seen)
     if (compacted !== ended) return wait($, seen)
     if (sent !== counted) return wait($, seen)
+    if (submitting > 0) return wait($, seen)
     void letGo($)
   })
 }
@@ -385,13 +391,17 @@ async function markRead($) {
 
 // draft: the hooks. prompt.edit carries the person's each edit; the box after it is what next(e)
 // resolves to. prompt.change carries what no edit did, and a clear keeps the mark (above).
-// prompt.submit is the person's own, typed at this terminal (origin composer). Each one is counted
+// prompt.submit is the person's own: typed at this terminal, through Remote Control or as a Slack
+// ping, the origins wakes.js lists (PERSON). Each one is counted
 // and its 1 written before it goes down, as its turn may start before next(e) resolves, and it is
 // counted by the text that entered, or the text a hook beneath rewrote it to, which its turn
 // proceeds with. Its 0 comes from its turn start's line alone (draftTurn), never from the submit
 // (#2862). One a hook dropped is counted no more, and the box is read again (recount). One sent
 // with no turn running waits SETTLE_MS from the submit for a main turn (wait), as it may start
-// none. session.compact
+// none. That wait starts once the submit ends, as session.compact's count ends, in a finally: a
+// next(e) that rejects, as at an Escape while the hooks beneath run, ends it too, and so does an
+// abort of next.signal when next(e) never settles, so the 1 never stays for good. A submit still
+// running counts in submitting, for which an older wait waits once more. session.compact
 // counts the main conversation's compactions running and ended, for the wait. The unload counts as
 // a mark, so a read still running writes no 0 after its "-", and its write waits, inside the end's
 // bound, as the process may go on without this plugin. None but the unload and the compaction
@@ -410,23 +420,37 @@ export function draft(on) {
     }
     return next(e)
   })
-  on('prompt.submit', { origin: { kind: 'composer' } }, async ($, e, next) => {
+  on('prompt.submit', { origin: PERSON }, async ($, e, next) => {
     const seen = starts
     waiting = [...waiting, e.text]
     sent += 1
     edits += 1
+    submitting += 1
     void mark($, false)
-    const r = await next(e)
-    if (r.drop !== undefined) {
-      void recount($, without(waiting, e.text))
+    let dropped = false
+    let ended = false
+    const end = () => {
+      if (ended) return
+      ended = true
+      submitting -= 1
+      if (!dropped && e.turnId === undefined) wait($, seen)
+    }
+    next.signal?.addEventListener('abort', end, { once: true })
+    try {
+      const r = await next(e)
+      if (r.drop !== undefined) {
+        dropped = true
+        void recount($, without(waiting, e.text))
+        return r
+      }
+      if (r.text !== e.text) {
+        const i = waiting.indexOf(e.text)
+        if (i >= 0) waiting = [...waiting.slice(0, i), r.text, ...waiting.slice(i + 1)]
+      }
       return r
+    } finally {
+      end()
     }
-    if (r.text !== e.text) {
-      const i = waiting.indexOf(e.text)
-      if (i >= 0) waiting = [...waiting.slice(0, i), r.text, ...waiting.slice(i + 1)]
-    }
-    if (e.turnId === undefined) wait($, seen)
-    return r
   })
   on('session.compact', async (_, e, next) => {
     if (e.agentId !== undefined) return next(e)

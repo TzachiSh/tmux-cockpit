@@ -6,6 +6,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { draft, draftEnd, draftStart, draftTurn, draftWait, mark } from '../hooks/draft.js'
+import { PERSON } from '../hooks/wakes.js'
 
 const OK = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
 const VERB = ['/mod/../../scripts/agent-state', 'account-mod', '%3', 'draft']
@@ -164,7 +165,7 @@ test("a clear keeps the 1, and the prompt the person sends writes its 0 only onc
   await draftStart(w.$)
   await mark(w.$, true)
   await w.hooks['prompt.change'](w.$, { text: '', cursor: 0, origin: { kind: 'clear' } }, async (e: unknown) => e)
-  expect(w.matchers['prompt.submit']).toEqual({ origin: { kind: 'composer' } })
+  expect((w.matchers['prompt.submit'] as { origin: unknown }).origin).toBe(PERSON)
   let entered = () => {}
   const beneath = new Promise<void>(r => (entered = r))
   const sent = w.hooks['prompt.submit'](w.$, { text: 'go' }, async (e: { text: string }) => {
@@ -679,6 +680,43 @@ test('a prompt at idle that starts no turn: 10 s after the submit, the 0, then o
   }
 })
 
+// #2862: /clear starts no main turn and raises no session start for the mod (register.js), so
+// its count goes at the bound: the 0, then one auto request.
+test('a /clear sent at idle: the wait from its submit writes the 0, then one auto request', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send(undefined, '/clear')
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: a prompt stopped with Escape before its turn started has no turn start. Its turn's end,
+// if one comes, waits once more beside the submit's wait, and whichever ends first writes the 0
+// and asks for one auto run: the other finds the count gone.
+test('a prompt stopped with Escape before its turn started: the 0, then one auto request', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send()
+  w.end()
+  expect(w.waits.map(t => t.ms)).toEqual([10000, 10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  const none = world()
+  await draftStart(none.$)
+  await none.send()
+  none.waits[0]!.fn()
+  await settle()
+  expect(none.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
 // #2862: the 1 of a prompt sent at idle never stays for good. A peer's or a notification's turn
 // that starts inside the wait ends it with the count kept, and that turn's end waits again and
 // lets it go. A start whose line did not run puts the prompt back, and that turn's end lets it go.
@@ -707,6 +745,81 @@ test("a prompt at idle keeps its 1 through another's turn or a start whose line 
   lost.waits[1]!.fn()
   await settle()
   expect(lost.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: a submit whose hooks beneath reject, as at an Escape while they still run, or whose
+// dispatch aborts with its next(e) never settled, still ends: its wait starts then, and lets the
+// count go with one auto request, so its 1 never stays for good.
+test("a submit at idle whose next(e) rejects, or whose signal aborts first, still lets its 1 go", async () => {
+  const w = world()
+  await draftStart(w.$)
+  const e = { text: 'go', origin: { kind: 'composer' } }
+  await expect(
+    w.hooks['prompt.submit'](w.$, e, async () => {
+      throw new Error('interrupted')
+    }),
+  ).rejects.toThrow('interrupted')
+  expect(w.waits.map(t => t.ms)).toEqual([10000])
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  const a = world()
+  await draftStart(a.$)
+  const stop = new AbortController()
+  const never = Object.assign(() => new Promise(() => {}), { signal: stop.signal })
+  void a.hooks['prompt.submit'](a.$, e, never)
+  await settle()
+  expect(a.waits).toEqual([])
+  stop.abort()
+  expect(a.waits.map(t => t.ms)).toEqual([10000])
+  a.waits[0]!.fn()
+  await settle()
+  expect(a.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: a wait that ends while a later prompt's submit hooks still run waits once more, as that
+// prompt's own wait starts only once its submit ends: the 0 never lands under a submit in flight.
+test('a wait that ends while a later submit is still in flight waits once more', async () => {
+  const w = world()
+  await draftStart(w.$)
+  await w.send('t1')
+  w.end()
+  let entered = () => {}
+  const beneath = new Promise<void>(r => (entered = r))
+  const e = { text: 'next', origin: { kind: 'composer' } }
+  const sent = w.hooks['prompt.submit'](w.$, e, async (x: { text: string }) => {
+    await beneath
+    return { text: x.text }
+  })
+  await settle()
+  w.waits[0]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  expect(w.waits).toHaveLength(2)
+  w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  entered()
+  await sent
+  w.waits[w.waits.length - 1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+})
+
+// #2862: the draft mark takes a prompt from each origin the person sends one through, typed,
+// through Remote Control or a Slack ping, the one list the wake limit's reset takes (wakes.js):
+// a prompt from Remote Control counts as one typed does.
+test("the person's prompts from every origin count, through the wake limit's one list", async () => {
+  const w = world()
+  await draftStart(w.$)
+  expect(PERSON.map(o => o.kind)).toEqual(['composer', 'bridge', 'slack-ping'])
+  expect((w.matchers['prompt.submit'] as { origin: unknown }).origin).toBe(PERSON)
+  await w.hooks['prompt.submit'](w.$, { text: 'go', origin: { kind: 'bridge' } }, async (x: { text: string }) => ({ text: x.text }))
+  await settle()
+  expect(w.marks()).toEqual(['0', '1'])
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  expect(w.marks()).toEqual(['0', '1', '0'])
 })
 
 // #2862: two prompts sent at idle in a row, the second while the first still waits: each start
@@ -886,6 +999,10 @@ test('a prompt sent at idle during the wait is not emptied by it, and the next w
   // the second prompt's own wait from its submit, and the first wait waiting once more
   expect(w.waits).toHaveLength(3)
   w.waits[1]!.fn()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'auto'])
+  // the first wait's second round finds the count gone and asks for no second auto run
+  w.waits[2]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1', '0', 'auto'])
 })
