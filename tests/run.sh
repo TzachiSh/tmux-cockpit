@@ -5666,6 +5666,16 @@ printf 'edit\n' >> "$WCCACHE/cockpit-wt/old/f"
 wr_run "$WCCACHE/cockpit-wt/old"
 [ -d "$WCCACHE/cockpit-wt/old" ] && ok "a dirty tree is kept" ||
     bad "a dirty tree is kept" "kept" "removed"
+# An untracked file is work too, even in a repo that set status.showUntrackedFiles=no, a git
+# setting that hides it from git's own clean check in worktree remove.
+git -C "$WCREPO" config status.showUntrackedFiles no
+printf 'new\n' > "$WCCACHE/cockpit-wt/feat-x/new"
+wr_run "$WCCACHE/cockpit-wt/feat-x"
+is "a tree holding only an untracked file is kept, file and all, whatever git's settings say" \
+    "kept|new|untracked" \
+    "$([ -d "$WCCACHE/cockpit-wt/feat-x" ] && echo kept)|$(cat "$WCCACHE/cockpit-wt/feat-x/new" \
+        2>/dev/null)|$(grep -o untracked "$WCCACHE/rerr" | head -n 1)"
+git -C "$WCREPO" config --unset status.showUntrackedFiles
 git -C "$WCCACHE/cockpit-wt/old" -c user.name=t -c user.email=t@e commit -qam wip
 wr_run "$WCCACHE/cockpit-wt/old"
 is "a clean tree whose branch has unmerged commits keeps the branch" "old" \
