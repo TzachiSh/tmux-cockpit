@@ -31652,22 +31652,33 @@ amsf_first() {                # <pattern> -> the board's first screen that shows
 amsb=$(mktmpd)
 ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
-if until_cap "$AMS" "$amsbw" '*not restarted: *'; then
+if until_cap "$AMS" "$amsbw" '*not restarted: *the account mod bills it to 2*'; then
     ok "#2880: R on a pane the account mod bills closes its frame with the refusal its read gave"
 else
     bad "#2880: R on a pane the account mod bills closes its frame with the refusal its read gave" \
-        "not restarted: " "$(amsf_cap)"
+        "not restarted: ... the account mod bills it to 2" "$(amsf_cap)"
 fi
 "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 "$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill >/dev/null 2>&1
-amsb=$(mktmpd)
-ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
-amsf_stall
-# the fetch that runs now ends and the next waits on the FIFO, so no fetch redraws the board: the
-# frame shows CHECKING from its own 150 ms, before the header says stale 3 s after the last fetch
-sleep 1
-"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
-amsfs=$(amsf_first '*checking the accounts ...*')
+# The fetch that runs at the stall ends and the next waits on the FIFO, so no fetch redraws the
+# board: the frame shows CHECKING from its own 150 ms, before the header says stale 3 s after the
+# last fetch. That fetch may land up to 1 s before the stall, which leaves CHECKING about 0.8 s,
+# so R gets up to 3 tries, each on a fresh board. Without the frame's own redraw CHECKING waits for
+# the stale age on every try.
+amsf_try() {                  # -> amsfs, the first screen of a fresh board's R that shows CHECKING
+    amsf_free
+    "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+    amsb=$(mktmpd)
+    ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
+    amsf_stall
+    sleep 1
+    "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
+    amsfs=$(amsf_first '*checking the accounts ...*')
+}
+for _ in 1 2 3; do
+    amsf_try
+    case "$amsfs" in '' | *stale*) ;; *) break ;; esac
+done
 case "$amsfs" in
     '' | *stale*)
         bad "#2880: R while an account folder gives no answer shows CHECKING at once, before stale" \
