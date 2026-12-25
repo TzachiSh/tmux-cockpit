@@ -5513,6 +5513,21 @@ PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2806: an auto request to a board from before it gets make tui's fix, and exits 0" \
     "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
     "$rcrc|$(cat "$RCB/said4")"
+# #2673: a board from before the retry request, whose usage line names auto last, answers state
+# retry %N with it, exit 2. agent-state says make tui's fix for it too.
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }
+[ "$1" = state ] && { echo "usage: cockpit-tui state recount %%N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start|auto %%N" >&2; exit 2; }
+exit 1
+' \
+    "$rqv" > "$RCB/board7"
+chmod +x "$RCB/board7"
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board7" st request retry "$PANE"; rcrc=$?
+is "#2673: a retry request to a board from before it gets make tui's fix, and exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
+    "$rcrc|$(cat "$RCB/said4")"
 # #2806: auto is the Stop's account-auto alone, run only while the pane reads done or error in its
 # one tmux call. @cockpit_state_cmd names a stand-in that logs its words for each run. A request
 # on a running pane runs none, and one on a done pane, the control, runs one: tmux decides each in
@@ -5530,7 +5545,38 @@ tmux set -gu @cockpit_switch \; set -gu @cockpit_state_cmd \; \
     set-option -p -t "$PANE" @panestate "$rqst" >/dev/null 2>&1
 is "#2806: an auto request runs account-auto on a done pane, and none on a running one" \
     "account-auto $PANE" "$(cat "$RCB/auto")"
-unset rcrc rqp rqv rqst
+# #2673: retry is auto's run behind the pane's spent mark naming its own claude too. A done pane
+# with no mark, with another claude's, and a running pane with its own run none. The control, a
+# done pane with its own, comes last and runs one, as each run is decided in its own call. Each
+# run logs the word its @cockpit_state_cmd gives, which tmux expands in the request's own call:
+# early for the first three, control for the last, so the wait for the control's line is not met
+# by an early run's.
+: > "$RCB/auto"
+rqst=$(tmux display -p -t "$PANE" '#{@panestate}')
+rqcp=$(tmux display -p -t "$PANE" '#{@cockpit_claude_pid}')
+rqsp=$(tmux display -p -t "$PANE" '#{@cockpit_spent}')
+tmux set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$RCB/autocmd") early" \; \
+    set-option -p -t "$PANE" @panestate done \; set-option -p -t "$PANE" @cockpit_claude_pid 4:5 \; \
+    set-option -pu -t "$PANE" @cockpit_spent >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
+tmux set-option -p -t "$PANE" @cockpit_spent '1793700000 6:7' >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
+tmux set-option -p -t "$PANE" @cockpit_spent '1793700000 4:5' \; \
+    set-option -p -t "$PANE" @panestate running >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
+tmux set-option -p -t "$PANE" @panestate done \; \
+    set -g @cockpit_state_cmd "$(tq "$RCB/autocmd") control" >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
+until_file "$RCB/auto" '*control account-auto*'
+tmux set -gu @cockpit_switch \; set -gu @cockpit_state_cmd \; \
+    set-option -p -t "$PANE" @panestate "$rqst" >/dev/null 2>&1
+for rqo in "@cockpit_claude_pid|$rqcp" "@cockpit_spent|$rqsp"; do
+    if [ -n "${rqo#*|}" ]; then tmux set-option -p -t "$PANE" "${rqo%%|*}" "${rqo#*|}"
+    else tmux set-option -pu -t "$PANE" "${rqo%%|*}"; fi >/dev/null 2>&1
+done
+is "#2673: a retry runs account-auto on a done pane whose spent mark names its claude, and none else" \
+    "control account-auto $PANE" "$(cat "$RCB/auto")"
+unset rcrc rqp rqv rqst rqcp rqsp rqo
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
@@ -26639,6 +26685,79 @@ fi
 is "#2456: no stand-in sleep outlives the board" "" "$(pids_gone "$FPD/slow.pids" 3 sleep)"
 fi
 
+echo "== cockpit-tui board: the slow-fetch line times each part of the fetch (#2876) =="
+if need_tmux "the board's fetch parts"; then :; else
+# A board in a window of a private server with one agent pane, reading tmux through a stand-in
+# that sleeps 1.5 s before each show-option and runs the real tmux for every call. The fetch's
+# one show-option is its read of the agent list, @cockpit_agents_glob, so the first fetch takes
+# over SLOW_TICK (500 ms), and its line in tui.log names options at 1500 ms or more and every
+# other part under 1500 ms: a part that held the option read would pass it, and a call killed at
+# tmux's 2 s bound reads about 2000. The board logs its first rows once in a run: after that line
+# the pane turns needs-input, so the next fetch's draw within the 2 s after it adds no second
+# line. The stand-in's sleep is no exec, so it ends with its call.
+FT="cockpit-ft-$$"; SOCKS="$SOCKS $FT"; FTD=$(cd "$(mktmpd)" && pwd -P)
+cat > "$FTD/tmux" <<FTEOF
+#!/bin/sh
+case " \$* " in *" show-option "*) sleep 1.5 ;; esac
+exec "$TMUX_REAL" "\$@"
+FTEOF
+chmod +x "$FTD/tmux"
+"$TMUX_REAL" -L "$FT" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$FTD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+ft_p=$("$TMUX_REAL" -L "$FT" new-window -d -P -F '#{pane_id}' -t t: -n alpha -c "$FTD" \
+    'exec -a claude sleep 3600' 2>/dev/null)
+"$TMUX_REAL" -L "$FT" set -p -t "$ft_p" @panestate running >/dev/null 2>&1
+"$TMUX_REAL" -L "$FT" new-window -d -t t: -c "$FTD" \
+    "env XDG_STATE_HOME=$(tq "$FTD") COCKPIT_LOG=$(tq "$FTD/tui.log") \
+COCKPIT_TMUX=$(tq "$FTD/tmux -L $FT") $(tq "$COCKPIT_TUI_BIN") board" >/dev/null 2>&1
+until_file "$FTD/tui.log" '*board first rows*'
+# a change the next fetch draws, then two ticks more, for a second first-rows line to show if one came
+"$TMUX_REAL" -L "$FT" set -p -t "$ft_p" @panestate needs-input >/dev/null 2>&1
+sleep 2
+ft_line=$(grep -m1 'board tick' "$FTD/tui.log" 2>/dev/null)
+ft_ms() { printf '%s\n' "$ft_line" | tr ' ' '\n' | sed -n "s/^$1=\([0-9][0-9]*\)ms\$/\1/p"; }
+ft_o=$(ft_ms options)
+is "#2876: the first fetch's line names its option reads at 1500 ms or more" "1500 ms or more" \
+   "$([ "${ft_o:-0}" -ge 1500 ] && echo "1500 ms or more" || echo "options '$ft_o' in: $ft_line")"
+ft_big=""
+for ft_k in list-panes accounts rows previews other; do
+    ft_v=$(ft_ms "$ft_k")
+    if [ -z "$ft_v" ] || [ "$ft_v" -ge 1500 ]; then ft_big="$ft_big $ft_k='$ft_v'"; fi
+done
+is "#2876: every other part of that fetch, other included, is under 1500 ms" "" "$ft_big"
+is "#2876: the board logs its first rows once" "1" \
+   "$(grep -c 'board first rows [0-9][0-9]*ms$' "$FTD/tui.log" 2>/dev/null)"
+"$TMUX_REAL" -L "$FT" kill-server >/dev/null 2>&1
+fi
+
+echo "== cockpit-tui board: a fetch whose list-panes fails names that time on list-panes (#2876) =="
+if need_tmux "the board's failed listing time"; then :; else
+# A board in a window of a private server, reading tmux through a stand-in that sleeps 1.5 s on
+# each list-panes and then fails it, and runs the real tmux for every other call. The fetch
+# leaves at its listing, the one call before it fails, so the first fetch's line, logged as its
+# read failed, names that time on list-panes, 1500 ms or more, with ok=false.
+FL="cockpit-fl-$$"; SOCKS="$SOCKS $FL"; FLD=$(cd "$(mktmpd)" && pwd -P)
+cat > "$FLD/tmux" <<FLEOF
+#!/bin/sh
+case " \$* " in *" list-panes "*) sleep 1.5; echo no panes here >&2; exit 1 ;; esac
+exec "$TMUX_REAL" "\$@"
+FLEOF
+chmod +x "$FLD/tmux"
+"$TMUX_REAL" -L "$FL" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$FLD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+"$TMUX_REAL" -L "$FL" new-window -d -t t: -c "$FLD" \
+    "env XDG_STATE_HOME=$(tq "$FLD") COCKPIT_LOG=$(tq "$FLD/tui.log") \
+COCKPIT_TMUX=$(tq "$FLD/tmux -L $FL") $(tq "$COCKPIT_TUI_BIN") board" >/dev/null 2>&1
+until_file "$FLD/tui.log" '*board tick*'
+fl_line=$(grep -m1 'board tick' "$FLD/tui.log" 2>/dev/null)
+fl_l=$(printf '%s\n' "$fl_line" | tr ' ' '\n' | sed -n 's/^list-panes=\([0-9][0-9]*\)ms$/\1/p')
+fl_ok=$(printf '%s\n' "$fl_line" | tr ' ' '\n' | sed -n 's/^ok=//p')
+is "#2876: a failed listing's line names its time on list-panes, 1500 ms or more, with ok=false" \
+   "1500 ms or more, ok=false" \
+   "$([ "${fl_l:-0}" -ge 1500 ] && echo "1500 ms or more" || echo "list-panes '$fl_l' in: $fl_line"), ok=$fl_ok"
+"$TMUX_REAL" -L "$FL" kill-server >/dev/null 2>&1
+fi
+
 echo "== cockpit-tui board: a row names its repo beside the branch =="
 if need_tmux "the board's repo beside the branch"; then :; else
 # A board in a window of a private server with one agent pane in the repo rp, on main. At 90
@@ -26965,6 +27084,8 @@ printf 'cockpit: sent to %%1\n' > "$BD/pnote"
 # The fake binary acts once and then exits with no action, the ordinary q, so a
 # verb that returns runs it exactly twice; $BD/bargv is every run's argv, and
 # the note it was handed.
+bd_dfl=()
+for g in HUP INT TERM; do ! sig_dfl "$g" || bd_dfl+=(--default-signal="$g"); done
 wact() {                      # <action-line> [-] [<expect>] -> every argv the wrapper produced; - gives no -c
     local -a bwc=(-c cl)
     [ "${2:-}" != - ] || bwc=()
@@ -26986,8 +27107,14 @@ cat "$BD/line" > "\$COCKPIT_ACTION"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
-    PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
-        "$BD/p/scripts/cockpit-board" ${bwc[@]+"${bwc[@]}"} </dev/null >/dev/null 2>&1
+    # #2671: BD_PTY runs the wrapper on a pty of $BD/ptyrun.py's, its pid in $BD/ptypid. HUP, INT
+    # and TERM go back to their defaults where they can (sig_dfl), as a suite in the background
+    # starts the wrapper with INT ignored, which bash cannot trap. A wrapper a signal ends, or the
+    # pty runner a row kills, makes this shell print a line of its own: the outer 2>/dev/null takes
+    # it, as td_kill's does, and the wrapper's own output still goes to $BD/wout.
+    { env ${bd_dfl[@]+"${bd_dfl[@]}"} PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" \
+        COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" ${BD_PTY:+python3 -I "$BD/ptyrun.py" "$BD/ptypid"} \
+        "$BD/p/scripts/cockpit-board" ${bwc[@]+"${bwc[@]}"} </dev/null >"$BD/wout" 2>&1; } 2>/dev/null
     tr '\n' ';' < "$BD/wargv"
 }
 # jump is three tmux calls and NOT tmux-jump: that script cycles to the next
@@ -27211,6 +27338,152 @@ done
 rm -f "$BD/rsay"
 is "#2671: a refused restart and one that may have run come back with its last line as a ✕ note" "" "$bdyes"
 rm -f "$BD/ret"
+# The pane's label takes the place of its own id only: %12 in the line stays %12.
+printf '%s\n' 'echo "cockpit-tui: resume: %1 was not restarted: session 0b5e7c1a runs in %12 too" >&2' 'exit 1' > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: the pane was not restarted: session 0b5e7c1a runs in %12 too;")
+        ok "#2671: a restart's note puts the label for its own pane id, not inside a longer one" ;;
+    *) bad "#2671: a restart's note puts the label for its own pane id, not inside a longer one" \
+           "...;✕ cockpit: the pane was not restarted: session 0b5e7c1a runs in %12 too;" "$(bruns)" ;;
+esac
+# #2671 PR 4a: restart takes several targets, as R on a header will name them. The action line
+# names each pane, .expect each one's claude, space apart, and .yes each one's words, ";" apart,
+# and each target runs its own resume restart, in order.
+rs2=4343/1c6f8b2d-4a3e-4f9c-8b7d-2e3f4a5b6c7d rs3=4444/2d7a9c3e-5b4f-4a0d-9c8e-3f4a5b6c7d8e
+printf 'text;;dropped text\n' > "$BD/yes"
+printf '%s\n' 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rm -f "$BD/yes" "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane restarted · the pane restarted · the pane restarted;")
+        ok "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" ;;
+    *) bad "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" \
+           "board;label %1;label %2;label %3;resume restart %1 --seen ... --yes=text;resume restart %2 ...;...;board --select %1 ..." "$(bruns)" ;;
+esac
+is "#2671: each restart of several says which of how many runs" \
+    "restarting 1 of 3: the pane...;restarting 2 of 3: the pane...;restarting 3 of 3: the pane...;" \
+    "$(tr '\n' ';' < "$BD/wout")"
+# A refusal, exit 1, wrote nothing and leaves nothing unknown, so the rest still run, and the ✕
+# note names it first. Only a refusal lets the rest run.
+printf '%s\n' 'case $3 in %2) echo "cockpit-tui: resume: %2 was not restarted: it is busy" >&2; exit 1 ;; esac' \
+    'echo "cockpit: $3 restarted and resumed session 0b5e7c1a"; exit 0' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rs_ok='the pane restarted and resumed session 0b5e7c1a'
+case "$(bruns)" in
+    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · restarted: $rs_ok · $rs_ok;")
+        ok "#2671: a refused restart of several does not stop the rest, and the note names it first" ;;
+    *) bad "#2671: a refused restart of several does not stop the rest, and the note names it first" \
+           "...resume restart %3...;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: ..." "$(bruns)" ;;
+esac
+# Exit 4 may leave tmux stuck, so no other pane is tried, and the note names them.
+printf '%s\n' 'echo "cockpit-tui: resume: $3 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known" >&2' \
+    'exit 4' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+case "$(bruns)" in
+    *"resume restart %2"*) bad "#2671: an exit 4 stops the rest, and the note names those not tried" \
+           "no resume restart %2" "$(bruns)" ;;
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 not known, 2 not tried · the pane showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known · not tried: the pane, the pane;")
+        ok "#2671: an exit 4 stops the rest, and the note names those not tried" ;;
+    *) bad "#2671: an exit 4 stops the rest, and the note names those not tried" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;board --select %1 ...;✕ cockpit: 0 of 3 restarted, 1 not known, 2 not tried · ..." "$(bruns)" ;;
+esac
+# A popup closed half way (TERM to cockpit-board, HUP to the terminal's group, or Ctrl-C's INT):
+# the running restart ignores it and ends, the rest are not tried, the log names them, and the
+# board does not come back. The stub sends the signal to cockpit-board and to itself.
+bdyes=
+for s in TERM HUP INT; do
+    if ! sig_dfl "$s"; then
+        skip_ "#2671: a popup closed during a restart of several, by $s: the suite started with $s ignored"
+        continue
+    fi
+    rm -f "$BD/r1done" "$BD/tui.log"
+    printf '%s\n' "kill -s $s \$PPID \$\$" ": > $(tq "$BD/r1done")" 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+    wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+    case "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(grep -cF 'stopped after 1 of 3: the popup closed. Not tried: the pane, the pane' "$BD/tui.log" 2>/dev/null)" in
+        "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;|done|1") ;;
+        *) bdyes="${bdyes}[$s: $(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(tail -n 1 "$BD/tui.log" 2>/dev/null)]" ;;
+    esac
+done
+rm -f "$BD/rsay" "$BD/r1done"
+is "#2671: a popup closed during a restart of several lets it end and tries no other" "" "$bdyes"
+# One target whose popup closes logs no "Not tried", and bash says nothing of an empty list.
+rm -f "$BD/tui.log"
+printf '%s\n' 'kill -s TERM $PPID $$' 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/rsay"
+case "$(grep -c 'stopped after 1 of 1: the popup closed\.$' "$BD/tui.log" 2>/dev/null)|$(cat "$BD/wout")" in
+    "1|restarting the pane...") ok "#2671: one restart whose popup closes logs nothing not tried" ;;
+    *) bad "#2671: one restart whose popup closes logs nothing not tried" \
+           "1|restarting the pane..." "$(tail -n 1 "$BD/tui.log" 2>/dev/null)|$(cat "$BD/wout")" ;;
+esac
+# Exit 3, a resume that failed with the old claude ended, stops the rest: a claude that cannot
+# start would otherwise end every claude after it.
+printf '%s\n' 'echo "cockpit-tui: resume: $3 did not resume 0b5e7c1a: claude exited with status 1" >&2' 'exit 3' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rm -f "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 did not resume, 2 not tried · the pane did not resume 0b5e7c1a: claude exited with status 1 · not tried: the pane, the pane;")
+        ok "#2671: a resume of several that failed stops the rest, and the note says it did not resume" ;;
+    *) bad "#2671: a resume of several that failed stops the rest, and the note says it did not resume" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;...;✕ cockpit: 0 of 3 restarted, 1 did not resume, 2 not tried · ..." "$(bruns)" ;;
+esac
+# The same with the terminal gone: cockpit-board runs on a pty whose master end closes, as a
+# closed popup's does, while its first restart runs. The kernel's hangup sends SIGHUP, the restart
+# writes only to cockpit-board's pipe and ends, and the rest are not tried. The board outlives the
+# pty, so the row waits for its log line.
+cat > "$BD/ptyrun.py" <<'BDPTY'
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+with open(sys.argv[1], "w") as f:
+    f.write(str(os.getpid()))
+try:
+    while os.read(fd, 1024):
+        pass
+except OSError:
+    pass
+os.waitpid(pid, 0)
+BDPTY
+rm -f "$BD/r1done" "$BD/tui.log" "$BD/ptypid"
+printf '%s\n' "kill -KILL \"\$(cat $(tq "$BD/ptypid"))\"" 'sleep 1' 'echo "a line after the terminal closed"' \
+    ": > $(tq "$BD/r1done")" 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+BD_PTY=1 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+for _ in $(seq 1 50); do
+    grep -qF 'stopped after' "$BD/tui.log" 2>/dev/null && break
+    sleep 0.2
+done
+case "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(grep -cF 'stopped after 1 of 3: the popup closed. Not tried: the pane, the pane' "$BD/tui.log" 2>/dev/null)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;|done|1")
+        ok "#2671: a terminal closed during a restart of several lets it end and tries no other" ;;
+    *) bad "#2671: a terminal closed during a restart of several lets it end and tries no other" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;|done|1" \
+           "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(tail -n 1 "$BD/tui.log" 2>/dev/null)" ;;
+esac
+rm -f "$BD/rsay" "$BD/r1done" "$BD/ptypid" "$BD/ptyrun.py"
+# .expect and .yes must name each target once: another count runs no restart.
+bdyes=
+for w in "$rseen" "$rseen $rs2 $rs3"; do
+    wact 'restart %1 %2' '' "$w" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;label %2;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board named no claude to check;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+is "#2671: an .expect with another count than the targets runs no restart" "" "$bdyes"
+bdyes=
+for w in 'text' 'text;;text' ';'; do
+    printf '%s\n' "$w" > "$BD/yes"
+    wact 'restart %1 %2' '' "$rseen $rs2" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;label %2;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+is "#2671: a .yes with another count than the targets, or no word, runs no restart" "" "$bdyes"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
 'printf x >> %s\nexit 3\n' "$(tq "$BD/bfail")" > "$BD/p/bin/cockpit-tui"
@@ -27228,6 +27501,9 @@ is "a verb carrying a command separator runs nothing"        "" "$(inject 'jump;
 is "a target written as a command substitution runs nothing" "" "$(inject 'jump $(touch @)')"
 is "a verb written as a command substitution runs nothing"   "" "$(inject '$(touch @) %9')"
 is "a third field on the action line runs nothing"           "" "$(inject 'jump %9 extra')"
+is "#2671: a second pane id on a verb other than restart runs nothing" "" "$(inject 'jump %9 %8')"
+wact 'restart %9 %8x' >/dev/null
+is "#2671: a restart target that is not %<digits> runs nothing" "board;" "$(bruns)"
 is "a target that is not %<digits> runs nothing"             "" "$(inject 'jump %9x')"
 is "an upper-case verb runs nothing"                         "" "$(inject 'JUMP %9')"
 is "a verb from a newer binary runs nothing, and says so" "$(pw_unk frobnicate)" \
@@ -28442,16 +28718,6 @@ pn_insert() {                 # i, then the panel gone and the log's line for th
     pn_gone "$PNB"
     grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
 }
-pn_refuse() {                 # i on a refused send: the box to $PND/box, closed with ^C; the log's line
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-    until_cap "$PN" "$PNB" '*not sent*' >/dev/null
-    pn_flat > "$PND/box"
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
-    pn_gone "$PNB"
-    grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
-}
-# the panel's screen as one line: box edges dropped, wrapped lines joined
-pn_flat() { pn_cap | sed 's/[│┌┐└┘─]//g' | tr -s ' \n' '  '; }
 pn_hooked_go "$PND/flip-a"
 pn_set @cockpit_dir "$PNF2"
 PNL=$(pn_insert)
@@ -28465,19 +28731,19 @@ pn_hooked_go "$PND/flip-b"
 until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: the claude hands its terminal to a sleep" "sleep" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-PNL=$(pn_refuse)
+PNL=$(pn_insert)
 PNY="another program is in front of its claude, as a shell after ^Z or a program the claude opened"
 is "#2875: a program the claude opened in front of it gets nothing, and the log says why" \
     "0|paste, 13 chars, same claude: $PNY; nothing sent" "$(pn_count "$PNA" 'panel says hi')|$PNL"
 pn_hooked_go "$PND/flip-c"
 pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
-PNL=$(pn_refuse)
+PNL=$(pn_insert)
 PNY="its claude started a new session since the panel opened, as /clear does; nothing sent"
 is "#2875: a new session of that claude, as /clear starts, gets nothing, and the log says why" \
     "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
 pn_hooked_go "$PND/flip-d"
 pn_set @cockpit_claude_pid 1:1
-PNL=$(pn_refuse)
+PNL=$(pn_insert)
 PNY="it no longer runs the claude its hooks named when the panel opened; nothing sent"
 is "#2875: a claude its hooks did not name gets nothing, and the log says why" \
     "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
@@ -28486,7 +28752,7 @@ is "#2875: a claude its hooks did not name gets nothing, and the log says why" \
 pn_misnamed() { pn_hooked && pn_set @cockpit_claude_pid 1:1; }
 pn_hooked_go "$PND/flip-f" pn_misnamed
 pn_set @cockpit_dir "$PNF2"
-PNL=$(pn_refuse)
+PNL=$(pn_insert)
 is "#2875: a claude not the one its hooks named takes the old checks: a moved folder refuses" \
     "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
     "$(pn_count "$PNA" 'panel says hi')|$PNL"
@@ -28510,7 +28776,7 @@ pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-PNL=$(pn_refuse)
+PNL=$(pn_insert)
 PNY="another program is in front of its claude, as a shell after ^Z or a program the claude opened"
 PNY="$PNY; nothing sent"
 is "#2875: the same claude stopped with a shell in front gets nothing, and the log says why" \
@@ -28533,13 +28799,14 @@ until_cap "$PN" "$PNA" '*panel says hi*'
 is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" \
     "1|paste, 13 chars, same claude: ok" "$(pn_count "$PNA" 'panel says hi')|$PNL"
 # The test runs within 3 s: a panel-claude that answers later refuses the send with its own words.
+# The text is lost with the popup today, as after every refusal (the next change keeps it).
 printf '%s\n' '#!/bin/sh' '[ "$1" = panel-claude ] && [ "$#" -eq 3 ] && exec sleep 6' \
     "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/slowtui"
 chmod +x "$PND/slowtui"
 PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/slowtui")"
 pn_hooked_go "$PND/flip-t"
 PNENV=$PNENV0
-PNL=$(pn_refuse)
+PNL=$(pn_insert)
 PNY="cockpit-tui panel-claude took over 3 s for the pane $PNA; nothing sent"
 is "#2875: a test past its bound refuses the send with its own words" \
     "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
@@ -28594,141 +28861,130 @@ printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, sign
     'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' \
     'while not os.path.exists(sys.argv[1] + ".back"):' '    time.sleep(0.02)' \
     'os.tcsetpgrp(0, os.getpgrp())' 'time.sleep(300)' > "$PND/hold2.py"
+# The terminal comes back 0.2 s after the send's first ask: a stand-in binary starts that clock
+# when panel-claude is asked with the seen claude, three arguments, and runs the real one.
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = panel-claude ] && [ "$#" -eq 3 ]; then' \
+    "    ( sleep 0.2; : > $(tq "$PND/flip-r.back") ) >/dev/null 2>&1 &" 'fi' \
+    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/lendtui"
+chmod +x "$PND/lendtui"
+PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/lendtui")"
 pn_hooked_go "$PND/flip-r" pn_hooked "$PND/hold2.py"
+PNENV=$PNENV0
 : > "$PND/flip-r"
 until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: the claude lends its terminal to a sleep" "sleep" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-( sleep 0.3; : > "$PND/flip-r.back" ) &
-PNBG=$!
 PNL=$(pn_insert)
-wait "$PNBG"
 until_cap "$PN" "$PNA" '*panel says hi*'
 is "#2875: a program in front for a moment: the send asks again, and the paste arrives" \
     "1|paste, 13 chars, same claude: ok" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# The log's line writes a newline in a folder's name as \n, so it stays one line.
+# a pane with no claude its hooks named: @cockpit_dir names its folder, the old checks apply
+pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
+# The log's line writes a newline in a folder's name as \n, so it stays one line. Only the cwd
+# keeps a newline (workdir_tail): FIELDS turns one in @cockpit_dir into a space. So the target
+# works in the folder with the newline, @cockpit_dir names PNF1 as the panel opens, and its unset
+# leaves the cwd as the folder at the send.
 PNF3="$(mktmpd)/a
 b"
 mkdir -p "$PNF3"
-pn_go 'exec cat' 'say hi' pn_plain ||
+pn_go "cd $(tq "$PNF3") && exec cat" 'say hi' pn_plain ||
     bad "the panel reaches its result view (a folder with a newline)" "i insert" "$(pn_cap)"
-pn_set @cockpit_dir "$PNF3"
-PNL=$(pn_refuse)
+pn_set -u @cockpit_dir
+PNL=$(pn_insert)
 # the escape sent_log writes, spelled as it spells it
 PNE=${PNF3//$'\n'/\\n}
 is "#2875: the log's line writes a newline in a folder's name as an escape" \
     "paste, 13 chars, old checks: its folder is now [$PNE], not [$PNF1]; nothing sent" "$PNL"
 # a pane whose claude no hooks named keeps the folder check of #1344
-pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
 pn_go 'exec cat' 'say hi' pn_plain ||
     bad "the panel reaches its result view (no claude named)" "i insert" "$(pn_cap)"
 pn_set @cockpit_dir "$PNF2"
-PNL=$(pn_refuse)
+PNL=$(pn_insert)
 is "#2875: a pane with no claude its hooks named still gets nothing once its folder moved" \
     "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
     "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# #2875: a refused send keeps its text. The panel comes back on the view the send came from with a
-# box over it saying why, and its keys go back, copy the text into a buffer of its own name, or
-# send anyway. The wrapper's private folder lives in $PNT here, for the rows on its kept files.
-PNT=$(mktmpd); PNF4=$(mktmpd)
-PNENV="$PNENV0 TMPDIR=$(tq "$PNT")"
-pn_go 'exec cat' 'say hi' pn_plain ||
-    bad "the panel reaches its result view (a send to keep)" "i insert" "$(pn_cap)"
-pn_set @cockpit_dir "$PNF2"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-until_cap "$PN" "$PNB" '*not sent*y send anyway*' ||
-    bad "#2875: a refused send reopens the panel with its box" "not sent ... y send anyway" "$(pn_cap)"
-case "$(pn_flat)" in
-    *"not sent "*"$PNA ("*") is now in $PNF2, not $PNF1. "*"back to the result"*)
-        ok "#2875: a refused send reopens the panel on its text, the box naming where the pane is now" ;;
-    *) bad "#2875: a refused send reopens the panel on its text, the box naming where the pane is now" \
-        "not sent ... $PNA (...) is now in $PNF2, not $PNF1. ... back to the result" "$(pn_flat)" ;;
-esac
-is "#2875: and the log says the panel reopens on it" "1" \
-    "$(grep -cF "the refused send to $PNA: the panel reopens on its text" "$PND/tui.log")"
-is "#2875: the kept view is the user's alone, in the wrapper's private folder" "1|1" \
-    "$(find "$PNT" -mindepth 2 -name back -type f -perm 0600 | wc -l | tr -d ' ')|$(
-        find "$PNT" -mindepth 2 -name back.text -type f | wc -l | tr -d ' ')"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
-until_cap "$PN" "$PNB" '*i insert*' >/dev/null
-is "#2875: esc goes back to the result, nothing sent" "0|result" \
-    "$(pn_count "$PNA" 'panel says hi')|$(case "$(pn_cap)" in *'not sent'*) echo box ;; *'i insert'*) echo result ;; esac)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-until_cap "$PN" "$PNB" '*not sent*y send anyway*' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" c
-until_cap "$PN" "$PNB" '*copied: prefix = lists it as*' >/dev/null
-PNU=$("$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x "cockpit-unsent-${PNA#%}-[0-9]*")
-is "#2875: c puts the text in a tmux buffer of its own name, and the box names it" "panel says hi|named" \
-    "$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)|$(
-        case "$(pn_flat)" in *"copied: prefix = lists it as $PNU "*) echo named ;; esac)"
-# tmux(1), BUFFERS: buffer-limit deletes the oldest automatically named buffer, so a buffer named
-# by its maker stays until the server ends. Checked on this tmux: three automatic buffers over a
-# limit of two leave two of them, and the named one.
-"$TMUX_REAL" -L "$PN" set -g buffer-limit 2 \; set-buffer one \; set-buffer two \; set-buffer three
-is "#2875: buffer-limit drops automatic buffers, never the named one" "2|1" \
-    "$("$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -cx 'buffer[0-9]*')|$(
-        "$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -cxF "${PNU:-none}")"
-"$TMUX_REAL" -L "$PN" set -gu buffer-limit
-"$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x 'buffer[0-9]*' |
-    while read -r b; do "$TMUX_REAL" -L "$PN" delete-buffer -b "$b"; done
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-pn_gone "$PNB"
-until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: y sends anyway when the pane reads as the box said" \
-    "1|paste, 13 chars, old checks: ok, sent anyway" \
-    "$(pn_count "$PNA" 'panel says hi')|$(grep -F "send $PNA: " "$PND/tui.log" | tail -n 1 | sed 's/^.*send %[0-9]*: //')"
-is "#2875: and none of its text is left once the panel is gone" "0" \
-    "$(find "$PNT" -mindepth 1 | wc -l | tr -d ' ')"
-# y reads the pane again: one that moved on since the box was drawn gets a new box, not the text
-pn_go 'exec cat' 'say hi' pn_plain ||
-    bad "the panel reaches its result view (a pane that moves on)" "i insert" "$(pn_cap)"
-pn_set @cockpit_dir "$PNF2"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-until_cap "$PN" "$PNB" '*not sent*y send anyway*' >/dev/null
-pn_set @cockpit_dir "$PNF4"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-until_cap "$PN" "$PNB" "*is now in $PNF4*" >/dev/null
-case "$(pn_count "$PNA" 'panel says hi')|$(pn_flat)" in
-    "0|"*"$PNA ("*") is now in $PNF4, not $PNF1. "*)
-        ok "#2875: y on a pane that moved on since the box shows a new box, and sends nothing" ;;
-    *) bad "#2875: y on a pane that moved on since the box shows a new box, and sends nothing" \
-        "0|... is now in $PNF4, not $PNF1." "$(pn_count "$PNA" 'panel says hi')|$(pn_flat)" ;;
-esac
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
-pn_gone "$PNB"
-# a shell in front: the box says it may run each line, and y asks once more before it sends
-pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
-    bad "the panel reaches its result view (a shell after the box)" "i insert" "$(pn_cap)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
-until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-until_cap "$PN" "$PNB" '*not sent*y send anyway*' >/dev/null
-case "$(pn_flat)" in
-    *"$PNA ("*") has bash in front, not claude. bash may run each line as a command. "*)
-        ok "#2875: a shell in front: the box says so, and that it may run each line" ;;
-    *) bad "#2875: a shell in front: the box says so, and that it may run each line" \
-        "... has bash in front, not claude. bash may run each line as a command." "$(pn_flat)" ;;
-esac
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-until_cap "$PN" "$PNB" '*y again sends it all the same*' >/dev/null
-is "#2875: the first y only arms the box, and nothing is sent" "0|armed" \
-    "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')|$(
-        case "$(pn_cap)" in *'y again sends it all the same'*) echo armed ;; esac)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
-pn_gone "$PNB"
-until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
-is "#2875: the second y sends it into the shell" "1" \
-    "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
-# A pane gone by the send cannot hold a panel: the text goes to a buffer of its own name at once.
+# #2875: a text the panel did not send is kept. Every way out of the panel loads each text left
+# into a tmux buffer of its own name.
 PNENV=$PNENV0
-pn_hooked_go "$PND/flip-k"
+pn_unsent() {                 # the unsent buffers of PNA, one name a line
+    "$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x "cockpit-unsent-${PNA#%}-[0-9-]*"
+}
+# a send refused as the folder moved
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (a refused send)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+pn_insert >/dev/null
+PNU=$(pn_unsent)
+is "#2875: a refused send's text lands in a tmux buffer of its own" "0|panel says hi" \
+    "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# the pane gone before the send
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (a pane killed before the send)" "i insert" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" kill-pane -t "$PNA"
 pn_insert >/dev/null
-PNU=$("$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x "cockpit-unsent-${PNA#%}-[0-9]*")
-is "#2875: a send to a pane gone meanwhile keeps its text in a named buffer, and the log names it" \
-    "panel says hi|1" \
-    "$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)|$(
-        grep -cF "the refused send to $PNA: its pane is gone, its text kept in tmux buffer ${PNU:-none}" "$PND/tui.log")"
+PNU=$(pn_unsent)
+is "#2875: a send to a pane gone meanwhile keeps its text in a tmux buffer" "panel says hi" \
+    "$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# the popup torn down while the send is still checked
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = panel-claude ] && [ "$#" -eq 3 ]; then' \
+    "    : > $(tq "$PND/asked"); exec sleep 6" 'fi' \
+    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/heldtui"
+chmod +x "$PND/heldtui"
+rm -f "$PND/asked"
+PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/heldtui")"
+pn_hooked_go "$PND/flip-u"
+PNENV=$PNENV0
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_out '?*' ls -- "$PND/asked" >/dev/null
+"$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
+until_out '?*' pn_unsent >/dev/null
+PNU=$(pn_unsent)
+is "#2875: a popup torn down while the send is checked keeps the text in a tmux buffer" \
+    "0|panel says hi" \
+    "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# Steps: a refused step reopens them, and its text stays kept when a later step is sent.
+printf '<steps><step><note>one</note><cmd>echo first</cmd></step><step><note>two</note><cmd>echo second</cmd></step></steps>' > "$PND/reply"
+pn_steps_refused() {          # the steps, their first insert refused as the folder moved
+    pn_go 'exec cat' 'two steps' pn_plain ||
+        bad "the panel reaches its steps (a refused step)" "i insert" "$(pn_cap)"
+    pn_set @cockpit_dir "$PNF2"
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+    until_cap "$PN" "$PNB" '*was not sent*' >/dev/null
+}
+pn_steps_refused
+pn_set @cockpit_dir "$PNF1"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Down i
+until_cap "$PN" "$PNB" '*step 2 inserted*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
+pn_gone "$PNB"
+PNU=$(pn_unsent)
+is "#2875: step 1 refused and step 2 sent keeps step 1's text" "1|echo first" \
+    "$(printf '%s\n' "$PNU" | grep -c .)|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# A tmux that never answers the cleanup, as a server stuck at a hangup: the popup still closes
+# within seconds, and the text is kept as a file in the hidden panels' folder.
+mkdir -p "$PND/hangbin"
+printf '%s\n' '#!/bin/sh' \
+    'case "$1 $*" in load-buffer*cockpit-unsent-* | display-message*"not sent"*) exec sleep 8 ;; esac' \
+    "exec $(tq "$SHIM/tmux") \"\$@\"" > "$PND/hangbin/tmux"
+chmod +x "$PND/hangbin/tmux"
+PNENV="$PNENV0 XDG_STATE_HOME=$(tq "$PND/hstate") $(tq "PATH=$PND/hangbin:$PND/bin:$SHIM:/usr/bin:/bin")"
+pn_steps_refused
+PNENV=$PNENV0
+PNT0=${EPOCHREALTIME/./}
+"$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
+PNK=''
+for _ in $(seq 1 70); do
+    PNK=$(find "$PND/hstate/tmux-cockpit/panel" -maxdepth 1 -name '*.unsent' 2>/dev/null | head -n 1)
+    [ -n "$PNK" ] && ! pgrep -f "cockpit-panel -p $PNA " >/dev/null && break
+    sleep 0.1
+done
+PNT1=${EPOCHREALTIME/./}
+is "#2875: a tmux silent at the hangup holds the popup seconds at most, and the text stays a file" \
+    "fast|echo first|600" \
+    "$([ -n "$PNK" ] && [ $(( (PNT1 - PNT0) / 1000 )) -lt 5000 ] && echo fast)|$(cat -- "${PNK:-none}" 2>/dev/null)|$(
+        stat -c %a -- "${PNK:-none}" 2>/dev/null)"
+rm -rf -- "$PND/hstate"
+printf '<text>panel says hi</text>' > "$PND/reply"
 
 # A target that turns bracketed paste on shows the markers through the tty's
 # echo, so one paste carrying both lines is visible as one 200~ ... 201~ pair.
@@ -28821,7 +29077,8 @@ for i in $(seq 1 "$POLLS"); do
     [ "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')" = sleep ] && break
     sleep 0.1
 done
-pn_refuse >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_gone "$PNB"
 is "a pane that stopped running what was captured gets nothing" "0" \
     "$(pn_count "$PNA" 'panel says hi')"
 case "$(cat "$PND/tui.log" 2>/dev/null)" in
@@ -29013,8 +29270,10 @@ pact() {
     TMPDIR="$PND" PATH="$PND/rec:$PATH" COCKPIT_LOG="$PND/tui.log" \
         COCKPIT_TUI_BIN="$PND/p/bin/cockpit-tui" \
         "$PND/p/scripts/cockpit-panel" -p %5 -c cl </dev/null >/dev/null 2>&1
-    tr '\n' ';' < "$PND/pargv" | sed "s/cockpit-panel-[0-9]*/B/g"
+    tr '\n' ';' < "$PND/pargv" |
+        sed "s/cockpit-panel-[0-9]*/B/g; s/cockpit-unsent-5-[0-9-]*/U/g; s|kept in [^:]*|kept in K|g"
 }
+pn_kept() { sed -n 's/^.*text kept in \([^:]*\): .*$/\1/p' "$PND/pargv"; }   # the path a note names
 # --ask (#365): the first run opens on the viewer's question; a run after an
 # action goes back with --resume alone; anything but two line numbers a <= b is refused
 # <args after -p %5> -> the binary's argv, one run a line, and the exit code
@@ -29092,18 +29351,22 @@ is "paste %5 is the same without Enter, and says how much went in" \
    "$(pact 'paste %5' hi)"
 : > "$PND/tui.log"; touch "$PND/fail-load-buffer"
 is "a failed load-buffer pastes nothing and says so" \
-   "load-buffer -b B -;display-message -c cl -l cockpit: could not load the paste buffer; nothing sent to lbl5;" \
+   "load-buffer -b B -;load-buffer -b U -;display-message -c cl -l cockpit: not sent, text kept in K: could not load the paste buffer for lbl5;" \
    "$(pact 'paste %5' hi)"
+PNK=$(pn_kept)
+[ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
 rm -f "$PND/fail-load-buffer"
 is "and logs tmux's error" "1" \
-    "$(grep -c 'load-buffer failed for %5: boom load-buffer' "$PND/tui.log")"
+rm -f "$PND/fail-load-buffer"
+is "and logs tmux's error" "1" \
+    "$(grep -cF 'send %5: paste, 2 chars, old checks: load-buffer failed: boom load-buffer' "$PND/tui.log")"
 : > "$PND/tui.log"; touch "$PND/fail-paste-buffer"
 is "a failed paste-buffer drops the buffer, sends no Enter and says so" \
-   "load-buffer -b B -;hi;paste-buffer -p -d -b B -t %5;delete-buffer -b B;display-message -c cl -l cockpit: could not paste into lbl5; nothing sent;" \
+   "load-buffer -b B -;hi;paste-buffer -p -d -b B -t %5;delete-buffer -b B;load-buffer -b U -;hi;display-message -c cl -l cockpit: not sent, text in tmux buffer U: could not paste into lbl5;" \
    "$(pact 'send %5' hi)"
 rm -f "$PND/fail-paste-buffer"
 is "and logs tmux's error" "1" \
-    "$(grep -c 'paste-buffer failed for %5: boom paste-buffer' "$PND/tui.log")"
+    "$(grep -cF 'send %5: send, 2 chars, old checks: paste-buffer failed: boom paste-buffer' "$PND/tui.log")"
 is "an empty text pastes nothing" "" "$(pact 'paste %5' '')"
 # #365 child 5: a send that carried the basket's refs clears @cockpit_basket,
 # only after the paste landed and only if the basket is still what was sent
@@ -29135,14 +29398,14 @@ is "and the files live in a private directory" "700" \
     "$(pact 'paste %5' hi >/dev/null; cat "$PND/dmode")"
 is "a missing text file pastes nothing" "" "$(pact 'send %5' hi notext)"
 is "a pane that runs something else by now gets nothing, and is told why" \
-   "display-message -c cl -l cockpit: the pane now runs zsh, not claude; nothing sent;" \
+   "load-buffer -b U -;hi;display-message -c cl -l cockpit: not sent, text in tmux buffer U: the pane now runs zsh, not claude;" \
        "$(pact 'send %5' hi '' claude zsh)"
 # From the board the refusal is its note, which must stay one line: the board
 # refuses a two-line note, and a pane's command can carry a newline.
 : > "$PND/note"; COCKPIT_PANEL_NOTE="$PND/note" pact 'send %5' hi '' claude $'zsh\nevil' >/dev/null
 is "a refusal from the board is one ✕ line in the note, never a status message" \
-   "1 ✕ cockpit: the pane now runs zsh evil, not claude; nothing sent" \
-       "$(wc -l < "$PND/note" | tr -d ' ') $(cat "$PND/note")"
+   "1 ✕ cockpit: not sent, text in tmux buffer U: the pane now runs zsh evil, not claude" \
+       "$(wc -l < "$PND/note" | tr -d ' ') $(sed 's/cockpit-unsent-5-[0-9-]*/U/' "$PND/note")"
 rm -f "$PND/caps"; pact 'send %5' hi >/dev/null
 is "send waits for the paste to show before Enter: one capture before, one after" "2" \
     "$(wc -l < "$PND/caps" | tr -d ' ')"
@@ -38447,6 +38710,13 @@ if [ "\$1 \${2:-}" = "accounts switch" ]; then
     if [ -n "\${SW_MOD:-}" ]; then
         echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod" >&2; exit 0
     fi
+    # #2671: a line that names the pane and a longer id that starts with it
+    if [ -n "\${SW_LONG:-}" ]; then
+        echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod, as \${3}2 is" >&2; exit 0
+    fi
+    if [ -n "\${SW_LONGNO:-}" ]; then
+        echo "cockpit-tui: accounts: \$3 is running a turn, and its session runs in \${3}2 too" >&2; exit 1
+    fi
     if [ -n "\${SW_LATE:-}" ]; then
         echo "cockpit-tui: accounts: tmux did not answer set-option in 2 s; it may still do it" >&2; exit 4
     fi
@@ -38498,6 +38768,18 @@ case $swo in
         ok "a switch through the account mod comes back as a ✓ note naming the account (#1817)" ;;
     *) bad "a switch through the account mod comes back as a ✓ note naming the account (#1817)" \
            "board --select $SWP --note <file>, then $swmod" "$swo" ;;
+esac
+# #2671: the label takes the place of the pane's whole id only, in the ✓ note and the ✕ one alike:
+# the pane's id followed by a digit, a longer id, stays as it is.
+swlong="✓ cockpit: lbl${SWP#%} is billed to 2 through the account mod, as ${SWP}2 is"
+swlongno="✕ cockpit: not switched: lbl${SWP#%} is running a turn, and its session runs in ${SWP}2 too"
+swo=$(SW_ENV=SW_LONG=1 sw_run)
+swo2=$(SW_ENV=SW_LONGNO=1 sw_run)
+case "$swo|$swo2" in
+    "board --select $SWP --note "*$'\n'"$swlong|board --select $SWP --note "*$'\n'"$swlongno")
+        ok "#2671: a switch's note puts the label for its own pane id, not inside a longer one" ;;
+    *) bad "#2671: a switch's note puts the label for its own pane id, not inside a longer one" \
+           "... $swlong | ... $swlongno" "$swo|$swo2" ;;
 esac
 is "switch %N runs accounts switch on the pane the board named, with the account its tile showed (#1725, #2695)" \
     "accounts switch $SWP --seen main" "$(cat "$SWD/sargv" 2>/dev/null)"
@@ -51989,7 +52271,7 @@ pg_run() {                    # <target>  -> the note the wrapper left once it e
         "$TMUX_REAL" -L "$PG" list-panes -a -F '#{pane_id}' | grep -qx "$p" || break
         sleep 0.1
     done
-    cat "$PGD/note"
+    sed 's/cockpit-unsent-[0-9-]*/U/' "$PGD/note"
 }
 pg_pane() {                   # <cmd> <dir> -> a new pane's id and what it runs, once it does
     local p
@@ -52002,7 +52284,8 @@ pgt=$(pg_pane 'exec cat' "$PGD")
 cp "$PGD/cmd" "$PGD/cmd-cat"
 printf '%s' "$PGD/a" > "$PGD/wd"; printf '%s' "$PGD/b" > "$PGD/moveto"
 is "a folder moved while the panel was open: nothing sent, both folders named" \
-   "✕ cockpit: the pane's folder is now $PGD/b, not $PGD/a; nothing sent" "$(pg_run "$pgt")"
+   "✕ cockpit: not sent, text in tmux buffer U: the pane's folder is now $PGD/b, not $PGD/a" \
+   "$(pg_run "$pgt")"
 rm -f "$PGD/moveto"; printf '%s' "$PGD/a" > "$PGD/wd"
 # The stub answers no `label` (exit 2), as an older binary: the pane, never its id (#1407).
 is "the same folder at open and paste: the paste goes through" \
@@ -52014,7 +52297,8 @@ touch "$PGD/hide"; pg_run "$pgt" >/dev/null
 is "a hide keeps the folder it was opened on beside its state" "$PGD/a" "$(cat "$pgw")"
 printf '%s' "$PGD/b" > "$PGD/wd"
 is "a resumed panel compares against that folder, not the one at resume" \
-   "✕ cockpit: the pane's folder is now $PGD/b, not $PGD/a; nothing sent" "$(pg_run "$pgt")"
+   "✕ cockpit: not sent, text in tmux buffer U: the pane's folder is now $PGD/b, not $PGD/a" \
+   "$(pg_run "$pgt")"
 printf '%s' "$PGD/a" > "$PGD/wd"; pg_run "$pgt" >/dev/null
 is "a resumed panel in the folder it was opened on pastes" \
    "cockpit: inserted 14 chars into the pane" "$(pg_run "$pgt")"
@@ -52025,7 +52309,8 @@ rm -f "$PGD/wd"; touch "$PGD/cdto"
 pgc=$(pg_pane 'exec sh' "$PGD/a")
 pga=$(cd -P "$PGD/a" && pwd) pgb=$(cd -P "$PGD/b" && pwd)
 is "with the board's own answer, a cd in the pane is caught by its cwd" \
-   "✕ cockpit: the pane's folder is now $pgb, not $pga; nothing sent" "$(pg_run "$pgc")"
+   "✕ cockpit: not sent, text in tmux buffer U: the pane's folder is now $pgb, not $pga" \
+   "$(pg_run "$pgc")"
 rm -f "$PGD/cdto"
 # A gone pane's hide goes with its folder.
 cp "$PGD/cmd-cat" "$PGD/cmd"
@@ -52065,7 +52350,8 @@ printf '%s' "$PGD/a" > "$PGD/wd"
 pgk=$(pg_pane 'exec cat' "$PGD")
 pg_env=$PGENV; PGENV="$PGENV $(tq "PATH=$PGD/bin:$SHIM:/usr/bin:/bin")"
 is "a pane gone before the paste: nothing sent, and the note says it is gone" \
-   "✕ cockpit: the pane $pgk is gone; nothing sent" "$(pg_run "$pgk")"
+   "✕ cockpit: not sent, text in tmux buffer U: the pane $pgk is gone" \
+   "$(pg_run "$pgk")"
 PGENV=$pg_env
 # The open asks pane_workdir too, so a well-formed id that names no pane is refused before the
 # binary runs. With a hide pending, a binary that ran would keep a state and a .wd for it. The
