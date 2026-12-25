@@ -2309,12 +2309,13 @@ GH=$(mktmpd); GHM="$GH/marker"
 # core.fsmonitor, textconv and the diff commands its caller's stdin, and a bare
 # cat there blocked forever whenever that was an open terminal or socket.
 for h in fsmon textconv dcmd extdiff clean proc gpg pager; do
-    printf '#!/bin/sh\necho %s >> %s\ncat </dev/null\n' "$h" "$(tq "$GHM")" > "$GH/$h"; chmod +x "$GH/$h"
+    printf '#!/bin/sh\nm=${GH_MARK:-%s}\necho %s >> "$m"\ncat </dev/null\n' "$(tq "$GHM")" "$h" > "$GH/$h"
+    chmod +x "$GH/$h"
 done
 ( cd "$GH" && mkdir r && cd r && git init -q -b main . \
   && printf 'a\n' > f.txt && printf '* diff=evil filter=evil\n' > .gitattributes \
   && git add -A && git -c user.name=t -c user.email=t@t commit -qm i && printf 'b\n' >> f.txt \
-  && mkdir -p hk && printf '#!/bin/sh\necho hook >> %s\n' "$(tq "$GHM")" > hk/post-checkout &&
+  && mkdir -p hk && printf '#!/bin/sh\nm=${GH_MARK:-%s}\necho hook >> "$m"\n' "$(tq "$GHM")" > hk/post-checkout &&
       chmod +x hk/post-checkout \
   && git config core.fsmonitor "$GH/fsmon" && git config diff.evil.textconv "$GH/textconv" \
   && git config diff.evil.command "$GH/dcmd" && git config diff.external "$GH/extdiff" \
@@ -2342,9 +2343,9 @@ if ! command -v revdiff >/dev/null 2>&1; then
     skip_ "#2887: a review's revdiff runs nothing the repo's config names (no revdiff on PATH)"
 elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names"; then :; else
     GHS="cockpit-rgc-$$"; SOCKS="$SOCKS $GHS"; mkdir -p "$GH/s"; : > "$GH/s/comments.md"
-    printf '#!/bin/sh\necho smudge >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/smudge"
-    printf '#!/bin/sh\necho hook >> %s\n' "$(tq "$GHM")" > "$GH/r/hk/post-index-change"
-    printf '#!/bin/sh\necho embclean >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/embclean"
+    printf '#!/bin/sh\nm=${GH_MARK:-%s}\necho smudge >> "$m"\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/smudge"
+    printf '#!/bin/sh\nm=${GH_MARK:-%s}\necho hook >> "$m"\n' "$(tq "$GHM")" > "$GH/r/hk/post-index-change"
+    printf '#!/bin/sh\nm=${GH_MARK:-%s}\necho embclean >> "$m"\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/embclean"
     chmod +x "$GH/smudge" "$GH/r/hk/post-index-change" "$GH/embclean"
     git -C "$GH/r" config filter.evil.smudge "$GH/smudge"
     ghn=$(printf 'n\377')
@@ -2365,13 +2366,15 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
             "$1; echo \$? > $(tq "$2"); exec sleep 3600"
     }
     gh_key() { "$TMUX_REAL" -L "$GHS" send-keys -t "$1" "$2" >/dev/null 2>&1; }
-    # The control: revdiff alone runs the repo's fsmonitor. Its q, once that fired, and the wait
-    # for its end keep a late plant out of the rows after it.
-    rm -f "$GHM"; ghp=$(gh_run revdiff "$GH/rd.rc")
-    POLLS=300 until_out '*fsmon*' cat "$GHM"; gh_key "$ghp" q
+    # The control: revdiff alone runs the repo's fsmonitor. Its plants write to a marker of its
+    # own, GH_MARK, which only the control's command sets: revdiff ends on q without waiting for a
+    # git it started, and such a git, still on its way to the clean filter, writes after it. The
+    # review's rows read GHM, which nothing of the control's writes.
+    rm -f "$GHM"; ghp=$(gh_run "GH_MARK=$(tq "$GH/ctl") revdiff" "$GH/rd.rc")
+    POLLS=300 until_out '*fsmon*' cat "$GH/ctl"; gh_key "$ghp" q
     POLLS=300 until_out '[0-9]*' cat "$GH/rd.rc"
     is "#2887: the planted config fires under the real revdiff alone" "fsmon" \
-       "$(grep -m1 -x fsmon "$GHM" 2>/dev/null)"
+       "$(grep -m1 -x fsmon "$GH/ctl" 2>/dev/null)"
     rm -f "$GHM"
     ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/r") $(tq "$GH/s/comments.md")" \
         "$GH/rv.rc")
@@ -5662,15 +5665,16 @@ is "a click opens a window named for the file, literally, and nothing in the nam
    "$("$TMUX_REAL" -L "$OX" list-windows -t t -F '#{window_name}' 2>/dev/null | tail -n 1) $(
       [ -e "$OXD/pwned" ] && echo present || echo absent)"
 # A .md file: the viewer's popup title (-T) and code's run-shell expand formats too. No client
-# is attached, so a tmux in front answers the client list and hands the popup's title to
-# display-message, which expands it as -T does; every other call goes to the real tmux. code is
-# a stub that logs its argv, found on the server's PATH as the run-shell job finds it.
+# is attached, so a tmux in front answers the client list and logs the -T it is handed for the
+# popup: with every ## taken out, a # left in it is live, and tmux would run its #(). Every
+# other call goes to the real tmux. code is a stub that logs its argv, found on the server's
+# PATH as the run-shell job finds it, so that road runs on the real server and the marker
+# says whether its #() ran.
 oxm='y#(touch${IFS}$OXM).md'
 : > "$OXD/$oxm"; mkdir -p "$OXD/bin"
 { printf '#!/bin/sh\ncase "$1" in\n    list-clients) echo x; exit 0 ;;\n'
   printf '    display-popup) t=; while [ $# -gt 0 ]; do [ "$1" = -T ] && t=$2; shift; done\n'
-  printf '        printf "%%s\\n" "$t" > %s\n' "$(tq "$OXD/title")"
-  printf '        exec %s display-message -p "$t" > /dev/null ;;\nesac\n' "$(tq "$TMUX_REAL")"
+  printf '        printf "%%s\\n" "$t" > %s; exit 0 ;;\nesac\n' "$(tq "$OXD/title")"
   printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")"; } > "$OXD/bin/tmux"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\n' "$(tq "$OXD/code.argv")" > "$OXD/bin/code"
 chmod +x "$OXD/bin/tmux" "$OXD/bin/code"
@@ -5682,13 +5686,14 @@ chmod +x "$OXD/bin/tmux" "$OXD/bin/code"
 "$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
 until_out '?*' cat "$OXD/code.argv" >/dev/null
 sleep 0.5    # a #() job, had one started, runs in the background
+oxt=$(sed 's/##//g' "$OXD/title" 2>/dev/null)
 is "a clicked .md whose name holds #(...) runs nothing from the viewer's popup title or code's run-shell" \
-   "title code absent" \
-   "$([ -s "$OXD/title" ] && echo title || echo 'no popup') $(
-      [ -s "$OXD/code.argv" ] && echo code || echo 'no code') $(
+   "title clean, code ran, absent" \
+   "$(case $oxt in '') echo 'no popup' ;; *'#'*) echo "title live [$oxt]" ;; *) echo 'title clean' ;; esac), $(
+      [ -s "$OXD/code.argv" ] && echo 'code ran' || echo 'no code'), $(
       [ -e "$OXD/pwned" ] && echo present || echo absent)"
 end_block "$OXD" -L "$OX"
-unset OX OXD OXP oxf oxm
+unset OX OXD OXP oxf oxm oxt
 fi
 
 echo "== poller: a tick with no layout record saves the layout, by the timer (#1691 task 6) =="
