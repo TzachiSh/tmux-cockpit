@@ -3407,6 +3407,20 @@ fn accounts_switch_leaves_a_claude_that_turned_doubtful_during_the_login_check()
     }
 }
 
+/// #2673: a yes to text covers no background command: a claude read as done whose turn ends in an
+/// error during the login check is left at the second read with `--yes=text`, as the first read
+/// was free.
+#[test]
+fn a_yes_to_text_leaves_a_claude_that_turned_doubtful_during_the_login_check() {
+    let f = fixture("acct-switch-text-doubt");
+    let (env, row) = switch_rig(&f);
+    flip_at_check(&f, &row, Field::State, "error");
+    let why = "%5 started working (error) after the switch read it, so its account was not switched: nothing changed";
+    let line = format!("{}cockpit-tui: accounts: {why}\n", checked(&["2"]));
+    assert_eq!(accounts_on(&["switch", "%5", "--yes=text"], &env), (Some(1), line));
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
 /// #2671: auto mode keeps the hooks' done or error alone: a claude with no state from its hooks
 /// stays, though a person could move it after a yes, and the log says why.
 #[test]
