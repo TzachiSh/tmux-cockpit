@@ -454,7 +454,6 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   scores a batch as asked. An `ask_any` term may be in any of its questions,
   and the row's `question` numbers them (`1. Q1? [a | b] 2. Q2? [c | d]`). A
   single question's row is as before.
-- **Goldens:** `panel-question-batch-{40,80}`, the second question of two.
 
 ## The flow renderer
 
@@ -472,8 +471,7 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   rest of the answer draws as before (see **Code in the panel**). A Result's
   text is typed into the pane, so its fence stays as written. A reply that is
   nothing but a mermaid fence is unwrapped by the reply parser and shows as
-  source, and `x` still copies the answer as written. Goldens:
-  `panel-answer-flow-{40,60,80,120}` and `panel-ascii-answer-flow-80`.
+  source, and `x` still copies the answer as written.
 - **What it reads.** `participant` and `actor`, with `as` for a display name,
   and participants named only in a step. Mermaid's ten arrows (see **Arrows**).
   `autonumber`, `autonumber <start>`, `autonumber <start> <increment>` and
@@ -627,8 +625,6 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   `?` for a control. A width narrower than the ellipsis
   gets the first columns and no ellipsis. The source's own words stay as
   written.
-- **Goldens:** `flow-base-{40,60,100}`, `flow-status-{40,60,100}` and
-  `flow-wide-{60,100}`.
 
 ## What changed since you last looked
 

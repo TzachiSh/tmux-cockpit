@@ -1,9 +1,5 @@
-//! The branch popup (#246): what git is asked, which key gives which action
-//! line, what the popup's own switch, track and create do (#228), and goldens at
-//! 40/60/80/120 and the floor. Scratch repos only; no tmux, no tty, no clock --
-//! commit dates are fixed and goldens use literal ages.
-//!
-//! COCKPIT_BLESS=1 cargo test  rewrites the goldens.
+//! The branch popup's own switch (#228): it runs no hook and no filter driver.
+//! Scratch repos only; no tmux, no tty, no clock.
 #[allow(dead_code)] // for its Scratch guard and write_exec only
 mod fake;
 

@@ -1,8 +1,6 @@
-//! The board's TestBackend goldens and the contracts a golden cannot hold.
-//! No tmux, no clock, no env: every fixture is a literal and every theme is
-//! built by hand, so a failure means the layout moved and nothing else.
-//!
-//! COCKPIT_BLESS=1 cargo test  rewrites the goldens.
+//! The board's contracts on TestBackend: the fold that never hides an urgent row and
+//! the strict read of its state file. No tmux, no clock, no env: every fixture is
+//! a literal.
 #[allow(dead_code)] // for its Scratch guard only, not write_exec
 mod fake;
 

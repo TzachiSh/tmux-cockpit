@@ -1214,7 +1214,7 @@ fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usi
     crate::chrome::help(f, area, th, &keys(app, &th.g), top)
 }
 
-/// `tick` is tenths of a second since the call went out, so a golden never reads
+/// `tick` is tenths of a second since the call went out, so a render never reads
 /// the clock. Returns the line count and rows, for [`App::fit`] (the overlay's
 /// while open), and the frame's hit map: empty unless the panel is in tablet mode.
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
