@@ -1235,6 +1235,12 @@ if [ "\$1" = if-shell ] && [ -e "$DQD/one" ]; then
     p=\$(printf '%s' "\$6" | sed 's/set-option -pqu \(-t [^ ]* @cockpit_review_queued\) ; set-option -pqu -t [^ ]* @cockpit_review_queued/set-option -pu \1/')
     set -- "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
 fi
+# While a blank file is there, each check read's o: line keeps its end and loses what it
+# expands, the other answer a cut may give.
+if [ -n "\$lb" ] && [ -e "$DQD/blank" ]; then
+    u=\$(printf '\037')
+    "$TMUX_REAL" -L "$DQ" "\$@" | sed "s/^o:[^\$u]*\$u/o:\$u/"; exit
+fi
 if [ -e "$DQD/walk" ] &&
     { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
     w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
@@ -1347,6 +1353,15 @@ is "an uncut delivery into an idle agent pane pastes the review once and drops t
 dqstep 0 dqgo running v
 is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
     "queued|" "$DQK|$DQV"
+# A cut may keep the o: line's end and drop the mark it expands, at every check read of a
+# delivery into a busy pane. Only an unset mark reads n, so the delivery says it cannot tell,
+# exits 1 and keeps the queued review, its mark and its buffer, for the Stop to hand over once.
+: > "$DQD/blank"; dqreset running xo; dqgo 0 xo; rm -f "$DQD/blank"
+dqkept="$(dqt show-options -pqv -t "$DQP" @cockpit_review_queued)|$(dqt show-buffer -b "$DQQ" |
+    grep -cxF DQ-xo-Z)"
+dqjudge xo
+is "#2774: a check whose o: answer keeps its end but loses the mark at each read says it cannot tell, exits 1 and keeps the queued review" \
+    "cannot|1|$DQQ|1|" "$DQK|$dqrc|$dqkept|$DQV"
 # One cut, on the paste arm's first unset of the older review's queue mark, where a cut handed
 # the review over twice (#2774). The if-shell reads the clock for its test, then twice for each
 # option name in the arm it runs, a cut landing on the second read; paste-buffer, set-buffer
@@ -1393,6 +1408,13 @@ wc_run() { ( cd "$WCREPO" && feed "$1" \
 is "an existing branch is checked out, not recreated" "old" \
    "$(wc_run '{"name": "old", "cwd": "'"$WCREPO"'"}' >/dev/null; \
        git -C "$WCCACHE/cockpit-wt/old" branch --show-current 2>/dev/null)"
+# The cache is one namespace for every repo on the machine: another repo asking for old gets no
+# hand-over of this repo's tree and its work.
+WCREPO2=$(mktmpd); ( cd "$WCREPO2" && git init -q -b main . ) >/dev/null 2>&1
+is "another repo asking for a taken name is refused, and told why" "1|not a worktree of this repo" \
+   "$(cd "$WCREPO2" && feed '{"name":"old"}' \
+       env XDG_CACHE_HOME="$WCCACHE" "$DIR/scripts/worktree-create" >/dev/null 2>"$WCCACHE/err2"
+       printf '%s|' "$?"; grep -o 'not a worktree of this repo' "$WCCACHE/err2")"
 # WorktreeRemove fires when claude means to remove (a subagent finished, the
 # human chose remove on exit). Mirror its own rule for git-made trees: a clean
 # tree and a merged branch go, anything with work in it stays.
@@ -2090,8 +2112,20 @@ slx "$SLF" --hooks --remove >/dev/null
 is "--hooks --remove takes cockpit's statusLine out and keeps the user's own and a lookalike" \
    'false|"my-line"|"/opt/x/scripts/agent-context"' \
    "$(jq 'has("statusLine")' "$SLR/settings.json")|$(jq -c .statusLine.command "$SLO/settings.json")|$(jq -c .statusLine.command "$SLF/settings.json")"
+# #2115: --wrap-statusline makes a statusLine of the user's own run after cockpit's
+# agent-context --pass, byte for byte, and --uninstall --hooks gives it back as it was.
+SLW="$SLX/.claude-w"
+slw_own='printf "%s|" "$HOME" # a }'
+slseed "$SLW" "$slw_own"
+slx "$SLW" --hooks --wrap-statusline >/dev/null
+slw_wrap=$(jq -j .statusLine.command "$SLW/settings.json")
+slx "$SLW" --uninstall --hooks >/dev/null
+is "#2115: --hooks --wrap-statusline runs the user's own statusLine after cockpit's, and --uninstall --hooks gives it back" \
+   "$(printf '{ %s --pass 3>&4 | {\n%s\n}; } 4>&1' "$SLCMD" "$slw_own")|$slw_own" \
+   "$slw_wrap|$(jq -j .statusLine.command "$SLW/settings.json")"
+unset SLW slw_own slw_wrap
 rm -rf "$SLX"
-unset -f slseed # slx stays: the #2115 block below runs it too, and unsets it
+unset -f slseed slx
 else
     skip_ "install.sh --hooks and the statusLine (jq not installed)"
 fi
@@ -2552,6 +2586,22 @@ sleep 0.3
 is "tmux-review --deliver: the notice shows a hostile agent name as written, and nothing in it runs" \
    "as-written|no" "$rdn|$([ -e "$RDD/notice-ran" ] && echo yes || echo no)"
 
+# Over 2048 bytes the review goes whole to a file mktemp makes, 0600, under XDG_RUNTIME_DIR,
+# and the pane gets a pointer that names it.
+mkdir -m 700 "$RDD/rt"
+for i in $(seq 1 40); do
+    printf '## src.go:%d (+)\n> line %d\nthis comment pads the payload past 2048 bytes\n\n' "$i" "$i"
+done > "$RDD/bstore"
+env -u TMUX_PANE TMUX="$SOCKDIR/$RDS,0,0" XDG_RUNTIME_DIR="$RDD/rt" "$DIR/scripts/tmux-review" \
+    --deliver rd-client "$AP" "$RDD/bstore" </dev/null >/dev/null 2>&1
+rdf=""
+for f in "$RDD/rt/tmux-cockpit-review-${AP#%}"-*; do [ -f "$f" ] && rdf=$f; done
+rdp="no pointer"
+[ -z "$rdf" ] || ! until_cap "$RDS" "$AP" "*Read and address every comment in $rdf*" || rdp=pointer
+is "tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it" \
+    "600|whole|pointer" "$(stat -c %a "$rdf" 2>/dev/null)|$(
+        [ -n "$rdf" ] && [ "$(cat "$rdf")" = "$("$DIR/scripts/tmux-review" --compose "$RDD/bstore")" ] &&
+        echo whole)|$rdp"
 "$TMUX_REAL" -L "$RDO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" kill-server >/dev/null 2>&1
 fi
@@ -4560,6 +4610,24 @@ is "tmux-review --request: the popup title shows a # in the repo path as written
    " review · requested · ${ferr/#"$HOME/"/\~/} |none" \
    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(cat "$FED/rqtitle" 2>/dev/null)")|$(fe_ran)"
 
+# The menu's Rename window and Name this pane stage the typed name in @cockpit_rename_to and run
+# tmux-rename (#1096). rename-window expands a format in the name, and the pane row's refusal
+# is a message, which tmux expands too: a bare #( in either would run the touch.
+# shellcheck disable=SC2016  # $FEMK is the #( job's, read from the server's environment
+fe_nm='w#(touch $FEMK)'
+fe_msg="cockpit: a pane name is up to 32 letters, digits, - _ or /, from a letter or digit: $fe_nm"
+"$TMUX_REAL" -L "$FE" set -g @cockpit_rename_to "$fe_nm" >/dev/null 2>&1
+TMUX=$FETMUX "$DIR/scripts/tmux-rename" window \
+    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{window_id}')" </dev/null >/dev/null 2>&1
+"$TMUX_REAL" -L "$FE" set -g @cockpit_rename_to "$fe_nm" >/dev/null 2>&1
+TMUX=$FETMUX "$DIR/scripts/tmux-rename" pane "$FEP" </dev/null >/dev/null 2>&1
+until_cap "$FEO" o "*$fe_msg*"
+is "a name typed into Rename window or Name this pane, and its message, show it as written and run nothing (#1096)" \
+   "$fe_nm|1|none" \
+   "$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{window_name}')|$(fe_seen |
+       grep -cF -- "$fe_msg")|$(fe_ran)"
+unset fe_nm fe_msg
+
 # Nothing above ran the payload. The run-shell is the one tmux would run, and
 # it went first; this control proves the job finished before the check.
 "$TMUX_REAL" -L "$FE" run-shell "touch '$FED/after'" >/dev/null 2>&1
@@ -5199,6 +5267,26 @@ is "a click opens a window named for the file, literally, and nothing in the nam
       [ -e "$OXD/pwned" ] && echo present || echo absent)"
 end_block "$OXD" -L "$OX"
 unset OX OXD OXP oxf
+fi
+
+echo "== poller: a tick with no layout record saves the layout, by the timer (#1691 task 6) =="
+# The real poller, one tick (--once), on a private server with the restore decided and the agent
+# list cockpit.tmux sets (a timed save refuses with none, #2066). With no @cockpit_layout_last
+# the save is due: the tick runs `layout save --auto timer` with this tree's binary, which saves
+# to the block's own XDG_STATE_HOME and records the save.
+if need_tmux "poller layout timer" || [ ! -d /proc/self ]; then :; else
+LTD=$(mktmpd); LTS="cockpit-lt-$$"; SOCKS="$SOCKS $LTS"; mkdir -p "$LTD/w" "$LTD/h"
+fresh_server -L "$LTS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$LTD/w" 'exec sleep 300'
+"$TMUX_REAL" -L "$LTS" set -g @cockpit_restore_decided 1 \; set -g @cockpit_agents_glob '|claude|'
+lt_rc=$(env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$LTS,0,0" \
+    HOME="$LTD/h" XDG_STATE_HOME="$LTD/state" timeout 20 "$COCKPIT_TUI_BIN" poll --once \
+    </dev/null >/dev/null 2>&1; echo $?)
+lt_list=$(XDG_STATE_HOME="$LTD/state" "$COCKPIT_TUI_BIN" layout list 2>/dev/null)
+is "no record: a tick saves, by the timer trigger, and the record says so" \
+   "0|1|timer	saved $(printf '%s\n' "$lt_list" | head -1 | cut -f1)" \
+   "$lt_rc|$(printf '%s\n' "$lt_list" | grep -c .)|$("$TMUX_REAL" -L "$LTS" show -gqv @cockpit_layout_last | cut -f2-)"
+end_block "$LTD" -L "$LTS"
+unset LTD LTS lt_rc lt_list
 fi
 
 flop_left
