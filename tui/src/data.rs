@@ -3948,6 +3948,14 @@ pub(crate) fn claude_id(p: &Pane) -> String {
     format!("{}/{}", p.pid, p.sess)
 }
 
+/// #2875: whether the claude in the tree of pane process `pane_pid`, as [`claude_proc`] reads it
+/// from `/proc` (its pid and start time), is `named`, the claude its hooks named in
+/// `@cockpit_claude_pid`: the one test of a pane running the claude its hooks named, for
+/// `resume restart` and the panel's send. `None` when its claude process cannot be read.
+pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Option<bool> {
+    claude_proc(pane_pid).map(|now| now == named)
+}
+
 /// #2671: what reads a pane again right before it writes ([`unchanged`]), for the words of its
 /// refusal: `accounts switch` or `resume restart`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -121,3 +121,57 @@ fn ci(s: &str, i: usize, pat: &str) -> Option<usize> {
     }
     Some(j)
 }
+
+/// #2875: `cockpit-tui panel-claude %N [<seen>]`, the panel's test of the claude it pastes into.
+/// Without `seen`, as the panel opens: when the pane runs a claude with a session id that is the
+/// one its hooks named in `@cockpit_claude_pid` ([`runs_named`](crate::data::runs_named)), it
+/// prints `<that name> <claude id>` ([`claude_id`](crate::data::claude_id)), else nothing, and
+/// the panel keeps its checks of the command and the folder. With `seen`, that line, at the send:
+/// exit 0 when the pane runs the same claude in the same session, whatever its folder or command
+/// now, else 1 with why: a new session of the same claude, as `/clear` starts, or another claude.
+/// 4 for a pane that is gone, 3 when tmux did not answer, with why on stderr, 2 for a usage error.
+pub fn claude_main(args: &[String]) -> i32 {
+    let (pane, seen) = match args {
+        [p] => (p, None),
+        [p, s] => (p, Some(s.as_str())),
+        _ => return claude_usage(),
+    };
+    if !crate::board::is_pane_id(pane) {
+        return claude_usage();
+    }
+    let named = match crate::layout::pane_read("panel read", pane, "#{@cockpit_claude_pid}") {
+        Ok(Some(n)) => n,
+        Ok(None) => return 4,
+        Err(said) => {
+            crate::out::err_line(format_args!(
+                "cockpit-tui: panel-claude: tmux did not say which claude {pane} runs: {said}"
+            ));
+            return 3;
+        }
+    };
+    let now = crate::data::agent_at(pane, &[])
+        .map(|(p, _, _)| p)
+        .filter(|p| crate::board::is_session_id(&p.sess))
+        // the claude in the pane's tree, not tmux's foreground command, which can name another
+        .filter(|p| !named.is_empty() && crate::data::runs_named(&p.pid, &named) == Some(true))
+        .map(|p| format!("{named} {}", crate::data::claude_id(&p)));
+    let Some(seen) = seen else {
+        crate::out::line(now.as_deref().unwrap_or(""));
+        return 0;
+    };
+    if now.as_deref() == Some(seen) {
+        return 0;
+    }
+    let was = seen.split_once(' ').map_or(seen, |(n, _)| n);
+    crate::out::line(if now.is_some() && was == named {
+        "its claude started a new session since the panel opened, as /clear does"
+    } else {
+        "it no longer runs the claude its hooks named when the panel opened"
+    });
+    1
+}
+
+fn claude_usage() -> i32 {
+    crate::out::err_line("usage: cockpit-tui panel-claude %N [<seen>]");
+    2
+}

@@ -360,14 +360,14 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     let claude = crate::layout::pane_read("restart read", pane, "#{@cockpit_claude_pid}")
         .map_err(|said| refused(&format!("tmux did not say which claude it runs: {said}")))?
         .ok_or_else(|| format!("{pane} is gone or runs no claude, so there is nothing to restart"))?;
-    let Some(now) = data::claude_proc(&p.pid) else {
+    let Some(same) = data::runs_named(&p.pid, &claude) else {
         return Err(refused(&format!(
             "its claude process cannot be read, so cockpit cannot tell whether it holds session {}",
             short(&id)
         ))
         .into());
     };
-    if now != claude {
+    if !same {
         return Err(refused(&format!(
             "its claude is not the claude its hooks last named, as with a claude started with its hooks off, so session {} may not be its conversation",
             short(&id)

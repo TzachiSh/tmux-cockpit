@@ -8,7 +8,7 @@ and the agent-event line an agent's adapter sends to the core.
 `cockpit-tui -h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...] | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...] | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
@@ -316,6 +316,21 @@ It also compares the pane's work folder, the one the board shows, with the one i
 panel opened, since the same command in another folder is another session or repo. On a change
 it pastes nothing and says `cockpit: the pane's folder is now <now>, not <then>; nothing sent`.
 A pane gone by then gets `cockpit: the pane %N is gone; nothing sent`.
+
+A pane that runs a claude its hooks named takes another test (#2875). When the panel opens,
+`cockpit-tui panel-claude %N` prints that claude's name in `@cockpit_claude_pid` and its
+`<pid>/<session-id>`, but only while `/proc` shows the pane's claude is the one named and it
+holds a session id. The panel keeps that line, beside a hidden panel's state too, as it keeps the
+folder. At the send, `cockpit-tui panel-claude %N <line>` exits 0 for the same claude in the same
+session, and the panel pastes whatever the pane's folder or foreground command is by then: a
+working claude moves its folder with each `cd`, and tmux can name another command for a moment.
+Otherwise it pastes nothing and says why: `cockpit: its claude started a new session since the
+panel opened, as /clear does; nothing sent`, or `cockpit: it no longer runs the claude its hooks
+named when the panel opened; nothing sent`. So a `/clear` in that claude refuses the send. The
+test runs within 3 s, and one past that pastes nothing and says so. A pane with no such claude,
+and a panel hidden before #2875, keep the checks of the command and the folder. Each send writes
+one line to the log: the pane, the verb, the characters, `same claude` or `old checks`, and
+`ok` or why, never the text.
 
 **Steps stay open.** An action taken from the Steps view also leaves `$COCKPIT_ACTION.state`,
 written before the action line, created new with `O_NOFOLLOW`, mode 0600. It holds what the
