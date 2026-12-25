@@ -545,14 +545,15 @@ tmux restarts the pane is not seen, and neither is a daemon whose shell ended fi
 longer the claude's child. A key pressed after the call reads the mark and before tmux restarts the
 pane is not seen, as the mark's write comes one call of the mod's after the key. Claude Code gives a
 submit, a clear and a stash one kind, `clear` (API types, `PromptChangeOrigin`), so a clear keeps
-a `1`. A prompt the person sends, at idle too, reads `1` until a turn starts with its text and that
-start's line has set the pane `running` (#2862): its `UserPromptSubmit` hooks set it too, but a
-write tmux answers late may land after a `0`, and with no settings hook nothing sets it before that
-line. A prompt that starts no main turn, such as `/cost`, an empty prompt or one stopped with Escape
-before its turn started, holds the `1` for 10 s after the submit, and then auto mode is asked once
-to run. In those 10 s `m` asks about unsent text before a restart, as it does for a typed box. A box cleared or stashed and never sent reads `1` until the next edit, and its pane stays. So
-does a box a built-in command that asks no model clears when it raises no `prompt.submit`. Text
-written in the external editor
+a `1`. A prompt the person sends, typed, through Remote Control or as a Slack ping, at idle too,
+reads `1` until a turn starts with its text and that start's line has set the pane `running`
+(#2862): its `UserPromptSubmit` hooks set it too, but a write tmux answers late may land after a
+`0`, and with no settings hook nothing sets it before that line. A prompt that starts no main turn,
+such as `/cost`, an empty prompt or one stopped with Escape before its turn started, holds the `1`
+for 10 s after the submit, and then auto mode is asked once to run. In those 10 s `m` asks about
+unsent text before a restart, as it does for a typed box. A box cleared or stashed and never sent
+reads `1` until the next edit, and its pane stays. So does a box a built-in command that asks no
+model clears when it raises no `prompt.submit`. Text written in the external editor
 opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
 and a restart then ends the editor with that text. A prompt sent while a turn runs reads `1` until a
 turn starts with its text and that start's line has set the pane `running`, or until 10 s after a

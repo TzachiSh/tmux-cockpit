@@ -399,9 +399,10 @@ async function markRead($) {
 // (#2862). One a hook dropped is counted no more, and the box is read again (recount). One sent
 // with no turn running waits SETTLE_MS from the submit for a main turn (wait), as it may start
 // none. That wait starts once the submit ends, as session.compact's count ends, in a finally: a
-// next(e) that rejects, as at an Escape while the hooks beneath run, ends it too, and so does an
-// abort of next.signal when next(e) never settles, so the 1 never stays for good. A submit still
-// running counts in submitting, for which an older wait waits once more. session.compact
+// next(e) that rejects ends it too, as an Escape while the hooks beneath run may make it do (no
+// run has shown one), and so does an abort of next.signal when next(e) never settles. A submit
+// that never answers, rejects or aborts starts no wait, and as it counts in submitting, for which
+// an older wait waits once more, it keeps every other wait waiting too. session.compact
 // counts the main conversation's compactions running and ended, for the wait. The unload counts as
 // a mark, so a read still running writes no 0 after its "-", and its write waits, inside the end's
 // bound, as the process may go on without this plugin. None but the unload and the compaction

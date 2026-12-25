@@ -791,16 +791,20 @@ test('a wait that ends while a later submit is still in flight waits once more',
     await beneath
     return { text: x.text }
   })
-  await settle()
-  w.waits[0]!.fn()
-  await settle()
-  expect(w.order()).toEqual(['0', '1'])
-  expect(w.waits).toHaveLength(2)
-  w.waits[1]!.fn()
-  await settle()
-  expect(w.order()).toEqual(['0', '1'])
-  entered()
-  await sent
+  // the submit is let go in a finally, so a red here leaves no submit in flight for the rows after
+  try {
+    await settle()
+    w.waits[0]!.fn()
+    await settle()
+    expect(w.order()).toEqual(['0', '1'])
+    expect(w.waits).toHaveLength(2)
+    w.waits[1]!.fn()
+    await settle()
+    expect(w.order()).toEqual(['0', '1'])
+  } finally {
+    entered()
+    await sent
+  }
   w.waits[w.waits.length - 1]!.fn()
   await settle()
   expect(w.order()).toEqual(['0', '1', '0', 'auto'])
