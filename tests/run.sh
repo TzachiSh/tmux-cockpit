@@ -3793,6 +3793,7 @@ echo "== accounts token keeps a piped setup-token and prints none of it (#1817) 
 # stdout and stderr, so no byte of an input shows on either.
 tkcd=$(cd -P "$(mktmpd)" && pwd)
 mkdir -p "$tkcd/h/.claude" "$tkcd/h/.claude-2"
+TKCTOK=sk-ant-oat01-zzFAKErow0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP_-0123
 # <config folder> <account> <input>: the input piped to accounts token, its stdout and stderr, then
 # |rc=<its exit>
 tkc_run() {
@@ -3802,6 +3803,12 @@ tkc_run() {
     rc=$?
     printf '%s|rc=%s' "$out" "$rc"
 }
+tkcf="$tkcd/c1/tmux-cockpit/tokens/2"
+tkco=$(tkc_run "$tkcd/c1" 2 "  $TKCTOK
+")
+is "accounts token writes a piped token 0600 in a 0700 folder under a umask of 022 (#1817)" \
+    "600 700|$TKCTOK|cockpit-tui: accounts: 2's token is in $tkcf|rc=0" \
+    "$(stat -c %a "$tkcf" "${tkcf%/*}" 2>&1 | paste -sd' ')|$(cat "$tkcf" 2>&1)|$tkco"
 tkcn='cockpit-tui: accounts: nothing was written: the input'
 # An Anthropic API key and a claude.ai browser session key pasted for a setup-token: each its own
 # refusal, the whole of stdout and stderr, so no byte of the key shows, and nothing written.
@@ -3815,7 +3822,7 @@ is "accounts token refuses a piped browser session key as one and shows none of 
 ')|$([ -e "$tkcd/c9" ] && echo folder made || echo no folder)"
 rm -rf "$tkcd"
 unset -f tkc_run
-unset tkcd tkcn
+unset tkcd tkcf tkco tkcn TKCTOK
 
 av_setup() {                  # the fixtures every agent-view block needs; each calls it first
     [ -n "${AVBIN:-}" ] && return 0
