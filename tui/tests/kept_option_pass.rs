@@ -6,7 +6,7 @@
 //! (#2683). Its own test binary: the list is a thread-local, the env process-wide.
 mod fake;
 
-use cockpit_tui::data::{Field, NoLabel, account_at, label_of, list_panes, pane_dirs};
+use cockpit_tui::data::{Field, NoLabel, account_bill_at, label_of, list_panes, pane_dirs};
 use cockpit_tui::panel::capture::capture;
 use cockpit_tui::panel::open;
 use fake::write_exec;
@@ -97,7 +97,7 @@ fn an_unanswered_agent_list_is_asked_once_a_pass() {
     assert_eq!(labels, [None, None, None], "with the list unread, no pane has a label (#2683)");
     // one_row's read, the hook's: the row's command and each of the three processes under it
     // test the list
-    assert_eq!(account_at("%1"), None, "with the list unread, %1 is no agent's");
+    assert_eq!(account_bill_at("%1"), None, "with the list unread, %1 is no agent's");
     assert_eq!(calls(), 4, "one_row's read asks for the list once, whatever its tree");
     // the panel's open of %1, whose window runs htop, a command not in LOCAL_CMDS: the board's
     // facts, is_local, the label and App::new each want the list (#2518). %1 is marked with
