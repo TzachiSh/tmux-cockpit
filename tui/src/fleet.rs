@@ -713,10 +713,10 @@ fn accounts_switch(
             return Err(doubt_line(pane, doubt).into());
         }
         // #2673: and so does a hand restart that could lose unsent text
-        if by == (Asker::Person { yes: false }) {
-            if let Some(why) = restart_asks(draft_read(pane).as_deref()) {
-                return Err(unsent_line(pane, &why).into());
-            }
+        if by == (Asker::Person { yes: false })
+            && let Some(why) = restart_asks(draft_read(pane).as_deref())
+        {
+            return Err(unsent_line(pane, &why).into());
         }
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
