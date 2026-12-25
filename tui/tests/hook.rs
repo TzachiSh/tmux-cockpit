@@ -2459,7 +2459,7 @@ fn accounts_switch_leaves_a_pane_another_run_restarted_during_the_login_check() 
     let f = fixture("acct-switch-twice");
     let (env, row) = switch_rig(&f);
     flip_at_check(&f, &row, Field::Pid, "999999999");
-    let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
+    let why = "%5 runs another claude than when it was read: nothing changed";
     refused_after(&f, &env, &["2"], why);
 }
 
@@ -2486,7 +2486,7 @@ fn accounts_switch_names_a_restart_whose_hooks_have_not_run_yet() {
     let (env, mut row) = switch_rig(&f);
     row[Field::Pid.i()] = "999999999".into();
     flip_at_check(&f, &row, Field::State, "");
-    let why = "%5 runs another claude than when the switch read it, as it was restarted: nothing changed";
+    let why = "%5 runs another claude than when it was read: nothing changed";
     refused_after(&f, &env, &["2"], why);
 }
 
@@ -3148,6 +3148,36 @@ fn accounts_auto_marks_a_pane_its_background_hold_left_as_spent() {
             && w[6] == format!("{AUTO_CLAUDE}'"),
         "{sets:?}"
     );
+}
+
+/// #2673, #2838: the retry the draft mark asks for runs auto mode's own run, `accounts auto %N`
+/// with no `limit` (`panestate::Req::Retry`). On a pane its background hold left after a turn that
+/// failed on its limit, that run finds the command still running, leaves the pane again and writes
+/// the spent mark again.
+#[test]
+fn a_retry_on_a_pane_its_background_hold_left_holds_it_again() {
+    let f = fixture("acct-auto-bg-retry");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    fake_procs(&f, &BG_PROCS);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    let spent = |what: &str| {
+        let sets = last_sets(&f);
+        let set = sets.split(" | ").nth(1).unwrap_or_default();
+        assert!(
+            sets.starts_with("if-shell ")
+                && set.starts_with("set-option -pq -t %5 @cockpit_spent '")
+                && set.contains(&format!(" {AUTO_CLAUDE}' ; ")),
+            "{what}: {sets:?}"
+        );
+    };
+    assert_eq!(accounts_on(&["auto", "%5", "limit"], &env).0, Some(0));
+    spent("the turn's end");
+    std::fs::remove_file(f.0.join("sets")).unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+    spent("the retry");
 }
 
 /// #2838: a draft read tmux answers with fewer fields names no claude, so auto mode's hold cannot

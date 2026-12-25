@@ -5513,6 +5513,21 @@ PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2806: an auto request to a board from before it gets make tui's fix, and exits 0" \
     "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
     "$rcrc|$(cat "$RCB/said4")"
+# #2673: a board from before the retry request, whose usage line names auto last, answers state
+# retry %N with it, exit 2. agent-state says make tui's fix for it too.
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }
+[ "$1" = state ] && { echo "usage: cockpit-tui state recount %%N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|turn-start|auto %%N" >&2; exit 2; }
+exit 1
+' \
+    "$rqv" > "$RCB/board7"
+chmod +x "$RCB/board7"
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board7" st request retry "$PANE"; rcrc=$?
+is "#2673: a retry request to a board from before it gets make tui's fix, and exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
+    "$rcrc|$(cat "$RCB/said4")"
 # #2806: auto is the Stop's account-auto alone, run only while the pane reads done or error in its
 # one tmux call. @cockpit_state_cmd names a stand-in that logs its words for each run. A request
 # on a running pane runs none, and one on a done pane, the control, runs one: tmux decides each in
@@ -5530,7 +5545,38 @@ tmux set -gu @cockpit_switch \; set -gu @cockpit_state_cmd \; \
     set-option -p -t "$PANE" @panestate "$rqst" >/dev/null 2>&1
 is "#2806: an auto request runs account-auto on a done pane, and none on a running one" \
     "account-auto $PANE" "$(cat "$RCB/auto")"
-unset rcrc rqp rqv rqst
+# #2673: retry is auto's run behind the pane's spent mark naming its own claude too. A done pane
+# with no mark, with another claude's, and a running pane with its own run none. The control, a
+# done pane with its own, comes last and runs one, as each run is decided in its own call. Each
+# run logs the word its @cockpit_state_cmd gives, which tmux expands in the request's own call:
+# early for the first three, control for the last, so the wait for the control's line is not met
+# by an early run's.
+: > "$RCB/auto"
+rqst=$(tmux display -p -t "$PANE" '#{@panestate}')
+rqcp=$(tmux display -p -t "$PANE" '#{@cockpit_claude_pid}')
+rqsp=$(tmux display -p -t "$PANE" '#{@cockpit_spent}')
+tmux set -g @cockpit_switch auto \; set -g @cockpit_state_cmd "$(tq "$RCB/autocmd") early" \; \
+    set-option -p -t "$PANE" @panestate done \; set-option -p -t "$PANE" @cockpit_claude_pid 4:5 \; \
+    set-option -pu -t "$PANE" @cockpit_spent >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
+tmux set-option -p -t "$PANE" @cockpit_spent '1793700000 6:7' >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
+tmux set-option -p -t "$PANE" @cockpit_spent '1793700000 4:5' \; \
+    set-option -p -t "$PANE" @panestate running >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
+tmux set-option -p -t "$PANE" @panestate done \; \
+    set -g @cockpit_state_cmd "$(tq "$RCB/autocmd") control" >/dev/null 2>&1
+TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 st request retry "$PANE"
+until_file "$RCB/auto" '*control account-auto*'
+tmux set -gu @cockpit_switch \; set -gu @cockpit_state_cmd \; \
+    set-option -p -t "$PANE" @panestate "$rqst" >/dev/null 2>&1
+for rqo in "@cockpit_claude_pid|$rqcp" "@cockpit_spent|$rqsp"; do
+    if [ -n "${rqo#*|}" ]; then tmux set-option -p -t "$PANE" "${rqo%%|*}" "${rqo#*|}"
+    else tmux set-option -pu -t "$PANE" "${rqo%%|*}"; fi >/dev/null 2>&1
+done
+is "#2673: a retry runs account-auto on a done pane whose spent mark names its claude, and none else" \
+    "control account-auto $PANE" "$(cat "$RCB/auto")"
+unset rcrc rqp rqv rqst rqcp rqsp rqo
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
 tmux set-option -p -t "$PANE" @cockpit_review pending >/dev/null 2>&1
@@ -26639,6 +26685,79 @@ fi
 is "#2456: no stand-in sleep outlives the board" "" "$(pids_gone "$FPD/slow.pids" 3 sleep)"
 fi
 
+echo "== cockpit-tui board: the slow-fetch line times each part of the fetch (#2876) =="
+if need_tmux "the board's fetch parts"; then :; else
+# A board in a window of a private server with one agent pane, reading tmux through a stand-in
+# that sleeps 1.5 s before each show-option and runs the real tmux for every call. The fetch's
+# one show-option is its read of the agent list, @cockpit_agents_glob, so the first fetch takes
+# over SLOW_TICK (500 ms), and its line in tui.log names options at 1500 ms or more and every
+# other part under 1500 ms: a part that held the option read would pass it, and a call killed at
+# tmux's 2 s bound reads about 2000. The board logs its first rows once in a run: after that line
+# the pane turns needs-input, so the next fetch's draw within the 2 s after it adds no second
+# line. The stand-in's sleep is no exec, so it ends with its call.
+FT="cockpit-ft-$$"; SOCKS="$SOCKS $FT"; FTD=$(cd "$(mktmpd)" && pwd -P)
+cat > "$FTD/tmux" <<FTEOF
+#!/bin/sh
+case " \$* " in *" show-option "*) sleep 1.5 ;; esac
+exec "$TMUX_REAL" "\$@"
+FTEOF
+chmod +x "$FTD/tmux"
+"$TMUX_REAL" -L "$FT" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$FTD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+ft_p=$("$TMUX_REAL" -L "$FT" new-window -d -P -F '#{pane_id}' -t t: -n alpha -c "$FTD" \
+    'exec -a claude sleep 3600' 2>/dev/null)
+"$TMUX_REAL" -L "$FT" set -p -t "$ft_p" @panestate running >/dev/null 2>&1
+"$TMUX_REAL" -L "$FT" new-window -d -t t: -c "$FTD" \
+    "env XDG_STATE_HOME=$(tq "$FTD") COCKPIT_LOG=$(tq "$FTD/tui.log") \
+COCKPIT_TMUX=$(tq "$FTD/tmux -L $FT") $(tq "$COCKPIT_TUI_BIN") board" >/dev/null 2>&1
+until_file "$FTD/tui.log" '*board first rows*'
+# a change the next fetch draws, then two ticks more, for a second first-rows line to show if one came
+"$TMUX_REAL" -L "$FT" set -p -t "$ft_p" @panestate needs-input >/dev/null 2>&1
+sleep 2
+ft_line=$(grep -m1 'board tick' "$FTD/tui.log" 2>/dev/null)
+ft_ms() { printf '%s\n' "$ft_line" | tr ' ' '\n' | sed -n "s/^$1=\([0-9][0-9]*\)ms\$/\1/p"; }
+ft_o=$(ft_ms options)
+is "#2876: the first fetch's line names its option reads at 1500 ms or more" "1500 ms or more" \
+   "$([ "${ft_o:-0}" -ge 1500 ] && echo "1500 ms or more" || echo "options '$ft_o' in: $ft_line")"
+ft_big=""
+for ft_k in list-panes accounts rows previews other; do
+    ft_v=$(ft_ms "$ft_k")
+    if [ -z "$ft_v" ] || [ "$ft_v" -ge 1500 ]; then ft_big="$ft_big $ft_k='$ft_v'"; fi
+done
+is "#2876: every other part of that fetch, other included, is under 1500 ms" "" "$ft_big"
+is "#2876: the board logs its first rows once" "1" \
+   "$(grep -c 'board first rows [0-9][0-9]*ms$' "$FTD/tui.log" 2>/dev/null)"
+"$TMUX_REAL" -L "$FT" kill-server >/dev/null 2>&1
+fi
+
+echo "== cockpit-tui board: a fetch whose list-panes fails names that time on list-panes (#2876) =="
+if need_tmux "the board's failed listing time"; then :; else
+# A board in a window of a private server, reading tmux through a stand-in that sleeps 1.5 s on
+# each list-panes and then fails it, and runs the real tmux for every other call. The fetch
+# leaves at its listing, the one call before it fails, so the first fetch's line, logged as its
+# read failed, names that time on list-panes, 1500 ms or more, with ok=false.
+FL="cockpit-fl-$$"; SOCKS="$SOCKS $FL"; FLD=$(cd "$(mktmpd)" && pwd -P)
+cat > "$FLD/tmux" <<FLEOF
+#!/bin/sh
+case " \$* " in *" list-panes "*) sleep 1.5; echo no panes here >&2; exit 1 ;; esac
+exec "$TMUX_REAL" "\$@"
+FLEOF
+chmod +x "$FLD/tmux"
+"$TMUX_REAL" -L "$FL" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$FLD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+"$TMUX_REAL" -L "$FL" new-window -d -t t: -c "$FLD" \
+    "env XDG_STATE_HOME=$(tq "$FLD") COCKPIT_LOG=$(tq "$FLD/tui.log") \
+COCKPIT_TMUX=$(tq "$FLD/tmux -L $FL") $(tq "$COCKPIT_TUI_BIN") board" >/dev/null 2>&1
+until_file "$FLD/tui.log" '*board tick*'
+fl_line=$(grep -m1 'board tick' "$FLD/tui.log" 2>/dev/null)
+fl_l=$(printf '%s\n' "$fl_line" | tr ' ' '\n' | sed -n 's/^list-panes=\([0-9][0-9]*\)ms$/\1/p')
+fl_ok=$(printf '%s\n' "$fl_line" | tr ' ' '\n' | sed -n 's/^ok=//p')
+is "#2876: a failed listing's line names its time on list-panes, 1500 ms or more, with ok=false" \
+   "1500 ms or more, ok=false" \
+   "$([ "${fl_l:-0}" -ge 1500 ] && echo "1500 ms or more" || echo "list-panes '$fl_l' in: $fl_line"), ok=$fl_ok"
+"$TMUX_REAL" -L "$FL" kill-server >/dev/null 2>&1
+fi
+
 echo "== cockpit-tui board: a row names its repo beside the branch =="
 if need_tmux "the board's repo beside the branch"; then :; else
 # A board in a window of a private server with one agent pane in the repo rp, on main. At 90
@@ -26965,6 +27084,8 @@ printf 'cockpit: sent to %%1\n' > "$BD/pnote"
 # The fake binary acts once and then exits with no action, the ordinary q, so a
 # verb that returns runs it exactly twice; $BD/bargv is every run's argv, and
 # the note it was handed.
+bd_dfl=()
+for g in HUP INT TERM; do ! sig_dfl "$g" || bd_dfl+=(--default-signal="$g"); done
 wact() {                      # <action-line> [-] [<expect>] -> every argv the wrapper produced; - gives no -c
     local -a bwc=(-c cl)
     [ "${2:-}" != - ] || bwc=()
@@ -26975,6 +27096,8 @@ wact() {                      # <action-line> [-] [<expect>] -> every argv the w
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 printf '%s\\n' "\$*" >> "$BD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$BD/bargv"
+# #2671: resume restart as $BD/rsay, a snippet a test writes, says and exits
+[ "\$1 \${2:-}" != "resume restart" ] || [ ! -e "$BD/rsay" ] || . "$BD/rsay"
 [ -e "$BD/once" ] && exit 0
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
@@ -26984,8 +27107,14 @@ cat "$BD/line" > "\$COCKPIT_ACTION"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
-    PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
-        "$BD/p/scripts/cockpit-board" ${bwc[@]+"${bwc[@]}"} </dev/null >/dev/null 2>&1
+    # #2671: BD_PTY runs the wrapper on a pty of $BD/ptyrun.py's, its pid in $BD/ptypid. HUP, INT
+    # and TERM go back to their defaults where they can (sig_dfl), as a suite in the background
+    # starts the wrapper with INT ignored, which bash cannot trap. A wrapper a signal ends, or the
+    # pty runner a row kills, makes this shell print a line of its own: the outer 2>/dev/null takes
+    # it, as td_kill's does, and the wrapper's own output still goes to $BD/wout.
+    { env ${bd_dfl[@]+"${bd_dfl[@]}"} PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" \
+        COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" ${BD_PTY:+python3 -I "$BD/ptyrun.py" "$BD/ptypid"} \
+        "$BD/p/scripts/cockpit-board" ${bwc[@]+"${bwc[@]}"} </dev/null >"$BD/wout" 2>&1; } 2>/dev/null
     tr '\n' ';' < "$BD/wargv"
 }
 # jump is three tmux calls and NOT tmux-jump: that script cycles to the next
@@ -27137,7 +27266,224 @@ case "$(bruns)" in
     *) bad "#2673: a .yes that is a link runs no switch and says so" \
            "board;label %1;board --select %1 --note .../note;✕ cockpit: not switched: the board wrote a yes ..." "$(bruns)" ;;
 esac
+# #2671: the board's R, restart %N: .expect is the claude the row showed, passed to resume restart
+# as --seen, and each word of .yes as --yes=<word>, in the board's order.
+rseen=4242/0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
+bdyes=
+for w in ':' 'text: --yes=text' 'dropped text background: --yes=dropped --yes=text --yes=background' \
+    'background dropped: --yes=background --yes=dropped'; do
+    rm -f "$BD/yes"
+    [ -z "${w%%:*}" ] || printf '%s\n' "${w%%:*}" > "$BD/yes"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    case "$(bruns)" in
+        "board;"*"resume restart %1 --seen $rseen${w#*:};") ;;
+        *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+is "#2671: restart %N passes the claude the row showed as --seen and each word of its yes" "" "$bdyes"
+# A .yes with a word the restart does not know, one twice or none, or a link, runs no restart.
+bdyes=
+for w in yes '' 'text text' 'text now'; do
+    printf '%s\n' "$w" > "$BD/yes"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+printf 'text\n' > "$BD/yeslink"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/yeslink"
+case "$(bruns)" in
+    "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+    *) bdyes="${bdyes}[link: $(bruns)]" ;;
+esac
+is "#2671: a .yes the restart does not know, or a link, runs no restart and says so" "" "$bdyes"
+# An .expect that is no pane process, /, and session id runs no restart.
+bdyes=
+for w in '' main 12/notasession "1a/${rseen#*/}" "/${rseen#*/}"; do
+    wact 'restart %1' '' "$w" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board named no claude to check;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+is "#2671: restart %N with no claude to check runs no restart and says so" "" "$bdyes"
+# resume restart's own lines are the note, as switch passes on the switch's: its line on success,
+# its last line on a refusal or exit 4, the pane by its label. A ✓ note shows with the board coming
+# back, so the option is on for that row.
 rm -f "$BD/ret"
+printf '%s\n' "echo 'cockpit: %1 restarted and resumed session 0b5e7c1a'; exit 0" > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+case "$(bruns)" in
+    "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✓ cockpit: the pane restarted and resumed session 0b5e7c1a;")
+        ok "#2671: a restart that resumed comes back with its line as a ✓ note" ;;
+    *) bad "#2671: a restart that resumed comes back with its line as a ✓ note" \
+           "board;label %1;resume restart ...;board --select %1 --note .../note;✓ cockpit: the pane restarted ..." "$(bruns)" ;;
+esac
+printf 'off\n' > "$BD/ret"
+bdyes=
+for w in 1:'cockpit-tui: resume: %1 was not restarted: the account mod bills it to 2' \
+    4:'cockpit-tui: resume: %1 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known'; do
+    printf '%s\n' "echo 'cockpit: checking' ; echo '${w#*:}' >&2; exit ${w%%:*}" > "$BD/rsay"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    want="✕ cockpit: ${w#*:cockpit-tui: resume: }"
+    case "$(bruns)" in
+        "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;${want//"%1"/the pane};") ;;
+        *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/rsay"
+is "#2671: a refused restart and one that may have run come back with its last line as a ✕ note" "" "$bdyes"
+rm -f "$BD/ret"
+# The pane's label takes the place of its own id only: %12 in the line stays %12.
+printf '%s\n' 'echo "cockpit-tui: resume: %1 was not restarted: session 0b5e7c1a runs in %12 too" >&2' 'exit 1' > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: the pane was not restarted: session 0b5e7c1a runs in %12 too;")
+        ok "#2671: a restart's note puts the label for its own pane id, not inside a longer one" ;;
+    *) bad "#2671: a restart's note puts the label for its own pane id, not inside a longer one" \
+           "...;✕ cockpit: the pane was not restarted: session 0b5e7c1a runs in %12 too;" "$(bruns)" ;;
+esac
+# #2671 PR 4a: restart takes several targets, as R on a header will name them. The action line
+# names each pane, .expect each one's claude, space apart, and .yes each one's words, ";" apart,
+# and each target runs its own resume restart, in order.
+rs2=4343/1c6f8b2d-4a3e-4f9c-8b7d-2e3f4a5b6c7d rs3=4444/2d7a9c3e-5b4f-4a0d-9c8e-3f4a5b6c7d8e
+printf 'text;;dropped text\n' > "$BD/yes"
+printf '%s\n' 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rm -f "$BD/yes" "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen --yes=text;resume restart %2 --seen $rs2;resume restart %3 --seen $rs3 --yes=dropped --yes=text;board --select %1 --note "*"/note;✓ cockpit: 3 of 3 restarted · the pane restarted · the pane restarted · the pane restarted;")
+        ok "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" ;;
+    *) bad "#2671: restart %1 %2 %3 runs each in order with its own --seen and yes" \
+           "board;label %1;label %2;label %3;resume restart %1 --seen ... --yes=text;resume restart %2 ...;...;board --select %1 ..." "$(bruns)" ;;
+esac
+is "#2671: each restart of several says which of how many runs" \
+    "restarting 1 of 3: the pane...;restarting 2 of 3: the pane...;restarting 3 of 3: the pane...;" \
+    "$(tr '\n' ';' < "$BD/wout")"
+# A refusal, exit 1, wrote nothing and leaves nothing unknown, so the rest still run, and the ✕
+# note names it first. Only a refusal lets the rest run.
+printf '%s\n' 'case $3 in %2) echo "cockpit-tui: resume: %2 was not restarted: it is busy" >&2; exit 1 ;; esac' \
+    'echo "cockpit: $3 restarted and resumed session 0b5e7c1a"; exit 0' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rs_ok='the pane restarted and resumed session 0b5e7c1a'
+case "$(bruns)" in
+    "board;"*"resume restart %1 "*"resume restart %2 "*"resume restart %3 "*"board --select %1 --note "*"/note;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: it is busy · restarted: $rs_ok · $rs_ok;")
+        ok "#2671: a refused restart of several does not stop the rest, and the note names it first" ;;
+    *) bad "#2671: a refused restart of several does not stop the rest, and the note names it first" \
+           "...resume restart %3...;✕ cockpit: 2 of 3 restarted, 1 not · the pane was not restarted: ..." "$(bruns)" ;;
+esac
+# Exit 4 may leave tmux stuck, so no other pane is tried, and the note names them.
+printf '%s\n' 'echo "cockpit-tui: resume: $3 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known" >&2' \
+    'exit 4' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+case "$(bruns)" in
+    *"resume restart %2"*) bad "#2671: an exit 4 stops the rest, and the note names those not tried" \
+           "no resume restart %2" "$(bruns)" ;;
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 not known, 2 not tried · the pane showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known · not tried: the pane, the pane;")
+        ok "#2671: an exit 4 stops the rest, and the note names those not tried" ;;
+    *) bad "#2671: an exit 4 stops the rest, and the note names those not tried" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;board --select %1 ...;✕ cockpit: 0 of 3 restarted, 1 not known, 2 not tried · ..." "$(bruns)" ;;
+esac
+# A popup closed half way (TERM to cockpit-board, HUP to the terminal's group, or Ctrl-C's INT):
+# the running restart ignores it and ends, the rest are not tried, the log names them, and the
+# board does not come back. The stub sends the signal to cockpit-board and to itself.
+bdyes=
+for s in TERM HUP INT; do
+    if ! sig_dfl "$s"; then
+        skip_ "#2671: a popup closed during a restart of several, by $s: the suite started with $s ignored"
+        continue
+    fi
+    rm -f "$BD/r1done" "$BD/tui.log"
+    printf '%s\n' "kill -s $s \$PPID \$\$" ": > $(tq "$BD/r1done")" 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+    wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+    case "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(grep -cF 'stopped after 1 of 3: the popup closed. Not tried: the pane, the pane' "$BD/tui.log" 2>/dev/null)" in
+        "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;|done|1") ;;
+        *) bdyes="${bdyes}[$s: $(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(tail -n 1 "$BD/tui.log" 2>/dev/null)]" ;;
+    esac
+done
+rm -f "$BD/rsay" "$BD/r1done"
+is "#2671: a popup closed during a restart of several lets it end and tries no other" "" "$bdyes"
+# One target whose popup closes logs no "Not tried", and bash says nothing of an empty list.
+rm -f "$BD/tui.log"
+printf '%s\n' 'kill -s TERM $PPID $$' 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/rsay"
+case "$(grep -c 'stopped after 1 of 1: the popup closed\.$' "$BD/tui.log" 2>/dev/null)|$(cat "$BD/wout")" in
+    "1|restarting the pane...") ok "#2671: one restart whose popup closes logs nothing not tried" ;;
+    *) bad "#2671: one restart whose popup closes logs nothing not tried" \
+           "1|restarting the pane..." "$(tail -n 1 "$BD/tui.log" 2>/dev/null)|$(cat "$BD/wout")" ;;
+esac
+# Exit 3, a resume that failed with the old claude ended, stops the rest: a claude that cannot
+# start would otherwise end every claude after it.
+printf '%s\n' 'echo "cockpit-tui: resume: $3 did not resume 0b5e7c1a: claude exited with status 1" >&2' 'exit 3' > "$BD/rsay"
+wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+rm -f "$BD/rsay"
+case "$(bruns)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: 0 of 3 restarted, 1 did not resume, 2 not tried · the pane did not resume 0b5e7c1a: claude exited with status 1 · not tried: the pane, the pane;")
+        ok "#2671: a resume of several that failed stops the rest, and the note says it did not resume" ;;
+    *) bad "#2671: a resume of several that failed stops the rest, and the note says it did not resume" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;...;✕ cockpit: 0 of 3 restarted, 1 did not resume, 2 not tried · ..." "$(bruns)" ;;
+esac
+# The same with the terminal gone: cockpit-board runs on a pty whose master end closes, as a
+# closed popup's does, while its first restart runs. The kernel's hangup sends SIGHUP, the restart
+# writes only to cockpit-board's pipe and ends, and the rest are not tried. The board outlives the
+# pty, so the row waits for its log line.
+cat > "$BD/ptyrun.py" <<'BDPTY'
+import os, pty, sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+with open(sys.argv[1], "w") as f:
+    f.write(str(os.getpid()))
+try:
+    while os.read(fd, 1024):
+        pass
+except OSError:
+    pass
+os.waitpid(pid, 0)
+BDPTY
+rm -f "$BD/r1done" "$BD/tui.log" "$BD/ptypid"
+printf '%s\n' "kill -KILL \"\$(cat $(tq "$BD/ptypid"))\"" 'sleep 1' 'echo "a line after the terminal closed"' \
+    ": > $(tq "$BD/r1done")" 'echo "cockpit: $3 restarted"; exit 0' > "$BD/rsay"
+BD_PTY=1 wact 'restart %1 %2 %3' '' "$rseen $rs2 $rs3" >/dev/null
+for _ in $(seq 1 50); do
+    grep -qF 'stopped after' "$BD/tui.log" 2>/dev/null && break
+    sleep 0.2
+done
+case "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(grep -cF 'stopped after 1 of 3: the popup closed. Not tried: the pane, the pane' "$BD/tui.log" 2>/dev/null)" in
+    "board;label %1;label %2;label %3;resume restart %1 --seen $rseen;|done|1")
+        ok "#2671: a terminal closed during a restart of several lets it end and tries no other" ;;
+    *) bad "#2671: a terminal closed during a restart of several lets it end and tries no other" \
+           "board;label %1;label %2;label %3;resume restart %1 ...;|done|1" \
+           "$(bruns)|$([ -e "$BD/r1done" ] && echo done)|$(tail -n 1 "$BD/tui.log" 2>/dev/null)" ;;
+esac
+rm -f "$BD/rsay" "$BD/r1done" "$BD/ptypid" "$BD/ptyrun.py"
+# .expect and .yes must name each target once: another count runs no restart.
+bdyes=
+for w in "$rseen" "$rseen $rs2 $rs3"; do
+    wact 'restart %1 %2' '' "$w" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;label %2;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board named no claude to check;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+is "#2671: an .expect with another count than the targets runs no restart" "" "$bdyes"
+bdyes=
+for w in 'text' 'text;;text' ';'; do
+    printf '%s\n' "$w" > "$BD/yes"
+    wact 'restart %1 %2' '' "$rseen $rs2" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;label %2;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+is "#2671: a .yes with another count than the targets, or no word, runs no restart" "" "$bdyes"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
 'printf x >> %s\nexit 3\n' "$(tq "$BD/bfail")" > "$BD/p/bin/cockpit-tui"
@@ -27155,6 +27501,9 @@ is "a verb carrying a command separator runs nothing"        "" "$(inject 'jump;
 is "a target written as a command substitution runs nothing" "" "$(inject 'jump $(touch @)')"
 is "a verb written as a command substitution runs nothing"   "" "$(inject '$(touch @) %9')"
 is "a third field on the action line runs nothing"           "" "$(inject 'jump %9 extra')"
+is "#2671: a second pane id on a verb other than restart runs nothing" "" "$(inject 'jump %9 %8')"
+wact 'restart %9 %8x' >/dev/null
+is "#2671: a restart target that is not %<digits> runs nothing" "board;" "$(bruns)"
 is "a target that is not %<digits> runs nothing"             "" "$(inject 'jump %9x')"
 is "an upper-case verb runs nothing"                         "" "$(inject 'JUMP %9')"
 is "a verb from a newer binary runs nothing, and says so" "$(pw_unk frobnicate)" \
@@ -31347,6 +31696,133 @@ until_cap "$AMS" "$amsbw" '*A background command may still be running*' ||
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$amsb/act" 2>/dev/null)"
+# #2880: m and R read their question off the board's keys. An account folder whose .claude.json
+# is a FIFO no one writes stalls every read of the account folders, and the board's keys still
+# work: the frame opens at once, esc closes it, ? opens the help, and m says the read still runs.
+# A subshell that opens the FIFO for writing lets each stalled read end with no text, and a plain
+# file with no login takes its place, which leaves the folder out as before.
+amsf="$amsh/.claude-work/.claude.json"
+amsf_stall() { mkdir -p "${amsf%/*}" && rm -f "$amsf" && mkfifo "$amsf"; }
+amsf_free() { [ ! -p "$amsf" ] || ( exec 7<>"$amsf"; rm -f "$amsf"; : > "$amsf" ); }
+amsf_cap() { "$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null; }
+amsf_gone() {                 # <pattern> -> 0 once the board's screen no longer shows it
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        # shellcheck disable=SC2254  # $1 is meant as a glob, not a literal
+        case "$(amsf_cap)" in $1) ;; *) return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
+amsf_asks() {                 # m until the board shows the owner's question, as a read may still end
+    local i
+    for i in $(seq 1 30); do
+        "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+        sleep 0.2
+        case "$(amsf_cap)" in *"A background command may still be running"*) return 0 ;; esac
+    done
+    return 1
+}
+amsf_first() {                # <pattern> -> the board's first screen that shows it
+    local i s
+    for i in $(seq 1 "$POLLS"); do
+        s=$(amsf_cap)
+        # shellcheck disable=SC2254  # $1 is meant as a glob, not a literal
+        case "$s" in $1) printf '%s\n' "$s"; return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
+# #2880: R's refusal comes back from its read as the note, and closes its frame: a pane the
+# account mod bills
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill 2 >/dev/null 2>&1
+amsb=$(mktmpd)
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
+if until_cap "$AMS" "$amsbw" '*not restarted: *the account mod bills it to 2*'; then
+    ok "#2880: R on a pane the account mod bills closes its frame with the refusal its read gave"
+else
+    bad "#2880: R on a pane the account mod bills closes its frame with the refusal its read gave" \
+        "not restarted: ... the account mod bills it to 2" "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill >/dev/null 2>&1
+# The fetch that runs at the stall ends and the next waits on the FIFO, so no fetch redraws the
+# board: the frame shows CHECKING from its own 150 ms, before the header says stale 3 s after the
+# last fetch. That fetch may land up to 1 s before the stall, which leaves CHECKING about 0.8 s,
+# so R gets up to 3 tries, each on a fresh board. Without the frame's own redraw CHECKING waits for
+# the stale age on every try.
+amsf_try() {                  # -> amsfs, the first screen of a fresh board's R that shows CHECKING
+    amsf_free
+    "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+    amsb=$(mktmpd)
+    ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
+    amsf_stall
+    sleep 1
+    "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
+    amsfs=$(amsf_first '*checking the accounts ...*')
+}
+for _ in 1 2 3; do
+    amsf_try
+    case "$amsfs" in '' | *stale*) ;; *) break ;; esac
+done
+case "$amsfs" in
+    '' | *stale*)
+        bad "#2880: R while an account folder gives no answer shows CHECKING at once, before stale" \
+            "checking the accounts ..., and no stale" "$amsfs|$(amsf_cap)" ;;
+    *) ok "#2880: R while an account folder gives no answer shows CHECKING at once, before stale" ;;
+esac
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+if amsf_gone '*checking the accounts*'; then
+    ok "#2880: esc closes that frame while the read still runs"
+else
+    bad "#2880: esc closes that frame while the read still runs" "no checking the accounts" "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" '?'
+if until_cap "$AMS" "$amsbw" '*act on the selected agent*'; then
+    ok "#2880: and the board's keys still work: ? opens its help"
+else
+    bad "#2880: and the board's keys still work: ? opens its help" "act on the selected agent" "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*act on the selected agent*' || :
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+if until_cap "$AMS" "$amsbw" '*still reading the account folders, switch not sent*'; then
+    ok "#2880: m while that read runs starts no other, and says what waits"
+else
+    bad "#2880: m while that read runs starts no other, and says what waits" \
+        "still reading the account folders, switch not sent" "$(amsf_cap)"
+fi
+amsf_free
+if amsf_asks; then
+    ok "#2880: once the read ends, m reads again and shows its question"
+else
+    bad "#2880: once the read ends, m reads again and shows its question" \
+        "A background command may still be running" "$(amsf_cap)"
+fi
+# #2880: a y typed while the question is read is dropped: nobody has read the question yet
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*A background command may still be running*' || :
+amsf_stall
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+until_cap "$AMS" "$amsbw" '*checking the accounts ...*' ||
+    bad "#2880: m while an account folder gives no answer checks the accounts" "checking the accounts ..." "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y '?'
+# the confirm's help shows once the board has read both keys, so the y was read before the free
+until_cap "$AMS" "$amsbw" '*every other key does nothing here*' ||
+    bad "#2880: ? on the frame shows its keys" "every other key does nothing here" "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*every other key does nothing here*' || :
+amsf_free
+if until_cap "$AMS" "$amsbw" '*A background command may still be running*' && [ ! -e "$amsb/act" ]; then
+    ok "#2880: a y typed while m's question is read is dropped: the question shows, nothing is written"
+else
+    bad "#2880: a y typed while m's question is read is dropped: the question shows, nothing is written" \
+        "the question, and no $amsb/act" "$(amsf_cap)|$(cat "$amsb/act" 2>/dev/null)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+amsf_free
+rm -rf "${amsf%/*}"
 mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
@@ -38062,6 +38538,13 @@ if [ "\$1 \${2:-}" = "accounts switch" ]; then
     if [ -n "\${SW_MOD:-}" ]; then
         echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod" >&2; exit 0
     fi
+    # #2671: a line that names the pane and a longer id that starts with it
+    if [ -n "\${SW_LONG:-}" ]; then
+        echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod, as \${3}2 is" >&2; exit 0
+    fi
+    if [ -n "\${SW_LONGNO:-}" ]; then
+        echo "cockpit-tui: accounts: \$3 is running a turn, and its session runs in \${3}2 too" >&2; exit 1
+    fi
     if [ -n "\${SW_LATE:-}" ]; then
         echo "cockpit-tui: accounts: tmux did not answer set-option in 2 s; it may still do it" >&2; exit 4
     fi
@@ -38113,6 +38596,18 @@ case $swo in
         ok "a switch through the account mod comes back as a ✓ note naming the account (#1817)" ;;
     *) bad "a switch through the account mod comes back as a ✓ note naming the account (#1817)" \
            "board --select $SWP --note <file>, then $swmod" "$swo" ;;
+esac
+# #2671: the label takes the place of the pane's whole id only, in the ✓ note and the ✕ one alike:
+# the pane's id followed by a digit, a longer id, stays as it is.
+swlong="✓ cockpit: lbl${SWP#%} is billed to 2 through the account mod, as ${SWP}2 is"
+swlongno="✕ cockpit: not switched: lbl${SWP#%} is running a turn, and its session runs in ${SWP}2 too"
+swo=$(SW_ENV=SW_LONG=1 sw_run)
+swo2=$(SW_ENV=SW_LONGNO=1 sw_run)
+case "$swo|$swo2" in
+    "board --select $SWP --note "*$'\n'"$swlong|board --select $SWP --note "*$'\n'"$swlongno")
+        ok "#2671: a switch's note puts the label for its own pane id, not inside a longer one" ;;
+    *) bad "#2671: a switch's note puts the label for its own pane id, not inside a longer one" \
+           "... $swlong | ... $swlongno" "$swo|$swo2" ;;
 esac
 is "switch %N runs accounts switch on the pane the board named, with the account its tile showed (#1725, #2695)" \
     "accounts switch $SWP --seen main" "$(cat "$SWD/sargv" 2>/dev/null)"

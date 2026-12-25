@@ -669,7 +669,7 @@ fn a_narrow_bound_row_keeps_part_of_the_job_name() {
 fn the_confirm_title_names_the_bound_job() {
     let mut ps = trio();
     ps[1].job = "sweep".into();
-    let title = board::Confirm::open(&board::EXTRAS[0], &ps[1]).unwrap().title;
+    let title = board::Confirm::open(&board::EXTRAS[0], &ps[1]).unwrap().unwrap().title;
     assert!(title.ends_with(" · sweep") && !title.contains("tests"), "{title:?}");
 }
 
