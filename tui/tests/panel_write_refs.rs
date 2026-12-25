@@ -10,7 +10,6 @@ mod fake;
 use cockpit_tui::data::workdir::{Source, WorkDir};
 use cockpit_tui::panel::app::{App, View};
 use cockpit_tui::panel::capture::Capture;
-use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::refs::Ref;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::path::{Path, PathBuf};
@@ -58,13 +57,6 @@ fn cap(path: &Path) -> Capture {
         // a real Claude Code pane: the board has its facts (#1359)
         agent: Some(Default::default()),
         ..Default::default()
-    }
-}
-
-fn write() -> Flow {
-    Flow::Write {
-        draft: "fix it".into(),
-        out: OutType::Auto,
     }
 }
 
