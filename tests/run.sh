@@ -26639,6 +26639,48 @@ fi
 is "#2456: no stand-in sleep outlives the board" "" "$(pids_gone "$FPD/slow.pids" 3 sleep)"
 fi
 
+echo "== cockpit-tui board: the slow-fetch line times each part of the fetch (#2876) =="
+if need_tmux "the board's fetch parts"; then :; else
+# A board in a window of a private server with one agent pane, reading tmux through a stand-in
+# that sleeps 0.7 s before each show-option and runs the real tmux for every call. The fetch's
+# one show-option is its read of the agent list, @cockpit_agents_glob, so the first fetch takes
+# over SLOW_TICK (500 ms), and its line in tui.log names options at 600 ms or more and every other
+# part under 500 ms. The board logs its first rows once in a run, so ticks after them add no
+# second line. The stand-in's sleep is no exec, so it ends with its call.
+FT="cockpit-ft-$$"; SOCKS="$SOCKS $FT"; FTD=$(cd "$(mktmpd)" && pwd -P)
+cat > "$FTD/tmux" <<FTEOF
+#!/bin/sh
+case " \$* " in *" show-option "*) sleep 0.7 ;; esac
+exec "$TMUX_REAL" "\$@"
+FTEOF
+chmod +x "$FTD/tmux"
+"$TMUX_REAL" -L "$FT" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$FTD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+ft_p=$("$TMUX_REAL" -L "$FT" new-window -d -P -F '#{pane_id}' -t t: -n alpha -c "$FTD" \
+    'exec -a claude sleep 3600' 2>/dev/null)
+"$TMUX_REAL" -L "$FT" set -p -t "$ft_p" @panestate running >/dev/null 2>&1
+"$TMUX_REAL" -L "$FT" new-window -d -t t: -c "$FTD" \
+    "env XDG_STATE_HOME=$(tq "$FTD") COCKPIT_LOG=$(tq "$FTD/tui.log") \
+COCKPIT_TMUX=$(tq "$FTD/tmux -L $FT") $(tq "$COCKPIT_TUI_BIN") board" >/dev/null 2>&1
+until_file "$FTD/tui.log" '*board first rows*'
+# two ticks more, for a second first-rows line to show if one came
+sleep 2
+ft_line=$(grep -m1 'board tick' "$FTD/tui.log" 2>/dev/null)
+ft_ms() { printf '%s\n' "$ft_line" | tr ' ' '\n' | sed -n "s/^$1=\([0-9][0-9]*\)ms\$/\1/p"; }
+ft_o=$(ft_ms options)
+is "#2876: the first fetch's line names its option reads at 600 ms or more" "600 ms or more" \
+   "$([ "${ft_o:-0}" -ge 600 ] && echo "600 ms or more" || echo "options '$ft_o' in: $ft_line")"
+ft_big=""
+for ft_k in list-panes accounts rows previews other; do
+    ft_v=$(ft_ms "$ft_k")
+    if [ -z "$ft_v" ] || [ "$ft_v" -ge 500 ]; then ft_big="$ft_big $ft_k='$ft_v'"; fi
+done
+is "#2876: every other part of that fetch, other included, is under 500 ms" "" "$ft_big"
+is "#2876: the board logs its first rows once" "1" \
+   "$(grep -c 'board first rows [0-9][0-9]*ms$' "$FTD/tui.log" 2>/dev/null)"
+"$TMUX_REAL" -L "$FT" kill-server >/dev/null 2>&1
+fi
+
 echo "== cockpit-tui board: a row names its repo beside the branch =="
 if need_tmux "the board's repo beside the branch"; then :; else
 # A board in a window of a private server with one agent pane in the repo rp, on main. At 90

@@ -37,7 +37,12 @@ picker by `tui_log` too. The poller's start (`start_cmd` in `tui/src/poll.rs`, #
 makes the log's folder when it has a line to write, and the board's and the panel's scripts make
 it first with `log_dir`, as they append to it (#2699). Past 1 MiB the binary
 moves it to `tui.log.1` and starts a new one. The board logs a tick only when the fetch
-took over 500 ms or the read started or stopped failing.
+took over 500 ms or the read started or stopped failing. The tick's line ends with the time of
+each part of that fetch in whole ms (#2876): `list-panes=` the pane listing, `options=` the
+reads of the plugin's options, such as the agent list, `accounts=` the account folders and the
+pool, `rows=` every row's process tree, transcript and subagents, `previews=` the screen
+captures, and `other=` the rest of the fetch's time. Once a run, the board logs
+`board first rows <ms>`: the time from its start to the first frame that shows rows.
 
 **The glyphs shift the columns.** `▲ ● ✓ ◆` are East-Asian Ambiguous: a terminal
 with an emoji-preferring fallback draws them two cells wide. The 2-column gutter

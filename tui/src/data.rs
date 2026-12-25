@@ -920,7 +920,10 @@ impl<T> KeptOption<T> {
         let pass = PASS.get();
         let unanswered = pass != 0 && self.unanswered.get() == pass;
         if self.kept.borrow().is_none() && !unanswered {
-            match tmux(&["show-option", "-gqv", self.name]) {
+            let t0 = Instant::now();
+            let read = tmux(&["show-option", "-gqv", self.name]);
+            OPTION_TIME.set(OPTION_TIME.get() + t0.elapsed());
+            match read {
                 Some(read) => *self.kept.borrow_mut() = Some((self.value)(self.name, &read)),
                 None => {
                     self.unanswered.set(pass);
@@ -939,6 +942,8 @@ thread_local! {
     static PASS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// #2371: how many passes this thread has begun, so each pass has a number of its own.
     static PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// #2876: how long this thread's [`KeptOption`] reads have taken, for a fetch's [`Parts`].
+    static OPTION_TIME: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
@@ -2596,6 +2601,51 @@ pub struct Fleet {
     /// #1738: why the agent view cannot poll, `@cockpit_poll_err` (docs/reference/states.md);
     /// "" while it is unset
     pub poll_err: String,
+    /// #2876: how long each part of the read took
+    pub parts: Parts,
+}
+
+/// #2876: how long each part of one board fetch took, for its slow-fetch line in tui.log. An
+/// option read counts in `options` only, wherever in the fetch it ran.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Parts {
+    /// the list-panes read ([`pane_listing`])
+    pub list: Duration,
+    /// the reads of [`KeptOption`]s
+    pub options: Duration,
+    /// the accounts ([`accounts::listed`], the pool read included) and their transcript roots
+    pub accounts: Duration,
+    /// every row's Pane: its process tree, session, transcript and subagents
+    pub rows: Duration,
+    /// the captures the board draws
+    pub previews: Duration,
+}
+
+impl Parts {
+    /// The parts as tui.log prints them, each in whole ms, then `other`: the time of `took`, the
+    /// whole job, that no part names.
+    pub fn line(&self, took: Duration) -> String {
+        let named = self.list + self.options + self.accounts + self.rows + self.previews;
+        format!(
+            "list-panes={}ms options={}ms accounts={}ms rows={}ms previews={}ms other={}ms",
+            self.list.as_millis(),
+            self.options.as_millis(),
+            self.accounts.as_millis(),
+            self.rows.as_millis(),
+            self.previews.as_millis(),
+            took.saturating_sub(named).as_millis()
+        )
+    }
+}
+
+/// #2876: now and this thread's option time so far, for [`spent`].
+fn mark() -> (Instant, Duration) {
+    (Instant::now(), OPTION_TIME.get())
+}
+
+/// #2876: the time since `m` ([`mark`]), less the option reads in it, which [`Parts`] counts apart.
+fn spent((t0, o0): (Instant, Duration)) -> Duration {
+    t0.elapsed().saturating_sub(OPTION_TIME.get().saturating_sub(o0))
 }
 
 /// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
@@ -2603,9 +2653,10 @@ pub struct Fleet {
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
 /// waits for the git scans it starts ([`fill_git_at`]): the board passes none, as its next read
-/// takes what lands.
+/// takes what lands. The fleet holds how long each part took ([`Parts`]), its previews none.
 pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
+    let (start, mut parts) = (mark(), Parts::default());
     let rows = pane_listing("fleet listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Tmux(err) => ReadFail::Call {
             word: "list-panes".into(),
@@ -2613,6 +2664,7 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
         },
         e => ReadFail::Listing(listing_why(e)),
     })?;
+    parts.list = spent(start);
     let mut sessions = std::collections::BTreeSet::new();
     // #1738: the global every row holds; none with no row
     let mut poll_err = "";
@@ -2620,8 +2672,11 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let (mut ps, mut dirs) = (vec![], vec![]);
     // read once at each fetch, for every pane's name and transcript, so a folder made while the
     // board runs is named at the next (#1814)
+    let at = mark();
     let accounts = accounts::listed();
     let roots = transcript::roots(&accounts);
+    parts.accounts = spent(at);
+    let at = mark();
     for l in &rows {
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
@@ -2655,15 +2710,18 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
         fill_subs(&mut p, &f, &roots);
         ps.push(p);
     }
+    parts.rows = spent(at);
     skipped_rows("fleet list-panes", skipped);
     // #492: the answer comes later, from a thread of its own; this fetch never waits on it
     agents::flush();
     fill_git(&mut ps, &dirs, wait);
     ps.sort_by_key(|p| p.state);
+    parts.options = OPTION_TIME.get().saturating_sub(start.1);
     Ok(Fleet {
         panes: ps,
         sessions,
         poll_err: poll_err.to_string(),
+        parts,
     })
 }
 
@@ -4374,6 +4432,22 @@ mod tests {
     use serde_json::Value;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc;
+
+    /// #2876: each part in whole ms, and other the time of the job no part names, none past it.
+    #[test]
+    fn parts_line_names_each_part_and_the_rest_as_other() {
+        let ms = Duration::from_millis;
+        let p = Parts {
+            list: ms(12),
+            options: ms(701),
+            accounts: ms(3),
+            rows: ms(40),
+            previews: ms(5),
+        };
+        let line = "list-panes=12ms options=701ms accounts=3ms rows=40ms previews=5ms other=239ms";
+        assert_eq!(p.line(ms(1000)), line);
+        assert!(p.line(ms(700)).ends_with(" other=0ms"), "{}", p.line(ms(700)));
+    }
 
     /// #2646: a loaded mark names its claude after `loaded `; a held mark, or any other, names none.
     #[test]

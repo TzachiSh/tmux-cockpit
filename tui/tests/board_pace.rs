@@ -4,7 +4,7 @@
 //! No tmux and no sleep: every instant is an offset from one `Instant::now()`.
 use cockpit_tui::board::{self, Ask, Gone, Inbox, Job, Kind, PUSH_GAP, Pace, Reads, Sched};
 use cockpit_tui::board::{Snapshot, TICK, Turn, Want};
-use cockpit_tui::data::{ReadFail, TmuxError};
+use cockpit_tui::data::{Parts, ReadFail, TmuxError};
 use ratatui::layout::Rect;
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -312,6 +312,7 @@ fn snap_of(fresh: bool, fail: Option<ReadFail>) -> Snapshot {
         panes,
         pvs,
         took: ms(40),
+        parts: Parts::default(),
         fail,
         sessions,
         poll_err: String::new(),
@@ -362,6 +363,6 @@ fn a_capture_drained_with_a_slow_fetch_does_not_hide_it() {
     let t = Instant::now();
     let rest = [snap(false, true, 3)].into_iter();
     let d = board::drain(snap(true, true, 900), rest, &mut Reads::new(t), t);
-    assert_eq!(d.fetched, Some(ms(900)));
+    assert_eq!(d.fetched, Some((ms(900), Parts::default())));
     assert!(!d.snap.fresh, "the newest snapshot is the one drawn");
 }
