@@ -205,6 +205,46 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     assert_eq!(list.lines().count(), 1);
 }
 
+/// A save that cannot be written leaves the good save as it was, and the list still offers it.
+/// The folder stays writable, so a save that took the good one out first would lose it here: the
+/// write itself fails, a file-size limit of 0 with SIGXFSZ ignored, as tests/run.sh's feed row
+/// does. The limit holds for root too.
+#[test]
+fn a_save_that_cannot_be_written_leaves_the_good_save_whole() {
+    let Some(r) = Rig::start("unwritten") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let good = r.layout(&["save"]);
+    assert!(good.status.success(), "{}", text(&good.stderr));
+    let file = r.saves().remove(0);
+    let name = file.file_name().unwrap().to_string_lossy().into_owned();
+    let bytes = std::fs::read(&file).unwrap();
+    // another layout, so the next save is no `same as`
+    r.tmux(&["rename-window", "-t", "alpha", "renamed"]);
+    let failed = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -f 0; trap '' XFSZ; exec \"$@\"",
+            "sh",
+            env!("CARGO_BIN_EXE_cockpit-tui"),
+        ])
+        .args(["layout", "save"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stdout));
+    let said = text(&failed.stderr);
+    assert!(said.contains("cockpit-tui: layout: cannot write "), "{said}");
+    assert_eq!(r.saves(), vec![file.clone()], "no new save and no temp file left");
+    assert_eq!(std::fs::read(&file).unwrap(), bytes, "the good save, byte for byte");
+    let list = text(&r.layout(&["list"]).stdout);
+    assert!(list.starts_with(&format!("{name}\tmanual\t")), "{list}");
+    assert_eq!(list.lines().count(), 1, "{list}");
+}
+
 /// #1691: tmux names this pane claude by its argv0, but the foreground job is another agent, one
 /// on the agent list, started with a flag that a save keeps for Claude Code. Its argv is not
 /// saved as Claude Code's: the pane has a reason in place of its flags.
