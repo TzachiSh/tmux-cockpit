@@ -31636,16 +31636,44 @@ amsf_asks() {                 # m until the board shows the owner's question, as
     done
     return 1
 }
+amsf_first() {                # <pattern> -> the board's first screen that shows it
+    local i s
+    for i in $(seq 1 "$POLLS"); do
+        s=$(amsf_cap)
+        # shellcheck disable=SC2254  # $1 is meant as a glob, not a literal
+        case "$s" in $1) printf '%s\n' "$s"; return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
+# #2880: R's refusal comes back from its read as the note, and closes its frame: a pane the
+# account mod bills
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill 2 >/dev/null 2>&1
+amsb=$(mktmpd)
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
+if until_cap "$AMS" "$amsbw" '*not restarted: *'; then
+    ok "#2880: R on a pane the account mod bills closes its frame with the refusal its read gave"
+else
+    bad "#2880: R on a pane the account mod bills closes its frame with the refusal its read gave" \
+        "not restarted: " "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill >/dev/null 2>&1
 amsb=$(mktmpd)
 ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
 amsf_stall
+# the fetch that runs now ends and the next waits on the FIFO, so no fetch redraws the board: the
+# frame shows CHECKING from its own 150 ms, before the header says stale 3 s after the last fetch
+sleep 1
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
-if until_cap "$AMS" "$amsbw" '*checking the accounts ...*'; then
-    ok "#2880: R while an account folder gives no answer opens its frame at once, checking the accounts"
-else
-    bad "#2880: R while an account folder gives no answer opens its frame at once, checking the accounts" \
-        "checking the accounts ..." "$(amsf_cap)"
-fi
+amsfs=$(amsf_first '*checking the accounts ...*')
+case "$amsfs" in
+    '' | *stale*)
+        bad "#2880: R while an account folder gives no answer shows CHECKING at once, before stale" \
+            "checking the accounts ..., and no stale" "$amsfs|$(amsf_cap)" ;;
+    *) ok "#2880: R while an account folder gives no answer shows CHECKING at once, before stale" ;;
+esac
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
 if amsf_gone '*checking the accounts*'; then
     ok "#2880: esc closes that frame while the read still runs"
@@ -31681,8 +31709,12 @@ amsf_stall
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
 until_cap "$AMS" "$amsbw" '*checking the accounts ...*' ||
     bad "#2880: m while an account folder gives no answer checks the accounts" "checking the accounts ..." "$(amsf_cap)"
-"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
-sleep 0.3
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y '?'
+# the confirm's help shows once the board has read both keys, so the y was read before the free
+until_cap "$AMS" "$amsbw" '*every other key does nothing here*' ||
+    bad "#2880: ? on the frame shows its keys" "every other key does nothing here" "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*every other key does nothing here*' || :
 amsf_free
 if until_cap "$AMS" "$amsbw" '*A background command may still be running*' && [ ! -e "$amsb/act" ]; then
     ok "#2880: a y typed while m's question is read is dropped: the question shows, nothing is written"

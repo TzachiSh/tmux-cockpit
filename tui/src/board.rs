@@ -172,6 +172,11 @@ pub fn too_small(area: Rect) -> bool {
 }
 
 pub fn render(f: &mut Frame, area: Rect, v: &View) {
+    // #2880: a confirm whose question is still read shows once its read has run SHOWN_AFTER
+    let v = &View {
+        confirm: v.confirm.filter(|c| c.shown(Instant::now())),
+        ..*v
+    };
     // below either floor every tile fails its own size guard and the board is a
     // blank rectangle with nothing saying why
     if area.width < MIN_BOARD_W {
@@ -3983,8 +3988,7 @@ pub fn at_once(e: &Extra, p: &Pane) -> Exit {
 pub type Asked = Result<Option<ConfirmAsk>, String>;
 
 /// #2880: runs `job`, a confirm's reads, on a thread of its own and sends what it gives, with
-/// `seq`, on `tx`. One run may read several panes for one confirm. A read that never ends holds
-/// its thread alone.
+/// `seq`, on `tx`. A read that never ends holds its thread alone.
 pub fn read_on_thread(seq: u64, job: impl FnOnce() -> Asked + Send + 'static, tx: Sender<(u64, Asked)>) {
     std::thread::spawn(move || {
         let _ = tx.send((seq, job()));
@@ -4976,7 +4980,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 never: reads.good.is_none(),
                 cause: reads.fail.as_ref(),
                 list: list.then_some(&nav),
-                confirm: confirm.as_ref().filter(|c| c.shown(now)),
+                confirm: confirm.as_ref(),
                 poll_err: &poll_err,
             };
             // size() errno can name its tput fallback rather than the terminal,

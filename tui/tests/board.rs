@@ -2936,6 +2936,34 @@ fn a_confirm_read_off_the_key_loop_fills_once_its_answer_lands() {
     assert_eq!(c, None);
 }
 
+/// #2880: the board draws a confirm whose question is still read only from SHOWN_AFTER on: a read
+/// pressed just now draws no frame and keeps the board's footer; one that has run SHOWN_AFTER draws
+/// the frame with CHECKING, and its footer has no `y`.
+#[test]
+fn a_confirm_still_read_is_drawn_from_shown_after_on() {
+    use std::time::{Duration, Instant};
+    let th = Theme::fixed();
+    let ps = named();
+    let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
+    let p = id(&ps, "%3");
+    let at = |since: Instant| {
+        let c = board::Confirm::reading(board::extra('m').unwrap(), &p, 1, since);
+        let v = confirm_view(&ps, &th, &nav, &c);
+        draw(76, 24, |f| board::render(f, f.area(), &v))
+    };
+    let now = at(Instant::now() + Duration::from_secs(5));
+    assert!(
+        !now.contains(board::CHECKING) && !now.contains("n back"),
+        "pressed just now: no frame\n{now}"
+    );
+    let ran = at(Instant::now().checked_sub(board::SHOWN_AFTER).unwrap());
+    assert!(
+        ran.contains(board::CHECKING) && ran.contains("n back"),
+        "at SHOWN_AFTER: the frame\n{ran}"
+    );
+    assert!(!ran.contains("y switch"), "no y while it reads\n{ran}");
+}
+
 /// `.expect` follows `.text`'s rules: control characters out (here `\t` and
 /// `\n` too, as it is one line), a size cap that refuses rather than cuts,
 /// created fresh, never through a symlink, mode 0600.
