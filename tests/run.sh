@@ -39746,7 +39746,10 @@ br_cur() { git -C "$1" branch --show-current; }
 echo "== tmux-branch (#246): the popup's keys switch, track, create and refuse =="
 if need_tmux "branch popup keys"; then :; else
 BRR=$(mktmpd); BRM=$(mktmpd); br_repo "$BRR" "$BRM"
-BRW=$(mktmpd); rm -rf "$BRW"; git -C "$BRR" worktree add -q "$BRW" held >/dev/null 2>&1
+# The held branch's row ends with its worktree folder's name, and the filter reads the whole row,
+# ignoring case: a random name that held "olD" matched the filter "old", and ↵ went to the held
+# worktree. So the worktree gets a fixed name, inside a temp folder of its own.
+BRWD=$(mktmpd); BRW=$BRWD/wt; git -C "$BRR" worktree add -q "$BRW" held >/dev/null 2>&1
 BRS="cockpit-br246-$$"; SOCKS="$SOCKS $BRS"
 # A tmux that logs its argv, first on the panes' PATH: a name in any argument the
 # script gives tmux shows up here, which a #(...) racing the check cannot hide.
@@ -39809,6 +39812,8 @@ br_run() {                    # br_run <row>: the script's picker drawn, the lis
 # The filter's frame: the typed text and the count drawn for it, "<sel>/<k> of <n>", or
 # "0/0" when nothing matches: the picker draws text and count in one frame, so the count is
 # the row's own check that the filter matched as it needs, a branch for ↵, none for alt-↵.
+# A row that presses ↵ waits for one match ($BR1), as the default takes any count.
+BR1='1/1 of [0-9]'
 br_filter() { br_type "$1" && br_wait "*branch> $1▏*${2:-[0-9] of [0-9]}*"; }
 br_done() { br_wait "*BRDONE$brn=[0-9]*"; }
 br_type() {
@@ -39821,12 +39826,12 @@ br_key() {
 }
 br_cap()  { "$TMUX_REAL" -L "$BRS" capture-pane -p -J -t "$BRP"; }
 
-if br_run "↵ on a local branch switches to it" && br_filter old && br_key Enter && br_done; then
+if br_run "↵ on a local branch switches to it" && br_filter old "$BR1" && br_key Enter && br_done; then
     is "$BRL" "old" "$(br_cur "$BRR")"
 fi
 git -C "$BRR" switch -q main
 
-if br_run "↵ on a remote-only branch creates a local one" && br_filter only-remote &&
+if br_run "↵ on a remote-only branch creates a local one" && br_filter only-remote "$BR1" &&
     br_key Enter && br_done; then
     is "$BRL" "only-remote" "$(br_cur "$BRR")"
     is "and it tracks the remote" "origin/only-remote" \
@@ -39840,7 +39845,7 @@ if br_run "alt-↵ creates the branch named by the filter" && br_filter newbr 0/
 fi
 git -C "$BRR" switch -q main
 
-if br_run "a branch held by another worktree wears ⑂" && br_filter held; then
+if br_run "a branch held by another worktree wears ⑂" && br_filter held "$BR1"; then
     case "$(br_cap)" in
         *⑂*) ok "$BRL" ;;
         *) bad "$BRL" "a ⑂ mark" "$(br_cap | sed -n 1,6p)" ;;
@@ -39862,7 +39867,7 @@ fi
 
 # A name made of shell syntax: printed as itself, handled as itself.
 BRH='feat/$(touch${IFS}x);`id`'
-if br_run "a branch named with shell syntax is drawn exactly" && br_filter 'feat/'; then
+if br_run "a branch named with shell syntax is drawn exactly" && br_filter 'feat/' "$BR1"; then
     case "$(br_cap)" in
         *'feat/$(touch${IFS}x);`id`'*) ok "$BRL" ;;
         *) bad "$BRL" "$BRH" "$(br_cap | sed -n 1,5p)" ;;
@@ -39880,7 +39885,7 @@ git -C "$BRR" switch -q main
 # popup and git's "Switched to" line are drawn by the pane itself, so the proof is
 # that the literal survives to the screen and no #(...) ran.
 BRF='#(touch${IFS}F)#{pid}'
-if br_run "a #( ) #{ } branch name is drawn exactly" && br_filter '#{pid}'; then
+if br_run "a #( ) #{ } branch name is drawn exactly" && br_filter '#{pid}' "$BR1"; then
     case "$(br_cap)" in
         *'#(touch${IFS}F)#{pid}'*) ok "$BRL" ;;
         *) bad "$BRL" "$BRF" "$(br_cap | sed -n 1,5p)" ;;
@@ -39908,7 +39913,7 @@ git -C "$BRR" switch -q main
 # git's own refusal is the popup's ✕ note, verbatim, and the picker stays (#228):
 # no [any key] screen in between.
 echo dirty > "$BRR/a"
-if br_run "a refused switch is git's wording on the ✕ note" && br_filter conf && br_key Enter &&
+if br_run "a refused switch is git's wording on the ✕ note" && br_filter conf "$BR1" && br_key Enter &&
     br_wait '*✕*overwritten*'; then
     ok "$BRL"
     case "$(br_cap)" in
@@ -39932,7 +39937,7 @@ fi
 "$TMUX_REAL" -L "$BRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$BRS" kill-server >/dev/null 2>&1
 git -C "$BRR" worktree remove --force "$BRW" >/dev/null 2>&1
-rm -rf "$BRR" "$BRM" "$BRW"
+rm -rf "$BRR" "$BRM" "$BRWD"
 fi
 
 echo "== tmux-branch (#246, #1271): an answer on stdout is refused, never acted on =="
