@@ -133,7 +133,7 @@ from `switch track create`, one line, a name `git check-ref-format --branch` acc
 and for `switch`/`track` a ref that exists under `refs/heads` or `refs/remotes`. The
 switch runs through `gitsafe::git_write`: the `gitsafe` flags but the protocol pins (a
 switch may lazy-fetch a partial clone's blobs), every filter driver the repo names
-blanked, a repo whose driver name holds `=` or is not valid UTF-8 refused,
+blanked, a repo whose driver name holds `=` refused,
 no submodule checked out (`-c submodule.recurse=false`, since a submodule's own
 config names drivers no blanking reads), the inherited `GIT_DIR` and its kin
 unset, and no prompt on the popup's terminal. Git's own refusal (a dirty tree) is the
