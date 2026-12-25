@@ -122,15 +122,17 @@ fn ci(s: &str, i: usize, pat: &str) -> Option<usize> {
     Some(j)
 }
 
-/// #2875: `cockpit-tui panel-claude %N [<seen>]`, the panel's test of the claude it pastes into.
-/// Without `seen`, as the panel opens: when the pane runs a claude with a session id that is the
-/// one its hooks named in `@cockpit_claude_pid` ([`runs_named`](crate::data::runs_named)), it
-/// prints `<that name> <claude id>` ([`claude_id`](crate::data::claude_id)), else nothing, and
-/// the panel keeps its checks of the command and the folder. With `seen`, that line, at the send:
-/// exit 0 when the pane runs the same claude in the same session and that claude has its terminal
-/// ([`in_front`](crate::data::in_front)), whatever its folder or command now, else 1 with why: a
-/// new session of the same claude, as `/clear` starts, another claude, or one with a shell in front.
-/// 4 for a pane that is gone, 3 when tmux did not answer, with why on stderr, 2 for a usage error.
+/// #2875: `cockpit-tui panel-claude %N [<seen>]`, the panel's test of the claude it pastes into,
+/// off one read of the pane: its process, `@cockpit_claude_pid` and `@cockpit_session`, read again
+/// when tmux cut it. Without `seen`, as the panel opens: when the pane holds a session id and its
+/// tree's claude is the one its hooks named ([`runs_named`](crate::data::runs_named)), it prints
+/// `<that name> <claude id>` ([`claude_id_of`](crate::data::claude_id_of)), else nothing, and the
+/// panel keeps its checks of the command and the folder. With `seen`, that line, at the send: exit 0
+/// when the pane runs the same claude in the same session and that claude is in front of its
+/// terminal ([`in_front`](crate::data::in_front)), whatever its folder now, else 1 with why: a new
+/// session of the same claude, as `/clear` starts, another claude, or another program in front.
+/// 4 for a pane that is gone, 3 when tmux did not answer the read, with why on stderr, 2 for a
+/// usage error.
 pub fn claude_main(args: &[String]) -> i32 {
     let (pane, seen) = match args {
         [p] => (p, None),
@@ -140,33 +142,38 @@ pub fn claude_main(args: &[String]) -> i32 {
     if !crate::board::is_pane_id(pane) {
         return claude_usage();
     }
-    let named = match crate::layout::pane_read("panel read", pane, "#{@cockpit_claude_pid}") {
-        Ok(Some(n)) => n,
-        Ok(None) => return 4,
-        Err(said) => {
-            crate::out::err_line(format_args!(
-                "cockpit-tui: panel-claude: tmux did not say which claude {pane} runs: {said}"
-            ));
-            return 3;
-        }
+    let unread = |why: &str| {
+        crate::out::err_line(format_args!(
+            "cockpit-tui: panel-claude: tmux did not say which claude {pane} runs: {why}"
+        ));
+        3
     };
-    let now = crate::data::agent_at(pane, &[])
-        .map(|(p, _, _)| p)
-        .filter(|p| crate::board::is_session_id(&p.sess))
-        // the claude in the pane's tree, not tmux's foreground command, which can name another
-        .filter(|p| !named.is_empty() && crate::data::runs_named(&p.pid, &named) == Some(true))
-        .map(|p| format!("{named} {}", crate::data::claude_id(&p)));
+    let read = match crate::layout::pane_read(
+        "panel read",
+        pane,
+        "#{pane_pid}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_session}",
+    ) {
+        Ok(Some(r)) => r,
+        Ok(None) => return 4,
+        Err(said) => return unread(&said),
+    };
+    let mut f = read.split('\u{1f}');
+    let (Some(pid), Some(named), Some(sess), None) = (f.next(), f.next(), f.next(), f.next()) else {
+        return unread("its answer does not hold three fields");
+    };
+    let now = (crate::board::is_session_id(sess) && !named.is_empty() && crate::data::runs_named(pid, named) == Some(true))
+        .then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)));
     let Some(seen) = seen else {
         crate::out::line(now.as_deref().unwrap_or(""));
         return 0;
     };
     if now.as_deref() == Some(seen) {
-        // the same claude, but text pasted while a shell is in front of it would run there
-        let pid = crate::data::agents::split_key(&named).map_or("", |(p, _)| p);
-        return match crate::data::in_front(pid) {
+        // the same claude, but text pasted while another program is in front would go there
+        let claude = crate::data::agents::split_key(named).map_or("", |(p, _)| p);
+        return match crate::data::in_front(claude) {
             Some(true) => 0,
             Some(false) => {
-                crate::out::line("its claude is stopped or in the background, with another program in front of it");
+                crate::out::line("another program is in front of its claude, as a shell after ^Z or a program the claude opened");
                 1
             }
             None => {

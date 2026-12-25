@@ -20455,7 +20455,7 @@ else
         "tmux-open-path: a HUP while the click picker's viewer runs leaves neither file" \
         "held|129|" 'tui view*' tmux-open-path --pick c1 %1
     is "cockpit-panel: a HUP to the group while its binary runs ends it by that signal, dir gone" \
-        "held|129|" "$(xt_run HUP 'tui panel*' cockpit-panel -p %1 -c c0)"
+        "held|129|" "$(xt_run HUP 'tui panel %*' cockpit-panel -p %1 -c c0)"
     is "cockpit-board: a HUP to the group while its binary runs ends it by that signal, dir gone" \
         "held|129|" "$(xt_run HUP 'tui board*' cockpit-board -c c0)"
     # A HUP or a TERM to the board alone while its binary runs: its trap waits for the binary,
@@ -20511,7 +20511,7 @@ else
         xt_is INT "tui-fetch: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'curl *' "$XT/caller" "$DIR/scripts/tui-fetch"
     xt_is INT "cockpit-panel: a group Ctrl-C stops the bash that runs it, after its cleanup" \
-        "held|130|" 'tui panel*' "$XT/caller" "$DIR/scripts/cockpit-panel" -p %1 -c c0
+        "held|130|" 'tui panel %*' "$XT/caller" "$DIR/scripts/cockpit-panel" -p %1 -c c0
     xt_is INT "cockpit-board: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'tui board*' "$XT/caller" "$DIR/scripts/cockpit-board" -c c0
     xt_box HUP "bootstrap.sh: a HUP to the group while it downloads tmux leaves no build dir" \
@@ -25385,7 +25385,7 @@ XS="cockpit-xs-$$"; SOCKS="$SOCKS $XS"; XD=$(mktmpd); XSH="$XD/home/.local/state
 # its add, and refuses to add when it cannot tell (#2585). So is its workdir, the pane's folder
 # (#2467).
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n%s\n'\
-'case "$1" in board|panel) ;; *) exit 1 ;; esac\necho XS-ERR >&2\n%s\n' \
+'case "$1" in board|panel) ;; panel-claude) exit 0 ;; *) exit 1 ;; esac\necho XS-ERR >&2\n%s\n' \
     "case \"\$1\" in nested-repos|workdir) exec $(tq "$COCKPIT_TUI_BIN") \"\$@\" ;; esac" \
     "printf 'D=[%s]' \"\${COCKPIT_PANEL_DROPPED:-}\" > $(tq "$XD/ran")" > "$XD/bin"
 chmod +x "$XD/bin"
@@ -28410,10 +28410,11 @@ is "s, after its confirm, sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
 
 # #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
-# a claude its hooks named pastes into that claude in the same session, whatever its folder or
-# its foreground command by the send. The target is such a claude: a python named claude, as its
-# process and its argv name it, working in the folder its @cockpit_dir declares. Once the file it
-# is given appears, it hands the terminal to a sleep of its own, so tmux names that command.
+# a claude its hooks named pastes into that claude in the same session while it is in front of
+# its terminal, whatever its folder by the send. The target is such a claude: a python named
+# claude, as its process and its argv name it, working in the folder its @cockpit_dir declares.
+# Once the file it is given appears, it hands the terminal to a sleep of its own, as a claude
+# that opened an editor does, and the send then pastes nothing.
 PNF1=$(mktmpd); PNF2=$(mktmpd)
 mkdir -p "$PND/tgt"; ln -s "$(command -v python3)" "$PND/tgt/claude"
 printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
@@ -28454,10 +28455,10 @@ pn_hooked_go "$PND/flip-b"
 until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: the claude hands its terminal to a sleep" "sleep" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-pn_insert >/dev/null
-until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: i pastes into that claude while tmux names another foreground command" "1" \
-    "$(pn_count "$PNA" 'panel says hi')"
+PNL=$(pn_insert)
+PNY="another program is in front of its claude, as a shell after ^Z or a program the claude opened"
+is "#2875: a program the claude opened in front of it gets nothing, and the log says why" \
+    "0|paste, 13 chars, same claude: $PNY; nothing sent" "$(pn_count "$PNA" 'panel says hi')|$PNL"
 pn_hooked_go "$PND/flip-c"
 pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
 PNL=$(pn_insert)
@@ -28500,7 +28501,8 @@ until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_comman
     bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
 PNL=$(pn_insert)
-PNY="its claude is stopped or in the background, with another program in front of it; nothing sent"
+PNY="another program is in front of its claude, as a shell after ^Z or a program the claude opened"
+PNY="$PNY; nothing sent"
 is "#2875: the same claude stopped with a shell in front gets nothing, and the log says why" \
     "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
 # A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
@@ -28532,6 +28534,36 @@ PNL=$(pn_insert)
 PNY="cockpit-tui panel-claude took over 3 s for the pane $PNA; nothing sent"
 is "#2875: a test past its bound refuses the send with its own words" \
     "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+# A board at TUI_MIN built before panel-claude answers it as an unknown screen, exit 2: the panel
+# does not open, and says what to do, as for workdir's status 5. One whose read of the pane tmux
+# did not answer, exit 3, says so in its own words.
+pn_note() {                   # <panel-claude's answer: exit status> -> the panel's note
+    local t
+    printf '%s\n' '#!/bin/sh' \
+        "[ \"\$1\" = panel-claude ] && { echo 'cockpit-tui: unknown screen panel-claude' >&2; exit $1; }" \
+        "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/oldtui"
+    chmod +x "$PND/oldtui"
+    rm -f "$PND/note"
+    t=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
+    "$TMUX_REAL" -L "$PN" new-window -d -t t: "$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/oldtui") \
+COCKPIT_PANEL_NOTE=$(tq "$PND/note") $(tq "$DIR/scripts/cockpit-panel") -p $t -c pn-client"
+    until_out '?*' cat "$PND/note"
+    printf '%s|%s' "$t" "$(cat "$PND/note" 2>/dev/null)"
+}
+PNN=$(pn_note 2)
+case "${PNN#*|}" in
+    *"panel-claude did not answer as the plugin needs for the pane ${PNN%%|*}: cockpit-tui is older than the plugin: run make tui"*)
+        ok "#2875: a board without panel-claude: the panel does not open, and names the fix" ;;
+    *) bad "#2875: a board without panel-claude: the panel does not open, and names the fix" \
+        "... did not answer as the plugin needs ...: cockpit-tui is older than the plugin: run make tui" "$PNN" ;;
+esac
+PNN=$(pn_note 3)
+case "${PNN#*|}" in
+    *"tmux did not say which claude the pane ${PNN%%|*} runs"*)
+        ok "#2875: a pane read tmux did not answer: the panel does not open, and says so" ;;
+    *) bad "#2875: a pane read tmux did not answer: the panel does not open, and says so" \
+        "... tmux did not say which claude the pane ... runs" "$PNN" ;;
+esac
 # a pane whose claude no hooks named keeps the folder check of #1344
 pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
 pn_go 'exec cat' 'say hi' pn_plain ||
@@ -28794,6 +28826,8 @@ PNREC
 cat > "$PND/p/bin/cockpit-tui" <<PNSTUB
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+# #2875: no claude its hooks named, so the panel keeps its checks of the command and the folder
+[ "\$1" != panel-claude ] || exit 0
 # label (#1407): a fixed lbl<N>, the pane the wrapper asked about
 [ "\$1" = label ] && { printf 'lbl%s\n' "\${2#%}"; exit 0; }
 # workdir (#2467): the block's folder, without a tmux read, since the tmux here only records
@@ -29151,6 +29185,7 @@ done
 { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   # the pane's folder is the board's own answer (#2467)
   printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '[ "$1" != panel-claude ] || exit 0\n'
   printf 'printf "[%%s]" "${COCKPIT_PANEL_KEY-unset}" > %s\n' "$(tq "$PHD/pkey")"
 } > "$PHD/keytui"; chmod +x "$PHD/keytui"
 ph_pkey() {                   # [env words] -> [the COCKPIT_PANEL_KEY the binary got]
@@ -38475,6 +38510,7 @@ GP="cockpit-gp-$$"; SOCKS="$SOCKS $GP"; GPD=$(mktmpd)
   # the pane's folder is the board's own answer (#2467)
   printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
   printf '[ "$1" = label ] && exit 1\n'
+  printf '[ "$1" != panel-claude ] || exit 0\n'
   printf 'printf "[%%s] D=[%%s]" "${COCKPIT_GLYPHS:-}" "${COCKPIT_PANEL_DROPPED:-}" > %s\n' \
     "$(tq "$GPD/g")"; } > "$GPD/bin"; chmod +x "$GPD/bin"
 "$TMUX_REAL" -L "$GP" -f /dev/null new-session -d -s t -x 100 -y 30 \
@@ -38648,6 +38684,7 @@ GE="cockpit-ge-$$"; SOCKS="$SOCKS $GE"; GED=$(mktmpd)
 { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   # the pane's folder is the board's own answer (#2467)
   printf '[ "$1" = workdir ] && exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '[ "$1" != panel-claude ] || exit 0\n'
   printf 'printf "[%%s]" "${COCKPIT_PANEL_EFFORT-unset}" > %s\n' "$(tq "$GED/e")"; } > "$GED/bin"
 chmod +x "$GED/bin"
 "$TMUX_REAL" -L "$GE" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$GED" 'exec sleep 3600' \
@@ -38680,7 +38717,7 @@ LH="cockpit-lh-$$"; SOCKS="$SOCKS $LH"; LHD=$(mktmpd)
 { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   # the pane's folder is the board's own answer (#2467)
   printf '[ "$1" != workdir ] || exec %s workdir "$2"\n' "$(tq "$COCKPIT_TUI_BIN")"
-  printf 'case "$1" in label) exec sleep 300 ;; panel) ;; *) exit 1 ;; esac\n'
+  printf 'case "$1" in label) exec sleep 300 ;; panel) ;; panel-claude) exit 0 ;; *) exit 1 ;; esac\n'
   printf 'printf "D=[%%s]" "${COCKPIT_PANEL_DROPPED:-}" > %s\n' "$(tq "$LHD/d")"; } > "$LHD/bin"
 chmod +x "$LHD/bin"
 "$TMUX_REAL" -L "$LH" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$LHD" 'exec sleep 3600' \
@@ -51762,6 +51799,7 @@ cat > "$PGD/tui" <<PGSTUB
 case \$1 in
 workdir) [ -e "$PGD/wd" ] || exec $(tq "$COCKPIT_TUI_BIN") workdir "\$2"; cat "$PGD/wd"; exit 0 ;;
 panel) printf '%s\n' "\$*" >> "$PGD/bargv" ;;
+panel-claude) exit 0 ;;
 *) exit 2 ;;
 esac
 cat "$PGD/cmd" > "\$COCKPIT_ACTION.cmd"
@@ -51838,9 +51876,13 @@ rm -f "$PGD/cdto"
 cp "$PGD/cmd-cat" "$PGD/cmd"
 : > "$PGD/state/tmux-cockpit/panel/$pgs-9999.state"
 : > "$PGD/state/tmux-cockpit/panel/$pgs-9999.wd"
+# #2875: and the claude kept beside it, and any server's over a day old
+: > "$PGD/state/tmux-cockpit/panel/$pgs-9999.claude"
+: > "$PGD/state/tmux-cockpit/panel/1-1.claude"
+touch -d '2 days ago' "$PGD/state/tmux-cockpit/panel/1-1.claude"
 printf '%s' "$PGD/a" > "$PGD/wd"; pg_run "$pgt" >/dev/null
-is "a gone pane's hidden state and its folder are both swept" "" \
-   "$(ls "$PGD/state/tmux-cockpit/panel" | grep '9999')"
+is "a gone pane's hidden state, its folder and its claude are swept, and a day-old claude" "" \
+   "$(ls "$PGD/state/tmux-cockpit/panel" | grep -e '9999' -e '^1-1\.')"
 # #2247: the folder is the pane's work folder, the one the board shows (pane_workdir). The board's
 # own workdir answers a shell pane's @cockpit_dir, not its cwd (#2467).
 rm -f "$PGD/wd"; touch "$PGD/hide"

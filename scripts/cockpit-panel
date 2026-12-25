@@ -109,7 +109,7 @@ spid=$(tmux display -p '#{pid}' 2>/dev/null) saved='' dropped=''
 case "$spid" in ''|*[!0-9]*) ;; *) saved="$HDIR/$spid-${PANE#%}.state" ;; esac
 if [ -n "$saved" ] && [ -d "$HDIR" ]; then
     # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it
-    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' \) -mmin +1440 \
+    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' \) -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
     # This server's other panes: one that is gone can never be brought back.
     for s in "$HDIR/$spid-"*.state; do
@@ -262,15 +262,23 @@ claude_ask() {                # <pane> [<seen>]
 claude_no() {                 # <status> <pane>
     case $1 in
         4) printf 'the pane %s is gone' "$2" ;;
-        3) printf 'tmux could not read the pane %s' "$2" ;;
+        3) printf 'tmux did not say which claude the pane %s runs' "$2" ;;
         124) printf 'cockpit-tui panel-claude took over %s s for the pane %s' \
                  "$PANEL_CLAUDE_BOUND" "$2" ;;
-        *) printf 'cockpit-tui panel-claude gave no answer for the pane %s (exit %s)' "$2" "$1" ;;
+        # as pane_no_dir's 5: a board at TUI_MIN built before panel-claude exits 2 for it
+        *) stale_fix
+           printf 'cockpit-tui panel-claude did not answer as the plugin needs for the pane %s: %s' \
+               "$2" "$REPLY" ;;
     esac
 }
 # #2875: one log line per send: the pane, the verb, the characters, which test it took, and ok or
 # why. Never the text.
-sent_log() { log "send $target: $verb, $n chars, $how: $1"; }
+# Control characters in a folder's name are written as escapes, so the line stays one line.
+sent_log() {
+    local s=${1//\\/\\\\}
+    s=${s//$'\n'/\\n}; s=${s//$'\t'/\\t}; s=${s//$'\r'/\\r}
+    log "send $target: $verb, $n chars, $how: $(printf '%s' "$s" | LC_ALL=C tr '\000-\037\177' '?')"
+}
 
 # Steps stay open across actions: the binary leaves $f.state beside the action
 # line and is run again on it, in this same popup, until it exits with none.
@@ -304,6 +312,7 @@ if [ "${#resume[@]}" -gt 0 ]; then
     if [ -f "$cidf" ] && mv -f "$cidf" "$d/resume.claude" 2>/dev/null; then
         IFS= read -r cid < "$d/resume.claude"
     fi
+    [ -n "$cid" ] || log "no claude kept with the hidden panel of $PANE; its send takes the old checks"
 else
     cid=$(claude_ask "$PANE"); rc=$?
     [ "$rc" -eq 0 ] || { tell "cockpit: $(claude_no "$rc" "$PANE")"; exit 0; }

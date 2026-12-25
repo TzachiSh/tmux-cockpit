@@ -3945,7 +3945,13 @@ pub(crate) enum Seen {
 /// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
 /// claude cannot be found there would have no name to compare.
 pub(crate) fn claude_id(p: &Pane) -> String {
-    format!("{}/{}", p.pid, p.sess)
+    claude_id_of(&p.pid, &p.sess)
+}
+
+/// #2875: [`claude_id`] of pane process `pid` and session `sess`, as one read of the pane gives them
+/// without a whole row: the one place that spells the id.
+pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
+    format!("{pid}/{sess}")
 }
 
 /// #2875: whether the claude in the tree of pane process `pane_pid`, as [`claude_proc`] reads it
@@ -3956,32 +3962,14 @@ pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Option<bool> {
     claude_proc(pane_pid).map(|now| now == named)
 }
 
-/// #2875: whether claude process `pid` has its terminal: its process group is the terminal's
-/// foreground group, or that group's leader descends from it, as a command it runs in a group of
-/// its own does. Not so for a claude stopped with ^Z, or put in the background, with a shell in
-/// front: text pasted then would run in that shell. A foreground group whose leader has ended
-/// cannot be traced to it, and counts as not. `None` when its own stat cannot be read.
+/// #2875: whether claude process `pid` is in front of its terminal: its process group is the
+/// terminal's foreground group, read off its stat as [`fg_job`] reads a pane's. Not so for a
+/// claude stopped with ^Z or put in the background with a shell in front, nor for one that opened
+/// a program of its own there, as an editor: text pasted then would go to that program.
+/// `None` when its stat cannot be read.
 pub(crate) fn in_front(pid: &str) -> Option<bool> {
-    let root = agents::proc_root();
-    let stat = |p: &str| std::fs::read_to_string(root.join(p).join("stat")).ok();
-    let own = stat(pid)?;
-    let (group, front) = (agents::stat_field(&own, 2)?, agents::stat_field(&own, 5)?);
-    if group == front {
-        return Some(true);
-    }
-    // up the parents of the foreground group's leader, which is the process of that id
-    let mut at = front.to_string();
-    for _ in 0..64 {
-        if at == pid {
-            return Some(true);
-        }
-        let Some(s) = stat(&at) else { return Some(false) };
-        match agents::stat_field(&s, 1) {
-            Some(up) if up != "0" && up != at => at = up.to_string(),
-            _ => return Some(false),
-        }
-    }
-    Some(false)
+    let stat = proc_file(pid, "stat", 4096)?;
+    Some(agents::stat_field(&stat, 2)? == agents::stat_field(&stat, 5)?)
 }
 
 /// #2671: what reads a pane again right before it writes ([`unchanged`]), for the words of its
