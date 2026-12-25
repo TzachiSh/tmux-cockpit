@@ -27032,7 +27032,7 @@ for w in yes ''; do
     printf '%s\n' "$w" > "$BD/yes"
     wact 'switch %1' '' main >/dev/null
     case "$(bruns)" in
-        "board;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;") ;;
+        "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;") ;;
         *) bdyes="$bdyes[$w: $(bruns)]" ;;
     esac
 done
@@ -27044,10 +27044,10 @@ printf 'text background\n' > "$BD/yeslink"
 wact 'switch %1' '' main >/dev/null
 rm -f "$BD/yeslink"
 case "$(bruns)" in
-    "board;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;")
+    "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;")
         ok "#2673: a .yes that is a link runs no switch and says so" ;;
     *) bad "#2673: a .yes that is a link runs no switch and says so" \
-           "board;board --select %1 --note .../note;✕ cockpit: not switched: the board wrote a yes ..." "$(bruns)" ;;
+           "board;label %1;board --select %1 --note .../note;✕ cockpit: not switched: the board wrote a yes ..." "$(bruns)" ;;
 esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.

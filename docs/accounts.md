@@ -317,6 +317,11 @@ cut off. A yes covers only what it names, as the board passes the one its questi
 reasons and neither covered the refusal names both and `--yes`. With one covered it names the other
 and `--yes` too, as the other's flag alone would drop the first, so `m` asks again. Another
 `--yes=` value is a usage error.
+The question goes by the draft mark alone, and the mark has limits. Its `1` lands one write of the
+mod's after the key, so a switch that reads the pane before that write sees the older `0`. A prompt
+sent while a turn runs writes its `0` at once, so it reads as sent while it waits for its own turn.
+A claude without the account mod has no mark, so `m` asks before every restart of it. `--yes` and
+`--yes=text` restart whatever the mark reads. [Auto mode](#auto-mode) lists the other gaps.
 A restart ends the processes in claude's own process group; a command started in a
 group of its own, or with `setsid`, outlives it, and claude loses track of it. A claude whose
 last `Stop` counted tasks that hold its turn (`@cockpit_bg`) stays whatever its state, `done`
