@@ -9,7 +9,7 @@
 //! `<session_id>.live` (#423).
 use crate::hook::subs::{Row, Set, plain};
 use serde_json::Value;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::hash::{Hash, Hasher};
