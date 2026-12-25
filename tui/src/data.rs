@@ -1020,8 +1020,8 @@ pub struct Pane {
     pub cmd: String,
     pub state: State,
     /// #1725: `state` is the transcript's, as the hooks set no `@panestate` (`read_transcript`).
-    /// `accounts switch` does not read the pane's own session transcript, so [`Pane::turn_over`]
-    /// counts only the hooks' own.
+    /// `accounts switch` does not read the pane's own session transcript, so [`Pane::busy`] takes
+    /// such a state as no state from the hooks (#2671).
     pub state_from_transcript: bool,
     pub title: String,
     pub msg: String,
@@ -1084,10 +1084,109 @@ pub struct Pane {
     /// with one account or none, as there is no other to tell it from, none with that dir, or no
     /// hook state on the pane. Set by the fetch only
     pub account: Option<String>,
+    /// #2671: `@cockpit_bg` (Field::Bg), the tasks that hold the pane's turn at its last Stop
+    pub bg: Count,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+}
+
+/// #2671: `@cockpit_bg` as [`Pane::bg`] holds it: unset, a count of the tasks that hold the turn,
+/// as the Stop hook writes it, or a value that is no such count, kept as read.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Count {
+    #[default]
+    Unset,
+    Held(u32),
+    Bad(String),
+}
+
+/// #2671: `@cockpit_bg`'s value `raw` as a [`Count`]: empty is unset, a count above 0 is held,
+/// anything else is kept as read. The hook unsets the option for 0 (`panestate::count`).
+fn bg_of(raw: &str) -> Count {
+    match raw.parse::<u32>() {
+        _ if raw.is_empty() => Count::Unset,
+        Ok(n) if n > 0 => Count::Held(n),
+        _ => Count::Bad(raw.to_string()),
+    }
+}
+
+/// #2671: who asks whether a pane's turn is over ([`Pane::busy`]): a person at a key, with `yes`
+/// when they said yes to a restart that may cut off a background command (the board's question or
+/// `accounts switch --yes`), or a path that runs with no person, which takes only the hooks' done
+/// or error and has no yes to give.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Person { yes: bool },
+    Auto,
+}
+
+/// #2671: why [`Pane::busy`] holds a pane's claude busy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Busy {
+    /// the hooks say a turn runs
+    Running,
+    /// the hooks say the turn waits for an answer
+    Asking,
+    /// a background subagent runs ([`Pane::subs_running`])
+    Subagents,
+    /// the hooks set no state, or only the transcript gave one, and an automatic path asks
+    NoState,
+    /// the pane shows a background job, bound by the poller, not a claude of its own
+    Job,
+    /// tasks that hold the turn run, `@cockpit_bg`
+    BgHeld,
+    /// `@cockpit_bg` is no count, as read
+    BgBad(String),
+}
+
+/// #2671: what [`Pane::busy`] finds of a pane's claude: between turns, between turns for all it can
+/// tell but with a background command that may still run, which a person is asked about before a
+/// restart, or busy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Free,
+    Ask(Doubt),
+    Busy(Busy),
+}
+
+/// #2671: why [`Pane::busy`] cannot tell that no background command of a person's claude runs.
+/// Neither state leaves a count of them in `@cockpit_bg`: Esc fires no Stop, nor does a claude
+/// that has had no prompt yet, and the turn that ends in an error fires StopFailure, not Stop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doubt {
+    /// the hooks set no state, or only the transcript gave one: before its first prompt, or after
+    /// Esc cut a turn
+    NoState,
+    /// the hooks' `error`, the end of a turn that failed
+    Error,
+}
+
+impl Doubt {
+    /// #2671: what the switch's second read ([`unchanged`]) names for `self` in its refusal of a
+    /// claude it first read as [`Verdict::Free`].
+    pub(crate) fn now(self) -> &'static str {
+        match self {
+            Doubt::NoState => "no state from its hooks",
+            Doubt::Error => "error",
+        }
+    }
+}
+
+impl Busy {
+    /// #2671: what the switch's second read ([`unchanged`]) names for `self` in its refusal, with
+    /// `state` the hooks' state it read: the state for a turn that runs or asks, else the reason.
+    pub(crate) fn now(&self, state: State) -> String {
+        match self {
+            Busy::Running | Busy::Asking => state.as_str().to_string(),
+            Busy::Subagents => "background subagents running".to_string(),
+            Busy::NoState => "no state from its hooks".to_string(),
+            Busy::Job => "a background job's session".to_string(),
+            Busy::BgHeld => "background tasks that hold its turn".to_string(),
+            Busy::BgBad(v) => format!("@cockpit_bg reads {v:?}"),
+        }
+    }
 }
 
 /// #1600: one window of a status line reading, at the fetch: the share used, in whole
@@ -1280,6 +1379,7 @@ impl Hash for Pane {
             allow: _,
             account,
             state_from_transcript,
+            bg,
             ask,
         } = self;
         [
@@ -1288,7 +1388,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
-        state_from_transcript.hash(h);
+        (state_from_transcript, bg).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
@@ -1297,21 +1397,61 @@ impl Hash for Pane {
 }
 
 impl Pane {
-    /// #1725: the hooks say this pane's turn is over, `done`, or `error`, which a turn that hit a
-    /// limit leaves, and none of its background subagents runs ([`Pane::subs_running`], #1984): a
-    /// Stop with subagents in flight is a pause, and a restart would end them. A state the
-    /// transcript filled in ([`Pane::state_from_transcript`]) does not count, as `accounts switch`
-    /// does not read the pane's own session transcript. The switch moves only such a claude, and
-    /// the board offers its `m` only there.
-    pub fn turn_over(&self) -> bool {
-        !self.state_from_transcript && matches!(self.state, State::Done | State::Error) && self.subs_running() == 0
+    /// #1725, #2671: whether this pane's claude is between turns for `by`, the one rule of it. A
+    /// running turn or one waiting for an answer holds it, and so does a background subagent
+    /// ([`Pane::subs_running`], #1984): a Stop with subagents in flight is a pause, and a restart
+    /// would end them. The hooks' `done` frees it, and so does their `error`, which a turn that hit
+    /// a limit leaves, for `Auto`. With no state from the hooks, or one only the transcript filled
+    /// in ([`Pane::state_from_transcript`], which `accounts switch` does not read), `Auto` holds
+    /// it ([`Busy::NoState`]). A `Person` is asked instead ([`Verdict::Ask`]): such a claude
+    /// may be one that has had no prompt yet, or one whose turn Esc cut, whose background commands
+    /// may still run, and so may those of a turn that ended in an error. A person's claude is held
+    /// by tasks `@cockpit_bg` counts, or by a value there that is no count, and, unless the hooks
+    /// say done, by a background job the pane shows.
+    pub fn busy(&self, by: Asker) -> Verdict {
+        match self.state {
+            State::Running => return Verdict::Busy(Busy::Running),
+            State::NeedsInput => return Verdict::Busy(Busy::Asking),
+            _ => {}
+        }
+        let doubt = match by {
+            Asker::Auto if self.doubt() == Some(Doubt::NoState) => return Verdict::Busy(Busy::NoState),
+            Asker::Auto => None,
+            Asker::Person { .. } => self.doubt(),
+        };
+        if matches!(by, Asker::Person { .. }) {
+            if doubt.is_some() && !self.job.is_empty() {
+                return Verdict::Busy(Busy::Job);
+            }
+            match &self.bg {
+                Count::Unset => {}
+                Count::Held(_) => return Verdict::Busy(Busy::BgHeld),
+                Count::Bad(v) => return Verdict::Busy(Busy::BgBad(v.clone())),
+            }
+        }
+        if self.subs_running() > 0 {
+            return Verdict::Busy(Busy::Subagents);
+        }
+        doubt.map_or(Verdict::Free, Verdict::Ask)
+    }
+
+    /// #2671: why a claude that runs no turn and waits for no answer may still run a background
+    /// command, from its state alone: none for the hooks' `done`, [`Doubt::Error`] for their
+    /// `error`, and [`Doubt::NoState`] for no state from the hooks or one only the transcript
+    /// gave. The one place the doubt is decided; [`Pane::busy`] asks it.
+    pub(crate) fn doubt(&self) -> Option<Doubt> {
+        match self.state {
+            State::Done if !self.state_from_transcript => None,
+            State::Error if !self.state_from_transcript => Some(Doubt::Error),
+            _ => Some(Doubt::NoState),
+        }
     }
 
     /// #1984: how many of this pane's background subagents run: none once the pane has ended
     /// (#301), as a crash leaves its subagents `Running`; else those its subagent files say run,
     /// or, with no files to read (no transcript, no `subagents/` dir), the hook's count,
     /// [`Pane::subs_n`]. The one rule for the badge's running count ([`crate::board::sub_counts`])
-    /// and for [`Pane::turn_over`].
+    /// and for [`Pane::busy`].
     pub fn subs_running(&self) -> usize {
         if self.ended {
             0
@@ -1567,15 +1707,7 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
         p.state = fa.state;
         p.state_from_transcript = true;
     }
-    // #1330 A3: Esc fires no hook (#1332), so the hooks' running outlives an interrupted
-    // turn. The interrupt as the newest turn row shows the pane idle, as an unset state
-    // does; nothing is written to tmux. A newer prompt, assistant row, tool_result or
-    // harness row that starts a turn (a <task-notification>, #1333) clears it, and
-    // needs-input, error and done stay the hooks'. Known gap: between Enter and Claude
-    // Code writing the prompt row, a fresh running still reads idle.
-    if p.state == State::Running && p.job.is_empty() && fa.interrupted {
-        p.state = State::Unknown;
-    }
+    esc_cut(p, || fa.interrupted);
     // #453: the hook's text is generic; an open question says what is owed
     if p.state == State::NeedsInput
         && let Some(q) = fa.ask.as_ref().and_then(transcript::question)
@@ -1593,6 +1725,20 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
     p.asked_since = fa.user_at.and_then(age);
     p.idle_since = fa.newest.and_then(age);
     found
+}
+
+/// #1330 A3: Esc fires no hook (#1332), so the hooks' running outlives an interrupted turn. When
+/// `interrupted` says the interrupt is the newest turn row, `p` shows idle, as an unset state
+/// does; nothing is written to tmux. A newer prompt, assistant row, tool_result or harness row that
+/// starts a turn (a `<task-notification>`, #1333) clears it, and needs-input, error and done stay
+/// the hooks'. Known gap: between Enter and Claude Code writing the prompt row, a fresh running
+/// still reads idle. The one rule of it, for the board's fetch ([`read_transcript`]) and the
+/// switch's reads ([`agent_at`], #2671); `interrupted` is asked only for a running pane with no
+/// job.
+fn esc_cut(p: &mut Pane, interrupted: impl FnOnce() -> bool) {
+    if p.state == State::Running && p.job.is_empty() && interrupted() {
+        p.state = State::Unknown;
+    }
 }
 
 /// The transcript's candidates for the work dir (#452, #462): its cwd and the git trees its tool
@@ -2255,6 +2401,9 @@ const FIELDS: &str = concat!(
     // the hooks write; a format reads the global for a pane with none (format_find), so every row
     // holds the same. Last, so no reader of Subs to Bill moves.
     concat!("\u{1f}", clean_option!("@cockpit_poll_err")),
+    // #2671: Bg the tasks that hold the turn at the last Stop, for Pane::busy. Last, so no reader of
+    // Subs to PollErr moves.
+    concat!("\u{1f}", clean_option!("@cockpit_bg")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2307,6 +2456,7 @@ pub enum Field {
     ResumeDir,
     Bill,
     PollErr,
+    Bg,
 }
 
 impl Field {
@@ -2316,7 +2466,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::PollErr.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Bg.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
@@ -2521,6 +2671,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         job: crate::pick::clean(f[Field::Job.i()]).trim().to_string(),
         agent_name: name_of(f[Field::AgentName.i()]),
         role: role_of(f),
+        bg: bg_of(f[Field::Bg.i()]),
         ..Default::default()
     };
     let by = if by_cmd {
@@ -3398,11 +3549,20 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
-/// named (#2290), and the mod's draft mark ([`DRAFT`], #2673). The folder the pane works in,
-/// `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it
-/// outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
+/// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the held count and ids a held Stop
+/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude. The folder
+/// the pane works in, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
+/// `@cockpit_dir_before`, is not here: it outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
 /// not about the pane's own claude, and the names and baskets a person or the plugin set.
-pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + MOD_RECORD.len()] = joined(HOOKS_RECORD, &MOD_RECORD);
+pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + MOD_RECORD.len()] =
+    joined(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &MOD_RECORD);
+
+/// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
+/// ids, `@cockpit_bg_ids` (#1565). The one list of them. Every clear of the count clears the ids,
+/// through this list: `panestate`'s unset inside a guarded body, its clear ahead of a prompt's
+/// guard and its counts with nothing held, and a restart's forget ([`CLAUDE_RECORD`]). A turn
+/// under way with no prompt clears the ids alone (`panestate`).
+pub(crate) const HELD: [&str; 2] = ["@cockpit_bg", "@cockpit_bg_ids"];
 
 /// #2673: what the account mod writes about the claude it runs in: [`BILL`] and [`DRAFT`]. A
 /// restart forgets them ([`CLAUDE_RECORD`]) and so does a SessionEnd but a clear's or a resume's
@@ -3439,7 +3599,7 @@ pub(crate) fn loaded_claude(mark: &str) -> Option<&str> {
     mark.strip_prefix("loaded ")
 }
 
-/// [`CLAUDE_RECORD`] but [`MOD_RECORD`].
+/// [`CLAUDE_RECORD`] but [`HELD`] and [`MOD_RECORD`].
 const HOOKS_RECORD: &[&str] = &[
     "@panestate",
     "@panestate_msg",
@@ -3523,13 +3683,22 @@ pub(crate) fn when_no_draft(pane: &str, args: &[String]) -> Vec<String> {
 pub(crate) const LEFT: &str = "cockpit-draft-left";
 
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
-/// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, and the account
+/// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, a running turn Esc
+/// cut read as the fetch reads it ([`esc_cut`], #2671), and the account
 /// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `None` for
-/// a pane that is not there or not an agent's.
+/// a pane that is not there or not an agent's. Known gap, `esc_cut`'s own: between Enter and
+/// Claude Code writing the prompt row, a claude that has started a new turn after an interrupt
+/// still reads as no state, so a yes given in that gap lets the last look pass and the restart cut
+/// the new prompt off. The gap lasts until Claude Code writes the row.
 pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    fill_subs(&mut p, &f, &transcript::roots(listed));
+    let roots = transcript::roots(listed);
+    fill_subs(&mut p, &f, &roots);
+    let (sess, path) = (p.sess.clone(), p.path.clone());
+    esc_cut(&mut p, || {
+        transcript::locate(&roots, f[Field::Transcript.i()], &sess, &path).is_some_and(|t| read_facts(&t.to_string_lossy()).interrupted)
+    });
     Some((p, account_of(&f, listed), login_of(&f, listed)))
 }
 
@@ -3538,8 +3707,10 @@ pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> O
 /// a prompt sent then, or another run's restart, must not be cut by its write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Seen {
-    /// Its claude's turn was over ([`Pane::turn_over`]).
-    Idle,
+    /// Its claude's turn was over for `by` ([`Pane::busy`], #2671), the one idle rule: free, or
+    /// with `free` false a doubt the switch went past, and the second read lets no doubt in that
+    /// the first did not see.
+    Idle { by: Asker, free: bool },
     /// Its claude, as [`claude_id`] names it.
     Claude(String),
     /// The account [`account_of`] named for it.
@@ -3561,11 +3732,11 @@ pub(crate) fn claude_id(p: &Pane) -> String {
 /// #2696: `Ok` when pane `pane` still is as each of `seen` says, by one fresh read of it
 /// ([`agent_at`]), in `seen`'s order. Else why, the first that differs, in words that end
 /// `nothing changed`, as the caller then writes nothing: the pane is gone or runs no claude, its
-/// turn is not over ([`Pane::turn_over`]: it started working, or its background subagents run or
-/// cannot be read), it runs another claude, or it is on another account. An accounts list that
-/// cannot be read is its own reason. A pane on another account carries the pool's note
-/// ([`accounts::Found::with_pool_note`], #2714), as one billed to an account only the pool lets
-/// in reads as on no account when the pool cannot be read.
+/// turn is not over for the asker ([`Pane::busy`], the one idle rule the first read took too: it
+/// started working, or its background subagents run or cannot be read), it runs another claude, or
+/// it is on another account. An accounts list that cannot be read is its own reason. A pane on
+/// another account carries the pool's note ([`accounts::Found::with_pool_note`], #2714), as one
+/// billed to an account only the pool lets in reads as on no account when the pool cannot be read.
 pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
     let found = accounts::read()?;
     let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
@@ -3574,21 +3745,18 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
     let unread = subagents::take_unread();
     for s in seen {
         match s {
-            Seen::Idle => {
+            Seen::Idle { by, free } => {
                 if let Some(why) = &unread {
                     return Err(format!(
                         "{pane}'s background subagents cannot be read now ({why}), so its account was not switched: nothing changed"
                     ));
                 }
-                if !p.turn_over() {
-                    let now = if p.subs_running() > 0 {
-                        "background subagents running"
-                    } else {
-                        match p.state.as_str() {
-                            "" => "no state from its hooks",
-                            s => s,
-                        }
-                    };
+                let now = match p.busy(*by) {
+                    Verdict::Busy(busy) => Some(busy.now(p.state)),
+                    Verdict::Ask(doubt) if *free => Some(doubt.now().to_string()),
+                    _ => None,
+                };
+                if let Some(now) = now {
                     return Err(format!(
                         "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
                     ));
@@ -5528,5 +5696,147 @@ mod tests {
         assert!(!k.logged.get(), "the use after the inner pass asked tmux again");
         drop(outer);
         assert_eq!(PASS.get(), 0, "outside both passes a use asks tmux again");
+    }
+
+    /// #2671: a person who gave no yes, which the rule does not read.
+    const PERSON: Asker = Asker::Person { yes: false };
+
+    /// #2671: a claude the hooks set no state for, as from its SessionStart to its first prompt and
+    /// after Esc: no job, no task holds its turn.
+    fn unstated() -> Pane {
+        Pane {
+            cmd: "claude".into(),
+            ..Default::default()
+        }
+    }
+
+    /// #2671: such a claude is asked about for a person, who may restart it after a yes, and busy for
+    /// an automatic path, which takes only the hooks' done or error. A done the transcript gave, the
+    /// hooks' state empty, is the same claude. A running subagent holds it for both.
+    #[test]
+    fn a_claude_with_no_state_is_asked_about_for_a_person_and_busy_for_auto() {
+        let p = unstated();
+        assert_eq!(p.busy(PERSON), Verdict::Ask(Doubt::NoState), "a person is asked");
+        assert_eq!(
+            p.busy(Asker::Auto),
+            Verdict::Busy(Busy::NoState),
+            "auto keeps the hooks' done or error alone"
+        );
+        let guessed = Pane {
+            state: State::Done,
+            state_from_transcript: true,
+            ..unstated()
+        };
+        assert_eq!(
+            guessed.busy(PERSON),
+            Verdict::Ask(Doubt::NoState),
+            "a person: the transcript's done"
+        );
+        assert_eq!(
+            guessed.busy(Asker::Auto),
+            Verdict::Busy(Busy::NoState),
+            "auto: the transcript's done"
+        );
+        let subs = Pane { subs_n: 1, ..unstated() };
+        assert_eq!(subs.busy(PERSON), Verdict::Busy(Busy::Subagents), "a person: its subagent runs");
+        assert_eq!(
+            subs.busy(Asker::Auto),
+            Verdict::Busy(Busy::NoState),
+            "auto: no state, subagent or not"
+        );
+    }
+
+    /// #2671: the hooks' error, which leaves no count of background tasks, is asked about for a
+    /// person, and frees the claude for auto, as a turn that hit its limit ends in an error.
+    #[test]
+    fn an_error_is_asked_about_for_a_person_and_free_for_auto() {
+        let p = Pane {
+            state: State::Error,
+            ..unstated()
+        };
+        assert_eq!(p.busy(PERSON), Verdict::Ask(Doubt::Error), "a person is asked");
+        assert_eq!(p.busy(Asker::Auto), Verdict::Free, "auto moves it");
+    }
+
+    /// #2671: tasks that hold the turn, `@cockpit_bg`, keep a person's claude busy whatever its
+    /// state, and so does a value there that is no count. Auto keeps the hooks' done.
+    #[test]
+    fn background_tasks_hold_a_person_s_claude() {
+        for state in [State::Unknown, State::Done, State::Error] {
+            let held = Pane {
+                state,
+                bg: bg_of("2"),
+                ..unstated()
+            };
+            assert_eq!(held.busy(PERSON), Verdict::Busy(Busy::BgHeld), "{state:?}: two tasks hold the turn");
+            let bad = Pane {
+                state,
+                bg: bg_of("x"),
+                ..unstated()
+            };
+            assert_eq!(bad.busy(PERSON), Verdict::Busy(Busy::BgBad("x".into())), "{state:?}: no count");
+        }
+        let done = Pane {
+            state: State::Done,
+            bg: bg_of("2"),
+            ..unstated()
+        };
+        assert_eq!(done.busy(Asker::Auto), Verdict::Free, "auto: the hooks' done");
+    }
+
+    /// #2671: `@cockpit_bg` is unset when empty, held at a count above 0, as the Stop hook writes
+    /// it, and anything else is kept as read.
+    #[test]
+    fn bg_reads_unset_a_count_or_the_value_as_read() {
+        assert_eq!(bg_of(""), Count::Unset, "empty is unset");
+        assert_eq!(bg_of("3"), Count::Held(3), "a count");
+        for v in ["0", "x", "-1", " 2", "2.0", "4294967296"] {
+            assert_eq!(bg_of(v), Count::Bad(v.into()), "no count of tasks: {v:?}");
+        }
+    }
+
+    /// #2671: a pane the poller bound to a background job shows that job's session, not a claude of
+    /// its own, and is busy for a person unless the hooks say done.
+    #[test]
+    fn a_job_viewer_with_no_state_is_busy() {
+        for state in [State::Unknown, State::Error] {
+            let p = Pane {
+                state,
+                job: "build".into(),
+                ..unstated()
+            };
+            assert_eq!(p.busy(PERSON), Verdict::Busy(Busy::Job), "{state:?}: a job viewer");
+        }
+        let done = Pane {
+            state: State::Done,
+            job: "build".into(),
+            ..unstated()
+        };
+        assert_eq!(done.busy(PERSON), Verdict::Free, "the hooks' done");
+    }
+
+    /// #1725, #2671: the hooks' running and waiting hold a claude alike for both askers, and their
+    /// done frees it unless a subagent runs.
+    #[test]
+    fn the_hooks_states_hold_or_free_a_claude_alike_for_both() {
+        for by in [PERSON, Asker::Auto] {
+            for (state, want) in [
+                (State::Running, Verdict::Busy(Busy::Running)),
+                (State::NeedsInput, Verdict::Busy(Busy::Asking)),
+                (State::Done, Verdict::Free),
+            ] {
+                let p = Pane {
+                    state,
+                    ..Default::default()
+                };
+                assert_eq!(p.busy(by), want, "{state:?} for {by:?}");
+            }
+            let subs = Pane {
+                state: State::Done,
+                subs_n: 1,
+                ..Default::default()
+            };
+            assert_eq!(subs.busy(by), Verdict::Busy(Busy::Subagents), "a done claude's subagent for {by:?}");
+        }
     }
 }
