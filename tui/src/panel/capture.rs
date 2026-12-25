@@ -344,8 +344,8 @@ impl Drop for Git {
 
 /// How a call ended; a failed one with its exit code, `None` when it never
 /// started, a signal ended it or its wait failed (#2459).
-pub(crate) enum Ran {
-    Ok(String),
+pub(crate) enum Ran<T = String> {
+    Ok(T),
     Failed(Option<i32>),
     TimedOut,
 }
@@ -363,14 +363,15 @@ impl Ran {
 /// ([`ended`]). A wait that failed is a call with no exit code, never a timeout (#2459).
 /// Prints nothing.
 pub(crate) fn wait(g: Option<Git>, end: Instant) -> Ran {
-    ran(g.map(|g| ended(g, end)))
+    text(ran(g.map(|g| ended(g, end))))
 }
 
-/// [`wait`]'s reading of how a call ended, `None` being one that never started.
-fn ran(e: Option<Ended>) -> Ran {
+/// [`wait`]'s reading of how a call ended, `None` being one that never started, its stdout
+/// as git wrote it.
+fn ran(e: Option<Ended>) -> Ran<Vec<u8>> {
     match e {
         None => Ran::Failed(None),
-        Some(Ok((st, b, _))) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
+        Some(Ok((st, b, _))) if st.success() => Ran::Ok(b),
         Some(Ok((st, _, _))) => Ran::Failed(st.code()),
         Some(Err(Unended::Late)) => Ran::TimedOut,
         Some(Err(Unended::WaitFailed(_))) => Ran::Failed(None),
@@ -437,9 +438,23 @@ pub(crate) fn ended_while(mut g: Git, end: Instant, go: impl Fn() -> bool) -> En
     }
 }
 
-/// [`wait`], and a timeout or a failed wait (#2459) logged with `part`, the panel's stderr
-/// being tui.log.
+/// A call's stdout as text, for the reads that show it.
+fn text(r: Ran<Vec<u8>>) -> Ran {
+    match r {
+        Ran::Ok(b) => Ran::Ok(String::from_utf8_lossy(&b).into()),
+        Ran::Failed(code) => Ran::Failed(code),
+        Ran::TimedOut => Ran::TimedOut,
+    }
+}
+
+/// [`finish_raw`] as text.
 fn finish(g: Option<Git>, end: Instant, part: &str) -> Ran {
+    text(finish_raw(g, end, part))
+}
+
+/// [`ran`], and a timeout or a failed wait (#2459) logged with `part`, the panel's stderr
+/// being tui.log.
+fn finish_raw(g: Option<Git>, end: Instant, part: &str) -> Ran<Vec<u8>> {
     let e = g.map(|g| ended(g, end));
     match &e {
         Some(Err(Unended::Late)) => crate::out::err_line(format_args!("cockpit-tui: repo block: git {part} timed out, left out")),
@@ -508,8 +523,8 @@ fn section(b: &mut String, head: &str, lines: &[&str], cap: usize) {
 ///
 /// "" when `dir` is not in a work tree, when the root or the filter config is
 /// not read in time or its read fails any other way than git config's "no match" (#2459,
-/// #2538), when a filter name holds `=` ([`filters_read`] refuses both, so no git that could
-/// run a filter is started), and when status fails.
+/// #2538), when a filter name holds `=` or is not valid UTF-8 ([`filters_read`] refuses
+/// them all, so no git that could run a filter is started), and when status fails.
 /// A late status shows as `status: timed out`. A log or diff stat that is late
 /// or fails (a repo with no commits yet has neither) is left out. A path scan
 /// that runs out of time keeps the paths it checked by then, but one stat that
@@ -535,9 +550,9 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
     );
     // A timeout, or any end filters_read does not take as read, leaves the filters unknown, so
     // no git that could run one starts.
-    let (code, cfg) = match finish(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
-        Ran::Ok(s) => (Some(0), s),
-        Ran::Failed(code) => (code, String::new()),
+    let (code, cfg) = match finish_raw(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
+        Ran::Ok(b) => (Some(0), b),
+        Ran::Failed(code) => (code, vec![]),
         Ran::TimedOut => return,
     };
     let Ok(mut filters) = filters_read(code, &cfg) else {
