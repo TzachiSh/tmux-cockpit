@@ -5059,19 +5059,32 @@ mod tests {
             ctx: Some(84000),
             ..Pane::default()
         };
+        // each foot counts its parts, " · " between them and a space each side: with no notice
+        // the whole foot is 44 columns, the account with the allowance 31, the context alone 12
+        let whole = Some(" main · 5h 60% 10h · 7d 80% 3d · opus · 84k ");
         let today = [
-            (48, Some(" main · 5h 60% 10h · 7d 80% 3d · opus · 84k ")),
+            (52, whole),
+            (51, whole),
+            (48, whole),
             (27, Some(" opus · 84k ")),
+            (26, Some(" opus · 84k ")),
             (20, Some(" opus · 84k ")),
+            (19, Some(" opus · 84k ")),
         ];
         for (w, want) in today {
             assert_eq!(foot(&p, w).as_deref(), want, "no notice at {w}");
         }
         p.spent = true;
+        // with the notice the whole foot is 65 columns, the account, the notice and the allowance
+        // 52, the account and the notice 27, the notice alone 20: each edge held on both its sides
         for (w, want) in [
+            (52, " main · spent · m switches · 5h 60% 10h · 7d 80% 3d "),
+            (51, " main · spent · m switches "),
             (48, " main · spent · m switches "),
-            (27, " spent · m switches "),
-            (20, " opus · 84k "),
+            (27, " main · spent · m switches "),
+            (26, " spent · m switches "),
+            (20, " spent · m switches "),
+            (19, " opus · 84k "),
         ] {
             assert_eq!(foot(&p, w).as_deref(), Some(want), "the notice at {w}");
         }

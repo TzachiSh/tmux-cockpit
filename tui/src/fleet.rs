@@ -822,7 +822,8 @@ fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>) -> Result<Option<String
 /// `state_seen` is [`hand_yes`]'s @panestate, and `under` follows "restarted" and
 /// `restart <pane>` in each refusal: ` under <account>` for the switch. `Err` when tmux refused or
 /// did not answer the call, and when the gate left the pane, with why ([`draft_left`],
-/// [`hand_left`]).
+/// [`hand_left`]), and for auto mode the claude of its spent mark ([`Unswitched::Left`],
+/// [`spent_claude`]).
 fn gated_launch(pane: &str, by: Asker, mut args: Vec<String>, state_seen: Option<&str>, under: &str) -> Result<(), Unswitched> {
     let gate = !matches!(by, Asker::Person { yes } if yes.text);
     // auto mode, and a hand restart with no yes to the background, hold the restart to a
@@ -851,10 +852,9 @@ fn gated_launch(pane: &str, by: Asker, mut args: Vec<String>, state_seen: Option
     })?;
     if gate && said.trim_end() == crate::data::LEFT {
         let mark = draft_read(pane);
-        let left = |why: String| format!("{pane} was not restarted{under}: {why}");
         return Err(match by {
-            Asker::Auto => Unswitched::Left(left(draft_left(mark.as_deref())), spent_claude(mark.as_deref())),
-            Asker::Person { yes } => left(hand_left(mark.as_deref(), want, yes)).into(),
+            Asker::Auto => Unswitched::Left(refused(draft_left(mark.as_deref())), spent_claude(mark.as_deref())),
+            Asker::Person { yes } => refused(hand_left(mark.as_deref(), want, yes)).into(),
         });
     }
     Ok(())
