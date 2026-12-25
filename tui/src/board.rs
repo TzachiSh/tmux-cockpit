@@ -3647,8 +3647,12 @@ pub struct Extra {
     /// the board was opened from: the question for all of them, with the panes a yes acts on
     /// ([`ConfirmAsk::targets`]), or the note of a refusal. The board runs it off the key loop
     /// ([`read_on_thread`]). `None` for a key that acts on one agent only.
-    pub head: Option<fn(&str, Vec<Pane>, &str) -> Asked>,
+    pub head: Option<HeadRead>,
 }
+
+/// #2671: [`Extra::head`]'s read: the session, its panes in list order and the opener's pane id,
+/// to the header's question and the panes a yes acts on.
+pub type HeadRead = fn(&str, Vec<Pane>, &str) -> Asked;
 
 // #228: the board's extra actions. A key here must not clash with KEYS, D6's
 // keys, D7's `/` or D8's `a`; the wrapper's arms live under `# #228 verbs` in
