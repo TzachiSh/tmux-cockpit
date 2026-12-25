@@ -30993,9 +30993,6 @@ aswbgp=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
 aswbgm=$aswbgp:$(sed 's/.*) //' "/proc/$aswbgp/stat" 2>/dev/null | cut -d' ' -f20)
 "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate error \; set -p -t "$aswp" @cockpit_claude_pid "$aswbgm" \; \
     set -p -t "$aswp" @cockpit_draft "0 $aswbgm" >/dev/null 2>&1
-is "#2838: auto mode restarts no pane whose claude still runs a background command, and logs why" \
-    "kept|$aswleft a background command it started is still running (1), and a restart would lose track of it$aswbgrule" \
-    "$(asw_auto)"
 # the state of aswbg while it is still that sleep, the claude's child leading its own session, else gone
 asw_bgstate() {
     local s
@@ -31005,6 +31002,13 @@ asw_bgstate() {
     set -- ${s##*) }
     if [ "$2" = "$aswbgp" ] && [ "$4" = "$aswbg" ]; then echo "$1"; else echo gone; fi
 }
+# the pane's shell has become the claude, and the sleep has run setsid and is its child in a
+# session of its own, before auto mode reads them
+until_out claude cat "/proc/$aswbgp/comm" >/dev/null
+until_out '[SD]' asw_bgstate >/dev/null
+is "#2838: auto mode restarts no pane whose claude still runs a background command, and logs why" \
+    "kept|$aswleft a background command it started is still running (1), and a restart would lose track of it$aswbgrule" \
+    "$(asw_auto)"
 case $aswbg in
     '' | *[!0-9]*) ;;
     *) case $(asw_bgstate) in [RSD]) kill "$aswbg" 2>/dev/null ;; esac ;;
@@ -31526,7 +31530,8 @@ echo "== accounts switch, cut at each clock call of its bill write and read back
 # mod writing on 2 between the write and the read counts as billed, an empty bill counts as the
 # login account whatever else is left, and a pane killed before the write is said as gone. Each
 # cut answer of the read back writes its line in the log, labelled bill read (#2699). The pane's
-# claude, its token and its login are those of the account mod block above.
+# claude, its token and its login are those of the account mod block above. The claude also starts
+# a sleep in a session of its own, as Claude Code's backgrounded shell is, for the #2838 row.
 if need_tmux "accounts switch cut"; then :; else
 ACX="cockpit-acx-$$"; SOCKS="$SOCKS $ACX"
 acxd=$(cd -P "$(mktmpd)" && pwd); acxh="$acxd/h"
@@ -31538,7 +31543,7 @@ ln -s "$(command -v python3)" "$acxd/bin/claude"
 printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 0' 'exit 1' > "$acxd/zzclaude"
 chmod +x "$acxd/zzclaude"
 cut_server "$acxd" "$ACX" -d -s t -x 120 -y 30 -c "$acxd" \
-    "exec -a claude $(tq "$acxd/bin/claude") -c 'import time; time.sleep(14400)'"; acxr=$?
+    "exec -a claude $(tq "$acxd/bin/claude") -c 'import subprocess, time; subprocess.Popen([\"setsid\", \"sleep\", \"3600\"]); time.sleep(14400)'"; acxr=$?
 if [ "$acxr" = 2 ]; then skip_ "accounts switch cut ($CUT_WHY)"
 elif [ "$acxr" != 0 ]; then
     bad "the accounts switch cut block's server runs the clock" "cutclock.so in a live server" "$CUT_WHY"
@@ -31694,6 +31699,42 @@ ACX_MODE=cutread HOME="$acxh" XDG_STATE_HOME="$acxd/state" XDG_CONFIG_HOME="$acx
 is "#2774: auto mode's log for a read back tmux cuts each time gives the line and no \"stays\"" \
     "accounts auto $acxp: $acxp may be billed to 2 or not: its bill could not be read back: tmux cut the read of pane $acxp three times" \
     "$(grep -F "accounts auto $acxp: " "$acxd/tui.log" | tail -n 1 | cut -d' ' -f2-)"
+# #2838: a move through the account mod restarts nothing, so auto mode reads no processes for it,
+# even after a turn that ended in an error while the claude's background command runs. The pane is
+# set to error, and its @cockpit_claude_pid and its draft mark's 0 name the claude by its pid and
+# start time, as the hooks and the mod write them. The pane is billed to 2 and keeps its claude.
+# Then the sleep is stopped, which this test checks first (a sleep, its own session's leader, the
+# claude's child), and the pane is put back as the rows after it read it.
+# the state and pid of the claude's one child while it is that sleep, leading its own session, else
+# gone
+acx_bgstate() {
+    local k s
+    k=$(cat "/proc/$acxpid/task/"*/children 2>/dev/null | tr -d ' ')
+    case $k in '' | *[!0-9]*) echo gone; return ;; esac
+    s=$(cat "/proc/$k/stat" 2>/dev/null) && [ "$(cat "/proc/$k/comm" 2>/dev/null)" = sleep ] ||
+        { echo gone; return; }
+    # shellcheck disable=SC2086  # the stat's fields after the comm, one word each
+    set -- ${s##*) }
+    if [ "$2" = "$acxpid" ] && [ "$4" = "$k" ]; then echo "$1 $k"; else echo gone; fi
+}
+acx_set "" "" "" "main 2 3"
+acxm="$acxpid:$(cut -d' ' -f22 "/proc/$acxpid/stat" 2>/dev/null)"
+"$TMUX_REAL" -L "$ACX" set -p -t "$acxp" @panestate error \; set -p -t "$acxp" @cockpit_claude_pid "$acxm" \; \
+    set -p -t "$acxp" @cockpit_draft "0 $acxm" >/dev/null 2>&1
+until_out '[SD] *' acx_bgstate >/dev/null
+HOME="$acxh" XDG_STATE_HOME="$acxd/state" XDG_CONFIG_HOME="$acxd/cfg" \
+    COCKPIT_CLAUDE="$acxd/zzclaude" COCKPIT_TMUX="$acxd/tm" COCKPIT_LOG="$acxd/tui.log" \
+    TMUX="$SOCKDIR/$ACX,0,0" "$COCKPIT_TUI_BIN" accounts auto "$acxp" >/dev/null 2>&1
+is "#2838: after an error turn, auto mode moves a claude with a background command through the account mod" \
+    "2|$acxtok| $acxpid running" \
+    "$(acx_bill) $("$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{pane_pid}' 2>/dev/null) $(case $(acx_bgstate) in [RSD]' '*) echo running ;; *) echo gone ;; esac)"
+read -r acxs acxk <<< "$(acx_bgstate)"
+case $acxs in [RSD]) kill "$acxk" 2>/dev/null ;; esac
+"$TMUX_REAL" -L "$ACX" set -p -t "$acxp" @panestate done \; set -pu -t "$acxp" @cockpit_claude_pid \; \
+    set -pu -t "$acxp" @cockpit_draft >/dev/null 2>&1
+acx_set "" "" "" "main 2 3"
+unset -f acx_bgstate
+unset acxm acxs acxk
 "$TMUX_REAL" -L "$ACX" set -gu @cockpit_switch >/dev/null 2>&1
 rm -f "$acxd/state/tmux-cockpit/accounts/main"
 # last, as it ends the pane: a pane gone before the write, which -q hides, is said by the read back

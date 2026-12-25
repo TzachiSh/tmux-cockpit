@@ -513,7 +513,7 @@ why: `... was not restarted under <b>: a background command it started is still 
 a restart would lose track of it; auto mode restarts no pane whose claude
 may still run a background command, and m restarts it by hand`. A pane whose processes cannot be
 read stays too, with `cannot tell whether a background command it started still runs: <why>`:
-no claude in its tree, a claude its hooks did not name, a children list that stays unreadable
+no claude in its tree, a claude its hooks did not name or tmux that does not say which one they named, a children list that stays unreadable
 after a few reads, or a stat that cannot be read for another cause than its process's end. A background subagent or a
 WebSocket monitor runs no process of its own, so this read does not see one. A subagent holds the
 pane already (above). A move through the account mod restarts nothing and reads no processes, and

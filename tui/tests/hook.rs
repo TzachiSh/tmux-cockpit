@@ -3003,7 +3003,7 @@ fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
 /// background command, a child of it that leads its own session, nor one whose processes it cannot
 /// read or whose claude is not the one its `@cockpit_claude_pid` names, and logs why with the rule.
 /// The rig's helper in claude's session restarts
-/// ([`accounts_auto_moves_a_pane_whose_account_is_closed`]).
+/// ([`accounts_auto_restarts_a_claude_on_error_with_no_background_command`]).
 #[test]
 fn accounts_auto_leaves_a_claude_that_may_still_run_a_background_command() {
     let f = fixture("acct-auto-bg");

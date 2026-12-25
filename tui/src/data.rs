@@ -3185,15 +3185,15 @@ pub(crate) fn claude_proc(pane_pid: &str) -> Option<String> {
     agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, &mut None)?)
 }
 
-/// #2838: what [`bg_tree`] finds under a pane's claude: no background command, `n` of them still
-/// running, or why it cannot tell.
+/// #2838: what [`bg_tree`] finds among a pane's claude's children: no background command, `n` of
+/// them still running, or why it cannot tell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BgTree {
-    /// no process under the claude leads its own session
+    /// none of its children leads its own session
     None,
-    /// this many processes under the claude lead their own session
+    /// this many of its children lead their own session
     Running(usize),
-    /// why the processes under the claude cannot be read
+    /// why its children cannot be read
     CannotTell(String),
 }
 

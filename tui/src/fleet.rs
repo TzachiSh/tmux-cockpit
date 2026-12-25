@@ -788,7 +788,10 @@ fn accounts_switch(
             // none.
             if by == Asker::Auto
                 && p.doubt() == Some(Doubt::Error)
-                && let Some(why) = bg_left(&crate::data::bg_tree(&p.pid, claude_named(pane).as_deref().unwrap_or("")))
+                && let Some(why) = bg_left(&match claude_named(pane) {
+                    Some(named) => crate::data::bg_tree(&p.pid, &named),
+                    None => crate::data::BgTree::CannotTell("tmux did not tell which claude its hooks named".into()),
+                })
             {
                 return Err(format!("{pane} was not restarted under {next}: {why}").into());
             }
@@ -1498,7 +1501,7 @@ fn draft_read(pane: &str) -> Option<String> {
 }
 
 /// #2838: the claude `pane`'s `@cockpit_claude_pid` names, from one [`draft_read`], or `None` when
-/// tmux gave no answer.
+/// tmux gave no answer, which auto mode's hold reads as cannot tell.
 fn claude_named(pane: &str) -> Option<String> {
     draft_fields(draft_read(pane).as_deref()).map(|(_, claude, _)| claude.to_string())
 }
