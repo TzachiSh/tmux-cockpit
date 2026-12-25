@@ -154,8 +154,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   ([`Seen::claude`], #2290), as after a crash with no SessionEnd: the account mod's bill, its
 ///   file, its mark and what it said ([`crate::data::BILL`]) dropped, as they were written for the
 ///   claude before, but for a loaded mark that names the claude starting (#2646): its mod may
-///   write that mark before this SessionStart runs, and it is that claude's own. Auto mode's spent
-///   mark ([`crate::data::SPENT`], #2673) goes too, as it named the claude before. Then
+///   write that mark before this SessionStart runs, and it is that claude's own. Then
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
@@ -215,7 +214,6 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
             }
             c.push(unset(o));
         }
-        c.push(unset(crate::data::SPENT));
         c.push(match claude {
             Some(p) => set("@cockpit_claude_pid", p.clone()),
             None => unset("@cockpit_claude_pid"),
@@ -608,15 +606,9 @@ mod tests {
             claude,
             ..Seen::default()
         };
-        let drop: Vec<String> = [
-            "@cockpit_bill",
-            "@cockpit_bill_file",
-            "@cockpit_bill_mod",
-            "@cockpit_bill_said",
-            "@cockpit_spent",
-        ]
-        .map(|o| format!("set-option -pu -t %1 {o}"))
-        .to_vec();
+        let drop: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"]
+            .map(|o| format!("set-option -pu -t %1 {o}"))
+            .to_vec();
         let me = Some(Some("4242:987654".to_string()));
         let want = [drop.clone(), vec!["set-option -p -t %1 @cockpit_claude_pid 4242:987654".into()]].concat();
         assert_eq!(
@@ -658,18 +650,10 @@ mod tests {
         let me = Some(Some("4242:987654".to_string()));
         let set = "set-option -p -t %1 @cockpit_claude_pid 4242:987654".to_string();
         let unset = |o: &str| format!("set-option -pu -t %1 {o}");
-        let kept: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said", "@cockpit_spent"]
+        let kept: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"].map(unset).to_vec();
+        let all: Vec<String> = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_mod", "@cockpit_bill_said"]
             .map(unset)
             .to_vec();
-        let all: Vec<String> = [
-            "@cockpit_bill",
-            "@cockpit_bill_file",
-            "@cockpit_bill_mod",
-            "@cockpit_bill_said",
-            "@cockpit_spent",
-        ]
-        .map(unset)
-        .to_vec();
         let got = |claude, mark: &str| argv(&calls("%1", &with(claude), &h(mark), true, &name));
         assert_eq!(got(me.clone(), "loaded 4242:987654"), [kept, vec![set.clone()]].concat(), "its own");
         for other in ["loaded 4343:987654", "loaded 4242:987655", "held", "loaded"] {
@@ -714,7 +698,6 @@ mod tests {
                 unset("@cockpit_bill_file"),
                 unset("@cockpit_bill_mod"),
                 unset("@cockpit_bill_said"),
-                unset("@cockpit_spent"),
                 "set-option -p -t %1 @cockpit_claude_pid 4242:987654".into(),
                 "set-option -p -t %1 @cockpit_resume_dir /w/a".into(),
                 "run-shell -C #{@cockpit_layout_bump}".into(),

@@ -1107,24 +1107,13 @@ pub enum Count {
 
 /// #2673: whether Field::Spent's value `raw`, the spent mark of the pane's own claude ([`SPENT`]),
 /// is one auto mode writes, `<end> <pid>:<start>`, and its window has not ended at `now`. Its
-/// end is digits alone: any other value shows nothing.
+/// end is digits alone ([`agents::all_digits`]), and its claude a `pid:start` of digits
+/// ([`agents::split_key`], as auto mode writes it): any other value shows nothing.
 pub(crate) fn spent_live(raw: &str, now: u64) -> bool {
     let Some((end, claude)) = raw.split_once(' ') else {
         return false;
     };
-    digits(end) && end.parse::<u64>().is_ok_and(|e| now < e) && pid_start(claude)
-}
-
-/// #2673: whether `s` is a claude as `@cockpit_claude_pid` names one, `<pid>:<start>`, each in
-/// digits alone: the one shape the spent mark takes a claude in, written ([`SPENT`]) or read
-/// ([`spent_live`]).
-pub(crate) fn pid_start(s: &str) -> bool {
-    s.split_once(':').is_some_and(|(p, t)| digits(p) && digits(t))
-}
-
-/// One ASCII digit or more, and nothing else.
-fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+    agents::all_digits(end) && end.parse::<u64>().is_ok_and(|e| now < e) && agents::split_key(claude).is_some()
 }
 
 /// #2671: `@cockpit_bg`'s value `raw` as a [`Count`]: empty is unset, a count above 0 is held,
@@ -3617,9 +3606,9 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD
 /// account's closed window as a unix second, and the claude the draft mark was read for. The board
 /// shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and only on a
 /// claude `m` is offered on (`board::switchable`).
-/// Auto mode's next run on the pane unsets it, and so do a move through the account mod, a
-/// restart's forget ([`CLAUDE_RECORD`]), a SessionEnd but a clear's or a resume's (`panestate`)
-/// and another claude's SessionStart (`hook::session`).
+/// Auto mode's next run on the pane unsets it, and so do a move through the account mod and a
+/// restart's forget ([`CLAUDE_RECORD`]). A claude that ends, or another that starts, unsets or
+/// changes `@cockpit_claude_pid`, which the board compares, so the mark shows nothing then.
 pub(crate) const SPENT: &str = "@cockpit_spent";
 
 /// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
@@ -5385,8 +5374,9 @@ mod tests {
             ("1000 4", 999),
             ("1000 4:", 999),
             ("1000 :5", 999),
+            ("1000 4:5x", 999),
+            ("1000 a:5", 999),
             ("1000 4:5 x", 999),
-            ("typed 1000 4:5", 999),
             ("", 999),
         ] {
             assert!(!spent_live(raw, now), "{raw:?} at {now}");

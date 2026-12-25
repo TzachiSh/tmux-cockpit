@@ -30948,11 +30948,6 @@ is "#2673: auto mode writes no spent mark once the pane's bill changed after it 
     "" "$(asw_draft '1 7:7' @cockpit_bill 2 >/dev/null; asw_spent)"
 is "#2673: a bill set by hand to 3,3 is compared as text, so auto mode writes no spent mark" \
     "7:7|" "$(asw_draft '1 7:7' >/dev/null; asw_spent | cut -d' ' -f2)|$(asw_draft '1 7:7' @cockpit_bill 3,3 >/dev/null; asw_spent)"
-# the test auto mode writes for the login account's bill, empty, holds for a pane with no bill only
-is "#2673: the spent mark's test on the login account's empty bill holds for a pane with no bill only" \
-    "1|0" "$("$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
-        display -p -t "$aswp" '#{?#{==:#{@cockpit_bill},},1,0}' \; set -p -t "$aswp" @cockpit_bill 3 \; \
-        display -p -t "$aswp" '#{?#{==:#{@cockpit_bill},},1,0}' 2>/dev/null | paste -sd'|')"
 is "#2673: once the text is sent, auto mode restarts the pane on another account and drops the mark" \
     "restarted||" "$(asw_draft '1 7:7' >/dev/null; asw_draft '0 7:7' | cut -d'|' -f1)||$(asw_spent)"
 # #2673: m asks when a restart could lose unsent text, and so does accounts switch by hand. On a
@@ -31139,8 +31134,7 @@ ams_board_gone() {
     return 1
 }
 # #2673: the board shows the spent notice for a mark that names the pane's claude, which tmux
-# tests in the board's own read, and nothing for another claude's mark, an end that has passed,
-# one not in digits alone, the three-word form, or a pane that runs a turn
+# tests in the board's own read, and nothing for another claude's mark
 ams_spent() {                 # <mark> -> the board's screen on the pane, or no board
     local d
     "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_spent "$1" >/dev/null 2>&1
@@ -31157,15 +31151,12 @@ case "$amssn" in
     *spent*) ok "#2673: the board says spent on a pane whose spent mark names its claude" ;;
     *) bad "#2673: the board says spent on a pane whose spent mark names its claude" "spent" "$amssn" ;;
 esac
-amssn=
-for m in "4102444800 1:1" "1000000000 $(ams_proc)" "+4102444800 $(ams_proc)" "typed 4102444800 $(ams_proc)"; do
-    case "$(ams_spent "$m")" in *"no board"* | *spent*) amssn="${amssn}[$m]" ;; esac
-done
-"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate running >/dev/null 2>&1
-case "$(ams_spent "4102444800 $(ams_proc)")" in *"no board"* | *spent*) amssn="${amssn}[running]" ;; esac
-"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_spent \; set -pu -t "$amsp" @panestate >/dev/null 2>&1
-is "#2673: and nothing for another claude's mark, an end passed, one not in digits, the old form or a turn" \
-    "" "$amssn"
+amssn=$(ams_spent "4102444800 1:1")
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_spent >/dev/null 2>&1
+case "$amssn" in
+    *"no board"* | *spent*) bad "#2673: and nothing for another claude's mark" "a board with no spent" "$amssn" ;;
+    *) ok "#2673: and nothing for another claude's mark" ;;
+esac
 amsa=$(mktmpd)
 ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m

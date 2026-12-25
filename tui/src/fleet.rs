@@ -1354,10 +1354,11 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
 
 /// #2673: the if-shell test that `@cockpit_bill` still reads `bill`, as auto mode read it, the
 /// empty one of the login account included. Its `1` is picked after the compare, so a test tmux's
-/// format time limit cuts reads "" and writes nothing. `bill` is empty or a listed account's name
-/// (`data`'s `billed`), letters, digits, `-` and `_`, so the test's text is closed. tmux splits
-/// a compare at its comma before it expands each side (format.c's `format_choose`), so a `,`, `}`
-/// or `#` someone set in `@cockpit_bill` by hand is compared as text.
+/// format time limit cuts reads "" and takes the other branch, which unsets the mark. `bill` is
+/// empty or a listed account's name (`data`'s `billed`), letters, digits, `-` and `_`, so the
+/// test's text is closed. tmux splits a compare at its comma before it expands each side
+/// (format.c's `format_choose`), so a `,`, `}` or `#` someone set in `@cockpit_bill` by hand is
+/// compared as text.
 fn spent_test(bill: &str) -> String {
     format!("#{{?#{{==:#{{@cockpit_bill}},{bill}}},1,0}}")
 }
@@ -1507,10 +1508,12 @@ fn draft_left(read: Option<&str>) -> String {
 /// draft mark does not read `0` for it, as text may be in the prompt box. `None` for a mark that
 /// reads `0` for its claude (a turn started, or the mark changed back), for a read tmux did not
 /// answer, and for a `@cockpit_claude_pid` that is not `<pid>:<start>` in digits
-/// ([`pid_start`](crate::data::pid_start)), as the board shows a mark only for the claude it names.
+/// ([`split_key`](crate::data::agents::split_key)), as the board shows a mark only for the claude
+/// it names.
 fn spent_claude(read: Option<&str>) -> Option<String> {
     let (mark, claude, _) = draft_fields(read)?;
-    (crate::data::draft_of(mark, claude) != crate::data::Draft::Empty && crate::data::pid_start(claude)).then(|| claude.to_string())
+    (crate::data::draft_of(mark, claude) != crate::data::Draft::Empty && crate::data::agents::split_key(claude).is_some())
+        .then(|| claude.to_string())
 }
 
 /// #2673: `pane`'s draft mark ([`DRAFT`](crate::data::DRAFT)), its `@cockpit_claude_pid` and its

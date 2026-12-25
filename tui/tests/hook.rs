@@ -2178,17 +2178,17 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// `CLAUDE_CONFIG_DIR` or `main` with none, to `auth.log`, and answers by the file
 /// `auth-<folder>`: `out` not logged in, `slow` nothing for 60 s, `garbled` an exit 1 with words
 /// that are no JSON, and logged in with no such file.
-/// A file `flip` takes the place of the row first ([`flip_at_check`]), and a file `flip-pool` then
-/// becomes `poolfail`, under which each show-options fails (#2714). #2673: an `if-shell` behind the
-/// bill test of auto mode's spent mark adds `if-shell <test> | <then> | <else>` to the file `sets`.
-/// Any other `if-shell`, a restart behind the draft mark, writes its branch to the file
-/// `respawn-pane` while the file `draft` holds `0 4:5`, as the rig writes it, or is not there, a
-/// pane whose claude 4:5 the mod wrote `0` for, and its state passes the gate's state test: done or
-/// error for auto mode's, the state named for a hand restart's. Else it prints what the branch tmux
-/// would take prints. The state is the file `panestate`, done when it is not there, apart from the
-/// FIELDS row's. A read of `#{@cockpit_draft}` gives the file `draft`, the pane's claude 4:5 and
-/// that state, as the switch reads them. A file `flip-draft` takes the place of `draft` at the
-/// login check.
+/// A file `flip` takes the place of the row first ([`flip_at_check`]), and a file `flip-pool`
+/// then becomes `poolfail`, under which each show-options fails (#2714). #2673: an `if-shell`, a
+/// restart behind the draft mark, writes its branch to the file `respawn-pane` while the file
+/// `draft` holds `0 4:5`, as the rig writes it, or is not there, a pane whose claude 4:5 the mod
+/// wrote `0` for, and its state passes the gate's state test: done or error for auto mode's, the
+/// state named for a hand restart's. Else it prints what the branch tmux would take prints. The
+/// state is the file `panestate`, done when it is not there, apart from the FIELDS row's. A read
+/// of `#{@cockpit_draft}` gives the file `draft`, the pane's claude 4:5 and that state, as the
+/// switch reads them. A file `flip-draft` takes the place of `draft` at the login check.
+/// #2673: each `set-option`, and an `if-shell` on the bill test of auto mode's spent mark as
+/// `if-shell <test> | <then> | <else>`, are added to the file `sets`, one call a line.
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
     claude_dir(&f.0, "3");

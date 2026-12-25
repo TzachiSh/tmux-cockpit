@@ -500,14 +500,14 @@ so: its tile reads `spent · m switches` after the account's name, and its list 
 The tab gets no word. Auto mode writes `@cockpit_spent` on the pane: the closed window's end as a
 unix second and the claude it read the draft mark for, as `1793700000 4:5`. It writes it only while
 the pane's `@cockpit_bill` reads what auto mode read when it decided, so a move through the account
-mod in between leaves none. A turn that started writes none. The board shows the words only for
-that claude, which tmux tests in the board's own read, only before that end, which must be digits
-alone, and only while `m` is offered on the pane: a pane that runs a turn shows none. The pane's
-next auto run drops the mark, and so do a switch by `m`, a restart, the claude's `SessionEnd` but a
-clear's or a resume's, and the `SessionStart` of another claude. The board does not read the
+mod in between leaves none. A turn that started writes none. The board shows the words only for that
+claude, which tmux tests in the board's own read, only before that end, which must be digits alone,
+and only while `m` is offered on the pane: a pane that runs a turn shows none. The pane's next auto
+run drops the mark, and so do a switch by `m` and a restart. A claude that ends, or another that
+starts, changes `@cockpit_claude_pid`, so the mark shows nothing then. The board does not read the
 account's kept reading, so an account that opens again before that end, as by a reset its reading
-did not foresee, keeps the words until then, and `m` still switches the pane. The other accounts
-may close in that time too, and then `m` finds no open account to move the pane to.
+did not foresee, keeps the words until then, and `m` still switches the pane. The other accounts may
+close in that time too, and then `m` finds no open account to move the pane to.
 
 Some gaps stay. A key pressed after the call reads the mark and before tmux restarts the pane is not
 seen, as the mark's write comes one call of the mod's after the key. Claude Code gives a submit, a
