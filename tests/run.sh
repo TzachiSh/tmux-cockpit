@@ -829,6 +829,32 @@ until_cap() {                 # <socket> <pane> <pattern>
     done
     return 1
 }
+# <file> <seconds> <comm...>: wait, at most <seconds>, until no pid listed in <file> (the first
+# word of each line) is a live process whose comm is one of <comm...>: gone, a zombie, or a number
+# another program now holds. Sends no signal. A stand-in started under a board or a --json read
+# ends by that reader's own teardown (its group kill past a wait, PR_SET_PDEATHSIG at its death)
+# or by its own end, and a kill after a comm check raced that teardown: kill found no such
+# process and printed so into the block's output (#2456). Prints the pids still there,
+# space-joined, and returns 1 then.
+pids_gone() {
+    local f=$1 secs=$2 i p c st left
+    shift 2
+    for i in $(seq 1 $((secs * 10))); do
+        left=
+        while IFS= read -r p; do
+            case $p in ''|*[!0-9]*) continue ;; esac
+            read -r c 2>/dev/null < "/proc/$p/comm" || continue
+            case " $* " in *" $c "*) ;; *) continue ;; esac
+            st=$(cat "/proc/$p/stat" 2>/dev/null) || continue
+            st=${st##*) }
+            [ "${st%% *}" = Z ] || left="$left${left:+ }$p"
+        done < <(cut -d' ' -f1 "$f" 2>/dev/null)
+        [ -z "$left" ] && return 0
+        [ "$i" -lt $((secs * 10)) ] && sleep 0.1
+    done
+    printf '%s' "$left"
+    return 1
+}
 # A cockpit-tui that answers a pick with PICK_KEY (default the first row) and
 # draws nothing: the driver for tmux-open-path's tail when no pty is wanted.
 # Sets OPTUI, not printed: a $(...) would lose the variable. Shell builtins only,
@@ -2480,6 +2506,8 @@ esac
 # group: deliver
 echo "== tmux-review --deliver: the composed review lands typed-but-unsent =="
 rundeliver "$AP" "$RDSTORE"
+# The paste reaches the pane's tty after the delivery returns: wait for its last line to show.
+until_cap "$RDS" "$AP" '*fix this*'
 apafter=$(apcap)
 case "$apafter" in
     *"## src.go:1 (+)"*"> foo"*"fix this"*) \
@@ -2970,12 +2998,13 @@ echo "== cockpit-tui --json: a tmux call that does not answer in 2 s ends the re
 if need_tmux "cockpit-tui --json tmux wait"; then :; else
 # A server with one agent pane, and a COCKPIT_TMUX stand-in that sleeps 10 s for list-panes and
 # runs the real tmux for any other call. The read waits 2 s for tmux (TMUX_WAIT), kills the
-# stand-in with its group, and fails as for a server that is gone.
+# stand-in with its group, and fails as for a server that is gone. The stand-in logs its own pid
+# and its sleep's, so the row checks that neither is left, each by its /proc name.
 XW="cockpit-xw-$$"; SOCKS="$SOCKS $XW"; XWD=$(mktmpd)
 cat > "$XWD/tmux" <<XWEOF
 #!/bin/sh
 case " \$* " in *" list-panes "*)
-    sleep 10 & wait; exit 0 ;;
+    printf '%s\n' "\$\$" >> "$XWD/pids"; sleep 10 & printf '%s\n' "\$!" >> "$XWD/pids"; wait; exit 0 ;;
 esac
 exec "$TMUX_REAL" "\$@"
 XWEOF
@@ -2988,6 +3017,12 @@ COCKPIT_TMUX="$XWD/tmux -L $XW" COCKPIT_LOG="$XWD/tui.log" timeout 20 \
 xw_ms=$(( ($(date +%s%N) - xw_t0) / 1000000 ))
 is "#2364: a read whose tmux sleeps 10 s on list-panes ends in under 3 s" "under 3 s" \
    "$([ "$xw_ms" -lt 3000 ] && echo "under 3 s" || echo "$xw_ms ms")"
+# Up to 2 s for the two to go: the read's group kill takes the stand-in and its sleep, and the
+# sleep is reaped by whoever adopted it. A pid counts as left only while its /proc comm is the
+# stand-in's or sleep's and it is no zombie. Nothing here signals them (#2456).
+xw_left=$(pids_gone "$XWD/pids" 2 tmux sleep)
+is "#2364: the stand-in ran, and neither it nor its sleep is left" "2|" \
+   "$(grep -c . "$XWD/pids" 2>/dev/null)|$xw_left"
 "$TMUX_REAL" -L "$XW" kill-server >/dev/null 2>&1
 fi
 
