@@ -639,8 +639,8 @@ fn spent_shown(p: &Pane) -> bool {
 const SPENT_WORD: &str = "spent";
 
 /// #2673: the tile's spent notice, `spent · m switches`: auto mode left the claude on its closed
-/// account, and `m` switches it, asking first before a restart that could lose unsent or queued
-/// text.
+/// account, as unsent or queued text or a background command it started may be lost (#2838), and
+/// `m` switches it, asking first before a restart that could lose either.
 fn spent_tile(g: &Glyphs) -> String {
     format!("{SPENT_WORD} {} m switches", g.dot)
 }
