@@ -2587,7 +2587,7 @@ fn the_unsent_and_background_question_shows_whole_at_76_columns() {
         expect: None,
         reading: None,
     };
-    assert_eq!(c.exit().yes, Some("text background"));
+    assert_eq!(c.exit().yes.as_deref(), Some("text background"));
     let lines = [
         "Unsent or queued text may be lost, and Claude would lose",
         "track of a background command that may still be running.",
