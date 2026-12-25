@@ -2218,7 +2218,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          set-option) printf '%s\\n' \"$*\" >> '{d}/sets' ;;\n\
          respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
            [ -z \"$STUB_FAIL\" ] ;;\n\
-         if-shell) case \"$5\" in *'#{{==:#{{@cockpit_bill}},'*) printf 'if-shell %s | %s | %s\\n' \"$5\" \"$6\" \"$7\" >> '{d}/sets'; exit 0 ;; esac\n\
+         if-shell) case \"$5\" in *'#{{==:#{{@cockpit_bill}},'*) printf 'if-shell %s | %s | %s\\n' \"$5\" \"$6\" \"$7\" >> '{d}/sets'; [ -z \"$STUB_SPENTSLOW\" ] || sleep 3; exit 0 ;; esac\n\
            st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
            case \"$5\" in\n\
            *'#{{m/r:^(done|error)$,#{{@panestate}}}}'*) case $st in done|error) ok=1 ;; esac ;;\n\
@@ -3049,6 +3049,21 @@ fn accounts_auto_marks_a_pane_its_draft_gate_left_as_spent() {
     std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
     assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
     assert_eq!(last_sets(&f), unset, "the account is open");
+}
+
+/// #2695: a spent mark tmux does not answer in 2 s is logged under its name as late, as it may
+/// still land, and not as unwritten.
+#[test]
+fn a_spent_mark_tmux_answers_late_is_logged_as_late() {
+    let f = fixture("acct-auto-spent-late");
+    let (mut env, _) = auto_rig(&f, Some("auto"), true);
+    env.push(("STUB_SPENTSLOW", "1".into()));
+    std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let log = auto_log(&f);
+    let late = "accounts auto %5: @cockpit_spent: tmux did not answer if-shell in 2 s; it may still do it";
+    assert!(log.iter().any(|l| l == late), "{log:?}");
+    assert!(!log.iter().any(|l| l.contains("did not write")), "{log:?}");
 }
 
 /// #2673: a hand switch with `--yes` restarts a pane whatever its draft mark reads, with no

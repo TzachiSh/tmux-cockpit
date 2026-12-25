@@ -155,7 +155,8 @@ pub fn workdir_main(args: &[String]) -> i32 {
 /// ([`crate::branch::semi_esc`], #1908). No label unsets the option. A pane that is gone, or
 /// whose folder is empty, gets no write. A read or a write tmux failed, and an agent list it did
 /// not answer, get no write either, and are said on stderr and in the log: the hooks drop stderr.
-/// Exit 0 for all of these, and 2 with a usage line for a missing or malformed id.
+/// A write tmux did not answer in 2 s is said under the option's name as late, as it may still
+/// land (#2695). Exit 0 for all of these, and 2 with a usage line for a missing or malformed id.
 pub fn bar_branch_main(args: &[String]) -> i32 {
     let [pane] = args else { return bar_usage() };
     if !crate::board::is_pane_id(pane) {
@@ -194,7 +195,7 @@ pub fn bar_branch_main(args: &[String]) -> i32 {
         None => crate::data::tmux_write_said(&["set-option", "-pu", "-t", pane, "@cockpit_branch"]),
     };
     if let Err(e) = wrote {
-        fault(&format!("@cockpit_branch was not written: {e}"));
+        fault(&e.named_as("@cockpit_branch", |e| format!("@cockpit_branch was not written: {e}")));
     }
     0
 }
@@ -1347,7 +1348,8 @@ fn accounts_auto_all(name: &str, managed: &Path) -> Result<(), String> {
 /// the pane still holds the bill auto mode read when it decided ([`spent_test`]), and its other
 /// branch unsets the mark: a person who moved the claude through the account mod since has put it
 /// on an open account. Any other outcome unsets the mark with no test. A write tmux refuses or does
-/// not answer is logged.
+/// not answer is logged, one it did not answer in 2 s under the mark's name as late, as it may
+/// still land ([`WriteError::named_as`](crate::data::WriteError::named_as), #2695).
 fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Result<(), String> {
     let spent = crate::data::SPENT;
     let args: Vec<String> = match auto_move(pane, limit, managed, asked)? {
@@ -1363,7 +1365,10 @@ fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Res
     };
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if let Err(e) = crate::data::tmux_write_said(&args) {
-        crate::data::log(&format!("accounts auto {pane}: tmux did not write {spent}: {e}"));
+        crate::data::log(&format!(
+            "accounts auto {pane}: {}",
+            e.named_as(spent, |e| format!("tmux did not write {spent}: {e}"))
+        ));
     }
     Ok(())
 }
