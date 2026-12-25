@@ -793,6 +793,11 @@ fn row(ty: &str, secs: Option<u64>, body: &str, pad: usize) -> String {
     format!(r#"{{"type":"{ty}",{at}{body}"pad":"{}"}}"#, "x".repeat(pad))
 }
 
+/// What an end reads as: tokens, state and end time.
+type Want = (u64, SubState, Option<u64>);
+/// An end's id, whole rows, half-written last row and want.
+type End = (&'static str, Vec<String>, String, Want);
+
 /// #2876: the tail grows from 8 KB until it holds the newest usage row, assistant row and
 /// timestamp, so each end reads as the whole 256 KB window reads it: every file here is under
 /// 256 KB, and the wants are what a read of the whole file gives.
@@ -802,7 +807,7 @@ fn the_growing_tail_says_what_a_256_kb_read_says_for_every_end() {
     let u = |t: u64| format!(r#""message":{{"usage":{{"input_tokens":{t}}}}},"#);
     let err = r#""isApiErrorMessage":true,"#;
     let start = || vec![FIRST.to_string(), row("assistant", Some(9), &u(100), 0)];
-    let ends: [(&str, Vec<String>, String, (u64, SubState, Option<u64>)); 8] = [
+    let ends: [End; 8] = [
         (
             "api-error",
             [
@@ -837,7 +842,11 @@ fn the_growing_tail_says_what_a_256_kb_read_says_for_every_end() {
             "cut-front",
             [
                 start(),
-                vec![row("assistant", Some(60), &u(3), 12_000), row("attachment", Some(70), "", 0)],
+                vec![
+                    row("user", None, "", 100_000),
+                    row("assistant", Some(60), &u(3), 12_000),
+                    row("attachment", Some(70), "", 0),
+                ],
             ]
             .concat(),
             String::new(),
@@ -893,6 +902,31 @@ fn the_growing_tail_says_what_a_256_kb_read_says_for_every_end() {
         })
         .collect();
     assert_eq!((got.len(), bad), (ends.len(), Vec::<String>::new()));
+    // The 8 KB window cuts the usage row's front and the 32 KB one holds it whole, so the read
+    // stops there: the first row's buffer and two windows, not the whole 112 KB file.
+    let d = fixture("tail-grow-cut");
+    let (id, lines, _, _) = ends.iter().find(|e| e.0 == "cut-front").unwrap();
+    meta(&d, id, r#"{"agentType":"x","finished":true}"#);
+    std::fs::write(d.join(format!("agent-{id}.jsonl")), lines.join("\n") + "\n").unwrap();
+    let before = read_bytes();
+    assert_eq!(one(&d).tokens, 3);
+    let read = read_bytes() - before;
+    assert!(read < 64 * 1024, "{read} bytes, not the 8 KB window then the whole file");
+}
+
+/// #2876: a file smaller than the first window with no usage row is read whole once: the first
+/// row's buffer and the 8 KB window, each the whole file, and no larger window of it after.
+#[test]
+fn a_small_file_with_no_usage_row_is_read_whole_once() {
+    let d = fixture("tail-whole");
+    meta(&d, "a", r#"{"agentType":"x","finished":true}"#);
+    let body = [FIRST.to_string(), row("user", Some(12), "", 2_000)].join("\n") + "\n";
+    std::fs::write(d.join("agent-a.jsonl"), &body).unwrap();
+    let len = body.len() as u64;
+    let before = read_bytes();
+    assert_eq!(one(&d).finished_at, Some(T0 + 12));
+    let read = read_bytes() - before;
+    assert!(read < 3 * len, "{read} bytes of a {len} byte file, read whole more than twice");
 }
 
 /// #2876: a small end is found in the first 8 KB window, so a thousand transcripts of 32 KB read
