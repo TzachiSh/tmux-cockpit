@@ -2495,27 +2495,11 @@ mod tests {
             dropped: true,
         };
         assert_eq!(
-            hand_left(
-                Some(
-                    "1 4:54:5done
-"
-                ),
-                None,
-                dropped,
-                "restart"
-            ),
+            hand_left(Some("1 4:5\u{1f}4:5\u{1f}done\n"), None, dropped, "restart"),
             "it holds unsent or queued text: pass --yes=dropped --yes=text to restart it anyway"
         );
         assert_eq!(
-            hand_left(
-                Some(
-                    "0 4:54:5running
-"
-                ),
-                Some("running"),
-                background,
-                "restart"
-            ),
+            hand_left(Some("0 4:5\u{1f}4:5\u{1f}running\n"), Some("running"), background, "restart"),
             "its draft mark did not read 0 for its claude when tmux was to restart it: pass --yes=text --yes=background to restart it anyway"
         );
     }
@@ -2602,7 +2586,7 @@ mod tests {
         ];
         for (doubt, why) in rows {
             assert_eq!(
-                yes_line("%5", Yes::default(), Some(doubt), None),
+                yes_line("%5", Yes::default(), Some(doubt), None, &[], "switch"),
                 Some(format!("%5 was not restarted: it {why}, {tail}")),
                 "{doubt:?}"
             );

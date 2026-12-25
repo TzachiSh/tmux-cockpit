@@ -981,6 +981,26 @@ fn a_restart_names_all_it_may_lose_at_once() {
     assert_eq!(r.pid(&key), was, "nothing restarted");
 }
 
+/// #2671: what no yes can solve is refused before the yes line: a pane that holds unsent or queued
+/// text and that the account mod bills is refused for its bill, so a person who says yes to the
+/// text is not refused for the bill after all.
+#[test]
+fn a_restart_refuses_what_no_yes_solves_first() {
+    let Some(r) = Rig::start("restartorder") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    r.mark(&p, &r.pid(&p), "1");
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_bill", "3"]);
+    let was = r.pid(&p);
+    let why = format!(
+        "cockpit-tui: resume: {p} was not restarted: the account mod bills it to 3, and a restart would end that bill, so it would run on its login account\n"
+    );
+    assert_eq!(r.restart(&[&p]), (Some(1), String::new(), why));
+    assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
 /// #2671: a variable that changes nothing of the session, PATH here, as a shell's startup files
 /// export many, asks no yes: the restart goes, and its line names it.
 #[test]
