@@ -224,6 +224,34 @@ fn live_names_a_claude_off_the_agent_list_that_its_hooks_mark() {
     );
 }
 
+/// #2860: a claude a restore just started with `--resume <id>`, whose SessionStart hook has not
+/// marked its pane yet, runs that conversation: `running` names its pane, as for a marked one, so
+/// the board's `o` says it runs already and resumes it nowhere else, and `live` lists it. The
+/// stand-in is a copy of bash named claude, whose `-c` reads as claude's `--continue` and whose
+/// script as a prompt.
+#[test]
+fn running_names_a_claude_its_hook_has_not_marked_by_its_resume_flag() {
+    let Some(r) = Rig::start("unmarked") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let bin = r.dir.join("claude");
+    fake::copy_exec(Path::new("/bin/bash"), &bin);
+    let (b, d) = (bin.display().to_string(), r.dir.display().to_string());
+    let cmd = format!("exec {b} -c 'sleep 300; :' claude --resume {ID}");
+    let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", &d, &cmd]);
+    fake::settle(&r.sock, &pane, "claude", &[&b, "-c", "sleep 300; :", "claude", "--resume", ID]);
+    for (args, want) in [(&["running", ID][..], format!("{pane}\n")), (&["live"], format!("{ID}\n"))] {
+        let out = r.resume(&r.own(), args);
+        assert_eq!(
+            (out.status.code(), text(&out.stdout)),
+            (Some(0), want),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
 /// With the panes or the agent list unread there is no answer, and a claude would read as no
 /// agent, so `running` and `live` refuse rather than answer "not running". The stub hands the
 /// rest on to the rig's server, with the `-u` [`fake::stub_tmux`] took off.
@@ -453,11 +481,17 @@ fn command_says_when_it_cannot_print() {
     assert!(why.starts_with("cockpit-tui: resume: cannot print: "), "{why}");
 }
 
-/// #2718: `resume` through a stand-in tmux that hands every call to the rig's server, but cuts
-/// the row that holds `ID` in each of its first `cuts` pane listings as tmux's format time limit
-/// does: the row stops after its second field. Its exit, stdout, stderr and how many listings it
-/// made.
-fn cut_resume(r: &Rig, cuts: u32, args: &[&str]) -> (Option<i32>, String, String, usize) {
+/// The awk that cuts a row as tmux's format time limit does: the row stops after its second field.
+const CUT: &str = "split($0, f, \"\\037\"); printf \"%s\\037%s\\037\\n\", f[1], f[2]";
+
+/// The awk that drops a row's last field before its end, the pid: the row keeps its end, so the
+/// listing reads whole, and the row, one field short, does not parse (#2860).
+const DROP: &str = "n = split($0, f, \"\\037\"); for (i = 1; i < n - 1; i++) printf \"%s\\037\", f[i]; print f[n]";
+
+/// #2718: `resume` through a stand-in tmux that hands every call to the rig's server, but edits
+/// the row that holds `ID` in each of its first `cuts` pane listings with the awk `row`, [`CUT`]
+/// or [`DROP`]. Its exit, stdout, stderr and how many listings it made.
+fn cut_resume(r: &Rig, cuts: u32, row: &str, args: &[&str]) -> (Option<i32>, String, String, usize) {
     let stub = r.dir.join("cut-tmux");
     let d = r.dir.display();
     let s = &r.sock;
@@ -467,7 +501,7 @@ fn cut_resume(r: &Rig, cuts: u32, args: &[&str]) -> (Option<i32>, String, String
             "case \"$1\" in\n\
              list-panes) n=$(($(cat '{d}/n' 2>/dev/null || echo 0) + 1)); echo \"$n\" > '{d}/n'\n\
              if [ \"$n\" -le {cuts} ]; then\n\
-             tmux -L '{s}' -u \"$@\" | awk -v id='{ID}' 'index($0, id) {{ split($0, f, \"\\037\"); printf \"%s\\037%s\\037\\n\", f[1], f[2]; next }} {{ print }}'\n\
+             tmux -L '{s}' -u \"$@\" | awk -v id='{ID}' 'index($0, id) {{ {row}; next }} {{ print }}'\n\
              exit 0\n\
              fi ;;\n\
              esac\n\
@@ -488,7 +522,7 @@ fn cut_resume(r: &Rig, cuts: u32, args: &[&str]) -> (Option<i32>, String, String
 /// #2718: a listing whose row for the session tmux's time limit cut is read again, and `running`
 /// names the claude's pane. Before, the cut row was left out, and a session that runs read as
 /// none: the board's `o` and a layout restore would resume a second copy of it. The cut writes
-/// one line in the log, with the check's label (#2699).
+/// one line in the log, with the label of the layout read it shares (#2699, #2860).
 #[test]
 fn a_listing_cut_once_is_read_again_and_running_names_the_pane() {
     let Some(r) = Rig::start("cutonce") else {
@@ -497,7 +531,7 @@ fn a_listing_cut_once_is_read_again_and_running_names_the_pane() {
     };
     let live = r.pane("claude", ID);
     assert_eq!(
-        cut_resume(&r, 1, &["running", ID]),
+        cut_resume(&r, 1, CUT, &["running", ID]),
         (Some(0), format!("{live}\n"), String::new(), 2)
     );
     let logged = std::fs::read_to_string(r.dir.join("tui.log")).unwrap_or_default();
@@ -506,7 +540,7 @@ fn a_listing_cut_once_is_read_again_and_running_names_the_pane() {
         .filter_map(|l| l.split_once(' ').map(|(_, t)| t))
         .filter(|t| t.starts_with("tmux cut "))
         .collect();
-    assert_eq!(cuts, ["tmux cut resume check -, try 1 of 3"], "{logged}");
+    assert_eq!(cuts, ["tmux cut layout listing -, try 1 of 3"], "{logged}");
 }
 
 /// #2718: a listing cut at each of its three reads is no answer, so `running` and `live` refuse,
@@ -520,7 +554,31 @@ fn a_listing_cut_at_each_read_makes_running_and_live_refuse() {
     r.pane("claude", ID);
     let why = "cockpit-tui: resume: tmux cut the pane listing three times: run it again\n";
     for args in [&["running", ID][..], &["live"]] {
-        assert_eq!(cut_resume(&r, 3, args), (Some(1), String::new(), why.to_string(), 3), "{args:?}");
+        assert_eq!(
+            cut_resume(&r, 3, CUT, args),
+            (Some(1), String::new(), why.to_string(), 3),
+            "{args:?}"
+        );
+    }
+}
+
+/// #2860: a listing whose row for the session does not parse, one field short but with its end,
+/// is read once, and `running` and `live` refuse: that pane may run the session. Before, the row
+/// was left out, and a session that runs read as none.
+#[test]
+fn a_listing_that_left_a_row_out_makes_running_and_live_refuse() {
+    let Some(r) = Rig::start("leftout") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.pane("claude", ID);
+    let why = "cockpit-tui: resume: the pane listing left out 1 pane whose row did not parse: what runs cannot be told\n";
+    for args in [&["running", ID][..], &["live"]] {
+        assert_eq!(
+            cut_resume(&r, 3, DROP, args),
+            (Some(1), String::new(), why.to_string(), 1),
+            "{args:?}"
+        );
     }
 }
 

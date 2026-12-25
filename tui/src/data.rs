@@ -2838,9 +2838,8 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// ([`marked_or_agentish`]), or `tree`, an agent its caller found in the pane's process tree.
 /// Claude Code's SessionStart hook saves the id and SessionEnd leaves it, so a pane whose claude
 /// ended and that runs codex holds the id but runs no session. [`account_of`]'s, with `tree` true,
-/// the layout read's, for its save and its plan ([`LayoutPane::claude_session`], #2048), with
-/// [`row_pane`]'s verdict (#2159), and `resume::live_rows`', with `tree` false: it walks no
-/// tree, so a claude off the agent list whose @panestate is unset runs no session for it.
+/// and the layout read's, for a save, a plan and `cockpit-tui resume` ([`LayoutPane::claude_session`],
+/// #2048, #2860), with [`row_pane`]'s verdict as `tree` (#2159).
 /// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
 /// a wrapper that tmux names the pane by ([`tree_claude`], #2169). Its other callers pass false.
 pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {
@@ -3047,11 +3046,11 @@ pub struct LayoutPane {
 /// Why [`pane_listing`] gave no rows, in words: [`cut_words`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
 /// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the fleet's
-/// ([`list_fleet`]), the sessions list (`sessions::fetch`), the sweep's list of config dirs
-/// (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its own for one
-/// arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`) words the
-/// same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`, not
-/// [`cut_words`], and each arm also tells whether the tick ends late.
+/// ([`list_fleet`]), the sessions list (`sessions::fetch`), and the sweep's list of config dirs
+/// (`poll::ensure_dirs`) pass it on. A caller with a rule of its own for one arm takes that arm
+/// first and hands the rest here. The poller's tick (`poll::tick`) words the same errors its own
+/// way: a cut keeps the parse's words, `tmux cut the pane listing`, not [`cut_words`], and each
+/// arm also tells whether the tick ends late.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
         Reread::Cut(_) => cut_words("pane listing"),
@@ -3078,10 +3077,10 @@ impl std::fmt::Display for Unlisted {
     }
 }
 
-/// Every pane but cockpit's own popups, for a layout save, and how many it left out, off
-/// [`pane_listing`]. `Err` says tmux cut the listing at each read, or names the read that failed,
-/// or an agent list that is empty ([`agents_named`], #2066): without the list, a claude with no
-/// @panestate would be saved as a shell.
+/// Every pane but cockpit's own popups, for a layout save and `resume`, and how many it left out,
+/// off [`pane_listing`]. `Err` says tmux cut the listing at each read, or names the read that
+/// failed, or an agent list that is empty ([`agents_named`], #2066): without the list, a claude
+/// with no @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
     let rows = pane_listing("layout listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Cut(_) => Unlisted::Cut,
@@ -6255,5 +6254,17 @@ mod tests {
             };
             assert_eq!(subs.busy(by), Verdict::Busy(Busy::Subagents), "a done claude's subagent for {by:?}");
         }
+    }
+
+    /// #2860: `tree`, an agent found in the pane's process tree, is what `cockpit-tui resume` asks
+    /// now that it reads the layout read's panes: a claude behind a wrapper tmux names the pane by,
+    /// with no @panestate, runs its session with the tree, and none without it, as `o` read it
+    /// before. An agent in the tree with no claude found behind the wrapper runs none.
+    #[test]
+    fn a_claude_behind_a_wrapper_runs_its_session_by_the_tree() {
+        let id = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+        assert!(session_runs("wrapx", "", true, true, id));
+        assert!(!session_runs("wrapx", "", false, true, id));
+        assert!(!session_runs("wrapx", "", true, false, id));
     }
 }
