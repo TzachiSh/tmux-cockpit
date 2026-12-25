@@ -406,7 +406,8 @@ on top.
   lock, as a save writes its record (#2422). When the saves folder cannot be made or is not a
   private folder, another layout command holds its lock past the wait, or the folder's open or
   flock fails, the record is still written, as a save's is, and names that fault after `; `
-  (#2455).
+  (#2455). When tmux does not answer that record in 2 s, the poller's stderr line says so in place
+  of "not kept", as tmux may still keep it (#2695).
   `@cockpit_layout_interval` is minutes, 15 when unset, from 1 to 999999, leading zeros
   allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
   `layout-save` row warns, even before any save exists, with
@@ -1128,6 +1129,14 @@ session in a new pane. The board's `o` calls `running` and `command`. No script 
 `scripts/lib/writes.sh`'s `writes_elsewhere` reads the live sessions from `cockpit-tui panes
 id,session,agent`, a pane that runs an agent by `data::runs_agent`, and not by `running`'s
 rule, so a pane's `◆` and the `o` key can still disagree on which sessions run (#1719, #2718).
+
+`cockpit-tui resume restart %N` resumes a pane's session in that same pane (#2671). It builds
+the line as a restore does (`resume::resume_line`), from what a save reads of the pane: the
+account its hooks recorded, the session's start folder, and the flags a save keeps
+(`layout::resume_flags`, which a save's `run_of` calls too). It checks them as a restore
+checks a pane, by `folder_reason`, the transcript under the account and `check_flags`, and it
+refuses a session that runs in another pane too. See the
+[command reference](reference/cli.md) for its refusals and exits.
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is Claude Code's by

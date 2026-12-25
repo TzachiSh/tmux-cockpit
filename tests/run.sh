@@ -7047,6 +7047,7 @@ case "\$WSF:\$2:\$a" in
     read:display-message:*) exit 1 ;;
     read2:display-message:'#{@cockpit_branch}') exit 1 ;;
     write:set-option:*) echo "refused here" >&2; exit 1 ;;
+    late:set-option:*) $(tq "$SHIM/tmux") "\$@"; sleep 3; exit 0 ;;
     nocwd:display-message:*pane_current_path*)
         o=\$($(tq "$SHIM/tmux") "\$@") || exit
         printf '%s\037\n' "\${o%\$(printf '\037')*}"; exit 0 ;;
@@ -7064,6 +7065,14 @@ for wsf in read:'could not read the pane' read2:'could not read @cockpit_branch'
 done
 is "#2467: failed reads and a refused write log their line, no folder logs none, none write, exit 0" \
     "read:0:1:fix;;read2:0:1:fix;;write:0:1:fix;;nocwd:0:0:fix;;" "$wsn_o"
+# #2695: a write tmux takes and holds its answer to past 2 s is logged as late, under the option's
+# name, as it may still land, and not as unwritten.
+: > "$WSD/f.log"
+TMUX="$SOCKDIR/$WS,0,0" WSF=late COCKPIT_TMUX="$WSD/ftmux" COCKPIT_LOG="$WSD/f.log" \
+    "$COCKPIT_TUI_BIN" bar-branch "$WSR" >/dev/null 2>&1
+wsn_o="$?|$(grep -cF '@cockpit_branch: tmux did not answer set-option in 2 s; it may still do it' "$WSD/f.log")"
+is "#2695: bar-branch logs a @cockpit_branch write tmux answers late as late, and exits 0" \
+    "0|1|0" "$wsn_o|$(grep -cF 'was not written' "$WSD/f.log")"
 # A pane that cds from a repo to a folder in no repo loses its label.
 wsc=$("$TMUX_REAL" -L "$WS" new-window -d -P -F '#{pane_id}' -t s: -c "$WSD/repo" 'exec sh')
 until_out "$(printf '%q' "$WSD/repo")" "$TMUX_REAL" -L "$WS" display -p -t "$wsc" \
@@ -12955,7 +12964,26 @@ is "#2455: ...and with a saves folder that cannot be made, the record names why"
    "0|timer	$lt_whyb; cannot make <dir>" \
    "$lt_rc|$(lt_last | cut -f2- | sed 's/; cannot make .*/; cannot make <dir>/')"
 rm -f "$LTD/file"
-unset lt_n lt_rc lt_f lt_whyb
+# #2695: a record write that tmux does not answer in 2 s may still land, so the poller's stderr
+# says so, not that the record was not kept. $LTD/late/tmux runs the record's set-option, then
+# holds its answer 3 s, and passes every other call through.
+mkdir -p "$LTD/late"
+cat > "$LTD/late/tmux" <<LTLEOF
+#!/bin/sh
+case "\$*" in
+    *'set-option -g @cockpit_layout_last'*) $(tq "$TMUX_REAL") "\$@"; sleep 3; exit 0 ;;
+esac
+exec $(tq "$TMUX_REAL") "\$@"
+LTLEOF
+chmod +x "$LTD/late/tmux"
+lt_tm set -gu @cockpit_layout_last
+lt_err=$("${lt_env[@]}" COCKPIT_TUI_BIN= COCKPIT_TMUX="$LTD/late/tmux" timeout 20 "$COCKPIT_TUI_BIN" poll --once \
+    </dev/null 2>&1 >/dev/null)
+lt_rc=$?
+is "#2695: ...and a record tmux does not answer in 2 s is said as late, and it lands" \
+   "0|cockpit-tui poll: tmux did not answer set-option in 2 s; it may still do it|timer	$lt_whyb" \
+   "$lt_rc|$(printf '%s\n' "$lt_err" | grep -F 'set-option')|$(lt_last | cut -f2-)"
+unset lt_n lt_rc lt_f lt_whyb lt_err
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
