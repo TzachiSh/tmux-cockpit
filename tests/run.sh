@@ -26786,6 +26786,7 @@ printf '%s\\n' "\$*" >> "$BD/bargv"
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
 [ ! -e "$BD/expect" ] || cat "$BD/expect" > "\$COCKPIT_ACTION.expect"
+[ ! -e "$BD/yes" ] || : > "\$COCKPIT_ACTION.yes"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
@@ -26851,23 +26852,25 @@ case "$(bruns)" in
 esac
 wact 'deliver %1' >/dev/null
 is "deliver, still reserved, ends the loop" "board;" "$(bruns)"
-# The binary creates .expect new and refuses one that is there: the loop
+# The binary creates .expect and .yes new and refuses one that is there: the loop
 # clears the last trip's before each run, so it never stands in for the next.
 cat > "$BD/p/bin/cockpit-tui" <<BDBIN
 #!/bin/sh
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 if [ -e "$BD/once" ]; then
     [ -e "\$COCKPIT_ACTION.expect" ] && printf stale >> "$BD/bexp"
+    [ -e "\$COCKPIT_ACTION.yes" ] && printf ' stale-yes' >> "$BD/bexp"
     exit 0
 fi
 : > "$BD/once"
 printf 'server\n' > "\$COCKPIT_ACTION.expect"
+: > "\$COCKPIT_ACTION.yes"
 printf 'review %%1\n' > "\$COCKPIT_ACTION"
 BDBIN
 chmod +x "$BD/p/bin/cockpit-tui"; rm -f "$BD/once" "$BD/bexp"
 PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
     "$BD/p/scripts/cockpit-board" -c cl </dev/null >/dev/null 2>&1
-is "a trip's .expect is gone before the board runs again" "" "$(cat "$BD/bexp" 2>/dev/null)"
+is "a trip's .expect and .yes are gone before the board runs again (#2671)" "" "$(cat "$BD/bexp" 2>/dev/null)"
 printf 'off\n' > "$BD/ret"
 is "@cockpit_board_return off: review is one-way again" "tmux-review -p %1 -c cl;" \
    "$(wact 'review %1')"
@@ -26901,6 +26904,17 @@ case "$(bruns)" in
         ok "#2583: and a ✓ note, a switch that moved the pane, stays one-way" ;;
     *) bad "#2583: and a ✓ note, a switch that moved the pane, stays one-way" \
            "board;...accounts switch %1 --seen main;" "$(bruns)" ;;
+esac
+# #2671: the yes to the board's question before a restart, .yes beside the action, goes to
+# accounts switch as --yes.
+: > "$BD/yes"
+wact 'switch %1' '' main >/dev/null
+rm -f "$BD/yes"
+case "$(bruns)" in
+    "board;"*"accounts switch %1 --seen main --yes;")
+        ok "#2671: a switch the person said yes to passes --yes" ;;
+    *) bad "#2671: a switch the person said yes to passes --yes" \
+           "board;...accounts switch %1 --seen main --yes;" "$(bruns)" ;;
 esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
@@ -27339,6 +27353,8 @@ KBW0=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[0]}" '#{window_id}')
 KBW1=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[1]}" '#{window_id}')
 is "and the pane and its window id, not the shared name, as .expect, 0600" "${KBP[0]} $KBW0 600" \
     "$(cat "$KA/act.expect" 2>/dev/null) $(stat -c %a "$KA/act.expect" 2>/dev/null)"
+is "and the confirm's yes as .yes, 0600 (#2671)" "yes 600" \
+    "$(cat "$KA/act.yes" 2>/dev/null) $(stat -c %a "$KA/act.yes" 2>/dev/null)"
 is "which tells it from the other window named claude" "yes" \
     "$([ -n "$KBW0" ] && [ "$KBW0" != "$KBW1" ] && echo yes)"
 is "and the board killed nothing itself" "${KBP[0]}" \
@@ -27351,6 +27367,18 @@ kb_open "${KBP[1]}" "$KR"
 kb_gone "$KBW" || bad "q closes the board after R" "the window closes" "$(kb_cap)"
 is "R writes no action and no .expect" " no" \
    "$(cat "$KR/act" 2>/dev/null) $([ -e "$KR/act.expect" ] && echo yes || echo no)"
+
+# #2671: a yes whose .yes cannot be written, as one is there already, sends nothing: the board
+# says so on its stderr and exits 1 before the action line
+KY=$(mktmpd)
+: > "$KY/act.yes"
+kb_open "${KBP[1]}" "$KY"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
+until_cap "$KB" "$KBW" "*kill pane t:2 · claude?*" ||
+    bad "x asks about the second" "kill pane t:2 · claude?" "$(kb_cap)"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
+kb_gone "$KBW" || bad "a yes whose .yes cannot be written closes the board" "the window closes" "$(kb_cap)"
+is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$KY/act" 2>/dev/null)"
 
 # the target goes while it is asked about: the confirm closes with a ✕ note
 KG=$(mktmpd)
@@ -30833,6 +30861,52 @@ is "a switch onto the pane's own login account clears the bill and restarts noth
     "$(ams_pid)|$(ams_bill)|$amso"
 is "a switch through the account mod asks no folder's login, though claude would say it is out (#2696)" \
     "" "$(cat "$amsd/auth" 2>/dev/null)"
+# #2671: a claude with no state from its hooks, as after Esc, moves through the account mod with
+# no --yes, as the mod ends nothing.
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @panestate >/dev/null 2>&1
+amso=$(ams_run "$amsp")
+is "a claude with no state from its hooks moves through the account mod with no --yes (#2671)" \
+    "$amspid|2|cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_pid)|$(ams_bill | cut -d'|' -f1)|$amso"
+# #2671: the real board asks before a restart from the switch's own first pick. The pane, on its
+# login main again with no state from its hooks, would go on to 2: with 2's setup-token file in
+# place the mod moves it, so m asks nothing and the board exits with switch %N; with the file moved
+# away the pick is a restart, so m shows the owner's question. The file comes back after.
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill \; set -pu -t "$amsp" @cockpit_bill_file \; \
+    set -pu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+ams_board() {                 # <action-dir> -> amsbw, a board on the pane
+    amsbw=$("$TMUX_REAL" -L "$AMS" new-window -d -P -F '#{pane_id}' -t t: \
+        "env HOME=$(tq "$amsh") XDG_STATE_HOME=$(tq "$amsd/state") XDG_CONFIG_HOME=$(tq "$amsd/cfg") \
+COCKPIT_READONLY=1 COCKPIT_ACTION=$(tq "$1/act") $(tq "$COCKPIT_TUI_BIN") board --select $amsp" 2>/dev/null)
+    until_cap "$AMS" "$amsbw" '*board · 1 agent*'
+}
+ams_board_gone() {
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        "$TMUX_REAL" -L "$AMS" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$amsbw" || return 0
+        sleep 0.1
+    done
+    return 1
+}
+amsa=$(mktmpd)
+ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
+    "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
+mv "$amstok" "$amstok.away"
+amsb=$(mktmpd)
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+if until_cap "$AMS" "$amsbw" '*A background command may still be running*'; then
+    ok "m on the same claude, 2's token file moved away, shows the owner's question (#2671)"
+else
+    bad "m on the same claude, 2's token file moved away, shows the owner's question (#2671)" \
+        "A background command may still be running" \
+        "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
     set -p -t "$amsp" @cockpit_bill 2 \; set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
@@ -31097,7 +31171,7 @@ cockpit-tui: accounts: $amsp is billed to its login account main again; passed o
     "$(ams_run "$amsp")"
 rm -f "$amsd/auth.out"
 end_block "$amsd" -L "$AMS"
-unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded
+unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_end ams_fail ams_start ams_loaded ams_board ams_board_gone
 fi
 
 echo "== accounts switch, cut at each clock call of its bill write and read back, holds what it says (#2774) =="
