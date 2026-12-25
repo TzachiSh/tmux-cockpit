@@ -36,6 +36,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 3 | A review never writes the agent's index | `tree_diff never writes the agent's index` | tests/run.sh |
 | 3 | A review runs nothing the repo configures | `repo git config cannot run commands through a review` | tests/run.sh |
 | 3 | A filter driver named with = is refused | `git.sh refusal is shown by tmux-review (#330)` | tests/run.sh |
+| 3 | A switch refuses a repo whose filter driver name holds = or is not UTF-8 | `a_filter_driver_named_with_an_equals_sign_or_not_utf8_refuses_the_switch` | tui/tests/branch.rs |
 | 3 | A review leaves the files, the index and the branches alone, and approve adds no ref but its own | none yet |  |
 | 3 | Approve writes only objects and its checkpoint ref, never the real index | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 3 | Approve runs no gitlink filter, and a raced link keeps the victim | `tmux-review: approve keeps out of every gitlink, in a private temp dir (#441)` | tests/run.sh |

@@ -114,6 +114,29 @@ fn the_switch_blanks_the_repos_filter_driver() {
     assert!(!smudged.exists(), "the repo's smudge ran");
 }
 
+/// No `-c` can blank a driver named with `=` (#331), nor one whose name is not valid UTF-8
+/// and so read lossily names another (#2896): either refuses the switch.
+#[test]
+fn a_filter_driver_named_with_an_equals_sign_or_not_utf8_refuses_the_switch() {
+    use cockpit_tui::data::gitsafe::{REFUSAL, REFUSAL_UTF8};
+    use std::os::unix::ffi::OsStrExt;
+    for (key, want) in [(&b"filter.a=b.smudge"[..], REFUSAL), (&b"filter.\xff.smudge"[..], REFUSAL_UTF8)] {
+        let (r, _rm) = act_repo();
+        let key = std::ffi::OsStr::from_bytes(key);
+        let o = Command::new("git")
+            .arg("-C")
+            .arg(&r.0)
+            .arg("config")
+            .arg(key)
+            .arg("true")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git config {key:?}: {}", String::from_utf8_lossy(&o.stderr));
+        assert_eq!(branch::act(r.s(), b"switch conf"), Err(want.to_string()), "{key:?}");
+        assert_eq!(branches::current(r.s()).unwrap(), "main", "{key:?}");
+    }
+}
+
 /// The act repo with submodule `sub` (`*.t filter=evil`, two commits to f.t) on its newer
 /// commit, and branch `oldsub` pinning the older one. The smudge, named in the submodule's
 /// own config, touches the file returned; the superproject sets submodule.recurse.
