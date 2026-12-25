@@ -3996,8 +3996,8 @@ pub(crate) enum Seen {
     /// with `free` false a doubt the switch went past, and the second read lets no doubt in that
     /// the first did not see.
     Idle { by: Asker, free: bool },
-    /// Its claude, as [`claude_id`] names it: the caller's own first read, or the board's at the key
-    /// press (`resume restart --seen`, #2671).
+    /// Its claude, as [`claude_id`] names it: the caller's own first read, or the board's at the
+    /// key press (`resume restart --seen`, #2671).
     Claude(String),
     /// The account [`account_of`] named for it, `None` for no account.
     Account(Option<String>),
