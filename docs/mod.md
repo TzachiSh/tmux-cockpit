@@ -1,8 +1,9 @@
 # The Claude mod
 
 `mods/cockpit-events` is a Claude Code mod: a plugin of hooks that runs inside
-Claude Code. It tells the cockpit what the settings hooks never hear: a turn
-that was interrupted, and an ask the person left with Esc. It is the Claude
+Claude Code. It tells the cockpit what the settings hooks never hear: a main
+turn's start, which lifts a pane a queued prompt left `done`, a turn that was
+interrupted, and an ask the person left with Esc. It is the Claude
 adapter of the agent-event schema
 ([cli.md](reference/cli.md#the-agent-event-line-v2)). `install.sh --hooks`
 installs it beside the settings hooks (see Installing it). It also holds the
@@ -25,13 +26,15 @@ hooks keep every other state change.
 | `turn.complete` on the main loop, reason `aborted` (Esc or Ctrl-C) | `turn.end`, outcome `aborted` |
 | `turn.complete` on the main loop, reason `error` (an API error) | `turn.end`, outcome `error` |
 | `turn.complete` on the main loop, reason `answer` | `input.ended` |
+| `turn.start` on the main loop | `turn.start`, which lifts `done` or `error` to `running`: a prompt queued during a turn runs its `UserPromptSubmit` at Enter, so the next turn it starts after `Stop` gets no settings hook, and without the mod reads `done` until its first tool call (#2799) |
 | anything else: a refusal, a subagent's turn, any other event | nothing |
 
 Settings `Stop` does not fire on an interrupted turn, so before the mod the
 pane stayed `running` until the next prompt. The mod never sends `turn.end`
 with outcome `answer`: a normal turn still ends through `Stop`, which knows
 about background work (the #310 and #1561 hold). `input.ended` writes no `done`
-and leaves `@cockpit_subs` and `@cockpit_bg` alone, so that hold stays `Stop`'s.
+and leaves `@cockpit_subs`, `@cockpit_bg` and `@cockpit_bg_ids` alone, so that hold stays
+`Stop`'s.
 
 Each line is one agent-event object, `schema_version` 2, with `agent` `claude`,
 the pane from `TMUX_PANE`, the session id with its dashes taken out, and the
@@ -55,8 +58,17 @@ no key and every state but `needs-input` stay.
 
 Known limits (#1332):
 
-- The push has a 1500 ms bound, so a late `input.ended` could end the next
-  turn's new ask, as a late `aborted` can today.
+- A main `turn.start` waits for every run queued before its own, so a late
+  `input.ended` or `aborted` lands before the next turn starts. That holds
+  unless a run outlasts its 1500 ms bound: the mod's run is killed then, and
+  the API types do not say whether the kill reaches agent-state and the board
+  under it (#2799). A start's run that rejects is tried once more at once. A
+  start whose line still did not run says `cockpit: the turn.start line did
+  not run, so the pane may read done while this turn runs`, as `m` or auto
+  mode may then restart a claude that works: on the transcript once, then in
+  the debug log until a start's line runs again. The other lines get one try:
+  nothing waits for them, and the settings hooks write outside the mod's queue,
+  so a late second try could write over a newer state.
 - While the lead waits on its own prompt, a teammate's prompt forwarded to the
   same pane shares its ▲, and Esc on the lead's prompt clears both (the
   two-asks limit of #1403).
@@ -64,9 +76,10 @@ Known limits (#1332):
   for a forwarded teammate request with no `agent_id`, its key would read as the
   lead's, and the lead's turn end would clear that teammate's ▲.
 
-What the tests do not cover: the `.catch(() => {})` around the push. The test
-kit skips a hook that rejects, so no test can pin that catch. The test "the
-hook does not wait for the push" does pin that the run is never awaited.
+What the tests do not cover: the `.catch(() => {})` around the end's push.
+The test kit skips a hook that rejects, so no test can pin that catch. The
+test "the hook does not wait for the push" does pin that `turn.complete`'s run
+is never awaited.
 
 ## Wake limit
 
@@ -744,7 +757,7 @@ mode leaves: nobody can tell whether someone types there.
 
 ## How it runs
 
-- `register.js` hooks `turn.complete`, and keeps no state between those events.
+- `register.js` hooks `turn.start` and `turn.complete`.
   At a main turn's end it first awaits `account.js`'s mark for that turn.
   It also holds the mod's one `session.start` hook: a second one with no
   matcher is refused at load, "a repeat throws" (API types, On). That hook
@@ -762,7 +775,7 @@ mode leaves: nobody can tell whether someone types there.
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
   output.
-- The pane is read with `$.env.get("TMUX_PANE")` at each `turn.complete`, since
+- The pane is read with `$.env.get("TMUX_PANE")` at each of those events, since
   no `session.start` follows `/clear`. With no pane (Claude Code outside tmux)
   the mod runs nothing.
 - The line goes on stdin to `scripts/cockpit-event`, found at
@@ -772,11 +785,14 @@ mode leaves: nobody can tell whether someone types there.
   Claude Code loads a plugin from such a marketplace "in place from its path
   inside the marketplace folder" (Claude Code's plugins/loading.md, "In-place
   and copied plugins"). So the mod and the core always come from one commit.
-- The run is fire and forget: `void $.process.run(...).catch(() => {})` with a
-  1500 ms bound. The hook never waits for it and returns `next(e)`'s result, so
-  a missing core or a dead tmux server cannot slow or fail a turn. The hook
-  waits only for two local lookups before passing on: the pane and the session
-  id.
+- The runs go through one queue in `register.js`, each with a 1500 ms bound,
+  so a turn's lines land in the order the turn sent them (#2799). The
+  `turn.complete` hook never waits for its run and returns `next(e)`'s result.
+  The `turn.start` hook waits for its own run, so the pane reads `running`
+  before the turn's first model call. A missing core or a dead tmux server
+  cannot fail a turn. It holds a turn's start up to 3 s for its own run, two
+  tries, and up to 1500 ms more for each run queued before it. Each
+  hook also waits for two local lookups: the pane and the session id.
 
 ## Installing it
 

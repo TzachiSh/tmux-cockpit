@@ -26,8 +26,9 @@
 //!   names that agent, or an `agent_id` the plain rule refuses (#1704).
 //! - Stop under `sub-reconcile`: the turn's end. With a task in flight that holds the pane, a
 //!   subagent, a shell, a monitor or a workflow, the turn ends and not the work, so only the two
-//!   counts are written ([`Req::Held`], #310, #313, #1561). With none, done with auto mode's
-//!   account-auto ([`Req::Stopped`], #1604). The count is [`subs::held`]'s.
+//!   counts are written, with the ids of its shells and monitors when nothing else that may run
+//!   is listed ([`Req::Held`], #310, #313, #1561, #1565). With none, done with auto mode's
+//!   account-auto ([`Req::Stopped`], #1604). The count and the ids are [`subs::held`]'s.
 //! - SessionStart under `session`: a new session, off with the review marks and the counts dropped
 //!   ([`Req::Off`]), for a `source` of startup, resume or clear, the matcher of the off line it took
 //!   over (#157, #2112). fork and compact keep the pane's state and its marks, and so does a source
@@ -120,7 +121,7 @@ impl Plugin for PaneState {
             Body::PostToolUseFailure(e) if e.is_interrupt != Some(true) => post_tool(&e.caller, e.tool_name),
             Body::StopFailure(e) if e.caller == Caller::Main => Req::Failed(e.error == Some("rate_limit")),
             Body::Stop(e) => match subs::held(e) {
-                h if h.held > 0 => Req::Held(h.subs, h.held),
+                h if h.held > 0 => Req::Held(h.subs, h.held, h.ids),
                 _ => Req::Stopped,
             },
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off(queued()),
@@ -378,8 +379,8 @@ mod tests {
         let sub = r#"{"id":"a1","type":"subagent"}"#;
         let shell = r#"{"id":"b1","type":"shell"}"#;
         let mate = r#"{"id":"t1","type":"teammate","description":"d"}"#;
-        assert_eq!(plan(&format!("{sub},{shell},{mate}")), (Some(Req::Held(1, 2)), None));
-        assert_eq!(plan(shell), (Some(Req::Held(0, 1)), None));
+        assert_eq!(plan(&format!("{sub},{shell},{mate}")), (Some(Req::Held(1, 2, String::new())), None));
+        assert_eq!(plan(shell), (Some(Req::Held(0, 1, "b1".into())), None));
         assert_eq!(plan(mate), (Some(Req::Stopped), None));
         assert_eq!(plan(""), (Some(Req::Stopped), None));
         let none = event::read(Verb::SubReconcile, br#"{"hook_event_name":"Stop"}"#).expect("the payload types");
