@@ -3569,8 +3569,35 @@ pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 /// write it (#2797).
 /// Unset is a pane whose claude has no mod writing it, so nobody can tell whether someone types
 /// there. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
-/// ([`when_no_draft`]).
+/// ([`when_no_draft`]), and so does a hand restart nobody said yes to. [`draft_of`] reads it.
 pub(crate) const DRAFT: &str = "@cockpit_draft";
+
+/// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent text in the prompt box of the
+/// claude the pane runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draft {
+    /// `0` for the pane's claude: its prompt box is empty
+    Empty,
+    /// `1`: a prompt is being typed
+    Typed,
+    /// unset, as from a claude without the account mod, or a value that is neither `0` nor `1`
+    /// and a claude: nobody can tell
+    Unknown,
+    /// `0` for another claude than the one the pane runs, one its claude outlived
+    Other,
+}
+
+/// #2673: [`Draft`] of the draft mark `mark` on a pane whose `@cockpit_claude_pid` is `claude`.
+/// The one reading of the mark in Rust. [`when_no_draft`] is the same rule as a tmux format, as
+/// it is read in the restart's own call: its test passes only for [`Draft::Empty`].
+pub fn draft_of(mark: &str, claude: &str) -> Draft {
+    match mark.split_once(' ') {
+        Some(("1", _)) => Draft::Typed,
+        Some(("0", c)) if c == claude && !c.is_empty() => Draft::Empty,
+        Some(("0", _)) => Draft::Other,
+        _ => Draft::Unknown,
+    }
+}
 
 /// #2290: the account mod's bill, its token file, its mark and what it said (#1817), which go with
 /// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
@@ -5217,6 +5244,25 @@ mod tests {
         .map(String::from);
         assert_eq!(when_no_draft("%5", &args), want);
         assert!(CLAUDE_RECORD.contains(&DRAFT) && MOD_RECORD.contains(&DRAFT) && !BILL.contains(&DRAFT));
+    }
+
+    /// #2673: the draft mark reads empty only as a `0` that names the pane's claude, typed as any
+    /// `1`, another claude's as a `0` that names another or none, and unknown when unset or odd.
+    #[test]
+    fn draft_of_reads_the_mark_against_the_panes_claude() {
+        for (mark, claude, want) in [
+            ("0 4:5", "4:5", Draft::Empty),
+            ("1 4:5", "4:5", Draft::Typed),
+            ("1 4:6", "4:5", Draft::Typed),
+            ("0 4:6", "4:5", Draft::Other),
+            ("0 4:5", "", Draft::Other),
+            ("0 ", "", Draft::Other),
+            ("", "4:5", Draft::Unknown),
+            ("0", "4:5", Draft::Unknown),
+            ("x 4:5", "4:5", Draft::Unknown),
+        ] {
+            assert_eq!(draft_of(mark, claude), want, "{mark:?} {claude:?}");
+        }
     }
 
     /// #1604: `f` as tmux reads it once [`forget_claude`] has unset [`CLAUDE_RECORD`]: each FIELDS

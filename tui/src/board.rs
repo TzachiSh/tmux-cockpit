@@ -4,7 +4,7 @@
 use crate::ask::popup::{Popup, Step};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
-use crate::data::{Allowance, Asker, Fleet, Pane, ReadFail, State, Verdict, Window, fmt_dur, hash_rows, list_fleet, log};
+use crate::data::{Allowance, Asker, Draft, Fleet, Pane, ReadFail, State, Verdict, Window, fmt_dur, hash_rows, list_fleet, log};
 use crate::panel::view::wrap;
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
@@ -3663,19 +3663,33 @@ pub fn switchable(p: &Pane) -> bool {
     crate::data::agentid::is_claude(&p.cmd, true) && !matches!(p.busy(Asker::Person { yes: false }), Verdict::Busy(_))
 }
 
-/// #2671: `m`'s confirm: [`ask_before_restart`] with the switch's own first pick for the pane
-/// ([`crate::fleet::restarts`]), read only for a claude it doubts.
+/// #2671: `m`'s confirm: [`ask_before_restart`] with the pane's draft mark
+/// ([`crate::fleet::draft_now`], #2673) and the switch's own first pick for the pane
+/// ([`crate::fleet::restarts`]), read only for a claude it doubts or whose prompt box may hold
+/// text.
 pub fn switch_ask(p: &Pane) -> Option<String> {
-    ask_before_restart(p, || crate::fleet::restarts(&p.id))
+    ask_before_restart(p, || crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id))
 }
 
-/// #2671: `m`'s question, the owner's words (2026-12-24), for a claude [`Pane::busy`] doubts, as a
-/// background command of it may still run, when `restarts` says the switch would restart it. A
-/// switch through the account mod ends nothing and asks nothing. A yes passes `--yes` to
-/// `accounts switch` ([`Exit::confirmed`]).
-pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool) -> Option<String> {
-    let asks = matches!(p.busy(Asker::Person { yes: false }), Verdict::Ask(_)) && restarts();
-    asks.then(|| "A background command may still be running. Claude would lose track of it. Restart anyway?".to_string())
+/// #2671: `m`'s question, when `restarts` says the switch would restart the pane, for a claude
+/// [`Pane::busy`] doubts, as a background command of it may still run (the owner's words,
+/// 2026-12-24), or whose prompt box `draft` says holds text or may (#2673: the owner's rule that
+/// `m` asks when unsent text may be lost). It names what may be lost. A switch through the account
+/// mod ends nothing and asks nothing. A yes passes `--yes` to `accounts switch`
+/// ([`Exit::confirmed`]).
+pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl FnOnce() -> Draft) -> Option<String> {
+    let doubt = matches!(p.busy(Asker::Person { yes: false }), Verdict::Ask(_));
+    let draft = draft();
+    if (!doubt && draft == Draft::Empty) || !restarts() {
+        return None;
+    }
+    let ask = match (doubt, draft) {
+        (true, Draft::Empty) => "A background command may still be running. Claude would lose track of it. Restart anyway?",
+        (true, _) => "Unsent text and a background command may be lost. Restart?",
+        (false, Draft::Typed) => "Unsent text in its prompt box would be lost. Restart anyway?",
+        (false, _) => "It may have unsent text in its prompt box. Restart anyway?",
+    };
+    Some(ask.to_string())
 }
 
 /// A Claude session id as the hooks publish it: a UUID, lowercase hex in

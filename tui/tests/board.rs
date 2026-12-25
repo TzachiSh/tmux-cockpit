@@ -8,7 +8,7 @@ mod fake;
 
 use cockpit_tui::board::{self, Act, EXTRAS, Focus, Grid, KEYS, Nav, Row, Sel, View};
 use cockpit_tui::data::subagents::{Sub, SubState};
-use cockpit_tui::data::{Pane, ReadFail, TmuxError};
+use cockpit_tui::data::{Draft, Pane, ReadFail, TmuxError};
 use cockpit_tui::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fake::Scratch;
@@ -2421,7 +2421,24 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     done.account = Some("2".into());
     assert!((e.offered)(&done) && listed(&done), "done");
     assert!(board::Confirm::open(e, &done).is_none(), "done: no confirm");
-    assert_eq!(board::ask_before_restart(&done, || unreachable!()), None, "done: no pick read");
+    assert_eq!(
+        board::ask_before_restart(&done, || unreachable!(), || Draft::Empty),
+        None,
+        "done: no pick read"
+    );
+    // #2673: a done claude whose prompt box holds text, or may, asks before a restart and names it
+    for (draft, ask) in [(Draft::Typed, UNSENT_ASK), (Draft::Unknown, MAYBE_ASK), (Draft::Other, MAYBE_ASK)] {
+        assert_eq!(
+            board::ask_before_restart(&done, || true, || draft).as_deref(),
+            Some(ask),
+            "done, {draft:?}"
+        );
+        assert_eq!(
+            board::ask_before_restart(&done, || false, || draft),
+            None,
+            "done, {draft:?}: through the mod"
+        );
+    }
     assert_eq!(board::refused(e, &done), None, "done");
     let want = board::Exit {
         line: "switch %5".into(),
@@ -2438,11 +2455,23 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     ] {
         assert!((e.offered)(&p) && listed(&p), "{what}");
         assert_eq!(
-            board::ask_before_restart(&p, || true).as_deref(),
+            board::ask_before_restart(&p, || true, || Draft::Empty).as_deref(),
             Some(SWITCH_ASK),
             "{what}: a restart"
         );
-        assert_eq!(board::ask_before_restart(&p, || false), None, "{what}: through the mod");
+        assert_eq!(
+            board::ask_before_restart(&p, || false, || Draft::Empty),
+            None,
+            "{what}: through the mod"
+        );
+        // #2673: with text in its prompt box too, or maybe, the question names both
+        for draft in [Draft::Typed, Draft::Unknown] {
+            assert_eq!(
+                board::ask_before_restart(&p, || true, || draft).as_deref(),
+                Some(BOTH_ASK),
+                "{what}, {draft:?}"
+            );
+        }
     }
     let none = pane("%5", "api:0", "server", "done");
     assert_eq!(
@@ -2461,6 +2490,12 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
 
 /// #2671: `m`'s question, the owner's words.
 const SWITCH_ASK: &str = "A background command may still be running. Claude would lose track of it. Restart anyway?";
+
+/// #2673: `m`'s question for a prompt box that holds text, one that may, and that with a
+/// background command that may still run.
+const UNSENT_ASK: &str = "Unsent text in its prompt box would be lost. Restart anyway?";
+const MAYBE_ASK: &str = "It may have unsent text in its prompt box. Restart anyway?";
+const BOTH_ASK: &str = "Unsent text and a background command may be lost. Restart?";
 
 /// #1984: `m` is not offered on a claude whose background subagents still run, which a restart
 /// would end, by the rule the badge counts running ones by: a subagent file that says one runs,
@@ -3390,12 +3425,12 @@ fn a_refresh_while_asked_holds_where_the_state_came_from() {
     };
     assert!(board::switchable(&hooks), "the held row is a claude whose turn is over");
     assert_eq!(
-        board::ask_before_restart(&hooks, || true),
+        board::ask_before_restart(&hooks, || true, || Draft::Empty),
         None,
         "a done the hooks set asks nothing"
     );
     assert!(
-        board::switchable(&held) && board::ask_before_restart(&held, || true).is_some(),
+        board::switchable(&held) && board::ask_before_restart(&held, || true, || Draft::Empty).is_some(),
         "the held done is the transcript's, which the switch doubts: m asks before a restart"
     );
 }

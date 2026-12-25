@@ -2179,11 +2179,12 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// `auth-<folder>`: `out` not logged in, `slow` nothing for 60 s, `garbled` an exit 1 with words
 /// that are no JSON, and logged in with no such file.
 /// A file `flip` takes the place of the row first ([`flip_at_check`]), and a file `flip-pool`
-/// then becomes `poolfail`, under which each show-options fails (#2714). #2673: an `if-shell`, auto
-/// mode's restart behind the draft mark, writes its branch to the file `respawn-pane` while the
-/// file `draft` holds `0 4:5` or is not there, a done pane whose claude 4:5 the mod wrote `0` for,
-/// and else prints what the branch tmux would take prints; a read of `#{@cockpit_draft}` gives
-/// that file, then the pane's claude 4:5 and its state done, as the gate's reasons read them.
+/// then becomes `poolfail`, under which each show-options fails (#2714). #2673: an `if-shell`, a
+/// restart behind the draft mark, writes its branch to the file `respawn-pane` while the file
+/// `draft` holds `0 4:5`, as the rig writes it, or is not there, a done pane whose claude 4:5 the
+/// mod wrote `0` for, and else prints what the branch tmux would take prints; a read of
+/// `#{@cockpit_draft}` gives that file, then the pane's claude 4:5 and its state done, as the
+/// switch reads them. A file `flip-draft` takes the place of `draft` at the login check.
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
     claude_dir(&f.0, "3");
@@ -2227,6 +2228,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          echo \"$n\" >> '{d}/auth.log'\n\
          [ ! -f '{d}/flip' ] || mv '{d}/flip' '{d}/row'\n\
          [ ! -f '{d}/flip-pool' ] || mv '{d}/flip-pool' '{d}/poolfail'\n\
+         [ ! -f '{d}/flip-draft' ] || mv '{d}/flip-draft' '{d}/draft'\n\
          case $(cat '{d}/auth-'\"$n\" 2>/dev/null) in\n\
            out) echo '{{\"authMethod\":\"none\"}}'; exit 1 ;;\n\
            slow) exec sleep 60 ;;\n\
@@ -2238,6 +2240,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     env.retain(|(k, _)| *k != "COCKPIT_CLAUDE");
     env.push(("COCKPIT_CLAUDE", switch_claude(f)));
     std::fs::write(f.0.join("pool"), "main 2 3\n").unwrap();
+    std::fs::write(f.0.join("draft"), "0 4:5").unwrap();
     let mut row = vec![String::new(); cockpit_tui::data::FIELDS_N];
     (row[Field::Id.i()], row[Field::Cmd.i()], row[Field::State.i()], row[Field::Path.i()]) =
         ("%5".into(), "claude".into(), "done".into(), format!("{d}/w/a b'c"));
@@ -2307,7 +2310,8 @@ fn switch_refused(f: &Fix, env: &[(&str, String)], why: &str) {
 
 /// #1725: `accounts switch %5` restarts the pane's claude, done on `main`, under the first open
 /// account of the pool after it, `3`, as `2` is closed: respawn-pane on %5 itself, in its folder,
-/// with the line an account's window runs, and no window. A turn that ended on an error moves too,
+/// with the line an account's window runs, and no window, behind the draft gate (#2673). A turn
+/// that ended on an error moves too,
 /// with `--yes` (#2671). The same call then unsets each option the hooks wrote about the claude it ended (#1604).
 #[test]
 fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
@@ -2332,7 +2336,7 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
         entered(&cwd, &why, &set),
         forgot("%5")
     );
-    assert_eq!(text_of(&respawn), Some(want));
+    assert_eq!(text_of(&respawn), Some(gated(&want)));
     assert!(!f.0.join("new-window").exists(), "no window opens");
     std::fs::remove_file(&respawn).unwrap();
     // #2671: an error leaves no count of its background commands, so its restart needs --yes
@@ -2960,15 +2964,56 @@ fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
     }
 }
 
-/// #2673: the switch by hand restarts a pane whatever its draft mark reads, with no if-shell.
+/// #2673: a hand switch with `--yes` restarts a pane whatever its draft mark reads, with no
+/// if-shell: the person was asked, as the owner ruled on 2026-12-24 that `m` asks when unsent
+/// text may be lost.
 #[test]
-fn accounts_switch_by_hand_restarts_whatever_the_draft_mark_reads() {
+fn a_hand_switch_with_yes_restarts_whatever_the_draft_mark_reads() {
     let f = fixture("acct-switch-draft");
     let (env, _) = switch_rig(&f);
     std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), checked(&["2"]) + &restarts("2")));
+    assert_eq!(
+        accounts_on(&["switch", "%5", "--yes"], &env),
+        (Some(0), checked(&["2"]) + &restarts("2"))
+    );
     let moved = text_of(&f.0.join("respawn-pane")).unwrap_or_default();
     assert!(moved.starts_with("respawn-pane\n-k\n-t\n%5\n"), "{moved:?}");
+}
+
+/// #2673: without `--yes`, a hand switch whose pick is a restart asks first when the draft mark
+/// does not read `0` for the pane's claude: a `1`, none, as from a claude without the account
+/// mod, or another claude's. It says why and how to restart anyway, exits 1, asks claude for no
+/// login and restarts nothing.
+#[test]
+fn a_hand_switch_asks_before_a_restart_that_could_lose_unsent_text() {
+    let f = fixture("acct-switch-unsent");
+    let (env, _) = switch_rig(&f);
+    let nobody = "nobody can tell whether someone types in it";
+    for (mark, why) in [
+        ("1 4:5", "a prompt is being typed in it".to_string()),
+        ("", format!("its claude has no draft mark from the account mod, so {nobody}")),
+        (
+            "0 4:6",
+            format!("its draft mark is from another claude than the one it runs, so {nobody}"),
+        ),
+    ] {
+        std::fs::write(f.0.join("draft"), mark).unwrap();
+        let line = format!("%5 was not restarted: {why}, and a restart loses any unsent text: pass --yes to restart it anyway");
+        switch_refused(&f, &env, &line);
+        assert!(auth_log(&f).is_empty(), "{mark:?}: no login asked");
+    }
+}
+
+/// #2673: a hand restart nobody said yes to runs behind the draft gate, read in the restart's own
+/// tmux call: a mark that turns `1` after the switch read it, here while claude was asked for a
+/// login, leaves the pane, and the switch says why and how to restart anyway, and exits 1.
+#[test]
+fn a_hand_restart_leaves_a_pane_whose_draft_mark_turns_1() {
+    let f = fixture("acct-switch-flip");
+    let (env, _) = switch_rig(&f);
+    std::fs::write(f.0.join("flip-draft"), "1 4:5").unwrap();
+    let why = "%5 was not restarted under 2: a prompt is being typed in it: pass --yes to restart it anyway";
+    refused_after(&f, &env, &["2"], why);
 }
 
 /// #2116: the move's message names an agent with no session name by its folder's name,
