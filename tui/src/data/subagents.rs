@@ -195,16 +195,10 @@ thread_local! {
     /// `Log` with only `live` set.
     static LOGS: RefCell<HashMap<PathBuf, (FileKey, Log)>> = RefCell::default();
     static CACHE: RefCell<HashMap<PathBuf, HashMap<String, Cached>>> = RefCell::default();
-    static READS: Cell<u64> = const { Cell::new(0) };
     /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta
     /// file or transcript that is there and of no use (#2026), this thread could not read since
     /// [`take_unread`], or `@cockpit_subs` that is not a count (#2029).
     static UNREAD: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-/// Files opened for reading on this thread so far: the cache's audit.
-pub fn reads() -> u64 {
-    READS.with(Cell::get)
 }
 
 /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta file or
@@ -420,7 +414,6 @@ fn open(p: &Path) -> Option<File> {
 /// [`open`] with its error, for a reader that says so: the doctor's (#1946).
 fn try_open(p: &Path) -> std::io::Result<File> {
     let f = File::open(p)?;
-    READS.with(|r| r.set(r.get() + 1));
     Ok(f)
 }
 
