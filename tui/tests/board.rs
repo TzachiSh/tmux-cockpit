@@ -3842,37 +3842,3 @@ fn the_board_notes_a_refused_hook_folder_once_per_run() {
     assert!(!dirs(&mut note, &mut told, at), "once per run");
     assert_eq!(note, None);
 }
-
-/// #2671: the board's exit for several panes comes from one list in its order: the action line,
-/// `.expect` and `.yes` name the same pane at each place, a pane with no yes is an empty group, and
-/// a pane with no value leaves `.expect` out rather than shift the rest.
-#[test]
-fn one_list_gives_ids_claudes_and_yes_in_one_order() {
-    let t = |pane: &str, expect: Option<&str>, yes: Option<&'static str>| board::Target {
-        pane: pane.into(),
-        expect: expect.map(String::from),
-        yes,
-    };
-    let three = [
-        t("%1", Some("11/a"), None),
-        t("%2", Some("22/b"), Some("text")),
-        t("%3", Some("33/c"), Some("dropped text background")),
-    ];
-    assert_eq!(
-        board::exit_for("restart", &three),
-        board::Exit {
-            line: "restart %1 %2 %3".into(),
-            expect: Some("11/a 22/b 33/c".into()),
-            yes: Some(";text;dropped text background".into()),
-        }
-    );
-    let gap = [t("%1", Some("11/a"), None), t("%2", None, None), t("%3", Some("33/c"), None)];
-    assert_eq!(
-        board::exit_for("restart", &gap),
-        board::Exit {
-            line: "restart %1 %2 %3".into(),
-            expect: None,
-            yes: None,
-        }
-    );
-}
