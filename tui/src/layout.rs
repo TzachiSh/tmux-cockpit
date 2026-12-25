@@ -1844,7 +1844,7 @@ mod tests {
             session: session.into(),
             window,
             window_name: format!("w{window}"),
-            id: format!("%{}", window * 10 + pane),
+            id: format!("%{}", u64::from(window) * 10 + u64::from(pane)),
             layout: format!("lay{window}"),
             auto_name: true,
             pane,
