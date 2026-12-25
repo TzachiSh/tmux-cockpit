@@ -9,6 +9,10 @@ case ${COCKPIT_GIT-} in
     *) echo "cockpit: revdiff's git was started without COCKPIT_GIT, the path of the real git" >&2
        exit 125 ;;
 esac
+if [ ! -x "$COCKPIT_GIT" ]; then
+    echo "cockpit: the real git, $COCKPIT_GIT, is gone or not executable" >&2
+    exit 125
+fi
 if [ "$COCKPIT_GIT" -ef "${BASH_SOURCE[0]}" ]; then
     echo "cockpit: COCKPIT_GIT names revdiff's git itself, not the real git" >&2
     exit 125

@@ -186,8 +186,16 @@ review_loop() {
     # revdiff starts git by name: scripts/revdiff-git/git goes first on its PATH and runs each
     # through git.sh's git(), on the git found here, before PATH changes (#2887). A git() that
     # refuses fails with its reason on stderr, which revdiff shows as an error.
-    local realgit
+    local realgit rgit="${SELF%/*}/revdiff-git/git"
     realgit=$(type -P git)
+    # Without its git first on PATH, revdiff would take the plain git: refuse instead.
+    if [ ! -x "$rgit" ] || [ -z "$realgit" ]; then
+        msg="no review: revdiff's guarded git ($rgit) is not executable, or no git is on PATH"
+        say_to "$REVIEW_CLIENT" "cockpit: $msg"
+        printf 'cockpit: %s\n' "$msg" > "$errf"
+        [ -s "$store" ] || drop_store "$store"
+        exit 125
+    fi
     while :; do
         # Big files stay out of revdiff's git: revdiff_files in review-diff.sh.
         # Its 2 starts no revdiff: 124, never 0, which --request reads as a

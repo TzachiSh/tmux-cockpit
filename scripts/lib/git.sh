@@ -31,7 +31,7 @@ git_bound() {                  # <subcommand> [<its first argument>]: GIT_HOW
     case "$1 ${2-}" in
         "worktree add"|"worktree remove") GIT_HOW=("$GIT_BOUND_WORKTREE") ;;
         "add "*|"diff "*|"diff-index "*) GIT_HOW=("$GIT_BOUND_TREE") ;;
-        "diff-tree "*|"ls-files "*|"write-tree "*|"cat-file "*|"update-index "*)
+        "diff-tree "*|"ls-files "*|"write-tree "*|"cat-file "*|"update-index "*|"blame "*)
             GIT_HOW=(--foreground "$GIT_BOUND_TREE") ;;
         *) GIT_HOW=(--foreground "$GIT_BOUND") ;;
     esac
