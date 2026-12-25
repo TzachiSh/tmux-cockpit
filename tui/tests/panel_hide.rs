@@ -12,6 +12,7 @@ use cockpit_tui::panel::envelope::OutType;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fake::Scratch;
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 const NOW: u64 = 1_800_000_000;
@@ -110,3 +111,19 @@ fn compose_comes_back_with_its_draft_cursor_type_and_model() {
 // ---------------------------------------------------------------- explore first (#416)
 
 // ---------------------------------------------------------------- batch questions
+
+#[test]
+fn the_state_is_per_pane_private_and_never_overwritten() {
+    let mut a = app("bash");
+    key(&mut a, KeyCode::Char('2'));
+    ctrl(&mut a, 'z');
+    let (_d, p) = saved(&a, "pane");
+    assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    // no pane id: it tells a person nothing (#1407)
+    assert_eq!(read_hidden(&p, "%4", NOW).err().unwrap(), "it is for another pane");
+    let body = cockpit_tui::panel::action::hide_body(&a, NOW).unwrap();
+    assert!(
+        write_hidden(&p.with_file_name("act"), &body).is_err(),
+        "created new, never over a file"
+    );
+}
