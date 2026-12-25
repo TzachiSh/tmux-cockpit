@@ -40,7 +40,7 @@ defect in CI or the merge gate that can make it pass when it should fail
 is graded the same way, by the claim or flow it hides. A test or harness
 fault that can reach the live tmux server, the real claude or a real
 account stays Critical. A flaky test needs no issue. It is fixed if it
-guards the list (the table in docs/contributing/testing.md), and
+guards the list (the table in docs/contributing/checks.md), and
 otherwise deleted.
 
 Read the whole issue with its comments, since a later measurement outranks the

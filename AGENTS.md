@@ -76,7 +76,7 @@ purpose. Say plainly what is uncertain.
 ## What must always hold
 
 Each claim names one check by words from its title. The parts of each claim and their checks
-are in docs/contributing/testing.md, and a test in that table stays. Any other test is deleted.
+are in docs/contributing/checks.md, and a test in that table stays. Any other test is deleted.
 
 1. Review and panel text reaches only its own pane. A review is typed but not submitted in an idle
    pane, handed over once at the next Stop in a busy one, and kept in delivered.md until approve. [run.sh: `the composed review lands typed-but-unsent`]
@@ -104,7 +104,7 @@ comments. No alias, shim, fallback or branch that reads an older format.
 force-pushed. Get it right before the merge: a small PR, a reviewer's verdict at
 the exact head, and CI run on a merge into the current master. If master goes
 red, merges stop until the next PR fixes it, which needs no new test. A flaky
-test in the table in docs/contributing/testing.md is fixed, and any other is
+test in the table in docs/contributing/checks.md is fixed, and any other is
 deleted, with no issue either way. A deleted test comes back only through a new
 PR. Once a commit is pushed, fix it with a new commit, never an amend or rebase.
 
@@ -130,7 +130,7 @@ or a harm users feel in normal use blocks.
    has a caller, and every test it adds runs in CI. No commented-out code.
 6. **Proof.** The PR shows its change working from the outside, once. It adds a
    test only for a claim above or a main user flow that has no check, after looking for one
-   to extend, and adds its line to the table in docs/contributing/testing.md. No mutants.
+   to extend, and adds its line to the table in docs/contributing/checks.md. No mutants.
    No test for a rare case, wording, a log line, the tests, the harness or CI.
 7. **Small.** The reviewer can read the whole diff in one sitting. A PR that
    only deletes or trims tests is exempt, and lists the blocks and files it removes.

@@ -89,14 +89,14 @@ miss by reading the diff alone:
   must be the check of a claim in AGENTS.md "What must always hold", or of
   a main user flow that has no check. The body names which, and the check
   it looked for to extend first, and the PR adds the check's line to the
-  table in docs/contributing/testing.md. A test for a rare case, wording, a log
+  table in docs/contributing/checks.md. A test for a rare case, wording, a log
   line, the tests, the harness or CI fails check 6. Ask for no mutants.
   A rename, refactor or docs PR shows nothing from the outside and adds
   no test.
 - Check 7: a PR that only deletes or trims tests is exempt. Read its list
   of removed blocks and files instead. Every block and file the diff
   removes must be on it, and none of them may be a check in the table in
-  docs/contributing/testing.md, which holds every part of AGENTS.md's claims
+  docs/contributing/checks.md, which holds every part of AGENTS.md's claims
   and the main flows.
 
 Freeze scope: lanes may edit only the lines their epic's freeze grants.
