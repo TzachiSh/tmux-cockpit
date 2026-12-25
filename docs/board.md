@@ -784,10 +784,13 @@ tag is there, and the next reads `agent suggests: <reason>` for a `rec` tag. `�
 follows the label of a `rec` option (`*` in ascii), but not of one tagged `risk: high` or
 `undo: no`, nor of one whose text keeps a `[risk:` or `[undo:` that is not well formed. A
 starred option with no `risk` tag reads `risk not given`. `risk: high` takes the warning colour.
-A question whose options carry any of these has one line under its text, `tags are the agent's
-own, not checked`. When the options' quantities compare, each option has a bar line under
-those, as `size ███▊ 3mb` ([ask.md, "Tags"](ask.md#tags)), and the qty leaves the text. A tag
-that is not well formed, and a qty that does not compare, stay in the text.
+A question whose options carry any of these, or whose text has an action tag (the same section
+of ask.md), has one line under its text, `tags are the agent's own, not checked`. The action
+tag gives one dim line under that, `agent says this is: merge PR <n>`, `clean up lane <branch>`
+or `continue the queue`. When the options' quantities compare, each option
+has a bar line under those, as `size ███▊ 3mb` ([ask.md, "Tags"](ask.md#tags)), and the qty
+leaves the text. A tag that is not well formed, an action tag included, and a qty that does not
+compare, stay in the text.
 
 | key | does |
 |-----|------|

@@ -905,6 +905,112 @@ fn the_parts_of_a_set_split_at_40_columns() {
     assert_eq!(column(&s, "can be undone"), column(&s, "go on"), "{s}");
 }
 
+/// One question asking `text`, with two untagged options.
+fn asked(text: &str) -> Popup {
+    Popup::open(Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one("Act", text, vec![choice("Yes", "do it"), choice("No", "leave it")])],
+    })
+}
+
+/// The screen's lines without the quotes `draw` puts round them, the borders or the padding,
+/// joined, so a word wrapped across lines reads whole.
+fn flat(s: &str) -> String {
+    s.lines().map(|l| l.trim_matches(['"', '│', ' '])).collect()
+}
+
+/// #1506: each action's tag leaves the question's text and gives one line, at the text's column,
+/// in the agreed words, under the note about tags, as the owner approved.
+#[test]
+fn each_action_tag_shows_its_line() {
+    for (tag, line) in [
+        ("[cockpit: merge pr=1234]", "agent says this is: merge PR 1234"),
+        ("[cockpit: cleanup-lane branch=fix/x]", "agent says this is: clean up lane fix/x"),
+        ("[cockpit: continue-queue]", "agent says this is: continue the queue"),
+    ] {
+        let s = draw(80, 24, &Theme::fixed(), &asked(&format!("Go on? {tag}")));
+        assert!(!s.contains("[cockpit"), "{tag}:\n{s}");
+        assert_eq!(column(&s, line), column(&s, "Go on?"), "{tag}:\n{s}");
+        assert!(s.find("Go on?") < s.find("tags are the agent's own"), "{tag}:\n{s}");
+        assert!(s.find("tags are the agent's own") < s.find(line), "{tag}:\n{s}");
+        assert_eq!(s.matches("tags are the agent's own, not checked").count(), 1, "{tag}:\n{s}");
+    }
+}
+
+/// #1506: the line says what the agent says and nothing more: no word that the cockpit
+/// checked, verified or agreed.
+#[test]
+fn the_action_line_claims_nothing_checked() {
+    let s = draw(80, 24, &Theme::fixed(), &asked("Merge it? [cockpit: merge pr=1234]"));
+    assert_eq!(
+        line_of(&s, "agent says").trim_matches(['"', '│', ' ']),
+        "agent says this is: merge PR 1234",
+        "{s}"
+    );
+}
+
+/// #1506: a tag that names one PR while the text names another shows both as they are.
+#[test]
+fn a_tag_naming_another_pr_shows_both() {
+    let s = draw(80, 24, &Theme::fixed(), &asked("Merge PR 99? [cockpit: merge pr=1234]"));
+    assert!(s.contains("Merge PR 99?") && s.contains("agent says this is: merge PR 1234"), "{s}");
+}
+
+/// #1506: a malformed action tag stays in the question's text as written, with no line and no
+/// note.
+#[test]
+fn a_malformed_action_tag_stays_in_the_text() {
+    let s = draw(80, 24, &Theme::fixed(), &asked("Go on? [cockpit: merge pr=x1]"));
+    assert!(s.contains("Go on? [cockpit: merge pr=x1]"), "{s}");
+    assert!(!s.contains("agent says") && !s.contains("tags are the agent's own"), "{s}");
+}
+
+/// #1506: a branch longer than the line wraps, its end on screen, never cut.
+#[test]
+fn a_long_branch_wraps_whole_at_40_columns() {
+    let branch = "feat/a-branch-name-much-longer-than-forty-columns-1234";
+    let s = draw(
+        40,
+        24,
+        &Theme::fixed(),
+        &asked(&format!("Clean up? [cockpit: cleanup-lane branch={branch}]")),
+    );
+    assert!(flat(&s).contains(branch), "{s}");
+    assert!(s.contains("agent says this is:"), "{s}");
+}
+
+/// #1506: the action line is dim, and under NO_COLOR no colour escape is written.
+#[test]
+fn the_action_line_is_dim_and_no_color_none() {
+    let p = asked("Go on? [cockpit: continue-queue]");
+    let th = Theme::fixed();
+    let buf = buffer(80, 24, &th, &p);
+    let w = usize::from(buf.area.width);
+    let syms: Vec<&str> = buf.content.iter().map(|c| c.symbol()).collect();
+    let row = syms.chunks(w).position(|r| r.concat().contains("agent says")).unwrap();
+    let at = syms[row * w..(row + 1) * w].iter().position(|s| *s == "a").unwrap();
+    assert_eq!(buf.content[row * w + at].fg, th.meta);
+    let buf = buffer(80, 24, &Theme::no_color(), &p);
+    let mut bytes: Vec<u8> = Vec::new();
+    let cells = buf.content.iter().enumerate().map(|(i, c)| ((i % w) as u16, (i / w) as u16, c));
+    WideCellBackend::new(&mut bytes).draw(cells).unwrap();
+    assert_eq!(colour_sets(&bytes), Vec::<String>::new());
+}
+
+/// #1506: a question with an action tag at 80 and 40 columns and in the ascii tier.
+#[test]
+fn action_goldens() {
+    let p = asked("Merge the lane's PR now? [cockpit: merge pr=1234]");
+    for w in [80, 40] {
+        golden(&format!("ask-popup-action-{w}"), &draw(w, 20, &Theme::fixed(), &p));
+    }
+    let ascii = Theme {
+        g: Glyphs::ascii(),
+        ..Theme::fixed()
+    };
+    golden("ask-popup-action-ascii", &draw(80, 20, &ascii, &p));
+}
+
 /// #1505: a question with no tag the popup shows has no line about tags.
 #[test]
 fn an_untagged_question_has_no_tags_note() {
