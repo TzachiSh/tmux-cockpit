@@ -201,6 +201,20 @@ thread_local! {
     static UNREAD: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// #2876: subagent meta files and transcripts opened on any thread so far ([`read_meta`],
+/// [`read_rows`]): the board's first-rows line says how many its first paint waited on.
+static FILES_OPENED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// #2876: [`FILES_OPENED`]'s count.
+pub fn files_opened() -> u64 {
+    FILES_OPENED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// #2876: counts one subagent file opened ([`FILES_OPENED`]).
+fn opened() {
+    FILES_OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta file or
 /// transcript that is there and of no use (#2026), this thread could not read since the last call,
 /// in [`cannot_read`]'s words, or `@cockpit_subs` that is not a count, in [`not_a_count`]'s (#2029),
@@ -575,7 +589,10 @@ fn read_meta(p: &Path, len: u64) -> Option<Meta> {
     let mut s = String::new();
     // #1984: one that is there, as its stat said, and cannot be opened or read is kept, as a hook
     // file is (#1954)
-    if let Err(e) = try_open(p).and_then(|f| f.take(META_MAX).read_to_string(&mut s)) {
+    if let Err(e) = try_open(p)
+        .inspect(|_| opened())
+        .and_then(|f| f.take(META_MAX).read_to_string(&mut s))
+    {
         unread(cannot_read(p, e));
         return None;
     }
@@ -615,6 +632,7 @@ fn n(v: &Value) -> u64 {
 fn read_rows(p: &Path, len: u64, old: Option<&Rows>) -> Rows {
     let mut r = old.cloned().unwrap_or_default();
     let Some(mut f) = open(p) else { return r };
+    opened();
     if !r.head {
         let mut first = vec![];
         let mut head = BufReader::new((&mut f).take(HEAD_MAX));
