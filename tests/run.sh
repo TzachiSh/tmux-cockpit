@@ -12892,6 +12892,126 @@ unset -f lt_tm lt_once lt_list lt_saves lt_last lt_win lt_ago lt_saved lt_none
 unset LTD LTS lt_env lt_p lt_d lt_rec lt_why
 fi
 
+echo "== poller: a start replaces a poller whose board was replaced, and no other (#2844) =="
+# An update installs a new board over the file a running poller was started from: install unlinks
+# or renames over the old one, so the poller's /proc/<pid>/exe reads "<path> (deleted)" and its
+# inode has no name left. A start (the sweep's ensure, and ensure_one for each config dir a pane holds)
+# then takes the poller for gone, starts one by the new board, and the new poller's claim takes
+# the slot: no signal is sent. The old one sees another pid in the slot at its next tick and
+# leaves, and its release leaves the new one's slot and wake FIFO alone (tui/src/poll.rs).
+# R1: the replacement, for the default poller and a dir poller, then a poke the new pollers take:
+# with @cockpit_bg_poll 300, a pane's stray foreground mark dropped within 10 s is a poke's tick
+# (a tick drops it on a pane that runs no agent). R2: a board at another path, both files live,
+# replaces nothing, so two boards on one server never take the slot in turn. R3: a sweep whose
+# board path names no file replaces nothing. R4: a sweep whose board path holds another file than
+# the one it runs, as an install still writing it, replaces nothing. R5: a sweep begun before a
+# new board moved to its own path replaces nothing, and the next sweep, by the new board, does.
+# The boards are copies of this tree's, each put in place under a new inode, as install does.
+if need_tmux "poller replaced board" || [ ! -d /proc/self ]; then :; else
+RPD=$(mktmpd); RPS="cockpit-rp-$$"; SOCKS="$SOCKS $RPS"
+mkdir -p "$RPD/w" "$RPD/h" "$RPD/state" "$RPD/b" "$RPD/c" "$RPD/d" "$RPD/cfg"
+rp() { "$TMUX_REAL" -L "$RPS" "$@"; }
+rp_put() { cp "$COCKPIT_TUI_BIN" "$1.new" && mv -f "$1.new" "$1"; }   # <file>: a new board there, a new inode
+rp_sweep() {                  # <board to run> [<COCKPIT_TUI_BIN>]: a sweep, as agent-state runs it
+    env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$RPS,0,0" HOME="$RPD/h" \
+        XDG_STATE_HOME="$RPD/state" COCKPIT_TUI_BIN="${2:-$1}" "$1" state sweep </dev/null >/dev/null 2>&1
+}
+rp_slot() { rp show-option -gqv "${1:-@cockpit_poll_pid}"; }
+rp_key() { rp show-options -g | sed -n 's/^@cockpit_poll_pid_\([0-9][0-9]*\) .*/\1/p' | head -n 1; }
+rp_live() { [ "$(cat "/proc/$1/comm" 2>/dev/null)" = cockpit-poll ] && echo yes || echo no; }   # <pid>
+rp_up() { rp_live "$(rp_slot "$@")"; }   # [<slot>]: yes while the slot names a live poller
+rp_fifo() {                   # <pid> <0 or key>: yes when one of its fds is that wake FIFO
+    local f w; w="$RPD/state/tmux-cockpit/wake/$(rp display -p '#{pid}').$2"
+    [ -p "$w" ] || { echo no; return; }
+    for f in /proc/"$1"/fd/*; do [ "$w" -ef "$f" ] && { echo yes; return; }; done
+    echo no
+}
+rp_new() { [ -n "$1" ] && [ "$1" != "$2" ] && echo new || echo "same [$1]"; }   # <now> <before>
+fresh_server -L "$RPS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$RPD/w" 'exec sleep 300'
+rp new-session -d -s u -c "$RPD/w" 'exec sleep 300'
+rp set-environment -gu COCKPIT_TUI_BIN \; set-environment -g HOME "$RPD/h" \; \
+    set-environment -g XDG_STATE_HOME "$RPD/state" \; set-environment -g TMUX_COCKPIT_DIR "$DIR" \; \
+    set -g @cockpit_bg_poll 1 \; set -g @cockpit_layout_interval off \; \
+    set -g @cockpit_agents_glob '|claude|' \; set -g @cockpit_cfg_any 1 \; \
+    set -p -t t: @cockpit_cfg "$RPD/cfg"
+rp_put "$RPD/b/cockpit-tui"
+rp_sweep "$RPD/b/cockpit-tui"
+until_out yes rp_up; until_out '?*' rp_key; RPK=$(rp_key); until_out yes rp_up "@cockpit_poll_pid_$RPK"
+RP1=$(rp_slot); RPD1=$(rp_slot "@cockpit_poll_pid_$RPK")
+# R1: the update, then the next sweep, by the new board
+rp_put "$RPD/b/cockpit-tui"
+rp_sweep "$RPD/b/cockpit-tui"
+until_out no rp_live "$RP1"; until_out no rp_live "$RPD1"
+RP2=$(rp_slot); RPD2=$(rp_slot "@cockpit_poll_pid_$RPK")
+is "#2844: a sweep by a new board over the poller's file starts one that takes the slot, and the old one leaves" \
+   "new|yes|no|yes|no|new|yes|no|yes|no" "$(rp_new "$RP2" "$RP1")|$(rp_live "$RP2")|$(rp_live "$RP1")|$(
+       rp_fifo "$RP2" 0)|$(rp_fifo "$RP1" 0)|$(rp_new "$RPD2" "$RPD1")|$(rp_live "$RPD2")|$(
+       rp_live "$RPD1")|$(rp_fifo "$RPD2" "$RPK")|$(rp_fifo "$RPD1" "$RPK")"
+rp set -g @cockpit_bg_poll 300
+sleep 2   # each new poller's next tick reads 300
+rp set -p -t t: @cockpit_fg x \; set -p -t u: @cockpit_fg x
+XDG_STATE_HOME="$RPD/state" timeout 5 "$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
+until_out '' rp display -p -t u: '#{@cockpit_fg}'; until_out '' rp display -p -t t: '#{@cockpit_fg}'
+is "#2844: ...and a poke reaches the new pollers: each drops its pane's stray foreground mark in a tick" \
+   "|$RP2|$RPD2" "$(rp display -p -t u: '#{@cockpit_fg}')$(rp display -p -t t: '#{@cockpit_fg}')|$(
+       rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")"
+# R2: another board, at a path of its own, with both files live
+rp_put "$RPD/c/cockpit-tui"
+rp_sweep "$RPD/c/cockpit-tui"; rp_sweep "$RPD/b/cockpit-tui"; rp_sweep "$RPD/c/cockpit-tui"
+sleep 2   # a poller a sweep started would have claimed by now
+is "#2844: ...a sweep by a board at another path, both live, leaves the slots to the pollers there" \
+   "$RP2|$RPD2|yes|yes" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(rp_live "$RPD2")"
+# R3: COCKPIT_TUI_BIN names no file: the start could not run one, so nothing is replaced, and no
+# run-shell's exit shows in a pane
+cp "$COCKPIT_TUI_BIN" "$RPD/d/cockpit-tui"
+rp_sweep "$RPD/d/cockpit-tui" "$RPD/gone/cockpit-tui"
+sleep 2
+is "#2844: ...a sweep whose board path names no file replaces nothing" \
+   "$RP2|$RPD2|yes|yes|0" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(
+       rp_live "$RPD2")|$(rp list-panes -a -F '#{pane_in_mode}' | grep -c 1)"
+# R4: the pollers' file replaced by one still open for writing, and a sweep by another copy that
+# names that path: the board there is not the file the sweep runs, so it replaces nothing. A start
+# would fail to exec it, and tmux would show that run-shell's exit in a pane.
+exec 9>"$RPD/b/cockpit-tui.new"
+cat "$COCKPIT_TUI_BIN" >&9; chmod 755 "$RPD/b/cockpit-tui.new"; mv -f "$RPD/b/cockpit-tui.new" "$RPD/b/cockpit-tui"
+rp_sweep "$RPD/d/cockpit-tui" "$RPD/b/cockpit-tui"
+sleep 2
+is "#2844: ...a sweep whose board path holds another file than the one it runs replaces nothing" \
+   "$RP2|$RPD2|yes|yes|0" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(
+       rp_live "$RPD2")|$(rp list-panes -a -F '#{pane_in_mode}' | grep -c 1)"
+exec 9>&-
+# R5: a sweep that began from the board path's file, after which a new board moved to that path.
+# The sweep runs from fd 8, the file the path held, which now has no name. The path holds a whole
+# board it does not run, so it replaces nothing. The next sweep, by the new board, replaces both
+# pollers, whose file R4 replaced.
+exec 8<"$RPD/b/cockpit-tui"
+rp_put "$RPD/b/cockpit-tui"
+env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$SOCKDIR/$RPS,0,0" HOME="$RPD/h" \
+    XDG_STATE_HOME="$RPD/state" COCKPIT_TUI_BIN="$RPD/b/cockpit-tui" /dev/fd/8 state sweep \
+    </dev/null >/dev/null 2>&1
+sleep 2
+is "#2844: ...a sweep begun before a new board moved to its own path replaces nothing" \
+   "$RP2|$RPD2|yes|yes|0" "$(rp_slot)|$(rp_slot "@cockpit_poll_pid_$RPK")|$(rp_live "$RP2")|$(
+       rp_live "$RPD2")|$(rp list-panes -a -F '#{pane_in_mode}' | grep -c 1)"
+exec 8<&-
+# the old pollers wait 300 s between ticks: back to 1, and a poke before the sweep, while their
+# FIFOs still have their names (a new poller unlinks the name and makes its own), so they wake,
+# read 1 and see the new slots at their next tick
+rp set -g @cockpit_bg_poll 1
+XDG_STATE_HOME="$RPD/state" timeout 5 "$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
+rp_sweep "$RPD/b/cockpit-tui"
+until_out no rp_live "$RP2"; until_out no rp_live "$RPD2"
+RP3=$(rp_slot); RPD3=$(rp_slot "@cockpit_poll_pid_$RPK")
+is "#2844: ...and the next sweep, by the new board, replaces both pollers" "new|yes|no|new|yes|no" \
+   "$(rp_new "$RP3" "$RP2")|$(rp_live "$RP3")|$(rp_live "$RP2")|$(rp_new "$RPD3" "$RPD2")|$(
+       rp_live "$RPD3")|$(rp_live "$RPD2")"
+rp set -g @cockpit_bg_poll off
+until_out 0 polls_on "$RPS" /proc/[0-9]*
+end_block "$RPD" -L "$RPS"
+unset -f rp rp_put rp_sweep rp_slot rp_key rp_live rp_up rp_fifo rp_new
+unset RPD RPS RPK RP1 RP2 RP3 RPD1 RPD2 RPD3
+fi
+
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
 # tmux cuts a command-line argument that ends in ;: a lone ; ends the command, and M-; or C-;
 # loses its ; (#1152). A key on ; was never bound nor recorded, and a menu row replaying it
@@ -35164,9 +35284,10 @@ pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
 av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
 is "#1997: ...and leaves a hook's message written over it while its read fails" "yes|$AVCFGMSG" \
    "$AVR|$AVUC"
-# #2009: a poller takes back its own read error as it leaves, and only while the slot is its own: a
-# second poller refused at its claim leaves the read error it took on at its start. The first
-# sleeps 30 s between ticks by then, so no put-back of its own lands while the second runs.
+# #2009: a poller takes back its own read error as it leaves after a tick, and one refused at its
+# claim, before any tick, leaves the read error it took on at its start: no read of its own has
+# said otherwise. The first sleeps 30 s between ticks by then, so no put-back of its own lands
+# while the second runs.
 cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err \; set-option -g @cockpit_bg_poll 1
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
@@ -35458,6 +35579,20 @@ av_gone "$AVCP" || av_lend
 is "#2377: a running poller whose interval read tmux refuses leaves, as when its server goes" \
    "gone|" "$AVR|$(av_tm show-option -gqv @cockpit_poll_pid)"
 rm -f "$AVIV/fail"
+# #2844: a poller whose held interval read wrote E_IVAL, and whose slot names another pid by its
+# next tick, as after a start replaced it, takes E_IVAL back as it leaves: the new poller never
+# wrote it, so no one else would. The slot stays the other's. The shell's own pid stands in.
+av_ival
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_pid)" = "$AVCP" ]'
+: > "$AVIV/hold"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVI" ]' && AVR=yes || AVR=no
+av_tm set-option -g @cockpit_poll_pid "$$"
+rm -f "$AVIV/hold"
+av_wait "av_gone $AVCP" && AVR="$AVR gone" || AVR="$AVR live"
+av_gone "$AVCP" || av_lend
+is "#2844: a poller that leaves holding E_IVAL, its slot another's, takes E_IVAL back" \
+   "yes gone||$$" "$AVR|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_tm show-option -gqv @cockpit_poll_pid)"
+av_tm set-option -gu @cockpit_poll_pid
 unset -f av_ival
 unset AVIV AVI
 av_tm set-option -gu @cockpit_bg_poll
