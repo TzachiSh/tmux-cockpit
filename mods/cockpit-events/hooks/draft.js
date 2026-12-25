@@ -265,9 +265,10 @@ function without(list, t) {
 
 // draftTurn: a main turn's start, from register.js's turn.start hook, with the text it proceeds
 // with and `ran`, which resolves true once the start's line ran and false when it was never
-// pushed or its run failed. The start counts at once, and the counted prompt of that text goes off the count at
-// once (above), but its 0 waits for that line, which writes running: a 0 that landed first, with
-// the pane still done, would let the Stop's auto run restart the turn the prompt just started.
+// pushed or its run failed. The start counts at once, and the counted prompt of that text goes off
+// the count at once (above), but its 0 waits for that line, which writes running: a 0 that landed
+// first, with the pane still done, would let the Stop's auto run restart the turn the prompt just
+// started.
 // A line that did not run puts the prompt back on the count: the 1 stays, and that turn's own end
 // waits SETTLE_MS, writes the 0 and asks for the auto run (letGo). An unload meanwhile writes
 // nothing.
