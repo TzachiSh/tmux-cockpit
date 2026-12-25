@@ -27048,7 +27048,7 @@ for w in 'text background:--yes' 'text:--yes=text' 'background:--yes=background'
     wact 'switch %1' '' main >/dev/null
     case "$(bruns)" in
         "board;"*"accounts switch %1 --seen main ${w#*:};") ;;
-        *) bdyes="$bdyes[${w%%:*}: $(bruns)]" ;;
+        *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
     esac
 done
 rm -f "$BD/yes"
@@ -27061,7 +27061,7 @@ for w in yes ''; do
     wact 'switch %1' '' main >/dev/null
     case "$(bruns)" in
         "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;") ;;
-        *) bdyes="$bdyes[$w: $(bruns)]" ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
     esac
 done
 rm -f "$BD/yes"
