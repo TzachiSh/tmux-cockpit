@@ -318,22 +318,24 @@ it pastes nothing and says `cockpit: the pane's folder is now <now>, not <then>;
 A pane gone by then gets `cockpit: the pane %N is gone; nothing sent`.
 
 A pane that runs a claude its hooks named takes another test (#2875). When the panel opens,
-`cockpit-tui panel-claude %N` prints that claude's name in `@cockpit_claude_pid` and its
-`<pid>/<session-id>`, but only while `/proc` shows the pane's claude is the one named and it
-holds a session id. The panel keeps that line, beside a hidden panel's state too, as it keeps the
-folder. At the send, `cockpit-tui panel-claude %N <line>` exits 0 for the same claude in the same
-session, and the panel pastes whatever the pane's folder or foreground command is by then: a
-working claude moves its folder with each `cd`, and tmux can name another command for a moment.
-Otherwise it pastes nothing and says why: `cockpit: its claude started a new session since the
-panel opened, as /clear does; nothing sent`, or `cockpit: it no longer runs the claude its hooks
-named when the panel opened; nothing sent`. So a `/clear` in that claude refuses the send. The
-same claude must also have its terminal: its process group in front, or a command of its own
-there. A claude stopped with ^Z or put in the background, with a shell in front, gets `cockpit:
-its claude is stopped or in the background, with another program in front of it; nothing sent`. The
-test runs within 3 s, and one past that pastes nothing and says so. A pane with no such claude,
-and a panel hidden before #2875, keep the checks of the command and the folder. Each send writes
-one line to the log: the pane, the verb, the characters, `same claude` or `old checks`, and
-`ok` or why, never the text.
+`cockpit-tui panel-claude %N` reads the pane once (its process, `@cockpit_claude_pid` and
+`@cockpit_session`) and prints that claude's name and its `<pid>/<session-id>`, but only while
+`/proc` shows the pane's claude is the one named and it holds a session id. The panel keeps that
+line, beside a hidden panel's state too, as it keeps the folder. At the send,
+`cockpit-tui panel-claude %N <line>` exits 0 for the same claude in the same session while that
+claude is in front of its terminal (its process group is the terminal's foreground group), and
+the panel pastes whatever the pane's folder is by then: a working claude moves its folder with
+each `cd`. Otherwise it pastes nothing and says why: `cockpit: its claude started a new session
+since the panel opened, as /clear does; nothing sent`, `cockpit: it no longer runs the claude its
+hooks named when the panel opened; nothing sent`, or `cockpit: another program is in front of its
+claude, as a shell after ^Z or a program the claude opened; nothing sent`. So a `/clear` in that
+claude refuses the send. The test runs within 3 s, and one past that pastes nothing and says so.
+At the open, a read tmux did not answer, or a board without `panel-claude` (told with its fix, as
+for `workdir`), keeps the panel from opening. A pane with no such claude, and a panel hidden
+before #2875, keep the checks of the command and the folder. Each send writes one line to the
+log: the pane, the verb, the characters, `same claude` or `old checks`, and `ok` or why, never
+the text, with control characters written as escapes.
+
 
 **Steps stay open.** An action taken from the Steps view also leaves `$COCKPIT_ACTION.state`,
 written before the action line, created new with `O_NOFOLLOW`, mode 0600. It holds what the
