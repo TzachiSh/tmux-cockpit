@@ -28631,32 +28631,41 @@ printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, sign
     'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' \
     'while not os.path.exists(sys.argv[1] + ".back"):' '    time.sleep(0.02)' \
     'os.tcsetpgrp(0, os.getpgrp())' 'time.sleep(300)' > "$PND/hold2.py"
+# The terminal comes back 0.2 s after the send's first ask: a stand-in binary starts that clock
+# when panel-claude is asked with the seen claude, three arguments, and runs the real one.
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = panel-claude ] && [ "$#" -eq 3 ]; then' \
+    "    ( sleep 0.2; : > $(tq "$PND/flip-r.back") ) >/dev/null 2>&1 &" 'fi' \
+    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/lendtui"
+chmod +x "$PND/lendtui"
+PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/lendtui")"
 pn_hooked_go "$PND/flip-r" pn_hooked "$PND/hold2.py"
+PNENV=$PNENV0
 : > "$PND/flip-r"
 until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: the claude lends its terminal to a sleep" "sleep" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-( sleep 0.3; : > "$PND/flip-r.back" ) &
-PNBG=$!
 PNL=$(pn_insert)
-wait "$PNBG"
 until_cap "$PN" "$PNA" '*panel says hi*'
 is "#2875: a program in front for a moment: the send asks again, and the paste arrives" \
     "1|paste, 13 chars, same claude: ok" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# The log's line writes a newline in a folder's name as \n, so it stays one line.
+# a pane with no claude its hooks named: @cockpit_dir names its folder, the old checks apply
+pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
+# The log's line writes a newline in a folder's name as \n, so it stays one line. Only the cwd
+# keeps a newline (workdir_tail): FIELDS turns one in @cockpit_dir into a space. So the target
+# works in the folder with the newline, @cockpit_dir names PNF1 as the panel opens, and its unset
+# leaves the cwd as the folder at the send.
 PNF3="$(mktmpd)/a
 b"
 mkdir -p "$PNF3"
-pn_go 'exec cat' 'say hi' pn_plain ||
+pn_go "cd $(tq "$PNF3") && exec cat" 'say hi' pn_plain ||
     bad "the panel reaches its result view (a folder with a newline)" "i insert" "$(pn_cap)"
-pn_set @cockpit_dir "$PNF3"
+pn_set -u @cockpit_dir
 PNL=$(pn_insert)
 # the escape sent_log writes, spelled as it spells it
 PNE=${PNF3//$'\n'/\\n}
 is "#2875: the log's line writes a newline in a folder's name as an escape" \
     "paste, 13 chars, old checks: its folder is now [$PNE], not [$PNF1]; nothing sent" "$PNL"
 # a pane whose claude no hooks named keeps the folder check of #1344
-pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
 pn_go 'exec cat' 'say hi' pn_plain ||
     bad "the panel reaches its result view (no claude named)" "i insert" "$(pn_cap)"
 pn_set @cockpit_dir "$PNF2"
