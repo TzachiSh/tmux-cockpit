@@ -154,8 +154,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | guard | `store::present_dir` and the remove and sweep in apply.rs never destroy a file that is not ours | `a_remove_takes_its_files_and_neither_it_nor_the_sweep_follows_a_link_to_the_folder` | tui/src/hook/apply.rs (inline) |
 | guard | `store::create_file` never replaces a file or a dangling link | `create_file_links_a_new_0600_file_and_never_replaces_one` | tui/src/msg.rs (inline) |
 | guard | `board::read_small` (the board, layout, restore and accounts readers) | `board_state_is_read_strictly` | tui/tests/board.rs |
-| guard | A test run sits behind the guard | `this_run_is_behind_the_guard_where_one_was_asked_for` | tui/tests/claude_guard.rs |
-| guard | The product refuses a plain tmux bound for the caller's server | `the_product_refuses_a_plain_tmux_bound_for_the_callers_server` | tui/tests/tmux_reach.rs |
+| guard | A test run sits behind the guard | `this_run_is_behind_the_guard_where_one_was_asked_for` | tui/tests/guard.rs |
+| guard | The product refuses a plain tmux bound for the caller's server | `the_product_refuses_a_plain_tmux_bound_for_the_callers_server` | tui/tests/guard.rs |
 | guard | The test fixtures' guard rows | none yet |  |
 | lost work | Accounts login deletes only a folder its add made | `accounts_login_removes_only_a_folder_this_add_made` | tui/tests/hook.rs |
 | lost work | A text the panel could not send is kept | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
