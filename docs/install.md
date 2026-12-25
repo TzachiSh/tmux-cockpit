@@ -295,7 +295,7 @@ The guard is absent from a run started outside the checkout with
 that builds its `PATH` from nothing, and on a target the config names no
 runner for. There one test of `tui/tests/claude_guard.rs` fails and says which
 lines to add, in a run that includes that binary. A filtered run there, such as
-`cargo test --test agents`, has no guard and says nothing.
+`cargo test --test store`, has no guard and says nothing.
 `docs/contributing/testing.md` has the targets, the switch that lifts the guard, what a
 cargo runner of your own does to it, and what the script changes for
 `cargo run`.

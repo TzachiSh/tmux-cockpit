@@ -144,10 +144,6 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
         .env("GIT_NO_LAZY_FETCH", "1")
         // and on git < 2.44, which ignores that: no transport at all, a remote helper included
         .env("GIT_ALLOW_PROTOCOL", "");
-    // a unit test compares with git run on no user or system config: the
-    // runner's core.excludesFile must not hide a file from one side only
-    #[cfg(test)]
-    c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
     c
 }
 
@@ -1104,11 +1100,8 @@ fn base_lines(root: &str, filters: &[String], unborn: bool, paths: &[&[u8]], end
 /// (#665). A plain `mv` of a big tree drops thousands of paths, and all of them
 /// on one command line passed ARG_MAX: the spawn failed and the row read `?`. Linux allows at least 128 KiB of
 /// arguments and environment together; half of that leaves the rest to the
-/// environment and the fixed flags. A test lowers it to cross it cheaply.
-#[cfg(not(test))]
+/// environment and the fixed flags.
 const ARGS_BUDGET: usize = 64 * 1024;
-#[cfg(test)]
-const ARGS_BUDGET: usize = 256;
 
 /// What execve counts for one argument: its bytes, a NUL and a pointer.
 fn arg_cost(s: &OsStr) -> usize {

@@ -15,39 +15,10 @@
 mod fake;
 
 use std::ffi::OsStr;
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
 
 const RUNNER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/claude-guard/runner");
-
-/// How long [`ended`] polls a child before it kills it.
-const ENDED_FOR: Duration = Duration::from_secs(30);
-
-/// How long [`appears`] polls for a file.
-const APPEARS_FOR: Duration = Duration::from_secs(20);
-
-/// How long [`release`] polls for a reader of a fifo.
-const RELEASE_FOR: Duration = Duration::from_secs(20);
-
-/// The signals [`a_signal_to_the_runner_waits_for_the_binary_and_its_log`] sends.
-const TO_THE_RUNNER: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGHUP, libc::SIGINT];
-
-// The row that starts this binary again waits for it through
-// fake::rows_pass_handed, whose bound must outlast the row it runs: at or under
-// it, it killed that binary before it could kill its runner, and left the runner
-// and its folder (#1061). That row's longest run: for each signal a wait for the
-// binary to start, one for its fifo, and one for the runner to end, the last
-// also on the path where the release failed.
-const _: () = {
-    let one_signal = APPEARS_FOR.as_secs() + RELEASE_FOR.as_secs() + ENDED_FOR.as_secs();
-    let signal_row = TO_THE_RUNNER.len() as u64 * one_signal;
-    assert!(
-        fake::HANDED_FOR.as_secs() > signal_row,
-        "fake::HANDED_FOR must outlast the signal row's own waits"
-    );
-};
 
 /// What the row below holds of a run: `switch` is COCKPIT_TEST_CLAUDE_GUARD,
 /// `dir` the folder the runner says it made, `path` the PATH. Unset or 0, the

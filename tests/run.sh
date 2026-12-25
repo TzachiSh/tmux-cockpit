@@ -6323,9 +6323,8 @@ is "--delta never looks for a .git above a ceiling, as git does not (exit 1)" "D
 # git resolves a ceiling entry's symlinks before it compares (setup.c), so does the walk.
 is "--delta stops at a ceiling named through a symlink, as git does (exit 1)" "D=1" \
     "$(rgo "$RGO/top/ceil/plain" "GIT_CEILING_DIRECTORIES=$(printf '%q' "$RGO/cl")")"
-# #2660, the rows tui/tests/info_git_fail.rs has for the Rust walk, on a .git git rejects in
-# bf: git exits 128 below it either way, and the walk decides. A relative entry is dropped,
-# as setup.c drops it. This one climbs to / from any folder up to 64 deep and names bf/x, so
+# #2660, on a .git git rejects in bf: git exits 128 below it either way, and the walk
+# decides. A relative entry is dropped, as setup.c drops it. This one climbs to / from any folder up to 64 deep and names bf/x, so
 # kept it would stop the walk there.
 rgo_rel=$(printf '../%.0s' {1..64})${RGO#/}/bf/x
 is "--delta drops a relative ceiling entry and walks on to the .git above (exit 2)" "D=2" \
@@ -12385,8 +12384,7 @@ echo "== a parent that ignores SIGCHLD does not break the board's waits (#2459) 
 # cockpit-tui started by a parent that ignores SIGCHLD keeps it ignored (signal(7), execve(2)), and
 # with it every wait fails with ECHILD (waitpid(2)). main puts SIGCHLD back to its default first,
 # so the waits work. A python3 parent sets SIGCHLD to SIG_IGN and execs the board: diffstat on a
-# clean repo then counts as it does under any other parent. tui/tests/unwaited.rs holds what a
-# failed wait says, on the lib with no reset.
+# clean repo then counts as it does under any other parent.
 WFD=$(mktmpd)
 git init -q "$WFD/repo" && git -C "$WFD/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m first
 wf_out=$(env -u TMUX -u TMUX_PANE HOME="$WFD" XDG_STATE_HOME="$WFD/state" python3 -I -c \
@@ -40959,7 +40957,7 @@ fi
 echo "== tmux-branch (#228): the binary goes to another worktree itself =="
 # Since #228 the binary runs goto and prints nothing; a gone tree is its ✕ note, the
 # picker kept. The script hands it the origin pane and the client it was given in the
-# environment. The pick itself is tui/tests/branch_goto.rs.
+# environment.
 if need_tmux "branch goto in the binary"; then :; else
 # shellcheck source=../scripts/lib/fmt.sh
 . "$DIR/scripts/lib/fmt.sh"
@@ -41061,7 +41059,7 @@ rm -rf "$BJD" "$BJR" "$BJM"
 fi
 
 echo "== tmux-branch (#303): the binary's goto moves a client across sessions =="
-# The binary under test on a real server; tui/tests/branch_goto.rs has the argv. The script
+# The binary under test on a real server. The script
 # runs in a pane of d0, the first session, which its $TMUX names, and -p is the origin pane,
 # in s1. A control client sits on s1. The worktree's panes are in s2, in a window that has a
 # second pane and is not current. A new window not pinned to the origin's would land in d0.

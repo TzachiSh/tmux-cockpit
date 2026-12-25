@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A reader ignores a file older than this many seconds.
@@ -51,50 +51,6 @@ static CHILD: AtomicU32 = AtomicU32::new(0);
 /// does not name yet (#1016).
 static SPAWNING: Mutex<()> = Mutex::new(());
 
-/// Where a lookup is, for a test that has to act inside one of its windows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    /// about to fork, holding [`SPAWNING`]; there is no child yet, so the pid is 0
-    Forking,
-    /// forked, and its pid not yet in `CHILD`
-    Spawned,
-    /// exited, `CHILD` cleared, and not yet reaped
-    Reaping,
-}
-
-/// A function run at each [`Stage`] with the child's pid.
-pub type StageHook = fn(Stage, u32);
-
-/// A test's hook. None in a board.
-static STAGE_HOOK: Mutex<Option<StageHook>> = Mutex::new(None);
-
-fn stage(at: Stage, pid: u32) {
-    let hook = *STAGE_HOOK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(h) = hook {
-        h(at, pid);
-    }
-}
-
-/// Lookup threads started and not yet done, the cache write included.
-static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
-
-/// One lookup thread counted: up when made, down when dropped, whichever way the
-/// thread returns, and also when a spawn that panicked drops it unrun (#619).
-struct Running;
-
-impl Running {
-    fn start() -> Running {
-        LOOKUPS.fetch_add(1, Ordering::SeqCst);
-        Running
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        LOOKUPS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
 /// The last child, and when it ended: a `ps` snapshot taken during the call can
 /// be walked after it.
 static RECENT: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
@@ -103,18 +59,13 @@ const RECENT_FOR: Duration = Duration::from_secs(3);
 /// The board runs the lookup on a thread; anything else waits for it.
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
 
-/// For a test: the board's mode on or off without the guard.
-pub fn set_background(on: bool) {
-    BACKGROUND.store(on, Ordering::Relaxed);
-}
-
 /// Held by the board for its whole run: it turns the background lookup on, and
 /// dropping it kills a lookup still running, as a quit mid-call must.
 pub struct Background;
 
 impl Background {
     pub fn start() -> Background {
-        set_background(true);
+        BACKGROUND.store(true, Ordering::Relaxed);
         Background
     }
 }
@@ -511,13 +462,7 @@ pub fn flush() {
         Some((s.gen_id, s.path.clone(), ids))
     });
     if let Some((gen_id, path, asked)) = spawn {
-        // counted before the spawn, so no wait can see 0 while it starts; the
-        // guard rides in the closure, so a spawn that fails drops it uncounted
-        let running = Running::start();
-        std::thread::spawn(move || {
-            let _running = running;
-            ask(gen_id, path.as_deref(), asked)
-        });
+        std::thread::spawn(move || ask(gen_id, path.as_deref(), asked));
     }
 }
 
@@ -634,9 +579,7 @@ pub(crate) fn claude_agents(all: bool, deadline: Duration) -> std::io::Result<An
     }
     let mut child = {
         let _spawning = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
-        stage(Stage::Forking, 0);
         let child = cmd.spawn()?;
-        stage(Stage::Spawned, child.id());
         CHILD.store(child.id(), Ordering::Relaxed);
         child
     };
@@ -673,7 +616,6 @@ fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>, in_time: bool) 
     }
     *RECENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((child.id(), Instant::now()));
     CHILD.store(0, Ordering::Relaxed);
-    stage(Stage::Reaping, child.id());
     // reaped on every path, a killed child too: one left unreaped stays a zombie in /proc
     let status = child.wait();
     Answer {

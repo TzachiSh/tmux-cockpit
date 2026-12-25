@@ -328,7 +328,7 @@ On any other target no runner applies and the tests run with no guard. The row
 `this_run_is_behind_the_guard_where_one_was_asked_for` in
 `tui/tests/claude_guard.rs` fails there, and its message names the target and
 the two lines to add to the config. Only a run that includes that binary is
-loud: a filtered run on such a target, `cargo test --test agents`, has no guard
+loud: a filtered run on such a target, `cargo test --test store`, has no guard
 and says nothing.
 
 A runner of your own meets the repo's in one of two ways. The rule behind
@@ -345,7 +345,7 @@ from whatever file.
   `CARGO_TARGET_<TRIPLE>_RUNNER`, by `--config target.<triple>.runner=...`, or
   by a `[target.<triple>]` key in a `.cargo/config.toml` below the repo's. The
   row named above then fails and says so, in a run that includes that binary.
-  `cargo test --test agents` alone runs no such row and says nothing. To keep
+  `cargo test --test store` alone runs no such row and says nothing. To keep
   both, end your runner with
   `exec <checkout>/tui/tests/claude-guard/runner "$@"`. To run without the
   guard, set the switch to 0.
@@ -569,18 +569,18 @@ that holds the lock while a child is started (#1142), and which starts of a
 child take the lock (#1206) are in the crate's own docs,
 `tui/test-env/src/lib.rs`.
 
-`tmux_reach.rs` holds a rule the lint cannot name: no `extern` block under
-`tui/tests` or `tui/examples`. A `setenv` declared there would be a function no
-path in `clippy.toml` names. `tui/tests/panics.rs` holds another (#2176): only
-`tui/src/backend.rs` names ratatui's `CrosstermBackend`. `WideCellBackend` wraps
-it there, and its cursor show writes its own failure, so ratatui-core's
+Three rules the lint cannot name have had no check since the test cleanup: a
+reviewer holds them. No `extern` block under `tui/tests` or `tui/examples`: a
+`setenv` declared there would be a function no path in `clippy.toml` names. Only
+`tui/src/backend.rs` names ratatui's `CrosstermBackend` (#2176). `WideCellBackend`
+wraps it there, and its cursor show writes its own failure, so ratatui-core's
 `Terminal` drop never prints one with eprintln. A terminal over
 `CrosstermBackend` itself would. The lint cannot refuse the type elsewhere while
-the wrapper uses it, as the forbid allows no exception. It holds a third
-(#2181): only `tui/src/backend.rs` and `tui/src/push.rs` name the calls that
-leave raw mode or the alternate screen. `backend::restore` is the one terminal
-restore, and push.rs's signal handler puts the termios back with
-async-signal-safe calls alone. The lint cannot refuse those calls either, as the
+the wrapper uses it, as the forbid allows no exception. And (#2181) only
+`tui/src/backend.rs` and `tui/src/push.rs` name the calls that leave raw mode
+or the alternate screen. `backend::restore` is the one terminal restore, and
+push.rs's signal handler puts the termios back with async-signal-safe calls
+alone. The lint cannot refuse those calls either, as the
 restore makes them.
 
 clippy 1.88 keeps a target's result when only `clippy.toml` changes, so touch

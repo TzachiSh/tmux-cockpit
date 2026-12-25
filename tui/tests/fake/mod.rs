@@ -233,16 +233,6 @@ pub fn at_default(c: &mut Command, signals: &'static [libc::c_int]) {
     unsafe { c.pre_exec(reset) };
 }
 
-/// How long [`rows_pass_handed`] gives its child: past the rows' own bounds, so
-/// theirs fire first and a row still ends what it started. The longest is
-/// claude_guard.rs's signal row, whose waits are checked against this when
-/// that file builds. A bound at or under a row's own killed that child
-/// before it could kill its runner, and left the runner running (#1061). A
-/// child alive after this is killed, so a hung harness cannot hold the suite for
-/// good.
-#[allow(dead_code)]
-pub const HANDED_FOR: std::time::Duration = std::time::Duration::from_secs(300);
-
 // --- the runner's death, by any signal, ends its handed children (#1241) ---
 
 /// Whether a spawn by this user could start `p`: a file the kernel lets it

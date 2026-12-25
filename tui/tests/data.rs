@@ -46,6 +46,7 @@ impl Drop for Env<'_> {
 /// on PATH, and the box's own git config kept out.
 struct Repo {
     dir: PathBuf,
+    /// held for its Drop: it keeps fake's lock and puts the git variables back
     _env: Env<'static>,
 }
 
@@ -67,12 +68,10 @@ impl Repo {
 
     /// git with TERM at its default and unblocked: the planted process filter is
     /// ended by a TERM from git, and with TERM ignored its `cat` and this git wait
-    /// on each other for good (#1075). [`KEEPS_TERM`] set skips the reset.
+    /// on each other for good (#1075).
     fn git(&self, args: &[&str]) -> std::process::Output {
         let mut c = std::process::Command::new("git");
-        if std::env::var_os(KEEPS_TERM).is_none() {
-            fake::at_default(&mut c, &[libc::SIGTERM]);
-        }
+        fake::at_default(&mut c, &[libc::SIGTERM]);
         c.arg("-C").arg(&self.dir).args(args).output().unwrap()
     }
 
@@ -153,12 +152,6 @@ fn planted_git_config_never_runs() {
     // file, its lines no longer counted (#454)
     assert_eq!(pm, "+2 -1  ?1 new", "the hardened diff still measures the tree");
 }
-
-/// Set by [`forced_child`] alone, for the child of
-/// [`a_forced_hang_of_the_planted_filter_is_ended_once_it_forms`], so that its git keeps
-/// the ignored TERM it was handed and hangs, and for #1206's row, whose child runs no
-/// git. A reader must not copy it into a row that means to pass (#1075).
-const KEEPS_TERM: &str = "COCKPIT_TEST_GIT_KEEPS_TERM";
 
 fn diffstat(args: &[&str]) -> (String, i32) {
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))

@@ -172,12 +172,12 @@ pub struct Hit {
 }
 
 /// Under 28 columns the armed Answer's esc hint or the title's pane id is cut;
-/// under 7 rows Explain's heading leaves no body row (`every_view_fits_at_the_floor`).
+/// under 7 rows Explain's heading leaves no body row.
 pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
 
 /// The tablet's buttons take rows of their own: under 12, Result and Confirm at
-/// 28 columns keep under 2 body rows beside them (`every_tablet_view_keeps_two_body_rows`).
+/// 28 columns keep under 2 body rows beside them.
 pub const TABLET_MIN_W: u16 = 28;
 pub const TABLET_MIN_H: u16 = 12;
 
