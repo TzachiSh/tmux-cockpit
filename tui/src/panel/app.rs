@@ -181,6 +181,16 @@ pub enum View {
         back: Box<View>,
         scroll: usize,
     },
+    /// #2875: a send cockpit-panel refused, drawn over the view it came from (`back`): `lines` say
+    /// why, as cockpit-panel wrote them. No key here loses the text: y sends it anyway, c copies it
+    /// into a named tmux buffer, and Esc, e or Enter go back to `back`. With a `shell` in front y
+    /// only arms the box, and a second y sends.
+    Refused {
+        lines: Vec<String>,
+        shell: bool,
+        armed: bool,
+        back: Box<View>,
+    },
     /// ^B from Compose (#365 child 5): the prompt basket's refs, one a row
     Basket {
         sel: usize,
@@ -499,6 +509,55 @@ impl App {
         self.unhide_in(h, None);
     }
 
+    /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<why>`, or
+    /// `shell:<why>` when a shell is in front of the pane: `back` is the hidden body of the view
+    /// the send came from ([`hide_body`](super::action::hide_body)), restored as a hidden panel
+    /// is, with the refusal drawn over it. `<why>` holds its lines, at most five. The box speaks
+    /// for the pane, so a body restored whole leaves no note of its own.
+    pub fn refused_file(&mut self, back: &Path, shell: bool, why: &str, now: u64) {
+        let pane = self.pane.clone();
+        match super::action::read_hidden(back, &pane, now) {
+            Ok(h) => {
+                self.unhide_in(h, None);
+                self.note = None;
+            }
+            Err(e) => {
+                let f = back.display();
+                crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
+                self.say(Level::Warn, format!("the draft could not come back, c still copies it: {e}"));
+            }
+        }
+        let lines = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
+        let under = std::mem::replace(&mut self.view, View::Busy);
+        self.view = View::Refused {
+            lines,
+            shell,
+            armed: false,
+            back: Box::new(under),
+        };
+    }
+
+    /// #2875: a key on the refusal ([`View::Refused`]): y and c end the panel with their action
+    /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc, e and Enter go back to the
+    /// view the send came from. Any other key leaves the box as it is. With a shell in front the
+    /// first y only arms the box.
+    fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, shell: bool, armed: bool, back: Box<View>) {
+        let verb = match k.code {
+            KeyCode::Char('y') if shell && !armed => "",
+            KeyCode::Char('y') => "anyway",
+            KeyCode::Char('c') => "copy",
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('e') => return self.view = *back,
+            _ => "",
+        };
+        if verb.is_empty() {
+            let armed = armed || k.code == KeyCode::Char('y');
+            return self.view = View::Refused { lines, shell, armed, back };
+        }
+        self.view = *back;
+        self.action = Some(Action { verb, text: String::new() });
+        self.exit();
+    }
+
     /// The hidden panel `--resume <state> --last hidden` names, back where ^Z left it,
     /// with the work folder cockpit-panel kept beside the state as `<state>.wd` (#1344);
     /// or a note on why it was dropped. `now` is unix seconds, for the state's age.
@@ -757,7 +816,7 @@ impl App {
         // q in a confirm is "no" and on an answer is esc: a reflex q must not lose the answer
         let typing = matches!(
             self.view,
-            View::Compose | View::Input { .. } | View::Confirm { .. } | View::Answer { .. }
+            View::Compose | View::Input { .. } | View::Confirm { .. } | View::Answer { .. } | View::Refused { .. }
         );
         if !typing && k.code == KeyCode::Char('q') {
             return self.exit();
@@ -780,7 +839,7 @@ impl App {
             View::Question { sel, scroll } => self.question_key(k, *sel, *scroll),
             View::ExplainAsk { sel } => self.explain_ask_key(k, *sel),
             View::Answer { scroll, armed } => self.answer_key(k, *scroll, *armed),
-            View::Input { .. } | View::Result { .. } | View::Steps { .. } | View::Confirm { .. } => {
+            View::Input { .. } | View::Result { .. } | View::Steps { .. } | View::Confirm { .. } | View::Refused { .. } => {
                 match std::mem::replace(&mut self.view, View::Busy) {
                     View::Input { kind, text, cur, back } => self.input_key(k, ctrl, kind, text, cur, *back),
                     View::Result { text, scroll, label } => self.result_key(k, text, scroll, label),
@@ -792,6 +851,7 @@ impl App {
                         scroll,
                         warn,
                     } => self.confirm_key(k, text, send, warn, back, scroll),
+                    View::Refused { lines, shell, armed, back } => self.refused_key(k, lines, shell, armed, back),
                     _ => unreachable!("matched above"),
                 }
             }

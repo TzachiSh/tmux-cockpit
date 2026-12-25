@@ -75,6 +75,12 @@ fn panel(args: &[String]) {
     if let Some((f, "hidden")) = resume {
         a.reopened = true;
         a.unhide_file(std::path::Path::new(f), unix_now());
+    } else if let Some((f, last)) = resume
+        && let Some((kind @ ("refused" | "shell"), why)) = last.split_once(':')
+    {
+        // #2875: a send cockpit-panel refused, back on its text
+        a.reopened = true;
+        a.refused_file(std::path::Path::new(f), kind == "shell", why, unix_now());
     } else if let Some((f, last)) = resume {
         a.reopened = true;
         match action::read_state(std::path::Path::new(f), pane) {
@@ -142,6 +148,15 @@ fn panel(args: &[String]) {
         && let Err(e) = action::write_basket(f, b)
     {
         out::err_line(format_args!("cockpit-tui: the basket will not be cleared after the send: {e}"));
+    }
+    // #2875: the view the send came from, for cockpit-panel to reopen on if it refuses the send
+    match action::hide_body(&a, unix_now()) {
+        Some(b) => {
+            if let Err(e) = action::write_back(f, &b) {
+                out::err_line(format_args!("cockpit-tui: a refused send could not come back: {e}"));
+            }
+        }
+        None => out::err_line("cockpit-tui: a refused send could not come back: too much to keep"),
     }
     if let Err(e) = action::write_action(f, pane, &a.cap.cmd, &act) {
         out::err_line(format_args!("cockpit-tui: cannot write the action: {e}"));

@@ -145,12 +145,19 @@ buf="cockpit-panel-$$"
 
 # The action, run the way the binary asked; `last` says how it went, for a resume.
 act() {
-    # One line, `<verb> <pane-id>`; see cockpit-board for why the read is shaped so.
+    # One line, `<verb> <pane-id>`; see cockpit-board for why the read is shaped so. #2875: after
+    # a refusal the panel comes back on the same text, and its y and c answer `anyway` and
+    # `copy`, for the text cockpit-panel kept.
     local verb='' target='' rest='' bad='' want='' now='' nwd='' why='' before='' how='' err n i rc
+    local anyway='' cmd='' lbl=''
     read -r verb target rest 2>/dev/null < "$f"
     [ -n "$verb" ] || return 1
     [ -z "$rest" ] || bad=1
-    case "$verb" in paste|send) ;; *) bad=1 ;; esac
+    case "$verb" in
+        paste|send) ;;
+        anyway|copy) [ -n "$kverb" ] && [ -s "$d/back.text" ] || bad=1 ;;
+        *) bad=1 ;;
+    esac
     is_pane "$target" || bad=1
     # The binary only ever answers for the pane it was opened on.
     [ "$target" = "$PANE" ] || bad=1
@@ -158,6 +165,21 @@ act() {
         log "ignored action line [$verb $target $rest]"
         return 1
     fi
+    if [ "$verb" = copy ]; then
+        if copied=$(keep_buffer); then
+            log "the refused send to $target: copied, its text kept in tmux buffer $copied"
+            reopen="$kind:$shown"$'\n\n'"copied: prefix = lists it as $copied"
+        else
+            log "the refused send to $target: not copied, tmux did not take its text"
+            reopen="$kind:$shown"$'\n\n'"not copied: tmux did not take the text."
+        fi
+        return 0
+    fi
+    if [ "$verb" = anyway ]; then
+        anyway=1 verb=$kverb
+        cp -f "$d/back.text" "$f.text" || return 1
+    fi
+    boxwhy='' paneless='' reopen=''
 
     [ -s "$f.text" ] || return 1
     # Screenshots and probes: the whole panel runs, and the pane is never written.
@@ -176,10 +198,20 @@ act() {
         why=$(claude_ask "$target" "$cid"); rc=$?
         [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || why=$(claude_no "$rc" "$target")
         if [ "$rc" -ne 0 ]; then
-            said fail "cockpit: $why; nothing sent"
-            sent_log "$why; nothing sent"
-            last="failed:$why"
-            return 0
+            [ "$rc" -ne 4 ] || paneless=1
+            lbl=$(label_ask "$target")
+            cmd=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
+            case $rc:$why in
+                4:*) boxwhy="$target is gone." ;;
+                1:*'new session'*) boxwhy="$target ($lbl) runs a new session since you opened this panel." ;;
+                1:'another program'*) boxwhy=$(front_words "$target ($lbl)" "$cmd" claude) ;;
+                1:'no claude process'*) boxwhy="no claude process can be read in $target ($lbl)." ;;
+                1:*'cannot be read'*) boxwhy="cockpit can not read the claude in $target ($lbl), so it can not tell what is in front of it." ;;
+                1:*) boxwhy="$target ($lbl) no longer runs the claude this panel opened on." ;;
+                3:* | 124:*) boxwhy="tmux did not answer, so cockpit can not tell what $target runs now." ;;
+                *) boxwhy="$why." ;;
+            esac
+            refused "$why" && return 0
         fi
     else
         how='old checks'
@@ -188,10 +220,14 @@ act() {
         read -r want 2>/dev/null < "$f.cmd"
         now=$(tmux display -p -t "$target" '#{pane_current_command}' 2>/dev/null)
         if [ -z "$want" ] || [ "$now" != "$want" ]; then
-            said fail "cockpit: the pane now runs ${now:-nothing}, not ${want:-?}; nothing sent"
-            sent_log "it now runs [$now], not [$want]; nothing sent"
-            last="failed:the pane now runs ${now:-nothing}, not ${want:-?}"
-            return 0
+            lbl=$(label_ask "$target")
+            if [ -z "$now" ]; then
+                boxwhy="tmux did not answer, so cockpit can not tell what $target runs now."
+            else
+                boxwhy=$(front_words "$target ($lbl)" "$now" "${want:-?}")
+            fi
+            refused "the pane now runs ${now:-nothing}, not ${want:-?}" "" \
+                "it now runs [$now], not [$want]; nothing sent" && return 0
         fi
         # The same command in another folder is another session or repo (#1344). The folder is the
         # pane's work folder, the board's (pane_workdir, #2247). A pane gone since the check above
@@ -200,36 +236,40 @@ act() {
         nwd=$(pane_workdir "$target"); rc=$?
         if [ "$rc" -ne 0 ]; then
             why=$(pane_no_dir "$rc" "$target")
-            said fail "cockpit: $why; nothing sent"
-            sent_log "$why; nothing sent"
-            last="failed:$why"
-            return 0
-        fi
-        if [ "$nwd" != "$wd" ]; then
-            said fail "cockpit: the pane's folder is now ${nwd:-?}, not ${wd:-?}; nothing sent"
-            sent_log "its folder is now [$nwd], not [$wd]; nothing sent"
-            last="failed:the pane's folder is now ${nwd:-?}, not ${wd:-?}"
-            return 0
+            case $rc in
+                1) paneless=1 boxwhy="$target is gone." ;;
+                2) boxwhy="tmux did not answer, so cockpit can not tell what $target runs now." ;;
+                *) boxwhy="$why." ;;
+            esac
+            refused "$why" && return 0
+        elif [ "$nwd" != "$wd" ]; then
+            lbl=$(label_ask "$target")
+            boxwhy="$target ($lbl) is now in ${nwd:-?}, not ${wd:-?}."
+            refused "the pane's folder is now ${nwd:-?}, not ${wd:-?}" "" \
+                "its folder is now [$nwd], not [$wd]; nothing sent" && return 0
         fi
     fi
     if ! err=$(strip | tmux load-buffer -b "$buf" - 2>&1); then
-        sent_log "load-buffer failed: ${err:-no error text}"
-        said fail "cockpit: could not load the paste buffer; nothing sent to $(label_ask "$target")"
-        last="failed:could not load the paste buffer"
-        return 0
+        lbl=$(label_ask "$target")
+        boxwhy="tmux did not take the text for $target ($lbl)."
+        anyway=''
+        refused "could not load the paste buffer" "could not load the paste buffer; nothing sent to $lbl" \
+            "load-buffer failed: ${err:-no error text}" && return 0
     fi
     # -p brackets the paste when the program asked for it; -d drops the buffer after.
     [ "$verb" = send ] && before=$(tmux capture-pane -p -t "$target" 2>/dev/null)
     if ! err=$(tmux paste-buffer -p -d -b "$buf" -t "$target" 2>&1); then
         tmux delete-buffer -b "$buf" 2>/dev/null
-        sent_log "paste-buffer failed: ${err:-no error text}"
         lbl=$(label_ask "$target")
-        said fail "cockpit: could not paste into $lbl; nothing sent"
-        last="failed:could not paste into $lbl"
-        return 0
+        boxwhy="tmux did not paste into $target ($lbl)."
+        anyway=''
+        refused "could not paste into $lbl" "" "paste-buffer failed: ${err:-no error text}" && return 0
     fi
     last=ok
-    sent_log ok
+    # #2875: a send that went through leaves no copy of its text behind
+    rm -f "$f.back" "$d/back" "$d/back.text"
+    kverb='' shown=''
+    sent_log "ok${anyway:+, sent anyway}"
     # #365 child 5: the refs went with this text, so the basket is spent; cleared
     # only when it still holds what was sent (a viewer may have added since)
     if [ -s "$f.basket" ] && ! basket_clear "$target" "$f.basket"; then
@@ -271,6 +311,55 @@ claude_no() {                 # <status> <pane>
                "$2" "$REPLY" ;;
     esac
 }
+# #2875: a refused send. A send anyway whose box reads as the one the user said y to goes on
+# (status 1). Otherwise the note and the log say why, and the panel comes back on the same text
+# with the box's words, from the view the binary kept beside the action (.back). A pane that is
+# gone cannot hold a panel: its text goes to a tmux buffer at once, and the note names it.
+refused() {                   # <why> [<note words>] [<log words>]
+    local note="cockpit: ${2:-$1}; nothing sent"
+    [ -n "$anyway" ] && [ "$boxwhy" = "$shown" ] && return 1
+    sent_log "${3:-$1; nothing sent}"
+    last="failed:$1"
+    if ! cp -f "$f.text" "$d/back.text"; then
+        said fail "$note"
+        log "the refused send to $target: no copy of its text could be kept"
+        return 0
+    fi
+    kverb=$verb shown=$boxwhy
+    if [ -n "$paneless" ]; then
+        if copied=$(keep_buffer); then
+            log "the refused send to $target: its pane is gone, its text kept in tmux buffer $copied"
+            note="$note; the text is in tmux buffer $copied (prefix = lists it)"
+        else
+            log "the refused send to $target: its pane is gone, and tmux did not take its text"
+        fi
+        said fail "$note"
+        return 0
+    fi
+    said fail "$note"
+    if [ ! -s "$f.back" ] || ! mv -f "$f.back" "$d/back"; then
+        log "the refused send to $target: no view kept to reopen the panel on"
+        return 0
+    fi
+    case $boxwhy in *'may run each line as a command.') kind=shell ;; *) kind=refused ;; esac
+    log "the refused send to $target: the panel reopens on its text"
+    reopen="$kind:$shown"
+    return 0
+}
+# #2875: the box's first words for a pane with another program in front than the one the panel
+# was opened for, and a second line when a shell is in front, as it may run each line.
+front_words() {               # <who> <command now> <command wanted>
+    printf '%s has %s in front, not %s.' "$1" "${2:-nothing}" "$3"
+    case $2 in bash|zsh|fish|sh|dash|ksh|mksh|tcsh|csh) printf '\n%s may run each line as a command.' "$2" ;; esac
+}
+# #2875: the refused text in a tmux buffer of its own name, printed: buffer-limit deletes only
+# automatically named buffers (tmux(1), BUFFERS), so it lasts until the server ends.
+keep_buffer() {
+    local name
+    name="cockpit-unsent-${PANE#%}-$(date +%s)"
+    tmux load-buffer -b "$name" - < "$d/back.text" 2>/dev/null || return 1
+    printf '%s' "$name"
+}
 # #2875: one log line per send: the pane, the verb, the characters, which test it took, and ok or
 # why. Never the text.
 # Control characters in a folder's name are written as escapes, so the line stays one line.
@@ -283,6 +372,8 @@ sent_log() {
 # Steps stay open across actions: the binary leaves $f.state beside the action
 # line and is run again on it, in this same popup, until it exits with none.
 resume=() last=
+# #2875: a refused send's verb, kind and box, kept for its y and c; `reopen` is the box to show
+kverb='' kind='' shown='' reopen='' boxwhy='' paneless='' copied=''
 # Moved, not read in place: the run that takes it owns it, and a second client's
 # prefix f on the same pane finds nothing.
 # an ask opens on its own question: a panel hidden on this pane stays hidden for later
@@ -327,7 +418,7 @@ effort=$(tmux show-option -gqv @cockpit_panel_effort 2>/dev/null)
 # then says "the panel key". The binary checks the value again before drawing it.
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
 while :; do
-    rm -f "$f" "$f.text" "$f.cmd" "$f.state" "$f.basket"
+    rm -f "$f" "$f.text" "$f.cmd" "$f.state" "$f.basket" "$f.back"
     # The binary, and with it the claude -p it starts, gets none of one Claude session's
     # variables (claude_unset_session, #2096). A subshell sets the variables and execs the binary
     # by its path: as env's command, a path holding = is a setting (#1808).
@@ -378,6 +469,10 @@ while :; do
         exit 0
     fi
     act || exit 0
+    if [ -n "$reopen" ]; then
+        resume=(--resume "$d/back" --last "$reopen")
+        continue
+    fi
     [ -s "$f.state" ] || exit 0
     mv -f "$f.state" "$d/resume" || exit 0
     resume=(--resume "$d/resume" --last "$last")

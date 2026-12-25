@@ -374,6 +374,22 @@ the log). Under `COCKPIT_READONLY` it sends nothing to the pane and writes nothi
 only logs what it would have sent, and a panel opened from the board notes
 `✕ cockpit: COCKPIT_READONLY is set; nothing sent`.
 
+A refused send keeps its text (#2875). With every action the binary also writes
+`$COCKPIT_ACTION.back`, the view the send came from in the hidden panel's format, created fresh
+with mode 0600 and never through a symlink. When a check refuses the send, the wrapper keeps the
+text beside it in its private folder and runs the binary again with `--resume` on the kept view
+and `--last refused:` followed by the box's lines, or `shell:` when a shell is in front of the
+pane. The panel opens on the same view with a `not sent` box over it, in the wrapper's words,
+such as `%3 (api) is now in /work/scratch, not /work/repo.` Esc, `e` and Enter go back to that
+view. `y` sends anyway. The binary writes the action `anyway %N`, and the wrapper runs the
+checks again on the kept text. A box that reads as before lets the paste go, and a changed one
+replaces it. With a shell in front, the first `y` only arms the box and a second sends. `c`
+writes `copy %N`, and the wrapper loads the text into a tmux buffer named for the pane and the
+time, such as `cockpit-unsent-3-1798300000` for %3, and the box names it. A buffer with a name of its own
+is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends. A pane
+that is gone cannot hold a panel: its text goes to such a buffer at once, and the note names it.
+The kept files go when a send goes through and with the wrapper's folder on every exit.
+
 ## Exit codes
 
 `0` normal (an action was written, or none), `1` runtime failure (tmux unreachable, the board

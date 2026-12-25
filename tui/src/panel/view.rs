@@ -969,6 +969,27 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ])
             };
         }
+        // #2875: the refusal over the draft, as the send's confirm is: its lines, then its keys
+        View::Refused { lines, armed, back, .. } => {
+            b.head.extend(many("not sent", w, "", bold));
+            for l in lines {
+                b.lines.extend(many(l, w, "", Style::new().fg(th.error)));
+            }
+            // a shell in front: the first y only arms, as the send's confirm asks before a shell
+            let yes = if *armed { "again sends it" } else { "send anyway" };
+            if *armed {
+                b.lines.push(plain(""));
+                b.lines.extend(many("y again sends it all the same.", w, "", bold));
+            }
+            let key = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
+            b.footer = if app.tablet {
+                b.big = vec![(yes.into(), key('y')), ("copy".into(), key('c'))];
+                pills(&[help])
+            } else {
+                let esc = format!("back to {}", named(Some(back)));
+                pills(&[("y", yes), ("c", "copy"), ("esc", &esc)])
+            };
+        }
         View::Error { line, hint } => {
             b.lines = many(line, w, "", Style::new().fg(th.error));
             if let Some(h) = hint {
@@ -1185,6 +1206,13 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             scroll,
             help,
             s("esc n q", &format!("cancel, back to {}", named(Some(back)))),
+            s("^C", "close the panel"),
+        ],
+        View::Refused { back, .. } => vec![
+            s("y", "send it anyway: the pane is read again first"),
+            s("c", "copy it into a named tmux buffer"),
+            s(&format!("esc e {ret}"), &format!("back to {}", named(Some(back)))),
+            help,
             s("^C", "close the panel"),
         ],
         View::Error { .. } => vec![
