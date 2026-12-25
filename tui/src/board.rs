@@ -209,8 +209,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
         grid_board(f, area, v);
     }
     if let Some(c) = v.confirm.filter(|_| !v.panes.is_empty()) {
-        let [_, body, _] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
-        confirm_card(f, body, v.th, c);
+        confirm_card(f, body_of(area), v.th, c);
     }
     if v.lost {
         lost_card(f, area, v);
@@ -3618,8 +3617,9 @@ pub struct Extra {
     /// the action line's verb, `[a-z]+` as `cockpit-board` checks it
     pub verb: &'static str,
     /// the question naming the target, the one place each key's question lives, with what a yes
-    /// to it covers; `None` writes the action at once
-    pub confirm: fn(&Pane) -> Option<ConfirmAsk>,
+    /// to it covers; `None` writes the action at once, and `Err` is the note of a refusal the
+    /// key press already knows, with nothing written (#2671)
+    pub confirm: fn(&Pane) -> Result<Option<ConfirmAsk>, String>,
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
     pub expect: Option<fn(&Pane) -> String>,
     /// what `expect` holds, for the note when it is empty
@@ -3642,10 +3642,10 @@ pub static EXTRAS: &[Extra] = &[
         verb: "kill",
         // #301: the pane dies, never the window, so the question names the pane, by its label (#1407)
         confirm: |p| {
-            Some(ConfirmAsk {
+            Ok(Some(ConfirmAsk {
                 text: format!("kill pane {}?", p.full_label().spelled("·")),
                 yes: None,
-            })
+            }))
         },
         // `%N @W`: ids, never the name, as agent windows tend to share one
         // (`claude`). The pane must still be in the window the person saw; and
@@ -3667,7 +3667,7 @@ pub static EXTRAS: &[Extra] = &[
         label: "resume",
         help: "on an ended agent: claude --resume its session in a new pane",
         verb: "resume",
-        confirm: |_| None,
+        confirm: |_| Ok(None),
         // the session the row showed; the wrapper resumes only if the pane holds it still
         expect: Some(|p| p.sess.clone()),
         checks: "session id",
@@ -3679,7 +3679,7 @@ pub static EXTRAS: &[Extra] = &[
         label: "switch",
         help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
-        confirm: switch_ask,
+        confirm: |p| Ok(switch_ask(p)),
         // the account the tile showed: `accounts switch --seen` leaves a pane that has moved off it
         // since, as after a switch tmux answered late (#2695), and reads its state and pool again
         expect: Some(|p| p.account.clone().unwrap_or_default()),
@@ -3723,6 +3723,10 @@ pub fn switch_ask(p: &Pane) -> Option<ConfirmAsk> {
     ask_before_restart(p, || crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id))
 }
 
+/// #2671: the owner's words for a background command a restart would lose track of, which `m`'s
+/// question and `R`'s both say (2026-12-24).
+const BG_LOST: &str = "A background command may still be running. Claude would lose track of it.";
+
 /// #2671: `m`'s question, when `restarts` says the switch would restart the pane, for a claude
 /// [`Pane::busy`] doubts, as a background command of it may still run (the owner's words,
 /// 2026-12-24), or whose draft mark `draft` says holds unsent or queued text or may (#2673: the
@@ -3737,21 +3741,15 @@ pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl
         return None;
     }
     let (text, yes) = match (doubt, draft) {
-        (true, Draft::Empty) => (
-            "A background command may still be running. Claude would lose track of it. Restart anyway?",
-            "background",
-        ),
+        (true, Draft::Empty) => (format!("{BG_LOST} Restart anyway?"), "background"),
         (true, _) => (
-            "Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?",
+            "Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?".to_string(),
             "text background",
         ),
-        (false, Draft::Typed) => ("Unsent or queued text would be lost. Restart anyway?", "text"),
-        (false, _) => ("It may have unsent or queued text. Restart anyway?", "text"),
+        (false, Draft::Typed) => ("Unsent or queued text would be lost. Restart anyway?".to_string(), "text"),
+        (false, _) => ("It may have unsent or queued text. Restart anyway?".to_string(), "text"),
     };
-    Some(ConfirmAsk {
-        text: text.to_string(),
-        yes: Some(yes),
-    })
+    Some(ConfirmAsk { text, yes: Some(yes) })
 }
 
 /// #2671: `R` is offered where `m` is ([`switchable`]: a claude [`Pane::busy`] does not hold for
@@ -3763,48 +3761,51 @@ pub fn restartable(p: &Pane) -> bool {
 
 /// #2671: `R`'s confirm: [`ask_before_resume`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`]) and what its resume starts it without that changes its session,
-/// read once, on the key press ([`resume_changes`]).
-pub fn restart_ask(p: &Pane) -> Option<ConfirmAsk> {
-    Some(ask_before_resume(p, crate::fleet::draft_now(&p.id), resume_changes(&p.id)))
+/// read once, on the key press ([`resume_changes`]). A pane no yes would let `resume restart`
+/// restart is refused there, with its reason as the note.
+pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
+    let changes = resume_changes(&p.id).map_err(|why| format!("✕ not restarted: {}: {why}", p.wher))?;
+    Ok(Some(ask_before_resume(p, crate::fleet::draft_now(&p.id), changes)))
 }
 
 /// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
-/// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rule
-/// ([`resume_flags`](crate::layout::resume_flags)). `Err` with why when it cannot be read.
+/// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rules: its
+/// flags ([`resume_flags`](crate::layout::resume_flags)), the account mod's bill
+/// ([`bill_why`](crate::resume::bill_why)) and flags a save cannot pass again
+/// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order. `Err` with
+/// why for any of them, and when the pane cannot be read.
 fn resume_changes(pane: &str) -> Result<Vec<String>, String> {
     let found = crate::data::accounts::read()?;
     let read = crate::data::restart_read(pane, &found.accounts).ok_or_else(|| format!("{pane} is gone or runs no agent"))?;
     let layout = read.layout.as_ref().ok_or("tmux's row of it is not one a layout save reads")?;
-    Ok(crate::layout::resume_flags(layout)?.changes)
+    let resumed = crate::layout::resume_flags(layout)?;
+    if !read.bill.is_empty() {
+        return Err(crate::resume::bill_why(&read.bill));
+    }
+    crate::layout::restore::check_flags(&Ok(resumed.args))?;
+    Ok(resumed.changes)
 }
 
 /// #2671: `R`'s question, in the owner's words: the restart and that unsent text is lost, then,
-/// for a claude [`Pane::busy`] doubts, that a background command may still run (`m`'s words), and
-/// what the resume starts it without that changes its session, `changes`, joined as `resume
-/// restart`'s refusal joins them, or that it could not be read. A yes covers what it names that
+/// for a claude [`Pane::busy`] doubts, that a background command may still run ([`BG_LOST`],
+/// `m`'s words), and what the resume starts it without that changes its session, `changes`,
+/// joined as `resume restart`'s refusal joins them. A yes covers what it names that
 /// `resume restart` asks a yes for, in its refusal's order: `dropped` for `changes`, `text` when
 /// the draft mark `draft` does not read `0` (with a `0` the draft gate guards the restart, and
 /// text typed after the question leaves the pane), and `background` for the doubt.
-pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Result<Vec<String>, String>) -> ConfirmAsk {
+pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> ConfirmAsk {
     let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
     let mut text = format!(
         "restart {} and resume its conversation? Unsent text in its prompt is lost.",
         p.full_label().spelled("·")
     );
     if doubt {
-        text.push_str(" A background command may still be running. Claude would lose track of it.");
+        text.push_str(&format!(" {BG_LOST}"));
     }
-    let dropped = match changes {
-        Ok(c) if !c.is_empty() => {
-            text.push_str(&format!(" It starts without {}.", c.join(", ")));
-            true
-        }
-        Ok(_) => false,
-        Err(why) => {
-            text.push_str(&format!(" What its resume starts it without could not be read: {why}."));
-            false
-        }
-    };
+    let dropped = !changes.is_empty();
+    if dropped {
+        text.push_str(&format!(" It starts without {}.", changes.join(", ")));
+    }
     let yes = match (dropped, draft != Draft::Empty, doubt) {
         (false, false, false) => None,
         (true, false, false) => Some("dropped"),
@@ -3884,10 +3885,12 @@ pub struct Confirm {
 }
 
 impl Confirm {
-    /// `None` for an action that asks nothing.
-    pub fn open(e: &Extra, p: &Pane) -> Option<Self> {
-        let ask = (e.confirm)(p)?;
-        Some(Self {
+    /// `None` for an action that asks nothing, `Err` the note of one the key press refuses.
+    pub fn open(e: &Extra, p: &Pane) -> Result<Option<Self>, String> {
+        let Some(ask) = (e.confirm)(p)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
             id: p.id.clone(),
             verb: e.verb,
             yes: e.label,
@@ -3903,7 +3906,7 @@ impl Confirm {
             ask: ask.text,
             covers: ask.yes,
             expect: e.expect.map(|f| f(p)),
-        })
+        }))
     }
 
     pub fn exit(&self) -> Exit {
@@ -3994,21 +3997,23 @@ pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String
         .collect())
 }
 
-/// The confirm, a focus frame over the foot of the body. Must-read text is fg (D17).
-/// #2671: the confirm's question as [`confirm_card`] wraps it in a body `width` wide.
-fn question_lines(width: u16, g: &Glyphs, c: &Confirm) -> Vec<String> {
+/// The board's body in `area`: the area less the header row and the key bar, where the list or
+/// the tiles go and the confirm opens.
+pub fn body_of(area: Rect) -> Rect {
+    let [_, body, _] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    body
+}
+
+/// #2671: whether the confirm's whole question shows in the board's body `body`
+/// ([`body_of`]): its lines as [`confirm_card`] wraps them, in the card's frame. The card cuts
+/// its own lines from the bottom, so a question that fits is never cut. Where it does not fit the
+/// card says so in place of a cut question, and `y` does nothing, as below the floor.
+pub fn confirm_fits(body: Rect, g: &Glyphs, c: &Confirm) -> bool {
     let ask = if g.ascii { c.ask.replace('·', g.dot) } else { c.ask.clone() };
-    wrap(&ask, 62.min(width).saturating_sub(4) as usize)
+    wrap(&ask, 62.min(body.width).saturating_sub(4) as usize).len() + 2 <= body.height as usize
 }
 
-/// #2671: whether the confirm's whole question shows in a board drawn in `area`: its body, the
-/// area less the header and the key bar, holds the question's lines in the card's frame. The card
-/// cuts its own lines from the bottom, so a question that fits is never cut, and where it does not
-/// fit the card says so in place of a cut question, and `y` does nothing, as below the floor.
-pub fn confirm_fits(area: Rect, g: &Glyphs, c: &Confirm) -> bool {
-    question_lines(area.width, g, c).len() + 2 <= area.height.saturating_sub(2) as usize
-}
-
+/// The confirm, a focus frame over the foot of the body. Must-read text is fg (D17).
 fn confirm_card(f: &mut Frame, area: Rect, th: &Theme, c: &Confirm) {
     let g = &th.g;
     let dot = |s: &str| if g.ascii { s.replace('·', g.dot) } else { s.to_string() };
@@ -4016,7 +4021,7 @@ fn confirm_card(f: &mut Frame, area: Rect, th: &Theme, c: &Confirm) {
     let tw = w.saturating_sub(4) as usize;
     let enter = format!("{} is off here, so a held Enter cannot send.", g.enter);
     // a question cut would hide what a yes loses: below its height the card asks for room
-    let ask = if question_lines(area.width, g, c).len() + 2 <= area.height as usize {
+    let ask = if confirm_fits(area, g, c) {
         dot(&c.ask)
     } else {
         "make the window taller to read the whole question; y does nothing until then".to_string()
@@ -4920,7 +4925,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             match confirm_key(k) {
                 // under the floor the confirm is not on screen to say yes to, nor where its
                 // whole question is not (#2671)
-                Some(Answer::Yes) if too_small(here) || !confirm_fits(here, &th.g, c) => {}
+                Some(Answer::Yes) if too_small(here) || !confirm_fits(body_of(here), &th.g, c) => {}
                 Some(Answer::Yes) => {
                     let e = c.exit();
                     (action_line, expect, yes) = (Some(e.line), e.expect, e.yes);
@@ -5043,11 +5048,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     note = Some(Note::returned(msg, Instant::now()));
                     continue;
                 }
-                confirm = Confirm::open(e, p);
-                if confirm.is_none() {
-                    let x = at_once(e, p);
-                    (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
-                    break;
+                match Confirm::open(e, p) {
+                    Ok(Some(c)) => confirm = Some(c),
+                    Ok(None) => {
+                        let x = at_once(e, p);
+                        (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
+                        break;
+                    }
+                    Err(msg) => note = Some(Note::returned(msg, Instant::now())),
                 }
             }
             (Act::Jump, Some(_)) => {

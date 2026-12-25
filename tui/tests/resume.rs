@@ -683,6 +683,50 @@ impl Rig {
         (out.status.code(), text(&out.stdout), text(&out.stderr))
     }
 
+    /// #2671: the board's R pressed on `pane` ([`cockpit_tui::board::restart_ask`]), in this
+    /// process, with the variables [`Rig::restart_env`] gives the command, each put back after.
+    fn press(&self, pane: &cockpit_tui::data::Pane) -> Result<Option<cockpit_tui::board::ConfirmAsk>, String> {
+        let state = self.dir.join("state");
+        let managed = self.dir.join("managed");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&managed).unwrap();
+        let set: [(&str, std::ffi::OsString); 5] = [
+            ("COCKPIT_TMUX", self.own().into()),
+            ("COCKPIT_LOG", self.dir.join("tui.log").into()),
+            ("HOME", self.dir.clone().into()),
+            ("XDG_STATE_HOME", state.into()),
+            ("COCKPIT_MANAGED_DIR", managed.into()),
+        ];
+        let held = fake::env_lock();
+        let was: Vec<(&str, Option<std::ffi::OsString>)> = [
+            "COCKPIT_TMUX",
+            "COCKPIT_LOG",
+            "HOME",
+            "XDG_STATE_HOME",
+            "COCKPIT_MANAGED_DIR",
+            "TMUX",
+            "TMUX_PANE",
+        ]
+        .into_iter()
+        .map(|k| (k, std::env::var_os(k)))
+        .collect();
+        for (k, v) in &set {
+            unsafe { fake::set_var(&held, k, v) };
+        }
+        for k in ["TMUX", "TMUX_PANE"] {
+            unsafe { fake::remove_var(&held, k) };
+        }
+        let got = cockpit_tui::board::restart_ask(pane);
+        for (k, v) in was {
+            match v {
+                Some(v) => unsafe { fake::set_var(&held, k, v) },
+                None => unsafe { fake::remove_var(&held, k) },
+            }
+        }
+        drop(held);
+        got
+    }
+
     /// The pane's process, which a respawn replaces.
     fn pid(&self, pane: &str) -> String {
         self.tmux(&["display-message", "-p", "-t", pane, "#{pane_pid}"])
@@ -1208,6 +1252,38 @@ fn a_restart_under_cockpit_readonly_writes_nothing() {
         (Some(1), String::new(), why)
     );
     assert_eq!(r.pid(&p), was, "nothing restarted");
+}
+
+/// #2671: the board's R refuses at the key press what no yes lets `resume restart` restart, by the
+/// restart's own read and words: a pane the account mod bills, and a flag a save cannot pass again.
+/// The refusal is the board's note, and no question opens.
+#[test]
+fn the_board_refuses_r_at_the_press_where_no_yes_helps() {
+    let Some(r) = Rig::start("restartpress") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let p = claude_pane(&r, ID);
+    let pane = cockpit_tui::data::Pane {
+        id: p.clone(),
+        wher: "t:1".into(),
+        ..Default::default()
+    };
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_bill", "3"]);
+    let bill =
+        "✕ not restarted: t:1: the account mod bills it to 3, and a restart would end that bill, so it would run on its login account";
+    assert_eq!(r.press(&pane), Err(bill.to_string()));
+    r.tmux(&["set-option", "-pu", "-t", &p, "@cockpit_bill"]);
+    let (b, h, d) = (r.dir.join("claude"), r.dir.join("hold.sh"), r.dir.display().to_string());
+    let (b, h) = (b.display().to_string(), h.display().to_string());
+    let gone = format!("{d}/gone.json");
+    r.tmux(&["respawn-pane", "-k", "-t", &p, &format!("exec {b} {h} --settings {gone}")]);
+    fake::settle(&r.sock, &p, "claude", &[&b, &h, "--settings", &gone]);
+    r.mark(&p, &r.pid(&p), "0");
+    assert_eq!(
+        r.press(&pane),
+        Err(format!("✕ not restarted: t:1: --settings {gone}: no file there"))
+    );
 }
 
 /// #2671: each refusal comes before any write: the pane runs the process it ran, and stderr says

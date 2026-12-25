@@ -4,9 +4,10 @@ Every key tmux-cockpit binds, and the ones `examples/full.tmux.conf` adds,
 one line each. `prefix` is `C-Space` in the example config, `C-b` in stock
 tmux. All plugin keys are lowercase on purpose: tmux binds the character the
 terminal sends, so a Shift-letter chord dies under Caps Lock or a non-Latin
-layout. Inside the board, `G` (the last row) and `L` (the layout saves, #1691) are Shift letters.
+layout. Inside the board, `G` (the last row), `L` (the layout saves, #1691) and `R` (restart, #2671) are Shift letters.
 `L` is the owner's choice, to pair with the menu's `l`: with Caps Lock on, the board's `l` arrives
-as `L` and opens the saves picker, and esc comes back to the board.
+as `L` and opens the saves picker, and esc comes back to the board. With Caps Lock on, the board's `r`
+(review) arrives as `R` and opens R's question instead: `n` or esc goes back with nothing restarted.
 
 ## The plugin
 

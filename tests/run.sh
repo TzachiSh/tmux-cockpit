@@ -27180,15 +27180,8 @@ for w in 1:'cockpit-tui: resume: %1 was not restarted: the account mod bills it 
         *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
     esac
 done
-# A binary older than R's --seen answers with its usage and exit 2: that line is the note too.
-printf '%s\n' "echo 'usage: cockpit-tui resume running <session-id> | resume live' >&2; exit 2" > "$BD/rsay"
-wact 'restart %1' '' "$rseen" >/dev/null
-case "$(bruns)" in
-    "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✕ cockpit: usage: cockpit-tui resume running <session-id> | resume live;") ;;
-    *) bdyes="${bdyes}[2: $(bruns)]" ;;
-esac
 rm -f "$BD/rsay"
-is "#2671: a refused restart, one that may have run, and an older binary's usage come back as a ✕ note" "" "$bdyes"
+is "#2671: a refused restart and one that may have run come back with its last line as a ✕ note" "" "$bdyes"
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\

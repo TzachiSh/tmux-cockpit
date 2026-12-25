@@ -558,8 +558,8 @@ the `?` help and the floor card are the panel's own, from `chrome`.
 
 **Extra actions.** `EXTRAS` in `board.rs`, the `// #228:` registry, holds the
 actions beyond the key table: a key, the footer's label, the `?` help row, the
-verb, `confirm`, the question for the selected `Pane`, or none, the one place
-each key's question lives, the optional `expect` (the value for `.expect`),
+verb, `confirm`, the question for the selected `Pane`, or none, or the note of a refusal the key
+press already knows (`R`'s, #2671), the one place each key's question lives, the optional `expect` (the value for `.expect`),
 and `offered`, whether the agent gets
 the key at all, with `not_here`, the note the key leaves where it does not.
 Each entry is in the footer on an agent it is offered on (never a header), in
@@ -582,9 +582,11 @@ as `resume restart --seen`. It always asks (`board::ask_before_resume`): `restar
 resume its conversation? Unsent text in its prompt is lost.`, then for a claude `Pane::busy`
 doubts `A background command may still be running. Claude would lose track of it.`, and `It
 starts without <what>.` for what its resume starts it without that changes its session, read
-once on the key press through the restart's own `layout::resume_flags`, or that it could not be
-read. Its yes covers `dropped` for that list, `text` when the draft mark does not read `0`, and
-`background` for the doubt, each passed as `--yes=<word>`, so with a `0` the draft gate still
+once on the key press through the restart's own `layout::resume_flags`. A pane no yes would let
+the restart restart, as one the account mod bills or whose flags a save cannot pass again, or one
+that cannot be read, is refused there instead, with the reason as the note (`board::restart_ask`:
+`confirm` gives `Err`). Its yes covers `dropped` for that list, `text` when the draft mark does
+not read `0`, and `background` for the doubt, each passed as `--yes=<word>`, so with a `0` the draft gate still
 guards the restart. An entry whose `confirm` gives no question exits at once.
 
 **The confirm.** An entry whose `confirm` gives a question opens one frame, the focus frame,

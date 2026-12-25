@@ -2481,7 +2481,7 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     let mut done = pane("%5", "api:0", "server", "done");
     done.account = Some("2".into());
     assert!((e.offered)(&done) && listed(&done), "done");
-    assert!(board::Confirm::open(e, &done).is_none(), "done: no confirm");
+    assert!(board::Confirm::open(e, &done).unwrap().is_none(), "done: no confirm");
     assert_eq!(
         board::ask_before_restart(&done, || unreachable!(), || Draft::Empty),
         None,
@@ -2643,8 +2643,7 @@ fn the_restart_is_offered_where_the_switch_is_on_a_claude_with_a_session() {
 }
 
 /// #2671: `R`'s question, the owner's words: the restart and the unsent text, a background command
-/// for a doubted claude, what the resume starts it without that needs a yes, or that it could not be
-/// read. A yes covers what `resume restart` asks a yes for, in its refusal's order: text only for a
+/// for a doubted claude, and what the resume starts it without that needs a yes. A yes covers what `resume restart` asks a yes for, in its refusal's order: text only for a
 /// draft mark that does not read 0, so with a 0 the draft gate still guards the restart.
 #[test]
 fn the_restart_question_names_what_is_lost_and_its_yes_covers_it() {
@@ -2656,8 +2655,8 @@ fn the_restart_question_names_what_is_lost_and_its_yes_covers_it() {
     );
     let bg = " A background command may still be running. Claude would lose track of it.";
     let key = " It starts without --verbose, the env ANTHROPIC_API_KEY.";
-    let none = || Ok(Vec::new());
-    let changes = || Ok(vec!["--verbose".to_string(), "the env ANTHROPIC_API_KEY".to_string()]);
+    let none = Vec::<String>::new;
+    let changes = || vec!["--verbose".to_string(), "the env ANTHROPIC_API_KEY".to_string()];
     let ask = |text: String, yes: Option<&'static str>| board::ConfirmAsk { text, yes };
     assert_eq!(board::ask_before_resume(&done, Draft::Empty, none()), ask(head.clone(), None));
     for d in [Draft::Typed, Draft::Unknown, Draft::Other] {
@@ -2677,15 +2676,6 @@ fn the_restart_question_names_what_is_lost_and_its_yes_covers_it() {
         board::ask_before_resume(&doubted, Draft::Typed, changes()),
         ask(format!("{head}{bg}{key}"), Some("dropped text background"))
     );
-    let unread = "tmux's row of it is not one a layout save reads";
-    assert_eq!(
-        board::ask_before_resume(&done, Draft::Empty, Err(unread.into())),
-        ask(
-            format!("{head} What its resume starts it without could not be read: {unread}."),
-            None
-        ),
-        "an unread list asks no yes for it, so resume restart refuses what it then names"
-    );
 }
 
 /// #2671: `R`'s longest question, with a long name, a background command and what the resume starts
@@ -2703,11 +2693,7 @@ fn the_longest_restart_question_shows_whole_or_not_at_all() {
     let ask = board::ask_before_resume(
         &p,
         Draft::Typed,
-        Ok(vec![
-            "--verbose".into(),
-            "bypassPermissions".into(),
-            "the env ANTHROPIC_API_KEY".into(),
-        ]),
+        vec!["--verbose".into(), "bypassPermissions".into(), "the env ANTHROPIC_API_KEY".into()],
     );
     let c = board::Confirm {
         id: "%3".into(),
@@ -2721,8 +2707,8 @@ fn the_longest_restart_question_shows_whole_or_not_at_all() {
     let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
     let words: Vec<&str> = ask.text.split_whitespace().collect();
     for w in [80u16, 40] {
-        let area = ratatui::layout::Rect::new(0, 0, w, 24);
-        assert!(board::confirm_fits(area, &th.g, &c), "{w} columns");
+        let body = board::body_of(ratatui::layout::Rect::new(0, 0, w, 24));
+        assert!(board::confirm_fits(body, &th.g, &c), "{w} columns");
         let out = draw(w, 24, |f| board::render(f, f.area(), &confirm_view(&ps, &th, &nav, &c)));
         // each word of the question, in order, the last ones what the resume starts it without
         let mut shown = out.split_whitespace();
@@ -2730,7 +2716,7 @@ fn the_longest_restart_question_shows_whole_or_not_at_all() {
             assert!(shown.any(|s| s == *word), "{w} columns: {word:?} missing or out of order\n{out}");
         }
     }
-    let low = ratatui::layout::Rect::new(0, 0, 40, 10);
+    let low = board::body_of(ratatui::layout::Rect::new(0, 0, 40, 10));
     assert!(!board::confirm_fits(low, &th.g, &c));
     let out = draw(40, 10, |f| board::render(f, f.area(), &confirm_view(&ps, &th, &nav, &c)));
     assert!(
@@ -2825,7 +2811,7 @@ fn the_confirm_owns_the_keys() {
         assert_eq!(board::confirm_key(k), None, "{k:?} does something on the confirm");
     }
     // the footer is those keys, in that order (D19)
-    let c = board::Confirm::open(kill(), &id(&named(), "%3")).unwrap();
+    let c = board::Confirm::open(kill(), &id(&named(), "%3")).unwrap().unwrap();
     let ks: Vec<String> = board::confirm_hints(&c).into_iter().map(|(k, v)| format!("{k} {v}")).collect();
     assert_eq!(ks, ["y kill", "n back", "esc back", "? keys", "q close"]);
     let help: Vec<String> = board::confirm_help_rows().into_iter().map(|(k, _)| k).collect();
@@ -2841,7 +2827,7 @@ fn the_confirm_owns_the_keys() {
 #[test]
 fn y_writes_the_verb_and_the_expected_name() {
     let ps = named();
-    let c = board::Confirm::open(kill(), &id(&ps, "%3")).unwrap();
+    let c = board::Confirm::open(kill(), &id(&ps, "%3")).unwrap().unwrap();
     assert_eq!(c.ask, "kill pane api:0 · server?");
     assert_eq!(
         c.exit(),
@@ -2851,20 +2837,19 @@ fn y_writes_the_verb_and_the_expected_name() {
             yes: None,
         }
     );
-    // #288: `R` is gone; an entry with no confirm still exits at once
-    assert!(board::extra('R').is_none());
+    // an entry with no confirm still exits at once
     let r = board::Extra {
         key: 'Z',
         label: "zap",
         help: "",
         verb: "zap",
-        confirm: |_| None,
+        confirm: |_| Ok(None),
         expect: None,
         checks: "",
         offered: |_| true,
         not_here: "",
     };
-    assert!(board::Confirm::open(&r, &id(&ps, "%3")).is_none());
+    assert!(board::Confirm::open(&r, &id(&ps, "%3")).unwrap().is_none());
     assert_eq!(
         board::at_once(&r, &id(&ps, "%3")),
         board::Exit {
@@ -2915,7 +2900,7 @@ fn the_expect_file_rules() {
 #[test]
 fn a_refresh_while_asked_moves_no_row() {
     let old = named();
-    let c = board::Confirm::open(kill(), &id(&old, "%4")).unwrap();
+    let c = board::Confirm::open(kill(), &id(&old, "%4")).unwrap().unwrap();
     let mut new = named();
     set(&mut new, "%4", "needs-input");
     set(&mut new, "%3", "done");
@@ -2939,7 +2924,7 @@ fn a_refresh_while_asked_moves_no_row() {
 #[test]
 fn a_gone_target_closes_the_confirm_with_a_note() {
     let old = named();
-    let c = board::Confirm::open(kill(), &id(&old, "%3")).unwrap();
+    let c = board::Confirm::open(kill(), &id(&old, "%3")).unwrap().unwrap();
     let new: Vec<Pane> = named().into_iter().filter(|p| p.id != "%3").collect();
     let Err(msg) = board::held(&c, &old, &new) else {
         panic!("the confirm stayed open on a gone pane")
@@ -2960,7 +2945,7 @@ fn confirm_goldens() {
     let th = Theme::fixed();
     let ps = named();
     let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
-    let c = board::Confirm::open(kill(), &id(&ps, "%3")).unwrap();
+    let c = board::Confirm::open(kill(), &id(&ps, "%3")).unwrap().unwrap();
     for (w, h) in [(60u16, 24u16), (100, 30)] {
         let v = confirm_view(&ps, &th, &nav, &c);
         let out = draw(w, h, |f| board::render(f, f.area(), &v));
@@ -2998,7 +2983,10 @@ fn two_windows_with_one_name_expect_different_ids() {
     let mut b = pane("%9", "api:2", "two", "running");
     (a.name, a.win) = ("claude".into(), "@8".into());
     (b.name, b.win) = ("claude".into(), "@9".into());
-    let (ca, cb) = (board::Confirm::open(kill(), &a).unwrap(), board::Confirm::open(kill(), &b).unwrap());
+    let (ca, cb) = (
+        board::Confirm::open(kill(), &a).unwrap().unwrap(),
+        board::Confirm::open(kill(), &b).unwrap().unwrap(),
+    );
     assert_eq!(
         (ca.ask.as_str(), cb.ask.as_str()),
         ("kill pane api:1 · one?", "kill pane api:2 · two?")
@@ -3012,7 +3000,7 @@ fn two_windows_with_one_name_expect_different_ids() {
 fn the_kill_confirm_names_the_pane_by_its_cleaned_label() {
     let mut p = pane("%3", "api:0", "a\u{202e}b\u{7}c", "running");
     p.win = "@3".into();
-    let c = board::Confirm::open(kill(), &p).unwrap();
+    let c = board::Confirm::open(kill(), &p).unwrap().unwrap();
     assert_eq!(c.ask, "kill pane api:0 · abc?");
     assert!(!c.ask.contains("%3"), "{}", c.ask);
 }
@@ -3656,7 +3644,7 @@ fn find_reads_ended_as_the_state_word() {
 #[test]
 fn a_refresh_while_asked_holds_ended() {
     let old = named();
-    let c = board::Confirm::open(kill(), &id(&old, "%4")).unwrap();
+    let c = board::Confirm::open(kill(), &id(&old, "%4")).unwrap().unwrap();
     let mut new = named();
     new.iter_mut().find(|p| p.id == "%4").unwrap().ended = true;
     let held = board::held(&c, &old, &new).unwrap();
@@ -3672,7 +3660,7 @@ fn a_refresh_while_asked_holds_where_the_state_came_from() {
     let guessed = old.iter_mut().find(|p| p.id == "%4").unwrap();
     guessed.state = "done".into();
     guessed.state_from_transcript = true;
-    let c = board::Confirm::open(kill(), &id(&old, "%4")).unwrap();
+    let c = board::Confirm::open(kill(), &id(&old, "%4")).unwrap().unwrap();
     // named()'s %4 runs a turn, a state its hooks set
     let new = named();
     let held = id(&board::held(&c, &old, &new).unwrap(), "%4");
@@ -3744,7 +3732,7 @@ fn a_session_id_is_strictly_a_lowercase_uuid() {
 fn o_writes_resume_and_the_session_id() {
     let o = board::extra('o').unwrap();
     let p = ended("%3", SID);
-    assert!(board::Confirm::open(o, &p).is_none(), "resume asks nothing");
+    assert!(board::Confirm::open(o, &p).unwrap().is_none(), "resume asks nothing");
     assert_eq!(
         board::at_once(o, &p),
         board::Exit {
@@ -3763,7 +3751,7 @@ fn o_writes_resume_and_the_session_id() {
 fn x_is_offered_on_an_ended_agent() {
     let p = ended("%3", SID);
     assert!((kill().offered)(&p) && board::refused(kill(), &p).is_none());
-    assert_eq!(board::Confirm::open(kill(), &p).unwrap().expect.as_deref(), Some("%3 @3"));
+    assert_eq!(board::Confirm::open(kill(), &p).unwrap().unwrap().expect.as_deref(), Some("%3 @3"));
 }
 
 /// #460: a tile's title names the bound job, `→ <job>`, in place of its title.

@@ -388,11 +388,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         .ok_or_else(|| refused("tmux's row of it is not one a layout save reads"))?;
     let resumed = crate::layout::resume_flags(layout).map_err(|why| refused(&why))?;
     if !read.bill.is_empty() {
-        let bill = &read.bill;
-        return Err(refused(&format!(
-            "the account mod bills it to {bill}, and a restart would end that bill, so it would run on its login account"
-        ))
-        .into());
+        return Err(refused(&bill_why(&read.bill)).into());
     }
     if let Some(other) = elsewhere(&panes()?, &id, pane) {
         return Err(refused(&format!("its session {} runs in {other} too", short(&id))).into());
@@ -523,6 +519,11 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
         "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open with it until you close it with x on the board",
         short(id)
     )))
+}
+
+/// #2671: why [`restart`] refuses a pane the account mod bills to `bill`, and the board's R too.
+pub(crate) fn bill_why(bill: &str) -> String {
+    format!("the account mod bills it to {bill}, and a restart would end that bill, so it would run on its login account")
 }
 
 /// #2671: whether `s`, `resume restart`'s `--seen`, is a claude as [`claude_id`](data::claude_id)
