@@ -3177,6 +3177,53 @@ pub(crate) fn claude_proc(pane_pid: &str) -> Option<String> {
     agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, &mut None)?)
 }
 
+/// #2838: what [`bg_tree`] finds under a pane's claude: no background command, `n` of them still
+/// running, or why it cannot tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BgTree {
+    /// no process under the claude leads its own session
+    None,
+    /// this many processes under the claude lead their own session
+    Running(usize),
+    /// why the processes under the claude cannot be read
+    CannotTell(String),
+}
+
+/// #2838: whether the claude in the pane whose process is `pane_pid` still runs a background
+/// command: a process under it, to [`proc_tree`]'s depth, that leads its own session (its stat's
+/// session, [`agents::stat_field`] 3, is its own pid), as a shell Claude Code backgrounds or a
+/// command monitor does; its MCP servers and helpers stay in its session. The claude is the one
+/// [`tree_claude`] finds in the same walk the pane's tree takes, so its pid is read fresh, never
+/// taken from an option such as `@cockpit_claude_pid` (AGENTS.md's rule for a published pid), and
+/// it is only read, never signalled. Linux's /proc alone, under [`agents::proc_root`]: no claude
+/// in the tree, no children file, a process gone mid-walk or a stat that cannot be read is
+/// [`BgTree::CannotTell`].
+pub fn bg_tree(pane_pid: &str) -> BgTree {
+    match tree_claude(pane_pid, &mut None) {
+        Some(claude) => bg_under(&agents::proc_root(), &claude),
+        None => BgTree::CannotTell("no claude was found in its process tree".into()),
+    }
+}
+
+/// #2838: [`bg_tree`]'s count under process `claude`, read under `root`.
+fn bg_under(root: &std::path::Path, claude: &str) -> BgTree {
+    let Some(under) = proc_tree(root, claude) else {
+        return BgTree::CannotTell("the processes under its claude cannot be read".into());
+    };
+    let mut n = 0;
+    for p in under.iter().filter(|p| *p != claude) {
+        let Ok(stat) = std::fs::read_to_string(root.join(p).join("stat")) else {
+            return BgTree::CannotTell(format!("the stat of process {p} under its claude cannot be read"));
+        };
+        match agents::stat_field(&stat, 3) {
+            Some(s) if s == p => n += 1,
+            Some(_) => {}
+            None => return BgTree::CannotTell(format!("the stat of process {p} under its claude names no session")),
+        }
+    }
+    if n == 0 { BgTree::None } else { BgTree::Running(n) }
+}
+
 /// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
 /// under, the pane's foreground job, which tmux names the pane by.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4857,6 +4904,63 @@ mod tests {
         let r = proc_tree(root, pid);
         std::fs::remove_dir_all(root).unwrap();
         r
+    }
+
+    /// #2838: a stat for each of `procs` under `root`, `(pid, session)`, as /proc writes one:
+    /// the comm in parens, then state, parent, process group and session.
+    fn fake_stat(root: &std::path::Path, procs: &[(&str, &str)]) {
+        for (pid, sess) in procs {
+            std::fs::write(root.join(pid).join("stat"), format!("{pid} (x y) S 1 {sess} {sess} 0 -1 0\n")).unwrap();
+        }
+    }
+
+    /// #2838: [`bg_under`] on `root`, which it then removes.
+    fn bg_of(root: &std::path::Path, claude: &str) -> BgTree {
+        let r = bg_under(root, claude);
+        std::fs::remove_dir_all(root).unwrap();
+        r
+    }
+
+    /// #2838: an MCP server or helper stays in its claude's session, which the claude leads when the
+    /// pane runs it: no background command.
+    #[test]
+    fn bg_under_counts_no_child_in_its_claudes_session() {
+        let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);
+        fake_stat(&r, &[("10", "10"), ("11", "10")]);
+        assert_eq!(bg_of(&r, "10"), BgTree::None);
+    }
+
+    /// #2838: a child that leads its own session, as a backgrounded shell or a command monitor does,
+    /// is a background command, and so is a grandchild, to the walk's depth.
+    #[test]
+    fn bg_under_counts_each_process_that_leads_its_own_session() {
+        let r = fake_proc(&[("10", &["11 12 "]), ("11", &[""]), ("12", &["13 "]), ("13", &[""])]);
+        fake_stat(&r, &[("10", "9"), ("11", "11"), ("12", "9"), ("13", "13")]);
+        assert_eq!(bg_of(&r, "10"), BgTree::Running(2));
+    }
+
+    /// #2838: a claude with no children file, or one gone mid-walk, cannot be told about.
+    #[test]
+    fn bg_under_cannot_tell_without_a_children_file() {
+        let r = fake_proc(&[("11", &[""])]);
+        assert_eq!(
+            bg_of(&r, "10"),
+            BgTree::CannotTell("the processes under its claude cannot be read".into())
+        );
+    }
+
+    /// #2838: a process under the claude whose stat cannot be read, or names no session, cannot be
+    /// told about either.
+    #[test]
+    fn bg_under_cannot_tell_a_stat_it_cannot_read() {
+        let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);
+        fake_stat(&r, &[("10", "10")]);
+        let why = "the stat of process 11 under its claude cannot be read";
+        assert_eq!(bg_of(&r, "10"), BgTree::CannotTell(why.into()));
+        let r = fake_proc(&[("10", &["11 "]), ("11", &[""])]);
+        std::fs::write(r.join("11/stat"), "11 (x) S").unwrap();
+        let why = "the stat of process 11 under its claude names no session";
+        assert_eq!(bg_of(&r, "10"), BgTree::CannotTell(why.into()));
     }
 
     #[test]
