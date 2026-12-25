@@ -389,6 +389,16 @@ pub fn set<'a>(e: &Stop<'a>) -> Result<Set<'a>, &'static str> {
 /// A subagent's type, as its JSON string.
 const SUBAGENT: &str = r#""subagent""#;
 
+/// A background shell's and a monitor's types, as their JSON strings: the kinds whose stop in
+/// /tasks the poller reads (#1565).
+const SHELL: &str = r#""shell""#;
+const MONITOR: &str = r#""monitor""#;
+
+/// The most ids [`Held::ids`] keeps: a Stop that holds more shells and monitors records none, so
+/// the ids stay well inside the 16384 bytes tmux's client takes for the held Stop's call, which
+/// holds them four times, and the poller's (`panestate::held_ended`), which holds them twice.
+pub const IDS_MAX: usize = 16;
+
 /// The types a Stop's `background_tasks` names, each as its JSON string, the ones
 /// code.claude.com/docs/en/hooks (Stop input) lists, and whether a task of it holds the pane
 /// (#1561). A task holds when Claude Code wakes the session as it ends or speaks: a subagent's
@@ -400,19 +410,26 @@ const SUBAGENT: &str = r#""subagent""#;
 const TYPES: [(&str, bool); 7] = [
     (SUBAGENT, true),
     (r#""teammate""#, false),
-    (r#""shell""#, true),
-    (r#""monitor""#, true),
+    (SHELL, true),
+    (MONITOR, true),
     (r#""workflow""#, true),
     (r#""cloud session""#, false),
     (r#""MCP task""#, false),
 ];
 
-/// What a Stop's `background_tasks` lists in flight (#310, #313, #1561): its subagents, and the
-/// tasks that hold the pane ([`TYPES`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// What a Stop's `background_tasks` lists in flight (#310, #313, #1561): its subagents, the
+/// tasks that hold the pane ([`TYPES`]), and `ids`, the held tasks' ids `.` apart when each
+/// entry is a shell or a monitor with a plain id ([`plain_id`]) or of a type that holds nothing,
+/// at most [`IDS_MAX`], else empty (#1565). A stop of such a task in /tasks fires no hook, and the
+/// poller ends the hold once the transcript says each of them was killed (`panestate::held_ended`).
+/// Any other entry, a subagent, a workflow, a type [`TYPES`] does not name or no type, may still
+/// run once the shells are killed, so it records none, and that pane waits for its next prompt as
+/// before.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Held {
     pub subs: u32,
     pub held: u32,
+    pub ids: String,
 }
 
 /// The count of a Stop's `background_tasks`, by each entry's own `type`. Unlike [`set`] it reads
@@ -426,13 +443,25 @@ pub fn held(e: &Stop) -> Held {
         .and_then(|a| serde_json::from_str(a.get()).ok())
         .unwrap_or_default();
     let mut h = Held::default();
+    let mut ids = Some(Vec::new());
     for t in entries {
-        let ty = Members::of(t.get().as_bytes()).get("type").map(RawValue::get);
-        if TYPES.iter().any(|&(w, holds)| holds && Some(w) == ty) {
+        let m = Members::of(t.get().as_bytes());
+        let ty = m.get("type").map(RawValue::get);
+        let holds = TYPES.iter().find(|&&(w, _)| Some(w) == ty).map(|&(_, holds)| holds);
+        if holds == Some(true) {
             h.held += 1;
             h.subs += u32::from(ty == Some(SUBAGENT));
         }
+        // #1565: only a type known to hold nothing leaves the ids as they are
+        if holds != Some(false) {
+            let id = m.id("id").filter(|_| matches!(ty, Some(SHELL | MONITOR)));
+            ids = ids.zip(id).map(|(mut v, i)| {
+                v.push(i);
+                v
+            });
+        }
     }
+    h.ids = ids.filter(|v| v.len() <= IDS_MAX).map(|v| v.join(".")).unwrap_or_default();
     h
 }
 
@@ -563,16 +592,51 @@ mod tests {
     #[test]
     fn a_stops_count_holds_by_each_entrys_own_type() {
         let held = |tasks: &str| super::held(&stop_of(&stop(tasks)));
-        let h = |subs, held| Held { subs, held };
-        assert_eq!(held(r#"{"id":"a1","type":"subagent"},{"id":"a2","type": "subagent"}"#), h(2, 2));
-        for t in ["shell", "monitor", "workflow"] {
-            assert_eq!(held(&format!(r#"{{"id":"b1","type":"{t}"}}"#)), h(0, 1), "{t}");
+        let h = |subs, held, ids: &str| Held {
+            subs,
+            held,
+            ids: ids.into(),
+        };
+        assert_eq!(held(r#"{"id":"a1","type":"subagent"},{"id":"a2","type": "subagent"}"#), h(2, 2, ""));
+        for (t, ids) in [("shell", "b1"), ("monitor", "b1"), ("workflow", "")] {
+            assert_eq!(held(&format!(r#"{{"id":"b1","type":"{t}"}}"#)), h(0, 1, ids), "{t}");
         }
         for t in ["teammate", "cloud session", "MCP task", "local_agent"] {
-            assert_eq!(held(&format!(r#"{{"id":"t1","type":"{t}"}}"#)), h(0, 0), "{t}");
+            assert_eq!(held(&format!(r#"{{"id":"t1","type":"{t}"}}"#)), h(0, 0, ""), "{t}");
         }
-        assert_eq!(held(r#""a1",{"id":"t1"},{"m":{"type":"subagent"}}"#), h(0, 0));
-        assert_eq!(held(""), h(0, 0));
+        assert_eq!(held(r#""a1",{"id":"t1"},{"m":{"type":"subagent"}}"#), h(0, 0, ""));
+        assert_eq!(held(""), h(0, 0, ""));
+    }
+
+    /// #1565: a held Stop records the ids of its shells and monitors, `.` apart, and none when a
+    /// subagent, a workflow, a type no row of [`TYPES`] names or an entry with no type is listed
+    /// beside them, when one has no plain id, or past [`IDS_MAX`].
+    #[test]
+    fn a_stop_records_its_shell_and_monitor_ids_only_when_they_alone_hold() {
+        let ids = |tasks: &str| super::held(&stop_of(&stop(tasks))).ids;
+        let b1 = r#"{"id":"b1","type":"shell","status":"running"}"#;
+        let m1 = r#"{"id":"m1","type":"monitor"}"#;
+        assert_eq!(ids(&format!("{b1},{m1}")), "b1.m1");
+        let mate = r#"{"id":"t1","type":"teammate","description":"d"}"#;
+        assert_eq!(ids(&format!("{b1},{mate}")), "b1", "a teammate holds nothing");
+        assert_eq!(ids(&format!(r#"{b1},{{"id":"w1","type":"workflow"}}"#)), "");
+        assert_eq!(ids(&format!(r#"{{"id":"a1","type":"subagent"}},{m1}"#)), "");
+        let odd = format!(r#"{b1},{{"id":"x1","type":"some new kind"}}"#);
+        assert_eq!(super::held(&stop_of(&stop(&odd))).held, 1, "an unknown type holds nothing");
+        assert_eq!(ids(&odd), "", "but it may still run");
+        assert_eq!(ids(&format!(r#"{b1},{{"id":"x1"}}"#)), "", "no type");
+        assert_eq!(ids(&format!(r#"{b1},"x1""#)), "", "no object");
+        let dotted = r#"{"id":"m.1","type":"monitor"}"#;
+        assert_eq!(ids(&format!("{b1},{dotted}")), "", "an id that is not plain");
+        assert_eq!(ids(r#"{"type":"shell"}"#), "", "no id");
+        let many = |n: usize| {
+            (0..n)
+                .map(|i| format!(r#"{{"id":"b{i}","type":"shell"}}"#))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        assert_eq!(ids(&many(IDS_MAX)).split('.').count(), IDS_MAX);
+        assert_eq!(ids(&many(IDS_MAX + 1)), "");
     }
 
     /// The count reads past the set's bounds, so a busy lead still holds its pane (Q3 of #2112's
@@ -585,7 +649,8 @@ mod tests {
         let p = stop(&many);
         assert_eq!(set(&stop_of(&p)), Err("bound"));
         let all = u32::try_from(ENTRIES_MAX + 45).expect("a count");
-        assert_eq!(held(&stop_of(&p)), Held { subs: 1, held: all });
+        let ids = String::new();
+        assert_eq!(held(&stop_of(&p)), Held { subs: 1, held: all, ids });
         assert_eq!(held(&stop_of(r#"{"session_id":"s1"}"#)), Held::default());
         let cut = stop(r#"{"id":"a1","type":"subagent"}"#);
         assert_eq!(held(&stop_of(&cut[..cut.len() - 30])), Held::default());

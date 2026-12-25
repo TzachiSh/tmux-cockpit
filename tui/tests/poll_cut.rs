@@ -10,9 +10,10 @@ mod fake;
 use cockpit_tui::poll::poll_main;
 use std::path::Path;
 
-/// A pane's row as the tick's listing asks it (data::pane_listing): 15 tab-separated fields,
+/// A pane's row as the tick's listing asks it (data::pane_listing): 17 tab-separated fields,
 /// whether it is no cockpit popup first, the pane second, the title last, ended by \x1f and the
-/// server's pid. `state` is its @panestate, `mark` its @cockpit_claude_pid.
+/// server's pid. `state` is its @panestate, `mark` its @cockpit_claude_pid, and the held ids and
+/// the transcript after it are empty (#1565).
 #[allow(clippy::too_many_arguments)]
 fn row(id: &str, shown: &str, cmd: &str, glob: &str, view: &str, job: &str, state: &str, mark: &str) -> String {
     let f = [
@@ -30,6 +31,8 @@ fn row(id: &str, shown: &str, cmd: &str, glob: &str, view: &str, job: &str, stat
         "",
         "",
         mark,
+        "",
+        "",
         "t",
     ];
     format!("{}\u{1f}4242\n", f.join("\t"))
@@ -44,8 +47,8 @@ fn whole(cmd: &str, glob: &str, view: &str, job: &str, state: &str, mark: &str) 
 /// (#2700's triage).
 const CUT: &str = "1\t%1\t\n";
 
-/// A row cut at its title: all 15 fields, the title empty and no end after it.
-const TITLE_CUT: &str = "1\t%1\tsleep\t0\t\t\t\t\t\t\t\t\t\t\t\n";
+/// A row cut at its title: all 17 fields, the title empty and no end after it.
+const TITLE_CUT: &str = "1\t%1\tsleep\t0\t\t\t\t\t\t\t\t\t\t\t\t\t\n";
 
 /// One tick of the poller (--once) on the stand-in, with `procs`, each a pid and its stat line, under
 /// a fake proc root. Its list-panes calls, and whether it wrote E_LATE and E_PANES to

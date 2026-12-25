@@ -99,9 +99,50 @@ stay out until the owner rules on them (D2 on #1560). The list is
 `TYPES` in `tui/src/hook/subs.rs`, the one copy since #2112's S4 moved the `◆` into the hook.
 
 The cost of holding: a task that never ends, such as a dev server, holds the
-pane `running` until the session ends, and `SessionEnd` clears it. A task
-stopped from the tasks dialog fires no hook, so the pane stays held until the
-next prompt (measured, #1565).
+pane `running` until the session ends, and `SessionEnd` clears it.
+
+A task stopped from the tasks dialog fires no hook (measured, #1565). For a
+background shell and a monitor the poller ends the hold instead. A held `Stop`
+whose tasks are all shells and monitors records their ids in `@cockpit_bg_ids`.
+At each tick the poller reads the end of the pane's transcript,
+`@cockpit_transcript`, for a `queue-operation` line that enqueues a
+`<task-notification>` with `<status>killed</status>` and the task's id, both in
+the notification's header, before its summary: a monitor event's output after it
+may hold any tag. The status says the task was killed, not who killed it: a kill
+of Claude Code's own, as on low memory, ends the task the same way. The poller
+reads the transcript only once it has stood unwritten for 5 s, and not again
+while its time and size stay the same. In the measured run Claude Code took the
+queued notifications into a turn of its own about 3 s after a stop, and that
+turn's prompt and `Stop` set the pane themselves. Once every recorded id has a
+killed line, the poller writes what a `Stop` with nothing held writes: `done`,
+the count and the ids unset, and auto mode's `account-auto`. The write runs only
+while the pane still holds those ids and is not `done`, `needs-input` or
+`error`, so a prompt or a `Stop` that came since keeps the pane as it is. A turn
+that starts with no prompt, at a tool call, a teammate's wake or a review the
+held `Stop` hands over, unsets the ids too (see [Subagent
+count](reference/states.md#subagent-count)). A held id with a line of another
+status leaves the pane `running`, and the poller logs it in `tui.log` once.
+
+The poller's `done` runs no review check: the held `Stop` skipped
+`tmux-review --delta` (see the `Stop` row in
+[states.md](reference/states.md#hooks)), and the poller has no hook payload to
+run it with, so a finished diff gets its `◆` at the next `Stop`.
+
+Claude Code calls its transcript format internal: it "can break on any
+release" (https://code.claude.com/docs/en/sessions). It documents no such line,
+and the line was
+measured once, on 2.1.358, for a background Bash command and a Monitor
+(#1565). A line of another shape names no task, so the pane stays held until
+the next prompt, as before. With `@cockpit_bg_poll off` no poller runs, and
+such a pane stays held the same way. After an update, a start replaces a poller
+whose board binary was replaced, and the new poller ends such holds
+([states.md](reference/states.md#agent-view-and-background-jobs), #2844).
+A stopped background agent fires a `UserPromptSubmit` and a `Stop` in the same
+run, which clear the pane. A
+workflow was not measured. A `Stop` that lists a subagent, a workflow, a task
+of a type cockpit does not know or a task with no type records no ids, as that
+task may still run once the shells are killed, so such a pane stays held until
+the next prompt, as before.
 
 The board softens a `done` that comes while a subagent or teammate still works
 in what it draws, not in the state (#454): a lead whose @panestate is `done`
