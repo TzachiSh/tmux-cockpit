@@ -4917,6 +4917,206 @@ unset -f nt_run
 unset NT NTS NTP NTK nt_w nt_r nt_f nt_d nt_p nt_path nt_n nt_s nt_l nt_bm nt_bf nt_line
 fi
 
+echo "== Add account's window clears a kept setup-token from its screen, history and buffers (#1817) =="
+# `cockpit-tui accounts add %N` opens a window that logs a new account in under the folder it makes,
+# .claude-2 here. The stub claude's login ends at once and its auth status says the folder is
+# logged in, so the window offers the setup-token step. The offer's y runs the stub's
+# setup-token, which draws a marker line, 40 lines more, so the marker scrolls into the pane's
+# history, then a made-up token, which stays on its screen, and holds while ALSOUT.sthold is there.
+# Two tmux buffers are there before the paste: one that is exactly the token, and one that holds
+# it among other text.
+if need_tmux "Add account's setup-token step"; then :; else
+ALS="cockpit-als-$$"; SOCKS="$SOCKS $ALS"
+alsd=$(cd -P "$(mktmpd)" && pwd); alsh="$alsd/h"
+mkdir -p "$alsh/.claude"
+printf '%s\n' '#!/bin/sh' \
+    'if [ "$*" = "auth status" ]; then echo "{\"loggedIn\":true}"; exit 0; fi' \
+    'if [ "$*" = "setup-token" ]; then' \
+    '    echo zzmark-setup-token-screen; seq -f zzfill%g 40; echo sk-ant-oat01-zzFakeTestValue_0001' \
+    '    n=0' \
+    '    while [ -e "$ALSOUT.sthold" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done' \
+    '    exit 0' \
+    'fi' \
+    'echo up > "$ALSOUT.up"; exit 0' > "$alsd/zzclaude"
+chmod +x "$alsd/zzclaude"
+# /bin/sh runs each window's command, as tmux's own default-shell is.
+SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ALS" -f /dev/null -- -d -s t -x 120 -y 30 -c "$alsd" \
+    "$SUITE_PANE"
+"$TMUX_REAL" -L "$ALS" set -g default-shell /bin/sh \; \
+    set -g @cockpit_tui_cmd "$(tq "$COCKPIT_TUI_BIN")" \; \
+    set-environment -g HOME "$alsh" \; set-environment -g COCKPIT_CLAUDE "$alsd/zzclaude" \; \
+    set-environment -g ALSOUT "$alsd/out" \
+    >/dev/null 2>&1
+alsp=$("$TMUX_REAL" -L "$ALS" display -p -t t: '#{pane_id}' 2>/dev/null)
+alstv=sk-ant-oat01-zzFakeTestValue_0001
+"$TMUX_REAL" -L "$ALS" set-buffer -b zzexact "$alstv" \; set-buffer -b zzpart "x $alstv y" \
+    >/dev/null 2>&1
+: > "$alsd/out.sthold"
+HOME="$alsh" COCKPIT_CLAUDE="$alsd/zzclaude" TMUX="$SOCKDIR/$ALS,0,0" \
+    "$COCKPIT_TUI_BIN" accounts add "$alsp" >/dev/null 2>&1
+until_file "$alsd/out.up" up
+until_cap "$ALS" t:1 '*Enter to skip:*'
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 y Enter
+until_cap "$ALS" t:1 "*$alstv*"
+alsts=$("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null)
+rm -f "$alsd/out.sthold"
+until_cap "$ALS" t:1 "*Paste 2's setup-token, then press Enter:*"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 -l "$alstv"
+"$TMUX_REAL" -L "$ALS" send-keys -t t:1 Enter
+until_cap "$ALS" t:1 '*Enter closes this window*'
+# The marker was in the window's history and the token on its screen while setup-token held: the
+# control.
+case $alsts in *zzmark-setup-token-screen*"$alstv"*) alstc=seen ;; *) alstc=unseen ;; esac
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -S - -t t:1 2>/dev/null) in
+    *zzmark-setup-token-screen* | *"$alstv"*) alstc="$alstc|kept" ;;
+    *) alstc="$alstc|gone" ;;
+esac
+is "after the setup-token step the window's screen and history hold neither the token nor its screen (#1817)" \
+    "seen|gone" "$alstc"
+case $("$TMUX_REAL" -L "$ALS" capture-pane -p -J -t t:1 2>/dev/null) in
+    *"removed 1 tmux buffers that held the token"*) alstc=said ;;
+    *) alstc=unsaid ;;
+esac
+is "a tmux buffer that is exactly the kept token goes and is counted, one that holds more stays (#1817)" \
+    "said|zzpart" \
+    "$alstc|$("$TMUX_REAL" -L "$ALS" list-buffers -F '#{buffer_name}' 2>/dev/null | grep -E '^zz' | sort | paste -sd' ')"
+end_block "$alsd" -L "$ALS"
+unset alsd alsh alsp alstv alsts alstc
+fi
+
+echo "== a partial clone's lazy fetch cannot run the repo's planted remote config through git.sh's git (#217) =="
+# c's HEAD blob is missing, so a diff fetches it through the remote the repo names.
+LF=$(mktmpd); LFM="$LF/marker"
+# The paths go into the generated scripts single-quoted: a space in TMPDIR split the marker's
+# path, and the script appended to a file outside the suite's scratch (#820). tq puts a ' or a
+# \ outside the quotes, as scripts/lib/fmt.sh's shq does, so a ' in TMPDIR holds too (#827).
+printf '#!/bin/sh\necho up >> %s\nexit 1\n' "$(tq "$LFM")" > "$LF/up"; chmod +x "$LF/up"
+# git percent-decodes a file:// URL, so the clone takes its from file_url: a raw one
+# fails under a TMPDIR holding %20, and the chain sets no plant (#827).
+( export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+  git init -q -b main "$LF/src" && cd "$LF/src" && git config uploadpack.allowFilter true \
+  && printf 'a\n' > f.txt && git add -A && git commit -qm 1 \
+  && git clone -q --filter=blob:none "$(file_url "$LF/src")" "$LF/c" \
+  && printf 'b\n' >> f.txt && git commit -qam 2 \
+  && cd "$LF/c" && git fetch -q && git reset -q --soft origin/main \
+  && git config remote.origin.uploadpack "$(tq "$LF/up")" \
+  && git config protocol.file.allow always ) >/dev/null 2>&1
+# git runs uploadpack through a shell, so it holds the path quoted. The file:// remote is
+# unpinned: up fires whatever path git reads from it (#827).
+git -C "$LF/c" diff --numstat HEAD >/dev/null 2>&1
+is "the planted remote fires under plain git (file)" "up" "$(head -1 "$LFM" 2>/dev/null)"
+rm -f "$LFM"
+( . "$DIR/scripts/lib/git.sh"; git -C "$LF/c" diff --numstat HEAD ) >/dev/null 2>&1
+is "not through git.sh's git (file)" "" "$(cat "$LFM" 2>/dev/null)"
+rm -rf "$LF"; unset LF LFM
+
+echo "== git.sh on a failed filter-config read runs no filter and refuses (#2538) =="
+# A repo's config can plant a filter driver whose command git runs as the user. Every git that
+# could run one first reads the filter config and blanks each driver it names. git config exits
+# 0 with names and 1 with none; any other end leaves the drivers unknown, so no such git starts.
+# A fake git first on PATH kills itself for config and runs the real git for the rest: the
+# config read is the only failure. The repo's clean filter touches a marker, its file modified.
+CRD=$(mktmpd)
+cr_repo() {   # <name>: a fresh repo at $CRD/<name>, its filter's marker $CRD/<name>.ran
+    local r=$CRD/$1
+    git init -q "$r" && printf 'one\n' > "$r/f" && git -C "$r" add f &&
+        git -C "$r" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m one &&
+        git -C "$r" config filter.mark.clean "touch $(tq "$r.ran"); cat" &&
+        printf 'f filter=mark\n' > "$r/.gitattributes" && printf 'two\n' > "$r/f"
+}
+mkdir "$CRD/self"
+printf '#!/bin/sh\nfor a; do [ "$a" = config ] && kill -KILL $$; done\nexec %s "$@"\n' \
+    "$(tq "$(command -v git)")" > "$CRD/self/git"
+chmod +x "$CRD/self/git"
+cr_repo gs
+cr_out=$( ( PATH="$CRD/self:$PATH"; . "$DIR/scripts/lib/git.sh"; git -C "$CRD/gs" diff > /dev/null; echo "rc=$?" ) 2>&1)
+is "#2538: git.sh on a config read that fails runs no filter and refuses" \
+   "absent|git.sh: refusing: git config could not read the filter drivers (rc 137)|rc=1" \
+   "$([ -e "$CRD/gs.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
+unset CRD cr_out
+unset -f cr_repo
+
+echo "== tree_diff: an inherited GIT_DIR never reviews another repo (#475) =="
+# A dotfiles setup can export GIT_DIR into tmux's environment, and every popup
+# inherits it. FAIL-first: on the old code it turned the diff into the other repo's.
+RVENV=$(mktmpd)
+(
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  for r in pane other; do
+    mkdir "$RVENV/$r" && cd "$RVENV/$r" || exit
+    git init -q -b main .
+    printf '%s\n' "$r one" > "$r.txt"; git add -A; git commit -q -m init
+    printf '%s\n' "$r one" "$r CHANGED" > "$r.txt"
+  done
+) >/dev/null 2>&1
+is "GIT_DIR naming another repo leaves the pane's numstat" "1	0	pane.txt" \
+   "$(export GIT_DIR="$RVENV/other/.git"; tdiff "$RVENV/pane" --numstat)"
+rm -rf "$RVENV"
+
+echo "== own_tmpdir and own_tmpfile take mktemp's answer only when it is a fresh dir or file of the user's own (#947, #1322) =="
+# lib/tmpdir.sh, the checks every rm -rf'd temp dir and every temp file its caller writes, then
+# removes or renames, go through. own_tmpdir_why and own_tmpfile_why name the first check that
+# refused: a dir with a file in it, and a 0600 file with a line in it, are refused by the
+# nonempty check, and <var> is left empty. The real mktemp's answer is taken. Each answer is
+# judged from a cwd under scratch.
+OT=$(mktmpd); mkdir -p "$OT/bin" "$OT/cwd" "$OT/t" "$OT/full"
+echo keep > "$OT/full/canary"; echo keep > "$OT/fullf"; chmod 600 "$OT/fullf"
+ot_run() {                    # <own_tmpdir|own_tmpfile> <answer|real> -> "<status> <why> [<var>]"
+    case $2 in
+        real) rm -f "$OT/bin/mktemp" ;;
+        *)    printf '#!/bin/sh\nprintf "%%s\\n" %s\n' "$(tq "$2")" > "$OT/bin/mktemp"
+              chmod +x "$OT/bin/mktemp" ;;
+    esac
+    (cd "$OT/cwd" && env PATH="$OT/bin:$PATH" TMPDIR="$OT/t" bash -c \
+        '. "$1"; v=stale; "$2" v; rc=$?; w=$2_why; printf "%s %s [%s]" "$rc" "${!w}" "$v"' _ \
+        "$DIR/scripts/lib/tmpdir.sh" "$1" 2>/dev/null)
+}
+is "own_tmpdir: a mktemp answering a dir with a file in it is refused by the nonempty check" \
+   "1 nonempty []" "$(ot_run own_tmpdir "$OT/full")"
+is "own_tmpfile: a mktemp answering a 0600 file with a line in it is refused by the nonempty check" \
+   "1 nonempty []" "$(ot_run own_tmpfile "$OT/fullf")"
+ot_o=$(ot_run own_tmpdir real); ot_v=${ot_o#*[}; ot_v=${ot_v%]}
+is "own_tmpdir: the real mktemp's answer is taken: status 0, no reason, a dir under TMPDIR" \
+   "0  |$(cd "$OT/t" && pwd -P)" "${ot_o%%[*}|${ot_v%/*}"
+ot_o=$(ot_run own_tmpfile real); ot_v=${ot_o#*[}; ot_v=${ot_v%]}
+is "own_tmpfile: the real mktemp's answer is taken: status 0, no reason, a file under TMPDIR" \
+   "0  |$(cd "$OT/t" && pwd -P)" "${ot_o%%[*}|${ot_v%/*}"
+rm -rf "$OT"; unset -f ot_run; unset OT ot_o ot_v
+
+echo "== agent-state account-mod held marks the mod held and unsets the pane's bill (#2331) =="
+# The account mod (mods/cockpit-events/hooks/account.js) runs agent-state account-mod for its own
+# pane: held goes to @cockpit_bill_mod, and also unsets the pane's bill, its file and what the
+# mod said (#2331). Two panes, and the write names the first: the second keeps its bill.
+if need_tmux "agent-state account-mod held"; then :; else
+AMM="cockpit-amm-$$"; SOCKS="$SOCKS $AMM"
+ammd=$(cd -P "$(mktmpd)" && pwd)
+fresh_server -L "$AMM" -f /dev/null -- -d -s t -x 80 -y 24 -c "$ammd" 'exec sleep 3600'
+amma=$("$TMUX_REAL" -L "$AMM" display -p -t t: '#{pane_id}' 2>/dev/null)
+ammb=$("$TMUX_REAL" -L "$AMM" split-window -d -P -F '#{pane_id}' -t t: -c "$ammd" \
+    'exec sleep 3600' 2>/dev/null)
+# <account-mod args> -> its output, then |rc=<exit>. account-mod runs with no CLAUDE_PID at all.
+amm_run() {
+    local out rc
+    out=$(unset CLAUDE_PID
+          TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
+    rc=$?
+    printf '%s|rc=%s' "$out" "$rc"
+}
+amm_opts() {
+    "$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_bill_mod}/#{@cockpit_bill_said}' \
+        2>/dev/null | paste -sd' '
+}
+# The second pane's bill stays: held unsets the first pane's alone.
+"$TMUX_REAL" -L "$AMM" set -p -t "$amma" @cockpit_bill 2 \; set -p -t "$amma" @cockpit_bill_file "$ammd/t" \; \
+    set -p -t "$amma" @cockpit_bill_said 'on 2' \; set -p -t "$ammb" @cockpit_bill 3 >/dev/null 2>&1
+ammo="$(amm_run "$amma" held) $(amm_opts) $("$TMUX_REAL" -L "$AMM" list-panes -t t: \
+    -F '#{pane_id}=#{@cockpit_bill}/#{@cockpit_bill_file}' 2>/dev/null | paste -sd' ')"
+is "account-mod held marks the mod held and unsets the pane's bill, its file and what the mod said (#2331)" \
+    "|rc=0 $amma=held/ $ammb=/ $amma=/ $ammb=3/" "$ammo"
+end_block "$ammd" -L "$AMM"
+unset -f amm_run amm_opts
+unset AMM ammd amma ammb ammo
+fi
 
 flop_left
 feed_left
