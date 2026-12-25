@@ -205,16 +205,12 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     assert_eq!(list.lines().count(), 1);
 }
 
-/// Claim 9: a save that cannot be written leaves the good save as it was, and the list still
-/// offers it. The saves folder made 0500 is still a private folder, so the next save reads tmux
-/// and the newest save, then fails at its temp file. Root writes into a 0500 folder: skipped.
+/// A save that cannot be written leaves the good save as it was, and the list still offers it.
+/// The folder stays writable, so a save that took the good one out first would lose it here: the
+/// write itself fails, a file-size limit of 0 with SIGXFSZ ignored, as tests/run.sh's feed row
+/// does. The limit holds for root too.
 #[test]
 fn a_save_that_cannot_be_written_leaves_the_good_save_whole() {
-    use std::os::unix::fs::PermissionsExt;
-    if cockpit_tui::store::euid() == 0 {
-        eprintln!("root writes into a read-only folder -- skipping");
-        return;
-    }
     let Some(r) = Rig::start("unwritten") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
@@ -226,17 +222,25 @@ fn a_save_that_cannot_be_written_leaves_the_good_save_whole() {
     let bytes = std::fs::read(&file).unwrap();
     // another layout, so the next save is no `same as`
     r.tmux(&["rename-window", "-t", "alpha", "renamed"]);
-    let folder = r.dir.join("state/tmux-cockpit/layouts");
-    let mode = |m: u32| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(m)).unwrap();
-    mode(0o500);
-    let failed = r.layout(&["save"]);
-    let list = text(&r.layout(&["list"]).stdout);
-    mode(0o700);
+    let failed = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -f 0; trap '' XFSZ; exec \"$@\"",
+            "sh",
+            env!("CARGO_BIN_EXE_cockpit-tui"),
+        ])
+        .args(["layout", "save"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
     assert_eq!(failed.status.code(), Some(1), "{}", text(&failed.stdout));
     let said = text(&failed.stderr);
     assert!(said.contains("cockpit-tui: layout: cannot write "), "{said}");
     assert_eq!(r.saves(), vec![file.clone()], "no new save and no temp file left");
     assert_eq!(std::fs::read(&file).unwrap(), bytes, "the good save, byte for byte");
+    let list = text(&r.layout(&["list"]).stdout);
     assert!(list.starts_with(&format!("{name}\tmanual\t")), "{list}");
     assert_eq!(list.lines().count(), 1, "{list}");
 }
