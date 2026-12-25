@@ -3602,7 +3602,7 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD
 );
 
 /// #2673: the spent mark auto mode leaves on a pane whose restart its draft gate left (`fleet`'s
-/// `auto_pane`), as text in the prompt box may be lost, `<end> <pid>:<start>`: the end of the
+/// `auto_pane`), as unsent or queued text may be lost, `<end> <pid>:<start>`: the end of the
 /// account's closed window as a unix second, and the claude the draft mark was read for. The board
 /// shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and only on a
 /// claude `m` is offered on (`board::switchable`).

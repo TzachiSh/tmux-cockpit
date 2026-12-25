@@ -1505,9 +1505,9 @@ fn draft_left(read: Option<&str>) -> String {
 
 /// #2673: the claude for the spent mark of a pane auto mode's draft gate left, from `read`
 /// ([`draft_read`]) as tmux gave it after the restart's call: its `@cockpit_claude_pid`, when its
-/// draft mark does not read `0` for it, as text may be in the prompt box. `None` for a mark that
-/// reads `0` for its claude (a turn started, or the mark changed back), for a read tmux did not
-/// answer, and for a `@cockpit_claude_pid` that is not `<pid>:<start>` in digits
+/// draft mark does not read `0` for it, as it may hold unsent or queued text. `None` for a mark
+/// that reads `0` for its claude (a turn started, or the mark changed back), for a read tmux did
+/// not answer, and for a `@cockpit_claude_pid` that is not `<pid>:<start>` in digits
 /// ([`split_key`](crate::data::agents::split_key)), as the board shows a mark only for the claude
 /// it names.
 fn spent_claude(read: Option<&str>) -> Option<String> {
