@@ -2643,8 +2643,9 @@ fn the_restart_is_offered_where_the_switch_is_on_a_claude_with_a_session() {
 }
 
 /// #2671: `R`'s question, the owner's words: the restart and the unsent text, a background command
-/// for a doubted claude, and what the resume starts it without that needs a yes. A yes covers what `resume restart` asks a yes for, in its refusal's order: text only for a
-/// draft mark that does not read 0, so with a 0 the draft gate still guards the restart.
+/// for a doubted claude, and what the resume starts it without that needs a yes. A yes covers what
+/// `resume restart` asks a yes for, in its refusal's order: text only for a draft mark that does
+/// not read 0, so with a 0 the draft gate still guards the restart.
 #[test]
 fn the_restart_question_names_what_is_lost_and_its_yes_covers_it() {
     let mut done = pane("%5", "api:0", "server", "done");

@@ -1229,9 +1229,7 @@ fn text_typed_after_the_question_leaves_the_pane_through_the_draft_gate() {
         "  *if-shell*) tmux -L {} set-option -p -t {p} @cockpit_draft '1 {m}' ;;",
         r.sock
     ));
-    let why = format!(
-        "cockpit-tui: resume: {p} was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway\n"
-    );
+    let why = format!("cockpit-tui: resume: {p} was not restarted: it holds unsent or queued text: pass --yes=text to restart it anyway\n");
     assert_eq!(r.restart_by(&shim, &[&p]), (Some(1), String::new(), why));
     assert_eq!(r.pid(&p), was, "nothing restarted");
 }
