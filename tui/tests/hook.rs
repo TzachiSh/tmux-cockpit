@@ -1526,12 +1526,7 @@ fn accounts_login_copies_no_trust_while_a_claude_runs_on_the_folder() {
     let f = fixture("acct-login-busy");
     let mut env = add_rig(&f);
     // a proc where pid 4242 runs a shell and nothing under it: an agent that ended
-    let pid = f.0.join("proc/4242");
-    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
-    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
-    std::fs::write(pid.join("task/4242/children"), "").unwrap();
-    std::fs::write(pid.join("comm"), "bash\n").unwrap();
-    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    env.push(("COCKPIT_PROC_DIR", fake_procs(&f, &[("4242", "", "bash", "4242")])));
     let four = claude_dir(&f.0, "4").display().to_string();
     let two = f.0.join(".claude-2").display().to_string();
     let main = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
@@ -1966,12 +1961,7 @@ fn blind_rig(name: &str, knob: &'static str) -> Blind {
     let mut env = add_rig(&f);
     env.push((knob, "1".into()));
     // a proc where pid 4242 runs claude and nothing under it
-    let pid = f.0.join("proc/4242");
-    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
-    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
-    std::fs::write(pid.join("task/4242/children"), "").unwrap();
-    std::fs::write(pid.join("comm"), "claude\n").unwrap();
-    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    env.push(("COCKPIT_PROC_DIR", fake_procs(&f, &[("4242", "", "claude", "4242")])));
     let two = f.0.join(".claude-2");
     let dir = two.display().to_string();
     let (target, own) = untrusted(&f.0, &two);
@@ -2828,6 +2818,27 @@ fn forgot(pane: &str) -> String {
     .collect()
 }
 
+/// #2838: a fake proc under the fixture, for `COCKPIT_PROC_DIR`: each of `procs`, `(pid, children,
+/// comm, session)`, with its children file, its comm and a stat that names its session, as the
+/// walk to the pane's claude and [`cockpit_tui::data::bg_tree`] read them, every start time
+/// 987654. The proc's path, for the env.
+fn fake_procs(f: &Fix, procs: &[(&str, &str, &str, &str)]) -> String {
+    let root = f.0.join("proc");
+    std::fs::create_dir_all(root.join("self/task")).unwrap();
+    for (pid, kids, comm, sess) in procs {
+        let task = root.join(pid).join("task").join(pid);
+        std::fs::create_dir_all(&task).unwrap();
+        std::fs::write(task.join("children"), kids).unwrap();
+        std::fs::write(root.join(pid).join("comm"), format!("{comm}\n")).unwrap();
+        let stat = format!("{pid} ({comm}) S 1 {sess} {sess} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0\n");
+        std::fs::write(root.join(pid).join("stat"), stat).unwrap();
+    }
+    root.display().to_string()
+}
+
+/// #2838: [`auto_rig`]'s processes, as [`fake_procs`] takes them.
+const AUTO_PROCS: [(&str, &str, &str, &str); 2] = [("4242", "4243 ", "claude", "4242"), ("4243", "", "node", "4242")];
+
 /// #1604: [`switch_rig`] for `accounts auto`: `@cockpit_switch` is `mode`, or unset for none, the
 /// log is the file `tui.log`, and `main`, the pane's account, has a kept reading that keeps it
 /// closed or not. The pane is named `t:1 · l#[i]ne`, whose `#[` a tmux message reads as a style.
@@ -2835,9 +2846,12 @@ fn auto_rig(f: &Fix, mode: Option<&str>, closed: bool) -> (Vec<(&'static str, St
     let (mut env, mut row) = switch_rig(f);
     set_mode(f, mode);
     env.push(("COCKPIT_LOG", f.0.join("tui.log").display().to_string()));
+    // #2838: the pane runs claude 4242, and under it 4243, a helper in claude's session, as an MCP
+    // server is: no background command, so auto mode's restart goes
+    env.push(("COCKPIT_PROC_DIR", fake_procs(f, &AUTO_PROCS)));
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     keep_reading(f, "main", &reading_at(now, if closed { 100 } else { 40 }));
-    (row[Field::Wher.i()], row[Field::Name.i()]) = ("t:1".into(), "l#[i]ne".into());
+    (row[Field::Wher.i()], row[Field::Name.i()], row[Field::Pid.i()]) = ("t:1".into(), "l#[i]ne".into(), "4242".into());
     put_row(f, &row);
     (env, row)
 }
@@ -2969,6 +2983,56 @@ fn accounts_auto_restarts_no_pane_whose_draft_mark_is_not_0() {
                 && log[0].starts_with("accounts auto %5: stays, main closed ")
                 && log[0].ends_with(&format!(": %5 was not restarted under 2: {why}{rule}")),
             "{mark:?}: {log:?}"
+        );
+    }
+}
+
+/// #2838: auto mode restarts no pane whose claude still runs a background command, a process under
+/// it that leads its own session, nor one whose processes it cannot read, and logs why with the
+/// rule. The rig's helper in claude's session restarts
+/// ([`accounts_auto_moves_a_pane_whose_account_is_closed`]).
+#[test]
+fn accounts_auto_leaves_a_claude_that_may_still_run_a_background_command() {
+    let f = fixture("acct-auto-bg");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    let rule = "; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand";
+    let running = [
+        ("4242", "4243 4244 ", "claude", "4242"),
+        ("4243", "", "node", "4242"),
+        ("4244", "", "bash", "4244"),
+    ];
+    let no_claude = [("4242", "4243 ", "bash", "4242"), ("4243", "", "node", "4242")];
+    for (procs, gone, why) in [
+        (
+            &running[..],
+            None,
+            "a background command it started is still running (1), and a restart would lose track of it",
+        ),
+        (
+            &no_claude[..],
+            None,
+            "cannot tell whether a background command it started still runs: no claude was found in its process tree",
+        ),
+        (
+            &AUTO_PROCS[..],
+            Some("proc/4243/stat"),
+            "cannot tell whether a background command it started still runs: the stat of process 4243 under its claude cannot be read",
+        ),
+    ] {
+        let _ = std::fs::remove_dir_all(f.0.join("proc"));
+        fake_procs(&f, procs);
+        if let Some(g) = gone {
+            std::fs::remove_file(f.0.join(g)).unwrap();
+        }
+        let _ = std::fs::remove_file(f.0.join("tui.log"));
+        assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "{why}");
+        assert!(!f.0.join("respawn-pane").exists(), "{why}: nothing restarts");
+        let log = auto_log(&f);
+        assert!(
+            log.len() == 1
+                && log[0].starts_with("accounts auto %5: stays, main closed ")
+                && log[0].ends_with(&format!(": %5 was not restarted under 2: {why}{rule}")),
+            "{why}: {log:?}"
         );
     }
 }
@@ -3333,14 +3397,7 @@ fn accounts_switch_reads_a_turn_esc_cut_as_the_board_does() {
 fn accounts_switch_takes_a_refused_token_file_as_a_restart_it_asks_about() {
     let f = fixture("acct-switch-token");
     let (mut env, mut row) = switch_rig(&f);
-    let pid = f.0.join("proc/4242");
-    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
-    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
-    std::fs::write(pid.join("task/4242/children"), "").unwrap();
-    std::fs::write(pid.join("comm"), "claude\n").unwrap();
-    let stat = "4242 (claude) S 1 4242 4242 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 987654 0 0\n";
-    std::fs::write(pid.join("stat"), stat).unwrap();
-    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    env.push(("COCKPIT_PROC_DIR", fake_procs(&f, &[("4242", "", "claude", "4242")])));
     std::fs::write(f.0.join("marks"), "4242\u{1f}loaded 4242:987654\u{1f}\n").unwrap();
     (row[Field::State.i()], row[Field::Sess.i()]) = ("-".into(), SESSION.into());
     put_row(&f, &row);

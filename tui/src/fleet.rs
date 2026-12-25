@@ -650,6 +650,11 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// account mod writes no mark, so its hand restart needs a yes to text every time. A yes to text
 /// restarts whatever the mark reads. The ways through the account mod restart nothing and read no
 /// mark.
+///
+/// #2838: auto mode's restart also leaves a claude that may still run a background command, read
+/// from /proc after the second read and right before the restart ([`crate::data::bg_tree`],
+/// [`bg_left`]): a hook state says nothing of one after a turn that failed on a limit. A command
+/// started between that read and respawn-pane is not seen. A person's restart reads no tree.
 fn accounts_switch(
     pane: &str,
     by: Asker,
@@ -795,6 +800,13 @@ fn accounts_switch(
             // turn that is over; one a person said yes to the background for, to the @panestate its
             // look read, which a claude with no state or a cut turn holds too
             let refused = |why: String| format!("{pane} was not restarted under {next}: {why}");
+            // #2838: auto mode leaves a claude that may still run a background command, read from
+            // /proc right before the restart. The account mod's ways restart nothing and read none.
+            if by == Asker::Auto
+                && let Some(why) = bg_left(&crate::data::bg_tree(&p.pid))
+            {
+                return Err(refused(why).into());
+            }
             let want = match by {
                 Asker::Person { yes } if gate && yes.background => {
                     Some(state_seen.as_deref().ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?)
@@ -1430,6 +1442,24 @@ fn hand_left(read: Option<&str>, want: Option<&str>, yes: crate::data::Yes) -> S
 
 /// #2673: why the draft gate left a pane whose claude started a turn after the switch read it.
 const TURN_STARTED: &str = "its turn started when tmux was to restart it";
+
+/// #2838: why auto mode's restart leaves a pane whose claude may still run a background command
+/// ([`crate::data::bg_tree`]), with the rule, or `None` when none runs. A command in a session of
+/// its own outlives respawn-pane, so the words say claude would lose track of it, not that it
+/// stops.
+fn bg_left(tree: &crate::data::BgTree) -> Option<String> {
+    use crate::data::BgTree;
+    let why = match tree {
+        BgTree::None => return None,
+        BgTree::Running(n) => {
+            format!("a background command it started is still running ({n}), and a restart would lose track of it")
+        }
+        BgTree::CannotTell(why) => format!("cannot tell whether a background command it started still runs: {why}"),
+    };
+    Some(format!(
+        "{why}; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand"
+    ))
+}
 
 /// #2673: why auto mode's restart left a pane ([`draft_why`]), with the rule.
 fn draft_left(read: Option<&str>) -> String {
