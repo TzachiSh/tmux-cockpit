@@ -1410,7 +1410,7 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
 /// The fate of each of one session's saved windows against the live panes, in the save's order.
 /// A window named by hand matches by its name wherever it is. One tmux names (`auto_name`) whose
 /// panes ran Claude Code matches the live window that runs one of their sessions
-/// ([`conversation`]) wherever it is (#2453), and with two it is
+/// ([`super::conversation`]) wherever it is (#2453), and with two it is
 /// [`WindowFate::Split`]. With none anywhere, its claudes exited: it is the live window at its
 /// index when no claude runs in that one, and else it is added. One whose claude runs in a live
 /// window matched already, as a pane joined to another window, is added. One tmux names with no
