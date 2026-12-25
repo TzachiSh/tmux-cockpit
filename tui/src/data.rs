@@ -2994,6 +2994,8 @@ pub struct LayoutPane {
     pub session: String,
     pub window: u32,
     pub window_name: String,
+    /// `#{pane_id}`, as `%7`
+    pub id: String,
     /// `#{window_layout}`, the same on each pane of the window
     pub layout: String,
     /// Whether tmux names the window after its program (`#{automatic-rename}`); false for a
@@ -3126,6 +3128,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         session: session.to_string(),
         window: window.parse().ok()?,
         window_name: f[Field::Name.i()].to_string(),
+        id: f[Field::Id.i()].to_string(),
         layout: f[Field::Layout.i()].to_string(),
         // tmux prints a flag as 1 or 0; anything else is no row of this format
         auto_name: match f[Field::AutoRename.i()] {
