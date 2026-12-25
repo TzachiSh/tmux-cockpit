@@ -775,6 +775,16 @@ that went through or a new session, else in the debug log. A `0` write that
 fails twice, or a box read that rejects, asks for nothing, and is said as any
 failed write or box read of the mark is.
 
+A `1` may also have made auto mode leave the pane on its closed account as
+spent (#2673), and nothing runs auto mode on it again until its next turn end
+or its account's next closing edge. So an edit, or a change but a clear, that
+empties the box over a `1` writes the `0`, and once that lands the mod runs
+`agent-state request retry %N`: the same run, which also runs only while the
+pane's spent mark names its own claude (`panestate::Req::Retry`), tried and
+said as the auto request is. A `0` written at a submit, a turn's start or the
+session's start asks for none, and so does a `0` after a `1` that failed, a
+`0` that fails, and a nested claude's.
+
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
 and `1` name the claude as `loaded` does, with `loaded`'s exits. A claude -p

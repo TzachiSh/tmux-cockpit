@@ -1972,6 +1972,15 @@ macro_rules! clean_option {
 }
 pub(crate) use clean_option;
 
+/// #2673: whether the pane's spent mark ([`SPENT`]) names the claude in `@cockpit_claude_pid`, as
+/// a tmux format, as a pid from an option is not trusted alone. A macro, so [`FIELDS`], a
+/// `concat!` const, holds it too, and [`SPENT_MINE`] is the same text.
+macro_rules! spent_mine {
+    () => {
+        "#{&&:#{@cockpit_claude_pid},#{m:* #{@cockpit_claude_pid},#{@cockpit_spent}}}"
+    };
+}
+
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
 pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
@@ -2429,13 +2438,9 @@ const FIELDS: &str = concat!(
     // Subs to PollErr moves.
     concat!("\u{1f}", clean_option!("@cockpit_bg")),
     // #2673: Spent auto mode's spent mark (SPENT), only while it names the claude in
-    // @cockpit_claude_pid, which tmux tests here: a pid from an option is not trusted alone. Last,
-    // so no reader of Subs to Bg moves.
-    concat!(
-        "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:* #{@cockpit_claude_pid},#{@cockpit_spent}}},",
-        clean_option!("@cockpit_spent"),
-        ",}"
-    ),
+    // @cockpit_claude_pid, which tmux tests here (spent_mine). Last, so no reader of Subs to Bg
+    // moves.
+    concat!("\u{1f}#{?", spent_mine!(), ",", clean_option!("@cockpit_spent"), ",}"),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -3605,6 +3610,10 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD
 /// restart's forget ([`CLAUDE_RECORD`]). A claude that ends, or another that starts, unsets or
 /// changes `@cockpit_claude_pid`, which the board compares, so the mark shows nothing then.
 pub(crate) const SPENT: &str = "@cockpit_spent";
+
+/// #2673: the spent mark names the pane's own claude, as a tmux format: the board's read of it
+/// ([`FIELDS`]) and the draft mark's retry (`panestate::Req::Retry`) test it.
+pub(crate) const SPENT_MINE: &str = spent_mine!();
 
 /// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
 /// ids, `@cockpit_bg_ids` (#1565). The one list of them. Every clear of the count clears the ids,
@@ -5387,6 +5396,14 @@ mod tests {
             assert!(!spent_live(raw, now), "{raw:?} at {now}");
         }
         assert!(CLAUDE_RECORD.contains(&SPENT) && !MOD_RECORD.contains(&SPENT));
+    }
+
+    /// #2673: the board's read of the spent mark tests it with the one compare the retry tests
+    /// (SPENT_MINE), and that compare reads SPENT.
+    #[test]
+    fn the_spent_compare_is_one_text_that_reads_the_spent_mark() {
+        assert!(SPENT_MINE.contains(&format!("#{{{SPENT}}}")));
+        assert!(FIELDS.contains(&format!("#{{?{SPENT_MINE},")));
     }
 
     /// #1604: `f` as tmux reads it once [`forget_claude`] has unset [`CLAUDE_RECORD`]: each FIELDS

@@ -506,8 +506,12 @@ writes it only while the pane's `@cockpit_bill` reads what auto mode read when i
 through the account mod in between leaves none. A turn that started writes none. The board shows the
 words only for that claude, which tmux tests in the board's own read, only before that end, which
 must be digits alone, and only while `m` is offered on the pane: a pane that runs a turn shows none.
-The pane's next auto run drops the mark, and so do a switch by `m` and a restart. A claude that
-ends, or another that starts, changes `@cockpit_claude_pid`, so the mark shows nothing then. The
+The pane's next auto run drops the mark, and so do a switch by `m` and a restart. An edit or a
+change that empties the box writes the draft mark's `0` over its `1`, and the mod then asks for that
+run at once, through `agent-state request retry %N`: the Stop's account-auto, while the switch is
+set, the pane reads `done` or `error`, and its spent mark names its own claude, in one tmux call.
+A box that still holds text keeps the spent mark until the pane's next turn end or the account's
+next closing edge. A claude that ends, or another that starts, changes `@cockpit_claude_pid`, so the mark shows nothing then. The
 board does not read the account's kept reading, so an account that opens again before that end, as
 by a reset its reading did not foresee, keeps the words until then, and `m` still switches the pane.
 The other accounts may close in that time too, and then `m` finds no open account to move the pane
@@ -517,8 +521,14 @@ Some gaps stay. A key pressed after the call reads the mark and before tmux rest
 seen, as the mark's write comes one call of the mod's after the key. Claude Code gives a submit, a
 clear and a stash one kind, `clear` (API types, `PromptChangeOrigin`), so a clear keeps a `1`, and
 the prompt the person sends writes the box as it stands at `prompt.submit`, once its
-`UserPromptSubmit` hooks have set the pane `running`. A box cleared or stashed and never sent reads
-`1` until the next edit, and its pane stays. So does a box a built-in command that asks no model,
+`UserPromptSubmit` hooks have set the pane `running`. Two cases leave that order open. When tmux
+does not answer the hook's write of `running` in 2 s, the hook goes on without it, so the mod's `0`
+may land first, and the pane reads `done` with a `0` until the late write lands (#2695). When no
+settings hook runs at the prompt, as with no cockpit hooks in `settings.json` or one that fails,
+nothing writes `running` before the `0`, and the pane reads `done` with a `0` until the mod's own
+`turn.start` line sets it `running` (#2799). An auto run in either gap, as at a closing edge,
+restarts the pane, and the new claude does not resume the turn that prompt started. A box cleared
+or stashed and never sent reads `1` until the next edit, and its pane stays. So does a box a built-in command that asks no model,
 such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the external editor
 opened from an empty box raises no `prompt.edit` while the editor is open, so the mark reads `0`,
 and a restart then ends the editor with that text. A prompt sent while a turn runs reads `1` until a

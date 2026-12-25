@@ -107,14 +107,15 @@ function world(answer: (n: number) => unknown = () => OK, pane = '%3', box = '')
     )
   // a main turn's end as register.js hands it over: noted, then the wait once its hooks ran
   const end = () => draftWait($, draftEnd())
-  // every run in order: a draft run's value, or auto for the auto request, checked to be
-  // agent-state's request auto for %3, bounded
+  // every run in order: a draft run's value, or a request's verb, auto or retry, checked to be
+  // agent-state's request of that verb for %3, bounded
   const order = () =>
     runs.map(({ argv, init }) => {
       if (argv[1] === 'account-mod') return argv[4]
-      expect(argv).toEqual(['/mod/../../scripts/agent-state', 'request', 'auto', '%3'])
+      expect(['auto', 'retry']).toContain(argv[2])
+      expect(argv).toEqual(['/mod/../../scripts/agent-state', 'request', argv[2], '%3'])
       expect(init).toEqual({ timeoutMs: 1500 })
-      return 'auto'
+      return argv[2]
     })
   return { $, runs, hooks, matchers, marks, order, env, state, waits, logs, seq, tm, send, end }
 }
@@ -1010,4 +1011,92 @@ test('a prompt sent over a running turn that a hook beneath dropped is counted n
   await settle()
   await mark(w.$, false)
   expect(w.marks()).toEqual(['0', '1', '0'])
+})
+
+// An edit that leaves `text` in the box, and a change but a clear to `text`, as the person
+// makes them
+const typeIn = (w: ReturnType<typeof world>, text: string) =>
+  w.hooks['prompt.edit'](w.$, { text: '' }, async () => ({ text, cursor: text.length }))
+const changeTo = (w: ReturnType<typeof world>, text: string, kind: string) =>
+  w.hooks['prompt.change'](w.$, { text, cursor: 0, origin: { kind } }, async (e: unknown) => e)
+
+test('an edit or a change that empties the box over a 1 asks for one retry once its 0 landed', async () => {
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const w = world(n => (n === 3 ? held.then(() => OK) : OK))
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0'])
+  release()
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'retry'])
+  await changeTo(w, 'up', 'history')
+  await changeTo(w, '', 'undo')
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'retry', '1', '0', 'retry'])
+  expect(w.logs).toEqual([])
+})
+
+test("a 0 that a submit, a turn start or a session start writes over a 1 asks for no retry", async () => {
+  const w = world(undefined, '%3', 'half')
+  await draftStart(w.$)
+  w.state.box = ''
+  await w.send()
+  await w.send('t1')
+  draftTurn(w.$, 'go', RAN)
+  await settle()
+  w.state.box = 'x'
+  await draftStart(w.$)
+  w.state.box = ''
+  await draftStart(w.$)
+  await settle()
+  expect(w.order()).toEqual(['1', '0', '1', '0', '1', '0'])
+})
+
+test("an edit's 0 over a 1 that failed, or a 0 that fails, asks for no retry", async () => {
+  const w = world(n => ([2, 3, 6, 7].includes(n) ? { ...OK, exitCode: 1, stderr: 'refused' } : OK))
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '1', '0', '1', '0', '0'])
+})
+
+test('a nested claude, and one outside tmux, ask for no retry', async () => {
+  let release = () => {}
+  const held = new Promise<void>(r => (release = r))
+  const w = world(n => (n === 2 ? held.then(() => ({ ...OK, exitCode: 3 })) : OK))
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  release()
+  await settle()
+  expect(w.order()).toEqual(['0', '1'])
+  const out = world(undefined, '')
+  await draftStart(out.$)
+  await typeIn(out, 'h')
+  await typeIn(out, '')
+  await settle()
+  expect(out.runs).toEqual([])
+})
+
+test('a retry that fails is tried once more at once, and two failures are said once', async () => {
+  const w = world(n => {
+    if ([4, 5, 8, 9].includes(n)) throw new Error('timed out')
+    return OK
+  })
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  await typeIn(w, 'h')
+  await typeIn(w, '')
+  await settle()
+  expect(w.order()).toEqual(['0', '1', '0', 'retry', 'retry', '1', '0', 'retry', 'retry'])
+  expect(w.logs.map(s => s.to)).toEqual(['transcript', 'debug'])
+  expect(w.logs[0]!.text).toContain('auto mode was not asked to try %3 again after its prompt box was emptied')
 })

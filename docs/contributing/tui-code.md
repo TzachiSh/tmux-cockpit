@@ -477,7 +477,7 @@ and the take-back of a dead dir slot no pane holds. Each start is `run-shell -b`
 running file, which a `make tui` may have moved over. An unset or empty one is said on stderr and
 starts nothing, and `COCKPIT_NO_AUTOSTART` stops every start.
 `cockpit-tui state <verb> %N` is `agent-state request <verb> %N`: cockpit-event's call for each
-agent-event line, and the draft mark's auto (#2806). The verbs
+agent-event line, and the draft mark's auto (#2806) and retry (#2673). The verbs
 are running, needs-input, error, done, off, interrupted, input-ended and turn-start, and each one's
 guard and body are agent-state's verb of the same name with no payload
 ([states.md](../reference/states.md#what-the-core-does-with-each-kind) has the
@@ -486,7 +486,8 @@ clears the subagent and held counts. A request writes no ask and sets no count o
 clears the counts first, and off drops them with the marks. It writes no own part of the pane's
 (the agent view's mark, `@cockpit_fg`, the config dir and the scrub's note), which the pane's
 hooks write. auto writes no state: it is the Stop's `auto_part` alone, whose if-shell also tests
-that the pane reads done or error, so a turn begun since runs no account-auto. When TMUX_PANE
+that the pane reads done or error, so a turn begun since runs no account-auto. retry is auto
+behind `data::SPENT_MINE` too, so it runs only on a pane auto mode left as spent. When TMUX_PANE
 is the pane it asks the launch gate first.
 It exits 0 when tmux took the call, 4 when a nested claude asked and nothing was
 written, which agent-state says nowhere, and 1 when the gate could not read a process or tmux
