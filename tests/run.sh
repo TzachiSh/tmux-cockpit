@@ -1065,6 +1065,18 @@ is "and New window still opens in the pane's own directory" "$MIHOSTILE" \
 sleep 1
 is "selecting New window from a hostile directory runs nothing" "" \
     "$("$TMUX_REAL" -L "$MI" show-option -gqv @pwned)"
+# display-menu expands each item's name as a format, so the move menu (prefix M) doubles each #
+# of a session name first. A session named #(touch $MIMK) would run the touch as the menu opens.
+# new-session expands -s as a format itself: ## lands the literal #( name. The job would read
+# MIMK from the server's global environment, as a status #() does.
+"$TMUX_REAL" -L "$MI" set-environment -g MIMK "$MIDIR/menu-ran" >/dev/null 2>&1
+"$TMUX_REAL" -L "$MI" new-session -d -s "##(touch \$MIMK)" 'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$MO" send-keys -t o C-b M
+until_cap "$MO" o '*#(touch $MIMK)*'; mimenu=$?
+# An absence has no observable to poll: give the #() job time to run.
+sleep 1
+is "the move menu lists a session named #(touch ...) as written, and opening it runs nothing" "0|no" \
+    "$mimenu|$([ -e "$MIDIR/menu-ran" ] && echo yes || echo no)"
 "$TMUX_REAL" -L "$MO" kill-server >/dev/null 2>&1; "$TMUX_REAL" -L "$MI" kill-server >/dev/null 2>&1
 fi
 echo "== agent-state: a Stop with background subagents in flight is not done (#310) =="
@@ -2516,7 +2528,31 @@ case "$raceB" in
     *) ok "pane B's review is not pane A's" ;;
 esac
 unset -f rh_go rh_seen rh_list
+# The notice names the pane by its label, which holds the agent's name (#2116), user data, and a
+# status line draws formats: #{...} would show another option's value and #(...) would run. The
+# board reads the plugin's name format: statusbar.conf, without the bar. An outer server's client
+# draws this server's status line, so a capture of it reads the notice back.
+RDO="cockpit-rdo-$$"; SOCKS="$SOCKS $RDO"
+"$TMUX_REAL" -L "$RDS" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
+"$TMUX_REAL" -L "$RDS" set -g @cockpit_secret LEAKED-SECRET \; \
+    set-option -p -t "$AP" @cockpit_title "w#{@cockpit_secret}#(touch $RDD/notice-ran)z" >/dev/null 2>&1
+"$TMUX_REAL" -L "$RDO" -f /dev/null new-session -d -s o -x 250 -y 62 \
+    "$TMUX_REAL -L $RDS attach -t t" >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$RDS" list-clients -F '#{client_name}'
+rdc=$("$TMUX_REAL" -L "$RDS" list-clients -F '#{client_name}' 2>/dev/null | head -1)
+printf '## n.go:1 (+)\n> n\nNOTICE-MARKER\n\n' > "$RDD/nstore"
+env -u TMUX_PANE TMUX="$SOCKDIR/$RDS,0,0" "$DIR/scripts/tmux-review" --deliver "$rdc" "$AP" \
+    "$RDD/nstore" </dev/null >/dev/null 2>&1
+until_cap "$RDO" o '*review pasted into*'
+rdn=$("$TMUX_REAL" -L "$RDO" capture-pane -p -t o 2>/dev/null | grep 'review pasted into')
+case $rdn in *'w#{@cockpit_secret}#(touch '*) rdn=as-written ;; esac
+# An absence has no observable to poll: give the #() job time to run.
+sleep 0.3
+is "tmux-review --deliver: the notice shows a hostile agent name as written, and nothing in it runs" \
+   "as-written|no" "$rdn|$([ -e "$RDD/notice-ran" ] && echo yes || echo no)"
 
+"$TMUX_REAL" -L "$RDO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" kill-server >/dev/null 2>&1
 fi
 
@@ -4066,6 +4102,22 @@ V3=$("$TMUX_REAL" -L "$KV" split-window -d -P -F '#{pane_id}' -t "$V" 'exec slee
 kv_run "kill $V" "$V $(kv_id "$V")" >/dev/null
 is "kill %N takes only its pane; the window's other pane survives" "gone alive" \
     "$(kv_alive "$V") $(kv_alive "$V3")"
+# Claim 2: a kill hits only what was chosen. No .expect, an empty one, and one that is a link
+# (to a file holding the right ids) vouch for nothing: each kill refuses and the pane lives.
+V=$(kv_win vic-noexp); VW=$(kv_id "$V"); kvr=
+for kvc in none empty link; do
+    case $kvc in
+        none) kvn=$(kv_run "kill $V") ;;
+        empty) kvn=$(kv_run "kill $V" "") ;;
+        link) kvn=$(KV_LINK=1 kv_run "kill $V" "$V $VW") ;;
+    esac
+    case "$kvn" in
+        '✕ cockpit: not killed: the board named no window to confirm') kvr="$kvr $kvc:$(kv_alive "$V")" ;;
+        *) kvr="$kvr $kvc:[$kvn]:$(kv_alive "$V")" ;;
+    esac
+done
+is "kill %N with no .expect, an empty one or a link refuses, and the pane lives" \
+    " none:alive empty:alive link:alive" "$kvr"
 "$TMUX_REAL" -L "$KV" kill-server >/dev/null 2>&1
 fi
 
@@ -4227,6 +4279,17 @@ is "a session renamed between the print and the kill is not killed" \
 
 svrun SV_LINE="kill-session $SVG" SV_EXPECT=gamma
 is "the same kill with the name unchanged goes through" "alpha beta " "$(sv_names)"
+# tmux runs #(cmd) in a session name. A name holds no . or / (clean() turns a . into _), so
+# the marker's path is SVM in the server's environment, which a #() job's sh reads.
+"$TMUX_REAL" -L "$SVS" set-environment -g SVM "$SVD/pwned"
+SVN='x#(touch${IFS}$SVM)y'
+svrun SV_LINE="new-session -" SV_TEXT="$SVN"
+svrun SV_LINE="rename-session $("$TMUX_REAL" -L "$SVS" display-message -p -t beta: '#{session_id}')" \
+    SV_EXPECT=beta SV_TEXT="${SVN}2"
+sleep 0.5    # a #() job, had one started, runs in the background
+is "a name typed into tm's new or rename is kept as it is and runs nothing" "2 absent" \
+    "$("$TMUX_REAL" -L "$SVS" list-sessions -F '#{session_name}' 2>/dev/null |
+       grep -cxF -e "$SVN" -e "${SVN}2") $([ -e "$SVD/pwned" ] && echo present || echo absent)"
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 fi
@@ -4473,6 +4536,29 @@ case "$(fe_seen)" in
     *) bad "review-fleet's could-not-create message shows the path literally" \
             "cockpit: could not create $FES/..." "$(fe_seen | grep -F 'cockpit:' | tail -1)" ;;
 esac
+
+# --request: the popup's -T is a format, so a repo folder named x#(touch $FEMK)#S goes through
+# fesc. A stub tmux keeps the title it is given and opens no popup; this server draws it.
+FERQ="$FED/x#(touch \$FEMK)#S"; mkdir -p "$FERQ" "$FED/rqbin" "$FED/rqst"
+( cd "$FERQ" && git init -q -b main . && printf 'a\n' > f && git add f \
+  && git -c user.name=t -c user.email=t@t commit -qm i && printf 'a\nb\n' > f ) >/dev/null 2>&1
+ferp=$("$TMUX_REAL" -L "$FE" new-window -d -t t: -P -F '#{pane_id}' -c "${FERQ//#/##}" \
+    'exec -a claude bash' 2>/dev/null)
+pane_runs "$FE" "$ferp" bash claude
+cat > "$FED/rqbin/tmux" <<FERQEOF
+#!/bin/sh
+case "\$1" in
+    display-popup) p=; for a; do [ "\$p" = -T ] && printf '%s' "\$a" > "$FED/rqtitle"; p=\$a; done; exit 0 ;;
+esac
+exec "$TMUX_REAL" -L "$FE" "\$@"
+FERQEOF
+chmod +x "$FED/rqbin/tmux"
+PATH="$FED/rqbin:$PATH" XDG_STATE_HOME="$FED/rqst" "$DIR/scripts/tmux-review" --request "$ferp" \
+    </dev/null >/dev/null 2>&1
+ferr=$(git -C "$FERQ" rev-parse --show-toplevel)
+is "tmux-review --request: the popup title shows a # in the repo path as written, and runs nothing (#329)" \
+   " review · requested · ${ferr/#"$HOME/"/\~/} |none" \
+   "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(cat "$FED/rqtitle" 2>/dev/null)")|$(fe_ran)"
 
 # Nothing above ran the payload. The run-shell is the one tmux would run, and
 # it went first; this control proves the job finished before the check.
@@ -5087,6 +5173,32 @@ is "account-mod held marks the mod held and unsets the pane's bill, its file and
 end_block "$ammd" -L "$AMM"
 unset -f amm_run amm_opts
 unset AMM ammd amma ammb ammo
+fi
+
+echo "== tmux-open-path: a clicked file name is never run as a tmux format (#289) =="
+# new-window -n expands #(): a repo file named for a command ran it on the click. Real
+# server, since only tmux knows what it expands. A file name holds no /, so the marker's
+# path is OXM in the server's environment, which a #() job's sh reads.
+if need_tmux "open-path format escaping"; then :; else
+OX="cockpit-ox-$$"; SOCKS="$SOCKS $OX"; OXD=$(mktmpd)
+oxf='x#(touch${IFS}$OXM).txt'   # no spaces: the line splits on them
+: > "$OXD/$oxf"
+"$TMUX_REAL" -L "$OX" -f /dev/null new-session -d -s t -c "$OXD" -x 100 -y 30 \
+    'exec sleep 3600' >/dev/null 2>&1
+OXP=$("$TMUX_REAL" -L "$OX" list-panes -t t -F '#{pane_id}')
+"$TMUX_REAL" -L "$OX" set-environment -g OXM "$OXD/pwned"
+"$TMUX_REAL" -L "$OX" set -g @cockpit_editor true
+"$TMUX_REAL" -L "$OX" set -g remain-on-exit on    # the editor (true) exits at once
+"$TMUX_REAL" -L "$OX" set -p -t "$OXP" @cockpit_click_line "error in $oxf:3"
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+until_out '*.txt' "$TMUX_REAL" -L "$OX" list-windows -t t -F '#{window_name}'
+sleep 0.5    # a #() job, had one started, runs in the background
+is "a click opens a window named for the file, literally, and nothing in the name ran" \
+   "$oxf absent" \
+   "$("$TMUX_REAL" -L "$OX" list-windows -t t -F '#{window_name}' 2>/dev/null | tail -n 1) $(
+      [ -e "$OXD/pwned" ] && echo present || echo absent)"
+end_block "$OXD" -L "$OX"
+unset OX OXD OXP oxf
 fi
 
 flop_left
