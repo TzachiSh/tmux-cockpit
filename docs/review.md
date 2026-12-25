@@ -252,6 +252,10 @@ add with `--sparse`, as the board's count does. An older git refuses the
 option, so the review says `cockpit: could not read the diff in <dir>` and `a`
 says `cockpit: could not mark the branch reviewed`.
 
+The review runs nothing a repo's config names, revdiff's git included: no fsmonitor, hooks or
+filters, and no textconv. A file a repo shows through textconv, such as a docx or a sqlite file,
+shows as its raw bytes, as cockpit's own git diffs show it.
+
 `a` is offered only with nothing
 pinned, since approving a batch nobody sent would throw it away: deliver it with
 `d` or discard it with `x` first. Before the repo's first commit there is
