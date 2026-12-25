@@ -5864,10 +5864,11 @@ is "#2572: an ls-files gets GIT_BOUND_TREE, not GIT_BOUND" "0|" \
    "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=5
          git -C "$GBD/r" ls-files > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" ) )"
 sed -i 's/exec sleep 2 ;;/exec sleep 30 ;;/' "$GBD/bin/git"
-# add, diff and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
+# add and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
 # that child from its exec path, which it puts first on the child's PATH, so the stand-in goes
 # there too (GIT_EXEC_PATH=$GBD/bin), and the child is the one that sleeps. The bound kills the
-# whole group: neither git nor its child is left.
+# whole group: neither git nor its child is left. git() gives diff --ignore-submodules=dirty (#2887),
+# so a diff asks no submodule for its status: the hang never starts.
 git -C "$GBD" init -q -b main s
 git -C "$GBD/s" init -q -b main sub
 printf 'a\n' > "$GBD/s/sub/f"
@@ -5886,8 +5887,8 @@ gb_sm() {                     # <git args...> -> rc|stderr|pids left, git() at a
 }
 is "#2572: an add whose submodule status hangs is killed at its bound with that child" \
    "124|git.sh: git add timed out after 1 s|" "$(gb_sm add -A)"
-is "#2572: a diff whose submodule status hangs is killed at its bound with that child" \
-   "124|git.sh: git diff timed out after 1 s|" "$(gb_sm diff)"
+is "#2572: a diff never asks a submodule for its status, so one that hangs holds nothing" \
+   "0||started 0" "$(gb_sm diff)started $(grep -c . "$GBD/pids" 2> /dev/null || echo 0)"
 # A tree read that starts no child keeps --foreground: a HUP to the caller's group ends it at once.
 if ! command -v setsid > /dev/null; then skip_ "#2572: a HUP to the caller's group ends an ls-files (no setsid)"
 else

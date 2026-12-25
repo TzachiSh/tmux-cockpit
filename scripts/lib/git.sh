@@ -24,8 +24,8 @@ GIT_BOUND_WORKTREE=300
 # and add, diff and diff-index, which start a "git status --porcelain=2" in each dirty
 # submodule (diff no longer does, as git() passes --ignore-submodules=dirty, and keeps the mode). Those five end at their own end or their bound, not at a HUP to the caller's group.
 # GIT_TRACE=1 with git.sh's flags, git 2.53: worktree add starts 4 gits (git branch, git reset
-# --hard ...), worktree remove 2, add -A, add -N, diff and diff-index 1 per dirty submodule, and
-# list, prune, show-ref, check-ref-format, rev-parse, diff-tree, ls-files, write-tree, cat-file,
+# --hard ...), worktree remove 2, add -A, add -N and diff-index 1 per dirty submodule, and
+# diff (its --ignore-submodules=dirty), list, prune, show-ref, check-ref-format, rev-parse, diff-tree, ls-files, write-tree, cat-file,
 # update-index, config and branch -d none.
 git_bound() {                  # <subcommand> [<its first argument>]: GIT_HOW
     case "$1 ${2-}" in
