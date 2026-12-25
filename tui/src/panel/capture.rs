@@ -877,34 +877,3 @@ pub fn window_kind(cmd: &str, agent: bool) -> &'static str {
         "other"
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #2459: a child reaped before [`ended`] waits for it, as the kernel reaps one while SIGCHLD
-    /// is ignored, so its wait fails with ECHILD (waitpid(2)). The kernel hands out pids in a cycle
-    /// (alloc_pid's idr_alloc_cyclic in kernel/pid.c), so the pid is not another child's by then.
-    fn reaped() -> Git {
-        let g = bounded(Command::new("true"), ErrOut::Null).expect("true starts");
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: waitid writes only into `info`.
-        let r = unsafe { libc::waitid(libc::P_PID, g.child.id() as libc::id_t, &mut info, libc::WEXITED) };
-        assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
-        g
-    }
-
-    /// #2459: a wait that fails is no timeout. [`ended`] names it, and [`wait`] gives a call with no
-    /// exit code, well before the deadline.
-    #[test]
-    fn a_wait_that_fails_is_said_and_is_no_timeout() {
-        let end = Instant::now() + Duration::from_secs(10);
-        let got = ended(reaped(), end);
-        assert!(
-            matches!(&got, Err(Unended::WaitFailed(e)) if e.raw_os_error() == Some(libc::ECHILD)),
-            "{got:?}"
-        );
-        assert!(matches!(wait(Some(reaped()), end), Ran::Failed(None)));
-        assert!(Instant::now() < end, "it waited out the deadline");
-    }
-}

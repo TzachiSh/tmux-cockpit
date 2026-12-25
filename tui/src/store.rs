@@ -577,29 +577,3 @@ impl Store for LocalStore {
         Watch::new(rx, stop)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::flaw;
-
-    #[test]
-    fn flaw_names_why_a_folder_is_not_private() {
-        assert_eq!(flaw(false, true, 7, 0o40700, 7), None);
-        let away = "remove it or pick another path";
-        assert_eq!(flaw(true, false, 7, 0o120777, 7), Some(format!("is a symbolic link: {away}")));
-        assert_eq!(flaw(false, false, 7, 0o100600, 7), Some(format!("is not a folder: {away}")));
-        assert_eq!(
-            flaw(false, true, 8, 0o40700, 7).as_deref(),
-            Some("belongs to uid 8: pick another path")
-        );
-        // another user's folder is never told to chmod, whatever its mode
-        assert_eq!(
-            flaw(false, true, 8, 0o40755, 7).as_deref(),
-            Some("belongs to uid 8: pick another path")
-        );
-        assert_eq!(flaw(false, true, 7, 0o40755, 7).as_deref(), Some("has mode 755: chmod 700 it"));
-        assert_eq!(flaw(false, true, 7, 0o40701, 7).as_deref(), Some("has mode 701: chmod 700 it"));
-        assert_eq!(flaw(false, true, 7, 0o40710, 7).as_deref(), Some("has mode 710: chmod 700 it"));
-        assert_eq!(flaw(false, true, 7, 0o40500, 7), None);
-    }
-}

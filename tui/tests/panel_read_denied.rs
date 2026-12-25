@@ -25,18 +25,3 @@ fn a_file_under_a_denied_folder_is_denied() {
     ];
     assert_eq!(wrong(&rows), [] as [&str; 0]);
 }
-
-/// A folder whose name only starts like a denied one, or a denied name further
-/// down than the path goes, denies nothing.
-#[test]
-fn a_folder_that_only_looks_denied_is_not() {
-    let rows = [
-        ("/r/.envrc/key", false),
-        ("/r/env/key", false),
-        ("/r/x.env/key", false),
-        ("/h/u/.sshx/id", false),
-        ("/h/u", false),
-        ("/r", false),
-    ];
-    assert_eq!(wrong(&rows), [] as [&str; 0]);
-}

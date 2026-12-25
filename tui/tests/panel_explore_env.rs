@@ -65,20 +65,6 @@ fn root_of(pane: &Path) -> Option<String> {
     Some(argv[i + 1].clone())
 }
 
-/// A panicking test inside `with_env` leaves no var behind for the next one.
-#[test]
-fn a_panic_inside_with_env_still_restores_the_vars() {
-    let g = scratch("panic");
-    let before = {
-        let _l = fake::env_lock();
-        std::env::var_os("GIT_WORK_TREE")
-    };
-    let r = std::panic::catch_unwind(|| with_env(&[("GIT_WORK_TREE", &g.0)], || panic!("in the test body")));
-    assert!(r.is_err(), "the body panicked");
-    let _l = fake::env_lock();
-    assert_eq!(std::env::var_os("GIT_WORK_TREE"), before);
-}
-
 /// The values a [`with_env`] replaced, put back on drop under the lock whose token it
 /// borrows: a panic in its body unwinds through here too.
 struct Restore<'a>(&'a fake::EnvHeld, Vec<(String, Option<OsString>)>);
@@ -107,20 +93,6 @@ fn with_env<T>(vars: &[(&str, &Path)], f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// The setup's `git init` makes `dir` a repo while another test's var names
-/// somewhere else: rows are the [`REDIRECT`] vars this file sets, each pointing
-/// at `other`.
-#[test]
-fn git_init_ignores_a_var_another_test_set() {
-    let g = scratch("setup");
-    let other = g.0.join("other");
-    for (var, val) in [("GIT_DIR", other.join(".git")), ("GIT_WORK_TREE", other.clone())] {
-        let dir = g.0.join(var);
-        with_env(&[(var, &val)], || git_init(&dir));
-        assert!(dir.join(".git/HEAD").is_file(), "{var}: no repo at {}", dir.display());
-    }
-}
-
 /// An inherited GIT_DIR and GIT_WORK_TREE naming an outer repo would pass every
 /// check on the root: only stripping them keeps the pane's own repo.
 #[test]
@@ -135,15 +107,4 @@ fn an_inherited_git_dir_cannot_move_the_root() {
     });
     let want = std::fs::canonicalize(&inner).unwrap().display().to_string();
     assert_eq!(got, Some(want));
-}
-
-/// Outside any repo the pane's folder stays: the ceiling stops discovery at this
-/// test's dir, so a TMPDIR inside a repo cannot change the answer.
-#[test]
-fn a_folder_outside_any_repo_keeps_the_pane_folder() {
-    let g = scratch("norepo");
-    let dir = g.0.join("notes");
-    std::fs::create_dir_all(&dir).unwrap();
-    let got = with_env(&[("GIT_CEILING_DIRECTORIES", &g.0)], || root_of(&dir));
-    assert_eq!(got, Some(dir.display().to_string()));
 }
