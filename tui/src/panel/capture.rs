@@ -857,6 +857,9 @@ pub const LOCAL_CMDS: [&str; 30] = [
     "claude", "codex", "gemini", "aider", "opencode", "goose", "crush", "cursor-agent", "node",
 ];
 
+/// How many of [`LOCAL_CMDS`] come first and are shells: a paste into one may run each line (#2875).
+pub const SHELLS: usize = 13;
+
 /// A window whose folder is the one tmux reports: [`LOCAL_CMDS`] or an agent
 /// name. An ssh or container window's path is the local client's, not the
 /// shell it shows, so it gets no repo block and no read of its folder.
