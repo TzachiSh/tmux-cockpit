@@ -19535,8 +19535,8 @@ is "while tree_diff still counts the change" "1" \
 # #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
 # which runs each through git(). The real revdiff in a private pane, on the repo above with a
 # smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
-# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte, which git config's
-# regex misses in a UTF-8 locale. The embedded file changes at its size under an old mtime, so a
+# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte. The embedded file
+# changes at its size under an old mtime, so a
 # git status inside that repo hashes it through its filter. CI installs no revdiff: there these
 # rows skip.
 if ! command -v revdiff >/dev/null 2>&1; then
@@ -28887,6 +28887,13 @@ pn_insert() {                 # i, then the panel gone
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
     pn_gone "$PNB"
 }
+pn_refuse() {                 # i on a send the panel refuses: its box closed with ^C, and the log's line
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+    until_cap "$PN" "$PNB" '*not sent*' >/dev/null
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
+    pn_gone "$PNB"
+    grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
+}
 pn_hooked_go "$PND/flip-a"
 pn_set @cockpit_dir "$PNF2"
 pn_insert
@@ -28898,11 +28905,11 @@ pn_hooked_go "$PND/flip-b"
 until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: the claude hands its terminal to a sleep" "sleep" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-pn_insert
+pn_refuse >/dev/null
 is "#2875: a program the claude opened in front of it gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
 pn_hooked_go "$PND/flip-c"
 pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
-pn_insert
+pn_refuse >/dev/null
 is "#2875: a new session of that claude, as /clear starts, gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
 # The same claude stopped with ^Z, a shell in front: what is pasted then would run in the shell.
 pn_jobbed() {                 # PNA: an interactive bash running such a claude as its job
@@ -28924,7 +28931,7 @@ pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-pn_insert
+pn_refuse >/dev/null
 is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 # A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
@@ -28955,7 +28962,7 @@ pn_unsent() {                 # the unsent buffers of PNA, one name a line
 pn_go 'exec cat' 'say hi' pn_plain ||
     bad "the panel reaches its result view (a refused send)" "i insert" "$(pn_cap)"
 pn_set @cockpit_dir "$PNF2"
-pn_insert >/dev/null
+pn_refuse >/dev/null
 PNU=$(pn_unsent)
 is "#2875: a refused send's text lands in a tmux buffer of its own" "0|panel says hi" \
     "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
@@ -28991,7 +28998,9 @@ pn_steps_refused() {          # the steps, their first insert refused as the fol
         bad "the panel reaches its steps (a refused step)" "i insert" "$(pn_cap)"
     pn_set @cockpit_dir "$PNF2"
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-    until_cap "$PN" "$PNB" '*was not sent*' >/dev/null
+    until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
+    until_cap "$PN" "$PNB" '*one*two*i insert*' >/dev/null
 }
 PNENV="$PNENV0 XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_steps_refused
@@ -29029,6 +29038,43 @@ is "#2875: a tmux silent at the hangup holds the popup seconds at most, and the 
         stat -c %a -- "${PNK:-none}" 2>/dev/null)"
 rm -rf -- "$PND/hstate"
 printf '<text>panel says hi</text>' > "$PND/reply"
+# #2875: the box over a refused send. y sends it anyway to the same pane.
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (send anyway)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
+is "#2875: y on the box sends the refused text anyway, to the same pane" "1" "$(pn_count "$PNA" 'panel says hi')"
+# Esc brings the view the send came from back, the text in it
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (esc on the box)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
+until_cap "$PN" "$PNB" '*panel says hi*i insert*' >/dev/null
+is "#2875: esc on the box brings the answer back, nothing sent" "0|back" \
+    "$(pn_count "$PNA" 'panel says hi')|$(case "$(pn_cap)" in *'not sent'*) echo box ;; *'panel says hi'*'i insert'*) echo back ;; esac)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
+pn_gone "$PNB"
+# a shell in front of the claude: the first y only arms the box, the second sends
+pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
+    bad "the panel reaches its result view (a shell in front, the box)" "i insert" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
+until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+until_cap "$PN" "$PNB" '*y again sends it all the same*' >/dev/null
+PNC=$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*panel says hi*' >/dev/null
+is "#2875: a shell in front asks twice: the first y sends nothing, the second sends" "0|1" \
+    "$PNC|$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 
 # A target that turns bracketed paste on shows the markers through the tty's
 # echo, so one paste carrying both lines is visible as one 200~ ... 201~ pair.
@@ -29121,8 +29167,7 @@ for i in $(seq 1 "$POLLS"); do
     [ "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')" = sleep ] && break
     sleep 0.1
 done
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-pn_gone "$PNB"
+pn_refuse >/dev/null
 is "a pane that stopped running what was captured gets nothing" "0" \
     "$(pn_count "$PNA" 'panel says hi')"
 case "$(cat "$PND/tui.log" 2>/dev/null)" in
