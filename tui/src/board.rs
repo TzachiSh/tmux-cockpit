@@ -4,7 +4,9 @@
 use crate::ask::popup::{Popup, Step};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
-use crate::data::{Allowance, Asker, Draft, Fleet, Pane, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log};
+use crate::data::{
+    Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
+};
 use crate::panel::view::wrap;
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
@@ -4243,6 +4245,10 @@ pub struct Snapshot {
     /// what `captures` chose, by pane id
     pub pvs: Vec<(String, Option<String>)>,
     pub took: Duration,
+    /// #2876: how long each part of the job took: a fetch that read tmux has its read's parts, a
+    /// failed read its time on list-panes (the listing is the one call before it fails), and every
+    /// job its previews
+    pub parts: Parts,
     /// how the list-panes read failed (#2378), `None` when it worked; `panes` is the last
     /// good one either way
     pub fail: Option<ReadFail>,
@@ -4448,8 +4454,8 @@ pub fn work(inbox: &mut impl Inbox, mut want: Want, mut job: impl FnMut(bool, &W
 pub struct Drained {
     /// the newest
     pub snap: Snapshot,
-    /// the slowest fetch's time among them; `None` if all were captures
-    pub fetched: Option<Duration>,
+    /// the slowest fetch's time among them, and its parts; `None` if all were captures
+    pub fetched: Option<(Duration, Parts)>,
 }
 
 /// Collapses the waiting snapshots to the newest. `reads` hears of the
@@ -4459,10 +4465,13 @@ pub fn drain<I>(first: Snapshot, rest: I, reads: &mut Reads, now: Instant) -> Dr
 where
     I: Iterator<Item = Snapshot>,
 {
-    let (mut fetched, mut read) = (None::<Duration>, None);
+    let (mut fetched, mut read) = (None::<(Duration, Parts)>, None);
     let mut note = |s: &Snapshot| {
         if s.fresh {
-            (fetched, read) = (fetched.max(Some(s.took)), Some(s.fail.clone()));
+            if fetched.is_none_or(|(took, _)| s.took >= took) {
+                fetched = Some((s.took, s.parts));
+            }
+            read = Some(s.fail.clone());
         }
     };
     let mut snap = first;
@@ -4513,15 +4522,17 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
     let mut fail: Option<ReadFail> = None;
     work(&mut rx, want, |fresh, want| {
         let t0 = Instant::now();
+        let mut parts = Parts::default();
         if fresh {
             // an Err is a list-panes tmux failed, or a listing it cut at each read; keep the
             // last good tile list rather than blanking the board on one failed read
             // the board waits for no git scan: the next read takes what lands
             match list_fleet(Duration::ZERO) {
-                Ok(got) => (fleet, fail) = (got, None),
-                Err(e) => fail = Some(e),
+                Ok(got) => (parts, fleet, fail) = (got.parts, got, None),
+                Err(e) => (parts.list, fail) = (t0.elapsed(), Some(e)),
             }
         }
+        let shot = Instant::now();
         // the tiles take each pane's newest rows, all in one tmux call; the
         // list's pane its visible screen, cursor-aware (#284)
         let caps = captures(&fleet.panes, fail.is_none(), want);
@@ -4532,10 +4543,12 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
                 .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows)))
                 .collect()
         };
+        parts.previews = shot.elapsed();
         let snap = Snapshot {
             panes: fleet.panes.clone(),
             pvs,
             took: t0.elapsed(),
+            parts,
             fail: fail.clone(),
             sessions: fleet.sessions.clone(),
             poll_err: fleet.poll_err.clone(),
@@ -4599,6 +4612,8 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
 }
 
 pub fn run(o: &Opts) -> Option<Exit> {
+    // #2876: the board's start, until its first rows are drawn
+    let mut unpainted = Some(Instant::now());
     // crossterm caches a failed event-reader init forever: probe before init, or
     // a run with no controlling terminal paints a TUI that ignores every key.
     if let Err(e) = event::poll(Duration::ZERO) {
@@ -4792,16 +4807,17 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // #291: one line a second filled tui.log; log only a slow fetch
                 // or a read that started or stopped failing
                 // the slowest fetch: a capture in the same drain must not hide it
-                if let Some(took) = fetched
+                if let Some((took, parts)) = fetched
                     && (took > SLOW_TICK || last_ok != Some(ok))
                 {
                     log(&format!(
-                        "board tick {} tiles fetch {:?} apply {:?} redraw={} ok={}",
+                        "board tick {} tiles fetch {:?} apply {:?} redraw={} ok={} {}",
                         panes.len(),
                         took,
                         t0.elapsed(),
                         dirty,
-                        ok
+                        ok,
+                        parts.line(took)
                     ));
                 }
                 last_ok = Some(ok);
@@ -4863,6 +4879,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Ok(_) => {
                     draw_fails = 0;
                     dirty = false;
+                    // #2876: once a run, how long the board took to draw its first rows; the first
+                    // draw after a good read decides, and one with no row logs nothing
+                    if reads.good.is_some()
+                        && let Some(t) = unpainted.take()
+                        && !panes.is_empty()
+                    {
+                        log(&format!("board first rows {}ms", t.elapsed().as_millis()));
+                    }
                 }
                 Err(_) => {
                     draw_fails += 1;
