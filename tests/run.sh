@@ -4260,6 +4260,8 @@ fresh_server -L "$PDS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$PD" 'exec -a cla
 PDT="$SOCKDIR/$PDS,0,0"
 pd_tm set -g @cockpit_agents_glob '|claude|'
 pd_tm set -g @cockpit_bg_poll 1
+# A hook that saw a config dir sets this flag, and only then does a sweep read the dir slots (#194).
+pd_tm set -g @cockpit_cfg_any 1
 pd_tm set-environment -g PATH "$PD/bin:$AVBIN:$PATH"
 # The server's own dir: the default poller must not take it for the panes with none (#194).
 pd_tm set-environment -g CLAUDE_CONFIG_DIR "$PD/S"
