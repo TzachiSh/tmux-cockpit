@@ -870,13 +870,6 @@ pid_sig() {                   # <signal> <pid> <start>: signal it only if it sta
     [ "$s" = "$3" ] || { printf 'no signal: start [%s]' "$s"; return 1; }
     kill -"$1" "$p" 2>/dev/null || { printf 'no signal: kill %s' "$1"; return 1; }
 }
-# <file> <seconds> <comm...>: wait, at most <seconds>, until no pid listed in <file> (the first
-# word of each line) is a live process whose comm is one of <comm...>: gone, a zombie, or a number
-# another program now holds. Sends no signal. A stand-in started under a board or a --json read
-# ends by that reader's own teardown (its group kill past a wait, PR_SET_PDEATHSIG at its death)
-# or by its own end, and a kill after a comm check raced that teardown: kill found no such
-# process and printed so into the block's output (#2456). Prints the pids still there,
-# space-joined, and returns 1 then.
 # A pane's start, waited for on the pane's own process, never on #{pane_current_command}
 # (#1079). tmux names a pane from its foreground group's /proc cmdline. Where that read
 # fails or is empty, before the pane's process takes its tty and inside each exec, tmux
@@ -1636,7 +1629,7 @@ fi
 
 # Two saves under the XDG state folder <state> (#1691 task 6): 1795950000000-manual.json, 3
 # panes in 2 windows, and a newer exit save, 1795950900000-exit.json, with 1, as a session
-# that closed pane by pane leaves. A top-level function: the pre-start block reads it too.
+# that closed pane by pane leaves.
 exit_saves() {                # <state>
     (umask 077; mkdir -p "$1/tmux-cockpit/layouts" && cd "$1/tmux-cockpit/layouts" || exit
      printf '%s\n' '{"schema_version":4,"sessions":[{"name":"s","windows":[
@@ -1740,8 +1733,7 @@ tmux -L "$OUTER" -f /dev/null new-session -d -s o -x 100 -y 24 \
 until_out '?*' "$TMUX_REAL" -L "$INNER" list-clients -F '#{client_name}'
 tmux -L "$INNER" refresh-client >/dev/null 2>&1
 # The sleep stays: the assertion is that the #() job never ran, and an absence
-# has no observable to poll. The sibling block below proves the job does fire
-# inside this window when the cwd is a normal one.
+# has no observable to poll.
 sleep 1
 if [ -e "$SP/OWNED" ]; then
     bad "a hostile cwd's \$(...) never runs" "no OWNED file" "OWNED file created"
@@ -3901,12 +3893,6 @@ is "...which is sent a TERM, its pid checked at the kill (#1213)" "" \
 av_tm kill-server >/dev/null 2>&1
 fi
 
-av_pub() { av_tm show-option -gqv @cockpit_poll_pid; }
-av_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
-av_published() {
-    local p; p=$(av_pub)
-    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = cockpit-poll ]
-}
 ds_subs() {                   # <dir>: $1/r, a.txt changed, n.txt new, submodule bump moved
     ( export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
       cd "$1" || exit; e=$(printf 'bad\377name')
@@ -4498,21 +4484,6 @@ is "and no payload ran" "none" "$(fe_ran)"
 rm -rf "$FED"
 fi
 
-hook() {                      # <event> <session_id> <command...>: one hook, its payload on stdin
-    local e=$1 s=$2 p; shift 2
-    p=$(printf '{"session_id":"%s","transcript_path":"%s","hook_event_name":"%s",%s}' "$s" "$NH_TX" \
-        "$e" '"tool_name":"Bash","agent_id":"a1","agent_type":"x","stop_hook_active":false')
-    CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$@" <<< "$p"
-}
-line() {                      # <name>: the pane's options set by hand, then a status line
-    tmux set-option -p -t "$TMUX_PANE" @cockpit_title kept \; \
-        set-option -p -t "$TMUX_PANE" @panestate_ctx 7 \; \
-        set-option -p -t "$TMUX_PANE" @panestate_rl kept
-    : > "$NH_MARK.calls"
-    CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 PATH="$NH_TB:$PATH" \
-        "$NH_DIR/scripts/agent-context" > "$NH_MARK.out" \
-        <<< "$(printf '{"session_name":"%s","context_window":{"used_percentage":42}}' "$1")"
-}
 echo "== git.sh refusal is shown by tmux-review (#330) =="
 # Every tmux call goes through a shim onto a private socket: never the user's server.
 if need_tmux "git.sh refusal in tmux-review"; then :; else
