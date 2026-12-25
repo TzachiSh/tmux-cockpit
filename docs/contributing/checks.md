@@ -57,6 +57,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the ^Z state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
+| 5 | Redaction on the changes road: folder names come out redacted on one line | `folder_names_come_out_redacted_on_one_line` | tui/tests/panel_changes.rs |
 | 5 | Redaction on the wrapper env note written to disk | `layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169)` | tests/run.sh |
 | 5 | Each secret shape (token shapes, PEM, secret names) on each road | none yet: each road uses one secret, and one test covers the token shapes |  |
 | 5 | The explore root refuses home and the folders above it (`read_dir_ok`) | `read_dir_ok_refuses_each_class` | tui/tests/panel_request.rs |
@@ -64,6 +65,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | The explore root refuses a folder with a secret name | `no_claude_starts_on_a_secret_read_dir` | tui/tests/panel_explore_secret.rs |
 | 5 | Files read in explore mode skip redaction | none yet: the limit is stated, not tested |  |
 | 5 | A setup token is never printed | `accounts token keeps a piped setup-token and prints none of it (#1817)` | tests/run.sh |
+| 5 | The token is read with echo off and the terminal put back | `on_a_terminal_the_token_is_read_with_echo_off_and_the_settings_put_back` | tui/tests/accounts_token.rs |
+| 5 | No prompt, tool or fault text reaches a trace line | `no_prompt_or_tool_content_reaches_a_line` | tui/src/hook/trace.rs (inline) |
 | 5 | The account mod hands on no token | `no token is in anything the mod hands on` | mods/cockpit-events/tests/account.test.ts |
 | 5 | The billed token never goes to another host | `a model request to another host is refused with the host, masked, and nothing is sent` | mods/cockpit-events/tests/account.test.ts |
 | 5 | The panel's model call cannot edit | `every_read_only_profile_denies_the_writers` | tui/tests/panel_request.rs |
@@ -102,6 +105,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 9 | A server read cut three times fails the save and removes nothing | `a_server_read_cut_three_times_fails_the_save_and_removes_nothing` | tui/src/layout.rs (inline) |
 | 9 | Past the kept count the oldest saves go, but the last save before the server started stays | `past_the_kept_count_the_oldest_go_but_the_last_save_before_the_server_started_stays` | tui/src/layout.rs (inline) |
 | 9 | A save whose name is taken is refused, and the other file is kept | `a_save_whose_name_is_taken_is_refused_and_the_other_file_kept` | tui/src/layout.rs (inline) |
+| 9 | With the agent list unread, the layout save is refused | `with_the_agent_list_unread_the_save_is_refused` | tui/tests/layout.rs |
 | 9 | A failed write (temp, sync, link) writes no new save, and the good save stays | none yet (#2889) |  |
 | 10 | Uninstall removes only cockpit's entries | `install.sh --uninstall --hooks removes only cockpit's entries` | tests/run.sh |
 | 10 | Install and uninstall touch only their own links | `install.sh only ever touches its own links` | tests/run.sh |
@@ -132,8 +136,10 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | git | A switch runs no filter driver that a submodule's own config names | `the_switch_runs_no_filter_driver_a_submodules_own_config_names` | tui/tests/branch.rs |
 | git | A config read that fails refuses the switch | `a_switch_whose_filter_config_read_fails_refuses_and_runs_no_filter` | tui/tests/branch_act_unread.rs |
 | git | An inherited GIT_DIR never switches another repo | `an_inherited_git_dir_or_its_kin_never_switches_another_repo` | tui/tests/branch_act_env.rs |
+| git | git-env.sh strips the same variables as gitsafe | `git_env_sh_strips_the_same_variables_as_gitsafe` | tui/tests/gitsafe_env.rs |
 | denied | The model call's deny list covers the credentials in home and in CLAUDE_CONFIG_DIR | `a_set_config_dir_denies_its_credentials_beside_homes` | tui/tests/panel_env.rs |
 | denied | A set CLAUDE_CONFIG_DIR denies its global config beside home's | `a_set_config_dir_denies_its_global_config_beside_homes` | tui/tests/panel_env.rs |
+| denied | A config dir no rule can name (relative, glob, not UTF-8) refuses a read-only call | `a_config_dir_no_rule_can_name_refuses_a_read_only_call` | tui/tests/panel_env.rs |
 | denied | Every read-only profile denies the secret paths | `every_read_only_profile_denies_the_secret_paths` | tui/tests/panel_request.rs |
 | denied | A transcript path outside the projects folder | `under_takes_the_hooks_path_cases` | tui/src/data/transcript.rs (inline) |
 | denied | A session id that is a glob or a path | `file_refuses_a_session_id_that_is_a_glob_or_a_path` | tui/tests/transcript.rs |
@@ -153,6 +159,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | guard | The test fixtures' guard rows | none yet |  |
 | lost work | Accounts login deletes only a folder its add made | `accounts_login_removes_only_a_folder_this_add_made` | tui/tests/hook.rs |
 | lost work | A text the panel could not send is kept | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
+| lost work | Compose comes back after ^Z with its draft, cursor, type and model | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |
