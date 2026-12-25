@@ -701,6 +701,8 @@ fn accounts_switch(
     // so the match below only writes. An account claude says is not logged in is passed over and
     // the next open one picked.
     let mut passed = Vec::new();
+    // #2673: the @panestate a hand restart's draft gate holds it to, as the look below read it
+    let mut state_seen = None;
     let (next, go) = loop {
         let (next, way) = read.pick(pane, &passed)?;
         let why = match way {
@@ -713,14 +715,14 @@ fn accounts_switch(
         // does not cover
         if let Asker::Person { yes } = by {
             let doubt = doubt.filter(|_| !yes.background);
-            let unsent = if yes.text {
-                None
-            } else {
-                restart_asks(draft_read(pane).as_deref())
-            };
+            let look = if yes.text { None } else { Some(draft_read(pane)) };
+            let unsent = look.as_ref().and_then(|r| restart_asks(r.as_deref()));
             if let Some(line) = yes_line(pane, doubt, unsent.as_deref()) {
                 return Err(line.into());
             }
+            state_seen = look
+                .flatten()
+                .and_then(|r| draft_fields(Some(r.as_str())).map(|(_, _, s)| s.to_string()));
         }
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
@@ -789,8 +791,20 @@ fn accounts_switch(
             // #2673: auto mode's restart, and a hand one with no yes to unsent text, behind the
             // draft gate
             let gate = !matches!(by, Asker::Person { yes } if yes.text);
+            // auto mode holds the restart to a turn that is over, a hand one to the @panestate its
+            // look read, which a claude with no state or a cut turn holds too
+            let refused = |why: String| format!("{pane} was not restarted under {next}: {why}");
+            let want = match by {
+                Asker::Person { .. } if gate => Some(state_seen.as_deref().ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?),
+                _ => None,
+            };
             if gate {
-                args = crate::data::when_no_draft(pane, &args);
+                args = crate::data::when_no_draft(pane, &args, want).ok_or_else(|| {
+                    refused(format!(
+                        "its @panestate reads {:?}, which the draft gate cannot test",
+                        want.unwrap_or_default()
+                    ))
+                })?;
             }
             // #2673: the gate's call is an if-shell, and what tmux may still make of it is the restart
             let said = launch(&args).map_err(|e| {
@@ -804,7 +818,7 @@ fn accounts_switch(
                 let mark = draft_read(pane);
                 let why = match by {
                     Asker::Auto => draft_left(mark.as_deref()),
-                    Asker::Person { .. } => hand_left(mark.as_deref()),
+                    Asker::Person { .. } => hand_left(mark.as_deref(), want),
                 };
                 return Err(format!("{pane} was not restarted under {next}: {why}").into());
             }
@@ -1393,10 +1407,11 @@ fn launch(args: &[String]) -> Result<String, crate::data::WriteError> {
     crate::data::tmux_write_said(&args)
 }
 
-/// #2673: why the draft gate left a hand restart ([`draft_why`]), and what to do: switch it once
-/// its turn is done for a turn that started, which no yes moves, else pass `--yes=text`.
-fn hand_left(read: Option<&str>) -> String {
-    let why = draft_why(read);
+/// #2673: why the draft gate left a hand restart that wanted the `@panestate` `want` ([`draft_why`]),
+/// and what to do: switch it once its turn is done for a turn that started, which no yes moves,
+/// else pass `--yes=text`.
+fn hand_left(read: Option<&str>, want: Option<&str>) -> String {
+    let why = draft_why(read, want);
     let then = if why == TURN_STARTED {
         "switch it once it is done"
     } else {
@@ -1412,7 +1427,7 @@ const TURN_STARTED: &str = "its turn started when tmux was to restart it";
 fn draft_left(read: Option<&str>) -> String {
     format!(
         "{}; auto mode restarts no pane someone may be typing in, and m restarts it by hand",
-        draft_why(read)
+        draft_why(read, None)
     )
 }
 
@@ -1451,14 +1466,16 @@ fn unsent_why(mark: &str, claude: &str) -> Option<String> {
 
 /// #2673: why the draft gate left a pane, from `read` as tmux gave it after the restart's call
 /// printed [`LEFT`](crate::data::LEFT): [`unsent_why`], and for a mark that reads `0` for its
-/// claude, a prompt sent since the switch read the pane when its turn is not over, else a mark
-/// that changed back, or a test tmux's format time limit cut, in that call.
-fn draft_why(read: Option<&str>) -> String {
+/// claude, a turn started since the switch read the pane when `@panestate` is not what the gate
+/// wanted (`want`, as [`when_no_draft`](crate::data::when_no_draft) takes it: `None` for done or
+/// error), else a mark that changed back, or a test tmux's format time limit cut, in that call.
+fn draft_why(read: Option<&str>, want: Option<&str>) -> String {
     let Some((mark, claude, state)) = draft_fields(read) else {
         return NO_DRAFT_WORD.to_string();
     };
     unsent_why(mark, claude).unwrap_or_else(|| {
-        if state == "done" || state == "error" {
+        let held = want.map_or(state == "done" || state == "error", |w| state == w);
+        if held {
             "its draft mark did not read 0 for its claude when tmux was to restart it".to_string()
         } else {
             TURN_STARTED.to_string()
@@ -2324,12 +2341,18 @@ mod tests {
     #[test]
     fn a_hand_restart_the_gate_left_says_what_to_do() {
         assert_eq!(
-            hand_left(Some("1 4:5\u{1f}4:5\u{1f}done\n")),
+            hand_left(Some("1 4:5\u{1f}4:5\u{1f}done\n"), Some("done")),
             "a prompt is being typed in it: pass --yes=text to restart it anyway"
         );
+        // a turn started: @panestate moved off what the switch read, an unset one here
         assert_eq!(
-            hand_left(Some("0 4:5\u{1f}4:5\u{1f}running\n")),
+            hand_left(Some("0 4:5\u{1f}4:5\u{1f}running\n"), Some("")),
             "its turn started when tmux was to restart it: switch it once it is done"
+        );
+        // a cut turn's running, as the switch read it: the mark is what changed
+        assert_eq!(
+            hand_left(Some("0 4:5\u{1f}4:5\u{1f}running\n"), Some("running")),
+            "its draft mark did not read 0 for its claude when tmux was to restart it: pass --yes=text to restart it anyway"
         );
     }
 

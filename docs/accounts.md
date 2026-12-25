@@ -309,7 +309,9 @@ may be lost, and Claude would lose track of a background command that may still 
 Restart anyway?`. Without `--yes=text` or `--yes` the switch by hand refuses with
 `%N was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass
 --yes=text to restart it anyway`, before it asks claude for a login, and its restart then runs only
-while the mark still reads `0`, read in the restart's own tmux call as auto mode's is. A yes covers
+while the mark still reads `0` and `@panestate` still reads what the switch read, a claude with no
+state from its hooks or a turn Esc cut included, both in the restart's own tmux call. Auto mode's
+restart wants `done` or `error` there. A yes covers
 only what it names, as the board passes the one its question asked: with both reasons and neither
 covered the refusal names both and `--yes`, and one covered leaves a refusal for the other, so `m`
 asks again. Another `--yes=` value is a usage error.

@@ -2181,9 +2181,11 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// A file `flip` takes the place of the row first ([`flip_at_check`]), and a file `flip-pool`
 /// then becomes `poolfail`, under which each show-options fails (#2714). #2673: an `if-shell`, a
 /// restart behind the draft mark, writes its branch to the file `respawn-pane` while the file
-/// `draft` holds `0 4:5`, as the rig writes it, or is not there, a done pane whose claude 4:5 the
-/// mod wrote `0` for, and else prints what the branch tmux would take prints; a read of
-/// `#{@cockpit_draft}` gives that file, then the pane's claude 4:5 and its state done, as the
+/// `draft` holds `0 4:5`, as the rig writes it, or is not there, a pane whose claude 4:5 the mod
+/// wrote `0` for, and its state passes the gate's state test: done or error for auto mode's, the
+/// state named for a hand restart's. Else it prints what the branch tmux would take prints. The
+/// state is the file `panestate`, done when it is not there, apart from the FIELDS row's. A read
+/// of `#{@cockpit_draft}` gives the file `draft`, the pane's claude 4:5 and that state, as the
 /// switch reads them. A file `flip-draft` takes the place of `draft` at the login check.
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
@@ -2195,7 +2197,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          display-message) case \"$*\" in\n\
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *'#{{@cockpit_draft}}'*) printf '%s\\0374:5\\037done\\n' \"$(cat '{d}/draft' 2>/dev/null)\" ;;\n\
+           *'#{{@cockpit_draft}}'*) printf '%s\\0374:5\\037%s\\n' \"$(cat '{d}/draft' 2>/dev/null)\" \"$(cat '{d}/panestate' 2>/dev/null || echo done)\" ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *'#{{@cockpit_bill_mod}}'*) cat '{d}/marks' 2>/dev/null || printf '\\037\\037\\n' ;;\n\
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
@@ -2213,7 +2215,12 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
            {{ cat '{d}/rows' 2>/dev/null || :; }} | listed \"$@\" ;;\n\
          respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
            [ -z \"$STUB_FAIL\" ] ;;\n\
-         if-shell) [ \"$(cat '{d}/draft' 2>/dev/null || echo '0 4:5')\" = '0 4:5' ] || {{ echo cockpit-draft-left; exit 0; }}\n\
+         if-shell) st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
+           case \"$5\" in\n\
+           *'#{{||:'*) case $st in done|error) ok=1 ;; esac ;;\n\
+           *) w=$(printf '%s' \"$5\" | sed 's/.*#{{@panestate}},//; s/}}.*//'); [ \"$st\" != \"$w\" ] || ok=1 ;;\n\
+           esac\n\
+           [ -n \"$ok\" ] && [ \"$(cat '{d}/draft' 2>/dev/null || echo '0 4:5')\" = '0 4:5' ] || {{ echo cockpit-draft-left; exit 0; }}\n\
            printf '%s\\n' \"$6\" > '{d}/respawn-pane'; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
            [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n",
@@ -3405,6 +3412,43 @@ fn accounts_switch_leaves_a_claude_that_turned_doubtful_during_the_login_check()
         let why = format!("%5 started working ({now}) after the switch read it, so its account was not switched: nothing changed");
         refused_after(&f, &env, &["2"], &why);
     }
+}
+
+/// #2673: a yes to the background command restarts a claude its draft gate holds to the
+/// `@panestate` the switch read, not to done or error: one with no state from its hooks, as before
+/// its first prompt, and one whose turn Esc cut, which tmux still holds `running`. Each restarts.
+#[test]
+fn a_yes_to_the_background_restarts_a_fresh_claude_and_a_cut_turn() {
+    let f = fixture("acct-switch-bgstate");
+    let (env, mut row) = switch_rig(&f);
+    for (cut, state) in [(false, ""), (true, "running")] {
+        if cut {
+            esc_cut_row(&f, &mut row);
+        } else {
+            (row[Field::State.i()], row[Field::Sess.i()]) = ("-".into(), SESSION.into());
+            put_row(&f, &row);
+        }
+        std::fs::write(f.0.join("panestate"), state).unwrap();
+        assert_eq!(
+            accounts_on(&["switch", "%5", "--yes=background"], &env),
+            (Some(0), checked(&["2"]) + &restarts("2")),
+            "{state:?}"
+        );
+        assert!(f.0.join("respawn-pane").exists(), "{state:?}: it restarts");
+        std::fs::remove_file(f.0.join("respawn-pane")).unwrap();
+        std::fs::remove_file(f.0.join("auth.log")).unwrap();
+    }
+}
+
+/// #2673: a hand restart whose `@panestate` the draft gate cannot put in its test as it is, as one
+/// set by hand to something no hook writes, refuses after the login check and restarts nothing.
+#[test]
+fn a_hand_restart_refuses_a_state_the_gate_cannot_test() {
+    let f = fixture("acct-switch-oddstate");
+    let (env, _) = switch_rig(&f);
+    std::fs::write(f.0.join("panestate"), "a,b").unwrap();
+    let why = "%5 was not restarted under 2: its @panestate reads \"a,b\", which the draft gate cannot test";
+    refused_after(&f, &env, &["2"], why);
 }
 
 /// #2673: a yes to text covers no background command: a claude read as done whose turn ends in an

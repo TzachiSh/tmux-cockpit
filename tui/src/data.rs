@@ -3677,8 +3677,13 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 }
 
 /// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for the claude
-/// the pane runs, its `@cockpit_claude_pid`, and that claude's turn is over, `@panestate` `done`
-/// or `error`, all read in the same call. A `0` of a claude that ended with no SessionEnd, or of
+/// the pane runs, its `@cockpit_claude_pid`, and its `@panestate` reads `state`, all read in the
+/// same call. For auto mode `state` is `None`: the turn is over, `done` or `error`. A hand
+/// restart passes the `@panestate` its last look read, as a person may restart a claude with no
+/// state from its hooks, or one whose turn Esc cut, which tmux still holds `running`; a turn that
+/// starts since then moves it off that value, but for a cut turn's `running`, which a new prompt
+/// keeps. `None` back for a `state` other than lowercase letters and `-`, which the format
+/// cannot hold as it is. A `0` of a claude that ended with no SessionEnd, or of
 /// a mod since turned off, names a claude the pane no longer runs, and a prompt sent since the
 /// switch read the pane has made it `running`. The test is an `if-shell -F` that picks its `1`
 /// after every compare, so a test tmux's format time limit cuts reads "" and runs nothing, as an
@@ -3690,20 +3695,26 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// command string and expands no format in, a `;` stays bare and every other argument goes in
 /// single quotes, each `'` in it as `'\''`. A key pressed after this call's test and before its
 /// respawn is not seen: the mark's write is one call of the mod's after the key.
-pub(crate) fn when_no_draft(pane: &str, args: &[String]) -> Vec<String> {
+pub(crate) fn when_no_draft(pane: &str, args: &[String], state: Option<&str>) -> Option<Vec<String>> {
     let word = |a: &str| {
         let a = a.strip_suffix("\\;").map_or_else(|| a.to_string(), |s| format!("{s};"));
         format!("'{}'", a.replace('\'', "'\\''"))
     };
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
     let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
-    let over = "#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}";
+    let over = match state {
+        None => "#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}".to_string(),
+        Some(s) if s.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') => format!("#{{==:#{{@panestate}},{s}}}"),
+        Some(_) => return None,
+    };
     let test = format!("#{{?#{{&&:{mine},{over}}},1,0}}");
     // -l prints the word as it is, never read as a format
     let left = format!("display-message -p -l {LEFT}");
-    ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
-        .map(String::from)
-        .to_vec()
+    Some(
+        ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
+            .map(String::from)
+            .to_vec(),
+    )
 }
 
 /// #2673: what [`when_no_draft`]'s other branch prints: the pane's draft mark did not read `0`.
@@ -5251,8 +5262,24 @@ mod tests {
             "display-message -p -l cockpit-draft-left",
         ]
         .map(String::from);
-        assert_eq!(when_no_draft("%5", &args), want);
+        assert_eq!(when_no_draft("%5", &args, None), Some(want));
         assert!(CLAUDE_RECORD.contains(&DRAFT) && MOD_RECORD.contains(&DRAFT) && !BILL.contains(&DRAFT));
+    }
+
+    /// #2673: a hand restart's gate wants the `@panestate` the switch read, an unset one and a cut
+    /// turn's `running` included, in place of auto mode's done or error. A state the format cannot
+    /// hold as it is gives no call.
+    #[test]
+    fn the_hand_gate_wants_the_state_the_switch_read() {
+        let args = ["respawn-pane".to_string()];
+        let mine = "#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}}";
+        for (state, over) in [("", "#{==:#{@panestate},}"), ("running", "#{==:#{@panestate},running}")] {
+            let got = when_no_draft("%5", &args, Some(state)).expect("a state the format holds");
+            assert_eq!(got[4], format!("#{{?#{{&&:{mine},{over}}},1,0}}"), "{state:?}");
+        }
+        for odd in ["a,b", "x}", "#{e}", "Done"] {
+            assert_eq!(when_no_draft("%5", &args, Some(odd)), None, "{odd:?}");
+        }
     }
 
     /// #2673: the draft mark reads empty only as a `0` that names the pane's claude, typed as any

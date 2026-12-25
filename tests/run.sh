@@ -26772,6 +26772,7 @@ printf '%s\\n' "\$*" >> "$BD/bargv"
 cat "$BD/line" > "\$COCKPIT_ACTION"
 [ ! -e "$BD/expect" ] || cat "$BD/expect" > "\$COCKPIT_ACTION.expect"
 [ ! -e "$BD/yes" ] || cat "$BD/yes" > "\$COCKPIT_ACTION.yes"
+[ ! -e "$BD/yeslink" ] || ln -s "$BD/yeslink" "\$COCKPIT_ACTION.yes"
 BDBIN
     chmod +x "$BD/p/bin/cockpit-tui"
     # The copy's stub, named: the suite exports its own real binary.
@@ -26917,6 +26918,17 @@ for w in yes ''; do
 done
 rm -f "$BD/yes"
 is "#2673: a .yes the switch does not know runs no switch and says so" "" "$bdyes"
+# #2673: a .yes that is a link runs no switch either, though the file it points at holds a word
+# the switch knows, and the note says so.
+printf 'text background\n' > "$BD/yeslink"
+wact 'switch %1' '' main >/dev/null
+rm -f "$BD/yeslink"
+case "$(bruns)" in
+    "board;board --select %1 --note "*"/note;✕ cockpit: not switched: the board wrote a yes the switch does not know;")
+        ok "#2673: a .yes that is a link runs no switch and says so" ;;
+    *) bad "#2673: a .yes that is a link runs no switch and says so" \
+           "board;board --select %1 --note .../note;✕ cockpit: not switched: the board wrote a yes ..." "$(bruns)" ;;
+esac
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
@@ -30772,12 +30784,21 @@ is "#2673: a turn that starts before the restart's own tmux call leaves the pane
 # #2673: m asks when a restart could lose unsent text, and so does accounts switch by hand. On a
 # mark of 1 it restarts nothing and says how to restart anyway, before it asks claude for a login.
 # With --yes it restarts. A mark that turns 1 before the restart's own tmux call leaves the pane.
-# <mark> [option value] [--yes]: the pane as asw_mark makes it, then accounts switch on it by
-# hand, through flip-tmux writing that option as that value when given: its pid kept or not, the
-# exit, and what it said, its lines joined by |
+# <mark> [option value] [--yes...] [- | cut]: the pane as asw_mark makes it, with no @panestate for
+# -, or a turn Esc cut for cut (@panestate running and a transcript whose newest row is the
+# interrupt), each with a session id, then accounts switch on it by hand, through flip-tmux writing
+# that option as that value when given: its pid kept or not, the exit, and what it said, its lines
+# joined by |
 asw_hand() {
     local was out rc
     asw_mark "$1"
+    case ${5:-} in
+        -) "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @panestate \; \
+            set -p -t "$aswp" @cockpit_session "$aswsid" >/dev/null 2>&1 ;;
+        cut) "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate running \; \
+            set -p -t "$aswp" @cockpit_session "$aswsid" \; \
+            set -p -t "$aswp" @cockpit_transcript "$aswcut" >/dev/null 2>&1 ;;
+    esac
     was=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
     out=$(env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
         ${2:+COCKPIT_TMUX="$aswd/flip-tmux" ASW_FO="$2" ASW_FV="$3"} TMUX="$SOCKDIR/$ASW,0,0" \
@@ -30787,6 +30808,12 @@ asw_hand() {
     printf 'rc=%s|%s' "$rc" "$(printf '%s\n' "$out" | paste -sd'|')"
 }
 aswlogin="cockpit: checking the login of main (up to 10 s)|cockpit-tui: accounts: $aswp"
+aswsid=3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5e
+aswcut="$aswh/.claude/projects/-w/s1.jsonl"
+mkdir -p "${aswcut%/*}"
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"go"}}' \
+    '{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}' \
+    > "$aswcut"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass --yes=text to restart it anyway" \
     "$(asw_hand '1 7:7')"
@@ -30796,6 +30823,13 @@ is "#2673: a hand switch with --yes restarts a pane whose draft mark reads 1" \
 is "#2673: a draft mark that turns 1 before a hand restart's own tmux call leaves the pane" \
     "kept|rc=1|$aswlogin was not restarted under main: a prompt is being typed in it: pass --yes=text to restart it anyway" \
     "$(asw_hand '0 7:7' @cockpit_draft '1 7:7')"
+# #2673: a yes to the background command holds the restart to the @panestate the switch read, not
+# to done or error: a claude with no state from its hooks and one whose turn Esc cut each restart
+aswbg="restarted|rc=0|$aswlogin restarts under main, not through the account mod: the account mod refused 3's token: it was answered 401"
+is "#2673: a hand switch with --yes=background restarts a claude with no state from its hooks" \
+    "$aswbg" "$(asw_hand '0 7:7' '' '' --yes=background -)"
+is "#2673: a hand switch with --yes=background restarts a claude whose turn Esc cut" \
+    "$aswbg" "$(asw_hand '0 7:7' '' '' --yes=background cut)"
 end_block "$aswd" -L "$ASWO" -L "$ASW"
 unset -f asw_run asw_draft asw_mark asw_kept asw_hand
 fi
