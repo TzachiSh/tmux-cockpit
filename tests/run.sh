@@ -19523,7 +19523,7 @@ is "while tree_diff still counts the change" "1" \
 # #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
 # which runs each through git(). The real revdiff in a private pane, on the repo above with a
 # smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
-# filter of its own, and f.txt's textconv driver and filter named with a non-UTF-8 byte, which git config's
+# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte, which git config's
 # regex misses in a UTF-8 locale. The embedded file changes at its size under an old mtime, so a
 # git status inside that repo hashes it through its filter. CI installs no revdiff: there these
 # rows skip.
@@ -19541,8 +19541,8 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
       && printf '* filter=embf\n' > .gitattributes \
       && git add -A && git -c user.name=t -c user.email=t@t commit -qm i \
       && git config filter.embf.clean "$GH/embclean" && printf 'b\n' > e && touch -d 2001-01-01 e \
-      && cd .. && git add emb && printf 'f.txt diff=%s filter=%s\n' "$ghn" "$ghn" >> .gitattributes \
-      && git config "diff.$ghn.textconv" "$GH/textconv" && git config "filter.$ghn.clean" "$GH/embclean" \
+      && cd .. && git add emb && printf 'f.txt diff=%s\n' "$ghn" >> .gitattributes \
+      && git config "diff.$ghn.textconv" "$GH/textconv" \
       && git -c user.name=t -c user.email=t@t -c filter.evil.clean= -c filter.evil.required=false \
              commit -qm emb -- emb .gitattributes
     ) </dev/null >/dev/null 2>&1
@@ -19575,6 +19575,23 @@ elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names";
     is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
     is "and nothing either repo's config names ran: fsmonitor, textconv, filters, hooks" "" \
        "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
+    # A filter driver whose name is not UTF-8 cannot be blanked the same way on every system (a
+    # timeout with a UTF-8 argument parser refuses the argument), so git.sh refuses its repo: in a
+    # repo of its own, the review exits 125, says why, and runs none of it.
+    ( cd "$GH" && mkdir q && cd q && git init -q -b main . && printf 'a\n' > g.txt \
+      && printf 'g.txt filter=%s\n' "$ghn" > .gitattributes \
+      && git add -A && git -c user.name=t -c user.email=t@t commit -qm i && printf 'b\n' >> g.txt \
+      && git config "filter.$ghn.clean" "$GH/embclean" ) </dev/null >/dev/null 2>&1
+    rm -f "$GHM"; mkdir -p "$GH/sq"; : > "$GH/sq/comments.md"
+    ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/q") $(tq "$GH/sq/comments.md") 2>&1" \
+        "$GH/rq.rc")
+    POLLS=300 until_out '[0-9]*' cat "$GH/rq.rc"
+    is "#2887: a repo whose filter driver name is not UTF-8 is refused: exit 125" "125" \
+       "$(cat "$GH/rq.rc" 2>/dev/null)"
+    ghs=no
+    "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" | grep -qF 'filter driver name is not valid UTF-8' && ghs=yes
+    is "and it says why, in its own words" "yes" "$ghs"
+    is "and nothing that repo's config names ran" "" "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
     unset -f gh_run gh_key; unset ghp ghs ghn
     end_block "$GH" -L "$GHS"
 fi

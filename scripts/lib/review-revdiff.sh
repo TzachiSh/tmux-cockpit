@@ -122,6 +122,7 @@ review_loop() {
         if [ "$frc" -eq 0 ]; then
             [ -z "$REVIEW_CLIENT" ] || say_to "$REVIEW_CLIENT" "$GIT_REFUSAL"   # stderr has it below
             printf '%s\n' "$GIT_REFUSAL" >&2
+            printf '%s\n' "$GIT_REFUSAL" > "${store%/*}/revdiff.err"   # --request prints it
             [ -s "$store" ] || drop_store "$store"
             exit 125
         fi
