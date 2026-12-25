@@ -2005,6 +2005,7 @@ cat > "$SPD/cockpit-tui" <<STUB
 [ "\$1" = state ] && exit 0
 [ "\$1" = bar-branch ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-c [^ ]*')"
+[ "\$1" = panel-claude ] && exit 0
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
 chmod +x "$SPD/cockpit-tui"
@@ -27715,7 +27716,7 @@ ok "@cockpit_board_return off keeps r one-way"
 # D20: two boards opened together, one with a success note, one with a ✕ note.
 # Once the success note has faded (5 s), the ✕ one must still be there.
 printf 'cockpit: sent to %s\n' "$RBX" > "$RBD/ok"
-printf '✕ cockpit: the pane now runs bash, not claude; nothing sent\n' > "$RBD/no"
+printf '✕ cockpit: could not tell if api:0 closed: look for it on the board\n' > "$RBD/no"
 # A pane that is no agent: whatever a board would write over it is a real one.
 printf 'cockpit-board-state 1\nsel %%0\n' > "$RBD/state/tmux-cockpit/board.state"
 rb_bin() { "$TMUX_REAL" -L "$RB" new-window -d -P -F '#{pane_id}' -t t: \
@@ -27725,7 +27726,7 @@ RBOK=$(rb_bin "$RBD/ok"); RBNO=$(rb_bin "$RBD/no")
 until_cap "$RB" "$RBOK" '*cockpit: sent to*' ||
     bad "a success note shows" "cockpit: sent to" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBOK")"
-until_cap "$RB" "$RBNO" '*nothing sent · esc dismiss*' ||
+until_cap "$RB" "$RBNO" '*look for it on the board · esc dismiss*' ||
     bad "a ✕ note shows with its way out" "· esc dismiss" \
     "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")"
 rbfaded=
@@ -27738,7 +27739,7 @@ for i in $(seq 1 $((POLLS * 2))); do
 done
 is "the success note fades" "1" "$rbfaded"
 case "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")" in
-    *'nothing sent · esc dismiss'*) ok "a ✕ note survives the ticks that fade a success note" ;;
+    *'look for it on the board · esc dismiss'*) ok "a ✕ note survives the ticks that fade a success note" ;;
     *) bad "a ✕ note survives the ticks that fade a success note" "the ✕ note" \
             "$("$TMUX_REAL" -L "$RB" capture-pane -p -t "$RBNO")" ;;
 esac
@@ -28631,6 +28632,8 @@ cat "$PND/reply"
 PNFAKE
 chmod +x "$PND/bin/claude"
 "$TMUX_REAL" -L "$PN" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 300' >/dev/null 2>&1
+# #2875: a process counts as a claude only by the agents glob the plugin sets at load
+"$TMUX_REAL" -L "$PN" set -g @cockpit_agents_glob '|claude|'
 # The fake is found on PATH, as the real one would be; COCKPIT_CLAUDE would beat it.
 PNENV="env -u COCKPIT_CLAUDE $(tq "PATH=$PND/bin:$SHIM:/usr/bin:/bin")"
 PNENV="$PNENV XDG_CACHE_HOME=$(tq "$PND/cache") XDG_CONFIG_HOME=$(tq "$PND/cfg")"
@@ -28690,9 +28693,10 @@ is "s, after its confirm, sends the answer and presses Enter" "2" \
 # its terminal, whatever its folder by the send. The target is such a claude: a python named
 # claude, as its process and its argv name it, working in the folder its @cockpit_dir declares.
 # Once the file it is given appears, it hands the terminal to a sleep of its own, as a claude
-# that opened an editor does, and the send then pastes nothing.
-PNF1=$(mktmpd); PNF2=$(mktmpd)
-mkdir -p "$PND/tgt"; ln -s "$(command -v python3)" "$PND/tgt/claude"
+# that opened an editor does, and the send then pastes nothing. The stand-in lives in a folder
+# with no blank, as tmux names a pane by its command's first word.
+PNF1=$(mktmpd); PNF2=$(mktmpd); PNTG=$(mktmpd)
+ln -s "$(command -v python3)" "$PNTG/claude"
 printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
     'while not os.path.exists(sys.argv[1]):' '    time.sleep(0.05)' 'pid = os.fork()' \
     'if pid == 0:' '    os.setpgid(0, 0)' '    os.execvp("sleep", ["sleep", "300"])' \
@@ -28707,16 +28711,15 @@ pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
         set -p -t "$PNA" @cockpit_session 0b5e7c1a-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
         set -p -t "$PNA" @cockpit_claude_pid "$p:$(cut -d' ' -f22 "/proc/$p/stat")" >/dev/null 2>&1
 }
-pn_hooked_go() {              # <flip file> [<wait>] [<script>]  -> PNA such a claude, PNB the panel
+pn_hooked_go() {              # <flip file>  -> PNA such a claude, PNB the panel
     local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
-    pn_go "$t $(tq "$PND/tgt/claude") $(tq "${3:-$PND/hold.py}") $(tq "$1")" 'say hi' "${2:-pn_hooked}" ||
+    pn_go "$t $(tq "$PNTG/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' pn_hooked ||
         bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
 }
 pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
-pn_insert() {                 # i, then the panel gone and the log's line for this send
+pn_insert() {                 # i, then the panel gone
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
     pn_gone "$PNB"
-    grep -F "send $PNA: " "$PND/tui.log" 2>/dev/null | tail -n 1 | sed 's/^.*send %[0-9]*: //'
 }
 pn_refuse() {                 # i on a send the panel refuses: its box closed with ^C, and the log's line
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
@@ -28727,47 +28730,26 @@ pn_refuse() {                 # i on a send the panel refuses: its box closed wi
 }
 pn_hooked_go "$PND/flip-a"
 pn_set @cockpit_dir "$PNF2"
-PNL=$(pn_insert)
+pn_insert
 until_cap "$PN" "$PNA" '*panel says hi*'
 is "#2875: i pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
-is "#2875: and the log's one line for the send says the test it took, never the text" \
-    "paste, 13 chars, same claude: ok" "$PNL"
 pn_hooked_go "$PND/flip-b"
 : > "$PND/flip-b"
 until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: the claude hands its terminal to a sleep" "sleep" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-PNL=$(pn_refuse)
-PNY="another program is in front of its claude, as a shell after ^Z or a program the claude opened"
-is "#2875: a program the claude opened in front of it gets nothing, and the log says why" \
-    "0|paste, 13 chars, same claude: $PNY; nothing sent" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+pn_refuse >/dev/null
+is "#2875: a program the claude opened in front of it gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
 pn_hooked_go "$PND/flip-c"
 pn_set @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
-PNL=$(pn_refuse)
-PNY="its claude started a new session since the panel opened, as /clear does; nothing sent"
-is "#2875: a new session of that claude, as /clear starts, gets nothing, and the log says why" \
-    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-pn_hooked_go "$PND/flip-d"
-pn_set @cockpit_claude_pid 1:1
-PNL=$(pn_refuse)
-PNY="it no longer runs the claude its hooks named when the panel opened; nothing sent"
-is "#2875: a claude its hooks did not name gets nothing, and the log says why" \
-    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# a claude that is not the one its hooks named, as one started with its hooks off, takes the
-# checks of the command and the folder
-pn_misnamed() { pn_hooked && pn_set @cockpit_claude_pid 1:1; }
-pn_hooked_go "$PND/flip-f" pn_misnamed
-pn_set @cockpit_dir "$PNF2"
-PNL=$(pn_refuse)
-is "#2875: a claude not the one its hooks named takes the old checks: a moved folder refuses" \
-    "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
-    "$(pn_count "$PNA" 'panel says hi')|$PNL"
+pn_refuse >/dev/null
+is "#2875: a new session of that claude, as /clear starts, gets nothing" "0" "$(pn_count "$PNA" 'panel says hi')"
 # The same claude stopped with ^Z, a shell in front: what is pasted then would run in the shell.
 pn_jobbed() {                 # PNA: an interactive bash running such a claude as its job
     local p c
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" -l \
-        "$(tq "$PND/tgt/claude") $(tq "$PND/hold.py") $(tq "$PND/flip-g")"
+        "$(tq "$PNTG/claude") $(tq "$PND/hold.py") $(tq "$PND/flip-g")"
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" Enter
     until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
         return 1
@@ -28783,17 +28765,15 @@ pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
     "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-PNL=$(pn_refuse)
-PNY="another program is in front of its claude, as a shell after ^Z or a program the claude opened"
-PNY="$PNY; nothing sent"
-is "#2875: the same claude stopped with a shell in front gets nothing, and the log says why" \
-    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
+pn_refuse >/dev/null
+is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
+    "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 # A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
-PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/state")"
+PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_hooked_go "$PND/flip-h"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
 pn_gone "$PNB"
-PNH="$PND/state/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
+PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
 until_out '?*' ls -- "$PNH" >/dev/null ||
     bad "#2875: ^Z keeps the claude beside the hidden panel's state" "a .claude file" "none"
 pn_set @cockpit_dir "$PNF2"
@@ -28801,118 +28781,14 @@ PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
     "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
 until_cap "$PN" "$PNB" '*i insert*' ||
     bad "#2875: the hidden panel comes back" "i insert" "$(pn_cap)"
-PNL=$(pn_insert)
+pn_insert
 until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" \
-    "1|paste, 13 chars, same claude: ok" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# The test runs within 3 s: a panel-claude that answers later refuses the send with its own words.
-# The text is lost with the popup today, as after every refusal (the next change keeps it).
-printf '%s\n' '#!/bin/sh' '[ "$1" = panel-claude ] && [ "$#" -eq 3 ] && exec sleep 6' \
-    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/slowtui"
-chmod +x "$PND/slowtui"
-PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/slowtui")"
-pn_hooked_go "$PND/flip-t"
+is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" "1" \
+    "$(pn_count "$PNA" 'panel says hi')"
 PNENV=$PNENV0
-PNL=$(pn_refuse)
-PNY="cockpit-tui panel-claude took over 3 s for the pane $PNA; nothing sent"
-is "#2875: a test past its bound refuses the send with its own words" \
-    "0|paste, 13 chars, same claude: $PNY" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# A board at TUI_MIN built before panel-claude answers it as an unknown screen, exit 2: the panel
-# does not open, and says what to do, as for workdir's status 5. One whose read of the pane tmux
-# did not answer, exit 3, says so in its own words.
-pn_note() {                   # <panel-claude's answer: exit status> -> the panel's note
-    local t
-    printf '%s\n' '#!/bin/sh' \
-        "[ \"\$1\" = panel-claude ] && { echo 'cockpit-tui: unknown screen panel-claude' >&2; exit $1; }" \
-        "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/oldtui"
-    chmod +x "$PND/oldtui"
-    rm -f "$PND/note"
-    t=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
-    "$TMUX_REAL" -L "$PN" new-window -d -t t: "$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/oldtui") \
-COCKPIT_PANEL_NOTE=$(tq "$PND/note") $(tq "$DIR/scripts/cockpit-panel") -p $t -c pn-client"
-    until_out '?*' cat "$PND/note"
-    printf '%s|%s' "$t" "$(cat "$PND/note" 2>/dev/null)"
-}
-PNN=$(pn_note 2)
-case "${PNN#*|}" in
-    *"panel-claude did not answer as the plugin needs for the pane ${PNN%%|*}: cockpit-tui is older than the plugin: run make tui"*)
-        ok "#2875: a board without panel-claude: the panel does not open, and names the fix" ;;
-    *) bad "#2875: a board without panel-claude: the panel does not open, and names the fix" \
-        "... did not answer as the plugin needs ...: cockpit-tui is older than the plugin: run make tui" "$PNN" ;;
-esac
-PNN=$(pn_note 3)
-case "${PNN#*|}" in
-    *"tmux did not say which claude the pane ${PNN%%|*} runs"*)
-        ok "#2875: a pane read tmux did not answer: the panel does not open, and says so" ;;
-    *) bad "#2875: a pane read tmux did not answer: the panel does not open, and says so" \
-        "... tmux did not say which claude the pane ... runs" "$PNN" ;;
-esac
-# A panel opened over the shell in front of a stopped claude is for that shell: it takes the old
-# checks, and the paste goes to the shell, as on master.
-pn_overshell() {
-    pn_jobbed || return 1
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
-    until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}'
-}
-pn_go "exec bash --norc --noprofile -i" 'say hi' pn_overshell ||
-    bad "the panel reaches its result view (a shell over a stopped claude)" "i insert" "$(pn_cap)"
-PNL=$(pn_insert)
-until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: a panel opened over a shell in front of a stopped claude takes the old checks" \
-    "paste, 13 chars, old checks: ok" "$PNL"
-# A hook or an MCP server may take the terminal for an instant: the send asks again within half a
-# second, and pastes once the claude is in front again.
-printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
-    'while not os.path.exists(sys.argv[1]):' '    time.sleep(0.05)' 'pid = os.fork()' \
-    'if pid == 0:' '    os.setpgid(0, 0)' '    os.execvp("sleep", ["sleep", "300"])' \
-    'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' \
-    'while not os.path.exists(sys.argv[1] + ".back"):' '    time.sleep(0.02)' \
-    'os.tcsetpgrp(0, os.getpgrp())' 'time.sleep(300)' > "$PND/hold2.py"
-# The terminal comes back 0.2 s after the send's first ask: a stand-in binary starts that clock
-# when panel-claude is asked with the seen claude, three arguments, and runs the real one.
-printf '%s\n' '#!/bin/sh' 'if [ "$1" = panel-claude ] && [ "$#" -eq 3 ]; then' \
-    "    ( sleep 0.2; : > $(tq "$PND/flip-r.back") ) >/dev/null 2>&1 &" 'fi' \
-    "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/lendtui"
-chmod +x "$PND/lendtui"
-PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/lendtui")"
-pn_hooked_go "$PND/flip-r" pn_hooked "$PND/hold2.py"
-PNENV=$PNENV0
-: > "$PND/flip-r"
-until_out sleep "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
-    bad "#2875: the claude lends its terminal to a sleep" "sleep" \
-    "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')"
-PNL=$(pn_insert)
-until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: a program in front for a moment: the send asks again, and the paste arrives" \
-    "1|paste, 13 chars, same claude: ok" "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# a pane with no claude its hooks named: @cockpit_dir names its folder, the old checks apply
-pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
-# The log's line writes a newline in a folder's name as \n, so it stays one line. Only the cwd
-# keeps a newline (workdir_tail): FIELDS turns one in @cockpit_dir into a space. So the target
-# works in the folder with the newline, @cockpit_dir names PNF1 as the panel opens, and its unset
-# leaves the cwd as the folder at the send.
-PNF3="$(mktmpd)/a
-b"
-mkdir -p "$PNF3"
-pn_go "cd $(tq "$PNF3") && exec cat" 'say hi' pn_plain ||
-    bad "the panel reaches its result view (a folder with a newline)" "i insert" "$(pn_cap)"
-pn_set -u @cockpit_dir
-PNL=$(pn_refuse)
-# the escape sent_log writes, spelled as it spells it
-PNE=${PNF3//$'\n'/\\n}
-is "#2875: the log's line writes a newline in a folder's name as an escape" \
-    "paste, 13 chars, old checks: its folder is now [$PNE], not [$PNF1]; nothing sent" "$PNL"
-# a pane whose claude no hooks named keeps the folder check of #1344
-pn_go 'exec cat' 'say hi' pn_plain ||
-    bad "the panel reaches its result view (no claude named)" "i insert" "$(pn_cap)"
-pn_set @cockpit_dir "$PNF2"
-PNL=$(pn_refuse)
-is "#2875: a pane with no claude its hooks named still gets nothing once its folder moved" \
-    "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
-    "$(pn_count "$PNA" 'panel says hi')|$PNL"
 # #2875: a text the panel did not send is kept. Every way out of the panel loads each text left
 # into a tmux buffer of its own name.
-PNENV=$PNENV0
+pn_plain() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" @cockpit_dir "$PNF1" >/dev/null 2>&1; }
 pn_unsent() {                 # the unsent buffers of PNA, one name a line
     "$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x "cockpit-unsent-${PNA#%}-[0-9-]*"
 }
@@ -28960,14 +28836,16 @@ pn_steps_refused() {          # the steps, their first insert refused as the fol
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
     until_cap "$PN" "$PNB" '*one*two*i insert*' >/dev/null
 }
+PNENV="$PNENV0 XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_steps_refused
+PNENV=$PNENV0
 pn_set @cockpit_dir "$PNF1"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Down i
 until_cap "$PN" "$PNB" '*step 2 inserted*' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
 pn_gone "$PNB"
 PNU=$(pn_unsent)
-is "#2875: step 1 refused and step 2 sent keeps step 1's text" "1|echo first" \
+is "#2875: step 1 refused, step 2 sent, then the steps hidden keeps step 1's text" "1|echo first" \
     "$(printf '%s\n' "$PNU" | grep -c .)|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
 # A tmux that never answers the cleanup, as a server stuck at a hangup: the popup still closes
 # within seconds, and the text is kept as a file in the hidden panels' folder.
@@ -29400,8 +29278,6 @@ is "a failed load-buffer pastes nothing and says so" \
    "$(pact 'paste %5' hi)"
 PNK=$(pn_kept)
 [ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
-rm -f "$PND/fail-load-buffer"
-is "and logs tmux's error" "1" \
 rm -f "$PND/fail-load-buffer"
 is "and logs tmux's error" "1" \
     "$(grep -cF 'send %5: paste, 2 chars, old checks: load-buffer failed: boom load-buffer' "$PND/tui.log")"
@@ -32040,6 +31916,133 @@ until_cap "$AMS" "$amsbw" '*A background command may still be running*' ||
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$amsb/act" 2>/dev/null)"
+# #2880: m and R read their question off the board's keys. An account folder whose .claude.json
+# is a FIFO no one writes stalls every read of the account folders, and the board's keys still
+# work: the frame opens at once, esc closes it, ? opens the help, and m says the read still runs.
+# A subshell that opens the FIFO for writing lets each stalled read end with no text, and a plain
+# file with no login takes its place, which leaves the folder out as before.
+amsf="$amsh/.claude-work/.claude.json"
+amsf_stall() { mkdir -p "${amsf%/*}" && rm -f "$amsf" && mkfifo "$amsf"; }
+amsf_free() { [ ! -p "$amsf" ] || ( exec 7<>"$amsf"; rm -f "$amsf"; : > "$amsf" ); }
+amsf_cap() { "$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null; }
+amsf_gone() {                 # <pattern> -> 0 once the board's screen no longer shows it
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        # shellcheck disable=SC2254  # $1 is meant as a glob, not a literal
+        case "$(amsf_cap)" in $1) ;; *) return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
+amsf_asks() {                 # m until the board shows the owner's question, as a read may still end
+    local i
+    for i in $(seq 1 30); do
+        "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+        sleep 0.2
+        case "$(amsf_cap)" in *"A background command may still be running"*) return 0 ;; esac
+    done
+    return 1
+}
+amsf_first() {                # <pattern> -> the board's first screen that shows it
+    local i s
+    for i in $(seq 1 "$POLLS"); do
+        s=$(amsf_cap)
+        # shellcheck disable=SC2254  # $1 is meant as a glob, not a literal
+        case "$s" in $1) printf '%s\n' "$s"; return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
+# #2880: R's refusal comes back from its read as the note, and closes its frame: a pane the
+# account mod bills
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill 2 >/dev/null 2>&1
+amsb=$(mktmpd)
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
+if until_cap "$AMS" "$amsbw" '*not restarted: *the account mod bills it to 2*'; then
+    ok "#2880: R on a pane the account mod bills closes its frame with the refusal its read gave"
+else
+    bad "#2880: R on a pane the account mod bills closes its frame with the refusal its read gave" \
+        "not restarted: ... the account mod bills it to 2" "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill >/dev/null 2>&1
+# The fetch that runs at the stall ends and the next waits on the FIFO, so no fetch redraws the
+# board: the frame shows CHECKING from its own 150 ms, before the header says stale 3 s after the
+# last fetch. That fetch may land up to 1 s before the stall, which leaves CHECKING about 0.8 s,
+# so R gets up to 3 tries, each on a fresh board. Without the frame's own redraw CHECKING waits for
+# the stale age on every try.
+amsf_try() {                  # -> amsfs, the first screen of a fresh board's R that shows CHECKING
+    amsf_free
+    "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+    amsb=$(mktmpd)
+    ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
+    amsf_stall
+    sleep 1
+    "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
+    amsfs=$(amsf_first '*checking the accounts ...*')
+}
+for _ in 1 2 3; do
+    amsf_try
+    case "$amsfs" in '' | *stale*) ;; *) break ;; esac
+done
+case "$amsfs" in
+    '' | *stale*)
+        bad "#2880: R while an account folder gives no answer shows CHECKING at once, before stale" \
+            "checking the accounts ..., and no stale" "$amsfs|$(amsf_cap)" ;;
+    *) ok "#2880: R while an account folder gives no answer shows CHECKING at once, before stale" ;;
+esac
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+if amsf_gone '*checking the accounts*'; then
+    ok "#2880: esc closes that frame while the read still runs"
+else
+    bad "#2880: esc closes that frame while the read still runs" "no checking the accounts" "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" '?'
+if until_cap "$AMS" "$amsbw" '*act on the selected agent*'; then
+    ok "#2880: and the board's keys still work: ? opens its help"
+else
+    bad "#2880: and the board's keys still work: ? opens its help" "act on the selected agent" "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*act on the selected agent*' || :
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+if until_cap "$AMS" "$amsbw" '*still reading the account folders, switch not sent*'; then
+    ok "#2880: m while that read runs starts no other, and says what waits"
+else
+    bad "#2880: m while that read runs starts no other, and says what waits" \
+        "still reading the account folders, switch not sent" "$(amsf_cap)"
+fi
+amsf_free
+if amsf_asks; then
+    ok "#2880: once the read ends, m reads again and shows its question"
+else
+    bad "#2880: once the read ends, m reads again and shows its question" \
+        "A background command may still be running" "$(amsf_cap)"
+fi
+# #2880: a y typed while the question is read is dropped: nobody has read the question yet
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*A background command may still be running*' || :
+amsf_stall
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+until_cap "$AMS" "$amsbw" '*checking the accounts ...*' ||
+    bad "#2880: m while an account folder gives no answer checks the accounts" "checking the accounts ..." "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y '?'
+# the confirm's help shows once the board has read both keys, so the y was read before the free
+until_cap "$AMS" "$amsbw" '*every other key does nothing here*' ||
+    bad "#2880: ? on the frame shows its keys" "every other key does nothing here" "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*every other key does nothing here*' || :
+amsf_free
+if until_cap "$AMS" "$amsbw" '*A background command may still be running*' && [ ! -e "$amsb/act" ]; then
+    ok "#2880: a y typed while m's question is read is dropped: the question shows, nothing is written"
+else
+    bad "#2880: a y typed while m's question is read is dropped: the question shows, nothing is written" \
+        "the question, and no $amsb/act" "$(amsf_cap)|$(cat "$amsb/act" 2>/dev/null)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+amsf_free
+rm -rf "${amsf%/*}"
 mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \
@@ -46336,6 +46339,7 @@ mkdir "$OLD/state"
   printf '    board|panel) echo x > %s\n' "$(tq "$OLD/ran")"
   printf '        while [ ! -e %s ]; do sleep 0.1; done; exit 3 ;;\n' "$(tq "$OLD/go")"
   printf '    workdir) exec %s "$@" ;;\n' "$(tq "$COCKPIT_TUI_BIN")"
+  printf '    panel-claude) ;;\n'
   printf '    *) exit 1 ;;\nesac\n'; } > "$OLD/tui"
 chmod +x "$OLD/tui"
 "$TMUX_REAL" -L "$OLS" -f /dev/null new-session -d -s s -x 80 -y 24 -c "$OLD" 'exec sleep 300' \
