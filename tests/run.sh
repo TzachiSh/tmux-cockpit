@@ -30924,11 +30924,11 @@ mv "$amstok" "$amstok.away"
 amsb=$(mktmpd)
 ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
-if until_cap "$AMS" "$amsbw" '*Unsent text and a background*'; then
+if until_cap "$AMS" "$amsbw" '*Unsent text may be lost, and Claude would lose track*'; then
     ok "#2673: m on a restart whose draft mark reads 1 names the unsent text and the background command"
 else
     bad "#2673: m on a restart whose draft mark reads 1 names the unsent text and the background command" \
-        "Unsent text and a background" \
+        "Unsent text may be lost, and Claude would lose track" \
         "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
 fi
 "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" \; set -p -t "$amsp" @cockpit_draft "0 $(ams_proc)" >/dev/null 2>&1

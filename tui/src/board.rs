@@ -3685,7 +3685,9 @@ pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl
     }
     let ask = match (doubt, draft) {
         (true, Draft::Empty) => "A background command may still be running. Claude would lose track of it. Restart anyway?",
-        (true, _) => "Unsent text and a background command may be lost. Restart?",
+        (true, _) => {
+            "Unsent text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?"
+        }
         (false, Draft::Typed) => "Unsent text in its prompt box would be lost. Restart anyway?",
         (false, _) => "It may have unsent text in its prompt box. Restart anyway?",
     };

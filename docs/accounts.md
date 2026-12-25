@@ -305,7 +305,8 @@ nothing. It asks the same way when a restart could lose text typed in the prompt
 mark (below) reads `1`, and `It may have unsent text in its prompt box. Restart anyway?` when it
 names another claude or there is none, as on a claude without the account mod, which is so asked
 about on every restart. With a background command that may still run as well, it asks `Unsent text
-and a background command may be lost. Restart?`. Without `--yes` the switch by hand refuses with
+may be lost, and Claude would lose track of a background command that may still be running.
+Restart anyway?`. Without `--yes` the switch by hand refuses with
 `%N was not restarted: a prompt is being typed in it, and a restart loses any unsent text: pass
 --yes to restart it anyway`, before it asks claude for a login, and its restart then runs only while
 the mark still reads `0`, read in the restart's own tmux call as auto mode's is.

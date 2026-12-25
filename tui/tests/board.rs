@@ -2495,7 +2495,37 @@ const SWITCH_ASK: &str = "A background command may still be running. Claude woul
 /// background command that may still run.
 const UNSENT_ASK: &str = "Unsent text in its prompt box would be lost. Restart anyway?";
 const MAYBE_ASK: &str = "It may have unsent text in its prompt box. Restart anyway?";
-const BOTH_ASK: &str = "Unsent text and a background command may be lost. Restart?";
+const BOTH_ASK: &str =
+    "Unsent text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?";
+
+/// #2673: `m`'s question with unsent text and a background command wraps to three lines and
+/// shows whole at 76 columns, at the 8-row floor too, where the card fills the body.
+#[test]
+fn the_unsent_and_background_question_shows_whole_at_76_columns() {
+    let th = Theme::fixed();
+    let ps = named();
+    let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
+    let c = board::Confirm {
+        id: "%3".into(),
+        verb: "switch",
+        yes: "switch",
+        title: "switch api:0 · server".into(),
+        ask: BOTH_ASK.into(),
+        expect: None,
+    };
+    let lines = [
+        "Unsent text may be lost, and Claude would lose track of a",
+        "background command that may still be running. Restart",
+        "anyway?",
+    ];
+    for h in [8u16, 24] {
+        let v = confirm_view(&ps, &th, &nav, &c);
+        let out = draw(76, h, |f| board::render(f, f.area(), &v));
+        for line in lines {
+            assert!(out.contains(line), "{h} rows: {line:?}\n{out}");
+        }
+    }
+}
 
 /// #1984: `m` is not offered on a claude whose background subagents still run, which a restart
 /// would end, by the rule the badge counts running ones by: a subagent file that says one runs,
