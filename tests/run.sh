@@ -28802,6 +28802,29 @@ PNENV=$PNENV0
 pn_gone "$PNB"
 is "#2875: steps hidden after a refused step leave no buffer" "0" \
     "$("$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -cx "cockpit-unsent-${PNA#%}-[0-9]*")"
+# A tmux that never answers the cleanup's load, as a server stuck at a hangup: the cleanup gives up
+# within its 2 s bound, and the text stays the private folder's one file, its path in the log.
+mkdir -p "$PND/hangbin"
+printf '%s\n' '#!/bin/sh' 'case "$1 $*" in load-buffer*cockpit-unsent-*) exec sleep 8 ;; esac' \
+    "exec $(tq "$SHIM/tmux") \"\$@\"" > "$PND/hangbin/tmux"
+chmod +x "$PND/hangbin/tmux"
+PNENV="$PNENV0 $(tq "PATH=$PND/hangbin:$PND/bin:$SHIM:/usr/bin:/bin")"
+pn_steps_refused
+PNENV=$PNENV0
+PNT0=${EPOCHREALTIME/./}
+"$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
+PNK=''
+for _ in $(seq 1 60); do
+    PNK=$(sed -n "s/^.*the refused send to $PNA: tmux did not take its text, kept in //p" "$PND/tui.log")
+    [ -n "$PNK" ] && break
+    sleep 0.1
+done
+PNT1=${EPOCHREALTIME/./}
+is "#2875: a tmux silent at the hangup holds the cleanup at most its bound, and the text stays a file" \
+    "fast|echo first|600|unsent" \
+    "$([ -n "$PNK" ] && [ $(( (PNT1 - PNT0) / 1000 )) -lt 4000 ] && echo fast)|$(cat -- "${PNK:-none}" 2>/dev/null)|$(
+        stat -c %a -- "${PNK:-none}" 2>/dev/null)|$(ls -A -- "${PNK%/*}" 2>/dev/null)"
+[ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
 
 # A target that turns bracketed paste on shows the markers through the tty's
 # echo, so one paste carrying both lines is visible as one 200~ ... 201~ pair.
