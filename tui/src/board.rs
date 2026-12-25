@@ -4,7 +4,7 @@
 use crate::ask::popup::{Popup, Step};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
-use crate::data::{Allowance, Fleet, Pane, ReadFail, State, Window, fmt_dur, hash_rows, list_fleet, log};
+use crate::data::{Allowance, Asker, Fleet, Pane, ReadFail, State, Verdict, Window, fmt_dur, hash_rows, list_fleet, log};
 use crate::panel::view::wrap;
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
@@ -3583,8 +3583,9 @@ pub struct Extra {
     pub help: &'static str,
     /// the action line's verb, `[a-z]+` as `cockpit-board` checks it
     pub verb: &'static str,
-    /// the question naming the target; `None` writes the action at once
-    pub confirm: Option<fn(&Pane) -> String>,
+    /// the question naming the target, the one place each key's question lives; `None` writes
+    /// the action at once
+    pub confirm: fn(&Pane) -> Option<String>,
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
     pub expect: Option<fn(&Pane) -> String>,
     /// what `expect` holds, for the note when it is empty
@@ -3606,7 +3607,7 @@ pub static EXTRAS: &[Extra] = &[
         help: "kill its pane, after a confirm; on an ended agent, close the pane",
         verb: "kill",
         // #301: the pane dies, never the window, so the question names the pane, by its label (#1407)
-        confirm: Some(|p| format!("kill pane {}?", p.full_label().spelled("·"))),
+        confirm: |p| Some(format!("kill pane {}?", p.full_label().spelled("·"))),
         // `%N @W`: ids, never the name, as agent windows tend to share one
         // (`claude`). The pane must still be in the window the person saw; and
         // a wrapper from before #301, which kills the window, reads no `@W` here
@@ -3627,7 +3628,7 @@ pub static EXTRAS: &[Extra] = &[
         label: "resume",
         help: "on an ended agent: claude --resume its session in a new pane",
         verb: "resume",
-        confirm: None,
+        confirm: |_| None,
         // the session the row showed; the wrapper resumes only if the pane holds it still
         expect: Some(|p| p.sess.clone()),
         checks: "session id",
@@ -3639,13 +3640,13 @@ pub static EXTRAS: &[Extra] = &[
         label: "switch",
         help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
-        confirm: None,
+        confirm: switch_ask,
         // the account the tile showed: `accounts switch --seen` leaves a pane that has moved off it
         // since, as after a switch tmux answered late (#2695), and reads its state and pool again
         expect: Some(|p| p.account.clone().unwrap_or_default()),
         checks: "account",
         offered: switchable,
-        not_here: "switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running",
+        not_here: "switch needs a claude with no turn or background work running",
     },
 ];
 
@@ -3655,11 +3656,26 @@ pub fn resumable(p: &Pane) -> bool {
     p.ended && p.job.is_empty() && is_session_id(&p.sess)
 }
 
-/// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) whose hooks
-/// say its turn is over and none of whose background subagents runs (#1984), [`Pane::turn_over`],
-/// the one rule `accounts switch` moves a pane by.
+/// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) that
+/// [`Pane::busy`] does not hold for a person (#2671), the one rule `accounts switch` moves a pane
+/// by: free, or doubted, which [`switch_ask`] asks about.
 pub fn switchable(p: &Pane) -> bool {
-    crate::data::agentid::is_claude(&p.cmd, true) && p.turn_over()
+    crate::data::agentid::is_claude(&p.cmd, true) && !matches!(p.busy(Asker::Person { yes: false }), Verdict::Busy(_))
+}
+
+/// #2671: `m`'s confirm: [`ask_before_restart`] with the switch's own first pick for the pane
+/// ([`crate::fleet::restarts`]), read only for a claude it doubts.
+pub fn switch_ask(p: &Pane) -> Option<String> {
+    ask_before_restart(p, || crate::fleet::restarts(&p.id))
+}
+
+/// #2671: `m`'s question, the owner's words (2026-12-24), for a claude [`Pane::busy`] doubts, as a
+/// background command of it may still run, when `restarts` says the switch would restart it. A
+/// switch through the account mod ends nothing and asks nothing. A yes passes `--yes` to
+/// `accounts switch` ([`Exit::confirmed`]).
+pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool) -> Option<String> {
+    let asks = matches!(p.busy(Asker::Person { yes: false }), Verdict::Ask(_)) && restarts();
+    asks.then(|| "A background command may still be running. Claude would lose track of it. Restart anyway?".to_string())
 }
 
 /// A Claude session id as the hooks publish it: a UUID, lowercase hex in
@@ -3698,6 +3714,8 @@ pub fn refused(e: &Extra, p: &Pane) -> Option<String> {
 pub struct Exit {
     pub line: String,
     pub expect: Option<String>,
+    /// #2671: the person said yes to the action's confirm, which `$COCKPIT_ACTION.yes` carries
+    pub confirmed: bool,
 }
 
 /// A confirm that is open: the action it writes on `y` and what it says.
@@ -3730,7 +3748,7 @@ impl Confirm {
                 }
                 format!("{} · {}", e.label, name.spelled("·"))
             },
-            ask: (e.confirm?)(p),
+            ask: (e.confirm)(p)?,
             expect: e.expect.map(|f| f(p)),
         })
     }
@@ -3739,6 +3757,7 @@ impl Confirm {
         Exit {
             line: format!("{} {}", self.verb, self.id),
             expect: self.expect.clone(),
+            confirmed: true,
         }
     }
 }
@@ -3748,6 +3767,7 @@ pub fn at_once(e: &Extra, p: &Pane) -> Exit {
     Exit {
         line: format!("{} {}", e.verb, p.id),
         expect: e.expect.map(|f| f(p)),
+        confirmed: false,
     }
 }
 
@@ -4471,7 +4491,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // #291: the read's last outcome, so a tick is logged when it changes
     let mut last_ok = None::<bool>;
     let (mut dirty, mut draw_fails) = (true, 0u8);
-    let (mut action_line, mut expect) = (None, None::<String>);
+    let (mut action_line, mut expect, mut confirmed) = (None, None::<String>, false);
     let mut confirm: Option<Confirm> = None;
     let area = |s: ratatui::layout::Size| Rect::new(0, 0, s.width, s.height);
 
@@ -4729,7 +4749,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(Answer::Yes) if too_small(here) => {}
                 Some(Answer::Yes) => {
                     let e = c.exit();
-                    (action_line, expect) = (Some(e.line), e.expect);
+                    (action_line, expect, confirmed) = (Some(e.line), e.expect, e.confirmed);
                     break;
                 }
                 Some(Answer::Back) => {
@@ -4852,7 +4872,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 confirm = Confirm::open(e, p);
                 if confirm.is_none() {
                     let x = at_once(e, p);
-                    (action_line, expect) = (Some(x.line), x.expect);
+                    (action_line, expect, confirmed) = (Some(x.line), x.expect, x.confirmed);
                     break;
                 }
             }
@@ -4934,7 +4954,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             crate::out::err_line(format_args!("cockpit-tui: cannot write {}: {e}", p.display()));
         }
     }
-    action_line.map(|line| Exit { line, expect })
+    action_line.map(|line| Exit { line, expect, confirmed })
 }
 
 #[cfg(test)]
