@@ -81,9 +81,10 @@ another key amends this table.
   never-list and the facts.
 - Tags show as plain text in Claude Code's own dialog too.
 - The ask popup takes a well-formed tag out of the question's text. Under the text, after the
-  line `tags are the agent's own, not checked`, it puts one dim line in the tag's own values: `agent says this is: merge PR <n>`, `agent says this is: clean up
-  lane <branch>` or `agent says this is: continue the queue`. The line claims nothing the cockpit
-  checked. A tag that is not well formed stays in the text as written, with no line.
+  line `tags are the agent's own, not checked`, it puts one dim line in the tag's own values:
+  `agent says this is: merge PR <n>`, `agent says this is: clean up lane <branch>` or
+  `agent says this is: continue the queue`. The line claims nothing the cockpit checked. A tag
+  that is not well formed stays in the text as written, with no line.
 
 An example option and question:
 
