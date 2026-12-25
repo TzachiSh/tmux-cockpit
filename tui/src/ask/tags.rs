@@ -12,6 +12,12 @@
 //! stays in the text, moved after the rest with one space before it, and the last well-formed one
 //! is read into `qty`. The popup takes it out of the text only where it draws its bar. A `qty` is
 //! a name, one space, then the number and the unit with nothing between them.
+//!
+//! The action tag (#1506, docs/ask.md "The action tag") ends a question's text: one group,
+//! `[cockpit: <action> <key>=<value> ...]`, as strict as the option tags, with exactly the keys
+//! its action takes. One that is not well formed stays in the text.
+
+use crate::ask::rules::ActionKind;
 
 /// The length in eighths of a cell of the largest bar: 10 cells.
 pub const BAR_MAX: u16 = 80;
@@ -176,6 +182,57 @@ pub fn bars(qtys: &[Option<&Qty>]) -> Option<Vec<u16>> {
         }
     };
     Some(qtys.iter().map(|q| eighths(q.value)).collect())
+}
+
+/// What a question's action tag names: the action and its keys, as the tag wrote them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub kind: ActionKind,
+    pub args: Vec<(String, String)>,
+}
+
+/// The question's text before its action tag, trimmed of trailing spaces and line breaks, and
+/// the action. A group that is not a well-formed action tag stays in the text, with no action.
+pub fn question_action(text: &str) -> (String, Option<Action>) {
+    let rest = text.trim_end_matches(GAP);
+    let tagged = rest.strip_suffix(']').and_then(|r| {
+        let open = r.rfind('[')?;
+        if open > 0 && !r[..open].ends_with(GAP) {
+            return None;
+        }
+        let a = action(r[open + 1..].strip_prefix("cockpit: ")?)?;
+        Some((r[..open].trim_end_matches(GAP), a))
+    });
+    match tagged {
+        Some((before, a)) => (before.to_string(), Some(a)),
+        None => (rest.to_string(), None),
+    }
+}
+
+/// An action tag's inside after `cockpit: `: the action, then its keys one space apart, exactly
+/// the ones it takes: `pr=<digits>` for `merge`, `branch=<value>` for `cleanup-lane`, none for
+/// `continue-queue`.
+fn action(inner: &str) -> Option<Action> {
+    let mut words = inner.split(' ');
+    let kind = ActionKind::from_name(words.next()?)?;
+    let args: Vec<(String, String)> = words.map(arg).collect::<Option<_>>()?;
+    let keys: Vec<&str> = args.iter().map(|(k, _)| k.as_str()).collect();
+    let fits = match kind {
+        ActionKind::Merge => keys == ["pr"] && args[0].1.bytes().all(|b| b.is_ascii_digit()),
+        ActionKind::CleanupLane => keys == ["branch"],
+        ActionKind::ContinueQueue => keys.is_empty(),
+    };
+    fits.then_some(Action { kind, args })
+}
+
+/// One `<key>=<value>`: `<key>` is `[a-z][a-z0-9_]*`, `<value>` `[A-Za-z0-9._/#-]+`.
+fn arg(word: &str) -> Option<(String, String)> {
+    let (key, value) = word.split_once('=')?;
+    let mut chars = key.chars();
+    let named =
+        chars.next().is_some_and(|c| c.is_ascii_lowercase()) && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    let valued = !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || "._/#-".contains(c));
+    (named && valued).then(|| (key.to_string(), value.to_string()))
 }
 
 #[cfg(test)]
@@ -702,5 +759,92 @@ mod tests {
     fn all_zeros_give_no_bars() {
         let (a, b) = (q("size", "0", "kb"), q("size", "0", "kb"));
         assert_eq!(bars(&[Some(&a), Some(&b)]), None);
+    }
+
+    fn act(kind: ActionKind, args: &[(&str, &str)]) -> Option<Action> {
+        Some(Action {
+            kind,
+            args: args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        })
+    }
+
+    /// #1506: each action's tag is read off the end of the question's text, and the text
+    /// before it is kept.
+    #[test]
+    fn each_action_tag_is_read() {
+        let rows = [
+            ("[cockpit: merge pr=1234]", act(ActionKind::Merge, &[("pr", "1234")])),
+            (
+                "[cockpit: cleanup-lane branch=fix/a_b-1.2#3]",
+                act(ActionKind::CleanupLane, &[("branch", "fix/a_b-1.2#3")]),
+            ),
+            ("[cockpit: continue-queue]", act(ActionKind::ContinueQueue, &[])),
+        ];
+        for (tag, want) in rows {
+            let t = format!("Go on? {tag}");
+            assert_eq!(question_action(&t), ("Go on?".to_string(), want), "{t}");
+        }
+    }
+
+    /// #1506: a group that is not a well-formed action tag stays in the text, with no action.
+    #[test]
+    fn a_malformed_action_tag_stays_text() {
+        for bad in [
+            "[cockpit: deploy pr=1]",
+            "[cockpit: merge]",
+            "[cockpit: merge pr=12 pr=13]",
+            "[cockpit: merge branch=x]",
+            "[cockpit: merge pr=12 branch=x]",
+            "[cockpit: merge pr=1a]",
+            "[cockpit: merge pr=]",
+            "[cockpit: merge PR=1]",
+            "[cockpit: Merge pr=1]",
+            "[cockpit: merge pr=1=2]",
+            "[cockpit: cleanup-lane]",
+            "[cockpit: cleanup-lane branch=a$b]",
+            "[cockpit: cleanup-lane branch=a b]",
+            "[cockpit: cleanup-lane 1x=a]",
+            "[cockpit: continue-queue x=1]",
+            "[cockpit:merge pr=1]",
+            "[cockpit:  merge pr=1]",
+            "[cockpit: merge  pr=1]",
+            "[cockpit: merge pr=1 ]",
+            "[ cockpit: merge pr=1]",
+            "[Cockpit: merge pr=1]",
+            "[cockpit merge pr=1]",
+        ] {
+            let t = format!("Go on? {bad}");
+            assert_eq!(question_action(&t), (t.clone(), None), "{t}");
+        }
+    }
+
+    /// #1506: a tag glued to the word before it, or in the middle of the text, stays text.
+    #[test]
+    fn an_action_tag_not_at_the_end_stays_text() {
+        for t in [
+            "Go on?[cockpit: merge pr=1]",
+            "Go [cockpit: merge pr=1] on?",
+            "[cockpit: merge pr=1]x",
+        ] {
+            assert_eq!(question_action(t), (t.to_string(), None), "{t:?}");
+        }
+    }
+
+    /// #1506: a line break before the tag, or spaces and line breaks after it, are not text.
+    #[test]
+    fn an_action_tag_after_a_line_break_is_read() {
+        let want = act(ActionKind::Merge, &[("pr", "7")]);
+        for t in [
+            "Merge it?\n[cockpit: merge pr=7]",
+            "Merge it? [cockpit: merge pr=7] \n",
+            "Merge it?\n\n[cockpit: merge pr=7]",
+        ] {
+            assert_eq!(question_action(t), ("Merge it?".to_string(), want.clone()), "{t:?}");
+        }
+        assert_eq!(
+            question_action("[cockpit: continue-queue]"),
+            (String::new(), act(ActionKind::ContinueQueue, &[]))
+        );
+        assert_eq!(question_action("No tag here  \n"), ("No tag here".to_string(), None));
     }
 }
