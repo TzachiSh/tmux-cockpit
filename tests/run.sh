@@ -3278,7 +3278,9 @@ echo "== R on a session header restarts its idle claudes, and leaves a busy one 
 # typed text. The claude a restart starts, COCKPIT_CLAUDE, writes its arguments and the new
 # claude's mark, as its SessionStart would, and waits. The board opens in a session of its own.
 if need_tmux "R on a session header"; then :; else
-RH="cockpit-rh-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
+# A socket name of its own: the review-gate block above ends a server on cockpit-rh-<pid>, and
+# run.sh alone runs every block in one shell, so a new server there is a second one (#573).
+RH="cockpit-rhr-$$"; SOCKS="$SOCKS $RH"; RHD=$(cd -P "$(mktmpd)" && pwd)
 mkdir -p "$RHD/state" "$RHD/managed" "$RHD/w" "$RHD/.claude-2"
 cp /bin/bash "$RHD/claude"
 printf '%s\n' 'sleep 3600; :' > "$RHD/hold.sh"
