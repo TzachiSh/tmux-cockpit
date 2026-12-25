@@ -614,15 +614,45 @@ fn kept_flags<'a>(p: &'a LayoutPane, argv: Option<&'a [String]>) -> Result<PassA
         .and_then(|pass| with_shell_env(pass, p.shell_env.as_ref(), p.cfg.is_some()))
 }
 
-/// #2671: the flags `cockpit-tui resume restart` passes again to `p`'s claude, and the notes on what
-/// the resume leaves out ([`kept_flags`]). `Err` for a pane that runs no claude, and as
-/// [`kept_flags`] refuses.
-pub(crate) fn resume_flags(p: &LayoutPane) -> Result<(Vec<String>, Vec<String>), String> {
+/// #2671: what `cockpit-tui resume restart` passes again to a pane's claude, and what it leaves out
+/// ([`resume_flags`]).
+pub(crate) struct Resumed {
+    /// the flags passed again
+    pub(crate) args: Vec<String>,
+    /// the notes on all the resume leaves out ([`kept_flags`]), for the line that says it
+    pub(crate) left_out: Vec<String>,
+    /// those of them that change the session: the flags a save leaves out and bypassPermissions
+    /// ([`flags_to_save`]), then one [`env_note`] on the variables that
+    /// [`changes_session`](crate::data::accounts::changes_session) names, of the wrapper's and the
+    /// shell's
+    pub(crate) changes: Vec<String>,
+}
+
+/// #2671: [`Resumed`] of `p`'s claude. `Err` for a pane that runs no claude, and as [`kept_flags`]
+/// refuses.
+pub(crate) fn resume_flags(p: &LayoutPane) -> Result<Resumed, String> {
     let Runs::Claude(argv) = &p.runs else {
         return Err("it runs no claude a save can read".into());
     };
     let pass = kept_flags(p, argv.as_deref())?;
-    Ok((pass.args.iter().map(|a| a.to_string()).collect(), pass.left_out))
+    let mut changes = flags_to_save(argv.as_deref())?.left_out;
+    let mut names: Vec<String> = p
+        .wrapper
+        .iter()
+        .flat_map(|w| w.as_ref().ok())
+        .flat_map(|w| w.env.iter())
+        .chain(p.shell_env.iter().flat_map(|e| e.as_ref().ok()).flatten())
+        .filter(|n| crate::data::accounts::changes_session(n))
+        .cloned()
+        .collect();
+    names.sort();
+    names.dedup();
+    changes.extend(env_note(&names, p.cfg.is_some()));
+    Ok(Resumed {
+        args: pass.args.iter().map(|a| a.to_string()).collect(),
+        left_out: pass.left_out,
+        changes,
+    })
 }
 
 /// #2169: `pass` with the notes on the wrapper the claude ran under, which a resume does not run

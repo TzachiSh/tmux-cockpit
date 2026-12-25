@@ -325,8 +325,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
-        ["switch", pane, rest @ ..] if crate::board::is_pane_id(pane) && switch_flags(rest).is_some() => {
-            let (seen, yes) = switch_flags(rest).unwrap_or_default();
+        ["switch", pane, rest @ ..] if crate::board::is_pane_id(pane) && switch_flags(rest, false).is_some() => {
+            let (seen, yes) = switch_flags(rest, false).unwrap_or_default();
             let extra: Vec<_> = seen.map(|a| crate::data::Seen::Pressed(a.to_string())).into_iter().collect();
             return switch_main(pane, &extra, yes, &managed);
         }
@@ -1116,32 +1116,39 @@ pub(crate) fn restarts(pane: &str) -> bool {
         .is_ok_and(|(_, way)| matches!(way, Way::Restart(_)))
 }
 
-/// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s: `--seen` with
-/// what the board showed, the account for the switch and the session id for the restart, which each
-/// caller checks, then one of `--yes` (text and background), `--yes=text` or `--yes=background`
-/// (#2673), each at most once. `None` for any other words, another `--yes=` value included.
-pub(crate) fn switch_flags<'a>(rest: &[&'a str]) -> Option<(Option<&'a str>, crate::data::Yes)> {
+/// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s: `--seen <account>`,
+/// the switch's alone, which its caller checks, then a plain `--yes` for all of [`Yes`], or any of
+/// `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume restart`'s)
+/// `--yes=dropped`, each at most once and in any order. `None` for any other words, another
+/// `--yes=` value included, and `--yes=dropped` without `dropped`.
+///
+/// [`Yes`]: crate::data::Yes
+pub(crate) fn switch_flags<'a>(rest: &[&'a str], dropped: bool) -> Option<(Option<&'a str>, crate::data::Yes)> {
     use crate::data::Yes;
-    let (seen, yes) = match rest {
-        ["--seen", acct, yes @ ..] => (Some(*acct), yes),
-        yes => (None, yes),
+    let (seen, words) = match rest {
+        ["--seen", acct, words @ ..] => (Some(*acct), words),
+        words => (None, words),
     };
-    let yes = match yes {
-        [] => Yes::default(),
-        ["--yes"] => Yes {
+    if words == ["--yes"] {
+        let all = Yes {
             text: true,
             background: true,
-        },
-        ["--yes=text"] => Yes {
-            text: true,
-            background: false,
-        },
-        ["--yes=background"] => Yes {
-            text: false,
-            background: true,
-        },
-        _ => return None,
-    };
+            dropped: true,
+        };
+        return Some((seen, all));
+    }
+    let mut yes = Yes::default();
+    for w in words {
+        let said = match *w {
+            "--yes=text" => &mut yes.text,
+            "--yes=background" => &mut yes.background,
+            "--yes=dropped" if dropped => &mut yes.dropped,
+            _ => return None,
+        };
+        if std::mem::replace(said, true) {
+            return None;
+        }
+    }
     Some((seen, yes))
 }
 
@@ -2370,6 +2377,7 @@ mod tests {
         let background = Yes {
             text: false,
             background: true,
+            dropped: false,
         };
         assert_eq!(
             yes_line("%5", background, None, Some(typed)),
@@ -2380,6 +2388,7 @@ mod tests {
         let text = Yes {
             text: true,
             background: false,
+            dropped: false,
         };
         assert_eq!(
             yes_line("%5", text, Some(Doubt::Error), None),
@@ -2398,6 +2407,7 @@ mod tests {
         let background = Yes {
             text: false,
             background: true,
+            dropped: false,
         };
         assert_eq!(
             hand_left(Some("1 4:5\u{1f}4:5\u{1f}done\n"), None, Yes::default(), "switch"),
@@ -2508,46 +2518,65 @@ mod tests {
         }
     }
 
-    /// #2671: `accounts switch %N` takes `--seen <account>`, then `--yes`, `--yes=text` or
-    /// `--yes=background` (#2673), each at most once, and no other words: another `--yes=` value is
-    /// a usage error, never a yes.
+    /// #2671: `accounts switch %N` takes `--seen <account>`, then a plain `--yes`, which says yes to
+    /// all, or `--yes=text` and `--yes=background` (#2673), each at most once and in any order, and
+    /// no other words: another `--yes=` value is a usage error, never a yes, and so is
+    /// `--yes=dropped`, `resume restart`'s alone, which it takes with `dropped`.
     #[test]
     fn the_switch_takes_seen_then_yes() {
-        let (none, both) = (
+        let (none, all) = (
             Yes::default(),
             Yes {
                 text: true,
                 background: true,
+                dropped: true,
             },
         );
+        let both = Yes {
+            text: true,
+            background: true,
+            dropped: false,
+        };
+        let dropped = Yes {
+            text: true,
+            background: false,
+            dropped: true,
+        };
         let text = Yes {
             text: true,
             background: false,
+            dropped: false,
         };
         let bg = Yes {
             text: false,
             background: true,
+            dropped: false,
         };
-        assert_eq!(switch_flags(&[]), Some((None, none)));
-        assert_eq!(switch_flags(&["--yes"]), Some((None, both)));
-        assert_eq!(switch_flags(&["--yes=text"]), Some((None, text)));
-        assert_eq!(switch_flags(&["--yes=background"]), Some((None, bg)));
-        assert_eq!(switch_flags(&["--seen", "2"]), Some((Some("2"), none)));
-        assert_eq!(switch_flags(&["--seen", "2", "--yes"]), Some((Some("2"), both)));
-        assert_eq!(switch_flags(&["--seen", "2", "--yes=text"]), Some((Some("2"), text)));
-        let bad: [&[&str]; 8] = [
+        assert_eq!(switch_flags(&[], false), Some((None, none)));
+        assert_eq!(switch_flags(&["--yes"], false), Some((None, all)));
+        assert_eq!(switch_flags(&["--yes=text"], false), Some((None, text)));
+        assert_eq!(switch_flags(&["--yes=background"], false), Some((None, bg)));
+        assert_eq!(switch_flags(&["--yes=background", "--yes=text"], false), Some((None, both)));
+        assert_eq!(switch_flags(&["--seen", "2"], false), Some((Some("2"), none)));
+        assert_eq!(switch_flags(&["--seen", "2", "--yes"], false), Some((Some("2"), all)));
+        assert_eq!(switch_flags(&["--seen", "2", "--yes=text"], false), Some((Some("2"), text)));
+        assert_eq!(switch_flags(&["--yes=text", "--yes=dropped"], true), Some((None, dropped)));
+        let bad: [&[&str]; 10] = [
             &["--yes", "--seen", "2"],
             &["--yes", "--yes"],
+            &["--yes", "--yes=text"],
+            &["--yes=text", "--yes=text"],
             &["--seen"],
             &["-y"],
             &["--yes=all"],
             &["--yes="],
-            &["--yes=text", "--yes=background"],
+            &["--yes=dropped"],
             &["--seen", "2", "--yes=yes"],
         ];
         for bad in bad {
-            assert_eq!(switch_flags(bad), None, "{bad:?}");
+            assert_eq!(switch_flags(bad, false), None, "{bad:?}");
         }
+        assert_eq!(switch_flags(&["--yes=dropped", "--yes=dropped"], true), None);
     }
 
     /// #2646: the claude `CLAUDE_PID` names is that pid and its start time, field 22 of its stat

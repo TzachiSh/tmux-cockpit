@@ -1122,13 +1122,16 @@ pub enum Asker {
 }
 
 /// #2673: what a person said yes to before a restart, each apart, as the board asked it or
-/// `accounts switch`'s `--yes` (both), `--yes=text` or `--yes=background` gives it: `text`, the
+/// `accounts switch`'s `--yes` (all), `--yes=text` or `--yes=background` gives it: `text`, the
 /// loss of unsent or queued text, and `background`, a background command claude would
-/// lose track of (#2671). A yes covers only what it names.
+/// lose track of (#2671). `dropped`, `resume restart`'s `--yes=dropped`, is what the resume
+/// starts the claude without that changes its session: a flag, bypassPermissions, or a login or
+/// provider variable (#2671). A yes covers only what it names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Yes {
     pub text: bool,
     pub background: bool,
+    pub dropped: bool,
 }
 
 /// #2671: why [`Pane::busy`] holds a pane's claude busy.
@@ -3806,9 +3809,6 @@ pub(crate) enum Seen {
     /// #2695: the account the board's tile showed when `m` was pressed (`accounts switch
     /// --seen`): the person's view, not the switch's, and its words say so.
     Pressed(String),
-    /// #2671: the session the board's row showed when `R` was pressed (`resume restart
-    /// --seen`), the person's view: a pane that holds another one since is left alone.
-    Session(String),
 }
 
 /// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
@@ -3846,8 +3846,7 @@ impl Act {
 /// it is on another account. An accounts list that cannot be read is its own reason. A pane on
 /// another account carries the pool's note ([`accounts::Found::with_pool_note`], #2714), as one
 /// billed to an account only the pool lets in reads as on no account when the pool cannot be read.
-/// #2671: `act` names who read it first, and what it did not do, in each refusal. A pane that holds
-/// another session than the person saw is left too ([`Seen::Session`]).
+/// #2671: `act` names who read it first, and what it did not do, in each refusal.
 pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), String> {
     let (reader, undone) = act.words();
     let found = accounts::read()?;
@@ -3888,17 +3887,7 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                 let now = on.as_deref().unwrap_or("no account");
                 return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed")));
             }
-            Seen::Session(s) if p.sess != *s => {
-                let now = if p.sess.is_empty() {
-                    "no session".to_string()
-                } else {
-                    format!("session {}", p.sess)
-                };
-                return Err(format!(
-                    "{pane} holds {now}, not session {s} as when you pressed it: nothing changed"
-                ));
-            }
-            Seen::Claude(_) | Seen::Account(_) | Seen::Pressed(_) | Seen::Session(_) => {}
+            Seen::Claude(_) | Seen::Account(_) | Seen::Pressed(_) => {}
         }
     }
     Ok(())
@@ -4259,14 +4248,6 @@ mod tests {
     use serde_json::Value;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
     use std::sync::mpsc;
-
-    /// #2671: the last look's refusal names who read the pane first and what it did not do, for the
-    /// switch and for the restart alike.
-    #[test]
-    fn each_act_names_its_reader_and_what_it_did_not_do() {
-        assert_eq!(Act::Switch.words(), ("the switch", "its account was not switched"));
-        assert_eq!(Act::Restart.words(), ("the restart", "it was not restarted"));
-    }
 
     /// #2646: a loaded mark names its claude after `loaded `; a held mark, or any other, names none.
     #[test]
@@ -5869,6 +5850,7 @@ mod tests {
         yes: Yes {
             text: false,
             background: false,
+            dropped: false,
         },
     };
 

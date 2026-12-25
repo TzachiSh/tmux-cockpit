@@ -13,7 +13,7 @@ use crate::data::{self, SEP};
 use crate::layout::restore::short;
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <session-id>] [--yes[=text|=background]]";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--yes[=text|=background|=dropped]...]";
 /// One row per pane: its id, `@cockpit_session`, `@panestate` and command, the command last as the
 /// free-form field.
 const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@panestate}\u{1f}#{pane_current_command}";
@@ -25,10 +25,8 @@ const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@panestate}\u{1f
 pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     if let ["restart", pane, ref rest @ ..] = a[..] {
-        return match crate::fleet::switch_flags(rest) {
-            Some((seen, yes)) if crate::board::is_pane_id(pane) && seen.is_none_or(crate::board::is_session_id) => {
-                restart_main(pane, seen, yes)
-            }
+        return match crate::fleet::switch_flags(rest, true) {
+            Some((None, yes)) if crate::board::is_pane_id(pane) => restart_main(pane, yes),
             _ => usage(),
         };
     }
@@ -281,11 +279,11 @@ impl From<String> for Unrestarted {
     }
 }
 
-/// #2671: `cockpit-tui resume restart %N [--seen <session-id>] [--yes[=text|=background]]`: exit 0
-/// restarted, with [`restart`]'s line on stdout, 1 refused or failed, 4 not known, each with one
-/// line on stderr.
-fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
-    match restart(pane, seen, yes) {
+/// #2671: `cockpit-tui resume restart %N` with a plain `--yes`, or any of `--yes=text`,
+/// `--yes=background` and `--yes=dropped`: exit 0 restarted, with [`restart`]'s line on stdout, 1
+/// refused or failed, 4 not known, each with one line on stderr.
+fn restart_main(pane: &str, yes: data::Yes) -> i32 {
+    match restart(pane, yes) {
         Ok(said) => {
             crate::out::line(said);
             0
@@ -303,9 +301,9 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 
 /// #2671: restarts pane `pane`'s claude in the same pane and resumes its session there, in the
 /// session's start folder, under the account its hooks recorded, with the flags a layout save
-/// keeps ([`resume_line`]). `seen` is the session the board's row showed, and `yes` what the person
-/// said yes to: a background command [`Pane::busy`](data::Pane::busy) doubts, unsent or queued
-/// text, or both, as for the switch (#2673).
+/// keeps ([`resume_line`]). `yes` is what the person said yes to: a background command
+/// [`Pane::busy`](data::Pane::busy) doubts and unsent or queued text, as for the switch (#2673), and
+/// what the resume starts the claude without that changes its session (`dropped`).
 ///
 /// Before any write it refuses a pane that is gone, runs no claude (as one whose claude ended) or a
 /// job's session, holds no session id, whose subagents cannot be read, whose claude is not the one
@@ -315,8 +313,9 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// another pane too, as the account ([`account`]), the start folder
 /// ([`folder_reason`](crate::layout::restore::folder_reason)), the transcript and the flags
 /// ([`check_flags`](crate::layout::restore::check_flags)) refuse, and whose resume would go without
-/// something, a flag, bypassPermissions or a variable named by its name, without a plain `--yes`,
-/// in that order. Right before the write it reads the pane again ([`data::unchanged`]), its
+/// what changes its session, a flag, bypassPermissions or a login, provider or base URL variable
+/// named by its name ([`Resumed::changes`](crate::layout::Resumed)), without a yes to that, in that
+/// order. Every other variable it goes without is named in its line alone. Right before the write it reads the pane again ([`data::unchanged`]), its
 /// account too.
 ///
 /// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error
@@ -329,7 +328,7 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// `remain-on-exit`, so a later exit of that claude closes the pane as before. A pane that died
 /// first failed, and says claude's exit status or signal, and one that closed did not resume
 /// ([`awaited`]). `Ok` says what was done, and what the resume left out.
-fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unrestarted> {
+fn restart(pane: &str, yes: data::Yes) -> Result<String, Unrestarted> {
     use data::{Asker, Seen, Verdict};
     let found = data::accounts::read()?;
     // an ended claude's pane is no agent's: restart_read gives none for it (row_pane)
@@ -355,7 +354,8 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     let claude = crate::layout::pane_read("restart read", pane, "#{@cockpit_claude_pid}")
         .map_err(|said| refused(&format!("tmux did not say which claude it runs: {said}")))?
         .ok_or_else(|| format!("{pane} is gone or runs no claude, so there is nothing to restart"))?;
-    let Some(now) = data::claude_proc(&p.pid) else {
+    let now = data::claude_proc(&p.pid);
+    let Some(now) = now else {
         return Err(refused(&format!(
             "its claude process cannot be read, so cockpit cannot tell whether it holds session {}",
             short(&id)
@@ -403,18 +403,19 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     if !data::transcript::transcript_in(&dir, &id, &folder).is_some_and(|t| t.is_file()) {
         return Err(refused(&format!("no transcript of {} for {folder}", short(&id))).into());
     }
-    let (flags, left_out) = crate::layout::resume_flags(layout).map_err(|why| refused(&why))?;
-    let flags = Ok(flags);
+    let resumed = crate::layout::resume_flags(layout).map_err(|why| refused(&why))?;
+    let flags = Ok(resumed.args);
     crate::layout::restore::check_flags(&flags).map_err(|why| refused(&why))?;
-    // what the resume goes without, a flag, bypassPermissions or a variable by its name, goes only
-    // on a plain --yes: --yes=text and --yes=background say yes to other things
-    if !left_out.is_empty() && !(yes.text && yes.background) {
+    // what changes the session goes only on a yes to it: --yes=text and --yes=background say yes
+    // to other things
+    if !resumed.changes.is_empty() && !yes.dropped {
         return Err(refused(&format!(
-            "a resume starts it without {}: pass --yes to restart it anyway",
-            left_out.join(", ")
+            "a resume starts it without {}: pass --yes=dropped to restart it anyway",
+            resumed.changes.join(", ")
         ))
         .into());
     }
+    let left_out = resumed.left_out;
     let state = std::env::var("XDG_STATE_HOME").ok();
     let config = layout.cfg.as_deref().unwrap_or_default();
     let line = resume_line(
@@ -435,7 +436,6 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
             Seen::Claude(data::claude_id(p)),
             Seen::Idle { by, free: doubt.is_none() },
             Seen::Account(read.on.clone()),
-            Seen::Session(seen.unwrap_or(&id).to_string()),
         ],
     )?;
     let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]
