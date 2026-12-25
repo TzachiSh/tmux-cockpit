@@ -79,12 +79,26 @@ pub(crate) fn live() -> Result<Vec<String>, String> {
 /// command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
 /// version-shaped one. A listing cut at each read says why and to run it again. A failed call says
 /// tmux is not reachable, resume's own rule: "run it again" is no fix for a server that is gone,
-/// and the board's `o` and `cockpit-tui resume` name a gone server so.
+/// and the board's `o` and `cockpit-tui resume` name a gone server so. A read that left rows out
+/// refuses too ([`all_read`]).
 fn panes() -> Result<Vec<LayoutPane>, String> {
-    let (panes, _) = data::layout_panes().map_err(|e| match e {
+    let (panes, left) = data::layout_panes().map_err(|e| match e {
         data::Unlisted::Cut => format!("{e}: run it again"),
         e => e.to_string(),
     })?;
+    all_read(panes, left)
+}
+
+/// The `panes` of a read that left `left` rows out, when it left none: a pane whose row did not
+/// parse may run the session, so a session that runs would read as none. `Err` names the rows as a
+/// layout restore does ([`crate::layout::left_out_rows`]).
+fn all_read(panes: Vec<LayoutPane>, left: usize) -> Result<Vec<LayoutPane>, String> {
+    if left > 0 {
+        return Err(format!(
+            "the pane listing {}: what runs cannot be told",
+            crate::layout::left_out_rows(left)
+        ));
+    }
     Ok(panes)
 }
 
@@ -882,13 +896,24 @@ mod tests {
     fn live_is_each_session_id_a_claude_runs_once() {
         let panes = [
             listed("%1", None, None),
-            listed("%2", Some(OTHER), None),
-            listed("%3", None, Some(&["claude", "--resume", ID][..])),
-            listed("%4", Some(OTHER), None),
+            listed("%2", Some(ID), None),
+            listed("%3", None, Some(&["claude", "--resume", OTHER][..])),
+            listed("%4", Some(ID), None),
             listed("%5", None, Some(&["claude", "--resume", "../x"][..])),
             listed("%6", Some(ID), None),
         ];
-        assert_eq!(live_in(&panes), [OTHER, ID]);
+        assert_eq!(live_in(&panes), [ID, OTHER]);
         assert!(live_in(&[]).is_empty());
+    }
+
+    /// A read that left a row out refuses, in a layout restore's words: the pane it left out may
+    /// run the session. One that left none gives its panes.
+    #[test]
+    fn a_read_that_left_rows_out_refuses() {
+        assert_eq!(all_read(vec![listed("%1", Some(ID), None)], 0).map(|p| p.len()), Ok(1));
+        assert_eq!(
+            all_read(vec![listed("%1", Some(ID), None)], 2).map(|p| p.len()),
+            Err("the pane listing left out 2 panes whose rows did not parse: what runs cannot be told".to_string())
+        );
     }
 }

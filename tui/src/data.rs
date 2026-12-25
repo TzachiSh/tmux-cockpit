@@ -3037,10 +3037,10 @@ pub struct LayoutPane {
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
 /// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the fleet's
 /// ([`list_fleet`]), the sessions list (`sessions::fetch`), the sweep's list of config dirs
-/// (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its own for one
-/// arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`) words the
-/// same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`, not
-/// [`cut_words`], and each arm also tells whether the tick ends late.
+/// (`poll::ensure_dirs`) pass it on. A caller with a rule of its own for one arm takes that arm
+/// first and hands the rest here. The poller's tick (`poll::tick`) words the same errors its own
+/// way: a cut keeps the parse's words, `tmux cut the pane listing`, not [`cut_words`], and each
+/// arm also tells whether the tick ends late.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
         Reread::Cut(_) => cut_words("pane listing"),
@@ -3067,10 +3067,10 @@ impl std::fmt::Display for Unlisted {
     }
 }
 
-/// Every pane but cockpit's own popups, for a layout save, and how many it left out, off
-/// [`pane_listing`]. `Err` says tmux cut the listing at each read, or names the read that failed,
-/// or an agent list that is empty ([`agents_named`], #2066): without the list, a claude with no
-/// @panestate would be saved as a shell.
+/// Every pane but cockpit's own popups, for a layout save and `resume`, and how many it left out,
+/// off [`pane_listing`]. `Err` says tmux cut the listing at each read, or names the read that
+/// failed, or an agent list that is empty ([`agents_named`], #2066): without the list, a claude
+/// with no @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
     let rows = pane_listing("layout listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Cut(_) => Unlisted::Cut,

@@ -474,8 +474,8 @@ fn dir(w: &dyn World) -> Result<PathBuf, String> {
         .join("tmux-cockpit/layouts"))
 }
 
-/// How a save or a plan names the `n` live rows the read left out.
-fn left_out_rows(n: usize) -> String {
+/// How a save, a plan or `resume` names the `n` live rows the read left out.
+pub(crate) fn left_out_rows(n: usize) -> String {
     match n {
         1 => "left out 1 pane whose row did not parse".into(),
         n => format!("left out {n} panes whose rows did not parse"),
