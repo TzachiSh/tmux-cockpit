@@ -221,8 +221,15 @@ pub fn mark_gone(root: &Path, mark: &str) -> bool {
     };
     match read_start(root, pid) {
         Ok(read) => read.is_some_and(|s| s != start),
-        Err(e) => e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH),
+        Err(e) => proc_ended(&e),
     }
+}
+
+/// #2711, #2838: a read under a process's /proc folder failed because the process is not there:
+/// NotFound, or ESRCH from one that exits during the read. The one test [`mark_gone`] and
+/// [`crate::data::bg_tree`] use for a process that ended.
+pub fn proc_ended(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH)
 }
 
 /// #2290: process `pid` under `root` as `@cockpit_claude_pid` and the account mod's loaded mark
