@@ -31773,11 +31773,11 @@ fi
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
 amsf_gone '*act on the selected agent*' || :
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
-if until_cap "$AMS" "$amsbw" '*still reading the account folders, switch not sent*'; then
+if until_cap "$AMS" "$amsbw" '*still reading the account folders and the pane'"'"'s files, switch not sent*'; then
     ok "#2880: m while that read runs starts no other, and says what waits"
 else
     bad "#2880: m while that read runs starts no other, and says what waits" \
-        "still reading the account folders, switch not sent" "$(amsf_cap)"
+        "still reading the account folders and the pane's files, switch not sent" "$(amsf_cap)"
 fi
 amsf_free
 if amsf_asks; then

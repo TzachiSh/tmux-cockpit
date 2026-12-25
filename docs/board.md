@@ -634,8 +634,8 @@ footer lists no `y`, until the question shows: a `y` typed ahead is dropped, not
 answer that asks nothing, as `m` on a pane the account mod moves, exits with the action only
 while the selected row is still that pane, and else closes with `✕ nothing done: the selected row
 moved while it was read, switch not sent`. One read runs at a time: after `esc` on a read that
-has not ended, `m` and `R` leave the note `<sess:idx> · still reading the account folders,
-switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
+has not ended, `m` and `R` leave the note `<sess:idx> · still reading the account folders and the
+pane's files, switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
 themselves after `y`. A question too long for the body is never shown cut: the card says
 `make the window taller to read the whole question; y does nothing until then`, and `y` does
 nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):

@@ -3758,17 +3758,15 @@ pub fn switchable(p: &Pane) -> bool {
 /// ([`crate::fleet::restarts`]), read only for a claude it doubts or that may hold unsent or
 /// queued text. A pane whose subagents the board has not read yet (#2876) is asked of its own
 /// read ([`agent_at`](crate::data::agent_at)), whose subagents are read whole, and refused with a
-/// note when that read finds no agent there.
+/// note that says why when the accounts cannot be read or that read finds no agent there.
 pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let (restarts, draft) = (|| crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id));
     if p.subs_unread.is_none() {
         return Ok(ask_before_restart(p, restarts, draft));
     }
-    let own = crate::data::accounts::read()
-        .ok()
-        .and_then(|f| crate::data::agent_at(&p.id, &f.accounts))
-        .ok_or_else(|| format!("✕ not switched: {}: its subagents could not be read", p.wher))?
-        .0;
+    let found = crate::data::accounts::read().map_err(|why| format!("✕ not switched: {}: {why}", p.wher))?;
+    let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)
+        .ok_or_else(|| format!("✕ not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
     Ok(ask_before_restart(&own, restarts, draft))
 }
 
@@ -5444,7 +5442,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 if e.reads {
                     // #2880: one read at a time, so a folder that gives no answer holds one thread
                     if read_runs {
-                        let msg = format!("{} {} still reading the account folders, {} not sent", p.wher, th.g.dot, e.verb);
+                        let msg = format!(
+                            "{} {} still reading the account folders and the pane's files, {} not sent",
+                            p.wher, th.g.dot, e.verb
+                        );
                         note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                         continue;
                     }
