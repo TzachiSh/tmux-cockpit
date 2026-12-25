@@ -3687,6 +3687,19 @@ pub static EXTRAS: &[Extra] = &[
         offered: switchable,
         not_here: "switch needs a claude with no turn or background work running",
     },
+    Extra {
+        key: 'R',
+        label: "restart",
+        help: "restart its claude in the same pane and resume its conversation, after a confirm",
+        verb: "restart",
+        confirm: restart_ask,
+        // #2671: the claude the row showed, its pane's process and session: `resume restart
+        // --seen` leaves a pane that runs another claude since
+        expect: Some(crate::data::claude_id),
+        checks: "claude",
+        offered: restartable,
+        not_here: "restart needs a claude with a session and no turn or background work running",
+    },
 ];
 
 /// #301: `o` is offered on an ended agent whose @cockpit_session is a session id. Not
@@ -3739,6 +3752,70 @@ pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl
         text: text.to_string(),
         yes: Some(yes),
     })
+}
+
+/// #2671: `R` is offered where `m` is ([`switchable`]: a claude [`Pane::busy`] does not hold for
+/// a person, a doubted one asked about), on a pane that holds a session id and is bound to no job
+/// (#448), whose session `resume restart` resumes.
+pub fn restartable(p: &Pane) -> bool {
+    switchable(p) && p.job.is_empty() && is_session_id(&p.sess)
+}
+
+/// #2671: `R`'s confirm: [`ask_before_resume`] with the pane's draft mark
+/// ([`crate::fleet::draft_now`]) and what its resume starts it without that changes its session,
+/// read once, on the key press ([`resume_changes`]).
+pub fn restart_ask(p: &Pane) -> Option<ConfirmAsk> {
+    Some(ask_before_resume(p, crate::fleet::draft_now(&p.id), resume_changes(&p.id)))
+}
+
+/// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
+/// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rule
+/// ([`resume_flags`](crate::layout::resume_flags)). `Err` with why when it cannot be read.
+fn resume_changes(pane: &str) -> Result<Vec<String>, String> {
+    let found = crate::data::accounts::read()?;
+    let read = crate::data::restart_read(pane, &found.accounts).ok_or_else(|| format!("{pane} is gone or runs no agent"))?;
+    let layout = read.layout.as_ref().ok_or("tmux's row of it is not one a layout save reads")?;
+    Ok(crate::layout::resume_flags(layout)?.changes)
+}
+
+/// #2671: `R`'s question, in the owner's words: the restart and that unsent text is lost, then,
+/// for a claude [`Pane::busy`] doubts, that a background command may still run (`m`'s words), and
+/// what the resume starts it without that changes its session, `changes`, joined as `resume
+/// restart`'s refusal joins them, or that it could not be read. A yes covers what it names that
+/// `resume restart` asks a yes for, in its refusal's order: `dropped` for `changes`, `text` when
+/// the draft mark `draft` does not read `0` (with a `0` the draft gate guards the restart, and
+/// text typed after the question leaves the pane), and `background` for the doubt.
+pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Result<Vec<String>, String>) -> ConfirmAsk {
+    let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
+    let mut text = format!(
+        "restart {} and resume its conversation? Unsent text in its prompt is lost.",
+        p.full_label().spelled("·")
+    );
+    if doubt {
+        text.push_str(" A background command may still be running. Claude would lose track of it.");
+    }
+    let dropped = match changes {
+        Ok(c) if !c.is_empty() => {
+            text.push_str(&format!(" It starts without {}.", c.join(", ")));
+            true
+        }
+        Ok(_) => false,
+        Err(why) => {
+            text.push_str(&format!(" What its resume starts it without could not be read: {why}."));
+            false
+        }
+    };
+    let yes = match (dropped, draft != Draft::Empty, doubt) {
+        (false, false, false) => None,
+        (true, false, false) => Some("dropped"),
+        (false, true, false) => Some("text"),
+        (false, false, true) => Some("background"),
+        (true, true, false) => Some("dropped text"),
+        (true, false, true) => Some("dropped background"),
+        (false, true, true) => Some("text background"),
+        (true, true, true) => Some("dropped text background"),
+    };
+    ConfirmAsk { text, yes }
 }
 
 /// A confirm's question, and what a yes to it covers: the words `$COCKPIT_ACTION.yes` carries
@@ -3918,14 +3995,34 @@ pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String
 }
 
 /// The confirm, a focus frame over the foot of the body. Must-read text is fg (D17).
+/// #2671: the confirm's question as [`confirm_card`] wraps it in a body `width` wide.
+fn question_lines(width: u16, g: &Glyphs, c: &Confirm) -> Vec<String> {
+    let ask = if g.ascii { c.ask.replace('·', g.dot) } else { c.ask.clone() };
+    wrap(&ask, 62.min(width).saturating_sub(4) as usize)
+}
+
+/// #2671: whether the confirm's whole question shows in a board drawn in `area`: its body, the
+/// area less the header and the key bar, holds the question's lines in the card's frame. The card
+/// cuts its own lines from the bottom, so a question that fits is never cut, and where it does not
+/// fit the card says so in place of a cut question, and `y` does nothing, as below the floor.
+pub fn confirm_fits(area: Rect, g: &Glyphs, c: &Confirm) -> bool {
+    question_lines(area.width, g, c).len() + 2 <= area.height.saturating_sub(2) as usize
+}
+
 fn confirm_card(f: &mut Frame, area: Rect, th: &Theme, c: &Confirm) {
     let g = &th.g;
     let dot = |s: &str| if g.ascii { s.replace('·', g.dot) } else { s.to_string() };
     let w = 62.min(area.width);
     let tw = w.saturating_sub(4) as usize;
     let enter = format!("{} is off here, so a held Enter cannot send.", g.enter);
+    // a question cut would hide what a yes loses: below its height the card asks for room
+    let ask = if question_lines(area.width, g, c).len() + 2 <= area.height as usize {
+        dot(&c.ask)
+    } else {
+        "make the window taller to read the whole question; y does nothing until then".to_string()
+    };
     let mut lines: Vec<Line> = vec![];
-    for (i, para) in [dot(&c.ask), String::new(), enter, "the list holds still while this is open.".into()]
+    for (i, para) in [ask, String::new(), enter, "the list holds still while this is open.".into()]
         .iter()
         .enumerate()
     {
@@ -4821,8 +4918,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // the confirm owns the keyboard: every key it does not name does nothing (D18)
         if let Some(c) = &confirm {
             match confirm_key(k) {
-                // under the floor the confirm is not on screen to say yes to
-                Some(Answer::Yes) if too_small(here) => {}
+                // under the floor the confirm is not on screen to say yes to, nor where its
+                // whole question is not (#2671)
+                Some(Answer::Yes) if too_small(here) || !confirm_fits(here, &th.g, c) => {}
                 Some(Answer::Yes) => {
                     let e = c.exit();
                     (action_line, expect, yes) = (Some(e.line), e.expect, e.yes);

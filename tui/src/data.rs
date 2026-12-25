@@ -3917,8 +3917,9 @@ pub(crate) enum Seen {
     /// with `free` false a doubt the switch went past, and the second read lets no doubt in that
     /// the first did not see.
     Idle { by: Asker, free: bool },
-    /// Its claude, as [`claude_id`] names it.
-    Claude(String),
+    /// Its claude, as [`claude_id`] names it: `pressed` when that is the board's read, at the key
+    /// press (`resume restart --seen`, #2671), whose words say so.
+    Claude { id: String, pressed: bool },
     /// The account [`account_of`] named for it, `None` for no account.
     Account(Option<String>),
     /// #2695: the account the board's tile showed when `m` was pressed (`accounts switch
@@ -3988,10 +3989,12 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                     ));
                 }
             }
-            Seen::Claude(id) if claude_id(&p) != *id => {
-                return Err(format!(
-                    "{pane} runs another claude than when {reader} read it, as it was restarted: nothing changed"
-                ));
+            Seen::Claude { id, pressed } if claude_id(&p) != *id => {
+                return Err(if *pressed {
+                    format!("{pane} runs another claude than when you pressed the key: nothing changed")
+                } else {
+                    format!("{pane} runs another claude than when {reader} read it, as it was restarted: nothing changed")
+                });
             }
             Seen::Account(a) if on != *a => {
                 let now = on.as_deref().unwrap_or("no account");
@@ -4002,7 +4005,7 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                 let now = on.as_deref().unwrap_or("no account");
                 return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed")));
             }
-            Seen::Claude(_) | Seen::Account(_) | Seen::Pressed(_) => {}
+            Seen::Claude { .. } | Seen::Account(_) | Seen::Pressed(_) => {}
         }
     }
     Ok(())

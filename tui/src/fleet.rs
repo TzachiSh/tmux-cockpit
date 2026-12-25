@@ -696,7 +696,10 @@ fn accounts_switch(
     let read = Read::new(pane, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
-        crate::data::Seen::Claude(claude),
+        crate::data::Seen::Claude {
+            id: claude,
+            pressed: false,
+        },
         crate::data::Seen::Idle { by, free: doubt.is_none() },
         crate::data::Seen::Account(Some(on.clone())),
     ];
@@ -1184,7 +1187,8 @@ pub(crate) fn restarts(pane: &str) -> bool {
 }
 
 /// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s:
-/// `--seen <account>`, the switch's alone, which its caller checks, then a plain `--yes` for all of
+/// `--seen <value>`, which its caller checks (an account for the switch, a claude for the restart),
+/// then a plain `--yes` for all of
 /// [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
 /// restart`'s) `--yes=dropped`, each at most once and in any order. `None` for any other words,
 /// another `--yes=` value included, and `--yes=dropped` without `dropped`.
