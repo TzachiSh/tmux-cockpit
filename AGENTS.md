@@ -62,32 +62,37 @@ check that it is still that process. The rule holds for any option added
 later. `alive` in `tui/src/poll.rs` does this for the poller: call it rather
 than writing a copy.
 `.claude/rules/signal-pids.md` has the check's shape and the publisher's side.
+
 ## When you are stuck, change direction instead of patching more
 
-You are stuck when a bug survives two fixes, a fix needs a patch on top, or a
-test stays flaky. Stop and write on the issue or PR what you tried and why each
-try failed. Research primary sources (docs, issue trackers, tmux's source, this
-repo's history), cite one for each claim, and come back with the options, a
+You are stuck when a bug survives two fixes, or a fix needs a patch on top.
+Stop and write on the issue or PR what you tried and why each try failed.
+Research primary sources (docs, issue trackers, tmux's source, this repo's
+history), cite one for each claim, and come back with the options, a
 recommendation and the cost of switching. Wait for the owner's OK before a
 switch that changes the design, a user-facing option or format, or the PR's
 purpose. Say plainly what is uncertain.
 
 ## What must always hold
 
-Each claim names its check. A test that is the check of no claim and no main flow is deleted.
+Each claim names one check by words from its title. The parts of each claim and their checks
+are in docs/contributing/testing.md, and a test in that table stays. Any other test is deleted.
 
-1. Review and panel text reaches only its own pane, typed unsent when idle, once at a busy one's Stop, kept in delivered.md until approve. [run.sh: tmux-review --deliver: the composed review lands typed-but-unsent]
-2. Kill, restart and signal hit only the pane or process chosen, checked at that moment. [run.sh: cockpit-board: kill %N re-checks the pane's window id]
-3. A review changes no files, index or branches and runs nothing the repo configures. [run.sh: repo git config cannot run commands through a review]
-4. Names, paths and titles are data, never run by a shell or tmux. [run.sh: a name, path or error line never runs as a tmux format]
-5. Screen secrets are redacted before a model call, tokens never printed, and the panel's model edits nothing. [cargo: a_fix_hides_a_secret_on_the_screen]
-6. A pane shows the account it bills, and a switch loses no session or typed text without asking. [run.sh: accounts switch restarts a pane's claude]
-7. No agent state stays stuck, and "needs you" is never hidden. [run.sh: a sweep ends the state of a pane whose claude is gone]
-8. A fault in a hook never blocks or breaks Claude Code. [run.sh: hook_run: each fault of #1619's table returns 1]
-9. A layout save comes back whole, and a failed save never replaces a good one. [cargo: a_save_whose_pane_listing_was_cut_at_each_read_writes_none_and_records_a_cut]
-10. Install and uninstall touch only cockpit's own entries, and a download is verified before use. [run.sh: install.sh --uninstall --hooks removes only cockpit's entries]
-11. Removing a worktree never deletes uncommitted or unmerged work. [run.sh: worktree-create: EnterWorktree lands under]
-12. Cockpit never freezes the tmux server. [run.sh: install.sh --check: one row per thing that can be wrong]
+1. Review and panel text reaches only its own pane. A review is typed but not submitted in an idle
+   pane, handed over once at the next Stop in a busy one, and kept in delivered.md until approve. [run.sh: `the composed review lands typed-but-unsent`]
+2. Kill, restart and signal hit only the pane or process chosen, checked at that moment. [run.sh: `kill %N re-checks the pane's window id`]
+3. A review never changes files, index or branches, and runs nothing the repo configures. Approve
+   writes only git objects and its own ref. [run.sh: `repo git config cannot run commands through a review`]
+4. Names, paths and titles are data, never run by a shell or tmux. [run.sh: `a name, path or error line never runs as a tmux format`]
+5. Screen secrets are redacted before a model call, and tokens are never printed or logged. The
+   panel's model call can't edit files or run commands. [cargo: `a_fix_hides_a_secret_on_the_screen`]
+6. A pane shows the account it really bills. A switch loses no session, and no typed text without asking. [run.sh: `accounts switch restarts a pane's claude`]
+7. No agent state stays stuck, and "needs you" is never hidden. [run.sh: `a sweep ends the state of a pane whose claude is gone`]
+8. A fault in a hook never blocks or breaks Claude Code. [run.sh: `hook_run: each fault of #1619's table`]
+9. A layout save comes back whole. A failed save never replaces a good one. [cargo: `a_saved_layout_comes_back_into_a_fresh_server`]
+10. Install and uninstall touch only cockpit's own entries. A downloaded binary or tarball is verified before use. [run.sh: `install.sh --uninstall --hooks removes only cockpit's entries`]
+11. Removing a worktree never deletes uncommitted or unmerged work. [run.sh: `worktree-create: EnterWorktree lands under`]
+12. Cockpit never freezes the tmux server. [run.sh: `install.sh --check: one row per thing`]
 
 ## Keep one way to do each thing
 
@@ -96,15 +101,17 @@ changes, the PR removes the old one completely: its code, tests, docs and
 comments. No alias, shim, fallback or branch that reads an older format.
 
 **No rollbacks.** A merged change is never reverted and no branch is
-force-pushed. If master goes red, merges stop until the next PR fixes it,
-which needs no new test. A flaky test is fixed if it is a claim's check, else
+force-pushed. Get it right before the merge: a small PR, a reviewer's verdict at
+the exact head, and CI run on a merge into the current master. If master goes
+red, merges stop until the next PR fixes it, which needs no new test. A flaky
+test in the table in docs/contributing/testing.md is fixed, and any other is
 deleted, with no issue either way. A deleted test comes back only through a new
 PR. Once a commit is pushed, fix it with a new commit, never an amend or rebase.
 
 Builders look for old code the change breaks, check a condition again at the
 moment of the write, and make the code handle bad input. A reviewer checks each
 PR against this list, names each failed check by number, and reviews at most
-twice, each time as a clean agent. After the second round only a broken claim
+twice, each time as a clean agent. After the second round, only a broken claim
 or a harm users feel in normal use blocks.
 
 1. **One purpose.** The title names one change, and every file in the diff is
@@ -120,7 +127,7 @@ or a harm users feel in normal use blocks.
    pane runs Claude Code, how a path is quoted) lives in one function, and the
    PR calls it. The reviewer names the grep that found it.
 5. **No dead code.** Every function, option and helper the PR leaves behind
-   has a caller. No commented-out code.
+   has a caller, and every test it adds runs in CI. No commented-out code.
 6. **Proof.** The PR shows its change working from the outside, once. It adds a
    test only for a claim above or a main user flow that has no check, after
    looking for one to extend. No mutants. No test for a rare case, wording, a

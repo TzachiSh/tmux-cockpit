@@ -56,8 +56,9 @@ Run every command from the tmux-cockpit checkout. `gh api` fills in
    agent with no memory of the last. The caller names the round, 1 or 2.
    Without one, count the earlier verdicts with "Posting" step 3's
    command, with the mark cut to `cockpit-review pr=<N> `: none is round 1,
-   one is round 2. After two, post nothing and say the PR had its two
-   rounds.
+   one is round 2. A head that moves after round 2 gets no third round.
+   The round 2 reviewer checks that the fixes it asked for are in and
+   nothing else changed, compares CI with master's as below, and posts.
 
 ## How to check
 
@@ -130,7 +131,7 @@ whose steps you cannot write; a Not relevant case is at most one line.
 
 - BLOCKER: a Critical or Major finding (the issue-triage skill)
   in the lines this PR adds, a broken AGENTS.md rule, a red or missing
-  gate, or compatibility code left behind.
+  CI gate, or compatibility code left behind.
 - MAJOR: a plausible Critical or Major finding not yet confirmed.
 - MINOR: correct but unclear, misleading text, a small case users reach.
 - NIT: wording or layout. Never more than three.
@@ -139,10 +140,12 @@ Mark each `confirmed` (seen in code or command output) or `plausible`
 (reasoned, not shown); a plausible one says what would confirm it. The
 verdict is MERGE only with no BLOCKER and no MAJOR.
 
-In round 2 only a broken claim of AGENTS.md "What must always hold", or
-a Critical or Major finding in the lines this PR adds, is a BLOCKER or a
-MAJOR. Every other finding of round 2, a failed check 1 to 7 included, is
-MINOR, and the verdict can be MERGE with it.
+After the second round, only a broken claim or a harm users feel in normal
+use blocks. So in round 2, a BLOCKER or a MAJOR is only a broken claim of
+AGENTS.md "What must always hold" or a Critical or Major finding in the
+lines this PR adds. Every other finding of round 2, a failed check 1 to 7
+included, is MINOR, and the verdict can be MERGE with it. A red or missing
+CI gate is a BLOCKER in every round, the second included.
 
 ## Report
 
