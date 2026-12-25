@@ -292,7 +292,7 @@ pub struct Notes {
 
 /// #1565: the task notifications that the transcript at `opt`, a pane's `@cockpit_transcript`,
 /// queued, from its last lines ([`last_lines`]) by [`task_notes_in`]. The path must pass the
-/// hook's rule under one of `roots` ([`roots`], [`under`]), as [`file`]'s first step reads it: the
+/// hook's rule under one of `roots` ([`roots`], [`under`]), as [`file()`]'s first step reads it: the
 /// poller's scan reads the roots once for all its panes. None when it does not, when the file
 /// cannot be read, and while it was written in the last [`QUIET`]: no other lookup stands in, as a
 /// session id or a folder could name another session's file. `last` is the scan before's read of
