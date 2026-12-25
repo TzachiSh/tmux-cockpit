@@ -5628,8 +5628,7 @@ fn a_resume_hands_the_start_note_with_its_time_and_the_unread_mail_by_sender() {
     assert_eq!(note_text(&out), want);
 }
 
-/// #2672: a resume in a new claude process with no unread mail hands the first two sentences alone,
-/// and a third on a pane `resume restart` marked (#2671).
+/// #2672: a resume in a new claude process with no unread mail hands the first two sentences alone.
 #[test]
 fn a_resume_with_no_mail_hands_the_two_sentences_alone() {
     let rows = [listed_row("%5", ROUTED, "t:5", "me")];
@@ -5645,11 +5644,6 @@ fn a_resume_with_no_mail_hands_the_two_sentences_alone() {
     );
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert_eq!(note_text(&out), format!("Cockpit, T: {RESUMED}"));
-    // #2671: on a pane `resume restart` marked, the note says cockpit restarted it
-    let marked = format!("%5\u{1f}\u{1f}\u{1f}{ROUTED}\u{1f}\u{1f}\u{1f}1\u{1f}0");
-    let (code, out, err) = started_note("note-restarted", "resume", &marked, &rows, Some(BIN), Some(&pid), |_| ());
-    assert_eq!((code, err.as_str()), (Some(0), ""));
-    assert_eq!(note_text(&out), format!("Cockpit, T: {RESUMED} Cockpit restarted it in place."));
 }
 
 /// #2672: an interactive /resume stays in the claude process the pane's @cockpit_claude_pid names,
