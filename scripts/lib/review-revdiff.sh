@@ -206,7 +206,15 @@ review_loop() {
         write_preload "$store" "$store.rdin" && args+=(--annotations "$store.rdin")
         [ "$mode" = uncommitted ] || args+=("$rev")
         rm -f -- "$store.rdout"
-        (cd "$dir" && revdiff "${args[@]}" 2>"$errf")
+        # revdiff's git takes git()'s guards from its environment (git_env). A refusal is 125 as
+        # git_refused's above; a config read past its bound, or none run, is no review (124).
+        git_env "$dir" 2>"$errf" || {
+            rc=$?
+            say_to "$REVIEW_CLIENT" "cockpit: $(head -n 1 -- "$errf" 2>/dev/null)"
+            if [ -s "$store" ]; then drop_scratch "$store"; else drop_store "$store"; fi
+            case $rc in 124|125) exit 124 ;; *) exit 125 ;; esac
+        }
+        (cd "$dir" && env "${GIT_ENV[@]}" revdiff "${args[@]}" 2>"$errf")
         rc=$?
         case "$rc" in
             10) if [ -f "$store.rdout" ] && [ ! -L "$store.rdout" ]; then

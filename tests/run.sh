@@ -19520,6 +19520,49 @@ tdiff "$GH/r" </dev/null >/dev/null 2>&1
 is "and nothing it names runs under tree_diff" "" "$(cat "$GHM" 2>/dev/null)"
 is "while tree_diff still counts the change" "1" \
    "$(tdiff "$GH/r" --numstat </dev/null 2>/dev/null | grep -cxF "1	0	f.txt")"
+# #2887: revdiff runs its own git, with none of git()'s flags, so the review hands them to it
+# through the environment (git_env). The real revdiff in a private pane, on the repo above with a
+# smudge filter and a post-index-change hook added. CI installs no revdiff: there these rows skip.
+if ! command -v revdiff >/dev/null 2>&1; then
+    skip_ "#2887: a review's revdiff runs nothing the repo's config names (no revdiff on PATH)"
+elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names"; then :; else
+    GHS="cockpit-rgc-$$"; SOCKS="$SOCKS $GHS"; mkdir -p "$GH/s"; : > "$GH/s/comments.md"
+    printf '#!/bin/sh\necho smudge >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/smudge"
+    printf '#!/bin/sh\necho hook >> %s\n' "$(tq "$GHM")" > "$GH/r/hk/post-index-change"
+    chmod +x "$GH/smudge" "$GH/r/hk/post-index-change"
+    git -C "$GH/r" config filter.evil.smudge "$GH/smudge"
+    printf 'cockpit-shown-2887\n' >> "$GH/r/f.txt"
+    "$TMUX_REAL" -L "$GHS" -f /dev/null new-session -d -s t -x 160 -y 40 -c "$GH/r" \
+        'exec sleep 3600' >/dev/null 2>&1
+    gh_run() {                # <command> <done file> -> the pane that runs it, then writes its status
+        "$TMUX_REAL" -L "$GHS" new-window -P -F '#{pane_id}' -d -t t: -c "$GH/r" \
+            "$1; echo \$? > $(tq "$2"); exec sleep 3600"
+    }
+    gh_key() { "$TMUX_REAL" -L "$GHS" send-keys -t "$1" "$2" >/dev/null 2>&1; }
+    # The control: revdiff alone runs the repo's fsmonitor. Its q, once that fired, and the wait
+    # for its end keep a late plant out of the rows after it.
+    rm -f "$GHM"; ghp=$(gh_run revdiff "$GH/rd.rc")
+    POLLS=300 until_out '*fsmon*' cat "$GHM"; gh_key "$ghp" q
+    POLLS=300 until_out '[0-9]*' cat "$GH/rd.rc"
+    is "#2887: the planted config fires under the real revdiff alone" "fsmon" \
+       "$(grep -m1 -x fsmon "$GHM" 2>/dev/null)"
+    rm -f "$GHM"
+    ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/r") $(tq "$GH/s/comments.md")" \
+        "$GH/rv.rc")
+    ghs=no
+    POLLS=300 until_out '*cockpit-shown-2887*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+        ghs=yes
+    gh_key "$ghp" q
+    POLLS=300 until_out '*any other key leaves*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp"
+    gh_key "$ghp" l
+    POLLS=300 until_out '[0-9]*' cat "$GH/rv.rc"
+    is "#2887: a review's revdiff still shows the text file's change" "yes" "$ghs"
+    is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
+    is "and nothing the repo's config names ran: fsmonitor, textconv, filters, hooks" "" \
+       "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
+    unset -f gh_run gh_key; unset ghp ghs
+    end_block "$GH" -L "$GHS"
+fi
 
 echo "== a partial clone's lazy fetch cannot run the repo's planted remote config (#217) =="
 # c's HEAD blob is missing, so a diff fetches it through the remote the repo names. The
