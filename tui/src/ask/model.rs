@@ -29,7 +29,8 @@ pub struct Choice {
 }
 
 /// The ask `use_id`, read from its `input`: `None` on any missing or mistyped field,
-/// never a panic. Only `preview` may be absent; counts are not checked.
+/// never a panic. Only `preview` and `multiSelect` may be absent (a missing `multiSelect` is
+/// `false`, #2855); counts are not checked.
 pub fn parse(use_id: &str, input: &Value) -> Option<Ask> {
     let questions = input["questions"].as_array()?.iter().map(read_question).collect::<Option<_>>()?;
     Some(Ask {
@@ -109,7 +110,7 @@ mod tests {
     }
 
     /// #1504: each field missing, then each of the wrong type, is no ask; so is input
-    /// of the wrong shape. A missing preview is the one field that may be absent.
+    /// of the wrong shape. A missing preview and a missing multiSelect may be absent (#2855).
     #[test]
     fn a_missing_or_mistyped_field_gives_no_ask() {
         let opt = json!({"label": "Yes", "description": "go on", "preview": "p"});
