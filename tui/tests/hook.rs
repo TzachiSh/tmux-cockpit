@@ -2188,7 +2188,8 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// of `#{@cockpit_draft}` gives the file `draft`, the pane's claude 4:5 and that state, as the
 /// switch reads them. A file `flip-draft` takes the place of `draft` at the login check.
 /// #2673: each `set-option`, and an `if-shell` on the bill test of auto mode's spent mark as
-/// `if-shell <test> | <then> | <else>`, are added to the file `sets`, one call a line.
+/// `if-shell <test> | <then> | <else>`, are added to the file `sets`, one call a line. #2695: with
+/// `STUB_SPENTSLOW` set, that if-shell holds its answer 3 s, past the 2 s the board waits.
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
     claude_dir(&f.0, "3");
