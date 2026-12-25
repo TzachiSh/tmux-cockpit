@@ -14,16 +14,19 @@
 // The mark follows the box: at the session's start the box as it stands ($.prompt.read(), as a
 // start also comes at an enable or a reload), each edit's box, and each change but a clear. A
 // clear is Claude Code's one kind for a box emptied by "a submit took the draft, a clear, a stash"
-// (API types, PromptChangeOrigin), so it keeps the mark. A prompt the person sent writes the box
-// as it stands once prompt.submit's hooks beneath ran, the UserPromptSubmit settings hooks among
-// them, so the pane reads running by then, and text typed while they ran still reads 1. A clear
+// (API types, PromptChangeOrigin), so it keeps the mark. A prompt the person sends is counted
+// (below), at idle too, so its 0 comes only from its own turn start's line, which writes running
+// (#2862): the UserPromptSubmit settings hooks write running too, but a write tmux does not answer
+// in time may land later, and with no settings hook nothing writes it before that line. A clear
 // or a stash with no send keeps 1 until the next edit. An unload of this plugin unsets the mark,
 // as no mod writes it after. A 1 that cannot be written removes the pane's mark instead (write).
 //
 // A prompt the person sends while a turn runs (prompt.submit with a turnId) waits in Claude
 // Code's queue: it goes into the running turn, or starts a turn of its own once that one ends, a
-// moment after the turn's Stop hooks ran (#2806). One sent with no turn running while a counted one
-// waits may queue behind it too. The mark counts such prompts by their text, held in memory alone,
+// moment after the turn's Stop hooks ran (#2806). One sent with no turn running starts its own
+// turn, or none at all, as a built-in command such as /cost or an empty prompt does, so its count
+// waits SETTLE_MS from the submit as a turn end's does (wait) and then goes. The mark counts every
+// prompt the person sends by its text, held in memory alone,
 // never written, logged or kept, and reads 1 while one is counted, whatever the box holds, written
 // before the prompt goes down. A main turn's start whose text is a counted one's takes that one
 // off, and its 0 waits for the start's line (draftTurn): a notification's or a peer's turn takes
@@ -36,6 +39,8 @@
 // a queued /compact starts no model turn and a prompt sent at idle starts its own a moment later.
 // Once that 0 is written, the Stop's auto run, which found the 1 and left the pane, is
 // asked for (letGo).
+
+import { PERSON } from './wakes.js'
 
 // The cockpit's state verbs, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const STATE = '/../../scripts/agent-state'
@@ -69,6 +74,9 @@ let compacting = 0
 let compacted = 0
 // The prompts counted so far, for a wait to see one counted during it.
 let sent = 0
+// The person's prompts whose submit hooks beneath still run: a wait that ends meanwhile waits once
+// more, as that prompt's own wait starts only once its submit ends (#2862).
+let submitting = 0
 // The counted prompts whose main turn started while its start's line still runs: the mark reads 1
 // for them until that line ran, so their 0 never lands while the pane still reads done (draftTurn).
 let starting = 0
@@ -302,8 +310,8 @@ export function draftWait($, seen) {
 }
 
 // wait: SETTLE_MS, then the count let go if no main turn started since seen and a prompt is still
-// counted. With a main compaction running then, or one ended or a prompt counted during it, it
-// waits once more (above).
+// counted. With a main compaction running then, or one ended or a prompt counted during it, or a
+// prompt's submit still running, it waits once more (above).
 function wait($, seen) {
   const ended = compacted
   const counted = sent
@@ -312,6 +320,7 @@ function wait($, seen) {
     if (compacting > 0) return wait($, seen)
     if (compacted !== ended) return wait($, seen)
     if (sent !== counted) return wait($, seen)
+    if (submitting > 0) return wait($, seen)
     void letGo($)
   })
 }
@@ -382,11 +391,18 @@ async function markRead($) {
 
 // draft: the hooks. prompt.edit carries the person's each edit; the box after it is what next(e)
 // resolves to. prompt.change carries what no edit did, and a clear keeps the mark (above).
-// prompt.submit is the person's own, typed at this terminal (origin composer): once the hooks
-// beneath it ran, it writes the box as it stands then (markRead); a prompt a hook dropped writes
-// nothing. One sent with a turnId, or with a prompt counted, is counted and its 1 written before it
-// goes down, as its turn may start before next(e) resolves, and it is counted by the text that
-// entered, or the text a hook beneath rewrote it to, which its turn proceeds with. session.compact
+// prompt.submit is the person's own: typed at this terminal, through Remote Control or as a Slack
+// ping, the origins wakes.js lists (PERSON). Each one is counted
+// and its 1 written before it goes down, as its turn may start before next(e) resolves, and it is
+// counted by the text that entered, or the text a hook beneath rewrote it to, which its turn
+// proceeds with. Its 0 comes from its turn start's line alone (draftTurn), never from the submit
+// (#2862). One a hook dropped is counted no more, and the box is read again (recount). One sent
+// with no turn running waits SETTLE_MS from the submit for a main turn (wait), as it may start
+// none. That wait starts once the submit ends, as session.compact's count ends, in a finally: a
+// next(e) that rejects ends it too, as an Escape while the hooks beneath run may make it do (no
+// run has shown one), and so does an abort of next.signal when next(e) never settles. A submit
+// that never answers, rejects or aborts starts no wait, and as it counts in submitting, for which
+// an older wait waits once more, it keeps every other wait waiting too. session.compact
 // counts the main conversation's compactions running and ended, for the wait. The unload counts as
 // a mark, so a read still running writes no 0 after its "-", and its write waits, inside the end's
 // bound, as the process may go on without this plugin. None but the unload and the compaction
@@ -405,25 +421,37 @@ export function draft(on) {
     }
     return next(e)
   })
-  on('prompt.submit', { origin: { kind: 'composer' } }, async ($, e, next) => {
-    const counted = e.turnId !== undefined || waiting.length > 0
-    if (counted) {
-      waiting = [...waiting, e.text]
-      sent += 1
-      edits += 1
-      void mark($, false)
+  on('prompt.submit', { origin: PERSON }, async ($, e, next) => {
+    const seen = starts
+    waiting = [...waiting, e.text]
+    sent += 1
+    edits += 1
+    submitting += 1
+    void mark($, false)
+    let dropped = false
+    let ended = false
+    const end = () => {
+      if (ended) return
+      ended = true
+      submitting -= 1
+      if (!dropped && e.turnId === undefined) wait($, seen)
     }
-    const r = await next(e)
-    if (r.drop !== undefined) {
-      if (counted) void recount($, without(waiting, e.text))
+    next.signal?.addEventListener('abort', end, { once: true })
+    try {
+      const r = await next(e)
+      if (r.drop !== undefined) {
+        dropped = true
+        void recount($, without(waiting, e.text))
+        return r
+      }
+      if (r.text !== e.text) {
+        const i = waiting.indexOf(e.text)
+        if (i >= 0) waiting = [...waiting.slice(0, i), r.text, ...waiting.slice(i + 1)]
+      }
       return r
+    } finally {
+      end()
     }
-    if (counted && r.text !== e.text) {
-      const i = waiting.indexOf(e.text)
-      if (i >= 0) waiting = [...waiting.slice(0, i), r.text, ...waiting.slice(i + 1)]
-    }
-    void markRead($)
-    return r
   })
   on('session.compact', async (_, e, next) => {
     if (e.agentId !== undefined) return next(e)
