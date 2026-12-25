@@ -242,6 +242,8 @@ act() {
         last="failed:COCKPIT_READONLY is set; nothing sent"
         return 0
     fi
+    # a new send: the way out's word on the last one is not yet known
+    sent_ok=''
     # #2875: the text is the popup's until it is sent (panel_rm)
     unsent_k=$((unsent_k + 1)); txt="$d/unsent.$unsent_k"
     # sent_log reads both, so a refusal here is logged under set -u
