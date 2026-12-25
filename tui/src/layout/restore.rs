@@ -73,7 +73,7 @@ pub(super) enum PaneFate {
     /// the live window does not hold.
     There { missing: Option<String> },
     /// In a window that is there, its Claude Code, session id `id` (8 chars), run by the claude
-    /// of live pane `at`, by its argv: its pane holds no session id yet ([`unmarked`], #2859).
+    /// of live pane `at`, by its argv: its pane holds no session id yet ([`super::unmarked`], #2859).
     Resumed { id: String, at: String },
 }
 
@@ -171,7 +171,7 @@ fn split(at: &[u32]) -> String {
 }
 
 /// The panes of `win`, a window that is there at `index`: one whose Claude Code a live pane of it
-/// runs by its argv alone is [`PaneFate::Resumed`] ([`unmarked`], #2859), and one whose Claude
+/// runs by its argv alone is [`PaneFate::Resumed`] ([`super::unmarked`], #2859), and one whose Claude
 /// Code no live pane of it runs is `missing`.
 fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
     let panes: Vec<&LayoutPane> = live.iter().filter(|p| p.session == win.session && p.window == index).collect();
@@ -181,7 +181,7 @@ fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
         if let Run::Claude { id: Some(id), .. } = &p.run
             && !held.contains(&id.as_str())
         {
-            p.fate = match panes.iter().find(|l| unmarked(l) == Some(id.as_str())) {
+            p.fate = match panes.iter().find(|l| super::unmarked(l) == Some(id.as_str())) {
                 Some(l) => PaneFate::Resumed {
                     id: short(id).to_string(),
                     at: l.id.clone(),
@@ -192,27 +192,6 @@ fn there_fates(win: &mut WindowPlan, index: u32, live: &[LayoutPane]) {
             };
         }
     }
-}
-
-/// #2859: the conversation live pane `p` runs, for a restore's match: its session id
-/// ([`LayoutPane::claude_session`]), else the one its argv resumes ([`unmarked`]).
-fn conversation(p: &LayoutPane) -> Option<&str> {
-    p.claude_session.as_deref().or_else(|| unmarked(p))
-}
-
-/// #2859: the conversation the claude of live pane `p` resumes by its argv, `--resume <id>` or
-/// `--resume=<id>` (`super::pass_again`), while the pane holds no session id: a claude this or an
-/// earlier restore started, whose SessionStart hook has not marked its pane yet, so a second
-/// restore does not resume its conversation again. Once the pane holds a session id the argv is
-/// not read: after a `/clear` it still names the conversation before. The limit: a claude whose
-/// hooks are off and that was moved to another conversation still counts as the one its argv
-/// names. A pane still in `sh` or `env` before the exec runs no claude yet, so the argv rule does
-/// not cover it.
-fn unmarked(p: &LayoutPane) -> Option<&str> {
-    let (crate::data::Runs::Claude(Some(argv)), None) = (&p.runs, &p.claude_session) else {
-        return None;
-    };
-    super::pass_again(argv.split_first()?.1).ok()?.resumes
 }
 
 /// Save `save` from `dir`: `latest`, the newest, or a name the folder holds. A name is matched
@@ -267,8 +246,7 @@ fn pane_fate(
         running = w
             .running(id)
             .map_err(|e| format!("{target}, claude {}: whether it runs cannot be told: {e}", short(id)))?
-            .or_else(first)
-            .or_else(|| live.iter().find(|l| unmarked(l) == Some(id)).map(|l| l.id.clone()));
+            .or_else(first);
     }
     let folder = match (&running, &mut p.run) {
         (
@@ -1432,7 +1410,7 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
 /// The fate of each of one session's saved windows against the live panes, in the save's order.
 /// A window named by hand matches by its name wherever it is. One tmux names (`auto_name`) whose
 /// panes ran Claude Code matches the live window that runs one of their sessions
-/// ([`conversation`]) wherever it is (#2453), and with two it is
+/// ([`super::conversation`]) wherever it is (#2453), and with two it is
 /// [`WindowFate::Split`]. With none anywhere, its claudes exited: it is the live window at its
 /// index when no claude runs in that one, and else it is added. One whose claude runs in a live
 /// window matched already, as a pane joined to another window, is added. One tmux names with no
@@ -1473,7 +1451,7 @@ fn session_fates(session: &str, saved: &[SavedWindow], live: &[LayoutPane]) -> R
                 let runs: BTreeSet<u32> = live
                     .iter()
                     .filter(|p| p.session == session)
-                    .filter(|p| conversation(p).is_some_and(|s| w.ids.iter().any(|i| i == s)))
+                    .filter(|p| super::conversation(p).is_some_and(|s| w.ids.iter().any(|i| i == s)))
                     .map(|p| p.window)
                     .collect();
                 let at: Vec<u32> = runs.iter().copied().filter(|i| !taken.contains(i)).collect();
