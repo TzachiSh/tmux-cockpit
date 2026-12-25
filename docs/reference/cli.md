@@ -383,8 +383,10 @@ come back, it loads the copy into a tmux buffer named for the pane and the time,
 `; the text is in tmux buffer cockpit-unsent-3-1798300000 (prefix = lists it)`, and the log names the
 buffer too. A buffer with a name of its own is never dropped by `buffer-limit` (tmux(1),
 BUFFERS), so it lasts until the server ends. A refused step that is sent later from the reopened
-steps, or steps hidden with ^Z, leave no buffer. When tmux does not take the text, the line is
-the refusal alone.
+steps, or steps hidden with ^Z that hold the same text, leave no buffer. Each tmux call on the
+way out has a bound of 2 s, so a silent tmux never holds a closing popup. When tmux does not take
+the text, the copy stays the private folder's one file (folder 0700, file 0600), and the line ends
+with `; tmux did not take the text, so it is kept in <path>` instead.
 
 ## Exit codes
 

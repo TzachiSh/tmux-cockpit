@@ -93,10 +93,11 @@ dmsg() {                      # [--bound <secs>] [display-message flags...] <tex
 # (tmux 3.8 cmd-display-message.c, CMD_CLIENT_CANFAIL) and the line posts nowhere. Any other
 # failure, such as a server that is gone, puts the line on stderr, without tmux's error. -d N holds
 # the line N ms on the status line, 0 until a key (display-message -d); on stderr it has no effect.
-say_to() {                    # [-d <ms>] <client> <text>
-  local ms=''
+say_to() {                    # [-d <ms>] [-b <secs>] <client> <text>
+  local ms='' b=''
   [ "$1" != -d ] || { ms=$2; shift 2; }
-  if [ -z "$1" ] || ! dmsg ${ms:+-d "$ms"} -c "$1" "$2" 2>/dev/null; then
+  [ "$1" != -b ] || { b=$2; shift 2; }
+  if [ -z "$1" ] || ! dmsg ${b:+--bound "$b"} ${ms:+-d "$ms"} -c "$1" "$2" 2>/dev/null; then
     printf '%s\n' "$2" >&2
   fi
   return 0

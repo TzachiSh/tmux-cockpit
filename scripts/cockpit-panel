@@ -70,7 +70,9 @@ elif [ "$#" -gt 0 ]; then
 fi
 # Opened from the board, the outcome is the board's note on its return rather
 # than a status-line message; the board keeps a line starting with ✕ until a key.
-said() {                      # <ok|fail> <text>
+said() {                      # [-b <secs>] <ok|fail> <text>
+    local b=''
+    [ "$1" != -b ] || { b=$2; shift 2; }
     local how=$1 text=$2
     if [ -n "${COCKPIT_PANEL_NOTE:-}" ]; then
         [ "$how" = ok ] || text="✕ $text"
@@ -79,7 +81,7 @@ said() {                      # <ok|fail> <text>
         printf '%s\n' "$text" > "$COCKPIT_PANEL_NOTE" 2>/dev/null
     else
         # The pane's command, a path or a pane id, shown as written (#1096).
-        say_to "$CLIENT" "$text"
+        say_to ${b:+-b "$b"} "$CLIENT" "$text"
     fi
 }
 # The messages outside a paste; under COCKPIT_READONLY they go to the log only.
@@ -140,21 +142,31 @@ d=''
 # names its copy, and every way out (the plain exit, ^C, HUP, TERM, a binary that fails to come
 # back) loads it into a tmux buffer of its own name before the folder goes: buffer-limit drops
 # only automatically named buffers (tmux(1), BUFFERS), so it lasts until the server ends. The
-# refusal's note is said here, with the buffer's name.
+# refusal's note is said here, with the buffer's name. Each tmux call here has FAULT_BOUND, so a
+# silent tmux never holds a popup that is closing. A tmux that does not take the text leaves it
+# where it is, the folder's one file (0700, 0600), and the note names its path.
 unsent='' unsent_note=''
 panel_rm() {
-    local name
+    local name keep='' x
     if [ -n "$unsent" ] && [ -s "$unsent" ]; then
         name="cockpit-unsent-${PANE#%}-$(date +%s)"
-        if tmux load-buffer -b "$name" - < "$unsent" 2>/dev/null; then
+        if bound "$FAULT_BOUND" tmux load-buffer -b "$name" - < "$unsent" 2>/dev/null; then
             log "the refused send to $PANE: its text kept in tmux buffer $name"
             unsent_note="$unsent_note; the text is in tmux buffer $name (prefix = lists it)"
         else
-            log "the refused send to $PANE: tmux did not take its text"
+            keep=$unsent
+            log "the refused send to $PANE: tmux did not take its text, kept in $keep"
+            unsent_note="$unsent_note; tmux did not take the text, so it is kept in $keep"
         fi
     fi
-    [ -z "$unsent_note" ] || said fail "$unsent_note"
-    rm -rf "$d"
+    [ -z "$unsent_note" ] || said -b "$FAULT_BOUND" fail "$unsent_note"
+    if [ -z "$keep" ]; then
+        rm -rf "$d"
+        return
+    fi
+    for x in "$d"/* "$d"/.[!.]*; do
+        [ "$x" = "$keep" ] || rm -rf -- "$x"
+    done
 }
 cleanup_traps panel_rm
 own_tmpdir d || { tell "cockpit: no temp dir for the panel (own_tmpdir: $own_tmpdir_why)"
@@ -294,17 +306,26 @@ claude_no() {                 # <status> <pane>
     esac
 }
 # #2875: a refused send: the log says why at once; the note waits for the way out, where
-# panel_rm keeps the text in a named buffer and says its name. The copy is $d/unsent: a copy, or
-# the action's text renamed when a full temp folder fails the copy, or that text where it is.
+# panel_rm keeps the text in a named buffer and says its name. The copy is $d/unsent, 0600, or
+# the action's own text when the copy fails, as in a full temp folder.
 refused() {                   # <why> [<note>] [<log words>]
     last="failed:$1"
     sent_log "${3:-$1; nothing sent}"
     unsent_note=${2:-"cockpit: $1; nothing sent"}
-    if cp -f "$f.text" "$d/unsent" 2>/dev/null || mv -f "$f.text" "$d/unsent" 2>/dev/null; then
+    if (umask 077 && cp -f "$f.text" "$d/unsent") 2>/dev/null; then
         unsent=$d/unsent
     else
         unsent=$f.text
     fi
+}
+# #2875: whether the hidden panel's state <state> holds the text in <file> whole, as one JSON
+# string, the way hide_body writes a step's command or a draft.
+holds() {                     # <state> <file>
+    local s t
+    [ -s "$2" ] && s=$(cat -- "$1") && t=$(cat -- "$2") || return 1
+    t=${t//\\/\\\\}; t=${t//\"/\\\"}; t=${t//$'\n'/\\n}; t=${t//$'\t'/\\t}
+    case $s in *"\"$t\""*) return 0 ;; esac
+    return 1
 }
 # #2875: one log line per send: the pane, the verb, the characters, which test it took, and ok or
 # why. Never the text.
@@ -389,8 +410,8 @@ while :; do
             exit 0
         fi
         if [ -n "$saved" ] && mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && mv -f "$f.state" "$saved"; then
-            # the hidden steps hold what a refusal left: no buffer for it
-            unsent='' unsent_note=''
+            # hidden steps that hold the refused text keep it: no buffer for it
+            if holds "$saved" "$unsent"; then unsent='' unsent_note=''; fi
             # the folder it was opened on goes with it (#1344)
             rm -f "$cidf"
             [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||

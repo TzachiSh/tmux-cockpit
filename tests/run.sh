@@ -29088,8 +29088,10 @@ pact() {
     TMPDIR="$PND" PATH="$PND/rec:$PATH" COCKPIT_LOG="$PND/tui.log" \
         COCKPIT_TUI_BIN="$PND/p/bin/cockpit-tui" \
         "$PND/p/scripts/cockpit-panel" -p %5 -c cl </dev/null >/dev/null 2>&1
-    tr '\n' ';' < "$PND/pargv" | sed "s/cockpit-panel-[0-9]*/B/g; s/cockpit-unsent-5-[0-9]*/U/g"
+    tr '\n' ';' < "$PND/pargv" |
+        sed "s/cockpit-panel-[0-9]*/B/g; s/cockpit-unsent-5-[0-9]*/U/g; s|kept in [^;]*/unsent|kept in K|g"
 }
+pn_kept() { sed -n 's/^.*so it is kept in //p' "$PND/pargv"; }   # the path a refusal's note names
 # --ask (#365): the first run opens on the viewer's question; a run after an
 # action goes back with --resume alone; anything but two line numbers a <= b is refused
 # <args after -p %5> -> the binary's argv, one run a line, and the exit code
@@ -29167,8 +29169,18 @@ is "paste %5 is the same without Enter, and says how much went in" \
    "$(pact 'paste %5' hi)"
 : > "$PND/tui.log"; touch "$PND/fail-load-buffer"
 is "a failed load-buffer pastes nothing and says so" \
-   "load-buffer -b B -;load-buffer -b U -;display-message -c cl -l cockpit: could not load the paste buffer; nothing sent to lbl5;" \
+   "load-buffer -b B -;load-buffer -b U -;display-message -c cl -l cockpit: could not load the paste buffer; nothing sent to lbl5; tmux did not take the text, so it is kept in K;" \
    "$(pact 'paste %5' hi)"
+PNK=$(pn_kept)
+[ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
+# #2875: a refused text tmux does not take stays where it was, the private folder's one file
+PNO=$(pact 'send %5' hi '' claude zsh)
+PNK=$(pn_kept)
+is "#2875: a refused text tmux does not take stays in the private folder, its one file, and the note names it" \
+   "load-buffer -b U -;display-message -c cl -l cockpit: the pane now runs zsh, not claude; nothing sent; tmux did not take the text, so it is kept in K;|hi|600|700|unsent" \
+   "$PNO|$(cat -- "${PNK:-none}" 2>/dev/null)|$(stat -c %a -- "${PNK:-none}" 2>/dev/null)|$(
+       stat -c %a -- "${PNK%/*}" 2>/dev/null)|$(ls -A -- "${PNK%/*}" 2>/dev/null)"
+[ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
 rm -f "$PND/fail-load-buffer"
 is "and logs tmux's error" "1" \
     "$(grep -c 'load-buffer failed for %5: boom load-buffer' "$PND/tui.log")"
