@@ -4930,6 +4930,16 @@ mod tests {
         assert_eq!(bg_at(&r, "10"), BgTree::None);
     }
 
+    /// #2838: a claude with several processes under it, an MCP server and a hook with a child of
+    /// its own, none of them leading a session, runs no background command, as most idle claudes
+    /// read on a real box.
+    #[test]
+    fn bg_under_counts_none_among_several_that_lead_no_session() {
+        let r = fake_proc(&[("10", &["11 12 "]), ("11", &[""]), ("12", &["13 "]), ("13", &[""])]);
+        fake_stat(&r, &[("10", "9"), ("11", "9"), ("12", "9"), ("13", "9")]);
+        assert_eq!(bg_at(&r, "10"), BgTree::None);
+    }
+
     /// #2838: a child that leads its own session, as a backgrounded shell or a command monitor does,
     /// is a background command, and so is a grandchild, to the walk's depth.
     #[test]
