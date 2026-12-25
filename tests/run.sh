@@ -31561,6 +31561,90 @@ until_cap "$AMS" "$amsbw" '*A background command may still be running*' ||
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "a yes whose .yes cannot be written sends nothing (#2671)" "" "$(cat "$amsb/act" 2>/dev/null)"
+# #2880: m and R read their question off the board's keys. An account folder whose .claude.json
+# is a FIFO no one writes stalls every read of the account folders, and the board's keys still
+# work: the frame opens at once, esc closes it, ? opens the help, and m says the read still runs.
+# A subshell that opens the FIFO for writing lets each stalled read end with no text, and a plain
+# file with no login takes its place, which leaves the folder out as before.
+amsf="$amsh/.claude-work/.claude.json"
+amsf_stall() { mkdir -p "${amsf%/*}" && rm -f "$amsf" && mkfifo "$amsf"; }
+amsf_free() { [ ! -p "$amsf" ] || ( exec 7<>"$amsf"; rm -f "$amsf"; : > "$amsf" ); }
+amsf_cap() { "$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null; }
+amsf_gone() {                 # <pattern> -> 0 once the board's screen no longer shows it
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        # shellcheck disable=SC2254  # $1 is meant as a glob, not a literal
+        case "$(amsf_cap)" in $1) ;; *) return 0 ;; esac
+        sleep 0.1
+    done
+    return 1
+}
+amsf_asks() {                 # m until the board shows the owner's question, as a read may still end
+    local i
+    for i in $(seq 1 30); do
+        "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+        sleep 0.2
+        case "$(amsf_cap)" in *"A background command may still be running"*) return 0 ;; esac
+    done
+    return 1
+}
+amsb=$(mktmpd)
+ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$(amsf_cap)"
+amsf_stall
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" R
+if until_cap "$AMS" "$amsbw" '*checking the accounts ...*'; then
+    ok "#2880: R while an account folder gives no answer opens its frame at once, checking the accounts"
+else
+    bad "#2880: R while an account folder gives no answer opens its frame at once, checking the accounts" \
+        "checking the accounts ..." "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+if amsf_gone '*checking the accounts*'; then
+    ok "#2880: esc closes that frame while the read still runs"
+else
+    bad "#2880: esc closes that frame while the read still runs" "no checking the accounts" "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" '?'
+if until_cap "$AMS" "$amsbw" '*act on the selected agent*'; then
+    ok "#2880: and the board's keys still work: ? opens its help"
+else
+    bad "#2880: and the board's keys still work: ? opens its help" "act on the selected agent" "$(amsf_cap)"
+fi
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*act on the selected agent*' || :
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+if until_cap "$AMS" "$amsbw" '*still reading the account folders, switch not sent*'; then
+    ok "#2880: m while that read runs starts no other, and says what waits"
+else
+    bad "#2880: m while that read runs starts no other, and says what waits" \
+        "still reading the account folders, switch not sent" "$(amsf_cap)"
+fi
+amsf_free
+if amsf_asks; then
+    ok "#2880: once the read ends, m reads again and shows its question"
+else
+    bad "#2880: once the read ends, m reads again and shows its question" \
+        "A background command may still be running" "$(amsf_cap)"
+fi
+# #2880: a y typed while the question is read is dropped: nobody has read the question yet
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" Escape
+amsf_gone '*A background command may still be running*' || :
+amsf_stall
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+until_cap "$AMS" "$amsbw" '*checking the accounts ...*' ||
+    bad "#2880: m while an account folder gives no answer checks the accounts" "checking the accounts ..." "$(amsf_cap)"
+"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
+sleep 0.3
+amsf_free
+if until_cap "$AMS" "$amsbw" '*A background command may still be running*' && [ ! -e "$amsb/act" ]; then
+    ok "#2880: a y typed while m's question is read is dropped: the question shows, nothing is written"
+else
+    bad "#2880: a y typed while m's question is read is dropped: the question shows, nothing is written" \
+        "the question, and no $amsb/act" "$(amsf_cap)|$(cat "$amsb/act" 2>/dev/null)"
+fi
+"$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
+amsf_free
+rm -rf "${amsf%/*}"
 mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$AMSPANE" \; \

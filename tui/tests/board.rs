@@ -2585,6 +2585,7 @@ fn the_unsent_and_background_question_shows_whole_at_76_columns() {
         ask: BOTH_ASK.into(),
         covers: Some("text background"),
         expect: None,
+        reading: None,
     };
     assert_eq!(c.exit().yes, Some("text background"));
     let lines = [
@@ -2704,6 +2705,7 @@ fn the_longest_restart_question_shows_whole_or_not_at_all() {
         ask: ask.text.clone(),
         covers: ask.yes,
         expect: None,
+        reading: None,
     };
     let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
     let words: Vec<&str> = ask.text.split_whitespace().collect();
@@ -2849,6 +2851,7 @@ fn y_writes_the_verb_and_the_expected_name() {
         checks: "",
         offered: |_| true,
         not_here: "",
+        reads: false,
     };
     assert!(board::Confirm::open(&r, &id(&ps, "%3")).unwrap().is_none());
     assert_eq!(
@@ -2864,6 +2867,73 @@ fn y_writes_the_verb_and_the_expected_name() {
     let f = d.join("act");
     cockpit_tui::panel::action::write_expect(&f, c.expect.as_deref().unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(d.join("act.expect")).unwrap(), "%3 @3\n");
+}
+
+/// #2880: `m` and `R` read their question off the key loop, `x` and `o` on the press. Such a
+/// confirm opens saying CHECKING with no `y` in its footer, and is drawn only once its read has
+/// run SHOWN_AFTER. Its answer fills it; an answer to an older read, or after Esc, is dropped. An
+/// answer that asks nothing sends the action only while the selected row is still its pane, and
+/// `Err` closes it with the note.
+#[test]
+fn a_confirm_read_off_the_key_loop_fills_once_its_answer_lands() {
+    use std::time::{Duration, Instant};
+    let reads = |k: char| board::extra(k).unwrap().reads;
+    assert_eq!([reads('m'), reads('R'), reads('x'), reads('o')], [true, true, false, false]);
+    let p = id(&named(), "%3");
+    let m = board::extra('m').unwrap();
+    let t = Instant::now();
+    let open = || Some(board::Confirm::reading(m, &p, 2, t));
+    let mut c = open();
+    let o = c.clone().unwrap();
+    assert_eq!(o.ask, board::CHECKING);
+    assert!(
+        !o.shown(t + board::SHOWN_AFTER - Duration::from_millis(1)),
+        "a read that lands sooner shows no CHECKING"
+    );
+    assert!(o.shown(t + board::SHOWN_AFTER));
+    let ks: Vec<String> = board::confirm_hints(&o).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(ks, ["n", "esc", "?", "q"], "no y while it reads");
+    let asked = || {
+        Ok(Some(board::ConfirmAsk {
+            text: "Restart anyway?".into(),
+            yes: Some("background"),
+        }))
+    };
+    assert_eq!(
+        board::land(&mut c, 1, asked(), Some("%3")),
+        board::Landed::Dropped,
+        "an older read's answer"
+    );
+    assert_eq!(c, open());
+    let mut gone = None;
+    assert_eq!(board::land(&mut gone, 2, asked(), Some("%3")), board::Landed::Dropped, "after Esc");
+    assert_eq!(board::land(&mut c, 2, asked(), Some("%3")), board::Landed::Asks);
+    let o = c.unwrap();
+    assert_eq!(
+        (o.ask.as_str(), o.covers, o.reading.is_none(), o.shown(t)),
+        ("Restart anyway?", Some("background"), true, true)
+    );
+    assert_eq!(board::confirm_hints(&o)[0].0, "y", "y once the question shows");
+    let mut c = open();
+    assert_eq!(
+        board::land(&mut c, 2, Ok(None), Some("%4")),
+        board::Landed::Note("✕ nothing done: the selected row moved while it was read, switch not sent".into())
+    );
+    assert_eq!(c, None, "the row moved: nothing goes out");
+    let mut c = open();
+    let x = board::Landed::Exit(board::Exit {
+        line: "switch %3".into(),
+        expect: Some(String::new()),
+        yes: None,
+    });
+    assert_eq!(board::land(&mut c, 2, Ok(None), Some("%3")), x, "asks nothing: the action goes out");
+    assert_eq!(c, None);
+    let mut c = open();
+    assert_eq!(
+        board::land(&mut c, 2, Err("✕ no".into()), Some("%3")),
+        board::Landed::Note("✕ no".into())
+    );
+    assert_eq!(c, None);
 }
 
 /// `.expect` follows `.text`'s rules: control characters out (here `\t` and
