@@ -996,6 +996,167 @@ fn tag_goldens() {
     golden("ask-popup-tags-ascii", &draw(80, 20, &ascii, &p));
 }
 
+/// One question with an option per tag group in `tags`, labelled o1, o2 and on, each described
+/// as `go` and its tags.
+fn sized(tags: &[&str]) -> Popup {
+    let options = tags
+        .iter()
+        .enumerate()
+        .map(|(i, t)| choice(&format!("o{}", i + 1), &format!("go {t}")))
+        .collect();
+    Popup::open(Ask {
+        use_id: "toolu_01".into(),
+        questions: vec![one("Pick", "Pick one?", options)],
+    })
+}
+
+/// #1505: when every option has a qty of one name and one unit, each gets a line under its text
+/// at the text's column: the name, a bar whose largest is 10 cells and the others in proportion
+/// to an eighth of a cell, and the number and unit as the tag wrote them. A 0 draws no bar.
+#[test]
+fn matching_qtys_draw_bars_in_proportion() {
+    let p = sized(&["[qty: size 8.00s]", "[qty: size 3s]", "[qty: size 0s]"]);
+    let s = draw(80, 24, &Theme::fixed(), &p);
+    let full = format!("size {} 8.00s", "█".repeat(10));
+    assert!(line_of(&s, "8.00s").contains(&full), "{s}");
+    assert!(line_of(&s, " 3s").contains("size ███▊ 3s"), "{s}");
+    assert!(line_of(&s, " 0s").contains("size 0s"), "{s}");
+    assert_eq!(column(&s, &full), column(&s, "go"), "{s}");
+    assert_eq!(s.matches("size").count(), 3, "{s}");
+}
+
+/// #1505: no bar line is drawn, and each qty stays in its option's text as written, when the
+/// names differ, the units differ, the unit is empty, an option has no qty, there is one option,
+/// or all are 0.
+#[test]
+fn qtys_that_do_not_compare_draw_no_bars() {
+    let th = Theme::fixed();
+    let rows: [&[&str]; 6] = [
+        &["[qty: size 3mb]", "[qty: cost 4mb]"],
+        &["[qty: size 3mb]", "[qty: size 4kb]"],
+        &["[qty: files 3]", "[qty: files 4]"],
+        &["[qty: size 3mb]", ""],
+        &["[qty: size 3mb]"],
+        &["[qty: size 0mb]", "[qty: size 0mb]"],
+    ];
+    for tags in rows {
+        let s = draw(80, 24, &th, &sized(tags));
+        assert!(!s.contains(['█', '▊']), "{tags:?} drew a bar:\n{s}");
+        for t in tags.iter().filter(|t| !t.is_empty()) {
+            assert!(s.contains(&format!("go {t}")), "{t} left the text:\n{s}");
+        }
+    }
+}
+
+/// #1505: in the ascii tier a bar is a `#` per whole cell, and an eighth glyph is never drawn.
+#[test]
+fn the_ascii_tier_draws_whole_cells_of_hashes() {
+    let th = Theme {
+        g: Glyphs::ascii(),
+        ..Theme::fixed()
+    };
+    let s = draw(80, 24, &th, &sized(&["[qty: size 8s]", "[qty: size 3s]"]));
+    assert!(s.contains(&format!("size {} 8s", "#".repeat(10))), "{s}");
+    assert!(s.contains("size ### 3s"), "{s}");
+    assert!(!s.contains(['█', '▊']), "{s}");
+}
+
+/// #1505 review: every bar takes the text's own colour, one for all, the high-risk option's
+/// longest bar too, never the accent that marks advice; under NO_COLOR no colour escape is
+/// written.
+#[test]
+fn the_bar_takes_the_text_colour_and_no_color_none() {
+    let th = Theme::fixed();
+    let p = sized(&["[qty: size 8s] [risk: high]", "[qty: size 3s]"]);
+    let buf = buffer(80, 24, &th, &p);
+    let fg: HashSet<Color> = buf.content.iter().filter(|c| c.symbol() == "█").map(|c| c.fg).collect();
+    assert_eq!(fg, HashSet::from([th.value]));
+    assert_ne!(th.value, th.accent);
+    let buf = buffer(80, 24, &Theme::no_color(), &p);
+    for c in &buf.content {
+        assert_eq!((c.fg, c.bg), (Color::Reset, Color::Reset), "{:?} is coloured", c.symbol());
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    let w = usize::from(buf.area.width);
+    let cells = buf.content.iter().enumerate().map(|(i, c)| ((i % w) as u16, (i / w) as u16, c));
+    WideCellBackend::new(&mut bytes).draw(cells).unwrap();
+    assert_eq!(colour_sets(&bytes), Vec::<String>::new());
+}
+
+/// #1505 review: at 40 columns the name, the bar and the number fit on one line, and every
+/// option's bar starts at one column.
+#[test]
+fn bars_line_up_at_40_columns() {
+    let s = draw(40, 24, &Theme::fixed(), &sized(&["[qty: size 12.5mb]", "[qty: size 3.25mb]"]));
+    let full = format!("size {} 12.5mb", "█".repeat(10));
+    assert!(s.contains(&full), "{s}");
+    assert_eq!(column(&s, &full), column(&s, "size ██"), "{s}");
+    let bar_col = |n: &str| {
+        let l = line_of(&s, n);
+        l[..l.find('█').unwrap()].chars().count()
+    };
+    assert_eq!(bar_col("12.5mb"), bar_col("3.25mb"), "{s}");
+}
+
+/// #1505 review: a name too long for the name and the largest bar on one line puts every
+/// option's bar on the next line, at the text's column, so the bars still start at one column.
+#[test]
+fn a_long_name_puts_every_bar_on_its_own_line() {
+    let name = "a_quantity_name_this_long";
+    let (big, small) = (format!("[qty: {name} 8s]"), format!("[qty: {name} 1s]"));
+    let p = sized(&[big.as_str(), small.as_str()]);
+    let s = draw(40, 24, &Theme::fixed(), &p);
+    for l in s.lines().filter(|l| l.contains(name)) {
+        assert!(!l.contains('█'), "{s}");
+    }
+    let starts: Vec<usize> = s.lines().filter_map(|l| l.find('█').map(|at| l[..at].chars().count())).collect();
+    assert_eq!(starts.len(), 2, "{s}");
+    assert_eq!(starts[0], starts[1], "{s}");
+    assert_eq!(starts[0], column(&s, "go"), "{s}");
+}
+
+/// #1505 review: a name wider than the line wraps whole, its end on screen, since its group has
+/// left the text; the bars still start at the text's column.
+#[test]
+fn a_name_wider_than_the_line_wraps_whole() {
+    let name = "estimated_monthly_storage_cost";
+    let (big, small) = (format!("[qty: {name} 8s]"), format!("[qty: {name} 1s]"));
+    let p = sized(&[big.as_str(), small.as_str()]);
+    let s = draw(40, 24, &Theme::fixed(), &p);
+    let flat: String = s.lines().map(|l| l.trim_matches(['"', '│', ' '])).collect();
+    assert_eq!(flat.matches(name).count(), 2, "{s}");
+    let starts: Vec<usize> = s.lines().filter_map(|l| l.find('█').map(|at| l[..at].chars().count())).collect();
+    assert_eq!(starts, vec![column(&s, "go"); 2], "{s}");
+}
+
+/// #1505 review: where the text holds the qty's group twice, the bar takes the place of the copy
+/// the parse read, the last, and the earlier copy stays.
+#[test]
+fn a_bar_takes_the_place_of_the_last_copy_of_its_group() {
+    let s = draw(
+        80,
+        24,
+        &Theme::fixed(),
+        &sized(&["[qty: size 3s] then [qty: size 3s]", "[qty: size 6s]"]),
+    );
+    assert!(s.contains("go [qty: size 3s] then"), "{s}");
+    assert!(!s.contains("then [qty"), "{s}");
+}
+
+/// #1505: a question whose only tags are qtys drawn as bars has the line about tags too.
+#[test]
+fn a_bar_alone_brings_the_tags_note() {
+    let s = draw(80, 24, &Theme::fixed(), &sized(&["[qty: size 8s]", "[qty: size 3s]"]));
+    assert_eq!(s.matches("tags are the agent's own, not checked").count(), 1, "{s}");
+}
+
+/// #1505: a question of three sizes at 80 columns.
+#[test]
+fn bar_golden() {
+    let p = sized(&["[qty: size 12.5mb]", "[qty: size 3.25mb]", "[qty: size 0.1mb]"]);
+    golden("ask-popup-bars-80", &draw(80, 20, &Theme::fixed(), &p));
+}
+
 /// The walk's last screen, with the cursor, the top and the area it was drawn at.
 struct Drawn {
     at: (Option<usize>, usize, Rect),
@@ -1047,7 +1208,8 @@ fn letter_text(r: &mut Rng, l: char, lines: usize) -> Vec<String> {
 }
 
 /// Whether the screen shows a line of the cursor's option in step `s` or, for the first option, a
-/// line of the head. Option k's lines hold the letter A + k, the text's lines Z.
+/// line of the head. Option k's lines hold the letter A + k, the text's lines Z, and its bar line
+/// its number, `k + 1` tens, with `%`.
 fn shows_cursor(p: &Popup, s: usize, scr: &str) -> bool {
     let Some(q) = p.ask.questions.get(s) else {
         return true;
@@ -1057,18 +1219,19 @@ fn shows_cursor(p: &Popup, s: usize, scr: &str) -> bool {
     }
     let c = p.cur[s];
     let head = scr.contains('Z') || scr.contains(&format!("question {} of {}", s + 1, p.ask.questions.len()));
-    scr.contains((b'A' + c as u8) as char) || (c == 0 && head)
+    scr.contains((b'A' + c as u8) as char) || scr.contains(&format!(" {}0%", c + 1)) || (c == 0 && head)
 }
 
 /// #2669 review 3: a walk over shapes of a fixed seed, 40x10 to 90x20 and one at 120x40, one to
 /// five questions of none to six options, texts and descriptions from none to three rows past the
-/// view with long words and wide characters, one option in three tagged (#1505) and one in three
-/// with a preview (#2665). On each step ↓ runs to the end and ↑ back to the first line, drawn after
-/// every key, and once on each step the area changes size. R1: every option's label and last word,
-/// the head's first and last line, and on the check every row, are on screen at some point. R2:
-/// moving one way the top never goes back, and a move onto or off an option with a preview moves
-/// the cursor the key's way. R3: after every key, and R4 after the resize, the cursor's option, or
-/// for the first option the head, has a line on screen.
+/// view with long words and wide characters, one option in three tagged (#1505), the second
+/// question's options with qtys that compare, so it draws bars, and one option in three with a
+/// preview (#2665). On each step ↓ runs to the end and ↑ back to the first line, drawn after every
+/// key, and once on each step the area changes size. R1: every option's label and last word, the
+/// head's first and last line, and on the check every row, are on screen at some point. R2: moving
+/// one way the top never goes back, and a move onto or off an option with a preview moves the
+/// cursor the key's way. R3: after every key, and R4 after the resize, the cursor's option, or for
+/// the first option the head, has a line on screen.
 #[test]
 fn walking_every_shape_keeps_the_scroll_rules() {
     const SHAPES: usize = 18;
@@ -1132,6 +1295,13 @@ fn walking_every_shape_keeps_the_scroll_rules() {
                         d.push_str(&t);
                     }
                 }
+                // the second question's qtys share a name and a unit, so two options or more draw bars
+                if questions.len() == 1 {
+                    if !d.is_empty() {
+                        d.push(' ');
+                    }
+                    d.push_str(&format!("[qty: size {}0%]", k + 1));
+                }
                 // #2665: one option in three has a preview, from one line to three past the view
                 let preview = (r.range(0, 2) == 0).then(|| {
                     let n = r.range(1, v + 3);
@@ -1190,6 +1360,10 @@ fn walking_every_shape_keeps_the_scroll_rules() {
                             if o.description.contains(&m) {
                                 want.push(m);
                             }
+                        }
+                        // and its bar line's number when the question draws bars
+                        if s == 1 && q.options.len() > 1 {
+                            want.push(format!(" {}0%", c + 1));
                         }
                     }
                     want
