@@ -794,14 +794,19 @@ fn accounts_switch(
             // Stop its hooks' count of background shells holds it (Pane::busy). The claude must be
             // the one its @cockpit_claude_pid names. The account mod's ways restart nothing and read
             // none.
-            if by == Asker::Auto
-                && p.doubt() == Some(Doubt::Error)
-                && let Some(why) = bg_left(&match claude_named(pane) {
-                    Some(named) => crate::data::bg_tree(&p.pid, &named),
+            // #2673: the pane is left on its closed account as for the draft gate, so its spent mark
+            // names the claude its hooks named, when that is <pid>:<start> in digits, as the board
+            // shows the mark for that claude alone
+            if by == Asker::Auto && p.doubt() == Some(Doubt::Error) {
+                let named = claude_named(pane);
+                let tree = match &named {
+                    Some(named) => crate::data::bg_tree(&p.pid, named),
                     None => crate::data::BgTree::CannotTell("tmux did not tell which claude its hooks named".into()),
-                })
-            {
-                return Err(format!("{pane} was not restarted under {next}: {why}").into());
+                };
+                if let Some(why) = bg_left(&tree) {
+                    let claude = named.filter(|c| crate::data::agents::split_key(c).is_some());
+                    return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
+                }
             }
             gated_launch(pane, by, args, state_seen.as_deref(), &format!(" under {next}"))?;
             Ok(Moved {
@@ -1182,8 +1187,9 @@ enum Unswitched {
     /// #2774: the switch wrote the bill but could not read it back, so the pane may have moved, as
     /// for a write tmux did not answer: exit 4, and no caller words it as nothing moved.
     Unsure(String),
-    /// #2673: auto mode's restart the draft gate left, why, and the claude of the spent mark
-    /// ([`spent_claude`]), which [`auto_move`] writes.
+    /// #2673: auto mode's restart the draft gate left, or #2838's hold for a background command its
+    /// claude may still run, why, and the claude of the spent mark, which [`auto_move`] writes: the
+    /// draft gate's [`spent_claude`], or the claude the hold read from [`claude_named`].
     Left(String, Option<String>),
 }
 
@@ -1363,11 +1369,11 @@ fn accounts_auto_all(name: &str, managed: &Path) -> Result<(), String> {
 /// the switch's reason. Neither is an error. `asked` is the run's logins ([`Logins`]).
 ///
 /// #2673: then one tmux call writes the pane's spent mark ([`SPENT`](crate::data::SPENT)), twice
-/// with -q. [`auto_move`]'s mark, when the draft gate left the pane, goes behind an if-shell that
-/// the pane still holds the bill auto mode read when it decided ([`spent_test`]), and its other
-/// branch unsets the mark: a person who moved the claude through the account mod since has put it
-/// on an open account. Any other outcome unsets the mark with no test. A write tmux refuses or does
-/// not answer is logged.
+/// with -q. [`auto_move`]'s mark, when the draft gate or the background hold (#2838) left the pane,
+/// goes behind an if-shell that the pane still holds the bill auto mode read when it decided
+/// ([`spent_test`]), and its other branch unsets the mark: a person who moved the claude through the
+/// account mod since has put it on an open account. Any other outcome unsets the mark with no test.
+/// A write tmux refuses or does not answer is logged.
 fn auto_pane(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Result<(), String> {
     let spent = crate::data::SPENT;
     let args: Vec<String> = match auto_move(pane, limit, managed, asked)? {
@@ -1399,10 +1405,10 @@ fn spent_test(bill: &str) -> String {
     format!("#{{?#{{==:#{{@cockpit_bill}},{bill}}},1,0}}")
 }
 
-/// #1604: [`auto_pane`]'s move, and for a restart the draft gate left the spent mark it leaves
-/// (#2673), `<end> <pid>:<start>`, the end of the closed window as a unix second and the claude
-/// the draft mark was read for ([`spent_claude`]), with the bill auto mode read beside the account.
-/// `None` for any other outcome.
+/// #1604: [`auto_pane`]'s move, and for a restart the draft gate or the background hold (#2838)
+/// left the spent mark it leaves (#2673), `<end> <pid>:<start>`, the end of the closed window as a
+/// unix second and the claude the draft mark was read for ([`spent_claude`]) or the hold read, with
+/// the bill auto mode read beside the account. `None` for any other outcome.
 fn auto_move(pane: &str, limit: bool, managed: &Path, asked: &mut Logins) -> Result<Option<(String, String)>, String> {
     use crate::data::{Lines, accounts, accounts::Said, log};
     let Some((on, bill)) = crate::data::account_bill_at(pane).filter(|(n, _)| n != accounts::UNSEEN) else {

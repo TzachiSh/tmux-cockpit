@@ -3671,10 +3671,11 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD
 );
 
 /// #2673: the spent mark auto mode leaves on a pane whose restart its draft gate left (`fleet`'s
-/// `auto_pane`), as unsent or queued text may be lost, `<end> <pid>:<start>`: the end of the
-/// account's closed window as a unix second, and the claude the draft mark was read for. The board
-/// shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and only on a
-/// claude `m` is offered on (`board::switchable`).
+/// `auto_pane`), as unsent or queued text may be lost, or its hold for a background command its
+/// claude may still run (#2838), `<end> <pid>:<start>`: the end of the account's closed window as a
+/// unix second, and the claude the draft mark was read for, or the one `@cockpit_claude_pid` names.
+/// The board shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and
+/// only on a claude `m` is offered on (`board::switchable`).
 /// Auto mode's next run on the pane unsets it, and so do a move through the account mod and a
 /// restart's forget ([`CLAUDE_RECORD`]). A claude that ends, or another that starts, unsets or
 /// changes `@cockpit_claude_pid`, which the board compares, so the mark shows nothing then.

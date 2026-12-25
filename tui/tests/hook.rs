@@ -2189,7 +2189,7 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          display-message) case \"$*\" in\n\
            *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *'#{{@cockpit_draft}}'*) printf '%s\\037%s\\037%s\\n' \"$(cat '{d}/draft' 2>/dev/null)\" \"$(cat '{d}/claude' 2>/dev/null || echo 4:5)\" \"$(cat '{d}/panestate' 2>/dev/null || echo done)\" ;;\n\
+           *'#{{@cockpit_draft}}'*) if [ -f '{d}/draft-one' ]; then printf '0 4:5\\n'; else printf '%s\\037%s\\037%s\\n' \"$(cat '{d}/draft' 2>/dev/null)\" \"$(cat '{d}/claude' 2>/dev/null || echo 4:5)\" \"$(cat '{d}/panestate' 2>/dev/null || echo done)\"; fi ;;\n\
            *' #{{window_id}}'*) printf '%s\\037%s\\n' \"${{STUB_WIN-@3}}\" \"$(cat '{d}/cwd')\" ;;\n\
            *'#{{@cockpit_bill_mod}}'*) cat '{d}/marks' 2>/dev/null || printf '\\037\\037\\n' ;;\n\
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
@@ -3117,6 +3117,58 @@ fn a_hand_switch_with_yes_reads_no_processes() {
     let (code, out) = accounts_on(&["switch", "%5", "--yes"], &env);
     assert_eq!(code, Some(0), "{out}");
     assert!(f.0.join("respawn-pane").exists(), "{out}");
+}
+
+/// #2838, #2673: a pane auto mode's background hold leaves on its closed account gets the spent
+/// mark, as the draft gate's does: the closed window's end, a unix second past now, and the claude
+/// its `@cockpit_claude_pid` names, behind the if-shell on the bill it read.
+#[test]
+fn accounts_auto_marks_a_pane_its_background_hold_left_as_spent() {
+    let f = fixture("acct-auto-bg-spent");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    fake_procs(&f, &BG_PROCS);
+    std::fs::write(f.0.join("claude"), AUTO_CLAUDE).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+    let sets = last_sets(&f);
+    let set = sets.split(" | ").nth(1).unwrap_or_default();
+    let w: Vec<&str> = set.split(" ; ").next().unwrap_or_default().split(' ').collect();
+    assert!(
+        sets.starts_with("if-shell ")
+            && w.len() == 7
+            && w[..5] == ["set-option", "-pq", "-t", "%5", "@cockpit_spent"]
+            && w[5]
+                .strip_prefix('\'')
+                .and_then(|e| e.parse::<u64>().ok())
+                .is_some_and(|end| end > now)
+            && w[6] == format!("{AUTO_CLAUDE}'"),
+        "{sets:?}"
+    );
+}
+
+/// #2838: a draft read tmux answers with fewer fields names no claude, so auto mode's hold cannot
+/// tell and says tmux did not tell which claude its hooks named, and the spent mark is unset, as it
+/// names no claude.
+#[test]
+fn accounts_auto_cannot_tell_when_tmux_names_no_claude() {
+    let f = fixture("acct-auto-bg-noname");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[Field::State.i()] = "error".into();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("draft-one"), "").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+    let why = "cannot tell whether a background command it started still runs: tmux did not tell which claude its hooks named; auto mode restarts no pane whose claude may still run a background command, and m restarts it by hand";
+    let log = auto_log(&f);
+    assert!(
+        log.len() == 1 && log[0].ends_with(&format!(": %5 was not restarted under 2: {why}")),
+        "{log:?}"
+    );
+    let unset = "set-option -pqu -t %5 @cockpit_spent ; set-option -pqu -t %5 @cockpit_spent";
+    assert_eq!(last_sets(&f), unset);
 }
 
 /// #2838: after a turn that ended well, a `Stop` counted the claude's background shells, so auto

@@ -499,52 +499,53 @@ loads the mod too, and writes no mark there: the mod writes through `agent-state
 draft`, behind the launch gate the hooks ask (#2797).
 
 Auto mode restarts no pane whose claude may still run a background command (#2838). A turn that
-fails on its limit fires `StopFailure`, whose hook gets no list of the background tasks, so no
-hook state says whether one still runs. Right before the restart, after the switch's second read,
-auto mode reads the claude's processes in /proc: the claude is the first one in the pane's process
-tree, as for a resume, and it must be the claude its `@cockpit_claude_pid` names. Each child of
-it that leads its own session is a background command. A shell Claude Code backgrounds and a
-command monitor do. Its MCP servers and helpers stay in its session, a process one of them starts
-in a session of its own (a browser an MCP server opens) is not a child of the claude and does not
-count, and a child that ended, gone from /proc or not yet reaped, runs nothing. After a turn that
-ended well, a `Stop` counted the background shells, so auto mode reads no processes then. Such a
-command survives the restart, but claude loses track of it, so the pane stays, and the log says
-why: `... was not restarted under <b>: a background command it started is still running (1), and
-a restart would lose track of it; auto mode restarts no pane whose claude
-may still run a background command, and m restarts it by hand`. A pane whose processes cannot be
-read stays too, with `cannot tell whether a background command it started still runs: <why>`:
-no claude in its tree, a claude its hooks did not name or tmux that does not say which one they named, a children list that stays unreadable
-after a few reads, or a stat that cannot be read for another cause than its process's end. A background subagent or a
-WebSocket monitor runs no process of its own, so this read does not see one. A subagent holds the
-pane already (above). A move through the account mod restarts nothing and reads no processes, and
-neither does the switch by hand. When such a command ends by itself, Claude Code wakes the session
-with a prompt that carries its task notification (#1562, [Background work](how-it-works.md#background-work)): that
-turn fails on the limit too, and its `StopFailure` runs auto mode again, with nothing left to
-hold the pane. A command the person stops in `/tasks` wakes nothing (#1565), so then the pane
-waits for its claude's next turn end, the account's next closing edge, or `m`.
+fails on its limit fires `StopFailure`, whose hook gets no list of the background tasks, so no hook
+state says whether one still runs. Right before the restart, after the switch's second read, auto
+mode reads the claude's processes in /proc: the claude is the first one in the pane's process tree,
+as for a resume, and it must be the claude its `@cockpit_claude_pid` names. Each child of it that
+leads its own session is a background command. A shell Claude Code backgrounds and a command monitor
+do. Its MCP servers and helpers stay in its session, a process one of them starts in a session of
+its own (a browser an MCP server opens) is not a child of the claude and does not count, and a child
+that ended, gone from /proc or not yet reaped, runs nothing. After a turn that ended well, a `Stop`
+counted the background shells, so auto mode reads no processes then. Such a command survives the
+restart, but claude loses track of it, so the pane stays, and the log says why: `... was not
+restarted under <b>: a background command it started is still running (1), and a restart would lose
+track of it; auto mode restarts no pane whose claude may still run a background command, and m
+restarts it by hand`. A pane whose processes cannot be read stays too, with `cannot tell whether a
+background command it started still runs: <why>`: no claude in its tree, a claude its hooks did not
+name or tmux that does not say which one they named, a children list that stays unreadable after a
+few reads, or a stat that cannot be read for another cause than its process's end. A background
+subagent or a WebSocket monitor runs no process of its own, so this read does not see one. A
+subagent holds the pane already (above). A move through the account mod restarts nothing and reads
+no processes, and neither does the switch by hand. When such a command ends by itself, Claude Code
+wakes the session with a prompt that carries its task notification (#1562, [Background
+work](how-it-works.md#background-work)): that turn fails on the limit too, and its `StopFailure`
+runs auto mode again, with nothing left to hold the pane. A command the person stops in `/tasks`
+wakes nothing (#1565), so then the pane waits for its claude's next turn end, the account's next
+closing edge, or `m`.
 
 A pane auto mode leaves on its closed account by its draft mark, as unsent or queued text may be
-lost, says so: its tile reads `spent · m switches` after the account's name, and its list row
-`spent` (#2673). The tab gets no word. Auto mode writes `@cockpit_spent` on the pane: the closed
-window's end as a unix second and the claude it read the draft mark for, as `1793700000 4:5`. It
-writes it only while the pane's `@cockpit_bill` reads what auto mode read when it decided, so a move
-through the account mod in between leaves none. A turn that started writes none. The board shows the
-words only for that claude, which tmux tests in the board's own read, only before that end, which
-must be digits alone, and only while `m` is offered on the pane: a pane that runs a turn shows none.
-The pane's next auto run drops the mark, and so do a switch by `m` and a restart. A claude that
-ends, or another that starts, changes `@cockpit_claude_pid`, so the mark shows nothing then. The
-board does not read the account's kept reading, so an account that opens again before that end, as
-by a reset its reading did not foresee, keeps the words until then, and `m` still switches the pane.
-The other accounts may close in that time too, and then `m` finds no open account to move the pane
-to.
+lost, or by a background command its claude may still run (#2838, above), says so: its tile reads
+`spent · m switches` after the account's name, and its list row `spent` (#2673). The tab gets no
+word. Auto mode writes `@cockpit_spent` on the pane: the closed window's end as a unix second and
+the claude it read the draft mark for, or for a background command the claude its
+`@cockpit_claude_pid` names, as `1793700000 4:5`. It writes it only while the pane's `@cockpit_bill`
+reads what auto mode read when it decided, so a move through the account mod in between leaves none.
+A turn that started writes none. The board shows the words only for that claude, which tmux tests in
+the board's own read, only before that end, which must be digits alone, and only while `m` is
+offered on the pane: a pane that runs a turn shows none. The pane's next auto run drops the mark,
+and so do a switch by `m` and a restart. A claude that ends, or another that starts, changes
+`@cockpit_claude_pid`, so the mark shows nothing then. The board does not read the account's kept
+reading, so an account that opens again before that end, as by a reset its reading did not foresee,
+keeps the words until then, and `m` still switches the pane. The other accounts may close in that
+time too, and then `m` finds no open account to move the pane to.
 
-Some gaps stay. A background command started after auto mode reads the claude's processes and
-before tmux restarts the pane is not seen, and neither is a daemon whose shell ended first, as it
-is no longer the claude's child. A key pressed after the call reads the mark and before
-tmux restarts the pane is not seen, as the mark's write comes one call of the mod's after the
-key. Claude Code gives a submit, a
-clear and a stash one kind, `clear` (API types, `PromptChangeOrigin`), so a clear keeps a `1`, and
-the prompt the person sends writes the box as it stands at `prompt.submit`, once its
+Some gaps stay. A background command started after auto mode reads the claude's processes and before
+tmux restarts the pane is not seen, and neither is a daemon whose shell ended first, as it is no
+longer the claude's child. A key pressed after the call reads the mark and before tmux restarts the
+pane is not seen, as the mark's write comes one call of the mod's after the key. Claude Code gives a
+submit, a clear and a stash one kind, `clear` (API types, `PromptChangeOrigin`), so a clear keeps
+a `1`, and the prompt the person sends writes the box as it stands at `prompt.submit`, once its
 `UserPromptSubmit` hooks have set the pane `running`. A box cleared or stashed and never sent reads
 `1` until the next edit, and its pane stays. So does a box a built-in command that asks no model,
 such as `/cost`, clears, as it may raise no `prompt.submit`. Text written in the external editor
