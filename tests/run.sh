@@ -27021,6 +27021,8 @@ wact() {                      # <action-line> [-] [<expect>] -> every argv the w
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 printf '%s\\n' "\$*" >> "$BD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$BD/bargv"
+# #2671: resume restart as $BD/rsay, a snippet a test writes, says and exits
+[ "\$1 \${2:-}" != "resume restart" ] || [ ! -e "$BD/rsay" ] || . "$BD/rsay"
 [ -e "$BD/once" ] && exit 0
 : > "$BD/once"
 cat "$BD/line" > "\$COCKPIT_ACTION"
@@ -27183,6 +27185,77 @@ case "$(bruns)" in
     *) bad "#2673: a .yes that is a link runs no switch and says so" \
            "board;label %1;board --select %1 --note .../note;✕ cockpit: not switched: the board wrote a yes ..." "$(bruns)" ;;
 esac
+# #2671: the board's R, restart %N: .expect is the claude the row showed, passed to resume restart
+# as --seen, and each word of .yes as --yes=<word>, in the board's order.
+rseen=4242/0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
+bdyes=
+for w in ':' 'text: --yes=text' 'dropped text background: --yes=dropped --yes=text --yes=background' \
+    'background dropped: --yes=background --yes=dropped'; do
+    rm -f "$BD/yes"
+    [ -z "${w%%:*}" ] || printf '%s\n' "${w%%:*}" > "$BD/yes"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    case "$(bruns)" in
+        "board;"*"resume restart %1 --seen $rseen${w#*:};") ;;
+        *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+is "#2671: restart %N passes the claude the row showed as --seen and each word of its yes" "" "$bdyes"
+# A .yes with a word the restart does not know, one twice or none, or a link, runs no restart.
+bdyes=
+for w in yes '' 'text text' 'text now'; do
+    printf '%s\n' "$w" > "$BD/yes"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/yes"
+printf 'text\n' > "$BD/yeslink"
+wact 'restart %1' '' "$rseen" >/dev/null
+rm -f "$BD/yeslink"
+case "$(bruns)" in
+    "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board wrote a yes the restart does not know;") ;;
+    *) bdyes="${bdyes}[link: $(bruns)]" ;;
+esac
+is "#2671: a .yes the restart does not know, or a link, runs no restart and says so" "" "$bdyes"
+# An .expect that is no pane process, /, and session id runs no restart.
+bdyes=
+for w in '' main 12/notasession "1a/${rseen#*/}" "/${rseen#*/}"; do
+    wact 'restart %1' '' "$w" >/dev/null
+    case "$(bruns)" in
+        "board;label %1;board --select %1 --note "*"/note;✕ cockpit: not restarted: the board named no claude to check;") ;;
+        *) bdyes="${bdyes}[$w: $(bruns)]" ;;
+    esac
+done
+is "#2671: restart %N with no claude to check runs no restart and says so" "" "$bdyes"
+# resume restart's own lines are the note, as switch passes on the switch's: its line on success,
+# its last line on a refusal or exit 4, the pane by its label. A ✓ note shows with the board coming
+# back, so the option is on for that row.
+rm -f "$BD/ret"
+printf '%s\n' "echo 'cockpit: %1 restarted and resumed session 0b5e7c1a'; exit 0" > "$BD/rsay"
+wact 'restart %1' '' "$rseen" >/dev/null
+case "$(bruns)" in
+    "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;✓ cockpit: the pane restarted and resumed session 0b5e7c1a;")
+        ok "#2671: a restart that resumed comes back with its line as a ✓ note" ;;
+    *) bad "#2671: a restart that resumed comes back with its line as a ✓ note" \
+           "board;label %1;resume restart ...;board --select %1 --note .../note;✓ cockpit: the pane restarted ..." "$(bruns)" ;;
+esac
+printf 'off\n' > "$BD/ret"
+bdyes=
+for w in 1:'cockpit-tui: resume: %1 was not restarted: the account mod bills it to 2' \
+    4:'cockpit-tui: resume: %1 showed no new claude in 30 s, so whether it resumed 0b5e7c1a is not known'; do
+    printf '%s\n' "echo 'cockpit: checking' ; echo '${w#*:}' >&2; exit ${w%%:*}" > "$BD/rsay"
+    wact 'restart %1' '' "$rseen" >/dev/null
+    want="✕ cockpit: ${w#*:cockpit-tui: resume: }"
+    case "$(bruns)" in
+        "board;label %1;resume restart %1 --seen $rseen;board --select %1 --note "*"/note;${want//"%1"/the pane};") ;;
+        *) bdyes="${bdyes}[${w%%:*}: $(bruns)]" ;;
+    esac
+done
+rm -f "$BD/rsay"
+is "#2671: a refused restart and one that may have run come back with its last line as a ✕ note" "" "$bdyes"
 rm -f "$BD/ret"
 # A board that fails ends the loop rather than spinning on it.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
@@ -39792,7 +39865,10 @@ br_cur() { git -C "$1" branch --show-current; }
 echo "== tmux-branch (#246): the popup's keys switch, track, create and refuse =="
 if need_tmux "branch popup keys"; then :; else
 BRR=$(mktmpd); BRM=$(mktmpd); br_repo "$BRR" "$BRM"
-BRW=$(mktmpd); rm -rf "$BRW"; git -C "$BRR" worktree add -q "$BRW" held >/dev/null 2>&1
+# The held branch's row ends with its worktree folder's name, and the filter reads the whole row,
+# ignoring case: a random name that held "olD" matched the filter "old", and ↵ went to the held
+# worktree. So the worktree gets a fixed name, inside a temp folder of its own.
+BRWD=$(mktmpd); BRW=$BRWD/wt; git -C "$BRR" worktree add -q "$BRW" held >/dev/null 2>&1
 BRS="cockpit-br246-$$"; SOCKS="$SOCKS $BRS"
 # A tmux that logs its argv, first on the panes' PATH: a name in any argument the
 # script gives tmux shows up here, which a #(...) racing the check cannot hide.
@@ -39855,6 +39931,8 @@ br_run() {                    # br_run <row>: the script's picker drawn, the lis
 # The filter's frame: the typed text and the count drawn for it, "<sel>/<k> of <n>", or
 # "0/0" when nothing matches: the picker draws text and count in one frame, so the count is
 # the row's own check that the filter matched as it needs, a branch for ↵, none for alt-↵.
+# A row that presses ↵ waits for one match ($BR1), as the default takes any count.
+BR1='1/1 of [0-9]'
 br_filter() { br_type "$1" && br_wait "*branch> $1▏*${2:-[0-9] of [0-9]}*"; }
 br_done() { br_wait "*BRDONE$brn=[0-9]*"; }
 br_type() {
@@ -39867,12 +39945,12 @@ br_key() {
 }
 br_cap()  { "$TMUX_REAL" -L "$BRS" capture-pane -p -J -t "$BRP"; }
 
-if br_run "↵ on a local branch switches to it" && br_filter old && br_key Enter && br_done; then
+if br_run "↵ on a local branch switches to it" && br_filter old "$BR1" && br_key Enter && br_done; then
     is "$BRL" "old" "$(br_cur "$BRR")"
 fi
 git -C "$BRR" switch -q main
 
-if br_run "↵ on a remote-only branch creates a local one" && br_filter only-remote &&
+if br_run "↵ on a remote-only branch creates a local one" && br_filter only-remote "$BR1" &&
     br_key Enter && br_done; then
     is "$BRL" "only-remote" "$(br_cur "$BRR")"
     is "and it tracks the remote" "origin/only-remote" \
@@ -39886,7 +39964,7 @@ if br_run "alt-↵ creates the branch named by the filter" && br_filter newbr 0/
 fi
 git -C "$BRR" switch -q main
 
-if br_run "a branch held by another worktree wears ⑂" && br_filter held; then
+if br_run "a branch held by another worktree wears ⑂" && br_filter held "$BR1"; then
     case "$(br_cap)" in
         *⑂*) ok "$BRL" ;;
         *) bad "$BRL" "a ⑂ mark" "$(br_cap | sed -n 1,6p)" ;;
@@ -39908,7 +39986,7 @@ fi
 
 # A name made of shell syntax: printed as itself, handled as itself.
 BRH='feat/$(touch${IFS}x);`id`'
-if br_run "a branch named with shell syntax is drawn exactly" && br_filter 'feat/'; then
+if br_run "a branch named with shell syntax is drawn exactly" && br_filter 'feat/' "$BR1"; then
     case "$(br_cap)" in
         *'feat/$(touch${IFS}x);`id`'*) ok "$BRL" ;;
         *) bad "$BRL" "$BRH" "$(br_cap | sed -n 1,5p)" ;;
@@ -39926,7 +40004,7 @@ git -C "$BRR" switch -q main
 # popup and git's "Switched to" line are drawn by the pane itself, so the proof is
 # that the literal survives to the screen and no #(...) ran.
 BRF='#(touch${IFS}F)#{pid}'
-if br_run "a #( ) #{ } branch name is drawn exactly" && br_filter '#{pid}'; then
+if br_run "a #( ) #{ } branch name is drawn exactly" && br_filter '#{pid}' "$BR1"; then
     case "$(br_cap)" in
         *'#(touch${IFS}F)#{pid}'*) ok "$BRL" ;;
         *) bad "$BRL" "$BRF" "$(br_cap | sed -n 1,5p)" ;;
@@ -39954,7 +40032,7 @@ git -C "$BRR" switch -q main
 # git's own refusal is the popup's ✕ note, verbatim, and the picker stays (#228):
 # no [any key] screen in between.
 echo dirty > "$BRR/a"
-if br_run "a refused switch is git's wording on the ✕ note" && br_filter conf && br_key Enter &&
+if br_run "a refused switch is git's wording on the ✕ note" && br_filter conf "$BR1" && br_key Enter &&
     br_wait '*✕*overwritten*'; then
     ok "$BRL"
     case "$(br_cap)" in
@@ -39978,7 +40056,7 @@ fi
 "$TMUX_REAL" -L "$BRO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$BRS" kill-server >/dev/null 2>&1
 git -C "$BRR" worktree remove --force "$BRW" >/dev/null 2>&1
-rm -rf "$BRR" "$BRM" "$BRW"
+rm -rf "$BRR" "$BRM" "$BRWD"
 fi
 
 echo "== tmux-branch (#246, #1271): an answer on stdout is refused, never acted on =="
