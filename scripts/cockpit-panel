@@ -153,6 +153,8 @@ d=''
 # <why>". unsent_why holds each text's why, the default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
 unsent_k=0 unsent_why=() panel_exit='' textkeep=''
+# #2875: whether the last send went through, so the way out does not call it not sent
+sent_ok=''
 panel_rm() {
     local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
@@ -196,6 +198,7 @@ panel_rm() {
     esac
     if [ -n "$where" ]; then
         x="cockpit: not sent, $where: $why${panel_exit:+; $panel_exit}"
+        [ -z "$sent_ok" ] || x="cockpit: sent; an earlier $where: $why${panel_exit:+; $panel_exit}"
         if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
             log "not said, as tmux did not answer: $x"
         else
@@ -320,6 +323,7 @@ act() {
     rm -f -- "$txt"
     last=ok
     sent_log ok
+    sent_ok=1
     # #365 child 5: the refs went with this text, so the basket is spent; cleared
     # only when it still holds what was sent (a viewer may have added since)
     if [ -s "$f.basket" ] && ! basket_clear "$target" "$f.basket"; then
@@ -368,6 +372,7 @@ refused() {                   # <why> [<log words>]
     last="failed:$1"
     sent_log "${2:-$1; nothing sent}"
     unsent_why[unsent_k]=$1
+    sent_ok=''
 }
 # #2875: one log line per send: the pane, the verb, the characters, which test it took, and ok or
 # why. Never the text.
