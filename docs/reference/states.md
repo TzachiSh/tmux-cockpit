@@ -152,7 +152,7 @@ Each request runs as `agent-state request <request> <pane>`, which runs
 
 | kind | request | guard |
 |------|---------|-------|
-| `turn.start` | `wake` | Lifts `done` or an unset state to `running` (`Req::Wake`), and keeps the review mark: only a human prompt clears it, which stays UserPromptSubmit's job. |
+| `turn.start` | `turn-start` | Lifts `done`, `error` or an unset state to `running` (`Req::TurnStart`), never a waiting ask, and drops the review mark, as the agent works again. It also unsets the task ids a held `Stop` wrote (`@cockpit_bg_ids`) and keeps the count, as a turn under way does (#1565), in a call it makes even when its guard refuses. `error` too: Claude Code starts a turn on its own after a failed one, an auto continuation once a usage limit resets, with no prompt hook (#2799). TeammateIdle's wake (`Req::Wake`) is a different call, which keeps an error and the mark. |
 | `tool.start` | `running` | Refused when already `running` (`Req::Running`). Entering `running` clears the review mark. |
 | `tool.end` | `running` | The same as `tool.start`, whether `failed` is true, false or absent: a tool's failure is not the turn's. |
 | `input.needed` | `needs-input` | Refused when already `needs-input` (`Req::NeedsInput`, the poller's call, `poll_call`), and stamps `@panestate_since`. |
@@ -174,8 +174,10 @@ and drops `@cockpit_fg`. A request reads no payload, so after a `session.end` bo
 stay until the pane's next session writes them. The core sends no made-up
 payload.
 
-The Claude mod emits `turn.end` with `aborted` and with `error`, and `input.ended`
-at a main turn's answer (docs/mod.md). The settings hooks keep the rest.
+The Claude mod emits `turn.start` at a main turn's start, `turn.end` with
+`aborted` and with `error`, and `input.ended` at a main turn's answer
+(docs/mod.md). The settings hooks keep the rest. Without the mod, a turn that a
+queued prompt starts after `Stop` reads `done` until its first tool call (#2799).
 
 ## Context fill and usage: the statusLine
 
@@ -524,8 +526,9 @@ ids as they are. It is unset with `@cockpit_bg` at every prompt, a
 `done`, `SessionStart`, `SessionEnd` and a switch's restart, and
 rewritten at every `Stop`. It is
 also unset alone when a turn runs that started with no prompt: at each tool
-call, a teammate's wake, each `running` request and the `running` a held
-`Stop` writes as it hands over a queued review. So the ids never outlive their
+call, a teammate's wake, a main turn's start with the mod (`turn-start`,
+#2799), each `running` request and the `running` a held `Stop` writes as it
+hands over a queued review. So the ids never outlive their
 hold into a turn, where a task's kill would read as the turn's end. The count
 stays, as a subagent's tool calls run while it holds the pane. Its reader is
 the poller, which ends the hold once the transcript says each of those tasks

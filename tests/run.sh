@@ -5483,6 +5483,21 @@ PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
 is "#2112: a done request to a board that takes running alone gets make tui's fix, and exits 0" \
     "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
     "$rcrc|$(cat "$RCB/said4")"
+# #2799: a board from before the turn-start request, whose usage line names wake last, answers
+# state turn-start %N with it, exit 2. agent-state says make tui's fix for it too.
+printf '#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }
+[ "$1" = state ] && { echo "usage: cockpit-tui state recount %%N | state sweep [SEQ] | state running|needs-input|error|done|off|interrupted|input-ended|wake %%N" >&2; exit 2; }
+exit 1
+' \
+    "$rqv" > "$RCB/board5"
+chmod +x "$RCB/board5"
+: > "$RCB/said4"
+PATH="$RCB/m:$PATH" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" COCKPIT_NO_AUTOSTART=1 \
+    COCKPIT_TUI_BIN="$RCB/board5" st request turn-start "$PANE"; rcrc=$?
+is "#2799: a turn-start request to a board from before it gets make tui's fix, and exits 0" \
+    "0|display-message -d 0 -l tmux-cockpit: agent-state request: cockpit-tui is older than the plugin: run make tui" \
+    "$rcrc|$(cat "$RCB/said4")"
 unset rcrc rqp rqv
 tmux set-option -p -t "$PANE" @cockpit_review sent >/dev/null 2>&1
 st recount "$PANE"
@@ -40986,6 +41001,10 @@ fire() {                      # <SessionStart|Stop> <session_id>: the hook Claud
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" session <<< "$p"
     fi
 }
+ev_line() {                   # <kind> [,"key":value]: the mod's agent-event line for this pane
+    printf '{"schema_version":2,"agent":"claude","kind":"%s","pane":"%s","session":"%s","at":"%s"%s}\n' \
+        "$1" "$TMUX_PANE" 0f1e2d3c4b5a69788796a5b4c3d2e1f0 2026-12-23T09:31:05Z "${2:-}"
+}
 case $1 in
     own) fire SessionStart "$2"; echo ok > "$NS_MARK" ;;
     nest) fire SessionStart "$2"
@@ -41019,6 +41038,15 @@ case $1 in
     dk) NS_TMUX=$(command -v tmux) PATH="${NS_SH%/*}/cut:$PATH" CLAUDE_PID=$$ \
             "$NS_DIR/scripts/agent-state" account-mod "$TMUX_PANE" draft 1 2> "$NS_MARK.err"
         echo "$?" > "$NS_MARK.rc"; echo ok > "$NS_MARK" ;;
+    ev) n=0
+        while [ ! -e "$NS_MARK.go" ] && [ $((n += 1)) -le 300 ]; do sleep 0.1; done
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -e
+        tmux show-options -pqv -t "$TMUX_PANE" @panestate > "$NS_MARK.kept"
+        ev_line turn.start | COCKPIT_NO_AUTOSTART=1 "$NS_DIR/scripts/cockpit-event"
+        echo ok > "$NS_MARK" ;;
+    -e) { ev_line turn.start; ev_line turn.end ',"outcome":"aborted"'; } |
+            COCKPIT_NO_AUTOSTART=1 "$NS_DIR/scripts/cockpit-event"
+        exit 0 ;;
 esac
 exec sleep 600
 EOF_NS
@@ -41102,6 +41130,17 @@ until_file "$NSD/m10" ok
 is "#2673: account-mod draft whose sets tmux lost exits 4 and says what the mark reads" \
     "rc 4:1:" \
     "rc $(cat "$NSD/m10.rc"):$(grep -cF "reads [] on $NSP10, so draft 1 was not written" "$NSD/m10.err"):$(tmux show-option -pqv -t "$NSP10" @cockpit_draft)"
+# #2799: the mod's turn.start and turn.end lines go through cockpit-event's request, which asks
+# the launch gate for the pane's own process. A claude -p that the pane's claude runs, which
+# inherited TMUX_PANE, sends both for the pane: nothing is written and it stays done. Then the
+# pane's own claude sends turn.start, which wakes it to running.
+NSP11=$(ns_pane "$NSD/m11" - ev)
+tmux set-option -p -t "$NSP11" @panestate done
+: > "$NSD/m11.go"
+until_file "$NSD/m11" ok
+is "#2799: a nested claude -p's turn.start and turn.end lines leave the pane done, and its own claude's turn.start wakes it" \
+    "done|running" "$(cat "$NSD/m11.kept")|$(tmux show-option -pqv -t "$NSP11" @panestate)"
+tmux kill-window -t "$NSP11"
 for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5" "$NSP6" "$NSP7" "$NSP8" "$NSP9" "$NSP10"; do tmux kill-window -t "$ns_p"; done
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
@@ -50440,9 +50479,25 @@ cemark() { "$TMUX_REAL" -L "$CE" set-option -p -t "$CEP" "$1" "$2" >/dev/null 2>
 ANS=',"outcome":"answer"'
 
 ceset done; ce "$(cel turn.start)" >/dev/null
-is "turn.start lifts done to running (wake)" "running" "$(cev)"
+is "turn.start lifts done to running" "running" "$(cev)"
+# #2799: turn.start drops the ◆, as the agent works again, and lifts an error too: Claude Code
+# starts a turn on its own after a failed one, an auto continuation once a usage limit resets,
+# with no prompt hook. A waiting ask stays.
 ceset done; cemark @cockpit_review pending; ce "$(cel turn.start)" >/dev/null
-is "turn.start keeps a delivered review mark" "running|pending" "$(cev)|$(ceo @cockpit_review)"
+is "#2799: turn.start drops a delivered review mark" "running|" "$(cev)|$(ceo @cockpit_review)"
+ceset error; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start lifts error to running" "running" "$(cev)"
+ceset ""; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start lifts no state to running" "running" "$(cev)"
+ceset needs-input; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start leaves a waiting ask" "needs-input" "$(cev)"
+# #2799: a held Stop's ids (#1565) must not outlive it into the queued turn, which may call no
+# tool, where the poller would take a held task's kill for the turn's end. turn.start over
+# running unsets them and keeps the count, as running and wake do.
+ceset running; cemark @cockpit_bg 1; cemark @cockpit_bg_ids b1; ce "$(cel turn.start)" >/dev/null
+is "#2799: turn.start unsets a held Stop's ids and keeps the count" "running||1" \
+    "$(cev)|$(ceo @cockpit_bg_ids)|$(ceo @cockpit_bg)"
+"$TMUX_REAL" -L "$CE" set-option -pu -t "$CEP" @cockpit_bg >/dev/null 2>&1
 ceset ""; ce "$(cel tool.start)" >/dev/null
 is "tool.start is running" "running" "$(cev)"
 ceset done; ce "$(cel tool.end ',"failed":false')" >/dev/null
@@ -50484,7 +50539,7 @@ cefg() {                      # <request> <state before> <state after> <line>: o
     ce "$4" >/dev/null
     is "#2112: the $1 request writes ${3:-no state} and no fg mark" "$3|" "$(cev)|$(ceo @cockpit_fg)"
 }
-cefg wake done running "$(cel turn.start)"
+cefg turn-start done running "$(cel turn.start)"
 cefg running "" running "$(cel tool.start)"
 cefg needs-input running needs-input "$(cel input.needed)"
 cefg input-ended needs-input "" "$(cel input.ended)"
@@ -50745,7 +50800,7 @@ facap() {                     # <pane> <word>...: the adapter's lines into $FAC/
 facap %1 begin tool fail end stop-by-user quit
 : > "$FAC/calls"; "$FAC/cockpit-event" < "$FAC/lines" >/dev/null 2>&1
 is "every line the fake adapter writes is a valid agent-event" \
-    "8|$(printf '%%1|request %s %%1\n' wake running running running running done interrupted off)" \
+    "8|$(printf '%%1|request %s %%1\n' turn-start running running running running done interrupted off)" \
     "$(awk 'END { print NR }' "$FAC/lines")|$(cat "$FAC/calls")"
 # Each run ends on a known word, so a missing adapter reads 0 lines here, not a pass.
 facap %1 hello BEGIN 'begin now' ' end' 'quit!' '' begin
