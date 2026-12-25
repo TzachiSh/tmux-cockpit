@@ -138,28 +138,30 @@ const NO_READ = why => `cockpit: the draft mark was left as it was, as the promp
 
 // mark: the mark for a box that holds text (has) or not, 1 also while a prompt is counted or its
 // start's line runs, queued when it differs from the last one written. An edit's or a change's
-// (edit) 0 over a 1 starts the retry's wait once its write ended (settle), and a 0 that failed
-// leaves typed unknown, which the wait reads.
+// (edit) 0 over a 1 starts the retry's wait once its write ended (settle), with the edits counted
+// when it was asked for, so a key typed and deleted while it is written ends that wait. A 0 that
+// failed leaves typed unknown, which the wait reads.
 export function mark($, has, edit = false) {
   const v = has || waiting.length > 0 || starting > 0
   if (nested || typed === v) return queue
   const over = edit && typed === true && !v
+  const seen = edits
   typed = v
   queue = queue.then(async () => {
     await write($, v ? '1' : '0')
-    if (over) settle($)
+    if (over) settle($, seen)
   })
   return queue
 }
 
 // settle: SETTLE_MS after an edit's 0 landed over a 1, the retry, only while no edit, change, count
-// change or unload came since (edits) and the mark still reads 0 for the mod (typed). A person who
+// change or unload came since that 0 was asked for (seen, edits) and the mark still reads 0 for
+// the mod (typed). A person who
 // empties the box to type something new holds a new 1, which a restart would lose (#2673). It runs
 // outside the write queue, so a 1 typed while the retry's run is held is written at once. The wait
 // also covers a spent mark auto mode writes after its gate read the 1 (tui/src/fleet.rs,
 // auto_pane): a box emptied in between finds the mark written by the time the retry runs.
-function settle($) {
-  const seen = edits
+function settle($, seen) {
   $.clock.after(SETTLE_MS, () => {
     if (edits !== seen || typed !== false) return
     void retry($)

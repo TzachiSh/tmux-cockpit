@@ -1322,6 +1322,19 @@ test('an emptied box typed in again before the wait ends asks for no retry', asy
   expect(w.order()).toEqual(['0', '1', '0', '1'])
 })
 
+// the wait counts the edits from when its 0 was asked for, not from when that write ended
+test("a key typed and deleted while the 0 is written ends that 0's wait", async () => {
+  const w = world()
+  await draftStart(w.$)
+  await typeIn(w, 'h')
+  await settle()
+  await typeIn(w, '')
+  await typeIn(w, 'x')
+  await typeIn(w, '')
+  await fire(w)
+  expect(w.order()).toEqual(['0', '1', '0', '1', '0', 'retry'])
+})
+
 test('a box typed in and emptied again asks for one retry, from its last wait', async () => {
   const w = world()
   await draftStart(w.$)
@@ -1416,6 +1429,7 @@ test("an edit's 0 over a 1 that failed, or a 0 that fails, asks for no retry", a
   const one = world(n => ([2, 3].includes(n) ? refused : OK))
   await draftStart(one.$)
   await typeIn(one, 'h')
+  await settle()
   await typeIn(one, '')
   await fire(one)
   expect(one.order()).toEqual(['0', '1', '1', '0'])

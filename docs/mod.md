@@ -797,9 +797,9 @@ runs outside the write queue, so a `1` typed meanwhile is written at once and
 a person who empties the box to type anew gets no restart. It also lets a
 spent mark auto mode writes after it read the `1` land before the retry. A `0`
 written at a turn's start or the session's start asks for none, and so does a
-`0` after a `1` that failed, a `0` that fails, and a nested claude's. A prompt
-sent at idle that started no turn asks for the same retry once its 10 s wait
-lets its count go (#2862).
+`0` asked after a `1` whose failure the mod already knew, a `0` that fails,
+and a nested claude's. A prompt sent at idle that started no turn asks for the
+same retry once its 10 s wait lets its count go (#2862).
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
