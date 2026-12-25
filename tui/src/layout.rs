@@ -1178,14 +1178,15 @@ fn record(w: &dyn World, trigger: Trigger, outcome: &str) -> Result<String, Writ
 /// save does, so of a save's record and this one the later stays. When the folder cannot be made
 /// or its lock not taken, as another layout command held it past [`LOCK_WAIT`], the record is
 /// still written, by the one writer [`record`] as [`save_recorded`] writes a save's then, and
-/// names that fault after `; ` (#2455). Err holds tmux's words when it did not take the record.
-pub fn timer_failed(why: &str) -> Result<(), String> {
+/// names that fault after `; ` (#2455). Err is the record's write that tmux refused or did not
+/// answer in 2 s, which may still land (#2695).
+pub fn timer_failed(why: &str) -> Result<(), WriteError> {
     let held = saves_dir(&Os).and_then(|dir| lock(&dir, libc::LOCK_EX).map_err(String::from));
     let outcome = match &held {
         Ok(_) => format!("failed: cannot run the timed layout save: {why}"),
         Err(fault) => format!("failed: cannot run the timed layout save: {why}; {fault}"),
     };
-    record(&Os, Trigger::Timer, &outcome).map(drop).map_err(String::from)
+    record(&Os, Trigger::Timer, &outcome).map(drop)
 }
 
 /// The saves folder, made a private folder if it is not there, as a save and a record write it.

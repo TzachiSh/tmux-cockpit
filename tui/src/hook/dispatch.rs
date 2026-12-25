@@ -383,10 +383,7 @@ fn put_back(pane: &str, dir: &str) -> Result<(), String> {
             "{dir:?} is not an absolute path to a folder, or holds a control character, {not}"
         ));
     }
-    crate::data::set_workdir(pane, dir).map_err(|e| match e {
-        crate::data::WriteError::Late(_) => format!("the pane's folder: {e}"),
-        e => format!("{e}, {not}"),
-    })
+    crate::data::set_workdir(pane, dir).map_err(|e| e.named_as("the pane's folder", |e| format!("{e}, {not}")))
 }
 
 /// What the one read gives ([`settings`]): the trace's mode, each plugin's switch, in plugin

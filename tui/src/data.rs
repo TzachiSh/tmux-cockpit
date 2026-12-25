@@ -707,6 +707,16 @@ impl WriteError {
     pub fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
         self.map_refused(refused).to_string()
     }
+
+    /// The line a caller says for a failed write of `what`, an option or what it holds: `what`
+    /// and this error when tmux did not answer, as the write may still land (#2695), and
+    /// `refused`'s words, given tmux's, when it was not made.
+    pub fn named_as(self, what: &str, refused: impl FnOnce(String) -> String) -> String {
+        match self {
+            WriteError::Late(_) => format!("{what}: {self}"),
+            WriteError::Refused(said) => refused(said),
+        }
+    }
 }
 
 /// A caller whose own error is text takes [`WriteError`]'s Display.
@@ -5894,6 +5904,20 @@ mod tests {
         let refused = WriteError::Refused("no such window: @9".into());
         assert_eq!(refused.to_string(), "no such window: @9");
         assert_eq!(refused.refused_as(|e| format!("own words: {e}")), "own words: no such window: @9");
+    }
+
+    /// #2695: a write of a named option tmux did not answer names it before the late words, and
+    /// one tmux refused takes the caller's own words alone.
+    #[test]
+    fn a_late_named_write_names_what_it_wrote_and_a_refused_one_takes_the_callers_words() {
+        let late = WriteError::Late("set-option".into());
+        let said = "@cockpit_x: tmux did not answer set-option in 2 s; it may still do it";
+        assert_eq!(late.named_as("@cockpit_x", |e| format!("own words: {e}")), said);
+        let refused = WriteError::Refused("no such pane: %9".into());
+        assert_eq!(
+            refused.named_as("@cockpit_x", |e| format!("own words: {e}")),
+            "own words: no such pane: %9"
+        );
     }
 
     /// #2364: the call past its wait is killed with its group: the stand-in and the sleep it
