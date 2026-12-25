@@ -903,7 +903,8 @@ impl Poller {
     /// a poller started before it reads /proc/self/exe as `<path> (deleted)` (#2422). No board, or
     /// one that cannot be started, is said, and recorded here as a failed timed save
     /// ([`crate::layout::timer_failed`]): run-shell -b drops the stderr, and the doctor's row and
-    /// `layout last` read the record.
+    /// `layout last` read the record. A record tmux did not answer in 2 s is said as such, as it
+    /// may still land (#2695).
     fn timed_save(&self, due: bool) {
         if !due {
             return;
@@ -919,8 +920,9 @@ impl Poller {
         });
         if let Err(why) = run {
             said(format_args!("cannot run the timed layout save: {why}"));
+            // #2695: a record tmux did not answer may still land, so it says that, as a save's does
             if let Err(e) = crate::layout::timer_failed(&why) {
-                said(format_args!("the record of the timed save that did not run was not kept: {e}"));
+                said(e.refused_as(|why| format!("the record of the timed save that did not run was not kept: {why}")));
             }
         }
     }

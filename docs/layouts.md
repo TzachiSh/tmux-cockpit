@@ -406,7 +406,8 @@ on top.
   lock, as a save writes its record (#2422). When the saves folder cannot be made or is not a
   private folder, another layout command holds its lock past the wait, or the folder's open or
   flock fails, the record is still written, as a save's is, and names that fault after `; `
-  (#2455).
+  (#2455). When tmux does not answer that record in 2 s, the poller's stderr line says so in place
+  of "not kept", as tmux may still keep it (#2695).
   `@cockpit_layout_interval` is minutes, 15 when unset, from 1 to 999999, leading zeros
   allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
   `layout-save` row warns, even before any save exists, with

@@ -12909,7 +12909,26 @@ is "#2455: ...and with a saves folder that cannot be made, the record names why"
    "0|timer	$lt_whyb; cannot make <dir>" \
    "$lt_rc|$(lt_last | cut -f2- | sed 's/; cannot make .*/; cannot make <dir>/')"
 rm -f "$LTD/file"
-unset lt_n lt_rc lt_f lt_whyb
+# #2695: a record write that tmux does not answer in 2 s may still land, so the poller's stderr
+# says so, not that the record was not kept. $LTD/late/tmux runs the record's set-option, then
+# holds its answer 3 s, and passes every other call through.
+mkdir -p "$LTD/late"
+cat > "$LTD/late/tmux" <<LTLEOF
+#!/bin/sh
+case "\$*" in
+    *'set-option -g @cockpit_layout_last'*) $(tq "$TMUX_REAL") "\$@"; sleep 3; exit 0 ;;
+esac
+exec $(tq "$TMUX_REAL") "\$@"
+LTLEOF
+chmod +x "$LTD/late/tmux"
+lt_tm set -gu @cockpit_layout_last
+lt_err=$("${lt_env[@]}" COCKPIT_TUI_BIN= COCKPIT_TMUX="$LTD/late/tmux" timeout 20 "$COCKPIT_TUI_BIN" poll --once \
+    </dev/null 2>&1 >/dev/null)
+lt_rc=$?
+is "#2695: ...and a record tmux does not answer in 2 s is said as late, and it lands" \
+   "0|cockpit-tui poll: tmux did not answer set-option in 2 s; it may still do it|timer	$lt_whyb" \
+   "$lt_rc|$(printf '%s\n' "$lt_err" | grep -F 'set-option')|$(lt_last | cut -f2-)"
+unset lt_n lt_rc lt_f lt_whyb lt_err
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$COCKPIT_TUI_BIN" poll </dev/null >/dev/null 2>&1 &
