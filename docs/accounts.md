@@ -282,8 +282,8 @@ option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@p
 `@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
 `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
 `@cockpit_title`, `@cockpit_claude_pid`, the held count `@cockpit_bg` and ids `@cockpit_bg_ids`
-(#1565), `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod`, `@cockpit_bill_said` and the
-account mod's draft mark `@cockpit_draft`.
+(#1565), auto mode's spent mark `@cockpit_spent` (#2673), `@cockpit_bill`, `@cockpit_bill_file`,
+`@cockpit_bill_mod`, `@cockpit_bill_said` and the account mod's draft mark `@cockpit_draft`.
 tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
 folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, stay,
 and the new claude starts in that folder. Until the new claude's hooks run, the tile shows no state
@@ -522,6 +522,21 @@ with a prompt that carries its task notification (#1562, [Background work](how-i
 turn fails on the limit too, and its `StopFailure` runs auto mode again, with nothing left to
 hold the pane. A command the person stops in `/tasks` wakes nothing (#1565), so then the pane
 waits for its claude's next turn end, the account's next closing edge, or `m`.
+
+A pane auto mode leaves on its closed account by its draft mark, as unsent or queued text may be
+lost, says so: its tile reads `spent · m switches` after the account's name, and its list row
+`spent` (#2673). The tab gets no word. Auto mode writes `@cockpit_spent` on the pane: the closed
+window's end as a unix second and the claude it read the draft mark for, as `1793700000 4:5`. It
+writes it only while the pane's `@cockpit_bill` reads what auto mode read when it decided, so a move
+through the account mod in between leaves none. A turn that started writes none. The board shows the
+words only for that claude, which tmux tests in the board's own read, only before that end, which
+must be digits alone, and only while `m` is offered on the pane: a pane that runs a turn shows none.
+The pane's next auto run drops the mark, and so do a switch by `m` and a restart. A claude that
+ends, or another that starts, changes `@cockpit_claude_pid`, so the mark shows nothing then. The
+board does not read the account's kept reading, so an account that opens again before that end, as
+by a reset its reading did not foresee, keeps the words until then, and `m` still switches the pane.
+The other accounts may close in that time too, and then `m` finds no open account to move the pane
+to.
 
 Some gaps stay. A background command started after auto mode reads the claude's processes and
 before tmux restarts the pane is not seen, and neither is a daemon whose shell ended first, as it

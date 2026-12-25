@@ -254,8 +254,9 @@ pub(crate) fn stat_field(stat: &str, n: usize) -> Option<&str> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(n)
 }
 
-/// `pid:start` to its two halves, both non-empty digits.
-fn split_key(k: &str) -> Option<(&str, &str)> {
+/// `pid:start` to its two halves, both non-empty digits. #2673: also the claude of auto mode's
+/// spent mark, as it writes it and the board reads it.
+pub(crate) fn split_key(k: &str) -> Option<(&str, &str)> {
     let (p, s) = k.split_once(':')?;
     (all_digits(p) && all_digits(s)).then_some((p, s))
 }

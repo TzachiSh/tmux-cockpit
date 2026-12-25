@@ -1086,6 +1086,9 @@ pub struct Pane {
     pub account: Option<String>,
     /// #2671: `@cockpit_bg` (Field::Bg), the tasks that hold the pane's turn at its last Stop
     pub bg: Count,
+    /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
+    /// restart, and the window has not ended at the fetch ([`spent_live`], Field::Spent)
+    pub spent: bool,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
@@ -1100,6 +1103,17 @@ pub enum Count {
     Unset,
     Held(u32),
     Bad(String),
+}
+
+/// #2673: whether Field::Spent's value `raw`, the spent mark of the pane's own claude ([`SPENT`]),
+/// is one auto mode writes, `<end> <pid>:<start>`, and its window has not ended at `now`. Its
+/// end is digits alone ([`agents::all_digits`]), and its claude a `pid:start` of digits
+/// ([`agents::split_key`], as auto mode writes it): any other value shows nothing.
+pub(crate) fn spent_live(raw: &str, now: u64) -> bool {
+    let Some((end, claude)) = raw.split_once(' ') else {
+        return false;
+    };
+    agents::all_digits(end) && end.parse::<u64>().is_ok_and(|e| now < e) && agents::split_key(claude).is_some()
 }
 
 /// #2671: `@cockpit_bg`'s value `raw` as a [`Count`]: empty is unset, a count above 0 is held,
@@ -1389,6 +1403,7 @@ impl Hash for Pane {
             account,
             state_from_transcript,
             bg,
+            spent,
             ask,
         } = self;
         [
@@ -1397,7 +1412,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
-        (state_from_transcript, bg).hash(h);
+        (state_from_transcript, bg, spent).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
@@ -2421,6 +2436,14 @@ const FIELDS: &str = concat!(
     // #2671: Bg the tasks that hold the turn at the last Stop, for Pane::busy. Last, so no reader of
     // Subs to PollErr moves.
     concat!("\u{1f}", clean_option!("@cockpit_bg")),
+    // #2673: Spent auto mode's spent mark (SPENT), only while it names the claude in
+    // @cockpit_claude_pid, which tmux tests here: a pid from an option is not trusted alone. Last,
+    // so no reader of Subs to Bg moves.
+    concat!(
+        "\u{1f}#{?#{&&:#{@cockpit_claude_pid},#{m:* #{@cockpit_claude_pid},#{@cockpit_spent}}},",
+        clean_option!("@cockpit_spent"),
+        ",}"
+    ),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2474,6 +2497,7 @@ pub enum Field {
     Bill,
     PollErr,
     Bg,
+    Spent,
 }
 
 impl Field {
@@ -2483,7 +2507,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Bg.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Spent.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
@@ -2614,6 +2638,7 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
         dirs.push(work_candidates(&mut p, &f, &roots));
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[Field::Allowance.i()]);
+        p.spent = spent_live(f[Field::Spent.i()], sessions::now());
         fill_subs(&mut p, &f, &roots);
         ps.push(p);
     }
@@ -2745,8 +2770,8 @@ fn row_options(f: &[&str]) -> Candidates {
 /// has no dir on record, not the default. A claude started where an older one ended is named by the
 /// ended session's account until its SessionStart hook records its own dir. A claude behind a
 /// wrapper, whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to
-/// draw it, and [`account_at`] for the hook (#1603), each through [`account_of`], which puts the
-/// account mod's bill in its place (#1817).
+/// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts
+/// the account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
     let live = session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]));
@@ -3602,20 +3627,22 @@ fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
 }
 
-/// #1603: one pane's account by its id, off [`one_row`]'s read, for the hook that keeps each
-/// account's newest reading. One account is named too, unlike on a tile: the accounts picker shows
-/// its reading (#1814). Unlike [`agent_at`], the switch's read, it reads no subagent (#1984): the
-/// hook would pay for a folder it does not use. `None` for a pane that is not there or not an
-/// agent's, or one the rule names no account for.
-pub fn account_at(pane: &str) -> Option<String> {
+/// #1603: one pane's account by its id, off [`one_row`]'s read. One account is named too, unlike on
+/// a tile: the accounts picker shows its reading (#1814). Unlike [`agent_at`], the switch's read,
+/// it reads no subagent (#1984): a caller would pay for a folder it does not use. #2673: with the
+/// pane's `@cockpit_bill` (Field::Bill) from the same read, as auto mode decides on both. `None`
+/// for a pane that is not there or not an agent's, or one the rule names no account for.
+pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
     let (_, f) = one_row(pane)?;
-    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    Some((account_of(&f, &accounts::listed())?, unsentinel(f[Field::Bill.i()])))
 }
 
-/// #1817: [`account_at`] for `acct-note`, which files the status line's reading under the pane's
-/// account, and `None` for a pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose
-/// allowance the status line reports once the account mod sends the pane's model requests on
-/// another account's token, so it files none rather than one under the wrong account.
+/// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
+/// `acct-note`, which files the status line's reading under the pane's account, and `None` for a
+/// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
+/// reports once the account mod sends the pane's model requests on another account's token, so it
+/// files none rather than one under the wrong account.
 pub fn note_account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
@@ -3633,12 +3660,25 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
 /// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the held count and ids a held Stop
-/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude. The folder
+/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude, and auto
+/// mode's spent mark ([`SPENT`], #2673). The folder
 /// the pane works in, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
 /// `@cockpit_dir_before`, is not here: it outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
 /// not about the pane's own claude, and the names and baskets a person or the plugin set.
-pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + MOD_RECORD.len()] =
-    joined(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &MOD_RECORD);
+pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD_RECORD.len()] = joined(
+    &joined::<{ HOOKS_RECORD.len() + HELD.len() + 1 }>(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &[SPENT]),
+    &MOD_RECORD,
+);
+
+/// #2673: the spent mark auto mode leaves on a pane whose restart its draft gate left (`fleet`'s
+/// `auto_pane`), as unsent or queued text may be lost, `<end> <pid>:<start>`: the end of the
+/// account's closed window as a unix second, and the claude the draft mark was read for. The board
+/// shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and only on a
+/// claude `m` is offered on (`board::switchable`).
+/// Auto mode's next run on the pane unsets it, and so do a move through the account mod and a
+/// restart's forget ([`CLAUDE_RECORD`]). A claude that ends, or another that starts, unsets or
+/// changes `@cockpit_claude_pid`, which the board compares, so the mark shows nothing then.
+pub(crate) const SPENT: &str = "@cockpit_spent";
 
 /// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
 /// ids, `@cockpit_bg_ids` (#1565). The one list of them. Every clear of the count clears the ids,
@@ -5492,6 +5532,32 @@ mod tests {
         ] {
             assert_eq!(draft_of(mark, claude), want, "{mark:?} {claude:?}");
         }
+    }
+
+    /// #2673: a spent mark shows only as auto mode writes it and before its window's end: the end
+    /// in digits alone, the claude as a pid and a start in digits. A restart forgets it with the
+    /// claude, and it is not the account mod's.
+    #[test]
+    fn a_spent_mark_shows_only_as_written_and_before_its_end() {
+        assert!(spent_live("1000 4:5", 999));
+        for (raw, now) in [
+            ("1000 4:5", 1000),
+            ("+1000 4:5", 999),
+            ("1e3 4:5", 999),
+            ("1000.0 4:5", 999),
+            (" 1000 4:5", 999),
+            ("1000  4:5", 999),
+            ("1000 4", 999),
+            ("1000 4:", 999),
+            ("1000 :5", 999),
+            ("1000 4:5x", 999),
+            ("1000 a:5", 999),
+            ("1000 4:5 x", 999),
+            ("", 999),
+        ] {
+            assert!(!spent_live(raw, now), "{raw:?} at {now}");
+        }
+        assert!(CLAUDE_RECORD.contains(&SPENT) && !MOD_RECORD.contains(&SPENT));
     }
 
     /// #1604: `f` as tmux reads it once [`forget_claude`] has unset [`CLAUDE_RECORD`]: each FIELDS

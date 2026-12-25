@@ -2177,6 +2177,8 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// state is the file `panestate`, done when it is not there, apart from the FIELDS row's. A read
 /// of `#{@cockpit_draft}` gives the file `draft`, the pane's claude 4:5 and that state, as the
 /// switch reads them. A file `flip-draft` takes the place of `draft` at the login check.
+/// #2673: each `set-option`, and an `if-shell` on the bill test of auto mode's spent mark as
+/// `if-shell <test> | <then> | <else>`, are added to the file `sets`, one call a line.
 fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let mut env = start_rig(f);
     claude_dir(&f.0, "3");
@@ -2203,9 +2205,11 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
          esac ;;\n\
          list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            {{ cat '{d}/rows' 2>/dev/null || :; }} | listed \"$@\" ;;\n\
+         set-option) printf '%s\\n' \"$*\" >> '{d}/sets' ;;\n\
          respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_SLOW\" ] || sleep 3\n\
            [ -z \"$STUB_FAIL\" ] ;;\n\
-         if-shell) st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
+         if-shell) case \"$5\" in *'#{{==:#{{@cockpit_bill}},'*) printf 'if-shell %s | %s | %s\\n' \"$5\" \"$6\" \"$7\" >> '{d}/sets'; exit 0 ;; esac\n\
+           st=$(cat '{d}/panestate' 2>/dev/null || echo done); ok=\n\
            case \"$5\" in\n\
            *'#{{m/r:^(done|error)$,#{{@panestate}}}}'*) case $st in done|error) ok=1 ;; esac ;;\n\
            *) w=$(printf '%s' \"$5\" | sed 's/.*#{{@panestate}},//; s/}}.*//'); [ \"$st\" != \"$w\" ] || ok=1 ;;\n\
@@ -2807,6 +2811,7 @@ fn forgot(pane: &str) -> String {
         "@cockpit_claude_pid",
         "@cockpit_bg",
         "@cockpit_bg_ids",
+        "@cockpit_spent",
         "@cockpit_bill",
         "@cockpit_bill_file",
         "@cockpit_bill_mod",
@@ -3123,6 +3128,79 @@ fn accounts_auto_reads_no_processes_after_a_turn_that_ended_well() {
     fake_procs(&f, &BG_PROCS);
     assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
     assert!(f.0.join("respawn-pane").exists(), "the pane restarts");
+}
+
+/// #2673: the last `set-option` call [`switch_rig`]'s stub saw, one argument a word, or the last
+/// `if-shell` behind the bill test, as `if-shell <test> | <then> | <else>`.
+fn last_sets(f: &Fix) -> String {
+    text_of(&f.0.join("sets"))
+        .unwrap_or_default()
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// #2673: auto mode leaves its spent mark on a pane whose restart its draft gate left, for a `1`,
+/// no mark or another claude's, twice with `-q` in one call behind an if-shell on the bill it read:
+/// the closed window's end, a unix second past now, and the claude the mark was read for, and else
+/// unsets it. The login account's bill is empty, and a bill of account 3 is that name. A mark that
+/// reads `0` for its claude once the turn started leaves the pane with the mark unset with no test,
+/// and so does a pane whose account its kept reading keeps open. A restart forgets it with the
+/// claude ([`accounts_auto_moves_a_pane_whose_account_is_closed`]'s [`forgot`]).
+#[test]
+fn accounts_auto_marks_a_pane_its_draft_gate_left_as_spent() {
+    let f = fixture("acct-auto-spent");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let marked = |bill: &str, what: &str| {
+        let sets = last_sets(&f);
+        let test = format!("if-shell #{{?#{{==:#{{@cockpit_bill}},{bill}}},1,0}} | ");
+        let unset = " | set-option -pqu -t %5 @cockpit_spent ; set-option -pqu -t %5 @cockpit_spent";
+        let body = sets.strip_prefix(&test).and_then(|s| s.strip_suffix(unset)).unwrap_or_default();
+        let one: Vec<&str> = body.split(" ; ").collect();
+        let w: Vec<&str> = one[0].split(' ').collect();
+        assert!(
+            one.len() == 2
+                && one[0] == one[1]
+                && w.len() == 7
+                && w[..5] == ["set-option", "-pq", "-t", "%5", "@cockpit_spent"]
+                && w[5]
+                    .strip_prefix('\'')
+                    .and_then(|e| e.parse::<u64>().ok())
+                    .is_some_and(|end| end > now)
+                && w[6] == "4:5'",
+            "{what}: {sets:?}"
+        );
+    };
+    for mark in ["1 4:5", "", "0 4:6"] {
+        std::fs::write(f.0.join("draft"), mark).unwrap();
+        assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "{mark:?}");
+        marked("", mark);
+    }
+    keep_reading(&f, "3", &reading_at(now, 100));
+    keep_reading(&f, "main", &reading_at(now, 40));
+    row[Field::Bill.i()] = "3".into();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "bill 3");
+    marked("3", "bill 3");
+    row[Field::Bill.i()] = String::new();
+    put_row(&f, &row);
+    keep_reading(&f, "main", &reading_at(now, 100));
+    let unset = "set-option -pqu -t %5 @cockpit_spent ; set-option -pqu -t %5 @cockpit_spent";
+    std::fs::write(f.0.join("draft"), "0 4:5").unwrap();
+    std::fs::write(f.0.join("panestate"), "running").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert!(!f.0.join("respawn-pane").exists(), "a turn started: nothing restarts");
+    assert_eq!(last_sets(&f), unset, "a turn started");
+    std::fs::remove_file(f.0.join("panestate")).unwrap();
+    std::fs::remove_file(f.0.join("sets")).unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    keep_reading(&f, "main", &reading_at(now, 40));
+    std::fs::write(f.0.join("draft"), "1 4:5").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(last_sets(&f), unset, "the account is open");
 }
 
 /// #2673: a hand switch with `--yes` restarts a pane whatever its draft mark reads, with no
