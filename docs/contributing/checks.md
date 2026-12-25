@@ -42,7 +42,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 3 | The board's own git reads run nothing the repo configures (also the git guard function `gitsafe::command`) | `planted_git_config_never_runs` | tui/tests/data.rs |
 | 3 | revdiff 1.13.0 runs nothing the repo configures (fsmonitor, textconv, filters, the post-index-change hook) | none yet (#2891): revdiff runs them today |  |
 | 4 | A name or path never runs as a tmux format (shell `fesc`) | `a name, path or error line never runs as a tmux format (#289)` | tests/run.sh |
-| 4 | A NEWLINE or TAB in a name never runs as a tmux format | `...and neither can a NEWLINE or TAB, which #{q:} alone does not escape` | tests/run.sh |
+| 4 | A newline or tab in a folder name never runs through a shell in the status job | `...and neither can a NEWLINE or TAB, which #{q:} alone does not escape` | tests/run.sh |
 | 4 | A name never runs through a shell in the status job | `a directory name can no longer run code through the status job` | tests/run.sh |
 | 4 | A folder name never runs as tmux commands through the menu | `the menu is not a way for a directory name to run tmux commands` | tests/run.sh |
 | 4 | A clicked file name with a quote reaches the editor's command as data | `tmux-open-path: the editor command survives odd filenames` | tests/run.sh |
@@ -59,6 +59,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | Redaction on the wrapper env note written to disk | `layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169)` | tests/run.sh |
 | 5 | Each secret shape (token shapes, PEM, secret names) on each road | none yet: each road uses one secret, and one test covers the token shapes |  |
 | 5 | The explore root refuses home and the folders above it (`read_dir_ok`) | `read_dir_ok_refuses_each_class` | tui/tests/panel_request.rs |
+| 5 | The explore root refuses a link to home | `read_dir_ok_refuses_a_link_to_home` | tui/tests/panel_request.rs |
 | 5 | The explore root refuses a folder with a secret name | `no_claude_starts_on_a_secret_read_dir` | tui/tests/panel_explore_secret.rs |
 | 5 | Files read in explore mode skip redaction | none yet: the limit is stated, not tested |  |
 | 5 | A setup token is never printed | `accounts token keeps a piped setup-token and prints none of it (#1817)` | tests/run.sh |
