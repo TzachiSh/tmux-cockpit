@@ -410,3 +410,38 @@ fn the_allowance_shows_before_the_model_and_context_on_the_card() {
 // ------------------------------------------------ a pane's own name before its title (#1409)
 
 // ------------------------------------------------ a hook count that is not a count (#2029)
+
+/// One `list-panes -F` row: 13 `\037` fields, `-` where the option is unset.
+fn row_at(id: &str, wher: &str, cmd: &str, state: &str, sess: &str, pid: &str, path: &str) -> String {
+    fake::fields_row(&[
+        (Field::Id, id),
+        (Field::Wher, wher),
+        (Field::Name, "win"),
+        (Field::Cmd, cmd),
+        (Field::State, state),
+        (Field::Title, "-"),
+        (Field::Msg, "-"),
+        (Field::Sess, sess),
+        (Field::Path, path),
+        (Field::Pid, pid),
+        (Field::Review, "-"),
+        (Field::Queued, "-"),
+        (Field::Win, "@1"),
+    ])
+}
+
+/// A transcript row whose one tool call is `Bash: echo one`.
+const BASH_ROW: &str = "{\"type\":\"assistant\",\"timestamp\":\"2026-08-27T00:00:01.000Z\",\"message\":{\"stop_reason\":\"tool_use\",\
+     \"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Bash\",\"input\":{\"command\":\"echo one\"}}]}}\n";
+
+/// Rule 70: the project slug maps every non-`[A-Za-z0-9-]` **byte** to `-`, not
+/// every char, so a two-byte glyph in the cwd becomes two dashes. Per char the
+/// path is one dash short and the session reads as having no transcript at all.
+#[test]
+fn a_non_ascii_cwd_finds_its_transcript() {
+    let r = Rig::new("slug");
+    r.transcript_in("-w--", "s1", BASH_ROW);
+    r.rows(&[row_at("%1", "w:0", "claude", "running", "s1", "100", "/w\u{e9}")]);
+
+    assert_eq!(get(&list_panes().unwrap(), "%1").doing, "Bash: echo one");
+}

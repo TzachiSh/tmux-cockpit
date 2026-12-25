@@ -1512,7 +1512,15 @@ first two start a new claude process. So the note speaks of the process only whe
 `CLAUDE_PID` names a claude process other than the one the pane's `@cockpit_claude_pid` names. Then
 the session plugin's start note reaches Claude Code as `additionalContext` on the session verb's
 stdout: `Cockpit, <time>: this session was resumed in a new claude process. Background shells and
-sub-agents of the earlier process are not running in this one.` The time is UTC to the second, so
+sub-agents of the earlier process are not running in this one.` After a restart by `cockpit-tui
+resume restart`, the board's R or the command run by a person, an agent or a script, it goes on
+`Cockpit restarted it in place.` (#2671). The restart sets the pane's `@cockpit_restarted` to the new
+process's `#{pane_pid}`, after the respawn in the same tmux call, behind the same draft gate, so
+a respawn that does not run sets none. The session plugin's read says yes only while the mark
+equals the pane's `#{pane_pid}`, so it holds for that one process: a mark left on an older
+process, or by a resume whose claude never started, says no to the next one. Any `SessionStart`
+unsets the mark, whatever process it names. Auto mode restarts through `accounts switch`, which
+sets none. The time is UTC to the second, so
 Claude Code does not drop a later note as a repeat. When mail waits, one sentence more counts it,
 as in `3 unread messages wait: 2 from "t:1 · lead · fixer", 1 from "t:2 · claude"; '<launcher>'
 list --session <id> lists them.`, with the list command in backticks. A resume in the same process,
