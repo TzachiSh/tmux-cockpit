@@ -5864,10 +5864,11 @@ is "#2572: an ls-files gets GIT_BOUND_TREE, not GIT_BOUND" "0|" \
    "$( ( PATH="$GBD/bin:$PATH"; . "$DIR/scripts/lib/git.sh"; GIT_BOUND=1 GIT_BOUND_TREE=5
          git -C "$GBD/r" ls-files > /dev/null 2> "$GBD/err"; printf '%s|%s' "$?" "$(cat "$GBD/err")" ) )"
 sed -i 's/exec sleep 2 ;;/exec sleep 30 ;;/' "$GBD/bin/git"
-# add, diff and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
+# add and diff-index start a "git status --porcelain=2" in each dirty submodule. git runs
 # that child from its exec path, which it puts first on the child's PATH, so the stand-in goes
 # there too (GIT_EXEC_PATH=$GBD/bin), and the child is the one that sleeps. The bound kills the
-# whole group: neither git nor its child is left.
+# whole group: neither git nor its child is left. git() gives diff --ignore-submodules=dirty (#2887),
+# so a diff asks no submodule for its status: the hang never starts.
 git -C "$GBD" init -q -b main s
 git -C "$GBD/s" init -q -b main sub
 printf 'a\n' > "$GBD/s/sub/f"
@@ -5886,8 +5887,8 @@ gb_sm() {                     # <git args...> -> rc|stderr|pids left, git() at a
 }
 is "#2572: an add whose submodule status hangs is killed at its bound with that child" \
    "124|git.sh: git add timed out after 1 s|" "$(gb_sm add -A)"
-is "#2572: a diff whose submodule status hangs is killed at its bound with that child" \
-   "124|git.sh: git diff timed out after 1 s|" "$(gb_sm diff)"
+is "#2572: a diff never asks a submodule for its status, so one that hangs holds nothing" \
+   "0||started 0" "$(gb_sm diff)started $(grep -c . "$GBD/pids" 2> /dev/null || echo 0)"
 # A tree read that starts no child keeps --foreground: a HUP to the caller's group ends it at once.
 if ! command -v setsid > /dev/null; then skip_ "#2572: a HUP to the caller's group ends an ls-files (no setsid)"
 else
@@ -19531,6 +19532,82 @@ tdiff "$GH/r" </dev/null >/dev/null 2>&1
 is "and nothing it names runs under tree_diff" "" "$(cat "$GHM" 2>/dev/null)"
 is "while tree_diff still counts the change" "1" \
    "$(tdiff "$GH/r" --numstat </dev/null 2>/dev/null | grep -cxF "1	0	f.txt")"
+# #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
+# which runs each through git(). The real revdiff in a private pane, on the repo above with a
+# smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
+# filter of its own, and f.txt's textconv driver named with a non-UTF-8 byte, which git config's
+# regex misses in a UTF-8 locale. The embedded file changes at its size under an old mtime, so a
+# git status inside that repo hashes it through its filter. CI installs no revdiff: there these
+# rows skip.
+if ! command -v revdiff >/dev/null 2>&1; then
+    skip_ "#2887: a review's revdiff runs nothing the repo's config names (no revdiff on PATH)"
+elif need_tmux "#2887: a review's revdiff runs nothing the repo's config names"; then :; else
+    GHS="cockpit-rgc-$$"; SOCKS="$SOCKS $GHS"; mkdir -p "$GH/s"; : > "$GH/s/comments.md"
+    printf '#!/bin/sh\necho smudge >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/smudge"
+    printf '#!/bin/sh\necho hook >> %s\n' "$(tq "$GHM")" > "$GH/r/hk/post-index-change"
+    printf '#!/bin/sh\necho embclean >> %s\ncat </dev/null\n' "$(tq "$GHM")" > "$GH/embclean"
+    chmod +x "$GH/smudge" "$GH/r/hk/post-index-change" "$GH/embclean"
+    git -C "$GH/r" config filter.evil.smudge "$GH/smudge"
+    ghn=$(printf 'n\377')
+    ( cd "$GH/r" && git init -q emb && cd emb && printf 'a\n' > e \
+      && printf '* filter=embf\n' > .gitattributes \
+      && git add -A && git -c user.name=t -c user.email=t@t commit -qm i \
+      && git config filter.embf.clean "$GH/embclean" && printf 'b\n' > e && touch -d 2001-01-01 e \
+      && cd .. && git add emb && printf 'f.txt diff=%s\n' "$ghn" >> .gitattributes \
+      && git config "diff.$ghn.textconv" "$GH/textconv" \
+      && git -c user.name=t -c user.email=t@t -c filter.evil.clean= -c filter.evil.required=false \
+             commit -qm emb -- emb .gitattributes
+    ) </dev/null >/dev/null 2>&1
+    printf 'cockpit-shown-2887\n' >> "$GH/r/f.txt"
+    "$TMUX_REAL" -L "$GHS" -f /dev/null new-session -d -s t -x 160 -y 40 -c "$GH/r" \
+        'exec sleep 3600' >/dev/null 2>&1
+    gh_run() {                # <command> <done file> -> the pane that runs it, then writes its status
+        "$TMUX_REAL" -L "$GHS" new-window -P -F '#{pane_id}' -d -t t: -c "$GH/r" \
+            "$1; echo \$? > $(tq "$2"); exec sleep 3600"
+    }
+    gh_key() { "$TMUX_REAL" -L "$GHS" send-keys -t "$1" "$2" >/dev/null 2>&1; }
+    # The control: revdiff alone runs the repo's fsmonitor. Its q, once that fired, and the wait
+    # for its end keep a late plant out of the rows after it.
+    rm -f "$GHM"; ghp=$(gh_run revdiff "$GH/rd.rc")
+    POLLS=300 until_out '*fsmon*' cat "$GHM"; gh_key "$ghp" q
+    POLLS=300 until_out '[0-9]*' cat "$GH/rd.rc"
+    is "#2887: the planted config fires under the real revdiff alone" "fsmon" \
+       "$(grep -m1 -x fsmon "$GHM" 2>/dev/null)"
+    rm -f "$GHM"
+    ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/r") $(tq "$GH/s/comments.md")" \
+        "$GH/rv.rc")
+    ghs=no
+    POLLS=300 until_out '*cockpit-shown-2887*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+        ghs=yes
+    gh_key "$ghp" q
+    POLLS=300 until_out '*any other key leaves*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp"
+    gh_key "$ghp" l
+    POLLS=300 until_out '[0-9]*' cat "$GH/rv.rc"
+    is "#2887: a review's revdiff still shows the text file's change" "yes" "$ghs"
+    is "and the review leaves on l: exit 0" "0" "$(cat "$GH/rv.rc" 2>/dev/null)"
+    is "and nothing either repo's config names ran: fsmonitor, textconv, filters, hooks" "" \
+       "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
+    # A filter driver whose name is not UTF-8 cannot be blanked the same way on every system (a
+    # timeout with a UTF-8 argument parser refuses the argument), so git.sh refuses its repo: in a
+    # repo of its own, the review exits 125, says why, and runs none of it.
+    ( cd "$GH" && mkdir q && cd q && git init -q -b main . && printf 'a\n' > g.txt \
+      && printf 'g.txt filter=%s\n' "$ghn" > .gitattributes \
+      && git add -A && git -c user.name=t -c user.email=t@t commit -qm i && printf 'b\n' >> g.txt \
+      && git config "filter.$ghn.clean" "$GH/embclean" ) </dev/null >/dev/null 2>&1
+    rm -f "$GHM"; mkdir -p "$GH/sq"; : > "$GH/sq/comments.md"
+    ghp=$(gh_run "$(tq "$DIR/scripts/tmux-review") --loop $(tq "$GH/q") $(tq "$GH/sq/comments.md") 2>&1" \
+        "$GH/rq.rc")
+    POLLS=300 until_out '[0-9]*' cat "$GH/rq.rc"
+    is "#2887: a repo whose filter driver name is not UTF-8 is refused: exit 125" "125" \
+       "$(cat "$GH/rq.rc" 2>/dev/null)"
+    ghs=no
+    POLLS=300 until_out '*filter driver name is not valid UTF-8*' "$TMUX_REAL" -L "$GHS" capture-pane -p -t "$ghp" &&
+        ghs=yes
+    is "and it says why, in its own words" "yes" "$ghs"
+    is "and nothing that repo's config names ran" "" "$(sort -u "$GHM" 2>/dev/null | tr '\n' ' ')"
+    unset -f gh_run gh_key; unset ghp ghs ghn
+    end_block "$GH" -L "$GHS"
+fi
 
 echo "== a partial clone's lazy fetch cannot run the repo's planted remote config (#217) =="
 # c's HEAD blob is missing, so a diff fetches it through the remote the repo names. The
