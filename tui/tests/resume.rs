@@ -748,11 +748,13 @@ impl Rig {
     }
 
     /// #2671: the board's R pressed on the list header of session `t`, the rig's, over `panes`
-    /// in list order, the board opened from `opener` ([`cockpit_tui::board::header_restart_ask`]).
-    fn press_head(&self, panes: Vec<cockpit_tui::data::Pane>, opener: &str) -> Result<cockpit_tui::board::Confirm, String> {
-        let e = cockpit_tui::board::extra('R').unwrap();
-        let head = e.head.expect("R acts on a header");
-        self.in_env(|| head(e, "t", panes, opener))
+    /// in list order, the board opened from `opener` ([`cockpit_tui::board::header_restart_ask`]):
+    /// its question and the exit its `y` writes.
+    fn press_head(&self, panes: Vec<cockpit_tui::data::Pane>, opener: &str) -> Result<(String, cockpit_tui::board::Exit), String> {
+        let head = cockpit_tui::board::extra('R').unwrap().head.expect("R acts on a header");
+        let ask = self.in_env(|| head("t", panes, opener))?.expect("a header always asks");
+        let targets = ask.targets.expect("a header's read names its panes");
+        Ok((ask.text, cockpit_tui::board::exit_for("restart", &targets)))
     }
 
     /// #2671: `f` in this process with the variables [`Rig::restart_env`] gives the command, each
@@ -1399,9 +1401,8 @@ fn r_on_a_header_restarts_each_idle_claude_in_it() {
     };
     let (a, b) = (claude_pane(&r, ID), claude_pane(&r, ID2));
     let ps = vec![row(&r, &a, ID, "t:1", "done"), row(&r, &b, ID2, "t:2", "done")];
-    let c = r.press_head(ps, &a).unwrap();
-    assert_eq!(c.ask, "Restart 2 idle claudes in t? Each resumes its session.");
-    let x = c.exit();
+    let (ask, x) = r.press_head(ps, &a).unwrap();
+    assert_eq!(ask, "Restart 2 idle claudes in t? Each resumes its session.");
     assert_eq!(x.line, format!("restart {b} {a}"), "the opener last");
     let seen: Vec<String> = x.expect.unwrap().split(' ').map(String::from).collect();
     assert_eq!(seen, [format!("{}/{ID2}", r.pid(&b)), format!("{}/{ID}", r.pid(&a))]);
@@ -1424,9 +1425,8 @@ fn r_on_a_header_skips_a_busy_claude_and_counts_it() {
     let (a, b) = (claude_pane(&r, ID), claude_pane(&r, ID2));
     r.tmux(&["set-option", "-p", "-t", &b, "@panestate", "running"]);
     let ps = vec![row(&r, &a, ID, "t:1", "done"), row(&r, &b, ID2, "t:2", "running")];
-    let c = r.press_head(ps, "%999").unwrap();
-    assert_eq!(c.ask, "Restart 1 idle claude in t? It resumes its session. Skipped: 1 busy.");
-    let x = c.exit();
+    let (ask, x) = r.press_head(ps, "%999").unwrap();
+    assert_eq!(ask, "Restart 1 idle claude in t? It resumes its session. Skipped: 1 busy.");
     assert_eq!(x.line, format!("restart {a}"));
     let (was_a, was_b) = (r.pid(&a), r.pid(&b));
     let (code, out, err) = r.restart(&[a.as_str(), "--seen", x.expect.as_deref().unwrap()]);

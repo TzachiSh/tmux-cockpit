@@ -530,7 +530,7 @@ In the tiles (`v`):
 | `x` | kill the agent's pane, after a confirm (`kill %N`). The window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it. Not offered anywhere else, nor on a pane still bound to a background job |
 | `m` | on a claude with no turn running or waiting for an answer, and no background subagent or task of it running, move it to the next open account of `@cockpit_pool` (`switch %N`). `cockpit-board` hands that to `cockpit-tui accounts switch`, which switches through the account mod, and restarts the pane when the mod is not loaded or cannot switch it (#1817). It passes the account the tile showed as `--seen`, so a pane that is on another account by then, as after a switch tmux answered late, is left alone with `✕ cockpit: not switched: <label> is on <now>, not <seen> as when you pressed it: nothing changed` (#2695). A refusal comes back as a `✕` note with the switch's reason. On a claude whose hooks set no state, a fresh one that has had no prompt yet included, or `error`, a background command may still run, as nothing counts them then (#2671): when the switch's own first pick for the pane (`fleet::restarts`: the next open account, the account mod's mark and the token file the mod would take) is a restart, it asks first, `A background command may still be running. Claude would lose track of it. Restart anyway?`, and `y` passes `--yes=background` to the switch, through `$COCKPIT_ACTION.yes`. It asks the same before a restart that could lose unsent or queued text, when the account mod's draft mark `@cockpit_draft` does not read `0` for the pane's claude (#2673): `Unsent or queued text would be lost. Restart anyway?` for a `1`, `It may have unsent or queued text. Restart anyway?` for none, as on a claude without the account mod, or another claude's, and `Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?` with a background command too. There `y` passes `--yes=text`, or `--yes` for both, and each covers only what it names (#2673). A switch through the account mod ends nothing and asks nothing. A claude whose last `Stop` counted tasks that hold its turn (`@cockpit_bg`) is not offered the key, `done` included. Anywhere else the key is not offered. There it leaves the note `switch needs a claude with no turn or background work running`, and nothing exits |
-| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `restart <label> and resume its conversation? Unsent text in its prompt is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once when the key is pressed. `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>`, the claude the row showed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`. Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
+| `R` | on a claude with a session id where `m` is offered, and no job, restart it in the same pane and resume its conversation (`restart %N`, #2671). It always asks first: `restart <label> and resume its conversation? Unsent text in its prompt is lost.`, with `A background command may still be running. Claude would lose track of it.` for a claude whose hooks set no state or `error`, and `It starts without <what>.` for what the resume starts it without that changes its session, as `resume restart` names it, read once after the key is pressed, off the board's keys (#2880). `y` passes `--yes=dropped`, `--yes=text` and `--yes=background` for what the question named, `text` only when the account mod's draft mark does not read `0`, so text typed after the question still leaves the pane through the draft gate. `cockpit-board` hands that to `cockpit-tui resume restart %N --seen <pid>/<session>`, the claude the row showed, so a pane that runs another claude by then is left alone with `✕ cockpit: <label> runs another claude than when it was read: nothing changed`. Its line is the note: `✓ cockpit: <label> restarted and resumed session <id>` on success, and its reason after `✕ cockpit: ` otherwise. Anywhere else the key is not offered. There it leaves the note `restart needs a claude with a session and no turn or background work running`, and nothing exits |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it. Any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -584,7 +584,7 @@ as `resume restart --seen`. It always asks (`board::ask_before_resume`): `restar
 resume its conversation? Unsent text in its prompt is lost.`, then for a claude `Pane::busy`
 doubts `A background command may still be running. Claude would lose track of it.`, and `It
 starts without <what>.` for what its resume starts it without that changes its session, read
-once on the key press through the restart's own `layout::resume_flags`. Three things are
+once after the key press through the restart's own `layout::resume_flags`. Three things are
 refused there instead, with the reason as the note (`board::restart_ask`: `confirm` gives
 `Err`): a pane that cannot be read, one the account mod bills, and flags a save cannot pass
 again. The rest that `resume restart` refuses, as its session in another pane, a gone account, a
@@ -592,10 +592,12 @@ gone or unknown start folder or a missing transcript, comes back after `y` as th
 line. Its yes covers `dropped` for what it starts without, `text` when the draft mark
 does not read `0`, and `background` for the doubt, each passed as `--yes=<word>`, so
 with a `0` the draft gate still guards the restart. An entry whose `confirm`
-gives no question exits at once.
+gives no question exits at once. An entry with `reads` set, `m` and `R`, runs `confirm` off
+the board's keys, as it reads the account folders and tmux (#2880): see the confirm below.
 
 `R` on a session's header (`board::header_restart_ask`, #2671) reads each claude of that
-session in list order by the row's own check and asks one question: `Restart 6 idle claudes in
+session in list order by the row's own check, on the same thread as a row's `R` (#2880), and
+asks one question: `Restart 6 idle claudes in
 api? Each resumes its session.` (`Restart 1 idle claude in api? It resumes its session.` for
 one). A claude whose draft mark cannot tell goes in, with a yes to unsent text, and the question
 names it: `Can't tell if api:4 has unsent text: it would be lost.`, with two labels at most,
@@ -640,7 +642,18 @@ over the foot of the list or the tiles: the action and the target in its title,
 the keys do, all in fg. It owns the keyboard (D18): `y` exits with the action,
 `n` and `esc` go back with nothing written, `?` shows its keys, `q` and `^C`
 close the board. Every other key does nothing, `↵` included, so a held Enter
-cannot send (D8). A question too long for the body is never shown cut: the card says
+cannot send (D8). For `m` and `R` (`reads`, #2880) the frame opens at the key press and a
+thread of its own reads its question, so an account folder whose `.claude.json` gives no answer
+freezes no key. The frame says `checking the accounts ...` once the read has run 150 ms, and a
+read that lands sooner shows the question with nothing before it. `y` does nothing, and the
+footer lists no `y`, until the question shows: a `y` typed ahead is dropped, not kept. `n`,
+`esc`, `?`, `q` and `^C` work from the press on. A refusal closes the frame with its note. An
+answer that asks nothing, as `m` on a pane the account mod moves, exits with the action only
+while the selected row is still that pane, and else closes with `✕ nothing done: the selected row
+moved while it was read, switch not sent`. One read runs at a time: after `esc` on a read that
+has not ended, `m` and `R` leave the note `<sess:idx> · still reading the account folders,
+switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
+themselves after `y`. A question too long for the body is never shown cut: the card says
 `make the window taller to read the whole question; y does nothing until then`, and `y` does
 nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
 `y kill   n back   esc back   ? keys   q close`. While it is open a refresh

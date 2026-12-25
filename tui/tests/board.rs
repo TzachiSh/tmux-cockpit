@@ -2570,6 +2570,7 @@ fn asked(text: &str, words: &'static str) -> Option<board::ConfirmAsk> {
     Some(board::ConfirmAsk {
         text: text.into(),
         yes: Some(words),
+        targets: None,
     })
 }
 
@@ -2594,6 +2595,7 @@ fn the_unsent_and_background_question_shows_whole_at_76_columns() {
         yes: "switch",
         title: "switch api:0 · server".into(),
         ask: BOTH_ASK.into(),
+        reading: None,
     };
     assert_eq!(c.exit().yes.as_deref(), Some("text background"));
     let lines = [
@@ -2667,7 +2669,7 @@ fn the_restart_question_names_what_is_lost_and_its_yes_covers_it() {
     let key = " It starts without --verbose, the env ANTHROPIC_API_KEY.";
     let none = Vec::<String>::new;
     let changes = || vec!["--verbose".to_string(), "the env ANTHROPIC_API_KEY".to_string()];
-    let ask = |text: String, yes: Option<&'static str>| board::ConfirmAsk { text, yes };
+    let ask = |text: String, yes: Option<&'static str>| board::ConfirmAsk { text, yes, targets: None };
     assert_eq!(board::ask_before_resume(&done, Draft::Empty, none()), ask(head.clone(), None));
     for d in [Draft::Typed, Draft::Unknown, Draft::Other] {
         assert_eq!(board::ask_before_resume(&done, d, none()), ask(head.clone(), Some("text")), "{d:?}");
@@ -2715,6 +2717,7 @@ fn the_longest_restart_question_shows_whole_or_not_at_all() {
         yes: "restart",
         title: format!("restart · {}", p.full_label().spelled("·")),
         ask: ask.text.clone(),
+        reading: None,
     };
     let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
     let words: Vec<&str> = ask.text.split_whitespace().collect();
@@ -2860,6 +2863,7 @@ fn y_writes_the_verb_and_the_expected_name() {
         checks: "",
         offered: |_| true,
         not_here: "",
+        reads: false,
         head: None,
     };
     assert!(board::Confirm::open(&r, &id(&ps, "%3")).unwrap().is_none());
@@ -2876,6 +2880,102 @@ fn y_writes_the_verb_and_the_expected_name() {
     let f = d.join("act");
     cockpit_tui::panel::action::write_expect(&f, c.exit().expect.as_deref().unwrap()).unwrap();
     assert_eq!(std::fs::read_to_string(d.join("act.expect")).unwrap(), "%3 @3\n");
+}
+
+/// #2880: `m` and `R` read their question off the key loop, `x` and `o` on the press. Such a
+/// confirm opens saying CHECKING with no `y` in its footer, and is drawn only once its read has
+/// run SHOWN_AFTER. Its answer fills it; an answer to an older read, or after Esc, is dropped. An
+/// answer that asks nothing sends the action only while the selected row is still its pane, and
+/// `Err` closes it with the note.
+#[test]
+fn a_confirm_read_off_the_key_loop_fills_once_its_answer_lands() {
+    use std::time::{Duration, Instant};
+    let reads = |k: char| board::extra(k).unwrap().reads;
+    assert_eq!([reads('m'), reads('R'), reads('x'), reads('o')], [true, true, false, false]);
+    let p = id(&named(), "%3");
+    let m = board::extra('m').unwrap();
+    let t = Instant::now();
+    let open = || Some(board::Confirm::reading(m, &p, 2, t));
+    let mut c = open();
+    let o = c.clone().unwrap();
+    assert_eq!(o.ask, board::CHECKING);
+    assert!(
+        !o.shown(t + board::SHOWN_AFTER - Duration::from_millis(1)),
+        "a read that lands sooner shows no CHECKING"
+    );
+    assert!(o.shown(t + board::SHOWN_AFTER));
+    let ks: Vec<String> = board::confirm_hints(&o).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(ks, ["n", "esc", "?", "q"], "no y while it reads");
+    let asked = || {
+        Ok(Some(board::ConfirmAsk {
+            text: "Restart anyway?".into(),
+            yes: Some("background"),
+            targets: None,
+        }))
+    };
+    assert_eq!(
+        board::land(&mut c, 1, asked(), Some("%3")),
+        board::Landed::Dropped,
+        "an older read's answer"
+    );
+    assert_eq!(c, open());
+    let mut gone = None;
+    assert_eq!(board::land(&mut gone, 2, asked(), Some("%3")), board::Landed::Dropped, "after Esc");
+    assert_eq!(board::land(&mut c, 2, asked(), Some("%3")), board::Landed::Asks);
+    let o = c.unwrap();
+    assert_eq!(
+        (o.ask.as_str(), o.targets[0].yes, o.reading.is_none(), o.shown(t)),
+        ("Restart anyway?", Some("background"), true, true)
+    );
+    assert_eq!(board::confirm_hints(&o)[0].0, "y", "y once the question shows");
+    let mut c = open();
+    assert_eq!(
+        board::land(&mut c, 2, Ok(None), Some("%4")),
+        board::Landed::Note("✕ nothing done: the selected row moved while it was read, switch not sent".into())
+    );
+    assert_eq!(c, None, "the row moved: nothing goes out");
+    let mut c = open();
+    let x = board::Landed::Exit(board::Exit {
+        line: "switch %3".into(),
+        expect: Some(String::new()),
+        yes: None,
+    });
+    assert_eq!(board::land(&mut c, 2, Ok(None), Some("%3")), x, "asks nothing: the action goes out");
+    assert_eq!(c, None);
+    let mut c = open();
+    assert_eq!(
+        board::land(&mut c, 2, Err("✕ no".into()), Some("%3")),
+        board::Landed::Note("✕ no".into())
+    );
+    assert_eq!(c, None);
+}
+
+/// #2880: the board draws a confirm whose question is still read only from SHOWN_AFTER on: a read
+/// pressed just now draws no frame and keeps the board's footer; one that has run SHOWN_AFTER draws
+/// the frame with CHECKING, and its footer has no `y`.
+#[test]
+fn a_confirm_still_read_is_drawn_from_shown_after_on() {
+    use std::time::{Duration, Instant};
+    let th = Theme::fixed();
+    let ps = named();
+    let nav = nav_on(&ps, Sel::Pane("%3".into()), &[], 20);
+    let p = id(&ps, "%3");
+    let at = |since: Instant| {
+        let c = board::Confirm::reading(board::extra('m').unwrap(), &p, 1, since);
+        let v = confirm_view(&ps, &th, &nav, &c);
+        draw(76, 24, |f| board::render(f, f.area(), &v))
+    };
+    let now = at(Instant::now() + Duration::from_secs(5));
+    assert!(
+        !now.contains(board::CHECKING) && !now.contains("n back"),
+        "pressed just now: no frame\n{now}"
+    );
+    let ran = at(Instant::now().checked_sub(board::SHOWN_AFTER).unwrap());
+    assert!(
+        ran.contains(board::CHECKING) && ran.contains("n back"),
+        "at SHOWN_AFTER: the frame\n{ran}"
+    );
+    assert!(!ran.contains("y switch"), "no y while it reads\n{ran}");
 }
 
 /// `.expect` follows `.text`'s rules: control characters out (here `\t` and

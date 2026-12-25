@@ -174,6 +174,11 @@ pub fn too_small(area: Rect) -> bool {
 }
 
 pub fn render(f: &mut Frame, area: Rect, v: &View) {
+    // #2880: a confirm whose question is still read shows once its read has run SHOWN_AFTER
+    let v = &View {
+        confirm: v.confirm.filter(|c| c.shown(Instant::now())),
+        ..*v
+    };
     // below either floor every tile fails its own size guard and the board is a
     // blank rectangle with nothing saying why
     if area.width < MIN_BOARD_W {
@@ -3624,6 +3629,11 @@ pub struct Extra {
     /// to it covers; `None` writes the action at once, and `Err` is the note of a refusal the
     /// key press already knows, with nothing written (#2671)
     pub confirm: fn(&Pane) -> Result<Option<ConfirmAsk>, String>,
+    /// #2880: whether `confirm` reads the disk or tmux, as `m`'s and `R`'s read the account
+    /// folders: the board then runs it on a thread of its own ([`read_on_thread`]) and opens the
+    /// confirm at once ([`Confirm::reading`]), so a folder that gives no answer freezes no key;
+    /// `false` runs it on the key press
+    pub reads: bool,
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
     pub expect: Option<fn(&Pane) -> String>,
     /// what `expect` holds, for the note when it is empty
@@ -3633,10 +3643,11 @@ pub struct Extra {
     pub offered: fn(&Pane) -> bool,
     /// the note when the key is pressed where it is not offered
     pub not_here: &'static str,
-    /// #2671: the key on a list header, given this entry, the session and its panes in list order,
-    /// and the pane the board was opened from: the confirm for all of them, or the note of a
-    /// refusal. `None` for a key that acts on one agent only.
-    pub head: Option<fn(&Extra, &str, Vec<Pane>, &str) -> Result<Confirm, String>>,
+    /// #2671: the key on a list header, given the session, its panes in list order and the pane
+    /// the board was opened from: the question for all of them, with the panes a yes acts on
+    /// ([`ConfirmAsk::targets`]), or the note of a refusal. The board runs it off the key loop
+    /// ([`read_on_thread`]). `None` for a key that acts on one agent only.
+    pub head: Option<fn(&str, Vec<Pane>, &str) -> Asked>,
 }
 
 // #228: the board's extra actions. A key here must not clash with KEYS, D6's
@@ -3653,6 +3664,7 @@ pub static EXTRAS: &[Extra] = &[
             Ok(Some(ConfirmAsk {
                 text: format!("kill pane {}?", p.full_label().spelled("·")),
                 yes: None,
+                targets: None,
             }))
         },
         // `%N @W`: ids, never the name, as agent windows tend to share one
@@ -3669,6 +3681,7 @@ pub static EXTRAS: &[Extra] = &[
         checks: "window id",
         offered: |_| true,
         not_here: "",
+        reads: false,
         head: None,
     },
     Extra {
@@ -3682,6 +3695,7 @@ pub static EXTRAS: &[Extra] = &[
         checks: "session id",
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
+        reads: false,
         head: None,
     },
     Extra {
@@ -3696,6 +3710,7 @@ pub static EXTRAS: &[Extra] = &[
         checks: "account",
         offered: switchable,
         not_here: "switch needs a claude with no turn or background work running",
+        reads: true,
         head: None,
     },
     Extra {
@@ -3710,6 +3725,7 @@ pub static EXTRAS: &[Extra] = &[
         checks: "claude",
         offered: restartable,
         not_here: "restart needs a claude with a session and no turn or background work running",
+        reads: true,
         head: Some(header_restart_ask),
     },
 ];
@@ -3761,7 +3777,11 @@ pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl
         (false, Draft::Typed) => ("Unsent or queued text would be lost. Restart anyway?".to_string(), "text"),
         (false, _) => ("It may have unsent or queued text. Restart anyway?".to_string(), "text"),
     };
-    Some(ConfirmAsk { text, yes: Some(yes) })
+    Some(ConfirmAsk {
+        text,
+        yes: Some(yes),
+        targets: None,
+    })
 }
 
 /// #2671: `R` is offered where `m` is ([`switchable`]: a claude [`Pane::busy`] does not hold for
@@ -3773,8 +3793,9 @@ pub fn restartable(p: &Pane) -> bool {
 
 /// #2671: `R`'s confirm: [`ask_before_resume`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`]) and what its resume starts it without that changes its session,
-/// read once, on the key press ([`resume_changes`]). A pane that cannot be read, one the account
-/// mod bills and flags a save cannot pass again are refused there, with the reason as the note.
+/// read once after the key press, off the key loop ([`Extra::reads`], [`resume_changes`]). A pane
+/// that cannot be read, one the account mod bills and flags a save cannot pass again are refused
+/// there, with the reason as the note.
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
@@ -3821,7 +3842,7 @@ const SKIPS: [&str; 7] = [
     "unreadable",
 ];
 
-/// #2671: `R` on the list header of `session`: one confirm that restarts every idle claude of
+/// #2671: `R` on the list header of `session`: one question that restarts every idle claude of
 /// `panes` (the session's panes in list order), one at a time, the opener (the pane the board
 /// was opened from) last, as its restart ends the board. Each pane is read by the row's own check
 /// ([`restart_read_ask`]), and one whose row R would ask about more than unsent text is skipped and
@@ -3831,7 +3852,7 @@ const SKIPS: [&str; 7] = [
 /// are not counted. `Err` is the note when nothing is left to restart, or when the panes' claudes
 /// or yes words would not fit one `.expect` or `.yes` line
 /// ([`EXPECT_MAX`](crate::panel::action::EXPECT_MAX)).
-pub fn header_restart_ask(e: &Extra, session: &str, panes: Vec<Pane>, opener: &str) -> Result<Confirm, String> {
+pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Asked {
     use crate::panel::action::EXPECT_MAX;
     let mut skipped = [0usize; SKIPS.len()];
     let (mut targets, mut unmarked, mut last) = (vec![], vec![], None);
@@ -3930,7 +3951,11 @@ pub fn header_restart_ask(e: &Extra, session: &str, panes: Vec<Pane>, opener: &s
     if over(&exit.expect) || over(&exit.yes) {
         return Err(format!("✕ too many to restart at once in {session}: {n}"));
     }
-    Ok(Confirm::header(e, session, text, targets))
+    Ok(Some(ConfirmAsk {
+        text,
+        yes: None,
+        targets: Some(targets),
+    }))
 }
 
 /// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
@@ -3985,7 +4010,7 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
         (false, true, true) => Some("text background"),
         (true, true, true) => Some("dropped text background"),
     };
-    ConfirmAsk { text, yes }
+    ConfirmAsk { text, yes, targets: None }
 }
 
 /// A confirm's question, and what a yes to it covers: the words `$COCKPIT_ACTION.yes` carries
@@ -3994,6 +4019,9 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
 pub struct ConfirmAsk {
     pub text: String,
     pub yes: Option<&'static str>,
+    /// #2671: the panes a yes acts on when the read chose them, each with its own yes, as `R` on
+    /// a header's ([`header_restart_ask`]); `None` for a row's key, whose pane the confirm holds
+    pub targets: Option<Vec<Target>>,
 }
 
 /// A Claude session id as the hooks publish it: a UUID, lowercase hex in
@@ -4081,7 +4109,24 @@ pub struct Confirm {
     /// the frame's title: the action and the target as the board names it
     pub title: String,
     pub ask: String,
+    /// #2880: the read its question waits on, while it runs: `y` does nothing then
+    pub reading: Option<Reading>,
 }
+
+/// #2880: a confirm's read on a thread of its own ([`read_on_thread`]): its number, which its
+/// answer carries, and when the key was pressed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub seq: u64,
+    pub since: Instant,
+}
+
+/// #2880: what a confirm says while its question is read.
+pub const CHECKING: &str = "checking the accounts ...";
+
+/// #2880: how long a confirm's read runs before the board draws [`CHECKING`], so a read that
+/// lands sooner shows its question with nothing before it.
+pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
 
 impl Confirm {
     /// `None` for an action that asks nothing, `Err` the note of one the key press refuses.
@@ -4089,7 +4134,30 @@ impl Confirm {
         let Some(ask) = (e.confirm)(p)? else {
             return Ok(None);
         };
-        Ok(Some(Self {
+        Ok(Some(Self::frame(e, p, ask, None)))
+    }
+
+    /// #2880: `e`'s confirm on `p` while read number `seq` reads its question on a thread of its
+    /// own ([`read_on_thread`]): it says [`CHECKING`], and [`land`] fills it.
+    pub fn reading(e: &Extra, p: &Pane, seq: u64, since: Instant) -> Self {
+        let ask = ConfirmAsk {
+            text: CHECKING.to_string(),
+            yes: None,
+            targets: None,
+        };
+        Self::frame(e, p, ask, Some(Reading { seq, since }))
+    }
+
+    /// #2880: whether the board draws the confirm at `now`: once its question is read, or once its
+    /// read has run [`SHOWN_AFTER`]. Its keys work from the press on.
+    pub fn shown(&self, now: Instant) -> bool {
+        self.reading
+            .as_ref()
+            .is_none_or(|r| now.saturating_duration_since(r.since) >= SHOWN_AFTER)
+    }
+
+    fn frame(e: &Extra, p: &Pane, ask: ConfirmAsk, reading: Option<Reading>) -> Self {
+        Self {
             targets: vec![Target {
                 pane: p.id.clone(),
                 expect: e.expect.map(|f| f(p)),
@@ -4107,17 +4175,21 @@ impl Confirm {
                 format!("{} · {}", e.label, name.spelled("·"))
             },
             ask: ask.text,
-        }))
+            reading,
+        }
     }
 
-    /// #2671: the confirm of `e` on the list header of `session`, asking `ask` about `targets`.
-    pub fn header(e: &Extra, session: &str, ask: String, targets: Vec<Target>) -> Self {
+    /// #2671: `e`'s confirm on the list header of `session` while read number `seq` reads its
+    /// question and its panes on a thread of its own ([`Extra::head`]): it says [`CHECKING`] and
+    /// acts on no pane until [`land`] fills it.
+    pub fn header_reading(e: &Extra, session: &str, seq: u64, since: Instant) -> Self {
         Self {
-            targets,
+            targets: vec![],
             verb: e.verb,
             yes: e.label,
             title: format!("{} · {session}", e.label),
-            ask,
+            ask: CHECKING.to_string(),
+            reading: Some(Reading { seq, since }),
         }
     }
 
@@ -4134,6 +4206,59 @@ pub fn at_once(e: &Extra, p: &Pane) -> Exit {
         yes: None,
     };
     exit_for(e.verb, &[t])
+}
+
+/// #2880: a confirm's question as its read on a thread gives it ([`Extra::confirm`]).
+pub type Asked = Result<Option<ConfirmAsk>, String>;
+
+/// #2880: runs `job`, a confirm's reads, on a thread of its own and sends what it gives, with
+/// `seq`, on `tx`. A read that never ends holds its thread alone.
+pub fn read_on_thread(seq: u64, job: impl FnOnce() -> Asked + Send + 'static, tx: Sender<(u64, Asked)>) {
+    std::thread::spawn(move || {
+        let _ = tx.send((seq, job()));
+    });
+}
+
+/// #2880: what the board does with the answer to a confirm's read ([`land`]).
+#[derive(Debug, PartialEq)]
+pub enum Landed {
+    /// no open confirm waits on that read: Esc closed it, or its target went
+    Dropped,
+    /// the confirm shows its question, and `y` says yes to it
+    Asks,
+    /// the key asks nothing, as `m` on a pane the account mod moves: its action goes out
+    Exit(Exit),
+    /// the confirm closed, with this note
+    Note(String),
+}
+
+/// #2880: fills the confirm `c` with `got`, the answer to read number `seq`, when `c` still
+/// waits on that read. An answer that asks nothing sends the action only while `under`, the pane
+/// the selected row holds now, is still the confirm's, as rows can move between the press and the
+/// answer. `Err` closes it with the refusal as the note.
+pub fn land(c: &mut Option<Confirm>, seq: u64, got: Asked, under: Option<&str>) -> Landed {
+    let Some(o) = c.as_mut().filter(|o| o.reading.as_ref().is_some_and(|r| r.seq == seq)) else {
+        return Landed::Dropped;
+    };
+    let done = match got {
+        Ok(Some(ask)) => {
+            (o.ask, o.reading) = (ask.text, None);
+            // #2671: a header's read chose its panes; a row's confirm holds its one pane
+            match ask.targets {
+                Some(targets) => o.targets = targets,
+                None => o.targets.iter_mut().for_each(|t| t.yes = ask.yes),
+            }
+            return Landed::Asks;
+        }
+        Ok(None) if under.is_some() && under == o.targets.first().map(|t| t.pane.as_str()) => Landed::Exit(o.exit()),
+        Ok(None) => Landed::Note(format!(
+            "✕ nothing done: the selected row moved while it was read, {} not sent",
+            o.verb
+        )),
+        Err(why) => Landed::Note(why),
+    };
+    *c = None;
+    done
 }
 
 /// What a key does on the confirm. It owns the keyboard: any other key is
@@ -4161,9 +4286,12 @@ pub fn confirm_key(k: KeyEvent) -> Option<Answer> {
 
 /// The confirm's footer, those keys only (D19).
 pub fn confirm_hints(c: &Confirm) -> Vec<(String, String)> {
-    [("y", c.yes), ("n", "back"), ("esc", "back"), ("?", "keys"), ("q", "close")]
+    // #2880: no y while the question is read, as y does nothing then
+    let y = c.reading.is_none().then_some(("y", c.yes));
+    y.into_iter()
+        .chain([("n", "back"), ("esc", "back"), ("?", "keys"), ("q", "close")])
         .map(|(k, v)| (k.to_string(), v.to_string()))
-        .into()
+        .collect()
 }
 
 /// `?` on the confirm: its keys, and nothing it would ignore.
@@ -4893,6 +5021,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let (mut dirty, mut draw_fails) = (true, 0u8);
     let (mut action_line, mut expect, mut yes) = (None, None::<String>, None);
     let mut confirm: Option<Confirm> = None;
+    // #2880: the answers to confirms' reads, the last read's number, whether a read runs, and
+    // whether CHECKING has been drawn for the open one
+    let (read_tx, read_rx) = mpsc::channel::<(u64, Asked)>();
+    let (mut read_seq, mut read_runs, mut checking_drawn) = (0u64, false, false);
     let area = |s: ratatui::layout::Size| Rect::new(0, 0, s.width, s.height);
 
     let (want_tx, want_rx) = mpsc::channel::<Ask>();
@@ -4937,6 +5069,27 @@ pub fn run(o: &Opts) -> Option<Exit> {
             dirty = true;
         }
         dirty |= note_guard(&mut note, Instant::now());
+        // #2880: a confirm's read ended, so m and R read again, and its answer fills the confirm
+        if let Ok((seq, got)) = read_rx.try_recv() {
+            read_runs = false;
+            dirty = true;
+            let under = if list {
+                nav.pane(&panes).map(|p| p.id.clone())
+            } else {
+                order(&panes).get(sel).map(|&i| panes[i].id.clone())
+            };
+            match land(&mut confirm, seq, got, under.as_deref()) {
+                Landed::Exit(x) => {
+                    (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
+                    break;
+                }
+                Landed::Note(msg) => note = Some(Note::returned(msg, Instant::now())),
+                Landed::Asks | Landed::Dropped => {}
+            }
+        }
+        if !checking_drawn && confirm.as_ref().is_some_and(|c| c.reading.is_some() && c.shown(Instant::now())) {
+            (checking_drawn, dirty) = (true, true);
+        }
         match snap_rx.try_recv() {
             Ok(s) => {
                 let t0 = Instant::now();
@@ -5156,6 +5309,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
             match confirm_key(k) {
                 // under the floor the confirm is not on screen to say yes to, nor where its
                 // whole question is not (#2671)
+                // #2880: a y typed while the question is read is dropped, as nobody has read it
+                Some(Answer::Yes) if c.reading.is_some() => {}
                 Some(Answer::Yes) if too_small(here) || !confirm_fits(body_of(here), &th.g, c) => {}
                 Some(Answer::Yes) => {
                     let e = c.exit();
@@ -5268,16 +5423,24 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     continue;
                 };
                 let Some(head) = e.head else { continue };
+                // #2880: one read at a time, as on a row
+                if read_runs {
+                    let msg = format!("{s} {} still reading the account folders, {} not sent", th.g.dot, e.verb);
+                    note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
+                    continue;
+                }
                 let ps: Vec<Pane> = list_order(&panes)
                     .into_iter()
                     .map(|i| &panes[i])
                     .filter(|p| session(p) == s)
                     .cloned()
                     .collect();
-                match head(e, s, ps, &active) {
-                    Ok(c) => confirm = Some(c),
-                    Err(msg) => note = Some(Note::returned(msg, Instant::now())),
-                }
+                read_seq += 1;
+                (read_runs, checking_drawn) = (true, false);
+                confirm = Some(Confirm::header_reading(e, s, read_seq, Instant::now()));
+                let (s, opener) = (s.clone(), active.clone());
+                read_on_thread(read_seq, move || head(&s, ps, &opener), read_tx.clone());
+                continue;
             }
             (Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
             // #313: a tree that would get no line: a folded group, or no slack
@@ -5294,6 +5457,20 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 }
                 if let Some(msg) = refused(e, p) {
                     note = Some(Note::returned(msg, Instant::now()));
+                    continue;
+                }
+                if e.reads {
+                    // #2880: one read at a time, so a folder that gives no answer holds one thread
+                    if read_runs {
+                        let msg = format!("{} {} still reading the account folders, {} not sent", p.wher, th.g.dot, e.verb);
+                        note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
+                        continue;
+                    }
+                    read_seq += 1;
+                    (read_runs, checking_drawn) = (true, false);
+                    confirm = Some(Confirm::reading(e, p, read_seq, Instant::now()));
+                    let (ask_of, p) = (e.confirm, p.clone());
+                    read_on_thread(read_seq, move || ask_of(&p), read_tx.clone());
                     continue;
                 }
                 match Confirm::open(e, p) {
