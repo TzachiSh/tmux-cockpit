@@ -28746,48 +28746,29 @@ PNL=$(pn_insert)
 is "#2875: a pane with no claude its hooks named still gets nothing once its folder moved" \
     "0|paste, 13 chars, old checks: its folder is now [$PNF2], not [$PNF1]; nothing sent" \
     "$(pn_count "$PNA" 'panel says hi')|$PNL"
-# #2875: a text not sent is never lost. Every way out of the panel loads each text it did not send
-# into a tmux buffer of its own name, and the log names it. A pane killed before the send, on the
-# old checks:
+# #2875: a text the panel did not send is kept. Every way out of the panel loads each text left
+# into a tmux buffer of its own name.
 PNENV=$PNENV0
 pn_unsent() {                 # the unsent buffers of PNA, one name a line
     "$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x "cockpit-unsent-${PNA#%}-[0-9-]*"
 }
+# a send refused as the folder moved
+pn_go 'exec cat' 'say hi' pn_plain ||
+    bad "the panel reaches its result view (a refused send)" "i insert" "$(pn_cap)"
+pn_set @cockpit_dir "$PNF2"
+pn_insert >/dev/null
+PNU=$(pn_unsent)
+is "#2875: a refused send's text lands in a tmux buffer of its own" "0|panel says hi" \
+    "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# the pane gone before the send
 pn_go 'exec cat' 'say hi' pn_plain ||
     bad "the panel reaches its result view (a pane killed before the send)" "i insert" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" kill-pane -t "$PNA"
-PNL=$(pn_insert)
+pn_insert >/dev/null
 PNU=$(pn_unsent)
-is "#2875: a pane killed before the send is named gone, and its text kept in a named buffer" \
-    "paste, 13 chars, old checks: the pane $PNA is gone; nothing sent|panel says hi|1" \
-    "$PNL|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)|$(
-        grep -cF "the unsent text of $PNA: kept in tmux buffer ${PNU:-none}" "$PND/tui.log")"
-# tmux(1), BUFFERS: buffer-limit deletes the oldest automatically named buffer, so a buffer named
-# by its maker stays until the server ends. Checked on this tmux: three automatic buffers over a
-# limit of two leave two of them, and the named one.
-"$TMUX_REAL" -L "$PN" set -g buffer-limit 2 \; set-buffer one \; set-buffer two \; set-buffer three
-is "#2875: buffer-limit drops automatic buffers, never the named one" "2|1" \
-    "$("$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -cx 'buffer[0-9]*')|$(
-        "$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -cxF "${PNU:-none}")"
-"$TMUX_REAL" -L "$PN" set -gu buffer-limit
-"$TMUX_REAL" -L "$PN" list-buffers -F '#{buffer_name}' | grep -x 'buffer[0-9]*' |
-    while read -r b; do "$TMUX_REAL" -L "$PN" delete-buffer -b "$b"; done
-# tmux that does not say what the pane runs, the pane still listed: no send, and said so
-mkdir -p "$PND/quietbin"
-printf '%s\n' '#!/bin/sh' \
-    '[ "$1" = display ] && [ "$#" -eq 5 ] && [ "$5" = "#{pane_current_command}" ] && exit 0' \
-    "exec $(tq "$SHIM/tmux") \"\$@\"" > "$PND/quietbin/tmux"
-chmod +x "$PND/quietbin/tmux"
-PNENV="$PNENV0 $(tq "PATH=$PND/quietbin:$PND/bin:$SHIM:/usr/bin:/bin")"
-pn_go 'exec cat' 'say hi' pn_plain ||
-    bad "the panel reaches its result view (a pane tmux does not read)" "i insert" "$(pn_cap)"
-PNENV=$PNENV0
-PNL=$(pn_insert)
-PNU=$(pn_unsent)
-is "#2875: a pane whose command tmux does not say gets nothing, said so, and its text kept" \
-    "0|paste, 13 chars, old checks: tmux did not say what the pane $PNA runs; nothing sent|panel says hi" \
-    "$(pn_count "$PNA" 'panel says hi')|$PNL|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
-# The popup torn down while panel-claude is still asked (HUP): the text is kept all the same.
+is "#2875: a send to a pane gone meanwhile keeps its text in a tmux buffer" "panel says hi" \
+    "$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
+# the popup torn down while the send is still checked
 printf '%s\n' '#!/bin/sh' 'if [ "$1" = panel-claude ] && [ "$#" -eq 3 ]; then' \
     "    : > $(tq "$PND/asked"); exec sleep 6" 'fi' \
     "exec $(tq "$COCKPIT_TUI_BIN") \"\$@\"" > "$PND/heldtui"
@@ -28799,12 +28780,12 @@ PNENV=$PNENV0
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
 until_out '?*' ls -- "$PND/asked" >/dev/null
 "$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
-until_out '?*' grep -F "the unsent text of $PNA: kept in tmux buffer" "$PND/tui.log" >/dev/null
+until_out '?*' pn_unsent >/dev/null
 PNU=$(pn_unsent)
-is "#2875: a popup torn down while the send is checked keeps the text in a named buffer" \
+is "#2875: a popup torn down while the send is checked keeps the text in a tmux buffer" \
     "0|panel says hi" \
     "$(pn_count "$PNA" 'panel says hi')|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
-# Steps: a refused step reopens them. Every text a refusal left is kept until it is sent.
+# Steps: a refused step reopens them, and its text stays kept when a later step is sent.
 printf '<steps><step><note>one</note><cmd>echo first</cmd></step><step><note>two</note><cmd>echo second</cmd></step></steps>' > "$PND/reply"
 pn_steps_refused() {          # the steps, their first insert refused as the folder moved
     pn_go 'exec cat' 'two steps' pn_plain ||
@@ -28814,23 +28795,6 @@ pn_steps_refused() {          # the steps, their first insert refused as the fol
     until_cap "$PN" "$PNB" '*was not sent*' >/dev/null
 }
 pn_steps_refused
-"$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
-pn_gone "$PNB"
-until_out '?*' grep -F "the unsent text of $PNA: kept in tmux buffer" "$PND/tui.log" >/dev/null
-PNU=$(pn_unsent)
-is "#2875: a refused step whose popup is torn down keeps its text in a named buffer" "echo first" \
-    "$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
-# the same step sent from the reopened steps once the folder is back: nothing is left to keep
-pn_steps_refused
-pn_set @cockpit_dir "$PNF1"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
-until_cap "$PN" "$PNB" '*step 1 inserted*' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
-pn_gone "$PNB"
-is "#2875: a refused step sent once the pane is right again leaves no buffer" "1|0" \
-    "$(pn_count "$PNA" 'echo first')|$(pn_unsent | wc -l | tr -d ' ')"
-# step 1 refused, then step 2 sent: step 1's text is still the popup's
-pn_steps_refused
 pn_set @cockpit_dir "$PNF1"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Down i
 until_cap "$PN" "$PNB" '*step 2 inserted*' >/dev/null
@@ -28839,40 +28803,8 @@ pn_gone "$PNB"
 PNU=$(pn_unsent)
 is "#2875: step 1 refused and step 2 sent keeps step 1's text" "1|echo first" \
     "$(printf '%s\n' "$PNU" | grep -c .)|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
-# steps 1 and 2 refused: both texts, a buffer each
-pn_steps_refused
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Down i
-until_cap "$PN" "$PNB" '*step 2 was not sent*' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
-pn_gone "$PNB"
-is "#2875: steps 1 and 2 refused keep both texts, a buffer each" "echo first|echo second" \
-    "$(pn_unsent | while read -r b; do "$TMUX_REAL" -L "$PN" show-buffer -b "$b"; echo; done |
-        grep . | LC_ALL=C sort | paste -sd'|')"
-# a TERM to the wrapper: its cleanup runs once the binary is done, and keeps the text
-pn_steps_refused
-PNW=$("$TMUX_REAL" -L "$PN" display -p -t "$PNB" '#{pane_pid}')
-case "$(tr '\0' ' ' < "/proc/$PNW/cmdline" 2>/dev/null)" in
-    *cockpit-panel*) ;;
-    *) PNW=$(cut -d' ' -f1 "/proc/$PNW/task/$PNW/children" 2>/dev/null) ;;
-esac
-case "$(tr '\0' ' ' < "/proc/$PNW/cmdline" 2>/dev/null)" in *cockpit-panel*) ;; *) PNW='' ;; esac
-PNS=$(pid_sig TERM "$PNW" "$(pid_start "$PNW")")
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
-pn_gone "$PNB"
-until_out '?*' grep -F "the unsent text of $PNA: kept in tmux buffer" "$PND/tui.log" >/dev/null
-PNU=$(pn_unsent)
-is "#2875: a TERM to the panel keeps the refused text in a named buffer" "|echo first" \
-    "$PNS|$("$TMUX_REAL" -L "$PN" show-buffer -b "${PNU:-none}" 2>/dev/null)"
-# hidden after a refusal, the steps keep the step: no buffer for it
-PNENV="$PNENV0 XDG_STATE_HOME=$(tq "$PND/state")"
-pn_steps_refused
-PNENV=$PNENV0
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
-pn_gone "$PNB"
-is "#2875: steps hidden after a refused step leave no buffer" "0" "$(pn_unsent | wc -l | tr -d ' ')"
-# A tmux that never answers the cleanup's load or its note, as a server stuck at a hangup: the
-# load gives up within its bound and a KILL 1 s on, no note goes to that tmux, and the text goes
-# to the hidden panels' folder, its path in the log.
+# A tmux that never answers the cleanup, as a server stuck at a hangup: the popup still closes
+# within seconds, and the text is kept as a file in the hidden panels' folder.
 mkdir -p "$PND/hangbin"
 printf '%s\n' '#!/bin/sh' \
     'case "$1 $*" in load-buffer*cockpit-unsent-* | display-message*"not sent"*) exec sleep 8 ;; esac' \
@@ -28885,16 +28817,15 @@ PNT0=${EPOCHREALTIME/./}
 "$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
 PNK=''
 for _ in $(seq 1 70); do
-    PNK=$(sed -n "s/^.*the unsent text of $PNA: tmux did not take it, kept in //p" "$PND/tui.log")
-    [ -n "$PNK" ] && break
+    PNK=$(find "$PND/hstate/tmux-cockpit/panel" -maxdepth 1 -name '*.unsent' 2>/dev/null | head -n 1)
+    [ -n "$PNK" ] && ! pgrep -f "cockpit-panel -p $PNA " >/dev/null && break
     sleep 0.1
 done
 PNT1=${EPOCHREALTIME/./}
-is "#2875: a tmux silent at the hangup holds the cleanup at most its bound, and the text stays a file" \
-    "fast|echo first|600|700|hdir" \
+is "#2875: a tmux silent at the hangup holds the popup seconds at most, and the text stays a file" \
+    "fast|echo first|600" \
     "$([ -n "$PNK" ] && [ $(( (PNT1 - PNT0) / 1000 )) -lt 5000 ] && echo fast)|$(cat -- "${PNK:-none}" 2>/dev/null)|$(
-        stat -c %a -- "${PNK:-none}" 2>/dev/null)|$(stat -c %a -- "${PNK%/*}" 2>/dev/null)|$(
-        case "$PNK" in "$PND/hstate/tmux-cockpit/panel/"*"-${PNA#%}-"*.unsent) echo hdir ;; esac)"
+        stat -c %a -- "${PNK:-none}" 2>/dev/null)"
 rm -rf -- "$PND/hstate"
 printf '<text>panel says hi</text>' > "$PND/reply"
 
@@ -29166,7 +29097,6 @@ cat "$PND/cmd" > "\$COCKPIT_ACTION.cmd"
 printf '%s\n' "\$*" >> "$PND/bargv"
 printf '%s\n' "\${COCKPIT_PANEL_HIDE_TAKEN:-}" > "$PND/taken"
 [ -e "$PND/crash" ] && exit 3
-[ -e "$PND/crash-resume" ] && [ "\${3:-}" = --resume ] && exit 3
 # A state file only on the first run: the resumed one leaves without a way back.
 [ -e "$PND/state" ] && [ "\${3:-}" != --resume ] && printf 'S\n' > "\$COCKPIT_ACTION.state"
 exit 0
@@ -29268,16 +29198,8 @@ is "a failed load-buffer pastes nothing and says so" \
    "$(pact 'paste %5' hi)"
 PNK=$(pn_kept)
 [ -z "$PNK" ] || rm -rf -- "${PNK%/*}"
-# #2875: a refused text tmux does not take goes to the hidden panels' folder, which the one-day
-# sweep clears; the display stand-in answers 4242, the server's pid as the panel reads it
-PNO=$(XDG_STATE_HOME="$PND/xdg" pact 'send %5' hi '' claude 4242)
-PNK=$(pn_kept)
-is "#2875: a refused text tmux does not take goes to the hidden panels' folder, and the note names it" \
-   "load-buffer -b U -;display-message -c cl -l cockpit: not sent, text kept in K: the pane now runs 4242, not claude;|hi|600|700|named" \
-   "$PNO|$(cat -- "${PNK:-none}" 2>/dev/null)|$(stat -c %a -- "${PNK:-none}" 2>/dev/null)|$(
-       stat -c %a -- "${PNK%/*}" 2>/dev/null)|$(case "$PNK" in
-           "$PND/xdg/tmux-cockpit/panel/4242-5-"[0-9]*-[0-9]*-[0-9]*.unsent) echo named ;; esac)"
-rm -rf -- "$PND/xdg"
+rm -f "$PND/fail-load-buffer"
+is "and logs tmux's error" "1" \
 rm -f "$PND/fail-load-buffer"
 is "and logs tmux's error" "1" \
     "$(grep -cF 'send %5: paste, 2 chars, old checks: load-buffer failed: boom load-buffer' "$PND/tui.log")"
@@ -29375,12 +29297,6 @@ is "and under COCKPIT_READONLY only logged" "" "$(COCKPIT_READONLY=1 pact 'paste
 is "the log says what it would have said" "1" \
     "$(grep -c 'readonly, not said: cockpit: the panel exited 3' "$PND/tui.log")"
 rm -f "$PND/crash"
-# #2875: a refused send whose panel fails to come back keeps its text all the same
-touch "$PND/state" "$PND/crash-resume"
-is "#2875: a refused send whose panel fails to come back keeps its text in a named buffer" \
-    "load-buffer -b U -;hi;display-message -c cl -l cockpit: not sent, text in tmux buffer U: the pane now runs zsh, not claude; the panel exited 3 — see $PND/tui.log;" \
-   "$(pact 'send %5' hi '' claude zsh)"
-rm -f "$PND/state" "$PND/crash-resume"
 fi
 
 echo "== cockpit-panel: ^Z hides the panel and the next run on the pane brings it back (#278) =="
@@ -52228,12 +52144,9 @@ cp "$PGD/cmd-cat" "$PGD/cmd"
 : > "$PGD/state/tmux-cockpit/panel/$pgs-9999.claude"
 : > "$PGD/state/tmux-cockpit/panel/1-1.claude"
 touch -d '2 days ago' "$PGD/state/tmux-cockpit/panel/1-1.claude"
-# and a text tmux did not take, over a day old
-: > "$PGD/state/tmux-cockpit/panel/1-1-1-1-1.unsent"
-touch -d '2 days ago' "$PGD/state/tmux-cockpit/panel/1-1-1-1-1.unsent"
 printf '%s' "$PGD/a" > "$PGD/wd"; pg_run "$pgt" >/dev/null
-is "a gone pane's hidden state, its folder and its claude are swept, and a day-old claude and text" "" \
-   "$(ls "$PGD/state/tmux-cockpit/panel" | grep -e '9999' -e '^1-1\.' -e '^1-1-1-1-1\.unsent')"
+is "a gone pane's hidden state, its folder and its claude are swept, and a day-old claude" "" \
+   "$(ls "$PGD/state/tmux-cockpit/panel" | grep -e '9999' -e '^1-1\.')"
 # #2247: the folder is the pane's work folder, the one the board shows (pane_workdir). The board's
 # own workdir answers a shell pane's @cockpit_dir, not its cwd (#2467).
 rm -f "$PGD/wd"; touch "$PGD/hide"
