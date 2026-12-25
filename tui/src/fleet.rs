@@ -789,9 +789,10 @@ fn accounts_switch(
 
 /// #2671, #2673: a hand restart goes only on a person's yes to each thing it may lose, a background
 /// command the rule doubts for `doubt` and unsent text, and the refusal names each the yes does not
-/// cover ([`yes_line`]). `Ok` with the @panestate the look at the draft mark read, which
-/// [`gated_launch`] holds a restart a person said yes to the background for to; `None` with no
-/// look, as for auto mode ([`Asker::Auto`]), which asks no yes, and a yes to unsent text.
+/// cover ([`yes_line`]). `Ok` with the @panestate read beside the draft mark: when the person said
+/// yes to the background, [`gated_launch`] restarts the pane only while it still reads that.
+/// `Ok(None)` when there was no read: auto mode ([`Asker::Auto`]) asks no yes, and a yes to unsent
+/// text needs no look at the mark.
 fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>) -> Result<Option<String>, String> {
     let Asker::Person { yes } = by else {
         return Ok(None);
@@ -809,12 +810,11 @@ fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>) -> Result<Option<String
 
 /// #2673: tmux runs the restart `args` of `pane` for `by`, auto mode's restart, and a hand one with
 /// no yes to unsent text, behind the draft gate ([`when_no_draft`](crate::data::when_no_draft)).
-/// `state_seen` is [`hand_yes`]'s @panestate, and `under` follows "restarted" and "restart
-/// <pane>" in each refusal: ` under <account>` for the switch. `Err` when tmux refused or did not
-/// answer the call, and when the gate left the pane, with why ([`draft_left`], [`hand_left`]).
+/// `state_seen` is [`hand_yes`]'s @panestate, and `under` follows "restarted" and
+/// `restart <pane>` in each refusal: ` under <account>` for the switch. `Err` when tmux refused or
+/// did not answer the call, and when the gate left the pane, with why ([`draft_left`],
+/// [`hand_left`]).
 fn gated_launch(pane: &str, by: Asker, mut args: Vec<String>, state_seen: Option<&str>, under: &str) -> Result<(), Unswitched> {
-    // #2673: auto mode's restart, and a hand one with no yes to unsent text, behind the
-    // draft gate
     let gate = !matches!(by, Asker::Person { yes } if yes.text);
     // auto mode, and a hand restart with no yes to the background, hold the restart to a
     // turn that is over; one a person said yes to the background for, to the @panestate its
