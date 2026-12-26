@@ -703,6 +703,8 @@ panes_stand() {
 # time limit can be made to cut at a chosen call. The clock is inert until armed: `<dir>/cutarm
 # J`, a script any shell runs, arms it at the J-th clock call from then on, and 0 disarms.
 # Each counted call adds a line to <dir>/log. CUT_WHY says why when it returns non-zero.
+# It renames no window: tmux's rename of a window whose pane printed reads the clock 13 times, at
+# a moment of the server's own, and inside a call a block counts it made that count too high.
 # 0: the server runs the clock.
 # 2: no /proc or no cc, or a live server whose maps lack the .so (a static or setuid tmux).
 #    The server runs without the clock, and the caller skips its cut rows.
@@ -732,6 +734,7 @@ cut_server() {
     case $pid in
         ''|*[!0-9]*) CUT_WHY="the preloaded server did not start or died (pid [$pid])"; return 1 ;;
     esac
+    "$TMUX_REAL" -L "$s" set -g automatic-rename off >/dev/null 2>&1
     if [ ! -r "/proc/$pid/maps" ]; then
         CUT_WHY="the preloaded server $pid died"; return 1
     fi
@@ -1211,10 +1214,6 @@ elif [ "$dqr" != 0 ]; then
 else
 DQP=$(dqt display -p -t t: '#{pane_id}'); DQQ="cockpit-review-${DQP#%}"
 dqt set -g @cockpit_agents_glob '|claude|'
-# The rename of a window whose pane printed reads the clock 13 times, at a moment of the server's
-# own. Inside a counted call it made that call's count too high, and the walk below looked at no
-# call.
-dqt set -g automatic-rename off
 until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
 # Each message the delivery shows (dmsg: display-message, -l right before its text) is kept in
 # said, as the #1322 block's stub keeps it. A check read is list-buffers, with -u before it or
