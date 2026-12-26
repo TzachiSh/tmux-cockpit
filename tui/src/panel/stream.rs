@@ -28,9 +28,14 @@ impl ToolCall {
         ARGS.iter().filter_map(|k| self.input[k].as_str())
     }
 
-    /// The name, then each argument: `Read /r/a.rs`, `Grep fn main /r`.
+    /// The name, then each argument.
+    fn words(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.name()).chain(self.args())
+    }
+
+    /// Its [`ToolCall::words`] as one line: `Read /r/a.rs`, `Grep fn main /r`.
     fn line(&self) -> String {
-        std::iter::once(self.name()).chain(self.args()).collect::<Vec<_>>().join(" ")
+        self.words().collect::<Vec<_>>().join(" ")
     }
 }
 
@@ -55,8 +60,8 @@ pub fn spent(result: &Value) -> Spent {
     }
 }
 
-/// A stream call's events as read so far: its tool calls, the ones refused, and its
-/// last result event. Every other event is skipped, and so is a line that is not json.
+/// A stream call's events as read so far: its tool calls, the ones refused, the ones that
+/// ended, and its last result event. Every other event is skipped, and so is a line that is not json.
 #[derive(Debug, Default)]
 pub struct Events {
     /// The bytes after the last newline: a line is decoded only once it is whole, as an
@@ -65,6 +70,8 @@ pub struct Events {
     calls: Vec<ToolCall>,
     /// The ids of the calls whose `tool_result` is an error: refused.
     refused: Vec<Value>,
+    /// The ids of the calls whose `tool_result` is no error: they ran and ended.
+    ended: Vec<Value>,
     result: Option<Value>,
 }
 
@@ -107,8 +114,14 @@ impl Events {
                 input: u["input"].clone(),
             }));
         } else if e["type"] == "user" {
-            let refused = content.filter(|r| r["type"] == "tool_result" && r["is_error"] == true);
-            self.refused.extend(refused.map(|r| r["tool_use_id"].clone()));
+            for r in content.filter(|r| r["type"] == "tool_result") {
+                let ids = if r["is_error"] == true {
+                    &mut self.refused
+                } else {
+                    &mut self.ended
+                };
+                ids.push(r["tool_use_id"].clone());
+            }
         }
     }
 
@@ -137,6 +150,16 @@ impl Events {
                 Err(Fail::Failed(first.and_then(first_line).unwrap_or_else(no_answer)))
             }
         }
+    }
+
+    /// The newest tool call with no result yet, its name and then each argument, the words
+    /// [`Events::tool_calls`] joins: the call that runs now. `None` before the first call and
+    /// once each call has its result, when the model thinks or writes the answer. A refused
+    /// call has its result, so it is not shown.
+    pub fn running(&self) -> Option<Vec<String>> {
+        let waits = |c: &&ToolCall| !self.refused.contains(&c.id) && !self.ended.contains(&c.id);
+        let call = self.calls.iter().rev().find(waits)?;
+        Some(call.words().map(str::to_string).collect())
     }
 
     /// The calls not refused, in order.
