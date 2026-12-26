@@ -128,7 +128,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 8 | A plugin panic is caught, and the others still write | `a_plugins_panic_is_traced_and_the_others_still_write` | tui/src/hook/dispatch.rs (inline) |
 | 8 | The mod's turn hook does not wait for the push | `the hook does not wait for the push` | mods/cockpit-events/tests/register.test.ts |
 | 8 | A hook's read of the state folder under the env scrub ends while tmux is stopped | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` (its #2901 row) | tests/run.sh |
-| 8 | A whole hook run has a bound, a hook run with the scrub off ends while tmux is stopped, and the payload read of verbs other than notify and Stop is bounded | none yet: these go red today |  |
+| 8 | A hook run with the scrub off ends while tmux is stopped | none yet: it ends in 2 to 4 s when run by hand (#2901) |  |
+| 8 | A whole hook run has a bound, and the payload read of verbs other than notify and Stop is bounded | none yet: these go red today |  |
 | 8 | How Claude Code treats a hook's exit code, output and timeout | none yet: outside cockpit |  |
 | 9 | A layout save comes back whole | `a_saved_layout_comes_back_into_a_fresh_server` | tui/tests/layout.rs |
 | 9 | A cut save writes nothing | `a_save_whose_pane_listing_was_cut_at_each_read_writes_none_and_records_a_cut` | tui/tests/layout.rs |
