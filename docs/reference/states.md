@@ -1017,6 +1017,9 @@ warns with it on its `poller` row and points here, and the board's header ends w
 
 - `no claude on PATH`: a read a pane waits on (the list above) found no `claude` on the tmux
   server's PATH. The poller also says it once in a message.
+- `COCKPIT_CLAUDE names no program`: the same read, when `COCKPIT_CLAUDE` is set in the tmux
+  server's environment and the program it names is not there. The poller also says it once in
+  a message.
 - `claude agents failed`: `claude agents --json --all` failed or ran past 5 s, on a read a pane
   waits on. The poller also says it once in a message.
 - `claude agents gave unreadable json`: its output was not a list the poller could read. The
