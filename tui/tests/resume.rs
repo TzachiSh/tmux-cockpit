@@ -1,4 +1,4 @@
-//! `cockpit-tui resume running|live|command` (#1691 task 2, #1719, #1796, #1746) on a real tmux, a private
+//! `cockpit-tui resume running|command` (#1691 task 2, #1719, #1796, #1746) on a real tmux, a private
 //! `-L` server, never the user's: the binary reads the server through `COCKPIT_TMUX`.
 mod fake;
 
