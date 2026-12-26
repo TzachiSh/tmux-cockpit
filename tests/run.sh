@@ -5370,8 +5370,29 @@ hr_closed() {                 # the same with its stdout closed: its exit
 is "with its stdout closed, no tmux on PATH, or no tmux server: status 1 each, nothing on stdout" \
     "1|1 0|1 0" "$(hr_closed)|$(hr_odd "$HRD/empty")|$(
         hr_odd "$HRD/real:$PATH" -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
+# #2901: under Claude Code's env scrub a hook first asks its tmux server for the state folder
+# (lib/hook.sh's scrub_state). A private server stopped with SIGSTOP never answers: the hook ends
+# at that read's bound, exits 0 and prints nothing on stdout. A hook that waits on the server is
+# ended by the row's own 15 s limit, as exit 124. T is the server's state while the hook ran.
+if need_tmux "#2901: a hook under the env scrub ends while its tmux server is stopped"; then :; else
+    HRS="cockpit-hrs-$$"; SOCKS="$SOCKS $HRS"
+    "$TMUX_REAL" -L "$HRS" -f /dev/null new-session -d -s t -c "$HRD" 'exec sleep 3600' >/dev/null 2>&1
+    hr_p=$(srv_pid -L "$HRS"); hr_st=''
+    case $hr_p in '' | *[!0-9]*) ;; *)
+        kill -STOP "$hr_p"
+        env -u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$HRD" \
+            TMUX="$SOCKDIR/$HRS,$hr_p,0" TMUX_PANE=%0 \
+            timeout 15 "$DIR/scripts/agent-state" pre-tool < "$HRD/pay" > "$HRD/out" 2>/dev/null
+        hr_rc=$?
+        hr_st=$(ps -o stat= -p "$hr_p" 2>/dev/null | cut -c1)
+        kill -CONT "$hr_p" ;;
+    esac
+    is "#2901: a hook under the env scrub ends while its tmux server is stopped: exit 0, nothing on stdout" \
+        "0 0 T" "${hr_rc-} $(wc -c < "$HRD/out" | tr -d ' ') $hr_st"
+    "$TMUX_REAL" -L "$HRS" kill-server >/dev/null 2>&1
+fi
 unset -f hr hr_odd hr_closed
-unset hr_r hr_f hr_t hr_vh hr_rc
+unset hr_r hr_f hr_t hr_vh hr_rc hr_p hr_st HRS
 
 echo "== poller: a sweep takes back a dead dir slot no pane holds, and signals nothing (#194) =="
 av_setup
