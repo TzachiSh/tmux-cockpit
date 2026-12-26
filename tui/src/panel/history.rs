@@ -15,6 +15,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const KEEP: usize = 50;
 /// The largest file read as an entry.
 const ENTRY_MAX: u64 = 1024 * 1024;
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const KEEP_OPTION: &str = "@cockpit_panel_history_keep";
 
 /// `$XDG_STATE_HOME/tmux-cockpit/panel/history`. `None` with no absolute state or home folder.
@@ -196,32 +197,54 @@ fn parse(body: &str) -> Result<Entry, String> {
 
 /// Removes the oldest entries past the newest `keep`. A pinned one, `<ms>-<pid>.pin.json`, is no
 /// name it counts or removes, and neither is `own`, the entry just written, when the clock went
-/// back.
+/// back. A panel that ended in the middle of a write leaves its temp file, `.<entry>.new`, text
+/// and all: one more than a day older than `own` goes too.
 fn prune(dir: &Path, keep: usize, own: &str) -> Result<(), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", shown(dir)))?;
-    let unpinned = |n: &String| matches!(named(n), Some((_, false)));
-    let mut names: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(unpinned).collect();
-    names.sort();
-    let old = names.len().saturating_sub(keep);
-    let gone: Vec<&str> = names[..old].iter().map(String::as_str).filter(|n| *n != own).collect();
-    remove_names(dir, &gone)
+    let time = |n: &str| named(n).and_then(|(ms, pinned)| (!pinned).then_some(ms));
+    let now = time(own).unwrap_or(0);
+    let left = |n: &str| n.strip_prefix('.').and_then(|n| n.strip_suffix(".new")).and_then(time);
+    let all: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+    let mut names: Vec<&str> = all.iter().map(String::as_str).filter(|n| time(n).is_some()).collect();
+    names.sort_unstable();
+    names.truncate(names.len().saturating_sub(keep));
+    names.retain(|n| *n != own);
+    names.extend(
+        all.iter()
+            .map(String::as_str)
+            .filter(|n| left(n).is_some_and(|ms| ms + DAY_MS < now)),
+    );
+    remove_names(dir, &names)
 }
 
 #[cfg(test)]
 mod tests {
-    /// A pinned entry and the newest N are never pruned, nor is the one just written (#2920).
+    /// A pinned entry and the newest N are never pruned, nor is the one just written (#2920). A
+    /// temp file goes once it is a day old, and no file of another name does.
     #[test]
     fn a_prune_keeps_the_pinned_the_newest_and_its_own() {
         let d = std::env::temp_dir().join(format!("cockpit-history-{}", std::process::id()));
         std::fs::create_dir(&d).unwrap();
-        let (pin, own) = ("1000000000001-7.pin.json", "1000000000002-7.json");
-        let (old, new) = ("1000000000003-8.json", ["1000000000004-7.json", "1000000000005-7.json"]);
-        for n in [pin, own, old, new[0], new[1], "notes.json"] {
+        // the clock went back: `own` is older than the two newest
+        let (own, old) = ("1000090000000-7.json", "1000000000003-8.json");
+        let kept = [
+            own,
+            "1000000000001-7.pin.json",
+            "1000090000004-7.json",
+            "1000090000005-7.json",
+            ".1000080000000-9.json.new",
+            ".1000000000001-9.pin.json.new",
+            ".notes.json.new",
+            "notes.json",
+        ];
+        let gone = [old, ".1000000000002-9.json.new"];
+        for n in kept.iter().chain(&gone) {
             std::fs::write(d.join(n), "").unwrap();
         }
         let pruned = super::prune(&d, 2, own);
-        let left = [pin, own, old, new[0], new[1], "notes.json"].map(|n| d.join(n).exists());
+        let lost: Vec<_> = kept.iter().filter(|n| !d.join(n).exists()).collect();
+        let left: Vec<_> = gone.iter().filter(|n| d.join(n).exists()).collect();
         std::fs::remove_dir_all(&d).unwrap();
-        assert_eq!((pruned, left), (Ok(()), [true, true, false, true, true, true]));
+        assert_eq!((pruned, lost, left), (Ok(()), vec![], vec![]));
     }
 }
