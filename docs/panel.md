@@ -126,8 +126,8 @@ agent. It is kept once it is on screen, also when you only read it and close the
 panel. An Explain's or an ask's answer itself is not kept.
 
 **Secrets are kept as written.** A password or a token in your request, your
-answers or the text is in the file as it is. Only the screen is redacted, before
-a call, and the screen is not in the file.
+answers or the text is in the file as it is. The panel redacts only what it sends
+to the model, never the file. The screen is not in the file.
 
 The entries are in `$XDG_STATE_HOME/tmux-cockpit/panel/history`, or
 `~/.local/state/tmux-cockpit/panel/history` when that variable is unset. The
@@ -146,7 +146,11 @@ set -g @cockpit_panel_history_keep 200
 
 A value that is not a whole number of 1 or more deletes nothing, and the panel
 says so. When an entry cannot be kept (a full disk, a folder that is not
-private), the panel says why under the text, which stays on screen to use.
+private), the panel says why above the text, which stays on screen to use.
+
+Closing the terminal at the very moment an entry is written loses that entry. It
+can leave a hidden file with the text in the folder, `.<entry's name>.new`. The
+first entry the panel writes more than a day later deletes it.
 
 Each entry is one JSON file, `<time in ms>-<process id>.json`:
 
@@ -158,8 +162,8 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `repo` | the git folder all the repo's worktrees share, or `null` when the panel read none |
 | `flow` | `write`, `fix`, `explain` or `ask` |
 | `out` | a write's type as picked in the box: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
-| `request` | what you typed |
-| `answers` | each question the panel asked, with your answer |
+| `request` | what you typed, or the question of the Explain tile you picked |
+| `answers` | each question the panel asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
 | `text` | the text |
 | `steps` | the steps of a steps result, or `null` |
