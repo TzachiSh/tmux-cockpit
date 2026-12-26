@@ -1,0 +1,10 @@
+{
+  "invalid-local-time.json": {
+    "keyword": "pattern",
+    "at": "$.until"
+  },
+  "invalid-title-id.json": {
+    "keyword": "pattern",
+    "at": "$.use_id"
+  }
+}

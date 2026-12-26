@@ -1,0 +1,188 @@
+//! An answer from the board to an open AskUserQuestion (#1507): the PermissionRequest hook's
+//! wait. The ask plugin plans a [`Wait`], and the dispatcher runs it last, once the pane's state is
+//! written ([`crate::hook`]). While it waits, Claude Code's own dialog stays on the pane, and an
+//! answer given there wins. docs/contributing/ask.md, "The answer channel", holds the store keys
+//! and what was measured.
+use crate::ask::model::Ask;
+use crate::data::transcript::{AskState, ask_state};
+use crate::store::{Key, LocalStore, PutError, Store};
+use serde_json::{Map, Value, json};
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How long an ask may be answered from the board: 10 s under the 600 s Claude Code gives a
+/// command hook with no `timeout` (<https://code.claude.com/docs/en/hooks>), which is what
+/// examples/claude-hooks.json's PermissionRequest entry has. So the hook ends by itself first.
+const WAIT: Duration = Duration::from_secs(590);
+/// How long the transcript may take to name the ask: the measured rows came within 1 s. An ask it
+/// never names, as one made from code, has no popup, so the hook leaves.
+const FIND: Duration = Duration::from_secs(30);
+/// Between two looks. A look is one stat of the transcript, read again only when it changed, and
+/// one read of the answer's small file. None calls tmux.
+const LOOK: Duration = Duration::from_millis(500);
+
+/// A signal came: Claude Code sends SIGTERM on an Escape in the dialog and at the hook's timeout.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_signal(_: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+/// One ask's wait: the store's folder, the session as 32 hex, the transcript, and the call's
+/// input, as JSON and as the ask it holds.
+pub struct Wait {
+    pub store: PathBuf,
+    pub session: String,
+    pub transcript: PathBuf,
+    pub input: Value,
+    pub ask: Ask,
+}
+
+/// `answers` for `picks`, one list of option indices per question, in order: each question's text
+/// to its picked label, a multiSelect's labels joined by `, `. The labels are the ask's own
+/// options. `None` for picks that do not fit: another count of questions, an index past the
+/// options, a single-select question without exactly one, a multiSelect one with none or out of
+/// ascending order. `None` too when two questions have one text, as the map cannot hold both.
+pub fn answers(ask: &Ask, picks: &[Vec<usize>]) -> Option<Map<String, Value>> {
+    if picks.len() != ask.questions.len() {
+        return None;
+    }
+    let mut map = Map::new();
+    for (q, p) in ask.questions.iter().zip(picks) {
+        let fits = if q.multi {
+            !p.is_empty() && p.is_sorted_by(|a, b| a < b)
+        } else {
+            p.len() == 1
+        };
+        let labels: Vec<&str> = p
+            .iter()
+            .map(|&i| q.options.get(i).map(|o| o.label.as_str()))
+            .collect::<Option<_>>()?;
+        if !fits || map.insert(q.text.clone(), labels.join(", ").into()).is_some() {
+            return None;
+        }
+    }
+    Some(map)
+}
+
+/// The picks of the board's value `v` when it is for the ask `use_id`.
+fn picks(v: &Value, use_id: &str) -> Option<Vec<Vec<usize>>> {
+    if v["schema_version"] != 1 || v["use_id"] != use_id {
+        return None;
+    }
+    serde_json::from_value(v["picks"].clone()).ok()
+}
+
+/// Sleeps `d`, or less when a signal comes. True once Claude Code closed its end of the hook's
+/// stdout, as it does when it ends: nobody reads an answer then. No pid is read, so none can be
+/// another process's.
+fn reader_gone(d: Duration) -> bool {
+    let mut fd = libc::pollfd {
+        fd: libc::STDOUT_FILENO,
+        events: 0,
+        revents: 0,
+    };
+    let ms = libc::c_int::try_from(d.as_millis()).unwrap_or(libc::c_int::MAX);
+    // SAFETY: poll reads and writes the one pollfd it is given.
+    unsafe { libc::poll(&mut fd, 1, ms) > 0 }
+}
+
+impl Wait {
+    /// Waits for the board's answer to this ask and gives the decision to print, or `None` when the
+    /// dialog decides: the ask got its result in the pane, its time is over, a signal came or
+    /// Claude Code is gone. The `.wait` key names the ask while it can be answered, and is ended on
+    /// each of those. The error is a store that cannot be written, which no board can answer
+    /// through.
+    pub fn run(self) -> Result<Option<Value>, String> {
+        crate::panics::catch_signals(&[libc::SIGHUP, libc::SIGINT, libc::SIGTERM], on_signal);
+        let store = LocalStore::new(&self.store).map_err(|e| e.to_string())?;
+        let key = |k: String| Key::new(&k).map_err(|e| e.to_string());
+        let (answer, wait) = (key(format!("ask.{}", self.session))?, key(format!("ask.{}.wait", self.session))?);
+        let start = SystemTime::now();
+        let mut mine = None;
+        let got = self.look(&store, &answer, &wait, start, &mut mine);
+        let ended = mine.map_or(Ok(()), |id| publish(&store, &wait, &id, SystemTime::now(), true));
+        let got = got?;
+        ended?;
+        Ok(got)
+    }
+
+    /// [`Wait::run`]'s looks. `mine` is the ask's `tool_use` id once `.wait` may name it.
+    fn look(
+        &self,
+        store: &LocalStore,
+        answer: &Key,
+        wait: &Key,
+        start: SystemTime,
+        mine: &mut Option<String>,
+    ) -> Result<Option<Value>, String> {
+        let (mut seen, mut state) = (None, AskState::NotYet);
+        loop {
+            let waited = start.elapsed().unwrap_or(WAIT);
+            if STOP.load(Ordering::SeqCst) || waited >= WAIT || (mine.is_none() && waited >= FIND) {
+                return Ok(None);
+            }
+            let now = std::fs::metadata(&self.transcript)
+                .ok()
+                .map(|m| (m.ino(), m.len(), m.mtime(), m.mtime_nsec()));
+            if now != seen {
+                (seen, state) = (now, ask_state(&self.transcript, &self.input));
+            }
+            match (&state, mine.as_deref()) {
+                (AskState::NotYet, _) => {}
+                (AskState::Open { use_id }, None) => {
+                    *mine = Some(use_id.clone());
+                    publish(store, wait, use_id, start + WAIT, false)?;
+                }
+                (AskState::Open { use_id }, Some(id)) if use_id == id => {}
+                // an equal ask answered before this hook began is an older one: ours is not in yet
+                (AskState::Closed { at: Some(at) }, None) if secs(*at) < secs(start) => {}
+                _ => return Ok(None),
+            }
+            if let Some(id) = mine.as_deref()
+                && let Some((v, _)) = store.get(answer)
+                && let Some(map) = picks(&v, id).and_then(|p| answers(&self.ask, &p))
+            {
+                // the pane may have answered since this look's read
+                let open = matches!(ask_state(&self.transcript, &self.input), AskState::Open { use_id } if use_id == id);
+                return Ok(open.then(|| decision(&self.input, map)));
+            }
+            if reader_gone(LOOK) {
+                return Ok(None);
+            }
+        }
+    }
+}
+
+/// Claude Code's hook JSON that answers the ask: the whole `tool_input` with `answers` in it, as
+/// `updatedInput` replaces the input (<https://code.claude.com/docs/en/hooks>, "PermissionRequest
+/// decision control").
+fn decision(input: &Value, answers: Map<String, Value>) -> Value {
+    let mut input = input.clone();
+    input["answers"] = Value::Object(answers);
+    json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow", "updatedInput": input}}})
+}
+
+fn secs(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// `.wait` naming the ask `use_id` until `until`. With `own`, only while the key still names it: a
+/// second claude on the session may have put its own ask there.
+fn publish(store: &LocalStore, key: &Key, use_id: &str, until: SystemTime, own: bool) -> Result<(), String> {
+    let v = json!({"schema_version": 1, "use_id": use_id, "until": crate::panel::changes::utc(secs(until))});
+    loop {
+        let now = store.get(key);
+        if own && !now.as_ref().is_some_and(|(v, _)| v["use_id"] == use_id) {
+            return Ok(());
+        }
+        match store.put_if_revision(key, &v, now.map(|(_, r)| r)) {
+            Ok(_) => return Ok(()),
+            // another hook wrote between the read and the put
+            Err(PutError::Conflict { .. }) => {}
+            Err(e) => return Err(format!("the ask cannot be answered from the board: {e}")),
+        }
+    }
+}

@@ -16,8 +16,8 @@
 //!
 //! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
-//! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's and session's
-//! (#2672), shows its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
+//! behavior per event"). `hook_run` drops this binary's stdout but sub-reconcile's, session's
+//! and needs-input's (#2672, #1507), shows its stderr's first line on an exit 1 (#1986), says nothing on an exit 4, and
 //! returns 0 on an exit 0 alone. Its callers exit 0 whatever it returns, and this side never offers it a 2. Nothing goes
 //! to stdout but `--abi`'s number and the line a plugin plans ([`dispatch::sub`]).
 //!
@@ -64,9 +64,10 @@ pub(crate) use review::queued;
 /// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112). It was 9
 /// from a dispatched verb printing on stdout the one line of hook JSON a plugin plans
 /// ([`plugin::Effects`]), which `hook_run` handed to Claude Code for `sub-reconcile` (#2112). It
-/// is 10 since `hook_run` hands it on for `session` too, the start note of a resume or a /clear
-/// (#2672).
-pub const ABI: u32 = 10;
+/// was 10 from `hook_run` handing it on for `session` too, the start note of a resume or a /clear
+/// (#2672). It is 11 since `hook_run` hands it on for `needs-input`, the board's answer to an ask
+/// (#1507).
+pub const ABI: u32 = 11;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,7 +141,8 @@ pub enum Verb {
     /// (#1658) and a TaskStop's `kill` or `kill-tm` row (#2112).
     PostTool,
     /// PermissionRequest: needs-input on the pane, after the ask's key and text, with its own part,
-    /// in one call (#1330, #1403, #2112).
+    /// in one call (#1330, #1403, #2112). For an AskUserQuestion it then waits for the board's answer
+    /// ([`crate::ask::answer`], #1507).
     NeedsInput,
     /// PostToolUseFailure or StopFailure, as the payload names it: a failed tool's running, as
     /// PostToolUse's, unless the person stopped it, and a failed turn's error with auto mode's

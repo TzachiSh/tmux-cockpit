@@ -9,13 +9,12 @@ amends this page in its own PR and says so in the PR body.
 
 1. An agent's main thread calls AskUserQuestion. Claude Code fires `PreToolUse`, then
    `PermissionRequest`, about 40 ms apart.
-2. Two `PermissionRequest` hooks run in parallel, since hooks on one event do:
-   - `agent-state needs-input` sets ▲ and the ask's key `/AskUserQuestion`, in cockpit-tui's
-     hook (the pane-state plugin, #2112). It returns at once.
-   - `scripts/ask-hook` (#1507) waits for an answer from the board.
+2. The `PermissionRequest` hook, `agent-state needs-input`, sets ▲ and the ask's key
+   `/AskUserQuestion` in cockpit-tui's hook (the pane-state plugin, #2112). Then its ask plugin
+   (#1507) waits up to 590 s for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
 4. On the board, `a` on that ▲ row opens the ask popup (D1), on the ask the board's transcript
-   fold carries for that pane (R5). Until #1507 it is read-only: its footer says
+   fold carries for that pane (R5). Until #1507's second PR it is read-only: its footer says
    `read-only · answer in the pane · ↵ jump`, and `↵` jumps to the pane. It offers submit
    only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
    to answer in the pane: a box without the hook, a hook that timed out, or a board started

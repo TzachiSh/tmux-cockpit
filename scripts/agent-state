@@ -179,8 +179,8 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
         printf 'agent-state %s: %s, so %s\n' "$1" "$SCRUB_NO_STATE" "$lost" >&2
         exit 0
     }
-    # sub-reconcile's and session's stdout is Claude Code's: hook_run hands on the one line of hook
-    # JSON a plugin plans (tui/src/hook/dispatch.rs, #2672), and nothing else in this arm writes
+    # sub-reconcile's, session's and needs-input's stdout is Claude Code's: hook_run hands on the one
+    # line of hook JSON a plugin plans (tui/src/hook/dispatch.rs, #2672, #1507), and nothing else in this arm writes
     # stdout. The arm exits 0 whatever hook_run returns, the code Claude Code documents for JSON on
     # stdout, also when the verb failed after printing its line (#2112;
     # code.claude.com/docs/en/hooks, "Exit code output").

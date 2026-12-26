@@ -807,6 +807,37 @@ fn newest_use(t: &[Value]) -> Option<(&Value, &Value, bool)> {
     Some((i, r, open))
 }
 
+/// What the transcript says of the AskUserQuestion a hook was called for ([`ask_state`]).
+#[derive(Debug, PartialEq)]
+pub enum AskState {
+    /// No such call in it yet.
+    NotYet,
+    /// No tool_result closed it.
+    Open { use_id: String },
+    /// Its tool_result came, `at` its row's time.
+    Closed { at: Option<SystemTime> },
+}
+
+/// The newest AskUserQuestion call whose input is `input`, the whole match a PermissionRequest
+/// allows, as its payload has no `tool_use_id` (#1507).
+pub fn ask_state(path: &Path, input: &Value) -> AskState {
+    let t = turns(path).unwrap_or_default();
+    let blocks = |of: &'static str| t.iter().filter(move |r| kind(r) == of).flat_map(|r| items(r).map(move |i| (i, r)));
+    let Some(id) = blocks("assistant")
+        .filter(|(i, _)| kind(i) == "tool_use" && i["name"] == "AskUserQuestion" && i["input"] == *input)
+        .filter_map(|(i, _)| i["id"].as_str())
+        .last()
+    else {
+        return AskState::NotYet;
+    };
+    match blocks("user").find(|(i, _)| kind(i) == "tool_result" && i["tool_use_id"] == id) {
+        Some((_, r)) => AskState::Closed {
+            at: r["timestamp"].as_str().and_then(super::rfc3339),
+        },
+        None => AskState::Open { use_id: id.to_string() },
+    }
+}
+
 /// The open AskUserQuestion, read whole (#1504): the newest tool_use, while no
 /// tool_result has closed it and no prompt was typed after it, the fold's rule.
 /// `None` too when its id is not a string or its input does not parse.

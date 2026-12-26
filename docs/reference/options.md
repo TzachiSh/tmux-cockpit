@@ -17,7 +17,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/`: `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none ([Hook trace](#hook-trace)) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate` or `writes`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state ([Plugin switches](#plugin-switches)) |
+| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log`, `session`, `wake`, `pane-state`, `review-gate`, `writes` or `ask`: `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans, its pane writes, its wake and its state ([Plugin switches](#plugin-switches)) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`. An entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`. Any other word shows a message and binds `auto` |
@@ -268,7 +268,7 @@ cockpit-tui trace %3
 
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are six: `subagent-log`,
+`@cockpit_plugin_<name>` switches one plugin of the hooks (#2119). There are seven: `subagent-log`,
 which writes the subagent log (docs/reference/states.md, "Subagent event log"), `session`, which
 keeps a pane's session id, folder and transcript as its options (#2112, docs/reference/states.md,
 "Session identity"), `wake`, which wakes the board's poller when a session starts, takes a prompt or
@@ -277,8 +277,9 @@ which lifts a finished lead to running when a teammate idles and writes running 
 subagent's start or a tool call's start or end (#2112, docs/reference/states.md, "Deliberately
 unwired" and "Hooks"), `review-gate`, which ends a turn on a /goal concession or at the rewake cap,
 hands over a queued review, and flags a finished turn's unreviewed diff with the ◆ (#52, #2112,
-docs/review.md, "Review the agent's changes"), and `writes`, which lists the file a file tool wrote
-in its session's list (#1658, the same section).
+docs/review.md, "Review the agent's changes"), `writes`, which lists the file a file tool wrote
+in its session's list (#1658, the same section), and `ask`, which waits for the board's answer to an
+agent's question while its dialog stays open (#1507, docs/ask.md, "The flow").
 
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run. `subagent-log` off gives the board no subagent rows. At a
@@ -290,7 +291,8 @@ in its session's list (#1658, the same section).
   subagent's start or a tool call's start or end. `review-gate` off leaves the ◆ and its reason
   as they are at each `Stop`, keeps no rewake count, ends no turn and hands over no queued review,
   and observed it makes no drain call either. `writes` off lists no file, so a file it
-  wrote is in no list and flags every pane on its tree with the ◆. With `@cockpit_trace` `on`, each call's line names
+  wrote is in no list and flags every pane on its tree with the ◆. `ask` off or observed waits for no
+  answer, so a question is answered in its pane alone. With `@cockpit_trace` `on`, each call's line names
   the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
   `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as

@@ -1,6 +1,7 @@
 //! The storage contract (#1020): a key-value store with revisions behind one
 //! trait, so a NATS JetStream KV backend can replace [`LocalStore`] later
-//! without changing callers. Nothing calls it yet. contracts/README.md maps
+//! without changing callers. An ask's wait is its one caller ([`crate::ask::answer`], #1507).
+//! contracts/README.md maps
 //! each method to NATS KV and says what [`Store::watch`] promises.
 use serde_json::Value;
 use std::fs::{DirBuilder, File, OpenOptions};

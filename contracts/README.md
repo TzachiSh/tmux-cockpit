@@ -6,7 +6,8 @@ cache, or NATS JetStream KV. Payloads written to these schemas stay the same
 when the storage behind them changes (#1020).
 
 Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
-`Store` trait and its local file implementation, and nothing calls it yet.
+`Store` trait and its local file implementation. The hook's wait for an ask's
+answer calls it (`tui/src/ask/answer.rs`, #1507).
 
 | schema | holds |
 |--------|-------|
@@ -16,6 +17,8 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
 | `agent-message.schema.json` | one message between agents, its payload ids and refs only |
 | `agent-event.schema.json` | one event from an agent adapter to the core, a kind and ids only ([docs/reference/cli.md](../docs/reference/cli.md#the-agent-event-line-v2)) |
 | `trace-line.schema.json` | one line of a hook call's trace: the event, times, counts, and each plugin's folders, review-gate's and the session plugin's `msg/` among them, the pane's options, a state's sums or the board's wake, fault and switch, no content (#2119, #2255, #2112, #2676) |
+| `ask-wait.schema.json` | the open question a hook waits on, by its id, and until when the board may answer it (#1507) |
+| `ask-answer.schema.json` | the board's answer to that question, as option indices (#1507) |
 
 ## Rules
 
@@ -37,7 +40,8 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
   to 64 lowercase hex, and so is each `agent-message.subject` token after
   `msg.`. No word or title fits one as written. A hex-encoded one still fits,
   and only the writer keeps it out. Pane ids (`%N`), the github-budget key (16
-  hex or `global`) and timestamps keep their own shapes.
+  hex or `global`), an ask's `use_id` (`toolu_` and letters and digits, as Claude
+  Code writes it) and timestamps keep their own shapes.
 - **Refs are opaque too** (agent-intent's `summary_ref`, the payload's `body_ref`
   and `summary_ref`): a file name of 16 to 64 lowercase hex, then `.md`,
   `.json` or `.txt`, directly in one fixed private folder,

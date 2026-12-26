@@ -15,8 +15,8 @@ order" says how a child joins the module.
 | `data::transcript` | built | `open_ask(path) -> Option<Ask>`: the newest AskUserQuestion `tool_use` with no `tool_result` yet, by fold's rule (fold.rs:89-93, 193). `question()` (transcript.rs:569-581) builds the row text from `parse` and shows "Q1 of N". |
 | `ask::tags` | option tags and the action tag built | `option_tags(description: &str) -> (String, Tags)`, the text before the tags, trimmed of trailing spaces and line breaks, with any `[qty: ...]` group kept in it, and the tags (see [ask.md, "Tags"](../ask.md#tags)). `Tags { rec: Option<String>, risk: Option<Risk>, undo: Option<bool>, qty: Option<Qty> }`, `Risk { Low, Medium, High }`, `Qty { name, value: f64, text: String, unit: String, group: String }`, `text` the number and `group` the whole group as written; the popup takes `group` out of the text where it draws the bar. `bars(&[Option<&Qty>]) -> Option<Vec<u16>>`: one bar per option in eighths of a cell, the largest `BAR_MAX` (80, 10 cells), rounded half up, at least 1 for a value above 0, and `None` unless two options or more all have a qty of one name and one non-empty unit, not all 0. `question_action(text: &str) -> (String, Option<Action>)`: the question's text before a well-formed action tag, trimmed, and the action, or the text and `None`. `Action { kind: rules::ActionKind, args: Vec<(String, String)> }`, exactly the keys the action takes (see [ask.md, "Tags"](../ask.md#tags)). |
 | `ask::popup` | #1506, the option tags, the bars and the action line built, submit #1507 | `Popup::open(ask: Ask) -> Popup`, `key(&mut self, th: &Theme, code: KeyCode, area: Rect) -> Step`, `Step { Stay, Close, Jump }` (#1507 adds `Submit(Answer)`), `render(&self, f: &mut Frame, area: Rect, th: &Theme)`, `gone(&self, now: Option<&Ask>) -> Option<&'static str>`, why a new snapshot's ask closes it. The ask comes from `data::Pane::ask`, which the board's transcript fold fills by fold's rule, and `board::ask_go` decides what `a` does. Each question is drawn by `chrome::question` (see [ask.md, "One question view"](../ask.md#one-question-view)). |
-| `ask::answer` | #1507 | `Answer { use_id: String, picks: Vec<Vec<usize>> }`. `put(store: &dyn Store, session: &str, a: &Answer) -> Result<Revision, PutError>`. `answers(ask: &Ask, picks: &[Vec<usize>]) -> Option<Map<String, Value>>`. `hook(payload: &Value) -> Option<String>`, the decision JSON, run as `cockpit-tui ask-hook`. |
-| `data::transcript` | #1507 | `ask_state(path: &Path, input: &Value) -> AskState`, the hook's lookup. `AskState { NotYet, Open { use_id: String }, Closed { use_id: String } }`: the newest AskUserQuestion `tool_use` whose `input` equals `input`, and whether a `tool_result` for its id follows it. The hook calls it on each look (see "What the payload holds"). |
+| `ask::answer` | #1507 | `Answer { use_id: String, picks: Vec<Vec<usize>> }`. `put(store: &dyn Store, session: &str, a: &Answer) -> Result<Revision, PutError>`. `answers` and `Wait` built: `answers(ask: &Ask, picks: &[Vec<usize>]) -> Option<Map<String, Value>>`, and `Wait::run(self) -> Result<Option<Value>, String>`, the hook's wait and the decision JSON it gives. |
+| `data::transcript` | built | `ask_state(path: &Path, input: &Value) -> AskState`, the hook's lookup. `AskState { NotYet, Open { use_id: String }, Closed { at: Option<SystemTime> } }`: the newest AskUserQuestion `tool_use` whose `input` equals `input`, and whether a `tool_result` for its id closed it, and when. The hook calls it when the transcript changed (see "What the payload holds"). |
 | `ask::rules` | built | The rules vocabulary, which `ask::tags` and `ask::facts` use: `ActionKind { Merge, CleanupLane, ContinueQueue }`, the one fixed action set. `Pred`, the closed predicate list (see [ask.md, "The rules file"](../ask.md#the-rules-file)). `Facts = BTreeMap<Pred, bool>`, a fact set, where an absent predicate is unknown and fails every rule that needs it. And the file: `load(rules: &Path, accepted: &Path) -> Rules`, which fails closed. `Rules { file: Result<(), Off>, rules: Vec<(String, Result<Rule, Off>)> }`, where `Off` is the reason and every rule is off while `file` is an error; `Rules::on()` lists the rules that are on. `Rule { id, action: ActionKind, when: Vec<Pred>, mode: Mode, cap_per_hour: u32, examples: Examples }` and `Rule::matches(&Facts) -> bool`, `Mode { Shadow, Live }`, `Examples { matching: Vec<Facts>, not_matching: Vec<Facts> }`. `accept(rules: &Path, accepted: &Path, yes: impl FnOnce(&Diff) -> bool) -> Result<Diff, Error>`: it reads the file once, refuses it unless every rule is on, asks `yes` with the diff, and writes those same bytes (`yes` sees the diff of the bytes `accept` writes, so a file edited between the diff and the yes is never copied unseen). `paths_from(config_home, state_home, home)` gives both paths by `store::xdg_dir`. CLI: `cockpit-tui ask-rules check` (one line per rule, exit 0 only when every rule is on) and `accept`. |
 | `ask::facts` | #1509 | `read(action: &tags::Action, pane: &Pane) -> rules::Facts`, every fact read at the moment of acting. A fact it cannot read is left out. |
 | `ask::never` | #1509 | `refuses(ask: &Ask, action: Option<&tags::Action>, facts: &rules::Facts) -> Option<Never>`, `Never` holding the six items of [ask.md, "The never-list"](../ask.md#the-never-list). |
@@ -24,10 +24,11 @@ order" says how a child joins the module.
 | `ask::log` | #1510 | `append(entry: &Entry) -> io::Result<()>`, one JSON line, 0600 (see [ask.md, "The log"](../ask.md#the-log)). |
 | `ask::merge` | #1513, phase 2 | Decides only. docs/contributing/tui-code.md's hard rule "Actions are printed, never executed" says every mutating action stays a shell script, so a script under `scripts/` runs `gh pr merge --squash --match-head-commit <sha>`. |
 
-`scripts/ask-hook` (#1507) holds no logic. It finds the binary through `scripts/lib/tui.sh`,
-as `scripts/lib/label.sh` does, and runs `cockpit-tui ask-hook` with the payload on stdin. A
-missing or older binary means no output and exit 0: there is no popup to wait for. The
-matching rule then lives once, in Rust, and #1510 and #1512 change Rust, not the script.
+The hook has no script or settings entry of its own. The `ask` plugin
+(`tui/src/hook/plugins/ask.rs`) runs on the dispatcher under `agent-state needs-input` (epic
+#2112's step S5) and plans an `ask::answer::Wait`. The dispatcher runs that last, once the state,
+the trace line and the board's wake are done, and only when none of them failed. `hook_run` in
+`scripts/lib/tui.sh` hands its one line on. #1510 and #1512 change Rust, not a script.
 
 ## The answer channel
 
@@ -36,19 +37,16 @@ picked it, and R4 names it. Four measured runs are the evidence:
 
 - The dialog stays in the pane while the hook waits. A `PreToolUse` hook that waits hides
   it, and Code Mode refuses a `PreToolUse` timeout.
-- The cockpit's own `PermissionRequest` hook raises ▲ beside it, so the row that D1 in
+- The same hook raises ▲ before it waits, so the row that D1 in
   [ask.md](../ask.md#defaults) needs exists.
 - A `PermissionRequest` answer fires `PostToolUse`, which clears ▲ the usual way.
 - An instant answer shows no dialog, so phase 2's promoted rules use the same channel.
 
-The hook entry, `scripts/ask-hook`, the `install.sh` change and their rows land in #1507. The
-entry is one `PermissionRequest` group with matcher `AskUserQuestion` and one handler. Its
-`timeout` is set in that first landing and never changed afterwards. `install.sh --hooks`
-appends any entry that is not deep-equal to one already there, and strips the lines a release
-retired (the merge in install.sh). So a later change of shape would
-leave two ask-hooks on every box that merged the first one. #1507 also adds `ask-hook` to
-`mine`, the anchored script pattern in scripts/lib/claudedir.sh's `ours_jq`, or
-`--hooks --remove` leaves the entry behind.
+The entry is the one `PermissionRequest` entry that was there, which sets no `timeout`, so Claude
+Code gives it 600 s ([hooks](https://code.claude.com/docs/en/hooks)). The hook ends itself at 590 s
+(`WAIT` in tui/src/ask/answer.rs). A longer wait needs a `timeout` on that entry, and
+`install.sh --hooks` appends any entry that is not deep-equal to one already there, so that change
+must also retire the old line (the merge in install.sh).
 
 ### What the payload holds
 
@@ -64,6 +62,13 @@ probe hook looked every 0.5 s and found it 0.5 s after it started in C3 and 1.0 
 C4, on its first and second looks. Exact input equality and equal question texts named the
 same `toolu_` id both times, so the hook matches on exact input equality.
 
+An older ask with the same input can be the newest match until the hook's own row is in. Its
+`tool_result` is older than the hook's start, so the hook looks on. When no row comes within 30 s
+(`FIND`), as for an ask made from code, the hook exits with no output.
+
+The hook looks every 0.5 s (`LOOK`): one stat of the transcript, whose last 300 lines it reads again
+only when the file changed, and one read of `ask.<session>`. It makes no tmux call while it waits.
+
 ### The store keys
 
 The board and the hook share two keys of `store::LocalStore` (tui/src/store.rs), which
@@ -78,10 +83,12 @@ indices only, never agent words (R5).
 | `ask.<session>.wait` | the hook, while it waits | `{"schema_version": 1, "use_id": "<id>", "until": "<UTC>"}` |
 | `ask.<session>` | the popup, on submit | `{"schema_version": 1, "use_id": "<id>", "picks": [[1], [0, 2]]}` |
 
-- `use_id` keeps Claude's own shape, `toolu_` and letters and digits. #1507 adds both schemas
-  to `contracts/` and this id to the README's list of ids that keep their own shape.
+- `use_id` keeps Claude's own shape, `toolu_` and letters and digits. The schemas are
+  `contracts/ask-wait.schema.json` and `contracts/ask-answer.schema.json`.
 - The hook writes `.wait` when it has found its `tool_use`, with `until` set to its start plus
-  its timeout. It clears it on every exit path, its signal handlers included.
+  590 s. `Store` has no delete, so on every way out it ends the key: it sets `until` to that
+  moment, unless another ask's hook has the key by then. A hook that SIGKILL ended leaves `until`
+  as it was.
 - The popup offers submit only while `.wait` names the ask on screen and `until` is in the
   future. Otherwise it shows the ask read-only and says to answer in the pane. That covers a
   box without the hook, a hook that timed out, and a board started after the ask.
@@ -93,9 +100,9 @@ indices only, never agent words (R5).
   "allow", "updatedInput": <tool_input with "answers" added>}}}`.
 - A value whose `use_id` is not the hook's, or whose `picks` do not fit the questions, is
   stale. The hook ignores it and goes on waiting.
-- The hook prints nothing and exits 0 on a payload that names an agent, on a transcript it
-  cannot read, and on any error. A hook never blocks the agent by failing: agent-state's last
-  tmux call ends in `|| true`.
+- The hook does not wait on a payload that names an agent or was cut, and prints nothing for a
+  transcript it cannot read. A store it cannot write is the verb's error, which `hook_run` shows
+  on the client. agent-state exits 0 either way, so no fault blocks the agent.
 
 ### A pane answer while the hook waits
 
@@ -117,7 +124,10 @@ The rules that follow:
   whichever comes first. On the `tool_result` it exits 0 with no output. Claude Code applies a
   pane answer at once and leaves the hook running, so without this exit the hook would sleep
   until its timeout.
-- On SIGTERM the hook clears `.wait` in its handler and exits.
+- On SIGTERM, SIGHUP or SIGINT the hook ends `.wait` and exits. The handler only sets a flag, which
+  ends the sleep.
+- The hook sleeps in a poll of its own stdout, which Claude Code reads. When Claude Code ends, that
+  pipe closes and the hook exits. It reads no pid.
 - The popup takes its pane's ask from every board snapshot, which the transcript fold reads
   each tick, closes on the `tool_result`, and checks again just before `put`. Both use
   fold's rule, the one rule for "this ask is still open".
@@ -126,8 +136,7 @@ The rules that follow:
 
 Two other ends were weighed and dropped:
 
-- ▲ clearing. It races the parallel `agent-state needs-input` at the start, and it never comes
-  for a subagent's ask.
+- ▲ clearing. It never comes for a subagent's ask, and reading it takes a tmux call a look.
 - A short hook timeout as the bound. It cuts the popup off, and C3 shows the hook needs no
   bound to let a pane answer through.
 
@@ -138,7 +147,7 @@ Two other ends were weighed and dropped:
 | #1505 | `tui/src/ask/tags.rs`, `skills/cockpit-ask/SKILL.md` |
 | #1509 | `tui/src/ask/facts.rs`, `tui/src/ask/never.rs` |
 | #1506 | `tui/src/ask/popup.rs`, `tui/src/board.rs` (the key), `tui/src/data.rs` and `tui/src/data/fold.rs` (the ask on the pane), the docs/board.md row for `a` |
-| #1507 | `tui/src/ask/answer.rs`, `tui/src/ask/popup.rs` (submit), `tui/src/data/transcript.rs` (`ask_state`), `tui/src/main.rs` (`ask-hook`), `scripts/ask-hook`, `examples/claude-hooks.json` (the entry), `install.sh` (:596), `docs/reference/states.md` (the hook row), the two `contracts/` schemas, `contracts/README.md` |
+| #1507 | PR 1, the hook: `tui/src/ask/answer.rs`, `tui/src/hook/plugins/ask.rs`, `tui/src/data/transcript.rs` (`ask_state`), `scripts/lib/tui.sh` (`hook_run`), the two `contracts/` schemas. PR 2, the send: `tui/src/ask/popup.rs`, `tui/src/ask/answer.rs` (`put`), `tui/src/board.rs` |
 | #1510 | `tui/src/ask/shadow.rs`, `tui/src/ask/log.rs`, `tui/src/board.rs` (the list) |
 | #1512 | `tui/src/ask/shadow.rs` (live answers) |
 | #1513 | `tui/src/ask/merge.rs`, the merge script |

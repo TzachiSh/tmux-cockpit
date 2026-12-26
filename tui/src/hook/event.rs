@@ -126,10 +126,12 @@ impl Body<'_> {
 }
 
 impl HookEvent<'_> {
-    /// The tool a grant's matcher reads: PostToolUse's `tool_name`, none for any other event.
+    /// The tool a grant's matcher reads: PostToolUse's and PermissionRequest's `tool_name`, none for
+    /// any other event.
     pub fn tool(&self) -> Option<&str> {
         match &self.body {
             Body::PostToolUse(e) => e.tool_name,
+            Body::PermissionRequest(e) => e.tool_name,
             _ => None,
         }
     }
@@ -215,8 +217,9 @@ pub struct TaskStopResponse<'a> {
 }
 
 /// PermissionRequest, as `needs-input` reads it: the tool the person is asked to allow, who calls
-/// it, which the ask's key names (#1403), and its input. The caller is read from the walk
-/// ([`caller`]), not by serde.
+/// it, which the ask's key names (#1403), its input, and the transcript, which the ask plugin finds
+/// its ask in (#1507). `input` is the whole `tool_input` as sent, none when the payload was cut in
+/// it. That and the caller are read from the walk ([`caller`]), not by serde.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PermissionRequest<'a> {
@@ -226,6 +229,10 @@ pub struct PermissionRequest<'a> {
     pub caller: Caller,
     #[serde(borrow, deserialize_with = "object")]
     pub tool_input: Option<AskInput<'a>>,
+    #[serde(skip)]
+    pub input: Option<&'a RawValue>,
+    #[serde(borrow, deserialize_with = "lenient")]
+    pub transcript_path: Option<&'a str>,
 }
 
 /// A PermissionRequest's `tool_input`: a Bash call's command, as its raw JSON value, which the
@@ -506,5 +513,6 @@ fn ask<'a>(m: &Members<'a>) -> Result<Body<'a>, String> {
         e.tool_input = Some(typed(&Members::of(t)).map_err(fault)?);
     }
     e.caller = caller(m);
+    e.input = m.get("tool_input");
     Ok(Body::PermissionRequest(e))
 }

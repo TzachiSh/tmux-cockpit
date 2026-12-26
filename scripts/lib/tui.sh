@@ -92,13 +92,14 @@ tui_state() {
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and no test compares the two: change both together. A binary with no
 # `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 10 since hook_run hands session's stdout
+# number, refuses every hook verb the scripts move to it. 11 since hook_run hands needs-input's stdout on
+# too, the board's answer to an ask (#1507), 10 before it since hook_run hands session's stdout
 # on too, the start note of a resume or a /clear (#2672), 9 before it since hook_run hands
 # sub-reconcile's stdout on to its caller, the one line of hook JSON a plugin plans (#2112), 8
 # before it since sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of
 # agent-state's wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's
 # session-id, gone, into the session plugin under sub-reconcile (#2112).
-HOOK_ABI=10
+HOOK_ABI=11
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
 # for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
 # 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.
@@ -142,9 +143,9 @@ pinned_fields() {
 }
 
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
-# entry: never an exec, the binary's stdout dropped, but sub-reconcile's and session's, which go on
-# to the caller's stdout through fd 3 as the one line of Claude Code's hook JSON a plugin planned
-# (tui/src/hook/dispatch.rs, #2112, #2672), and its stderr read into a variable. The rule of which
+# entry: never an exec, the binary's stdout dropped, but sub-reconcile's, session's and
+# needs-input's, which go on to the caller's stdout through fd 3 as the one line of Claude Code's
+# hook JSON a plugin planned (tui/src/hook/dispatch.rs, #2112, #2672, #1507), and its stderr read into a variable. The rule of which
 # verb's stdout passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb did its work,
 # 4 when the claude above the hook is nested, a claude -p that the pane's claude runs, and 1 on any
 # fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
@@ -168,7 +169,7 @@ hook_run() {
     local rc said err msg sig
     if hook_log; then local -x COCKPIT_LOG=$REPLY; fi
     case $1 in
-        sub-reconcile|session) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
+        sub-reconcile|session|needs-input) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
         *) said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) ;;
     esac && return 0
     rc=$?
