@@ -703,6 +703,8 @@ panes_stand() {
 # time limit can be made to cut at a chosen call. The clock is inert until armed: `<dir>/cutarm
 # J`, a script any shell runs, arms it at the J-th clock call from then on, and 0 disarms.
 # Each counted call adds a line to <dir>/log. CUT_WHY says why when it returns non-zero.
+# It renames no window: tmux's rename of a window whose pane printed reads the clock 13 times, at
+# a moment of the server's own, and inside a call a block counts it made that count too high.
 # 0: the server runs the clock.
 # 2: no /proc or no cc, or a live server whose maps lack the .so (a static or setuid tmux).
 #    The server runs without the clock, and the caller skips its cut rows.
@@ -732,6 +734,7 @@ cut_server() {
     case $pid in
         ''|*[!0-9]*) CUT_WHY="the preloaded server did not start or died (pid [$pid])"; return 1 ;;
     esac
+    "$TMUX_REAL" -L "$s" set -g automatic-rename off >/dev/null 2>&1
     if [ ! -r "/proc/$pid/maps" ]; then
         CUT_WHY="the preloaded server $pid died"; return 1
     fi
@@ -1381,6 +1384,9 @@ dqj=
 if [ -z "$dqq" ] || [ "$dqq" -le 2 ] || [ -z "$dqc" ]; then
     bad "a delivery runs its arms in an if-shell that reads the clock" "an if-shell count above 2" \
         "busy if-shell [$dqq], idle [$(tr '\n' ' ' < "$DQD/wcl")]"
+elif [ $((dqn + dqq - 1)) -gt $((dqn + dqc)) ]; then
+    bad "#2774: the idle arm has clock calls to cut" "a first call no later than the last" \
+        "calls $((dqn + dqq - 1))-$((dqn + dqc)), so none was cut: a count is wrong"
 else
     for ((dqi = dqn + dqq - 1; dqi <= dqn + dqc; dqi++)); do
         : > "$DQD/one"; dqstep "$dqi" dqwalk done "one$dqi"; rm -f "$DQD/one"
