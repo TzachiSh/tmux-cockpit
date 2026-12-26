@@ -1,9 +1,9 @@
 //! The rules of resuming a Claude Code session in a new pane (#1691 task 2): whether the session
-//! runs already, which sessions run, and the command that resumes one. The board's `o`
+//! runs already, and the command that resumes one. The board's `o`
 //! (scripts/cockpit-board `resume)`) calls `running` and `command` through `cockpit-tui resume`,
-//! and keeps its own checks on the pane, the split and the notes. No script calls `live`:
-//! `scripts/lib/writes.sh`'s `writes_elsewhere` reads `cockpit-tui panes id,session,agent`,
-//! whose agent is [`data::runs_agent`], so "a session runs" is still two rules (#1719, #2718).
+//! and keeps its own checks on the pane, the split and the notes.
+//! `scripts/lib/writes.sh`'s `writes_elsewhere` reads `cockpit-tui panes id,session,runs`,
+//! whose runs is [`data::session_runs`], as here (#1719, #2718).
 //! [`in_folder`] is what a pane runs to start a program in a folder (#1796). [`account`] and
 //! [`run_as`] are the account a session resumes under, for the board's `o` and a layout restore
 //! alike (#1746). [`resume_line`] is the whole line a layout restore's pane runs to resume its
@@ -14,9 +14,9 @@ use crate::layout::conversation;
 use crate::layout::restore::short;
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...]";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume command <session-id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...]";
 
-/// `cockpit-tui resume running <id>`, `resume command <id> <folder> <pane>` and `resume live`:
+/// `cockpit-tui resume running <id>` and `resume command <id> <folder> <pane>`:
 /// exit 0 done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is
 /// too, a folder that is not absolute ([`in_folder`] says why), and a pane that is no pane id.
 /// `resume restart` exits as [`restart_main`] says.
@@ -30,7 +30,6 @@ pub fn main(args: &[String]) -> i32 {
     }
     let said = match a[..] {
         ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
-        ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
         ["command", id, folder, pane]
             if crate::board::is_session_id(id) && std::path::Path::new(folder).is_absolute() && crate::board::is_pane_id(pane) =>
         {
@@ -64,12 +63,6 @@ fn usage() -> i32 {
 /// whose row did not parse ([`all_read`]), as no answer is no "not running".
 pub(crate) fn running(id: &str) -> Result<Option<String>, String> {
     Ok(running_in(&panes()?, id).map(String::from))
-}
-
-/// Every session that runs now, each id once, in the order of its first pane. No script reads it
-/// (#1719). `Err` as for [`running`].
-pub(crate) fn live() -> Result<Vec<String>, String> {
-    Ok(live_in(&panes()?))
 }
 
 /// The panes off [`data::layout_panes`], the layout read, which reads a listing tmux's format time
@@ -109,19 +102,6 @@ fn all_read(panes: Vec<LayoutPane>, left: usize) -> Result<Vec<LayoutPane>, Stri
 /// (#2860).
 pub(crate) fn running_in<'a>(panes: &'a [LayoutPane], id: &str) -> Option<&'a str> {
     panes.iter().find(|p| conversation(p) == Some(id)).map(|p| p.id.as_str())
-}
-
-/// [`live`]'s ids off `panes` ([`conversation`]): each session id once, in the order of its first
-/// pane. An argv's `--resume` value that is no session id is none, as writes.sh would make a file
-/// name of it.
-fn live_in(panes: &[LayoutPane]) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    for s in panes.iter().filter_map(conversation).filter(|s| crate::board::is_session_id(s)) {
-        if !ids.iter().any(|i| i == s) {
-            ids.push(s.to_string());
-        }
-    }
-    ids
 }
 
 /// The words that resume session `id`: `run`, its `flags`, then `--resume` and the id, with no
