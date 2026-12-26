@@ -1197,7 +1197,8 @@ refuses a session that runs in another pane too. See the
   <file> sets apiKeyHelper: <why>`, #2606), an `anthropic-none` that cannot be made, is not a
   private folder or holds anything (its reason, #2612), a claude program `env` cannot run, a pane
   that is gone (`<pane> is gone`: `display-message` reads a gone pane's fields empty and does not
-  fail), and a tmux that gives no answer (`cannot read <pane>: <tmux's words>`).
+  fail), a tmux that gives no answer (`cannot read <pane>: <tmux's words>`), and one that cuts each
+  of three reads (`cannot read <pane>: tmux cut the read of pane <pane> three times`).
 - Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), for a
   folder that is not absolute, and for a pane that is no pane id (`%N`).
 
