@@ -436,12 +436,26 @@ impl Profile {
 
 type Answer = Result<String, Fail>;
 
+/// What a stream call does while it runs, for the busy view (#1881).
+#[derive(Debug, PartialEq)]
+pub enum Now {
+    /// The tool call that runs ([`Events::running`]): `Read`, `/r/a.rs`.
+    Tool(Vec<String>),
+    /// No tool call runs: the model thinks, or writes the answer.
+    Answer,
+}
+
+/// The running tool call of a stream call, which its worker writes after each read of stdout.
+type Running = Arc<Mutex<Option<Vec<String>>>>;
+
 /// An answer, and a stream call's events.
 type Done = (Answer, Option<Events>);
 
 pub struct Request {
     rx: Receiver<Done>,
     events: Option<Events>,
+    /// `None` for a text call, which has no events to show.
+    running: Option<Running>,
     pid: Option<u32>,
     /// True once the child is reaped: from then on its pid may be someone else's.
     reaped: Arc<Mutex<bool>>,
@@ -460,6 +474,7 @@ impl Request {
     pub fn spawn_with(call: &Call, p: &Profile, system: &str, prompt: &str, model: &str) -> Request {
         let (tx, rx) = channel();
         let reaped = Arc::new(Mutex::new(false));
+        let running = Running::default();
         let pid = match start(call, p, system, model) {
             Ok(child) => {
                 let pid = child.id();
@@ -474,6 +489,7 @@ impl Request {
                     reading,
                     tx,
                     reaped.clone(),
+                    running.clone(),
                 );
                 Some(pid)
             }
@@ -485,6 +501,7 @@ impl Request {
         Request {
             rx,
             events: None,
+            running: (p.output == Output::Stream).then_some(running),
             pid,
             reaped,
             done: false,
@@ -509,6 +526,13 @@ impl Request {
         self.events.as_ref()
     }
 
+    /// What a stream call does now: its running tool call, else thinking or writing. `None`
+    /// for a text call.
+    pub fn now(&self) -> Option<Now> {
+        let running = lock(self.running.as_ref()?).clone();
+        Some(running.map_or(Now::Answer, Now::Tool))
+    }
+
     /// `None` once reaped, when the number may already be someone else's.
     /// Never signal it; [`Request::cancel`] is the only safe kill.
     pub fn pid(&self) -> Option<u32> {
@@ -530,7 +554,7 @@ impl Drop for Request {
     }
 }
 
-fn lock(m: &Mutex<bool>) -> std::sync::MutexGuard<'_, bool> {
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -707,7 +731,15 @@ struct Reading {
     budget_usd: Option<f64>,
 }
 
-fn run(mut child: std::process::Child, prompt: String, timeout: Duration, reading: Reading, tx: Sender<Done>, reaped: Arc<Mutex<bool>>) {
+fn run(
+    mut child: std::process::Child,
+    prompt: String,
+    timeout: Duration,
+    reading: Reading,
+    tx: Sender<Done>,
+    reaped: Arc<Mutex<bool>>,
+    running: Running,
+) {
     let pid = child.id();
     let (done_tx, done_rx) = channel::<()>();
     {
@@ -744,7 +776,7 @@ fn run(mut child: std::process::Child, prompt: String, timeout: Duration, readin
         let mut events = (reading.output == Output::Stream).then(Events::default);
         if let Some(mut o) = child.stdout.take() {
             match events.as_mut() {
-                Some(e) => feed(&mut o, e),
+                Some(e) => feed(&mut o, e, &running),
                 None => {
                     let _ = o.read_to_end(&mut b);
                 }
@@ -767,13 +799,17 @@ fn run(mut child: std::process::Child, prompt: String, timeout: Duration, readin
     });
 }
 
-/// Feeds `e` from a stream call's stdout as the bytes arrive, to its end.
-fn feed(o: &mut impl Read, e: &mut Events) {
+/// Feeds `e` from a stream call's stdout as the bytes arrive, to its end, and writes the tool
+/// call that runs to `running` after each read.
+fn feed(o: &mut impl Read, e: &mut Events, running: &Mutex<Option<Vec<String>>>) {
     let mut buf = [0u8; 8192];
     loop {
         match o.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => e.feed(&buf[..n]),
+            Ok(n) => {
+                e.feed(&buf[..n]);
+                *lock(running) = e.running();
+            }
             Err(x) if x.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => break,
         }
