@@ -62,8 +62,11 @@ probe hook looked every 0.5 s and found it 0.5 s after it started in C3 and 1.0 
 C4, on its first and second looks. Exact input equality and equal question texts named the
 same `toolu_` id both times, so the hook matches on exact input equality.
 
-An older ask with the same input can be the newest match until the hook's own row is in. Its
-`tool_result` is older than the hook's start, so the hook looks on. When no row comes within 30 s
+An older ask with the same input can be the newest match until the hook's own row is in. When its
+`tool_result` is older than the hook's start, the hook looks on. When it has none, as after a claude
+killed with the ask open, the first look takes it for the hook's own, and the hook moves on to the
+newer one, once, when that row comes. An answer already in the store as the hook starts is never
+taken: only a later revision of `ask.<session>` is. When no row comes within 30 s
 (`FIND`), as for an ask made from code, the hook exits with no output.
 
 The hook looks every 0.5 s (`LOOK`): one stat of the transcript, whose last 300 lines it reads again

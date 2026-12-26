@@ -161,7 +161,7 @@ pinned_fields() {
 # that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
 # err_line makes that line's control characters spaces, so it stays one line. Every exit from a
 # binary tui_state refuses gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
-# TUI_MIN (0.6.0 to 0.8.3 on ABI 10), which tui-fetch replaces, for one that is missing or whose
+# TUI_MIN (0.6.0 to 0.8.3 on ABI 11), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
 # otherwise. The verb runs with COCKPIT_LOG set to the log lib/hook.sh's hook_log names, so its

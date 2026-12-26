@@ -5,7 +5,7 @@
 //! and what was measured.
 use crate::ask::model::Ask;
 use crate::data::transcript::{AskState, ask_state};
-use crate::store::{Key, LocalStore, PutError, Store};
+use crate::store::{Key, LocalStore, PutError, Revision, Store};
 use serde_json::{Map, Value, json};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
@@ -101,24 +101,29 @@ impl Wait {
         let key = |k: String| Key::new(&k).map_err(|e| e.to_string());
         let (answer, wait) = (key(format!("ask.{}", self.session))?, key(format!("ask.{}.wait", self.session))?);
         let start = SystemTime::now();
+        let before = store.get(&answer).map(|(_, r)| r);
         let mut mine = None;
-        let got = self.look(&store, &answer, &wait, start, &mut mine);
+        let got = self.look(&store, (&answer, before), &wait, start, &mut mine);
         let ended = mine.map_or(Ok(()), |id| publish(&store, &wait, &id, SystemTime::now(), true));
         let got = got?;
         ended?;
         Ok(got)
     }
 
-    /// [`Wait::run`]'s looks. `mine` is the ask's `tool_use` id once `.wait` may name it.
+    /// [`Wait::run`]'s looks. `mine` is the ask's `tool_use` id once `.wait` may name it. `answer`
+    /// has the revision its key had as the hook began: only a later one can be for this ask.
     fn look(
         &self,
         store: &LocalStore,
-        answer: &Key,
+        (answer, before): (&Key, Option<Revision>),
         wait: &Key,
         start: SystemTime,
         mine: &mut Option<String>,
     ) -> Result<Option<Value>, String> {
         let (mut seen, mut state) = (None, AskState::NotYet);
+        // the equal ask the first look found open: ours, or one whose claude was killed
+        let mut first = None;
+        let mut looks = 0;
         loop {
             let waited = start.elapsed().unwrap_or(WAIT);
             if STOP.load(Ordering::SeqCst) || waited >= WAIT || (mine.is_none() && waited >= FIND) {
@@ -132,23 +137,28 @@ impl Wait {
             }
             match (&state, mine.as_deref()) {
                 (AskState::NotYet, _) => {}
-                (AskState::Open { use_id }, None) => {
-                    *mine = Some(use_id.clone());
-                    publish(store, wait, use_id, start + WAIT, false)?;
-                }
                 (AskState::Open { use_id }, Some(id)) if use_id == id => {}
+                // a newer one than the first look's is ours. One found later is ours already, and
+                // a newer equal ask is another hook's
+                (AskState::Open { use_id }, id) if id.is_none() || id == first.as_deref() => {
+                    first = (looks == 0).then(|| use_id.clone());
+                    publish(store, wait, use_id, start + WAIT, false)?;
+                    *mine = Some(use_id.clone());
+                }
                 // an equal ask answered before this hook began is an older one: ours is not in yet
                 (AskState::Closed { at: Some(at) }, None) if secs(*at) < secs(start) => {}
                 _ => return Ok(None),
             }
             if let Some(id) = mine.as_deref()
-                && let Some((v, _)) = store.get(answer)
+                && let Some((v, r)) = store.get(answer)
+                && Some(r) > before
                 && let Some(map) = picks(&v, id).and_then(|p| answers(&self.ask, &p))
             {
                 // the pane may have answered since this look's read
                 let open = matches!(ask_state(&self.transcript, &self.input), AskState::Open { use_id } if use_id == id);
                 return Ok(open.then(|| decision(&self.input, map)));
             }
+            looks += 1;
             if reader_gone(LOOK) {
                 return Ok(None);
             }
