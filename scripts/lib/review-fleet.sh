@@ -112,7 +112,8 @@ review, and run this again only when they say so"
         124) printf 'tmux-review: no review opened\n' >&2   # the loop's reason follows
              cat -- "$sess/revdiff.err" >&2 2>/dev/null; rm -f -- "$sess/revdiff.err"
              rmdir -- "$sess" 2>/dev/null; exit 1 ;;
-        125) printf '%s\n' "$GIT_REFUSAL" >&2; rmdir -- "$sess" 2>/dev/null; exit 1 ;;
+        125) cat -- "$sess/revdiff.err" >&2 2>/dev/null; rm -f -- "$sess/revdiff.err"   # git.sh's words
+             rmdir -- "$sess" 2>/dev/null; exit 1 ;;
         127) printf 'tmux-review: revdiff not found: install it, see #233\n' >&2; exit 1 ;;
         # The loop could not load (#959). Its own stderr went to the closed popup.
         3)   printf 'tmux-review: the review could not load\n' >&2

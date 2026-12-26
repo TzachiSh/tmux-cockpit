@@ -3,7 +3,7 @@
 [env]
 COCKPIT_TEST_TMUX_GUARD = "1"
 # The runner below guards, against claude and gh both, unless this is 0, and a
-# row of tui/tests/claude_guard.rs fails where this is set and the guard is not
+# row of tui/tests/guard.rs fails where this is set and the guard is not
 # on PATH: another runner took its place, or the target has no key below.
 COCKPIT_TEST_CLAUDE_GUARD = "1"
 
@@ -16,7 +16,7 @@ COCKPIT_TEST_CLAUDE_GUARD = "1"
 # One key for each target the tests are run on, by its exact name. A key that
 # takes many targets, `cfg(unix)`, met any `cfg(..)` runner key of a developer's
 # own, and cargo then refused every build in the checkout. A target with no key
-# here runs unguarded, and a row of tui/tests/claude_guard.rs fails there and
+# here runs unguarded, and a row of tui/tests/guard.rs fails there and
 # prints the two lines to add.
 [target.x86_64-unknown-linux-gnu]
 runner = "tui/tests/claude-guard/runner"

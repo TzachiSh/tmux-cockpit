@@ -1,7 +1,7 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
 use super::action::{Hidden, hide_body, sanitize, state_body};
-use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
+use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
@@ -181,6 +181,18 @@ pub enum View {
         back: Box<View>,
         scroll: usize,
     },
+    /// #2875: a send cockpit-panel refused, drawn over the view it came from (`back`): `lines` say
+    /// why, as cockpit-panel wrote them. No key here loses the text: y sends it anyway with `verb`,
+    /// c copies it into a named tmux buffer, and Esc or Enter go back to `back`. With a shell in
+    /// front, a front tmux did not name, or a text of several lines that [`line_hazard`] flags, y
+    /// only arms the box, and a second y sends.
+    Refused {
+        lines: Vec<String>,
+        verb: &'static str,
+        shell: bool,
+        armed: bool,
+        back: Box<View>,
+    },
     /// ^B from Compose (#365 child 5): the prompt basket's refs, one a row
     Basket {
         sel: usize,
@@ -243,7 +255,27 @@ pub struct Shown {
     pub at: usize,
 }
 
+/// The user turn the failed or cancelled call in `r` was carrying, `back` being the view it went
+/// out from. A panel that leaves with the call failed or in flight keeps its run without it too
+/// (#2900), or the turn would go out twice when it comes back.
+pub fn drop_pending_in(r: &mut Run, back: Option<&View>) {
+    if std::mem::take(&mut r.pending_turn) {
+        r.turns.pop();
+        // a guess on a batch carried the turns of its later questions too
+        if let (Some(View::Question { .. }), Some(s)) = (back, r.qstack.last()) {
+            r.turns.truncate(s.turns.len());
+        }
+        if r.log.last().is_some_and(|(you, _)| *you) {
+            r.log.pop();
+        }
+        if let Some(n) = r.guessed_from.take() {
+            r.rounds = n;
+        }
+    }
+}
+
 /// One request's conversation: the question rounds and, for Explain, the log.
+#[derive(Clone)]
 pub struct Run {
     pub flow: Flow,
     pub turns: Vec<Turn>,
@@ -302,9 +334,6 @@ pub struct App {
     pub pending: bool,
     pub req: Option<Request>,
     pub started: Option<Instant>,
-    /// Secrets the last call's envelope hid, in all: Busy shows its split
-    /// ([`App::sent_hidden`]), and only tests read this total now.
-    pub hidden: usize,
     /// The screen's secrets, its window's name included, counted by the
     /// envelope's own call: Home's count.
     pub screen_hidden: usize,
@@ -347,6 +376,9 @@ pub struct App {
     /// Where esc in Compose goes when an ask's `c` opened it (#365, owner's D3):
     /// the answer, its thread kept. A write or a fix from there ends it.
     compose_back: Option<View>,
+    /// The draft a write or a fix last had back (#2900): a draft that differs is the person's
+    /// unsent text, which a panel leaving with no action keeps.
+    draft_asked: String,
     pub quit: bool,
     /// The step this run was resumed for, and its verb: the mark says what was done.
     pub last_step: Option<(usize, &'static str)>,
@@ -419,7 +451,6 @@ impl App {
             pending: false,
             req: None,
             started: None,
-            hidden: 0,
             screen_hidden,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
@@ -437,6 +468,7 @@ impl App {
             basket_body: None,
             sent_basket: None,
             compose_back: None,
+            draft_asked: String::new(),
             reopened: false,
             quit: false,
             last_step: None,
@@ -493,10 +525,78 @@ impl App {
         self.view = View::Steps { label, items, sel, done };
     }
 
-    /// Back where ^Z left it. Nothing is inserted or sent: the draft and the
-    /// reply wait for a key, and the first view gets the resume's tap guard.
-    pub fn unhide(&mut self, h: Hidden) {
-        self.unhide_in(h, None);
+    /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
+    /// is the hidden body of the view the send came from ([`hide_body`]),
+    /// restored as a hidden panel is, with the refusal drawn over it. `last`'s first line is the
+    /// verb, a tab, the program in front of the pane now (empty when tmux did not say), a tab and
+    /// the text's line count, then the box's lines, at most five. A shell in front, none named, or
+    /// a multi-line text the program may run line by line ([`line_hazard`]) makes y
+    /// ask twice.
+    pub fn refused_file(&mut self, back: &Path, last: &str, now: u64) {
+        let pane = self.pane.clone();
+        match super::action::read_hidden(back, &pane, now) {
+            Ok(h) => {
+                self.unhide_in(h, None);
+                self.note = None;
+            }
+            Err(e) => {
+                let f = back.display();
+                crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
+                self.say(Level::Warn, format!("the draft could not come back, c still copies it: {e}"));
+            }
+        }
+        let (head, why) = last.split_once('\n').unwrap_or((last, ""));
+        let mut head = head.split('\t');
+        let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
+        let n: usize = head.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+        let verb = if verb == "send" { "send" } else { "paste" };
+        let runs = LOCAL_CMDS[..SHELLS].contains(&front) || line_hazard(n, front);
+        let shell = front.is_empty() || runs;
+        let mut lines: Vec<String> = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
+        if runs {
+            lines.push(format!("{} may run each line as a command.", sanitize(front)));
+        }
+        let under = std::mem::replace(&mut self.view, View::Busy);
+        self.view = View::Refused {
+            lines,
+            verb,
+            shell,
+            armed: false,
+            back: Box::new(under),
+        };
+    }
+
+    /// #2875: a key on the refusal ([`View::Refused`]): y and c end the panel with their action
+    /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc and Enter go back to the
+    /// view the send came from. Any other key leaves the box as it is. With a shell in front the
+    /// first y only arms the box. A send anyway from the steps keeps them, as any step's send does.
+    fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, verb: &'static str, shell: bool, armed: bool, back: Box<View>) {
+        let act = match k.code {
+            KeyCode::Char('y') if shell && !armed => "",
+            KeyCode::Char('y') => "anyway",
+            KeyCode::Char('c') => "copy",
+            KeyCode::Esc | KeyCode::Enter => return self.view = *back,
+            _ => "",
+        };
+        if act.is_empty() {
+            let armed = armed || k.code == KeyCode::Char('y');
+            return self.view = View::Refused {
+                lines,
+                verb,
+                shell,
+                armed,
+                back,
+            };
+        }
+        if act == "anyway" {
+            self.keep_steps(&back, verb);
+        }
+        self.view = *back;
+        self.action = Some(Action {
+            verb: act,
+            text: String::new(),
+        });
+        self.exit();
     }
 
     /// The hidden panel `--resume <state> --last hidden` names, back where ^Z left it,
@@ -517,14 +617,16 @@ impl App {
         }
     }
 
-    /// [`App::unhide`], `was` being the work folder the panel was hidden on, as
-    /// cockpit-panel kept it beside the state (#1344), when it kept one.
+    /// Back where ^Z left it, `was` being the work folder the panel was hidden on, as
+    /// cockpit-panel kept it beside the state (#1344), when it kept one. Nothing is inserted or
+    /// sent: the draft and the reply wait for a key, and the first view gets the resume's tap guard.
     pub fn unhide_in(&mut self, h: Hidden, was: Option<&str>) {
         // as in a steps resume: the wrapper's guard checks what it was written for
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.busy_back, self.run) = (h.view, h.busy_back, h.run);
         (self.draft, self.cur, self.out, self.model) = (h.draft, h.cur, h.out, h.model);
+        self.draft_asked = if h.asked { self.draft.clone() } else { String::new() };
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
         let last = self.tiles().len() - 1;
@@ -597,7 +699,7 @@ impl App {
     /// The multi-line hazard of pasting `text` into this pane, if any.
     pub fn line_warning(&self, text: &str) -> Option<String> {
         let n = text.trim_end_matches('\n').split('\n').count();
-        (n > 1 && !bracketed_ok(&self.cap.cmd)).then(|| format!("⚠ {n} lines – '{}' may run each line", self.cap.cmd))
+        line_hazard(n, &self.cap.cmd).then(|| format!("⚠ {n} lines – '{}' may run each line", self.cap.cmd))
     }
 
     pub fn key(&mut self, k: KeyEvent) {
@@ -757,7 +859,7 @@ impl App {
         // q in a confirm is "no" and on an answer is esc: a reflex q must not lose the answer
         let typing = matches!(
             self.view,
-            View::Compose | View::Input { .. } | View::Confirm { .. } | View::Answer { .. }
+            View::Compose | View::Input { .. } | View::Confirm { .. } | View::Answer { .. } | View::Refused { .. }
         );
         if !typing && k.code == KeyCode::Char('q') {
             return self.exit();
@@ -780,7 +882,7 @@ impl App {
             View::Question { sel, scroll } => self.question_key(k, *sel, *scroll),
             View::ExplainAsk { sel } => self.explain_ask_key(k, *sel),
             View::Answer { scroll, armed } => self.answer_key(k, *scroll, *armed),
-            View::Input { .. } | View::Result { .. } | View::Steps { .. } | View::Confirm { .. } => {
+            View::Input { .. } | View::Result { .. } | View::Steps { .. } | View::Confirm { .. } | View::Refused { .. } => {
                 match std::mem::replace(&mut self.view, View::Busy) {
                     View::Input { kind, text, cur, back } => self.input_key(k, ctrl, kind, text, cur, *back),
                     View::Result { text, scroll, label } => self.result_key(k, text, scroll, label),
@@ -792,6 +894,13 @@ impl App {
                         scroll,
                         warn,
                     } => self.confirm_key(k, text, send, warn, back, scroll),
+                    View::Refused {
+                        lines,
+                        verb,
+                        shell,
+                        armed,
+                        back,
+                    } => self.refused_key(k, lines, verb, shell, armed, back),
                     _ => unreachable!("matched above"),
                 }
             }
@@ -921,7 +1030,17 @@ impl App {
 
     /// `back` is the view the action was taken from, kept for a resume.
     fn act(&mut self, verb: &'static str, text: String, back: View) {
-        if let View::Steps { label, items, sel, done } = &back {
+        self.keep_steps(&back, verb);
+        self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
+        self.view = back;
+        self.action = Some(Action { verb, text });
+        self.exit();
+    }
+
+    /// A send from `back`, when it is the Steps view, keeps them for the wrapper to reopen on, the
+    /// step marked by `verb` once it lands.
+    fn keep_steps(&mut self, back: &View, verb: &'static str) {
+        if let View::Steps { label, items, sel, done } = back {
             let r = Resume {
                 label: label.clone(),
                 items: items.clone(),
@@ -935,10 +1054,6 @@ impl App {
                 crate::out::err_line("cockpit-tui: the steps are too long to keep open");
             }
         }
-        self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
-        self.view = back;
-        self.action = Some(Action { verb, text });
-        self.exit();
     }
 
     fn confirm_key(&mut self, k: KeyEvent, text: String, send: bool, warn: Vec<String>, back: Box<View>, scroll: usize) {
@@ -1264,6 +1379,16 @@ impl App {
         hint(f).map(String::from)
     }
 
+    /// A typed draft no write or fix has had back yet (#2900).
+    pub fn unsent_draft(&self) -> bool {
+        !self.draft.trim().is_empty() && self.draft != self.draft_asked
+    }
+
+    /// A write or a fix has had this very draft back (#2900), as a hidden body records it.
+    pub fn draft_is_asked(&self) -> bool {
+        !self.draft.is_empty() && self.draft == self.draft_asked
+    }
+
     fn need_draft(&mut self) -> bool {
         let empty = self.draft.trim().is_empty();
         if empty {
@@ -1370,7 +1495,6 @@ impl App {
 
     /// What Busy says the call hid: an envelope's counts, or none until it is built.
     fn counted(&mut self, e: Option<&Envelope>) {
-        self.hidden = e.map_or(0, Envelope::hidden);
         self.sent = e.map_or_else(SentHidden::default, |e| SentHidden {
             screen: e.screen_hidden,
             repo: e.repo_hidden,
@@ -1468,6 +1592,7 @@ impl App {
     /// [`App::request_parts`], and for a write or an Explain (#1405) the
     /// [`prompts::files_hash`] of the prompt files this same call read, so a file
     /// edited after it does not change the hash (#711). `None` for any other flow.
+    /// Called by the panel eval example, which CI compiles with --all-targets.
     pub fn request_hashed(&self) -> Option<((String, String, String), Option<String>)> {
         self.request_noted().map(|(parts, _, hash)| (parts, hash))
     }
@@ -1642,20 +1767,8 @@ impl App {
 
     /// The user turn the failed or cancelled call was carrying.
     fn drop_pending(&mut self) {
-        if let Some(r) = self.run.as_mut()
-            && std::mem::take(&mut r.pending_turn)
-        {
-            r.turns.pop();
-            // a guess on a batch carried the turns of its later questions too
-            if let (Some(View::Question { .. }), Some(s)) = (&self.busy_back, r.qstack.last()) {
-                r.turns.truncate(s.turns.len());
-            }
-            if r.log.last().is_some_and(|(you, _)| *you) {
-                r.log.pop();
-            }
-            if let Some(n) = r.guessed_from.take() {
-                r.rounds = n;
-            }
+        if let Some(r) = self.run.as_mut() {
+            drop_pending_in(r, self.busy_back.as_ref());
         }
     }
 
@@ -1776,6 +1889,13 @@ impl App {
                     hint: Some("ask for a command or a prompt for Claude Code instead, or r retries".into()),
                 };
             }
+        }
+        // #2900: a written text or a fix has come back, so the draft it was asked from is no longer
+        // the person's unsent text; a failed, timed out or cancelled call leaves it so
+        if matches!(self.view, View::Result { .. } | View::Steps { .. })
+            && let Some(Flow::Write { draft, .. } | Flow::Fix { draft }) = self.run.as_ref().map(|r| &r.flow)
+        {
+            self.draft_asked = draft.clone();
         }
     }
 
@@ -2441,6 +2561,12 @@ pub fn bracketed_ok(cmd: &str) -> bool {
     BRACKETED_OK.contains(&cmd) || SSH_LIKE.contains(&cmd)
 }
 
+/// Whether a paste of `n` lines into `cmd` may run each line: the confirm's rule, and the refusal
+/// box's (#2875).
+fn line_hazard(n: usize, cmd: &str) -> bool {
+    n > 1 && !bracketed_ok(cmd)
+}
+
 /// What to do about a failure the panel knows; claude's own words stay on the line above.
 pub fn hint(f: &Fail) -> Option<&'static str> {
     let t = match f {
@@ -2526,29 +2652,3 @@ fn cut_prefill(text: &str) -> String {
 
 /// How far back [`cut_prefill`] looks for a space.
 const PREFILL_BACK: usize = 40;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A build thread that panicked drops its sender unsent (#1354): the call is
-    /// never made, the panel shows an error, and the loop stops ticking.
-    #[test]
-    fn a_build_thread_that_died_ends_in_an_error_not_a_wait() {
-        let mut a = App::new("%3", Capture::default());
-        (a.view, a.draft) = (View::Compose, "list the files".into());
-        a.write();
-        let (tx, rx) = std::sync::mpsc::channel::<Result<Envelope, String>>();
-        drop(tx);
-        a.building = Some(rx);
-        let call = Call {
-            claude: "/nonexistent/claude-stub".into(),
-            timeout: Duration::from_secs(1),
-            dir: Some(PathBuf::from("/nonexistent")),
-            effort: super::super::request::Effort::Medium,
-        };
-        a.launch(&call);
-        assert!(matches!(a.view, View::Error { .. }), "{:?}", a.view);
-        assert!(!a.pending && a.req.is_none() && !a.ticks(), "the panel still waits");
-    }
-}

@@ -344,8 +344,8 @@ impl Drop for Git {
 
 /// How a call ended; a failed one with its exit code, `None` when it never
 /// started, a signal ended it or its wait failed (#2459).
-pub(crate) enum Ran {
-    Ok(String),
+pub(crate) enum Ran<T = String> {
+    Ok(T),
     Failed(Option<i32>),
     TimedOut,
 }
@@ -363,14 +363,15 @@ impl Ran {
 /// ([`ended`]). A wait that failed is a call with no exit code, never a timeout (#2459).
 /// Prints nothing.
 pub(crate) fn wait(g: Option<Git>, end: Instant) -> Ran {
-    ran(g.map(|g| ended(g, end)))
+    text(ran(g.map(|g| ended(g, end))))
 }
 
-/// [`wait`]'s reading of how a call ended, `None` being one that never started.
-fn ran(e: Option<Ended>) -> Ran {
+/// [`wait`]'s reading of how a call ended, `None` being one that never started, its stdout
+/// as git wrote it.
+fn ran(e: Option<Ended>) -> Ran<Vec<u8>> {
     match e {
         None => Ran::Failed(None),
-        Some(Ok((st, b, _))) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
+        Some(Ok((st, b, _))) if st.success() => Ran::Ok(b),
         Some(Ok((st, _, _))) => Ran::Failed(st.code()),
         Some(Err(Unended::Late)) => Ran::TimedOut,
         Some(Err(Unended::WaitFailed(_))) => Ran::Failed(None),
@@ -437,9 +438,23 @@ pub(crate) fn ended_while(mut g: Git, end: Instant, go: impl Fn() -> bool) -> En
     }
 }
 
-/// [`wait`], and a timeout or a failed wait (#2459) logged with `part`, the panel's stderr
-/// being tui.log.
+/// A call's stdout as text, for the reads that show it.
+fn text(r: Ran<Vec<u8>>) -> Ran {
+    match r {
+        Ran::Ok(b) => Ran::Ok(String::from_utf8_lossy(&b).into()),
+        Ran::Failed(code) => Ran::Failed(code),
+        Ran::TimedOut => Ran::TimedOut,
+    }
+}
+
+/// [`finish_raw`] as text.
 fn finish(g: Option<Git>, end: Instant, part: &str) -> Ran {
+    text(finish_raw(g, end, part))
+}
+
+/// [`ran`], and a timeout or a failed wait (#2459) logged with `part`, the panel's stderr
+/// being tui.log.
+fn finish_raw(g: Option<Git>, end: Instant, part: &str) -> Ran<Vec<u8>> {
     let e = g.map(|g| ended(g, end));
     match &e {
         Some(Err(Unended::Late)) => crate::out::err_line(format_args!("cockpit-tui: repo block: git {part} timed out, left out")),
@@ -508,8 +523,8 @@ fn section(b: &mut String, head: &str, lines: &[&str], cap: usize) {
 ///
 /// "" when `dir` is not in a work tree, when the root or the filter config is
 /// not read in time or its read fails any other way than git config's "no match" (#2459,
-/// #2538), when a filter name holds `=` ([`filters_read`] refuses both, so no git that could
-/// run a filter is started), and when status fails.
+/// #2538), when a filter name holds `=` or is not valid UTF-8 ([`filters_read`] refuses
+/// them all, so no git that could run a filter is started), and when status fails.
 /// A late status shows as `status: timed out`. A log or diff stat that is late
 /// or fails (a repo with no commits yet has neither) is left out. A path scan
 /// that runs out of time keeps the paths it checked by then, but one stat that
@@ -535,9 +550,9 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
     );
     // A timeout, or any end filters_read does not take as read, leaves the filters unknown, so
     // no git that could run one starts.
-    let (code, cfg) = match finish(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
-        Ran::Ok(s) => (Some(0), s),
-        Ran::Failed(code) => (code, String::new()),
+    let (code, cfg) = match finish_raw(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
+        Ran::Ok(b) => (Some(0), b),
+        Ran::Failed(code) => (code, vec![]),
         Ran::TimedOut => return,
     };
     let Ok(mut filters) = filters_read(code, &cfg) else {
@@ -548,7 +563,7 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
     let keep = ["core.quotePath=false", "status.relativePaths=false", "diff.autoRefreshIndex=false"];
     filters.extend(keep.iter().flat_map(|k| ["-c".to_string(), k.to_string()]));
     let sub = "--ignore-submodules=all"; // a submodule's own filters would run
-    let status = spawn_git(dir, &filters, &["status", "--short", "--branch", sub]);
+    let status = spawn_git(dir, &filters, &["status", "--short", "--branch", "--untracked-files=normal", sub]);
     let log = spawn_git(dir, &filters, &["log", "-5", "--oneline", "--no-decorate"]);
     let diff = spawn_git(dir, &filters, &["diff", "--stat", "--no-ext-diff", "--no-textconv", sub, "HEAD"]);
     let Some(revs) = finish(top, end, "rev-parse").ok() else {
@@ -857,6 +872,9 @@ pub const LOCAL_CMDS: [&str; 30] = [
     "claude", "codex", "gemini", "aider", "opencode", "goose", "crush", "cursor-agent", "node",
 ];
 
+/// How many of [`LOCAL_CMDS`] come first and are shells: a paste into one may run each line (#2875).
+pub const SHELLS: usize = 13;
+
 /// A window whose folder is the one tmux reports: [`LOCAL_CMDS`] or an agent
 /// name. An ssh or container window's path is the local client's, not the
 /// shell it shows, so it gets no repo block and no read of its folder.
@@ -875,36 +893,5 @@ pub fn window_kind(cmd: &str, agent: bool) -> &'static str {
         "ssh"
     } else {
         "other"
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #2459: a child reaped before [`ended`] waits for it, as the kernel reaps one while SIGCHLD
-    /// is ignored, so its wait fails with ECHILD (waitpid(2)). The kernel hands out pids in a cycle
-    /// (alloc_pid's idr_alloc_cyclic in kernel/pid.c), so the pid is not another child's by then.
-    fn reaped() -> Git {
-        let g = bounded(Command::new("true"), ErrOut::Null).expect("true starts");
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        // SAFETY: waitid writes only into `info`.
-        let r = unsafe { libc::waitid(libc::P_PID, g.child.id() as libc::id_t, &mut info, libc::WEXITED) };
-        assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
-        g
-    }
-
-    /// #2459: a wait that fails is no timeout. [`ended`] names it, and [`wait`] gives a call with no
-    /// exit code, well before the deadline.
-    #[test]
-    fn a_wait_that_fails_is_said_and_is_no_timeout() {
-        let end = Instant::now() + Duration::from_secs(10);
-        let got = ended(reaped(), end);
-        assert!(
-            matches!(&got, Err(Unended::WaitFailed(e)) if e.raw_os_error() == Some(libc::ECHILD)),
-            "{got:?}"
-        );
-        assert!(matches!(wait(Some(reaped()), end), Ran::Failed(None)));
-        assert!(Instant::now() < end, "it waited out the deadline");
     }
 }

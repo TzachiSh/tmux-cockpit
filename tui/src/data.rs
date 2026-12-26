@@ -707,6 +707,16 @@ impl WriteError {
     pub fn refused_as(self, refused: impl FnOnce(String) -> String) -> String {
         self.map_refused(refused).to_string()
     }
+
+    /// The line a caller says for a failed write of `what`, an option or what it holds: `what`
+    /// and this error when tmux did not answer, as the write may still land (#2695), and
+    /// `refused`'s words, given tmux's, when it was not made.
+    pub fn named_as(self, what: &str, refused: impl FnOnce(String) -> String) -> String {
+        match self {
+            WriteError::Late(_) => format!("{what}: {self}"),
+            WriteError::Refused(said) => refused(said),
+        }
+    }
 }
 
 /// A caller whose own error is text takes [`WriteError`]'s Display.
@@ -910,7 +920,10 @@ impl<T> KeptOption<T> {
         let pass = PASS.get();
         let unanswered = pass != 0 && self.unanswered.get() == pass;
         if self.kept.borrow().is_none() && !unanswered {
-            match tmux(&["show-option", "-gqv", self.name]) {
+            let t0 = Instant::now();
+            let read = tmux(&["show-option", "-gqv", self.name]);
+            OPTION_TIME.set(OPTION_TIME.get() + t0.elapsed());
+            match read {
                 Some(read) => *self.kept.borrow_mut() = Some((self.value)(self.name, &read)),
                 None => {
                     self.unanswered.set(pass);
@@ -929,6 +942,8 @@ thread_local! {
     static PASS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// #2371: how many passes this thread has begun, so each pass has a number of its own.
     static PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// #2876: how long this thread's [`KeptOption`] reads have taken, for a fetch's [`Parts`].
+    static OPTION_TIME: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 
 /// #2371: one read of every pane's row, from [`ReadPass::begin`] until the guard drops. A
@@ -1051,6 +1066,10 @@ pub struct Pane {
     pub subs_n: u32,
     /// every subagent in the session's `subagents/` dir, oldest first (data::subagents)
     pub subs: Vec<subagents::Sub>,
+    /// #2876: the session's `subagents/` dir while its files are unread: the board's fetch leaves
+    /// them to its subagent thread, and [`Pane::subs`] stays empty until that thread's read lands.
+    /// `None` once read, and for a pane with no such dir.
+    pub subs_unread: Option<std::path::PathBuf>,
     /// #301: @panestate is set but no agent runs in the pane any more (a crash
     /// or a kill that let no hook run). The board draws it dimmed as ended.
     pub ended: bool,
@@ -1086,6 +1105,9 @@ pub struct Pane {
     pub account: Option<String>,
     /// #2671: `@cockpit_bg` (Field::Bg), the tasks that hold the pane's turn at its last Stop
     pub bg: Count,
+    /// #2673: auto mode left the pane's claude on its closed account, as its draft gate left the
+    /// restart, and the window has not ended at the fetch ([`spent_live`], Field::Spent)
+    pub spent: bool,
     /// #1506: the open main-thread AskUserQuestion, read whole by the transcript fold (the rule
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
@@ -1102,6 +1124,17 @@ pub enum Count {
     Bad(String),
 }
 
+/// #2673: whether Field::Spent's value `raw`, the spent mark of the pane's own claude ([`SPENT`]),
+/// is one auto mode writes, `<end> <pid>:<start>`, and its window has not ended at `now`. Its
+/// end is digits alone ([`agents::all_digits`]), and its claude a `pid:start` of digits
+/// ([`agents::split_key`], as auto mode writes it): any other value shows nothing.
+pub(crate) fn spent_live(raw: &str, now: u64) -> bool {
+    let Some((end, claude)) = raw.split_once(' ') else {
+        return false;
+    };
+    agents::all_digits(end) && end.parse::<u64>().is_ok_and(|e| now < e) && agents::split_key(claude).is_some()
+}
+
 /// #2671: `@cockpit_bg`'s value `raw` as a [`Count`]: empty is unset, a count above 0 is held,
 /// anything else is kept as read. The hook unsets the option for 0 (`panestate::count`).
 fn bg_of(raw: &str) -> Count {
@@ -1113,13 +1146,25 @@ fn bg_of(raw: &str) -> Count {
 }
 
 /// #2671: who asks whether a pane's turn is over ([`Pane::busy`]): a person at a key, with `yes`
-/// when they said yes to a restart that may cut off a background command (the board's question or
-/// `accounts switch --yes`), or a path that runs with no person, which takes only the hooks' done
-/// or error and has no yes to give.
+/// what they said yes to before a restart ([`Yes`]), or a path that runs with no person, which
+/// takes only the hooks' done or error and has no yes to give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asker {
-    Person { yes: bool },
+    Person { yes: Yes },
     Auto,
+}
+
+/// #2673: what a person said yes to before a restart, each apart, as the board asked it or
+/// `accounts switch`'s `--yes` (all), `--yes=text` or `--yes=background` gives it: `text`, the
+/// loss of unsent or queued text, and `background`, a background command claude would
+/// lose track of (#2671). `dropped`, `resume restart`'s `--yes=dropped`, is what the resume
+/// starts the claude without that changes its session: a flag, bypassPermissions, or a login or
+/// provider variable (#2671). A yes covers only what it names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Yes {
+    pub text: bool,
+    pub background: bool,
+    pub dropped: bool,
 }
 
 /// #2671: why [`Pane::busy`] holds a pane's claude busy.
@@ -1369,6 +1414,7 @@ impl Hash for Pane {
             win,
             subs_n,
             subs,
+            subs_unread,
             ended,
             job,
             agent_name,
@@ -1380,6 +1426,7 @@ impl Hash for Pane {
             account,
             state_from_transcript,
             bg,
+            spent,
             ask,
         } = self;
         [
@@ -1388,11 +1435,13 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
-        (state_from_transcript, bg).hash(h);
+        (state_from_transcript, bg, spent).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
         subs.hash(h);
+        // #2876: drawn as whether it is read, never by where
+        subs_unread.is_some().hash(h);
     }
 }
 
@@ -1682,14 +1731,6 @@ fn read_facts(path: &str) -> Facts {
     fa
 }
 
-/// The facts of whole rows, oldest first.
-#[cfg(test)]
-fn parse(lines: Vec<String>) -> Facts {
-    let mut f = fold::Fold::default();
-    lines.iter().for_each(|l| f.step(0, l));
-    f.view(0)
-}
-
 /// doing / said / asked and their ages, from the tail of the session transcript,
 /// which `transcript::locate` finds under `roots` from `opt` (@cockpit_transcript), the session id
 /// and the cwd. Returns the transcript's cwd, `""` when it has none, and the git trees
@@ -1874,12 +1915,7 @@ fn proc_tree(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
             continue;
         }
         if d < MAX_DEPTH {
-            let tasks = root.join(&p).join("task");
-            let mut kids = vec![];
-            for t in std::fs::read_dir(&tasks).ok()? {
-                let s = std::fs::read_to_string(t.ok()?.path().join("children")).ok()?;
-                kids.extend(s.split_whitespace().map(str::to_string));
-            }
+            let mut kids = proc_children(root, &p)?;
             // ps lists siblings by pid, the kernel by creation: find_session takes the first hit
             kids.sort_by_key(|k| k.parse::<u64>().unwrap_or(0));
             q.extend(kids.into_iter().map(|c| (c, d + 1)));
@@ -1887,6 +1923,19 @@ fn proc_tree(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
         out.push(p);
     }
     Some(out)
+}
+
+/// #2838: the children of process `pid` under `root`, from each of its threads' `children` files,
+/// unsorted. `None` when its task folder or a children file cannot be read, as for a process that
+/// ended during the read. The one read of a process's children, which [`proc_tree`] and
+/// [`bg_under`] take.
+fn proc_children(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
+    let mut kids = vec![];
+    for t in std::fs::read_dir(root.join(pid).join("task")).ok()? {
+        let s = std::fs::read_to_string(t.ok()?.path().join("children")).ok()?;
+        kids.extend(s.split_whitespace().map(str::to_string));
+    }
+    Some(kids)
 }
 
 /// `pid` and everything under it with each name, in [`tree`] order: from
@@ -1947,6 +1996,15 @@ macro_rules! clean_option {
     };
 }
 pub(crate) use clean_option;
+
+/// #2673: whether the pane's spent mark ([`SPENT`]) names the claude in `@cockpit_claude_pid`, as
+/// a tmux format, as a pid from an option is not trusted alone. A macro, so [`FIELDS`], a
+/// `concat!` const, holds it too, and [`SPENT_MINE`] is the same text.
+macro_rules! spent_mine {
+    () => {
+        "#{&&:#{@cockpit_claude_pid},#{m:* #{@cockpit_claude_pid},#{@cockpit_spent}}}"
+    };
+}
 
 /// The list-panes field [`runs_agent`] reads as `glob`: 1 when the pane's command's basename is
 /// in `@cockpit_agents_glob`.
@@ -2404,6 +2462,10 @@ const FIELDS: &str = concat!(
     // #2671: Bg the tasks that hold the turn at the last Stop, for Pane::busy. Last, so no reader of
     // Subs to PollErr moves.
     concat!("\u{1f}", clean_option!("@cockpit_bg")),
+    // #2673: Spent auto mode's spent mark (SPENT), only while it names the claude in
+    // @cockpit_claude_pid, which tmux tests here (spent_mine). Last, so no reader of Subs to Bg
+    // moves.
+    concat!("\u{1f}#{?", spent_mine!(), ",", clean_option!("@cockpit_spent"), ",}"),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2457,6 +2519,7 @@ pub enum Field {
     Bill,
     PollErr,
     Bg,
+    Spent,
 }
 
 impl Field {
@@ -2466,7 +2529,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Bg.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Spent.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
@@ -2526,7 +2589,7 @@ fn log_ended_flip(p: &Pane, live_by: &str) {
 /// as `--rows` and `--json` have said, or a listing tmux cut at each read in its own words
 /// ([`ReadFail::Listing`], #2718).
 pub fn list_panes() -> Result<Vec<Pane>, String> {
-    list_fleet(GIT_WAIT).map(|f| f.panes).map_err(|e| match e {
+    list_fleet(GIT_WAIT, true).map(|f| f.panes).map_err(|e| match e {
         ReadFail::Call { .. } => UNREACHABLE.to_string(),
         ReadFail::Listing(why) => why,
     })
@@ -2542,6 +2605,51 @@ pub struct Fleet {
     /// #1738: why the agent view cannot poll, `@cockpit_poll_err` (docs/reference/states.md);
     /// "" while it is unset
     pub poll_err: String,
+    /// #2876: how long each part of the read took
+    pub parts: Parts,
+}
+
+/// #2876: how long each part of one board fetch took, for its slow-fetch line in tui.log. An
+/// option read counts in `options` only, wherever in the fetch it ran.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Parts {
+    /// the list-panes read ([`pane_listing`])
+    pub list: Duration,
+    /// the reads of [`KeptOption`]s
+    pub options: Duration,
+    /// the accounts ([`accounts::listed`], the pool read included) and their transcript roots
+    pub accounts: Duration,
+    /// every row's Pane: its process tree, session, transcript and subagents
+    pub rows: Duration,
+    /// the captures the board draws
+    pub previews: Duration,
+}
+
+impl Parts {
+    /// The parts as tui.log prints them, each in whole ms, then `other`: the time of `took`, the
+    /// whole job, that no part names.
+    pub fn line(&self, took: Duration) -> String {
+        let named = self.list + self.options + self.accounts + self.rows + self.previews;
+        format!(
+            "list-panes={}ms options={}ms accounts={}ms rows={}ms previews={}ms other={}ms",
+            self.list.as_millis(),
+            self.options.as_millis(),
+            self.accounts.as_millis(),
+            self.rows.as_millis(),
+            self.previews.as_millis(),
+            took.saturating_sub(named).as_millis()
+        )
+    }
+}
+
+/// #2876: now and this thread's option time so far, for [`spent`].
+fn mark() -> (Instant, Duration) {
+    (Instant::now(), OPTION_TIME.get())
+}
+
+/// #2876: the time since `m` ([`mark`]), less the option reads in it, which [`Parts`] counts apart.
+fn spent((t0, o0): (Instant, Duration)) -> Duration {
+    t0.elapsed().saturating_sub(OPTION_TIME.get().saturating_sub(o0))
 }
 
 /// `list_panes`, plus the sessions and `@cockpit_poll_err` off the same read ([`Fleet`]), off
@@ -2549,9 +2657,12 @@ pub struct Fleet {
 /// [`ReadFail::Call`] that names it, `list-panes` (#2378), and a listing tmux cut at each read
 /// gives [`ReadFail::Listing`], as a row cut short would leave its pane out. `wait` is how long it
 /// waits for the git scans it starts ([`fill_git_at`]): the board passes none, as its next read
-/// takes what lands.
-pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
+/// takes what lands. `read_subs` is whether it reads each pane's subagent files ([`fill_subs`]):
+/// the board's fetch does not, as its subagent thread does (#2876). The fleet holds how long each
+/// part took ([`Parts`]), its previews none.
+pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
     let _pass = ReadPass::begin();
+    let (start, mut parts) = (mark(), Parts::default());
     let rows = pane_listing("fleet listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Tmux(err) => ReadFail::Call {
             word: "list-panes".into(),
@@ -2559,6 +2670,7 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
         },
         e => ReadFail::Listing(listing_why(e)),
     })?;
+    parts.list = spent(start);
     let mut sessions = std::collections::BTreeSet::new();
     // #1738: the global every row holds; none with no row
     let mut poll_err = "";
@@ -2566,8 +2678,11 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
     let (mut ps, mut dirs) = (vec![], vec![]);
     // read once at each fetch, for every pane's name and transcript, so a folder made while the
     // board runs is named at the next (#1814)
+    let at = mark();
     let accounts = accounts::listed();
     let roots = transcript::roots(&accounts);
+    parts.accounts = spent(at);
+    let at = mark();
     for l in &rows {
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
@@ -2597,18 +2712,22 @@ pub fn list_fleet(wait: Duration) -> Result<Fleet, ReadFail> {
         dirs.push(work_candidates(&mut p, &f, &roots));
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[Field::Allowance.i()]);
-        fill_subs(&mut p, &f, &roots);
+        p.spent = spent_live(f[Field::Spent.i()], sessions::now());
+        fill_subs(&mut p, &f, &roots, read_subs);
         ps.push(p);
     }
+    parts.rows = spent(at);
     skipped_rows("fleet list-panes", skipped);
     // #492: the answer comes later, from a thread of its own; this fetch never waits on it
     agents::flush();
     fill_git(&mut ps, &dirs, wait);
     ps.sort_by_key(|p| p.state);
+    parts.options = OPTION_TIME.get().saturating_sub(start.1);
     Ok(Fleet {
         panes: ps,
         sessions,
         poll_err: poll_err.to_string(),
+        parts,
     })
 }
 
@@ -2700,12 +2819,18 @@ fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Ca
 /// #1984: `p`'s subagents off its FIELDS row `f`: the hook's count, `@cockpit_subs` (Field::Subs),
 /// read by [`subagents::hook_count`] (#2029), and the files of its session's `subagents/` dir,
 /// which [`subagents::dir_of`] finds under `roots` ([`transcript::roots`]) by `@cockpit_transcript`
-/// (Field::Transcript), the session and the cwd, read now. The fetch and [`agent_at`], `accounts
-/// switch`'s read, fill them so, for [`Pane::subs_running`].
-fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) {
+/// (Field::Transcript), the session and the cwd, read now when `read`, else left to the board's
+/// subagent thread and marked ([`Pane::subs_unread`], #2876). [`agent_at`], `accounts switch`'s
+/// read, and `--json` and `--rows` read them, for [`Pane::subs_running`].
+fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf], read: bool) {
     p.subs_n = subagents::hook_count(&p.id, f[Field::Subs.i()]);
     if let Some(d) = subagents::dir_of(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
-        p.subs = subagents::read(&d, sessions::now());
+        if read {
+            p.subs = subagents::read(&d, sessions::now());
+        } else if d.is_dir() {
+            // a session with no subagents folder has none to read: nothing is unread
+            p.subs_unread = Some(d);
+        }
     }
 }
 
@@ -2728,8 +2853,8 @@ fn row_options(f: &[&str]) -> Candidates {
 /// has no dir on record, not the default. A claude started where an older one ended is named by the
 /// ended session's account until its SessionStart hook records its own dir. A claude behind a
 /// wrapper, whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to
-/// draw it, and [`account_at`] for the hook (#1603), each through [`account_of`], which puts the
-/// account mod's bill in its place (#1817).
+/// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts
+/// the account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
     let live = session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]));
@@ -2783,9 +2908,8 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// ([`marked_or_agentish`]), or `tree`, an agent its caller found in the pane's process tree.
 /// Claude Code's SessionStart hook saves the id and SessionEnd leaves it, so a pane whose claude
 /// ended and that runs codex holds the id but runs no session. [`account_of`]'s, with `tree` true,
-/// the layout read's, for its save and its plan ([`LayoutPane::claude_session`], #2048), with
-/// [`row_pane`]'s verdict (#2159), and `resume::live_rows`', with `tree` false: it walks no
-/// tree, so a claude off the agent list whose @panestate is unset runs no session for it.
+/// and the layout read's, for a save, a plan and `cockpit-tui resume` ([`LayoutPane::claude_session`],
+/// #2048, #2860), with [`row_pane`]'s verdict as `tree` (#2159).
 /// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
 /// a wrapper that tmux names the pane by ([`tree_claude`], #2169). Its other callers pass false.
 pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {
@@ -2952,6 +3076,8 @@ pub struct LayoutPane {
     pub session: String,
     pub window: u32,
     pub window_name: String,
+    /// `#{pane_id}`, as `%7`
+    pub id: String,
     /// `#{window_layout}`, the same on each pane of the window
     pub layout: String,
     /// Whether tmux names the window after its program (`#{automatic-rename}`); false for a
@@ -2990,11 +3116,11 @@ pub struct LayoutPane {
 /// Why [`pane_listing`] gave no rows, in words: [`cut_words`] for a listing tmux cut at each
 /// read, tmux's own for a call that failed, and the fault's for one [`Parsed::Bad`] names. Goto's
 /// and msg's list of the panes ([`pane_dirs`]), the accounts' ([`agents_on`]), the fleet's
-/// ([`list_fleet`]), the sessions list (`sessions::fetch`), the sweep's list of config dirs
-/// (`poll::ensure_dirs`) and `resume::panes` pass it on. A caller with a rule of its own for one
-/// arm takes that arm first and hands the rest here. The poller's tick (`poll::tick`) words the
-/// same errors its own way: a cut keeps the parse's words, `tmux cut the pane listing`, not
-/// [`cut_words`], and each arm also tells whether the tick ends late.
+/// ([`list_fleet`]), the sessions list (`sessions::fetch`), and the sweep's list of config dirs
+/// (`poll::ensure_dirs`) pass it on. A caller with a rule of its own for one arm takes that arm
+/// first and hands the rest here. The poller's tick (`poll::tick`) words the same errors its own
+/// way: a cut keeps the parse's words, `tmux cut the pane listing`, not [`cut_words`], and each
+/// arm also tells whether the tick ends late.
 pub(crate) fn listing_why(e: Reread) -> String {
     match e {
         Reread::Cut(_) => cut_words("pane listing"),
@@ -3021,10 +3147,10 @@ impl std::fmt::Display for Unlisted {
     }
 }
 
-/// Every pane but cockpit's own popups, for a layout save, and how many it left out, off
-/// [`pane_listing`]. `Err` says tmux cut the listing at each read, or names the read that failed,
-/// or an agent list that is empty ([`agents_named`], #2066): without the list, a claude with no
-/// @panestate would be saved as a shell.
+/// Every pane but cockpit's own popups, for a layout save and `resume`, and how many it left out,
+/// off [`pane_listing`]. `Err` says tmux cut the listing at each read, or names the read that
+/// failed, or an agent list that is empty ([`agents_named`], #2066): without the list, a claude
+/// with no @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
     let rows = pane_listing("layout listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Cut(_) => Unlisted::Cut,
@@ -3084,6 +3210,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         session: session.to_string(),
         window: window.parse().ok()?,
         window_name: f[Field::Name.i()].to_string(),
+        id: f[Field::Id.i()].to_string(),
         layout: f[Field::Layout.i()].to_string(),
         // tmux prints a flag as 1 or 0; anything else is no row of this format
         auto_name: match f[Field::AutoRename.i()] {
@@ -3166,6 +3293,72 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
 /// holds no claude, or its start time cannot be read.
 pub(crate) fn claude_proc(pane_pid: &str) -> Option<String> {
     agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, &mut None)?)
+}
+
+/// #2838: what [`bg_tree`] finds among a pane's claude's children: no background command, `n` of
+/// them still running, or why it cannot tell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BgTree {
+    /// none of its children leads its own session
+    None,
+    /// this many of its children lead their own session
+    Running(usize),
+    /// why its children cannot be read
+    CannotTell(String),
+}
+
+/// #2838: whether the claude in the pane whose process is `pane_pid` still runs a background
+/// command: a child of it that leads its own session (its stat's session, [`agents::stat_field`]
+/// 3, is its own pid), as a shell Claude Code backgrounds or a command monitor does; its MCP
+/// servers and helpers stay in its session. Only its children count, as a process one of those
+/// starts in a session of its own (a browser an MCP server opens) is not Claude Code's background
+/// command. A child that ended, gone from /proc ([`agents::proc_ended`]) or not yet reaped (state Z),
+/// runs nothing. The claude is the one [`tree_claude`] finds in the pane's tree, read fresh, and
+/// it must be the one `published` names, the pane's `@cockpit_claude_pid`
+/// ([`agents::proc_mark`]): two claudes in one tree, or one its hooks did not name, cannot be told
+/// about. The published pid is compared, never trusted on its own (AGENTS.md's rule), and nothing
+/// is signalled. Two walks of /proc, the pane's tree and the claude's children, under
+/// [`agents::proc_root`]: Linux's alone. A children list that cannot be read after a few tries,
+/// or a child's stat that cannot be read for another cause than its end, is
+/// [`BgTree::CannotTell`].
+pub fn bg_tree(pane_pid: &str, published: &str) -> BgTree {
+    let Some(claude) = tree_claude(pane_pid, &mut None) else {
+        return BgTree::CannotTell("no claude was found in its process tree".into());
+    };
+    let root = agents::proc_root();
+    if agents::proc_mark(&root, &claude).as_deref() != Some(published) {
+        return BgTree::CannotTell("the claude in its process tree is not the one its hooks named".into());
+    }
+    bg_under(&root, &claude)
+}
+
+/// #2838: how many times [`bg_under`] reads a claude's children list before it cannot tell, as a
+/// thread that ends during the read takes its children file with it.
+const BG_READS: usize = 3;
+
+/// #2838: [`bg_tree`]'s count of the children of process `claude`, read under `root`.
+fn bg_under(root: &std::path::Path, claude: &str) -> BgTree {
+    if !root.join("self/task").is_dir() {
+        return BgTree::CannotTell("there is no /proc to read".into());
+    }
+    let Some(kids) = (0..BG_READS).find_map(|_| proc_children(root, claude)) else {
+        return BgTree::CannotTell("the processes under its claude cannot be read".into());
+    };
+    let mut n = 0;
+    for p in &kids {
+        let stat = match std::fs::read_to_string(root.join(p).join("stat")) {
+            Ok(s) => s,
+            Err(e) if agents::proc_ended(&e) => continue,
+            Err(_) => return BgTree::CannotTell(format!("the stat of process {p} under its claude cannot be read")),
+        };
+        match (agents::stat_field(&stat, 0), agents::stat_field(&stat, 3)) {
+            (Some("Z"), _) => {}
+            (_, Some(s)) if s == p => n += 1,
+            (_, Some(_)) => {}
+            (_, None) => return BgTree::CannotTell(format!("the stat of process {p} under its claude names no session")),
+        }
+    }
+    if n == 0 { BgTree::None } else { BgTree::Running(n) }
 }
 
 /// #2169: what a resume of a claude found in the pane's tree goes without: the wrapper it runs
@@ -3519,20 +3712,22 @@ fn pane_row(pane: &str) -> Result<Option<(Pane, Vec<String>)>, &'static str> {
     Ok(row_pane(&f, &mut None, false).map(|(p, _)| (p, f.iter().map(|s| s.to_string()).collect())))
 }
 
-/// #1603: one pane's account by its id, off [`one_row`]'s read, for the hook that keeps each
-/// account's newest reading. One account is named too, unlike on a tile: the accounts picker shows
-/// its reading (#1814). Unlike [`agent_at`], the switch's read, it reads no subagent (#1984): the
-/// hook would pay for a folder it does not use. `None` for a pane that is not there or not an
-/// agent's, or one the rule names no account for.
-pub fn account_at(pane: &str) -> Option<String> {
+/// #1603: one pane's account by its id, off [`one_row`]'s read. One account is named too, unlike on
+/// a tile: the accounts picker shows its reading (#1814). Unlike [`agent_at`], the switch's read,
+/// it reads no subagent (#1984): a caller would pay for a folder it does not use. #2673: with the
+/// pane's `@cockpit_bill` (Field::Bill) from the same read, as auto mode decides on both. `None`
+/// for a pane that is not there or not an agent's, or one the rule names no account for.
+pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
     let (_, f) = one_row(pane)?;
-    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    Some((account_of(&f, &accounts::listed())?, unsentinel(f[Field::Bill.i()])))
 }
 
-/// #1817: [`account_at`] for `acct-note`, which files the status line's reading under the pane's
-/// account, and `None` for a pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose
-/// allowance the status line reports once the account mod sends the pane's model requests on
-/// another account's token, so it files none rather than one under the wrong account.
+/// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
+/// `acct-note`, which files the status line's reading under the pane's account, and `None` for a
+/// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
+/// reports once the account mod sends the pane's model requests on another account's token, so it
+/// files none rather than one under the wrong account.
 pub fn note_account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
@@ -3550,12 +3745,30 @@ pub fn note_account_at(pane: &str) -> Option<String> {
 /// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
 /// mark and what it said (#1817), which are [`BILL`], the claude process its SessionStart
 /// named (#2290), the mod's draft mark ([`DRAFT`], #2673), and the held count and ids a held Stop
-/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude. The folder
+/// wrote ([`HELD`], #1561, #1565): the tasks that held the pane end with the claude, and auto
+/// mode's spent mark ([`SPENT`], #2673). The folder
 /// the pane works in, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and
 /// `@cockpit_dir_before`, is not here: it outlives the claude, and the new one starts in it. Nor are the poller's job binding, which is
 /// not about the pane's own claude, and the names and baskets a person or the plugin set.
-pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + MOD_RECORD.len()] =
-    joined(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &MOD_RECORD);
+pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD_RECORD.len()] = joined(
+    &joined::<{ HOOKS_RECORD.len() + HELD.len() + 1 }>(&joined::<{ HOOKS_RECORD.len() + HELD.len() }>(HOOKS_RECORD, &HELD), &[SPENT]),
+    &MOD_RECORD,
+);
+
+/// #2673: the spent mark auto mode leaves on a pane whose restart its draft gate left (`fleet`'s
+/// `auto_pane`), as unsent or queued text may be lost, or its hold for a background command its
+/// claude may still run (#2838), `<end> <pid>:<start>`: the end of the account's closed window as a
+/// unix second, and the claude the draft mark was read for, or the one `@cockpit_claude_pid` names.
+/// The board shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and
+/// only on a claude `m` is offered on (`board::switchable`).
+/// Auto mode's next run on the pane unsets it, and so do a move through the account mod and a
+/// restart's forget ([`CLAUDE_RECORD`]). A claude that ends, or another that starts, unsets or
+/// changes `@cockpit_claude_pid`, which the board compares, so the mark shows nothing then.
+pub(crate) const SPENT: &str = "@cockpit_spent";
+
+/// #2673: the spent mark names the pane's own claude, as a tmux format: the board's read of it
+/// ([`FIELDS`]) and the draft mark's retry (`panestate::Req::Retry`) test it.
+pub(crate) const SPENT_MINE: &str = spent_mine!();
 
 /// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the
 /// ids, `@cockpit_bg_ids` (#1565). The one list of them. Every clear of the count clears the ids,
@@ -3571,15 +3784,52 @@ pub(crate) const HELD: [&str; 2] = ["@cockpit_bg", "@cockpit_bg_ids"];
 /// start, and a drop at the hook's SessionStart could come after it.
 pub(crate) const MOD_RECORD: [&str; BILL.len() + 1] = joined(&BILL, &[DRAFT]);
 
-/// #2673: the account mod's draft mark (mods/cockpit-events/hooks/draft.js): `0 <pid>:<start>`
-/// while the person's prompt box is empty, `1 <pid>:<start>` while it holds text, each naming the
-/// claude the mod runs in as [`@cockpit_claude_pid`](CLAUDE_RECORD) does. The mod writes it
+/// #2673: the account mod's draft mark (mods/cockpit-events/hooks/draft.js): `1 <pid>:<start>`
+/// while the pane holds text of the person's that a restart would lose, typed in the prompt box or
+/// queued behind a turn (#2806), `0 <pid>:<start>` while it holds none, each naming the claude the
+/// mod runs in as [`@cockpit_claude_pid`](CLAUDE_RECORD) does. The mod writes it
 /// through agent-state's `account-mod <pane> draft`, whose launch gate lets no nested claude
 /// write it (#2797).
-/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether someone types
-/// there. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
-/// ([`when_no_draft`]).
+/// Unset is a pane whose claude has no mod writing it, so nobody can tell whether it holds unsent
+/// or queued text. Auto mode restarts a pane only while it reads `0` for the claude the pane runs
+/// ([`when_no_draft`]), and so does a hand restart with no yes to that text. [`draft_of`] reads it.
 pub(crate) const DRAFT: &str = "@cockpit_draft";
+
+/// #2671: the mark `cockpit-tui resume restart` sets on the pane after its respawn, in the same
+/// tmux call: the new process's `#{pane_pid}` (`resume::restart`). The session plugin's read
+/// (`hook::session::READ`, which spells the name) says yes only while it equals the pane's
+/// `#{pane_pid}`, so it holds for that one process: a mark left on an older process, or by a resume
+/// that never started, says no to the next. It tells the new claude's start note, and any
+/// SessionStart unsets it (`hook::session::calls`). Not in [`CLAUDE_RECORD`]: it is for
+/// the claude that starts, not the one before.
+pub(crate) const RESTARTED: &str = "@cockpit_restarted";
+
+/// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent or queued text in the claude the
+/// pane runs: a prompt in its box, or one sent over a running turn (#2806).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draft {
+    /// `0` for the pane's claude: no unsent or queued text
+    Empty,
+    /// `1`: unsent or queued text
+    Typed,
+    /// unset, as from a claude without the account mod, or a value that is neither `0` nor `1`
+    /// and a claude: nobody can tell
+    Unknown,
+    /// `0` for another claude than the one the pane runs, one its claude outlived
+    Other,
+}
+
+/// #2673: [`Draft`] of the draft mark `mark` on a pane whose `@cockpit_claude_pid` is `claude`.
+/// The one reading of the mark in Rust. [`when_no_draft`] is the same rule as a tmux format, as
+/// it is read in the restart's own call: its test passes only for [`Draft::Empty`].
+pub fn draft_of(mark: &str, claude: &str) -> Draft {
+    match mark.split_once(' ') {
+        Some(("1", _)) => Draft::Typed,
+        Some(("0", c)) if c == claude && !c.is_empty() => Draft::Empty,
+        Some(("0", _)) => Draft::Other,
+        _ => Draft::Unknown,
+    }
+}
 
 /// #2290: the account mod's bill, its token file, its mark and what it said (#1817), which go with
 /// the claude they were written for. A restart forgets them ([`CLAUDE_RECORD`]), a SessionEnd
@@ -3650,8 +3900,16 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 }
 
 /// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for the claude
-/// the pane runs, its `@cockpit_claude_pid`, and that claude's turn is over, `@panestate` `done`
-/// or `error`, all read in the same call. A `0` of a claude that ended with no SessionEnd, or of
+/// the pane runs, its `@cockpit_claude_pid`, and its `@panestate` reads `state`, all read in the
+/// same call. With `state` `None`, for auto mode and a hand restart without a yes to the
+/// background, the turn is over: `done` or `error`. A hand restart with a yes to the background
+/// passes the `@panestate` the switch read before its login check, as a person may restart a
+/// claude with no state from its hooks, or one whose turn Esc cut, which tmux still holds
+/// `running`; a turn that starts since then moves it off that value, but for a cut turn's
+/// `running`, which a new prompt keeps. Only a state the hooks write goes into the format,
+/// `State`'s words or `""` for unset (`#{==:#{@panestate},}`, which an option set to `""` by hand,
+/// as no hook does, reads the same), so a `,`, `}` or `#` set by hand cannot change the test:
+/// `None` back for any other. A `0` of a claude that ended with no SessionEnd, or of
 /// a mod since turned off, names a claude the pane no longer runs, and a prompt sent since the
 /// switch read the pane has made it `running`. The test is an `if-shell -F` that picks its `1`
 /// after every compare, so a test tmux's format time limit cuts reads "" and runs nothing, as an
@@ -3663,20 +3921,26 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// command string and expands no format in, a `;` stays bare and every other argument goes in
 /// single quotes, each `'` in it as `'\''`. A key pressed after this call's test and before its
 /// respawn is not seen: the mark's write is one call of the mod's after the key.
-pub(crate) fn when_no_draft(pane: &str, args: &[String]) -> Vec<String> {
+pub(crate) fn when_no_draft(pane: &str, args: &[String], state: Option<&str>) -> Option<Vec<String>> {
     let word = |a: &str| {
         let a = a.strip_suffix("\\;").map_or_else(|| a.to_string(), |s| format!("{s};"));
         format!("'{}'", a.replace('\'', "'\\''"))
     };
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
     let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
-    let over = "#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}";
+    let over = match state {
+        None => crate::panestate::TURN_OVER.to_string(),
+        Some(s) if State::from(s).as_str() == s => format!("#{{==:#{{@panestate}},{s}}}"),
+        Some(_) => return None,
+    };
     let test = format!("#{{?#{{&&:{mine},{over}}},1,0}}");
     // -l prints the word as it is, never read as a format
     let left = format!("display-message -p -l {LEFT}");
-    ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
-        .map(String::from)
-        .to_vec()
+    Some(
+        ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
+            .map(String::from)
+            .to_vec(),
+    )
 }
 
 /// #2673: what [`when_no_draft`]'s other branch prints: the pane's draft mark did not read `0`.
@@ -3691,15 +3955,52 @@ pub(crate) const LEFT: &str = "cockpit-draft-left";
 /// still reads as no state, so a yes given in that gap lets the last look pass and the restart cut
 /// the new prompt off. The gap lasts until Claude Code writes the row.
 pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
-    let (mut p, f) = one_row(pane)?;
+    let (p, f) = agent_row(pane, listed)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    Some((p, account_of(&f, listed), login_of(&f, listed)))
+}
+
+/// [`agent_at`]'s agent and the FIELDS row it was read off ([`one_row`]): its subagents filled
+/// under `listed`'s transcript roots ([`fill_subs`]), and a running turn Esc cut read as no state
+/// ([`esc_cut`]).
+fn agent_row(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Vec<String>)> {
+    let (mut p, row) = one_row(pane)?;
+    let f: Vec<&str> = row.iter().map(String::as_str).collect();
     let roots = transcript::roots(listed);
-    fill_subs(&mut p, &f, &roots);
+    fill_subs(&mut p, &f, &roots, true);
     let (sess, path) = (p.sess.clone(), p.path.clone());
     esc_cut(&mut p, || {
         transcript::locate(&roots, f[Field::Transcript.i()], &sess, &path).is_some_and(|t| read_facts(&t.to_string_lossy()).interrupted)
     });
-    Some((p, account_of(&f, listed), login_of(&f, listed)))
+    Some((p, row))
+}
+
+/// #2671: what `cockpit-tui resume restart` reads of a pane, all off one read of its FIELDS row
+/// ([`agent_row`]), so each part is of the same claude.
+pub(crate) struct Restarting {
+    /// its agent, as [`agent_at`] reads it: the one idle rule's input ([`Pane::busy`])
+    pub(crate) pane: Pane,
+    /// what a layout save records of it off the same row ([`layout_pane`]): the config dir, the
+    /// start folder and the argv a resume passes again. `None` for a row a save leaves out.
+    pub(crate) layout: Option<LayoutPane>,
+    /// the account mod's bill, `@cockpit_bill` (Field::Bill), empty when unset
+    pub(crate) bill: String,
+    /// the account [`account_of`] names for it, as [`agent_at`] does, for the last look's
+    /// [`Seen::Account`]
+    pub(crate) on: Option<String>,
+}
+
+/// #2671: [`Restarting`] for pane `pane`, with `listed` the accounts, as [`agent_at`] takes
+/// them. `None` for a pane that is not there or not an agent's.
+pub(crate) fn restart_read(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<Restarting> {
+    let (p, row) = agent_row(pane, listed)?;
+    let f: Vec<&str> = row.iter().map(String::as_str).collect();
+    Some(Restarting {
+        layout: layout_pane(&f, &mut None),
+        bill: unsentinel(f[Field::Bill.i()]),
+        on: account_of(&f, listed),
+        pane: p,
+    })
 }
 
 /// #2696: what a switch saw of a pane when it read it first, for [`unchanged`] to look at again
@@ -3711,10 +4012,11 @@ pub(crate) enum Seen {
     /// with `free` false a doubt the switch went past, and the second read lets no doubt in that
     /// the first did not see.
     Idle { by: Asker, free: bool },
-    /// Its claude, as [`claude_id`] names it.
+    /// Its claude, as [`claude_id`] names it: the caller's own first read, or the board's at the
+    /// key press (`resume restart --seen`, #2671).
     Claude(String),
-    /// The account [`account_of`] named for it.
-    Account(String),
+    /// The account [`account_of`] named for it, `None` for no account.
+    Account(Option<String>),
     /// #2695: the account the board's tile showed when `m` was pressed (`accounts switch
     /// --seen`): the person's view, not the switch's, and its words say so.
     Pressed(String),
@@ -3726,7 +4028,49 @@ pub(crate) enum Seen {
 /// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
 /// claude cannot be found there would have no name to compare.
 pub(crate) fn claude_id(p: &Pane) -> String {
-    format!("{}/{}", p.pid, p.sess)
+    claude_id_of(&p.pid, &p.sess)
+}
+
+/// #2875: [`claude_id`] of pane process `pid` and session `sess`, as one read of the pane gives them
+/// without a whole row: the one place that spells the id.
+pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
+    format!("{pid}/{sess}")
+}
+
+/// #2875: whether the claude in the tree of pane process `pane_pid`, as [`claude_proc`] reads it
+/// from `/proc` (its pid and start time), is `named`, the claude its hooks named in
+/// `@cockpit_claude_pid`: the one test of a pane running the claude its hooks named, for
+/// `resume restart` and the panel's send. `None` when its claude process cannot be read.
+pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Option<bool> {
+    claude_proc(pane_pid).map(|now| now == named)
+}
+
+/// #2875: whether claude process `pid` is in front of its terminal: its process group is the
+/// terminal's foreground group, read off its stat as [`fg_job`] reads a pane's. Not so for a
+/// claude stopped with ^Z or put in the background with a shell in front, nor for one that opened
+/// a program of its own there, as an editor: text pasted then would go to that program.
+/// `None` when its stat cannot be read.
+pub(crate) fn in_front(pid: &str) -> Option<bool> {
+    let stat = proc_file(pid, "stat", 4096)?;
+    Some(agents::stat_field(&stat, 2)? == agents::stat_field(&stat, 5)?)
+}
+
+/// #2671: what reads a pane again right before it writes ([`unchanged`]), for the words of its
+/// refusal: `accounts switch` or `resume restart`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    Switch,
+    Restart,
+}
+
+impl Act {
+    /// What read the pane first, and what was not done.
+    fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Act::Switch => ("the switch", "its account was not switched"),
+            Act::Restart => ("the restart", "it was not restarted"),
+        }
+    }
 }
 
 /// #2696: `Ok` when pane `pane` still is as each of `seen` says, by one fresh read of it
@@ -3737,7 +4081,9 @@ pub(crate) fn claude_id(p: &Pane) -> String {
 /// it is on another account. An accounts list that cannot be read is its own reason. A pane on
 /// another account carries the pool's note ([`accounts::Found::with_pool_note`], #2714), as one
 /// billed to an account only the pool lets in reads as on no account when the pool cannot be read.
-pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
+/// #2671: `act` names who read it first, and what it did not do, in each refusal.
+pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), String> {
+    let (reader, undone) = act.words();
     let found = accounts::read()?;
     let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
         return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
@@ -3748,7 +4094,7 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
             Seen::Idle { by, free } => {
                 if let Some(why) = &unread {
                     return Err(format!(
-                        "{pane}'s background subagents cannot be read now ({why}), so its account was not switched: nothing changed"
+                        "{pane}'s background subagents cannot be read now ({why}), so {undone}: nothing changed"
                     ));
                 }
                 let now = match p.busy(*by) {
@@ -3758,18 +4104,17 @@ pub(crate) fn unchanged(pane: &str, seen: &[Seen]) -> Result<(), String> {
                 };
                 if let Some(now) = now {
                     return Err(format!(
-                        "{pane} started working ({now}) after the switch read it, so its account was not switched: nothing changed"
+                        "{pane} started working ({now}) after {reader} read it, so {undone}: nothing changed"
                     ));
                 }
             }
             Seen::Claude(id) if claude_id(&p) != *id => {
-                return Err(format!(
-                    "{pane} runs another claude than when the switch read it, as it was restarted: nothing changed"
-                ));
+                return Err(format!("{pane} runs another claude than when it was read: nothing changed"));
             }
-            Seen::Account(a) if on.as_deref() != Some(a.as_str()) => {
+            Seen::Account(a) if on != *a => {
                 let now = on.as_deref().unwrap_or("no account");
-                return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when the switch read it: nothing changed")));
+                let was = a.as_deref().unwrap_or("no account");
+                return Err(found.with_pool_note(format!("{pane} is on {now}, not {was} as when {reader} read it: nothing changed")));
             }
             Seen::Pressed(a) if on.as_deref() != Some(a.as_str()) => {
                 let now = on.as_deref().unwrap_or("no account");
@@ -4133,1064 +4478,6 @@ pub mod branches;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
-    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-    use std::sync::mpsc;
-
-    /// #2646: a loaded mark names its claude after `loaded `; a held mark, or any other, names none.
-    #[test]
-    fn a_loaded_mark_names_its_claude() {
-        assert_eq!(loaded_claude("loaded 4242:987654"), Some("4242:987654"));
-        assert_eq!(loaded_claude("held"), None);
-        assert_eq!(loaded_claude(""), None);
-        assert_eq!(loaded_claude("loaded"), None, "no space, no claude");
-    }
-
-    /// tmux answers `display-message -t` for a pane that is not there with an empty line and
-    /// exit 0 (its `-t` may fail quietly), so the pane's own id says whether it answered.
-    #[test]
-    fn a_pane_answers_for_itself_or_not_at_all() {
-        assert_eq!(pane_answer("%1", "%1\u{1f}0b5e7c1a\n"), Some("0b5e7c1a".into()));
-        assert_eq!(pane_answer("%1", "%1\u{1f}\n"), Some(String::new()), "there, not marked yet");
-        assert_eq!(pane_answer("%1", "\u{1f}\n"), None, "closed, or never there");
-        assert_eq!(pane_answer("%1", "%10\u{1f}x\n"), None, "another pane answered");
-    }
-
-    /// A process table for [`launch_by`]: pid, parent, comm and environment, None where it cannot
-    /// be read.
-    type ProcRow = (&'static str, &'static str, &'static str, Option<&'static [u8]>);
-
-    fn proc_table(rows: &'static [ProcRow]) -> impl Fn(&str, &str) -> Option<Vec<u8>> {
-        move |pid: &str, name: &str| {
-            let &(_, parent, comm, env) = rows.iter().find(|r| r.0 == pid)?;
-            match name {
-                "stat" => Some(format!("{pid} ({comm}) S {parent} {pid} {pid} 0 {pid}").into_bytes()),
-                "comm" => Some(format!("{comm}\n").into_bytes()),
-                "environ" => env.map(<[u8]>::to_vec),
-                _ => None,
-            }
-        }
-    }
-
-    /// What Claude Code gives every hook it runs, the nested one's and the top one's alike.
-    const HOOK_ENV: Option<&[u8]> = Some(b"CLAUDECODE=1\0CLAUDE_CODE_CHILD_SESSION=1\0TMUX_PANE=%1\0");
-
-    /// #1750: the claude nearest above the hook is nested when its own environment holds
-    /// CLAUDE_CODE_CHILD_SESSION=1, never the hook's, and another claude is above it. A marker with
-    /// no claude above was inherited, from a tmux server, a screen or a launcher, and is top. No
-    /// claude above the hook is no answer, and a process the walk cannot read is said.
-    #[test]
-    fn the_claude_above_a_hook_is_nested_when_its_own_environment_has_child_session() {
-        // 9 the hook, 8 agent-state, 7 the claude that ran it, 6 a shell, 5 a claude above that
-        static TOP: [ProcRow; 4] = [
-            ("9", "8", "cockpit-tui", HOOK_ENV),
-            ("8", "7", "agent-state", HOOK_ENV),
-            ("7", "6", "claude", Some(b"HOME=/h\0TMUX_PANE=%1\0")),
-            ("6", "1", "bash", Some(b"")),
-        ];
-        static NESTED: [ProcRow; 5] = [
-            ("9", "8", "cockpit-tui", HOOK_ENV),
-            ("8", "7", "agent-state", HOOK_ENV),
-            (
-                "7",
-                "6",
-                "2.1.318",
-                Some(b"TMUX_PANE=%1\0CLAUDE_CODE_CHILD_SESSION=1\0PWD=/x\xff\0"),
-            ),
-            ("6", "5", "bash", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
-            ("5", "1", "claude", Some(b"TMUX_PANE=%1\0")),
-        ];
-        static INHERITED: [ProcRow; 4] = [
-            ("9", "8", "cockpit-tui", HOOK_ENV),
-            ("8", "7", "claude", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
-            ("7", "6", "bash", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
-            ("6", "1", "tmux: server", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
-        ];
-        static NO_MARKER_ABOVE: [ProcRow; 3] = [
-            ("9", "8", "cockpit-tui", HOOK_ENV),
-            ("8", "7", "claude", Some(b"PWD=/x\xff\0")),
-            ("7", "1", "claude", Some(b"")),
-        ];
-        static OTHER_VALUE: [ProcRow; 3] = [
-            ("9", "8", "cockpit-tui", HOOK_ENV),
-            (
-                "8",
-                "7",
-                "claude",
-                Some(b"CLAUDE_CODE_CHILD_SESSION=0\0XCLAUDE_CODE_CHILD_SESSION=1\0"),
-            ),
-            ("7", "1", "claude", Some(b"")),
-        ];
-        static NONE: [ProcRow; 3] = [
-            ("9", "8", "cockpit-tui", HOOK_ENV),
-            ("8", "2", "agent-state", HOOK_ENV),
-            ("2", "1", "bash", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
-        ];
-        static LOOP: [ProcRow; 2] = [("9", "8", "cockpit-tui", HOOK_ENV), ("8", "8", "bash", Some(b""))];
-        static NO_ENV: [ProcRow; 2] = [("9", "8", "cockpit-tui", HOOK_ENV), ("8", "1", "claude", None)];
-        let at = |rows: &'static [ProcRow]| launch_by("9", proc_table(rows));
-        assert_eq!(at(&TOP), Launch::Top, "the pane's own claude");
-        assert_eq!(at(&NESTED), Launch::Nested, "a claude -p from a tool, a PWD not UTF-8");
-        assert_eq!(at(&INHERITED), Launch::Top, "a marker with no claude above");
-        assert_eq!(
-            at(&NO_MARKER_ABOVE),
-            Launch::Top,
-            "a claude above, no marker: Claude Code before 2.1.172"
-        );
-        assert_eq!(at(&OTHER_VALUE), Launch::Top, "only =1, a whole entry");
-        assert_eq!(at(&NONE), Launch::NoClaude, "no claude up to pid 1");
-        assert_eq!(at(&LOOP), Launch::NoClaude, "a looping chain ends");
-        let unread = |s: &str| Launch::Unread(s.to_string());
-        assert_eq!(at(&NO_ENV), unread("cannot read the environment of claude 8"));
-        let no_stat = |pid: &str, name: &str| match (pid, name) {
-            ("9", "stat") => Some(b"9 (cockpit-tui) S 8".to_vec()),
-            ("8", "comm") => Some(
-                b"agent-state
-"
-                .to_vec(),
-            ),
-            _ => None,
-        };
-        assert_eq!(
-            launch_by("9", no_stat),
-            unread("cannot read the parent of process 8"),
-            "a stat on the way"
-        );
-        let no_comm = |pid: &str, name: &str| match (pid, name) {
-            ("9", "stat") => Some(b"9 (cockpit-tui) S 8".to_vec()),
-            _ => None,
-        };
-        assert_eq!(
-            launch_by("9", no_comm),
-            unread("cannot read the name of process 8"),
-            "a comm on the way"
-        );
-        let cut = vec![b'x'; CMDLINE_MAX as usize];
-        let long = |pid: &str, name: &str| match (pid, name) {
-            ("9", "stat") => Some(b"9 (cockpit-tui) S 8".to_vec()),
-            ("8", "comm") => Some(b"claude\n".to_vec()),
-            ("8", "environ") => Some(cut.clone()),
-            _ => None,
-        };
-        assert_eq!(
-            launch_by("9", long),
-            unread("cannot read the environment of claude 8"),
-            "an environment the cap may have cut"
-        );
-    }
-
-    /// #1602: a warning line is a whole number from 0 to 100, and unset is its default. Anything
-    /// else is refused.
-    #[test]
-    fn a_warning_line_is_a_whole_number_from_0_to_100() {
-        for (v, want) in [("", Ok(10)), (" 0 ", Ok(0)), ("100", Ok(100)), ("007", Ok(7))] {
-            assert_eq!(warn_line(v, 10), want, "{v:?}");
-        }
-        for v in ["101", "256", "-1", "+5", "5%", "x", "1 0"] {
-            assert!(warn_line(v, 10).is_err(), "{v:?}");
-        }
-    }
-
-    /// #1602: the pace mark is 15 points or more over the share of the week gone when the reading
-    /// was taken, and not in the first 24 hours after the reset.
-    #[test]
-    fn a_weekly_window_is_ahead_at_15_points_over_after_its_first_day() {
-        let w = |used: u8, left: u64| Window { used, left, warn: false };
-        assert!(ahead(w(65, WEEK / 2), 0), "50% gone, 65% used");
-        assert!(!ahead(w(64, WEEK / 2), 0), "50% gone, 64% used");
-        assert!(ahead(w(100, WEEK - 86400), 0), "a day gone");
-        assert!(!ahead(w(100, WEEK - 86399), 0), "a second short of a day");
-        assert!(!ahead(w(100, WEEK + 3600), 0), "a reset over a week away");
-        // the week gone is the reading's: an hour old, it is an hour less than at the fetch
-        assert!(ahead(w(65, WEEK / 2 - 3600), 3600), "50% gone when read");
-        assert!(!ahead(w(65, WEEK / 2 - 3600), 0), "50% and an hour gone when read");
-    }
-
-    /// The board's doing line for each tool shape must equal the history reader's
-    /// label (tlabel), save for the 160-char cap and control handling: the cases
-    /// are short and clean.
-    #[test]
-    fn read_facts_labels_each_tool_by_what_it_does() {
-        for l in include_str!("../../tests/fixtures/tool-labels/cases.jsonl").lines() {
-            let c: Value = serde_json::from_str(l).unwrap();
-            let row = serde_json::json!({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": "t1", "name": c[0], "input": c[1]}]}});
-            assert_eq!(parse(vec![row.to_string()]).tool, c[2].as_str().unwrap(), "{l}");
-        }
-    }
-
-    fn pane(id: &str, state: State) -> Pane {
-        Pane {
-            id: id.into(),
-            state,
-            ..Default::default()
-        }
-    }
-
-    /// #1506: the transcript fold puts the open main-thread AskUserQuestion on the pane, read
-    /// whole, and its question in `msg`; once a tool_result closes it, the pane holds none.
-    #[test]
-    fn the_fold_puts_the_open_ask_on_the_pane_and_a_closed_one_is_none() {
-        let root = std::env::temp_dir().join(format!("cockpit-ask-pane-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("p")).unwrap();
-        let path = root.join("p/s.jsonl");
-        let opt = path.display().to_string();
-        let q = serde_json::json!({"question": "Merge it?", "header": "Merge", "multiSelect": false,
-            "options": [{"label": "Yes", "description": "squash"}, {"label": "No", "description": "wait"}]});
-        let call = serde_json::json!({"type": "tool_use", "id": "toolu_1", "name": "AskUserQuestion", "input": {"questions": [q]}});
-        let ask = serde_json::json!({"type": "assistant", "message": {"content": [call]}});
-        std::fs::write(&path, format!("{ask}\n")).unwrap();
-        let mut p = pane("%1", State::NeedsInput);
-        read_transcript(&mut p, &opt, std::slice::from_ref(&root));
-        let got = p.ask.as_ref().expect("the open ask is on the pane");
-        assert_eq!((got.use_id.as_str(), got.questions.len()), ("toolu_1", 1));
-        assert_eq!(got.questions[0].options[1].label, "No");
-        assert_eq!(p.msg, "Merge it?");
-        let block = serde_json::json!({"type": "tool_result", "tool_use_id": "toolu_1", "content": "Yes"});
-        let result = serde_json::json!({"type": "user", "message": {"content": [block]}});
-        std::fs::write(&path, format!("{ask}\n{result}\n")).unwrap();
-        read_transcript(&mut p, &opt, std::slice::from_ref(&root));
-        assert_eq!(p.ask, None, "a closed ask is none");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// #1506: another ask in the place of the one shown changes the pane's hash, so the board's
-    /// redraw gate lets it through.
-    #[test]
-    fn another_ask_changes_the_panes_hash() {
-        let h = |p: &Pane| {
-            let mut s = DefaultHasher::new();
-            p.hash(&mut s);
-            s.finish()
-        };
-        let asking = |id: &str| Pane {
-            ask: Some(crate::ask::model::Ask {
-                use_id: id.into(),
-                questions: vec![],
-            }),
-            ..pane("%1", State::NeedsInput)
-        };
-        assert_ne!(h(&asking("toolu_1")), h(&asking("toolu_2")));
-        assert_ne!(h(&asking("toolu_1")), h(&pane("%1", State::NeedsInput)));
-    }
-
-    /// A fake scan: rev-parse places each path in a repo whose root is the path
-    /// and whose loc is "loc", and each count is "clean". `on_locate` runs first
-    /// in the rev-parse step and `on_count` in the count, each with the path.
-    fn fake(on_locate: impl Fn(&str) + Send + Sync + 'static, on_count: impl Fn(&str) + Send + Sync + 'static) -> GitScan {
-        GitScan {
-            locate: Arc::new(move |d: &str| {
-                on_locate(d);
-                fleet::Located::Repo {
-                    root: d.into(),
-                    gitdir: d.into(),
-                    loc: "loc".into(),
-                }
-            }),
-            count: Arc::new(move |root: &str, _: &str| {
-                on_count(root);
-                "clean".into()
-            }),
-        }
-    }
-
-    /// A scan that answers each path with itself as its root and counts the paths asked.
-    fn counted(n: &Arc<AtomicUsize>) -> GitScan {
-        let n = Arc::clone(n);
-        fake(
-            move |_: &str| {
-                n.fetch_add(1, SeqCst);
-            },
-            |_: &str| {},
-        )
-    }
-
-    /// 50 dirs met in one tick must not all expire in one tick: over 30 s of
-    /// 1 s ticks no tick fetches more than 20 of them, and no dir waits
-    /// longer than the 10 s TTL (plus the tick) between two fetches.
-    #[test]
-    fn git_first_fetches_spread_and_stay_inside_the_ttl() {
-        let dirs: Vec<String> = (0..50).map(|i| format!("/r/{i}")).collect();
-        let mut ps: Vec<Pane> = (0..50).map(|i| pane(&format!("%{i}"), State::Running)).collect();
-        let (mut c, t0) = (GitCache::default(), Instant::now());
-        let (n, mut last) = (Arc::new(AtomicUsize::new(0)), HashMap::new());
-        let (mut worst_tick, mut worst_gap) = (0, 0);
-        for s in 0..=30u64 {
-            let (before, now) = (n.load(SeqCst), t0 + Duration::from_secs(s));
-            fill_git_at(&mut c, &mut ps, &dirs, now, GIT_WAIT, &counted(&n));
-            if s > 0 {
-                worst_tick = worst_tick.max(n.load(SeqCst) - before); // tick 0 is the cold fetch of all 50
-            }
-            for d in dirs.iter().filter(|d| c.facts[*d].at == now) {
-                worst_gap = worst_gap.max(s - last.insert(d, s).unwrap_or(s));
-            }
-        }
-        assert!(worst_tick <= 20, "a tick refetched {worst_tick} dirs");
-        assert!(worst_gap <= 10, "a dir waited {worst_gap} s");
-    }
-
-    fn git_ok(dir: &std::path::Path, args: &[&str]) {
-        let st = std::process::Command::new("git").arg("-C").arg(dir).args(args).status().unwrap();
-        assert!(st.success(), "git {args:?}");
-    }
-
-    /// The diff stat counts unstaged edits, which no index or HEAD stamp shows:
-    /// an edit made after a fetch is on the row within the TTL, tick by tick.
-    #[test]
-    fn git_unstaged_edit_shows_within_the_ttl() {
-        let d = std::env::temp_dir().join(format!("cockpit-fillgit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        git_ok(&d, &["init", "-q", "-b", "main"]);
-        std::fs::write(d.join("f"), "a\n").unwrap();
-        git_ok(&d, &["add", "f"]);
-        git_ok(&d, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
-        let dir = d.display().to_string();
-        let mut ps = vec![pane("%1", State::Running)];
-        let (mut c, t0) = (GitCache::default(), Instant::now());
-        let real = GitScan::real();
-        fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), t0, GIT_WAIT, &real);
-        assert_eq!(ps[0].pm, "clean");
-        // past the first (jittered) expiry, so the 10 s period is what is tested
-        let at = |s| t0 + Duration::from_secs(s);
-        (1..=10).for_each(|s| fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), at(s), GIT_WAIT, &real));
-        std::fs::write(d.join("f"), "a\nb\n").unwrap(); // unstaged: index and HEAD stay put
-        let seen = (11..=20)
-            .find(|s| {
-                fill_git_at(&mut c, &mut ps, std::slice::from_ref(&dir), at(*s), GIT_WAIT, &real);
-                ps[0].pm == "+1 -0"
-            })
-            .expect("the unstaged edit never reached the row")
-            - 10;
-        let _ = std::fs::remove_dir_all(&d);
-        assert!(seen <= 10, "shown after {seen} s");
-    }
-
-    /// Five flips inside the gap cost one fetch, at the gap; a flip on an old
-    /// entry still refetches at once.
-    #[test]
-    fn git_state_flips_debounce_to_one_fetch_per_dir() {
-        let dirs = vec!["/r/a".to_string(), "/r/a".to_string()];
-        let mut ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
-        let (mut c, t0, n) = (GitCache::default(), Instant::now(), Arc::new(AtomicUsize::new(0)));
-        let ms = |m| t0 + Duration::from_millis(m);
-        fill_git_at(&mut c, &mut ps, &dirs, ms(0), GIT_WAIT, &counted(&n));
-        assert_eq!(n.load(SeqCst), 1, "two panes, one dir, one fetch");
-        c.facts.get_mut("/r/a").unwrap().due = ms(60_000); // only flips can refetch now
-        for (i, m) in [200, 400, 600, 800, 1000].into_iter().enumerate() {
-            let st = if i % 2 == 0 { State::Done } else { State::Running };
-            (ps[0].state, ps[1].state) = (st, st);
-            fill_git_at(&mut c, &mut ps, &dirs, ms(m), GIT_WAIT, &counted(&n));
-        }
-        assert_eq!(n.load(SeqCst), 1, "flips inside the gap fetched");
-        fill_git_at(&mut c, &mut ps, &dirs, ms(3000), GIT_WAIT, &counted(&n));
-        assert_eq!(n.load(SeqCst), 2, "the debounced flip is fetched once, at the gap");
-        fill_git_at(&mut c, &mut ps, &dirs, ms(3500), GIT_WAIT, &counted(&n));
-        assert_eq!(n.load(SeqCst), 2, "and not again");
-        ps[0].state = State::Error; // an entry older than the gap refetches at once
-        fill_git_at(&mut c, &mut ps, &dirs, ms(7000), GIT_WAIT, &counted(&n));
-        assert_eq!(n.load(SeqCst), 3);
-    }
-
-    /// #2363: the step in which [`gated`] holds a dir: its rev-parse, or its count.
-    #[derive(Clone, Copy)]
-    enum Hold {
-        Locate,
-        Count,
-    }
-
-    /// #2363: a fake scan that answers each path as [`fake`] does, except that
-    /// a dir under `/r/slow` waits in the step `hold` names until `go` sends
-    /// (or its sender is gone, or 30 s pass), and counts the rev-parses of each
-    /// path.
-    fn gated(hold: Hold, go: mpsc::Receiver<()>, calls: &Arc<Mutex<HashMap<String, usize>>>) -> GitScan {
-        let go = Mutex::new(go);
-        let wait = move |d: &str| {
-            if d.starts_with("/r/slow") {
-                let _ = go.lock().unwrap().recv_timeout(Duration::from_secs(30));
-            }
-        };
-        let calls = Arc::clone(calls);
-        let tally = move |d: &str| *calls.lock().unwrap().entry(d.to_string()).or_default() += 1;
-        match hold {
-            Hold::Locate => fake(
-                move |d: &str| {
-                    tally(d);
-                    wait(d);
-                },
-                |_: &str| {},
-            ),
-            Hold::Count => fake(tally, wait),
-        }
-    }
-
-    /// One [`fill_git_at`] on a thread of its own, so a read that waits on the slow
-    /// scan fails here instead of hanging the test: the cache and panes back, or a
-    /// panic past [`GIT_WAIT`] and a margin.
-    fn read_bounded(mut c: GitCache, mut ps: Vec<Pane>, dirs: &[String], now: Instant, scan: &GitScan) -> (GitCache, Vec<Pane>) {
-        let (tx, rx) = mpsc::channel();
-        let (dirs, scan) = (dirs.to_vec(), scan.clone());
-        std::thread::spawn(move || {
-            fill_git_at(&mut c, &mut ps, &dirs, now, GIT_WAIT, &scan);
-            let _ = tx.send((c, ps));
-        });
-        rx.recv_timeout(GIT_WAIT + Duration::from_millis(1500))
-            .expect("the read waited on the slow scan")
-    }
-
-    /// #2363: one slow dir holds up no read. The read ends near [`GIT_WAIT`], the
-    /// other dir has its facts, and the slow one, whose rev-parse hangs, has none
-    /// yet: no loc, and git slow. Once its scan lands, a later read has its
-    /// facts, and keeps them while a refresh of the dir outlives the wait.
-    #[test]
-    fn git_a_slow_scan_holds_up_no_read() {
-        let dirs = vec!["/r/fast".to_string(), "/r/slow".to_string()];
-        let ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
-        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
-        let scan = gated(Hold::Locate, go.1, &calls);
-        let (c, ps) = read_bounded(GitCache::default(), ps, &dirs, Instant::now(), &scan);
-        let got = |ps: &[Pane]| ps.iter().map(|p| (p.loc.clone(), p.pm.clone())).collect::<Vec<_>>();
-        let slow = (String::new(), fleet::GIT_SLOW.to_string());
-        assert_eq!(got(&ps), [("loc".into(), "clean".into()), slow]);
-        go.0.send(()).unwrap();
-        let (mut c, mut ps) = (c, ps);
-        for _ in 0..50 {
-            (c, ps) = read_bounded(c, ps, &dirs, Instant::now(), &scan);
-            if ps[1].pm != fleet::GIT_SLOW {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        assert_eq!(
-            (ps[1].loc.as_str(), ps[1].pm.as_str(), ps[1].root.as_str()),
-            ("loc", "clean", "/r/slow")
-        );
-        // a refresh that outlives the wait keeps the facts the dir had
-        c.facts.get_mut("/r/slow").unwrap().due = Instant::now();
-        let (_, ps) = read_bounded(c, ps, &dirs, Instant::now(), &scan);
-        let _ = go.0.send(());
-        assert_eq!(ps[1].pm, "clean", "a dir with facts keeps them while its refresh runs");
-    }
-
-    /// #2363: a read whose scans all land goes on at once, never waiting out
-    /// [`GIT_WAIT`]: ten reads that each scan three dirs take well under ten of it.
-    #[test]
-    fn git_a_read_ends_once_its_scans_land() {
-        let dirs: Vec<String> = (0..3).map(|i| format!("/r/{i}")).collect();
-        let mut ps: Vec<Pane> = (0..3).map(|i| pane(&format!("%{i}"), State::Running)).collect();
-        let (mut c, t0, n) = (GitCache::default(), Instant::now(), Arc::new(AtomicUsize::new(0)));
-        for s in 0..10 {
-            fill_git_at(&mut c, &mut ps, &dirs, t0 + GIT_TTL * 2 * s, GIT_WAIT, &counted(&n));
-        }
-        let took = t0.elapsed();
-        assert_eq!(n.load(SeqCst), 30, "each read scans the three dirs");
-        assert!(took < GIT_WAIT * 5, "ten reads took {took:?}");
-    }
-
-    /// #2363: while a dir's scan runs, a later read starts no second scan of it,
-    /// whether its rev-parse hangs or only its count, after its loc has landed.
-    #[test]
-    fn git_a_dir_in_flight_is_not_scanned_again() {
-        for (hold, loc) in [(Hold::Locate, ""), (Hold::Count, "loc")] {
-            let dirs = vec!["/r/slow".to_string()];
-            let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
-            let scan = gated(hold, go.1, &calls);
-            let ps = vec![pane("%1", State::Running)];
-            let t0 = Instant::now();
-            let (c, ps) = read_bounded(GitCache::default(), ps, &dirs, t0, &scan);
-            let (_, ps) = read_bounded(c, ps, &dirs, t0 + GIT_TTL * 2, &scan);
-            let n = calls.lock().unwrap().get("/r/slow").copied();
-            drop(go.0);
-            assert_eq!((n, ps[0].loc.as_str(), ps[0].pm.as_str()), (Some(1), loc, fleet::GIT_SLOW));
-        }
-    }
-
-    /// A dir whose count outlives the wait shows its repo and branch at once,
-    /// with git slow for its counts, and its root; its counts land at a later
-    /// read, and a refresh whose count outlives the wait keeps them, not the
-    /// loc that refresh found first.
-    #[test]
-    fn git_a_slow_count_shows_the_loc() {
-        let dirs = vec!["/r/fast".to_string(), "/r/slow".to_string()];
-        let ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
-        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
-        let scan = gated(Hold::Count, go.1, &calls);
-        let got = |ps: &[Pane]| ps.iter().map(|p| (p.loc.clone(), p.pm.clone(), p.root.clone())).collect::<Vec<_>>();
-        let row = |pm: &str, root: &str| ("loc".to_string(), pm.to_string(), root.to_string());
-        let (c, ps) = read_bounded(GitCache::default(), ps, &dirs, Instant::now(), &scan);
-        assert_eq!(got(&ps), [row("clean", "/r/fast"), row(fleet::GIT_SLOW, "/r/slow")]);
-        go.0.send(()).unwrap();
-        landed_mark(&c, "/r/slow");
-        let (mut c, ps) = read_bounded(c, ps, &dirs, Instant::now(), &scan);
-        assert_eq!(got(&ps)[1], row("clean", "/r/slow"));
-        c.facts.get_mut("/r/slow").unwrap().due = Instant::now();
-        let (_, ps) = read_bounded(c, ps, &dirs, Instant::now(), &scan);
-        drop(go.0);
-        assert_eq!(got(&ps)[1], row("clean", "/r/slow"), "a refresh's loc does not replace the counts");
-    }
-
-    /// The board's read waits for no scan: a dir whose scan runs reads blank
-    /// ([`fleet::GIT_PENDING`]) at once, with no loc while its rev-parse runs.
-    #[test]
-    fn git_a_read_that_does_not_wait_marks_a_young_scan_pending() {
-        let dirs = vec!["/r/slow".to_string()];
-        let mut ps = vec![pane("%1", State::Running)];
-        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
-        let scan = gated(Hold::Locate, go.1, &calls);
-        let (mut c, t0) = (GitCache::default(), Instant::now());
-        fill_git_at(&mut c, &mut ps, &dirs, t0, Duration::ZERO, &scan);
-        let took = t0.elapsed();
-        drop(go.0);
-        assert!(took < GIT_WAIT / 2, "the read waited {took:?}");
-        assert_eq!((ps[0].loc.as_str(), ps[0].pm.as_str()), ("", fleet::GIT_PENDING));
-    }
-
-    /// Once its scan is [`GIT_WAIT`] old on the real clock, whatever `now` the
-    /// reads are given, the dir reads git slow, with its repo and branch as its
-    /// rev-parse answered.
-    #[test]
-    fn git_a_pending_scan_reads_git_slow_past_the_wait() {
-        let dirs = vec!["/r/slow".to_string()];
-        let mut ps = vec![pane("%1", State::Running)];
-        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
-        let scan = gated(Hold::Count, go.1, &calls);
-        let (mut c, t0) = (GitCache::default(), Instant::now());
-        fill_git_at(&mut c, &mut ps, &dirs, t0, Duration::ZERO, &scan);
-        assert_eq!(ps[0].pm, fleet::GIT_PENDING);
-        std::thread::sleep(GIT_WAIT + Duration::from_millis(100));
-        fill_git_at(&mut c, &mut ps, &dirs, t0, Duration::ZERO, &scan);
-        drop(go.0);
-        let got = (ps[0].loc.as_str(), ps[0].pm.as_str(), ps[0].root.as_str());
-        assert_eq!(got, ("loc", fleet::GIT_SLOW, "/r/slow"));
-    }
-
-    /// Every rev-parse runs before any count: with every worker held in a count,
-    /// one dir more still gets its loc in the same read.
-    #[test]
-    fn git_every_loc_lands_before_a_count_holds_a_worker() {
-        let mut dirs: Vec<String> = (0..fleet::PARALLEL).map(|i| format!("/r/slow{i}")).collect();
-        dirs.push("/r/z".into());
-        let ps: Vec<Pane> = dirs.iter().map(|d| pane(d, State::Running)).collect();
-        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
-        let scan = gated(Hold::Count, go.1, &calls);
-        let (_, ps) = read_bounded(GitCache::default(), ps, &dirs, Instant::now(), &scan);
-        drop(go.0);
-        let locs: Vec<&str> = ps.iter().map(|p| p.loc.as_str()).collect();
-        assert_eq!(locs, vec!["loc"; dirs.len()]);
-    }
-
-    /// A dir met for the first time keeps the spread first life (2 s to
-    /// [`GIT_TTL`]) when its counts land at a later read than its loc.
-    #[test]
-    fn git_counts_after_a_loc_get_a_first_life() {
-        let dirs: Vec<String> = (0..5).map(|i| format!("/r/slow{i}")).collect();
-        let ps: Vec<Pane> = dirs.iter().map(|d| pane(d, State::Running)).collect();
-        let (go, calls) = (mpsc::channel(), Arc::new(Mutex::new(HashMap::new())));
-        let scan = gated(Hold::Count, go.1, &calls);
-        let t0 = Instant::now();
-        let (c, ps) = read_bounded(GitCache::default(), ps, &dirs, t0, &scan);
-        assert!(dirs.iter().all(|d| !c.facts[d].counted), "the counts were held");
-        drop(go.0);
-        dirs.iter().for_each(|d| landed_mark(&c, d));
-        let (c, _) = read_bounded(c, ps, &dirs, t0, &scan);
-        let lives: Vec<Duration> = dirs.iter().map(|d| c.facts[d].due - c.facts[d].at).collect();
-        assert!(dirs.iter().all(|d| c.facts[d].counted), "the counts landed");
-        assert!(lives.iter().any(|l| *l < GIT_TTL), "no spread: {lives:?}");
-    }
-
-    /// A dir is scanned again [`GIT_SCAN_K`] times as long as its scan took,
-    /// never sooner than [`GIT_TTL`] and never later than [`GIT_TTL_MAX`].
-    #[test]
-    fn git_life_stretches_with_the_scan_and_is_capped() {
-        let ms = Duration::from_millis;
-        let lives = [10, 2_500, 4_500, 10_000].map(|m| git_life(ms(m)));
-        assert_eq!(lives, [GIT_TTL, GIT_TTL, ms(18_000), GIT_TTL_MAX]);
-    }
-
-    /// A fake scan that answers each path as [`fake`] does, except that `/r/slow`
-    /// takes 3 s in the step `hold` names, and counts the rev-parses of each path.
-    fn sleepy(hold: Hold, calls: &Arc<Mutex<HashMap<String, usize>>>) -> GitScan {
-        let calls = Arc::clone(calls);
-        let nap = move |d: &str| {
-            if d == "/r/slow" {
-                std::thread::sleep(Duration::from_secs(3));
-            }
-        };
-        let tally = move |d: &str| *calls.lock().unwrap().entry(d.to_string()).or_default() += 1;
-        match hold {
-            Hold::Locate => fake(
-                move |d: &str| {
-                    tally(d);
-                    nap(d);
-                },
-                |_: &str| {},
-            ),
-            Hold::Count => fake(tally, nap),
-        }
-    }
-
-    /// Waits until the whole scan of `d` has landed, not only its loc, at most 10 s.
-    fn landed_mark(c: &GitCache, d: &str) {
-        let (lock, cv) = &*c.landed;
-        let (g, t) = cv
-            .wait_timeout_while(lock.lock().unwrap(), Duration::from_secs(10), |m| {
-                !matches!(m.get(d), Some(fleet::Landing::Done(..)))
-            })
-            .unwrap();
-        drop(g);
-        assert!(!t.timed_out(), "the scan of {d} never landed");
-    }
-
-    /// A dir whose count took 3 s is scanned again 12 s after it landed, not 10;
-    /// a quick dir scanned in the same read is back at 10 s, as its own scan
-    /// is what counts, and the slow one is back before 20 s.
-    #[test]
-    fn git_a_slow_scan_comes_back_later() {
-        slow_scan_comes_back_later(Hold::Count);
-    }
-
-    /// The same for a dir whose rev-parse took the 3 s: the time a scan
-    /// carries is its rev-parse plus its count.
-    #[test]
-    fn git_a_slow_rev_parse_comes_back_later() {
-        slow_scan_comes_back_later(Hold::Locate);
-    }
-
-    /// [`git_a_slow_scan_comes_back_later`] with `/r/slow` slow in the step `hold` names.
-    fn slow_scan_comes_back_later(hold: Hold) {
-        let dirs = vec!["/r/fast".to_string(), "/r/slow".to_string()];
-        let ps = vec![pane("%1", State::Running), pane("%2", State::Running)];
-        let calls = Arc::new(Mutex::new(HashMap::new()));
-        let scan = sleepy(hold, &calls);
-        let count = |d: &str| calls.lock().unwrap().get(d).copied().unwrap_or(0);
-        let t0 = Instant::now();
-        // first sight of both: fast lands in the read, slow at a later one
-        let (c, ps) = read_bounded(GitCache::default(), ps, &dirs, t0, &scan);
-        landed_mark(&c, "/r/slow");
-        let (mut c, ps) = read_bounded(c, ps, &dirs, t0, &scan);
-        // both refetched in one read: these lives are the ones under test
-        let t1 = t0 + Duration::from_millis(1);
-        dirs.iter().for_each(|d| c.facts.get_mut(d).unwrap().due = t1);
-        let (c, ps) = read_bounded(c, ps, &dirs, t1, &scan);
-        landed_mark(&c, "/r/slow");
-        let (c, ps) = read_bounded(c, ps, &dirs, t1, &scan);
-        assert_eq!((count("/r/fast"), count("/r/slow")), (2, 2));
-        let (c, ps) = read_bounded(c, ps, &dirs, t1 + Duration::from_secs(11), &scan);
-        assert_eq!((count("/r/fast"), count("/r/slow")), (3, 2), "at 11 s: fast again, slow not yet");
-        let (c, _) = read_bounded(c, ps, &dirs, t1 + GIT_TTL * 2, &scan);
-        assert_eq!(count("/r/slow"), 3, "the slow dir is back by 20 s");
-        landed_mark(&c, "/r/slow");
-    }
-
-    /// A fake `/proc`: `kids` maps pid to one `children` string per task.
-    fn fake_proc(kids: &[(&str, &[&str])]) -> std::path::PathBuf {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static N: AtomicUsize = AtomicUsize::new(0);
-        let root = std::env::temp_dir().join(format!("cockpit-proc-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        std::fs::create_dir_all(root.join("self/task")).unwrap();
-        for (pid, tasks) in kids {
-            for (i, c) in tasks.iter().enumerate() {
-                let d = root
-                    .join(pid)
-                    .join("task")
-                    .join(format!("{}", pid.parse::<u32>().unwrap() + i as u32));
-                std::fs::create_dir_all(&d).unwrap();
-                std::fs::write(d.join("children"), c).unwrap();
-            }
-        }
-        root
-    }
-
-    fn pids(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
-        let r = proc_tree(root, pid);
-        std::fs::remove_dir_all(root).unwrap();
-        r
-    }
-
-    #[test]
-    fn proc_tree_reaches_a_grandchild() {
-        let r = fake_proc(&[("10", &["11 12 "]), ("11", &["13 "]), ("12", &[""]), ("13", &[""])]);
-        let mut got = pids(&r, "10").unwrap();
-        got.sort();
-        assert_eq!(got, ["10", "11", "12", "13"]);
-    }
-
-    #[test]
-    fn proc_tree_reaches_the_children_of_every_thread() {
-        let r = fake_proc(&[("10", &["11 ", "12 "]), ("11", &[""]), ("12", &[""])]);
-        let mut got = pids(&r, "10").unwrap();
-        got.sort();
-        assert_eq!(got, ["10", "11", "12"]);
-    }
-
-    #[test]
-    fn proc_tree_orders_like_tree() {
-        let r = fake_proc(&[
-            ("10", &["11 12 "]),
-            ("11", &["13 14 "]),
-            ("12", &[""]),
-            ("13", &[""]),
-            ("14", &[""]),
-        ]);
-        let mut t = Procs::default();
-        t.kids.insert("10".into(), vec!["11".into(), "12".into()]);
-        t.kids.insert("11".into(), vec!["13".into(), "14".into()]);
-        assert_eq!(pids(&r, "10").unwrap(), tree("10", &t));
-    }
-
-    #[test]
-    fn proc_tree_lists_siblings_by_pid_as_ps_does() {
-        let r = fake_proc(&[("10", &["13 11 12 "]), ("11", &[""]), ("12", &[""]), ("13", &[""])]);
-        let mut t = Procs::default();
-        t.kids.insert("10".into(), vec!["11".into(), "12".into(), "13".into()]);
-        assert_eq!(pids(&r, "10").unwrap(), tree("10", &t));
-    }
-
-    #[test]
-    fn proc_tree_survives_a_cycle() {
-        let r = fake_proc(&[("10", &["11 "]), ("11", &["10 "])]);
-        assert_eq!(pids(&r, "10").unwrap(), ["10", "11"]);
-    }
-
-    #[test]
-    fn proc_tree_stops_at_the_depth_cap() {
-        let chain: Vec<(String, String)> = (0..MAX_DEPTH + 3).map(|i| ((10 + i).to_string(), format!("{} ", 11 + i))).collect();
-        let kids: Vec<(&str, Vec<&str>)> = chain.iter().map(|(p, c)| (p.as_str(), vec![c.as_str()])).collect();
-        let kids: Vec<(&str, &[&str])> = kids.iter().map(|(p, c)| (*p, c.as_slice())).collect();
-        let r = fake_proc(&kids);
-        assert_eq!(pids(&r, "10").unwrap().len(), MAX_DEPTH + 1);
-    }
-
-    #[test]
-    fn proc_tree_is_none_without_a_children_file() {
-        let r = fake_proc(&[("10", &["11 "])]);
-        std::fs::create_dir_all(r.join("11/task/11")).unwrap();
-        assert_eq!(pids(&r, "10"), None);
-    }
-
-    #[test]
-    fn proc_tree_is_none_when_the_pane_pid_is_gone() {
-        assert_eq!(pids(&fake_proc(&[]), "10"), None);
-    }
-
-    #[test]
-    fn proc_tree_is_none_without_a_proc() {
-        assert_eq!(proc_tree(std::path::Path::new("/nonexistent-proc"), "1"), None);
-    }
-
-    #[test]
-    fn comm_norm_matches_what_procs_stored() {
-        for (raw, want) in [
-            ("claude", "claude"),
-            ("-Bash", "bash"),
-            ("/usr/bin/Node", "node"),
-            ("2.1.318", "2.1.318"),
-            ("a  b", "a b"),
-        ] {
-            assert_eq!(comm_norm(raw), want, "{raw}");
-        }
-        // agentish("claude") reads the tmux agent list, so only the pure half is pinned here
-        assert!(version_shaped(&comm_norm("2.1.318\n")) && !version_shaped(&comm_norm("bash\n")));
-    }
-
-    /// #2711: a pane runs an agent when the glob field read 1, or its command is version-shaped
-    /// after the leading dashes and the path go, whatever the glob read.
-    #[test]
-    fn a_pane_runs_an_agent_by_its_glob_field_or_a_version_shaped_command() {
-        for (glob, cmd, want) in [
-            ("1", "claude", true),
-            ("1", "bash", true),
-            ("0", "2.1.246", true),
-            ("0", "-/opt/c/2_1_246", true),
-            ("", "2.1.246", true),
-            ("0", "claude", false),
-            ("", "claude", false),
-            ("0", "2.1", false),
-            ("0", "v2.1.246", false),
-        ] {
-            assert_eq!(runs_agent(glob, cmd), want, "{glob:?} {cmd:?}");
-        }
-        assert!(no_agent().contains(GLOB_FIELD));
-    }
-
-    /// #508: an `@cockpit_agents` entry matches the command in any case, both sides folded.
-    #[test]
-    fn glob_entries_match_in_any_case() {
-        let g = "|Cursor|OpenCode|claude|";
-        for (cmd, want) in [
-            ("cursor", true),   // a leading capital in the entry
-            ("opencode", true), // a mixed-case entry
-            ("OPENCODE", true),
-            ("CLAUDE", true), // an upper-case command, a lower-case entry
-            ("open", false),  // a part of an entry is not one
-            ("bash", false),
-            ("", false),
-        ] {
-            assert_eq!(glob_has(g, cmd), want, "{cmd:?}");
-        }
-        assert!(!glob_has("", "claude"), "an empty glob holds nothing");
-    }
-
-    /// #508: a hand-set glob reads as tmux reads it, `#{m/i:*|cmd|*,glob}`. Each `want` is
-    /// what a private tmux 3.8 printed for that pair under a UTF-8 locale.
-    #[test]
-    fn glob_matches_as_tmux_m_i_does() {
-        let rows = [
-            ("claude", "claude", false),      // no bars: no entry
-            ("claude|codex", "codex", false), // the last entry needs its closing bar
-            ("|claude", "claude", false),
-            ("||claude|", "claude", true), // an empty entry is harmless
-            ("|über|", "ÜBER", true),      // non-ASCII folds too
-            ("|ǆ|", "ǅ", true),            // a title-case letter
-        ];
-        // every row that differs, so one red run names them all
-        let wrong: Vec<_> = rows.iter().filter(|(g, c, w)| glob_has(g, c) != *w).collect();
-        assert!(wrong.is_empty(), "differs from tmux: {wrong:?}");
-    }
-
-    /// Kills the child on drop, so a failed assert cannot leave it running.
-    struct Reap(std::process::Child);
-    impl Drop for Reap {
-        fn drop(&mut self) {
-            let _ = Command::new("pkill").args(["-KILL", "-P", &self.0.id().to_string()]).status();
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    /// How often `lineage_on_the_real_proc_matches_ps` looks for the child.
-    const LINEAGE_POLLS: usize = 300;
-
-    /// A child named past 15 chars: the walk and `ps` agree on pids and on the
-    /// truncated name.
-    #[test]
-    fn lineage_on_the_real_proc_matches_ps() {
-        let dir = std::env::temp_dir().join(format!("cockpit-lin-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let py = Command::new("sh").args(["-c", "command -v python3"]).output().unwrap().stdout;
-        let long = dir.join("claude-with-a-very-long-name");
-        std::os::unix::fs::symlink(String::from_utf8(py).unwrap().trim(), &long).unwrap();
-        // The path is the shell's `$0`, quoted, never part of the script: a
-        // space in TMPDIR once split it, and the shell exited at once (#911).
-        let cmd = "\"$0\" -c 'import time; time.sleep(30)' & wait";
-        let sh = Reap(Command::new("sh").arg("-c").arg(cmd).arg(&long).spawn().unwrap());
-        let pid = sh.0.id().to_string();
-        // Polled to a count, 3 s of pauses at most: a child that never shows
-        // fails the test, where an unbounded loop hung it (#911).
-        let mut t = procs();
-        for _ in 0..LINEAGE_POLLS {
-            if tree(&pid, &t).len() >= 2 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-            t = procs();
-        }
-        let seen = tree(&pid, &t);
-        let want: Vec<_> = seen.iter().map(|p| (p.clone(), t.comm[p].clone())).collect();
-        let got = lineage(&pid, &mut None);
-        // read first, removed before any assert: a red run leaves no directory
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(seen.len() >= 2, "sh {pid} showed no child in {LINEAGE_POLLS} polls: {seen:?}");
-        assert_eq!(got, want);
-        assert_eq!(want[1].1.len(), 15);
-    }
-
-    #[test]
-    fn split_tmux_argv_unset_is_tmux_as_a_utf8_client() {
-        assert_eq!(split_tmux_argv(None), ["tmux", "-u"]);
-    }
-
-    #[test]
-    fn split_tmux_argv_splits_a_socket_flag_into_words() {
-        assert_eq!(split_tmux_argv(Some("tmux -L sock")), ["tmux", "-L", "sock", "-u"]);
-    }
-
-    /// A blank COCKPIT_TMUX names no program, so `tmux()` fails to spawn and
-    /// reaches no server. It must not fall back to plain `tmux` (#757 row 21).
-    #[test]
-    fn split_tmux_argv_blank_names_no_program() {
-        for blank in ["", " ", " \t", "\n"] {
-            assert!(split_tmux_argv(Some(blank)).is_empty(), "{blank:?}");
-        }
-    }
-
-    /// The other half of a blank COCKPIT_TMUX: `tmux()` on an empty argv spawns
-    /// nothing and returns `None`, never plain `tmux` (#757 row 21). The control
-    /// runs `echo`, not tmux, so it needs no tmux installed and reaches no server.
-    #[test]
-    fn tmux_on_an_empty_argv_spawns_nothing() {
-        assert_eq!(tmux_on(&[], &["-V"]), Err(TmuxError::Unreachable));
-        assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
-    }
-
-    /// Pins the limit docs/reference/options.md's COCKPIT_TMUX row states (#757 row 20).
-    /// Delete or flip this test when a quoting syntax lands.
-    #[test]
-    fn known_limit_a_spaced_path_is_split_delete_when_quoting_lands() {
-        assert_eq!(split_tmux_argv(Some("/opt/my tmux/tmux")), ["/opt/my", "tmux/tmux", "-u"]);
-    }
-
-    /// The same limit: quotes are not a syntax, so they stay in the words.
-    #[test]
-    fn known_limit_quotes_do_not_group_words_delete_when_quoting_lands() {
-        let got = split_tmux_argv(Some("\"/opt/my tmux/tmux\""));
-        assert_eq!(got, ["\"/opt/my", "tmux/tmux\"", "-u"]);
-    }
-
-    /// #1575: a pane's row carries the session it publishes, Field::Sess, empty for the sentinel.
-    #[test]
-    fn pane_dir_carries_the_session_the_pane_publishes() {
-        let dir = std::env::temp_dir().display().to_string();
-        let mut f = ["-"; FIELDS_N];
-        // a hooks' pane whose declared folder holds: an agent's by @panestate, with no tree walked,
-        // and its transcript looked for under no root
-        let uuid = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
-        (
-            f[Field::Id.i()],
-            f[Field::State.i()],
-            f[Field::Sess.i()],
-            f[Field::Path.i()],
-            f[Field::Dir.i()],
-            f[Field::Cwd.i()],
-        ) = ("%5", "idle", uuid, "/no/cwd", dir.as_str(), "");
-        let want = PaneDir {
-            id: "%5".into(),
-            agent: true,
-            dir: dir.clone(),
-            session: uuid.into(),
-            label: None,
-        };
-        // the label is row_label's, whose rows are below
-        assert_eq!(pane_dir(&f, &[], &mut None).map(|p| PaneDir { label: None, ..p }), Some(want));
-        f[Field::Sess.i()] = "-";
-        assert_eq!(pane_dir(&f, &[], &mut None).map(|p| p.session), Some(String::new()));
-        assert_eq!(pane_dir(&f[..FIELDS_N - 1], &[], &mut None), None);
-    }
-
-    /// #2683: a row's label names a pane that is no agent's by its session:window, its role and its
-    /// window's name, an agent's by its own name, and is none while the agent list is unread.
-    #[test]
-    fn row_label_names_the_pane_by_its_row_and_none_while_the_agent_list_is_unread() {
-        let mut f = ["-"; FIELDS_N];
-        (f[Field::Wher.i()], f[Field::Name.i()], f[Field::Role.i()]) = ("t:1", "w\tx", "lead");
-        let window = Label {
-            wher: "t:1".into(),
-            role: "lead".into(),
-            title: "w x".into(),
-        };
-        assert_eq!(row_label(&f, None, Ok(())), Ok(window));
-        let agent = Pane {
-            wher: "t:1".into(),
-            agent_name: "fixer".into(),
-            name: "w".into(),
-            ..Default::default()
-        };
-        assert_eq!(row_label(&f, Some(&agent), Ok(())).map(|l| l.title), Ok("fixer".into()));
-        assert_eq!(row_label(&f, Some(&agent), Err("unread")), Err(NoLabel::ListUnread));
-        assert_eq!(row_label(&f, None, Err("unread")), Err(NoLabel::ListUnread));
-    }
-
-    /// #1691: a layout save's row. The session and window off Field::Wher, the window's name and
-    /// layout, the pane's index (Field::PaneIndex), the name as the board cleans it; the folder
-    /// only whole (mark Field::PathOdd), the config dir only as the hooks recorded it for the
-    /// pane's session (a session id, Field::Sess, and not @cockpit_cfg_unseen, Field::CfgUnseen),
-    /// whatever @panestate (Field::State) says (#2003); the folder the session started in
-    /// (Field::ResumeDir), none when empty; what runs by the window kind, ssh alone of its ssh-like
-    /// ones.
-    #[test]
-    fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
-        let mut f = ["-"; FIELDS_N];
-        (
-            f[Field::Id.i()],
-            f[Field::Wher.i()],
-            f[Field::Name.i()],
-            f[Field::Cmd.i()],
-            f[Field::Path.i()],
-            f[Field::Pid.i()],
-        ) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
-        (
-            f[Field::Role.i()],
-            f[Field::Cfg.i()],
-            f[Field::CfgUnseen.i()],
-            f[Field::PaneIndex.i()],
-            f[Field::Layout.i()],
-            f[Field::PathOdd.i()],
-            f[Field::AutoRename.i()],
-            f[Field::ResumeDir.i()],
-        ) = (" lead\u{7} ", "/c", "", "2", "lay", "0", "1", "/s");
-        let p = layout_pane(&f, &mut None).unwrap();
-        assert!(p.auto_name, "tmux names the window");
-        let place = (p.session.as_str(), p.window, p.window_name.as_str(), p.pane, p.layout.as_str());
-        assert_eq!(place, ("dev", 3, "api", 2, "lay"));
-        assert_eq!((p.cwd.as_deref(), p.role.as_str(), &p.runs), (Some("/w"), "lead", &Runs::Other));
-        assert_eq!(p.resume_dir.as_deref(), Some("/s"));
-        f[Field::ResumeDir.i()] = "";
-        assert_eq!(layout_pane(&f, &mut None).unwrap().resume_dir, None, "no start folder recorded");
-        let cfg = |f: &[&str]| layout_pane(f, &mut None).unwrap().cfg;
-        assert_eq!(cfg(&f), None, "no session id");
-        f[Field::State.i()] = "idle";
-        assert_eq!(cfg(&f), None, "no session id, though @panestate is set");
-        f[Field::Sess.i()] = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
-        assert_eq!(cfg(&f).as_deref(), Some("/c"));
-        // #2003: agent-state unsets @panestate while the session lives on, and the dir stays
-        f[Field::State.i()] = "-";
-        assert_eq!(cfg(&f).as_deref(), Some("/c"), "@panestate unset");
-        f[Field::CfgUnseen.i()] = "1";
-        assert_eq!(cfg(&f), None, "marked unseen");
-        (f[Field::State.i()], f[Field::Cfg.i()], f[Field::CfgUnseen.i()]) = ("idle", "", "");
-        assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
-        f[Field::CfgUnseen.i()] = "1";
-        assert_eq!(cfg(&f), None, "marked unseen, @panestate set");
-        f[Field::Path.i()] = "";
-        assert_eq!(layout_pane(&f, &mut None).unwrap().cwd, None, "#2689: a folder tmux could not read");
-        f[Field::Path.i()] = "/w";
-        f[Field::PathOdd.i()] = "1";
-        assert_eq!(layout_pane(&f, &mut None).unwrap().cwd, None, "a folder the read spaced");
-        // no /proc/999999999: no argv to read
-        f[Field::Cmd.i()] = "claude";
-        assert_eq!(layout_pane(&f, &mut None).unwrap().runs, Runs::Claude(None));
-        f[Field::Cmd.i()] = "ssh";
-        assert_eq!(layout_pane(&f, &mut None).unwrap().runs, Runs::Ssh(None));
-        // the panel's other ssh-like commands are no ssh to a save (#1691)
-        for other in ["mosh-client", "autossh", "coder"] {
-            f[Field::Cmd.i()] = other;
-            assert_eq!(layout_pane(&f, &mut None).unwrap().runs, Runs::Other, "{other}");
-        }
-        f[Field::AutoRename.i()] = "0";
-        assert!(!layout_pane(&f, &mut None).unwrap().auto_name, "a name set by hand");
-        f[Field::AutoRename.i()] = "-";
-        assert_eq!(layout_pane(&f, &mut None), None, "no flag of tmux's");
-        f[Field::AutoRename.i()] = "1";
-        assert_eq!(layout_pane(&f[..FIELDS_N - 1], &mut None), None);
-        let mut more = f.to_vec();
-        more.push("-");
-        assert_eq!(layout_pane(&more, &mut None), None, "a field more moves every later one");
-        f[Field::PaneIndex.i()] = "x";
-        assert_eq!(layout_pane(&f, &mut None), None, "no pane index");
-        (f[Field::PaneIndex.i()], f[Field::Id.i()]) = ("2", "7");
-        assert_eq!(layout_pane(&f, &mut None), None, "no pane id");
-    }
-
-    /// #1996: the hooks' mark names its cause, `1` for the env scrub and `bad` for a control
-    /// character, and each says the dir is not known.
-    #[test]
-    fn cfg_unseen_reads_each_cause() {
-        assert!(cfg_unseen("1") && cfg_unseen("bad"));
-        assert!(!cfg_unseen(""));
-    }
-
-    /// #2039: the dir is the session's only for a session id, the hooks' lowercase UUID. A
-    /// `@cockpit_session` set by hand to anything else holds no session, so the layout save and the
-    /// board's `o` get no dir for it.
-    #[test]
-    fn session_cfg_gives_a_dir_for_a_session_id_alone() {
-        let id = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
-        assert_eq!(session_cfg(id, "", "/c"), Some("/c"));
-        for not in ["s1", "x", "3F2A9C0D-1E4B-4A67-8C9D-0E1F2A3B4C5D"] {
-            assert_eq!(session_cfg(not, "", "/c"), None, "{not:?}");
-        }
-    }
 
     /// #2673: the restart auto mode sends runs only on a whole `0` of the draft mark that names the
     /// pane's claude, while that claude's turn is over, its arguments quoted for tmux's parse of the
@@ -5219,624 +4506,12 @@ mod tests {
             "-F",
             "-t",
             "%5",
-            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{||:#{==:#{@panestate},done},#{==:#{@panestate},error}}},1,0}",
+            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
             "'respawn-pane' '-k' '-t' '%5' '-c' '/w/a##b'\\''c;' 'run it' ; 'set-option' '-pqu' '-t' '%5' '@cockpit_draft'",
             "display-message -p -l cockpit-draft-left",
         ]
         .map(String::from);
-        assert_eq!(when_no_draft("%5", &args), want);
+        assert_eq!(when_no_draft("%5", &args, None), Some(want.to_vec()));
         assert!(CLAUDE_RECORD.contains(&DRAFT) && MOD_RECORD.contains(&DRAFT) && !BILL.contains(&DRAFT));
-    }
-
-    /// #1604: `f` as tmux reads it once [`forget_claude`] has unset [`CLAUDE_RECORD`]: each FIELDS
-    /// field that reads one of those options reads as unset, `-` where the field gives that.
-    fn forgotten(f: &[&str]) -> Vec<String> {
-        let fields: Vec<&str> = FIELDS.split("\u{1f}#").collect();
-        assert_eq!((fields.len(), f.len()), (FIELDS_N, FIELDS_N));
-        let unset = |field: &str| {
-            if field.trim_start_matches('#').starts_with("{?#{@") {
-                "-"
-            } else {
-                ""
-            }
-        };
-        f.iter()
-            .zip(fields)
-            .map(|(&v, field)| {
-                let gone = CLAUDE_RECORD.iter().any(|o| field.contains(&format!("{{{o}}}")));
-                if gone { unset(field) } else { v }.to_string()
-            })
-            .collect()
-    }
-
-    /// #1604: a pane whose claude `accounts switch` restarted, between the switch and the new
-    /// claude's first hook. The layout save records no config dir for it, where the old session's
-    /// id would give the old dir, or Claude Code's default for an unset one. The tile names no
-    /// account, where the old state would name one.
-    #[test]
-    fn a_restarted_pane_names_no_account_and_saves_no_dir_until_its_hooks_run() {
-        let id = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
-        let listed = vec![("main".to_string(), std::path::PathBuf::from("/h/.claude"))];
-        let mut f = vec![""; FIELDS_N];
-        (f[Field::Cmd.i()], f[Field::State.i()], f[Field::Sess.i()], f[Field::Cfg.i()]) = ("claude", "done", id, "/h/.claude-2");
-        let after = forgotten(&f);
-        let after: Vec<&str> = after.iter().map(String::as_str).collect();
-        assert_eq!(
-            session_cfg(f[Field::Sess.i()], f[Field::CfgUnseen.i()], f[Field::Cfg.i()]),
-            Some("/h/.claude-2"),
-            "the old session's dir"
-        );
-        assert_eq!(
-            session_cfg(after[Field::Sess.i()], after[Field::CfgUnseen.i()], after[Field::Cfg.i()]),
-            None,
-            "no dir once forgotten"
-        );
-        f[Field::CfgUnseen.i()] = "1";
-        assert_eq!(
-            account_of(&f, &listed).as_deref(),
-            Some(accounts::UNSEEN),
-            "the old state names one"
-        );
-        let after = forgotten(&f);
-        let after: Vec<&str> = after.iter().map(String::as_str).collect();
-        assert_eq!(account_of(&after, &listed), None, "none once forgotten");
-    }
-
-    /// #1817: a pane whose bill names an account is named by the bill, the account that pays, and
-    /// its login stays what its hooks saw. Once forgotten, the bill goes with the claude.
-    #[test]
-    fn a_bill_names_the_account_that_pays() {
-        let listed = vec![
-            ("main".to_string(), std::path::PathBuf::from("/h/.claude")),
-            ("2".to_string(), "/h/.claude-2".into()),
-        ];
-        let mut f = vec!["-"; FIELDS_N];
-        (f[Field::Cmd.i()], f[Field::State.i()], f[Field::CfgUnseen.i()]) = ("claude", "done", "1");
-        assert_eq!(account_of(&f, &listed).as_deref(), Some(accounts::UNSEEN), "no bill: the login");
-        f[Field::Bill.i()] = "2";
-        assert_eq!(account_of(&f, &listed).as_deref(), Some("2"), "the bill");
-        assert_eq!(login_of(&f, &listed).as_deref(), Some(accounts::UNSEEN), "the login stays");
-        let after = forgotten(&f);
-        assert_eq!(after[Field::Bill.i()], "", "the bill is forgotten with the claude");
-    }
-
-    /// #1817: a bill that names no account names none, as the board cannot tell which one pays.
-    #[test]
-    fn a_bill_that_names_no_account_names_none() {
-        let listed = vec![("main".to_string(), std::path::PathBuf::from("/h/.claude"))];
-        assert_eq!(billed("main".into(), "", &listed).as_deref(), Some("main"));
-        assert_eq!(billed("main".into(), "9", &listed), None);
-    }
-
-    /// #1691: an argv is Claude Code's only when the job's comm is, by Claude Code's own rule. It is
-    /// kept whole, an empty last argument included. One that is cut, that changed while the comm
-    /// was read, that names no program, or whose second word is empty, as a title leaves it, is
-    /// not read, and never an empty list.
-    #[test]
-    fn a_claude_argv_is_whole_read_the_same_twice_and_under_claudes_own_name() {
-        let line = "claude\0--tools\0\0";
-        let argv = Some(["claude", "--tools", ""].map(String::from).to_vec());
-        for comm in ["claude\n", "2.1.318\n"] {
-            assert_eq!(claude_argv_of(line, comm, line), argv, "{comm:?}");
-        }
-        for comm in ["codex\n", "sleep\n", ""] {
-            assert_eq!(claude_argv_of(line, comm, line), None, "{comm:?}");
-        }
-        assert_eq!(claude_argv_of(line, "claude\n", "claude\0"), None, "another argv after the comm");
-        for none in ["", "\0", "\0--add-dir\0/d\0"] {
-            assert_eq!(claude_argv_of(none, "claude\n", none), None, "{none:?}");
-        }
-        for titled in ["claude\0\0", "claude\0\0\0\0", "claude\0\0--add-dir\0/d\0"] {
-            assert_eq!(claude_argv_of(titled, "claude\n", titled), None, "{titled:?}");
-        }
-        let bare = Some(vec!["claude".to_string()]);
-        assert_eq!(claude_argv_of("claude\0", "claude\n", "claude\0"), bare, "no arguments");
-        let later = "claude\0--tools\0\0--add-dir\0/d\0";
-        let argv = Some(["claude", "--tools", "", "--add-dir", "/d"].map(String::from).to_vec());
-        assert_eq!(claude_argv_of(later, "claude\n", later), argv);
-        let long = |n: usize| format!("claude\0{}\0", "x".repeat(n - 8));
-        let max = CMDLINE_MAX as usize;
-        assert_eq!(claude_argv_of(&long(max), "claude\n", &long(max)), None, "cut");
-        assert!(claude_argv_of(&long(max - 1), "claude\n", &long(max - 1)).is_some());
-    }
-
-    /// #1691: the cmdline is read before the comm and again after it. One that changed in between
-    /// is no argv, whichever of the two has the flags, and neither is one with a read that failed.
-    #[test]
-    fn a_claude_argv_that_changes_around_the_comm_is_not_read() {
-        let read = |files: [Option<&str>; 3]| {
-            let (mut files, mut names) = (files.into_iter(), Vec::new());
-            let argv = claude_argv_by(|name, _| {
-                names.push(name.to_string());
-                files.next().flatten().map(String::from)
-            });
-            (argv, names.join(" "))
-        };
-        let (with, without, comm) = (Some("claude\0--add-dir\0/d\0"), Some("claude\0"), Some("2.1.318\n"));
-        let argv = ["claude", "--add-dir", "/d"].map(String::from).to_vec();
-        let all = "cmdline comm cmdline".to_string();
-        assert_eq!(read([with, comm, with]), (Some(argv), all.clone()));
-        assert_eq!(read([with, comm, without]), (None, all.clone()));
-        assert_eq!(read([without, comm, with]), (None, all.clone()));
-        assert_eq!(read([with, comm, None]), (None, all));
-        assert_eq!(read([with, None, with]), (None, "cmdline comm".to_string()));
-        assert_eq!(read([None, comm, with]), (None, "cmdline".to_string()));
-    }
-
-    /// #1691: each of the two cmdline reads is given the limit by which a cut argv is told. With
-    /// a smaller one, a long argv would be cut the same way twice, count as whole and lose its
-    /// later flags with no reason (#1797).
-    #[test]
-    fn each_cmdline_read_of_a_claude_argv_is_given_the_whole_limit() {
-        let mut limits = Vec::new();
-        let argv = claude_argv_by(|name, max| {
-            limits.push((name.to_string(), max));
-            Some(if name == "comm" { "claude\n" } else { "claude\0" }.to_string())
-        });
-        assert_eq!(argv, Some(vec!["claude".to_string()]));
-        let want = [("cmdline", CMDLINE_MAX), ("comm", 4096), ("cmdline", CMDLINE_MAX)];
-        assert_eq!(limits, want.map(|(name, max)| (name.to_string(), max)));
-    }
-
-    /// #2169: a wrapper's note names the variables it gave its claude, new or changed, sorted, and
-    /// never a value, and leaves out what a shell sets for each child itself. A name or an
-    /// environment that cannot be read, or may be cut, is an error, never an empty list.
-    #[test]
-    fn a_wrapper_names_the_env_it_set_and_never_a_value() {
-        let env = |vs: &[&str]| Some(vs.iter().flat_map(|v| [v.as_bytes(), &b"\0"[..]].concat()).collect::<Vec<u8>>());
-        let job = env(&["HOME=/h", "MODEL=a", "PWD=/a", "SHLVL=1"]);
-        let claude = env(&[
-            "HOME=/h",
-            "MODEL=b",
-            "ZZ_KEY=zz2169secret",
-            "BASE=x",
-            "PWD=/b",
-            "SHLVL=2",
-            "_=/bin/claude",
-        ]);
-        let w = wrapper_by(Some("wrap-env\n".into()), job.clone(), claude.clone()).unwrap();
-        let names = ["BASE", "MODEL", "ZZ_KEY"].map(String::from).to_vec();
-        assert_eq!(
-            w,
-            Wrapper {
-                name: "wrap-env".into(),
-                env: names
-            }
-        );
-        assert!(!format!("{w:?}").contains("zz2169secret"));
-        let (no_name, no_env) = (
-            Err("its name could not be read".into()),
-            Err("its environment could not be read".into()),
-        );
-        assert_eq!(wrapper_by(None, job.clone(), claude.clone()), no_name);
-        assert_eq!(wrapper_by(Some("\n".into()), job.clone(), claude.clone()), no_name);
-        assert_eq!(wrapper_by(Some("w".into()), None, claude.clone()), no_env);
-        assert_eq!(wrapper_by(Some("w".into()), job, Some(vec![b'A'; CMDLINE_MAX as usize])), no_env);
-    }
-
-    /// #2512: a claude its shell started is told by the same diff as a wrapper's, which leaves out
-    /// TERM, as tmux sets it in each new pane. No foreground job, or a shell environment that may
-    /// be cut, is an error, never an empty list.
-    #[test]
-    fn a_shell_claude_is_told_by_the_wrappers_diff_and_an_unread_shell_is_an_error() {
-        let env = |vs: &[&str]| Some(vs.iter().flat_map(|v| [v.as_bytes(), &b"\0"[..]].concat()).collect::<Vec<u8>>());
-        let shell = env(&["TERM=screen", "SHLVL=1", "A=1", "HOME=/h"]);
-        let claude = env(&["TERM=xterm", "SHLVL=2", "_=/bin/claude", "A=2", "B=x", "HOME=/h"]);
-        let lost: Result<Vec<String>, String> = Ok(["A", "B"].map(String::from).to_vec());
-        assert_eq!(env_lost(shell, claude.clone()), lost, "TERM left out");
-        let no_env: Result<Vec<String>, String> = Err("its environment could not be read".into());
-        assert_eq!(env_lost(Some(vec![b'A'; CMDLINE_MAX as usize]), claude), no_env);
-        assert_eq!(shell_env_of("1", None), Err("no foreground job".into()));
-    }
-
-    /// #1691: a row the read shifted is left out and counted once. A row a \n split ends without
-    /// its end, so [`pane_listing`] reads the listing again and never hands it here (#2718).
-    #[test]
-    fn layout_rows_count_each_pane_whose_row_does_not_parse_once() {
-        let mut f = ["-"; FIELDS_N];
-        (
-            f[Field::Id.i()],
-            f[Field::Wher.i()],
-            f[Field::Name.i()],
-            f[Field::Cmd.i()],
-            f[Field::Path.i()],
-            f[Field::Pid.i()],
-        ) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
-        (
-            f[Field::PaneIndex.i()],
-            f[Field::Layout.i()],
-            f[Field::PathOdd.i()],
-            f[Field::AutoRename.i()],
-        ) = ("2", "lay", "0", "1");
-        let good = f.join("\u{1f}");
-        // a command holding a \037 adds a field
-        let shifted = good.replacen("%7", "%9", 1).replacen("zsh", "z\u{1f}sh", 1);
-        let (panes, left_out) = layout_rows(&[good, shifted]);
-        assert_eq!((panes.len(), left_out), (1, 1));
-        assert_eq!(layout_rows(&[]), (vec![], 0));
-    }
-
-    /// #2374: a call that [`refuses`] turned down runs no tmux, and says so by its kind.
-    #[test]
-    fn a_refused_call_is_unreachable_and_runs_nothing() {
-        let echo = ["echo".to_string()];
-        assert_eq!(said_unless(true, &echo, &["-V"]), Err(TmuxError::Unreachable));
-        assert_eq!(said_unless(false, &echo, &["-V"]).as_deref(), Ok("-V\n"));
-    }
-
-    #[test]
-    fn a_failed_call_keeps_tmuxs_words() {
-        let sh = |script: &str| ["sh".to_string(), "-c".to_string(), script.to_string(), "sh".to_string()];
-        let said = tmux_on(&sh("echo 'no server running on /t/s' >&2; exit 1"), &[]);
-        assert_eq!(said, Err(TmuxError::Failed("no server running on /t/s".into())));
-        assert_eq!(tmux_on(&sh("exit 3"), &[]), Err(TmuxError::Failed("tmux exited 3".into())));
-        assert_eq!(tmux_on(&["/nonexistent/tmux".to_string()], &[]), Err(TmuxError::Unreachable));
-    }
-
-    /// `tmux_on` on `c` and `args`, on a thread of its own: a wait with no end fails the test at
-    /// [`TMUX_WAIT`] and a margin rather than hang it.
-    fn tmux_on_bounded(c: Vec<String>, args: Vec<String>) -> Result<Result<String, TmuxError>, mpsc::RecvTimeoutError> {
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            let _ = tx.send(tmux_on(&c, &args));
-        });
-        rx.recv_timeout(TMUX_WAIT + Duration::from_millis(1500))
-    }
-
-    /// #2364: a tmux that does not answer in 2 s fails the call with the words that say so, no
-    /// sooner than that.
-    #[test]
-    fn a_tmux_silent_past_its_wait_fails_the_call() {
-        let t0 = Instant::now();
-        let got = tmux_on_bounded(vec!["sh".into(), "-c".into(), "exec sleep 10".into()], vec![]);
-        let took = t0.elapsed();
-        assert_eq!(got, Ok(Err(TmuxError::NoAnswer)), "after {took:?}");
-        assert_eq!(TmuxError::NoAnswer.to_string(), "tmux did not answer in 2 s");
-        assert!(took >= TMUX_WAIT, "it ended after {took:?}");
-    }
-
-    /// #2695: a write tmux did not answer says it may still land, in the caller's place too, and
-    /// one tmux refused keeps tmux's words, which the caller words its own line with.
-    #[test]
-    fn a_late_write_may_still_land_and_a_refused_one_keeps_tmuxs_words() {
-        let late = WriteError::Late("new-window".into());
-        let said = "tmux did not answer new-window in 2 s; it may still do it";
-        assert_eq!(late.to_string(), said);
-        assert_eq!(late.refused_as(|e| format!("own words: {e}")), said);
-        let refused = WriteError::Refused("no such window: @9".into());
-        assert_eq!(refused.to_string(), "no such window: @9");
-        assert_eq!(refused.refused_as(|e| format!("own words: {e}")), "own words: no such window: @9");
-    }
-
-    /// #2364: the call past its wait is killed with its group: the stand-in and the sleep it
-    /// started are both gone. Each pid counts as alive only while its /proc comm names what the
-    /// stand-in started and it is no zombie, and only such a sleep is signalled.
-    #[test]
-    fn a_tmux_silent_past_its_wait_is_killed_with_its_group() {
-        let f = std::env::temp_dir().join(format!("cockpit-tmuxwait-{}", std::process::id()));
-        let _ = std::fs::remove_file(&f);
-        let script = "echo $$ >> \"$1\"; sleep 10 & echo $! >> \"$1\"; wait";
-        let c = ["sh", "-c", script, "sh"].map(String::from).to_vec();
-        let got = tmux_on_bounded(c, vec![f.display().to_string()]);
-        let pids = std::fs::read_to_string(&f).unwrap_or_default();
-        let _ = std::fs::remove_file(&f);
-        assert_eq!(got, Ok(Err(TmuxError::NoAnswer)));
-        let runs_as = |pid: &str, name: &str| {
-            let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == name);
-            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"));
-            comm && stat.is_ok_and(|s| s.rsplit(") ").next().is_some_and(|t| !t.starts_with('Z')))
-        };
-        // up to 1 s for each to go: a killed process is reaped by whoever adopted it
-        let goes = |p: &str, n: &str| {
-            (0..200).any(|_| {
-                let live = runs_as(p, n);
-                if live {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                !live
-            })
-        };
-        let left: Vec<(&str, &str)> = pids.lines().zip(["sh", "sleep"]).filter(|&(p, n)| !goes(p, n)).collect();
-        for &(p, n) in &left {
-            if n == "sleep" && runs_as(p, n) {
-                let _ = Command::new("kill").arg(p).status();
-            }
-        }
-        assert_eq!((pids.lines().count(), left), (2, vec![]), "{pids:?}");
-    }
-
-    /// A child of [`bounded`](crate::panel::capture::bounded) given `err`: what its fd 2 is, as
-    /// readlink reads it in the child, and the stderr [`ended`](crate::panel::capture::ended)
-    /// hands back. The child also says "said" on its stderr.
-    fn bounded_fd2(err: crate::panel::capture::ErrOut) -> (String, String) {
-        use crate::panel::capture::{bounded, ended};
-        let mut c = Command::new("sh");
-        c.args(["-c", "readlink /proc/self/fd/2; echo said >&2"]);
-        let g = bounded(c, err).expect("sh starts");
-        let (st, out, said) = ended(g, Instant::now() + Duration::from_secs(10)).expect("sh ends in 10 s");
-        assert!(st.success(), "{st:?}");
-        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-        (text(&out), text(&said))
-    }
-
-    #[test]
-    fn a_bounded_child_given_null_has_dev_null_for_stderr() {
-        let got = bounded_fd2(crate::panel::capture::ErrOut::Null);
-        assert_eq!(got, ("/dev/null\n".to_string(), String::new()));
-    }
-
-    #[test]
-    fn a_bounded_child_given_piped_hands_its_stderr_back() {
-        let (fd2, said) = bounded_fd2(crate::panel::capture::ErrOut::Piped);
-        assert!(fd2.starts_with("pipe:["), "fd 2 is {fd2:?}");
-        assert_eq!(said, "said\n");
-    }
-
-    #[test]
-    fn no_server_is_tmuxs_two_ways_of_saying_none() {
-        assert!(no_server("no server running on /tmp/tmux-1000/default"));
-        assert!(no_server("error connecting to /tmp/tmux-1000/default (No such file or directory)"));
-        assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
-        assert!(!no_server("tmux is not reachable"));
-        assert!(!no_server(""));
-    }
-
-    /// #2112: [`options_and_reads`]'s answer is split at each read's key, at a line's start: the
-    /// records before the first, and each answer whole, a newline in it too. A key that is not there
-    /// is no answer, and a key's text inside a value, not at a line's start, splits nothing.
-    #[test]
-    fn a_joined_read_splits_its_answers_at_each_key() {
-        let keys = ["read0".to_string(), "read1".to_string()];
-        let out = "@a\u{1f}on\u{1f}1\nread0\u{1f}%5\u{1f}x\ny read1\u{1f}\nread1\u{1f}%5\u{1f}z\n";
-        let (head, answers) = split_reads(out, &keys).expect("both keys");
-        assert_eq!(head, "@a\u{1f}on\u{1f}1\n");
-        assert_eq!(answers, ["%5\u{1f}x\ny read1\u{1f}\n", "%5\u{1f}z\n"]);
-        assert_eq!(split_reads("read0\u{1f}%5\n", &keys[..1]), Some(("", vec!["%5\n".to_string()])));
-        assert_eq!(split_reads("@a\u{1f}on\u{1f}1\n", &keys[..1]), None);
-        assert_eq!(split_reads("@a\u{1f}on\u{1f}1\n", &[]), Some(("@a\u{1f}on\u{1f}1\n", vec![])));
-    }
-
-    /// #2414: a pane read's answer ends in its [`READ_END`], the server's pid, which comes off. A
-    /// gone pane's read still has it, its own fields empty. A cut read's pid is empty, wherever the
-    /// cut fell, and so is one with no `\x1f` at all: each is no answer. A newline inside the
-    /// answer stays.
-    #[test]
-    fn a_pane_read_is_whole_only_with_its_pid_at_the_end() {
-        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}4242\n").as_deref(), Some("%5\u{1f}/a\u{1f}1\n"));
-        assert_eq!(read_whole("\u{1f}\u{1f}1\u{1f}4242\n").as_deref(), Some("\u{1f}\u{1f}1\n"));
-        assert_eq!(read_whole("%5\u{1f}x\ny\u{1f}4242\n").as_deref(), Some("%5\u{1f}x\ny\n"));
-        assert_eq!(read_whole("\u{1f}\u{1f}1\u{1f}\n"), None);
-        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}\n"), None);
-        assert_eq!(read_whole("%5\u{1f}/a\u{1f}1\u{1f}x2\n"), None);
-        assert_eq!(read_whole("4242\n"), None);
-    }
-
-    /// #2119, #2608: [`global_options`]'s answer, one `show-options -g` with no name, a record for
-    /// every global option, ended with the server's pid (#2596), which comes off. Out of order each
-    /// asked name reads its own, a name not asked for is skipped, a name with no record is empty, and
-    /// a value whose newlines became `\x1f` stays whole. A second record of an asked name is the
-    /// error's line. Any line whose end is empty or missing was cut, an empty line or one of a name
-    /// not asked for too, as a cut can take the name with it. An answer with no line at all is no
-    /// option record when names were asked, as real tmux always prints its global options.
-    #[test]
-    fn global_options_reads_each_option_from_its_own_record() {
-        let names = ["@a", "@b-c", "@d"];
-        let got = records(
-            "@d\u{1f}x\u{1f}y\u{1f}4242\nstatus\u{1f}on\u{1f}4242\n@a\u{1f}on\u{1f}4242\n",
-            &names,
-        );
-        assert_eq!(got, Ok(vec!["on".into(), String::new(), "x\u{1f}y".into()]));
-        assert_eq!(records("@a\u{1f}\u{1f}1\n", &names), Ok(vec![String::new(); 3]));
-        assert_eq!(records("", &names), Err(RecordFault::Empty));
-        assert_eq!(records("", &[]), Ok(vec![]));
-        assert_eq!(
-            records("@e\u{1f}on\u{1f}1\n@b-c\u{1f}off\u{1f}1\nstray\u{1f}1\n", &names),
-            Ok(vec![String::new(), "off".into(), String::new()])
-        );
-        assert_eq!(
-            records("@a\u{1f}on\u{1f}1\n@a\u{1f}off\u{1f}1\n", &names),
-            Err(RecordFault::Stray("@a\u{1f}off\u{1f}1".into()))
-        );
-        let cut = Err(RecordFault::Cut);
-        assert_eq!(records("@a\u{1f}on\u{1f}1\n\n@d\u{1f}x\u{1f}1\n", &names), cut);
-        assert_eq!(records("\n", &names), cut);
-        assert_eq!(records("@a\u{1f}on\u{1f}\n", &names), cut);
-        assert_eq!(records("@a\u{1f}on\n", &names), cut);
-        assert_eq!(records("@d\u{1f}x\u{1f}y\u{1f}1\n@a\u{1f}\n", &names), cut);
-        assert_eq!(records("@a\u{1f}on\u{1f}1\nstatus\u{1f}on\n", &names), cut);
-        assert_eq!(records("@a\u{1f}on\u{1f}1\nstray\n", &names), cut);
-    }
-
-    /// tests/fixtures/transcript-rule.tsv's cfg lines: the dir lib/claudedir.sh finds for
-    /// CLAUDE_CONFIG_DIR and HOME, each unset, empty or a value. tests/run.sh runs them through
-    /// claude_cfg_dir, which install.sh and bootstrap.sh call, so they and the board keep one
-    /// rule (#1623).
-    #[test]
-    fn config_dir_for_takes_the_hooks_cases() {
-        let var = |v: &'static str| match v {
-            "unset" => None,
-            "empty" => Some(std::ffi::OsStr::new("")),
-            v => Some(std::ffi::OsStr::new(v)),
-        };
-        let rule = include_str!("../../tests/fixtures/transcript-rule.tsv");
-        let mut n = 0;
-        for l in rule.lines().filter(|l| l.starts_with("cfg\t")) {
-            let f: Vec<&'static str> = l.split('\t').collect();
-            let want = (f[3] != "none").then(|| std::path::PathBuf::from(f[3]));
-            assert_eq!(config_dir_for(var(f[1]), var(f[2])), want, "{l}");
-            n += 1;
-        }
-        assert!(n >= 6, "only {n} cfg cases in the table");
-    }
-
-    /// An empty `@cockpit_cfg` is the default account, found only under a home.
-    #[test]
-    fn an_account_dir_is_the_value_or_the_default_under_home() {
-        assert_eq!(account_dir("/h/.claude-work", None), Some("/h/.claude-work".into()));
-        assert_eq!(account_dir("", Some("/h")), Some("/h/.claude".into()));
-        assert_eq!(account_dir("", None), None);
-    }
-
-    /// #2371, #2518: a read pass begun inside another joins it, so the inner guard's drop leaves
-    /// the thread in the outer pass. A use after it is still in that pass, so an option the
-    /// outer pass got no answer for is not asked again; once the outer guard drops, the thread is
-    /// in no pass and a use asks tmux again.
-    #[test]
-    fn a_pass_inside_a_pass_ends_back_in_the_outer_one() {
-        let outer = ReadPass::begin();
-        let n = PASS.get();
-        // the outer pass's read of it got no answer
-        let k = KeptOption::new("@cockpit_test_unanswered", |_, read| read.to_string());
-        k.unanswered.set(n);
-        let inner = ReadPass::begin();
-        drop(inner);
-        assert_eq!(PASS.get(), n, "after the inner pass the outer one goes on");
-        assert_eq!(k.with_value(|v| v.cloned()), None, "the outer pass's no answer");
-        assert!(!k.logged.get(), "the use after the inner pass asked tmux again");
-        drop(outer);
-        assert_eq!(PASS.get(), 0, "outside both passes a use asks tmux again");
-    }
-
-    /// #2671: a person who gave no yes, which the rule does not read.
-    const PERSON: Asker = Asker::Person { yes: false };
-
-    /// #2671: a claude the hooks set no state for, as from its SessionStart to its first prompt and
-    /// after Esc: no job, no task holds its turn.
-    fn unstated() -> Pane {
-        Pane {
-            cmd: "claude".into(),
-            ..Default::default()
-        }
-    }
-
-    /// #2671: such a claude is asked about for a person, who may restart it after a yes, and busy for
-    /// an automatic path, which takes only the hooks' done or error. A done the transcript gave, the
-    /// hooks' state empty, is the same claude. A running subagent holds it for both.
-    #[test]
-    fn a_claude_with_no_state_is_asked_about_for_a_person_and_busy_for_auto() {
-        let p = unstated();
-        assert_eq!(p.busy(PERSON), Verdict::Ask(Doubt::NoState), "a person is asked");
-        assert_eq!(
-            p.busy(Asker::Auto),
-            Verdict::Busy(Busy::NoState),
-            "auto keeps the hooks' done or error alone"
-        );
-        let guessed = Pane {
-            state: State::Done,
-            state_from_transcript: true,
-            ..unstated()
-        };
-        assert_eq!(
-            guessed.busy(PERSON),
-            Verdict::Ask(Doubt::NoState),
-            "a person: the transcript's done"
-        );
-        assert_eq!(
-            guessed.busy(Asker::Auto),
-            Verdict::Busy(Busy::NoState),
-            "auto: the transcript's done"
-        );
-        let subs = Pane { subs_n: 1, ..unstated() };
-        assert_eq!(subs.busy(PERSON), Verdict::Busy(Busy::Subagents), "a person: its subagent runs");
-        assert_eq!(
-            subs.busy(Asker::Auto),
-            Verdict::Busy(Busy::NoState),
-            "auto: no state, subagent or not"
-        );
-    }
-
-    /// #2671: the hooks' error, which leaves no count of background tasks, is asked about for a
-    /// person, and frees the claude for auto, as a turn that hit its limit ends in an error.
-    #[test]
-    fn an_error_is_asked_about_for_a_person_and_free_for_auto() {
-        let p = Pane {
-            state: State::Error,
-            ..unstated()
-        };
-        assert_eq!(p.busy(PERSON), Verdict::Ask(Doubt::Error), "a person is asked");
-        assert_eq!(p.busy(Asker::Auto), Verdict::Free, "auto moves it");
-    }
-
-    /// #2671: tasks that hold the turn, `@cockpit_bg`, keep a person's claude busy whatever its
-    /// state, and so does a value there that is no count. Auto keeps the hooks' done.
-    #[test]
-    fn background_tasks_hold_a_person_s_claude() {
-        for state in [State::Unknown, State::Done, State::Error] {
-            let held = Pane {
-                state,
-                bg: bg_of("2"),
-                ..unstated()
-            };
-            assert_eq!(held.busy(PERSON), Verdict::Busy(Busy::BgHeld), "{state:?}: two tasks hold the turn");
-            let bad = Pane {
-                state,
-                bg: bg_of("x"),
-                ..unstated()
-            };
-            assert_eq!(bad.busy(PERSON), Verdict::Busy(Busy::BgBad("x".into())), "{state:?}: no count");
-        }
-        let done = Pane {
-            state: State::Done,
-            bg: bg_of("2"),
-            ..unstated()
-        };
-        assert_eq!(done.busy(Asker::Auto), Verdict::Free, "auto: the hooks' done");
-    }
-
-    /// #2671: `@cockpit_bg` is unset when empty, held at a count above 0, as the Stop hook writes
-    /// it, and anything else is kept as read.
-    #[test]
-    fn bg_reads_unset_a_count_or_the_value_as_read() {
-        assert_eq!(bg_of(""), Count::Unset, "empty is unset");
-        assert_eq!(bg_of("3"), Count::Held(3), "a count");
-        for v in ["0", "x", "-1", " 2", "2.0", "4294967296"] {
-            assert_eq!(bg_of(v), Count::Bad(v.into()), "no count of tasks: {v:?}");
-        }
-    }
-
-    /// #2671: a pane the poller bound to a background job shows that job's session, not a claude of
-    /// its own, and is busy for a person unless the hooks say done.
-    #[test]
-    fn a_job_viewer_with_no_state_is_busy() {
-        for state in [State::Unknown, State::Error] {
-            let p = Pane {
-                state,
-                job: "build".into(),
-                ..unstated()
-            };
-            assert_eq!(p.busy(PERSON), Verdict::Busy(Busy::Job), "{state:?}: a job viewer");
-        }
-        let done = Pane {
-            state: State::Done,
-            job: "build".into(),
-            ..unstated()
-        };
-        assert_eq!(done.busy(PERSON), Verdict::Free, "the hooks' done");
-    }
-
-    /// #1725, #2671: the hooks' running and waiting hold a claude alike for both askers, and their
-    /// done frees it unless a subagent runs.
-    #[test]
-    fn the_hooks_states_hold_or_free_a_claude_alike_for_both() {
-        for by in [PERSON, Asker::Auto] {
-            for (state, want) in [
-                (State::Running, Verdict::Busy(Busy::Running)),
-                (State::NeedsInput, Verdict::Busy(Busy::Asking)),
-                (State::Done, Verdict::Free),
-            ] {
-                let p = Pane {
-                    state,
-                    ..Default::default()
-                };
-                assert_eq!(p.busy(by), want, "{state:?} for {by:?}");
-            }
-            let subs = Pane {
-                state: State::Done,
-                subs_n: 1,
-                ..Default::default()
-            };
-            assert_eq!(subs.busy(by), Verdict::Busy(Busy::Subagents), "a done claude's subagent for {by:?}");
-        }
     }
 }

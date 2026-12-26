@@ -15,4 +15,10 @@ Issue: #
 
 ## Proof (check 6)
 
+<!-- How you showed the change working from the outside, once: the commands
+on real tmux or real git, and what they showed. Then which claim's check in
+AGENTS.md "What must always hold" this PR adds or extends, or the main flow
+with no check, or "none". A PR that only deletes or trims tests lists every
+block and file it removes. -->
+
 ## Tests and gates

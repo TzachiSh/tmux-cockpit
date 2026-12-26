@@ -10,8 +10,8 @@ installs it beside the settings hooks (see Installing it). It also holds the
 receiving half of the wake limit (see Wake limit), a tool that sends a
 message to another session and wakes it (see Send tool), the account
 mod, which sends a pane's model requests on the account the cockpit bills it
-to (see Account switch), and the draft mark, which tells auto mode whether the
-person has text in the prompt box (see Draft mark).
+to (see Account switch), and the draft mark, which tells the account switch whether
+the pane holds unsent or queued text a restart would lose (see Draft mark).
 
 Its plugin name and its folder are both `cockpit-events`. Claude Code reserves
 plugin names that start with `claude-` for Anthropic's own plugins.
@@ -477,9 +477,8 @@ were read.
   ([Messages between sessions](reference/states.md#messages-between-sessions)).
   Not measured in a real session: a sender under the scrub with a receiver
   without it, and whether the variable reaches the send tool's
-  `$.process.run` child. The run.sh rows test both directions with a tmux stub
-  and on a private server, setting the variable themselves, and no CI test runs
-  a real session.
+  `$.process.run` child. No test covers either direction, and no CI test runs a
+  real session.
 
 ## Account switch
 
@@ -689,8 +688,9 @@ and a redacted name would no longer match its account.
 
 ## Draft mark
 
-`hooks/draft.js` writes `@cockpit_draft` on the mod's own pane, for auto
-mode's switch, which restarts a pane only while the mark reads `0`
+`hooks/draft.js` writes `@cockpit_draft` on the mod's own pane, for the
+account switch: auto mode restarts a pane only while the mark reads `0`, and
+the switch by hand and the board's `m` ask first otherwise
 ([accounts.md](accounts.md), #2673). Claude Code's settings hooks and status
 line give no text the person has not sent: `UserPromptSubmit` runs only once
 a prompt is submitted (code.claude.com/docs/en/hooks). A mod's `prompt.edit`
@@ -703,22 +703,102 @@ no `prompt.*` event but `compose`, `section`, `context` and `attachment`
 user's mod don't run").
 
 The mark is `0 <pid>:<start>` while the box is empty and `1 <pid>:<start>`
-while it holds text, naming the claude the mod runs in by the `CLAUDE_PID`
-that `$.process.hookEnv()` gives, as the account mod's `loaded` mark does. It
-holds no text. At the session's start the mod writes the box as it stands
+while it holds text or a sent prompt is counted (below), naming the claude
+the mod runs in by the `CLAUDE_PID` that `$.process.hookEnv()` gives, as the
+account mod's `loaded` mark does. It holds no text. At the session's start
+the mod writes the box as it stands
 (`$.prompt.read()`), since a start also comes at an enable or a reload with
 text in the box. Then each edit writes the box it leaves, and each
 `prompt.change` but one of kind `clear` the box as it stands. A clear keeps
 the mark: the kind covers "a submit took the draft, a clear, a stash" (API
-types, `PromptChangeOrigin`), and the prompt the person sends writes the box
-as it stands at `prompt.submit` (origin `composer`) once the hooks beneath it
-ran, the `UserPromptSubmit` settings hooks among them, so text typed while
-they ran still reads `1`. A prompt a hook dropped writes nothing. A box read,
-at the start or after a submit, writes nothing when an edit, a change but a
+types, `PromptChangeOrigin`). The prompt the person sends, typed, through
+Remote Control or as a Slack ping (the wake limit's own list of origins), is
+counted, as below, so its `0` comes from its own turn start's line alone
+(#2862). One whose hooks beneath reject, or whose dispatch aborts first,
+still starts its wait. A box
+read, at the start or after a turn start, writes nothing when an edit, a
+change but a
 clear, or an unload came while it ran, as that one marked a newer box. A clear
 marks nothing, so a read it came during still writes the box it read. An
 unload of the plugin (`session.end`, reason `unload`) unsets the mark, and its
 end waits for that write.
+
+A prompt the person sends while a turn runs (`prompt.submit` with a `turnId`)
+waits in Claude Code's queue: it goes into the running turn, or starts a turn
+of its own once that turn ends, after its Stop hooks (#2806). A prompt sent
+with no turn running starts its own turn, or none, as `/cost`, an empty prompt
+or one stopped with Escape before its turn started does, so it is counted too,
+and the mod waits 10 s from its submit for a main turn to start. With none
+started by then, the count goes and the mod asks once for the retry below: no
+Stop's auto run left the pane, so only a spent mark of its own claude runs
+one. The `UserPromptSubmit` settings hooks set the pane `running`
+too, but tmux may answer that write late, after a `0` written at the submit,
+and with no settings hook nothing sets it before the start's line, so the
+submit writes no `0`. A restart while a prompt waits would lose it, so the
+mark is `1`
+while such a prompt is counted, whatever the box holds: `1` is text of the
+person's that a restart would lose, typed or queued. The mod counts each
+prompt by its text, held in memory alone and never written, logged or kept,
+and writes its `1` before the prompt goes down, as its turn may start first. A
+prompt the hooks beneath dropped is taken off. A main turn's start whose text
+is a counted prompt's takes that one off, and a notification's or a peer's
+turn takes none: in Claude Code's logs 21 of 23 queued prompts' turns held
+their text unchanged. The prompt goes off the count at the start, but the mark
+keeps its `1` until the start's own `turn.start` line has run, as that line
+sets the pane `running`: a `0` that landed first, with the pane still `done`,
+would let the Stop's auto run restart the turn the prompt just started. A start
+whose line did not run puts the prompt back on the count, so the `1` stays and
+that turn's own end waits and lets it go, as below. An unload meanwhile keeps
+the `1`. A main turn's end with one counted notes the turns
+started so far and, once the hooks beneath it ran, waits 10 s
+(`$.clock.after`) for the turn the prompt starts: in the logs the queue went
+out after the Stop hooks, a queued prompt's turn 0.04 to 2.82 s after them.
+The mod sees no event once the Stop hooks end, as the built-in guard passes
+over a user's mod's `classic.Stop` hook (see Wake limit), so the wait may
+start before them. 10 s is twice the slowest of 119,047 Stop hook runs in
+Claude Code's logs on 2026-12-23, 5.02 s. 11 of those runs took over 4 s, 6
+over 5 s, and the 99.9th percentile was 1.63 s. With no main turn started by
+then the count goes. A prompt that went into the turn starts no turn, and no
+row of the mods API tells it from a notification that went in, as the API
+types name both the engine's (`PromptAttachmentOrigin`). A wait that ends with
+a compaction of the main conversation (`session.compact`) running, or after
+one ended or a prompt was counted during it, waits once more: a queued
+`/compact` starts no model turn, and a prompt sent at idle starts its own a
+moment later. A compaction's end starts no wait, as an automatic one inside a
+running turn would let the count go mid-turn. The session's start and an
+unload empty the count. Each change of the count reads the box again, through
+the same read, so a read already running writes nothing.
+
+A count that a turn end's wait lets go is most often a prompt that went into
+the turn. The Stop's auto run found the mark at `1` and left the pane, and
+nothing runs auto mode again until the next turn ends. So once the wait's `0`
+is written, and only when the mark reads `0`, the mod runs
+`agent-state request auto %N`: the Stop's own account-auto
+(`panestate::auto_part`), started by tmux's `run-shell -b` outside this
+claude, which a restart ends, while the switch is set and the pane reads
+`done` or `error` in that same tmux call, as a turn may have started since. A
+request that fails is tried once more at once. A second failure, or a
+`TMUX_PANE` read that rejects, is said through `$.ui.log`: on the transcript
+the first time while `@cockpit_switch` reads `auto`, and again after a request
+that went through or a new session, else in the debug log. A `0` write that
+fails twice, or a box read that rejects, asks for nothing, and is said as any
+failed write or box read of the mark is.
+
+A `1` may also have made auto mode leave the pane on its closed account as
+spent (#2673), and nothing runs auto mode on it again until its next turn end
+or its account's next closing edge. So an edit, or a change but a clear, that
+empties the box over a `1` writes the `0`. 10 s after that write, with no
+edit, change, unload or change of the count since and the mark still `0`,
+the mod runs `agent-state request retry %N`: the same run, which also runs
+only while the pane's spent mark names its own claude
+(`panestate::Req::Retry`), tried and said as the auto request is. The wait
+runs outside the write queue, so a `1` typed meanwhile is written at once and
+a person who empties the box to type anew gets no restart. It also lets a
+spent mark auto mode writes after it read the `1` land before the retry. A `0`
+written at a turn's start or the session's start asks for none, and so does a
+`0` asked after a `1` whose failure the mod already knew, a `0` that fails,
+and a nested claude's. A prompt sent at idle that started no turn asks for the
+same retry once its 10 s wait lets its count go (#2862).
 
 Each write goes through `agent-state account-mod %N draft 0|1|-`, behind the
 board check and the launch gate every `account-mod` word asks (#2797). Its `0`
@@ -753,11 +833,12 @@ Auto mode trusts a `0` only for the claude `@cockpit_claude_pid` names, so
 a `0` that outlives its claude, one killed with no `SessionEnd`, leaves the
 pane. A restart and a `SessionEnd` unset the mark, but for a `/clear` or a
 resume, after which the same claude goes on. An unset mark is a pane auto
-mode leaves: nobody can tell whether someone types there.
+mode leaves: nobody can tell whether it holds unsent or queued text.
 
 ## How it runs
 
-- `register.js` hooks `turn.start` and `turn.complete`.
+- `register.js` hooks `turn.start` and `turn.complete`. A main turn's start
+  and end also go to `draft.js`'s count of queued prompts (see Draft mark).
   At a main turn's end it first awaits `account.js`'s mark for that turn.
   It also holds the mod's one `session.start` hook: a second one with no
   matcher is refused at load, "a repeat throws" (API types, On). That hook

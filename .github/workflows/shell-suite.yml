@@ -118,6 +118,11 @@ jobs:
     # runs the native package's version npm tags latest, with only the registry's own
     # integrity check, and it does not hold the workflow, the same as
     # shell-suite-tmux-master.
+    # To move the pin once a newest leg is green on master: set the version in
+    # package.json and run npm install --package-lock-only in .github/claude-code.
+    # Check that the new kit still has no test.skip or test.todo, and that a test
+    # file that declares no test still fails the run. If either changed, add a step
+    # that catches a skipped or missing test first. Open a PR with both files.
     strategy:
       fail-fast: false
       matrix:

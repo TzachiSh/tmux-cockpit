@@ -252,6 +252,16 @@ add with `--sparse`, as the board's count does. An older git refuses the
 option, so the review says `cockpit: could not read the diff in <dir>` and `a`
 says `cockpit: could not mark the branch reviewed`.
 
+The review runs nothing a repo's config names, revdiff's git included: no fsmonitor, hooks,
+filters, textconv or external diff, and no git inside a submodule or an embedded repo, whose own
+uncommitted changes it leaves out (a moved commit still shows). A file a repo shows through
+textconv, such as a docx or a sqlite file, shows as git sees it, a binary file or plain text, as
+cockpit's own git diffs show it. This holds in git repos only: in a folder with both `.jj` and
+`.git`, revdiff reads the jj repo, and jj runs what its config names. "No hooks" holds up to
+git 2.53: a newer git can take hooks from config, which #2895 covers. An editor you open from
+revdiff gets the same guarded git first on its PATH: it runs no hooks, and its git calls have
+cockpit's short time limits.
+
 `a` is offered only with nothing
 pinned, since approving a batch nobody sent would throw it away: deliver it with
 `d` or discard it with `x` first. Before the repo's first commit there is

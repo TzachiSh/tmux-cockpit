@@ -48,6 +48,8 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 `@cockpit_claude_pid` (the claude process the session hook named at its `SessionStart`),
 `@cockpit_made` (the mark the board's resume sets on the pane it splits, and unsets once
 `cockpit-tui panes` finds it, #2746),
+`@cockpit_restarted` (the process `cockpit-tui resume restart` started in the pane, which the
+next `SessionStart` reads for its start note and unsets, #2671),
 `@thm_*`.
 
 Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and

@@ -454,7 +454,6 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
   scores a batch as asked. An `ask_any` term may be in any of its questions,
   and the row's `question` numbers them (`1. Q1? [a | b] 2. Q2? [c | d]`). A
   single question's row is as before.
-- **Goldens:** `panel-question-batch-{40,80}`, the second question of two.
 
 ## The flow renderer
 
@@ -472,8 +471,7 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   rest of the answer draws as before (see **Code in the panel**). A Result's
   text is typed into the pane, so its fence stays as written. A reply that is
   nothing but a mermaid fence is unwrapped by the reply parser and shows as
-  source, and `x` still copies the answer as written. Goldens:
-  `panel-answer-flow-{40,60,80,120}` and `panel-ascii-answer-flow-80`.
+  source, and `x` still copies the answer as written.
 - **What it reads.** `participant` and `actor`, with `as` for a display name,
   and participants named only in a step. Mermaid's ten arrows (see **Arrows**).
   `autonumber`, `autonumber <start>`, `autonumber <start> <increment>` and
@@ -627,8 +625,6 @@ to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
   `?` for a control. A width narrower than the ellipsis
   gets the first columns and no ellipsis. The source's own words stay as
   written.
-- **Goldens:** `flow-base-{40,60,100}`, `flow-status-{40,60,100}` and
-  `flow-wide-{60,100}`.
 
 ## What changed since you last looked
 
@@ -985,6 +981,16 @@ narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
   an info note, `back where you left it`. The draft, a result or a step waits
   for its key. The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
+- **Typed text is kept without ^Z (#2900).** Esc at Home, q, ^C, the popup
+  closed or killed from outside, and a terminal that hangs up all keep, as ^Z
+  does, a draft no write or fix has had back, and the text of a one-line box
+  (an ask's question, an other answer, a correction). A call that failed, timed
+  out or was cancelled leaves its draft kept. The wrapper says
+  `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next
+  `prefix f` on the pane brings it back, the cursor at its end. To drop it, ^U
+  empties it, and the panel then closes with nothing kept. The file holds the
+  text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
+  it was written, as a ^Z state does.
 - **The captured command is kept**, as in a steps resume, so the wrapper's
   pane guard compares against what the draft or the reply was written for.
   When the pane runs something else by now the note says so, warn level:
@@ -1044,6 +1050,33 @@ only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
 requires (#936, #1886). Any failure opens a fresh panel with the reason in a warn
 note.
+
+## A send the wrapper refuses
+
+When cockpit-panel refuses an insert or a send (#2875), as the pane moved to another folder, runs
+another program now or another claude session, the panel opens again on the view the send came
+from, with a box over it. The box says what the pane has in front now and gives each reason, at
+most five lines. A longer one is cut with the view's usual sign. The text is not lost on any key:
+
+- `y` sends it anyway. The wrapper reads the pane again first, and sends only when the pane
+  reads as the box said. For a claude its hooks named that is the same claude, session and
+  program in front, and for any other pane the same command and folder. Otherwise a new box
+  replaces the old one. With a shell in front, a front tmux did not name, or a text of
+  several lines for a program the confirm warns about (the same rule as a multi-line insert's
+  confirm), the first `y` only arms the box and a second `y` sends. A send anyway from the
+  steps comes back to the steps.
+- `c` copies the text into a tmux buffer of its own name, and the box names it on its first
+  line, for `prefix =`.
+- Esc and Enter go back to the view, the draft or the steps as they were.
+- `?` lists the keys, ^Z hides the panel, and ^C closes it. Any way out keeps the text in a
+  buffer and says where.
+
+In tablet mode the box has three big buttons, `send`, `copy` and `back`, short enough to
+fit in 40 columns. Once armed, `send!` moves to the far end, so a double tap on `send` lands
+on `back`.
+
+When the last send went through and an earlier text was not sent, the closing note leads with
+that, as `cockpit: sent; an earlier text in tmux buffer ...`.
 
 ## The markdown viewer
 

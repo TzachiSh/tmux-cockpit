@@ -70,7 +70,7 @@ pub struct Turn {
 }
 
 /// The tags the envelope wraps text in: every tag [`build_refs`] opens, so
-/// [`esc`] escapes a spaced closer of each (`tests/panel_closers.rs`).
+/// [`esc`] escapes a spaced closer of each.
 pub const SECTIONS: [&str; 16] = [
     "screen",
     "window",

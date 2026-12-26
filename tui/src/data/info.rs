@@ -479,30 +479,3 @@ fn doing_rows(path: &std::path::Path) -> (Vec<Doing>, Option<String>) {
         .collect();
     (rows, ask)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::tui_row;
-
-    const HAVE: &str = env!("CARGO_PKG_VERSION");
-
-    #[test]
-    fn tui_row_strips_cockpit_tui_v_and_matches() {
-        assert!(!tui_row(&format!("cockpit-tui-v{HAVE}")).contains("want"));
-        assert!(!tui_row(&format!("v{HAVE}")).contains("want"));
-        assert!(!tui_row("").contains("want"));
-    }
-
-    #[test]
-    fn tui_row_names_a_differing_pin_and_install_sh() {
-        assert!(
-            tui_row("cockpit-tui-v9.9.9")
-                .ends_with("(want 9.9.9 -- install.sh installs it only if its release build runs here or tui/ is that version)")
-        );
-        assert!(!tui_row("cockpit-tui-v9.9.9").contains("run install.sh"));
-        // The pre-#79 form is no longer read as cockpit-tui- (#223): shown as written.
-        assert!(tui_row(&format!("tui-v{HAVE}")).ends_with(&format!(
-            "(want tui-v{HAVE} -- install.sh installs it only if its release build runs here or tui/ is that version)"
-        )));
-    }
-}

@@ -69,7 +69,7 @@ tracked() {
                .github/release-notes.sh .github/download.sh .github/actions/tmux/action.yml \
                .github/workflows/cockpit-tui-release.yml .github/workflows/shellcheck.yml \
                .github/actions/cargo-release/check-homes.sh \
-               .github/actions/cargo-release/action.yml scripts/* scripts/lib/* tests/* \
+               .github/actions/cargo-release/action.yml scripts/* scripts/lib/* scripts/revdiff-git/git tests/* \
                examples/*; do
           case $f in tests/.*) continue ;; esac
           [ -f "$f" ] && printf '%s\n' "$f"

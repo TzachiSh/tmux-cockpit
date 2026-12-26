@@ -407,7 +407,8 @@ on top.
   lock, as a save writes its record (#2422). When the saves folder cannot be made or is not a
   private folder, another layout command holds its lock past the wait, or the folder's open or
   flock fails, the record is still written, as a save's is, and names that fault after `; `
-  (#2455).
+  (#2455). When tmux does not answer that record in 2 s, the poller's stderr line says so in place
+  of "not kept", as tmux may still keep it (#2695).
   `@cockpit_layout_interval` is minutes, 15 when unset, from 1 to 999999, leading zeros
   allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
   `layout-save` row warns, even before any save exists, with
@@ -760,6 +761,16 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   of that window runs now is named, `no claude <id8> in it`. Only a pane whose claude runs that
   session counts, by `data::session_runs` (#2048): a pane's `@cockpit_session` outlives its
   Claude Code, and one that is no session id names no session.
+- **A claude whose pane holds no session id yet**, as one a restore started before its
+  SessionStart hook ran, runs the conversation its argv resumes, `--resume <id>` or
+  `--resume=<id>` (`layout::unmarked`, #2859). So a second restore does not resume it
+  again: its window matches as below, and its pane is
+  `already there, claude <id8> runs in <pane>`, the live pane's id, such as `%7`. Once the pane
+  holds a session id, the argv is not read: after a `/clear` it still names the conversation
+  before. The limit: a claude with its hooks off that was moved to another conversation still
+  counts as the one its argv names. `-r` is not read: a restore always writes `--resume`, and
+  that claude is the one this is about. With `--fork-session` the argv names no conversation, as
+  that claude runs a new one.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now. Not live, it is added at its saved index, or at the
   first free one above when another window holds it.
@@ -895,8 +906,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 
   They are checked once, as the plan is made. A path or a settings file can still change
   before its Claude Code starts.
-- **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
-  that an earlier pane of the same restore starts, is not started again: that pane is a shell in
+- **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`, which
+  reads a claude's argv while its pane holds no session id, #2859, #2860), or that an earlier
+  pane of the same restore starts, is not started again: that pane is a shell in
   its own folder, `already running in <pane>`. The save's `dir`, account, transcript and flags are
   not needed for it, so a session with no `@cockpit_resume_dir` still gets its shell. A window
   that is there uses none of them either. When whether it runs cannot be told, the plan is
@@ -1119,19 +1131,33 @@ session in a new pane. The board's `o` calls `running` and `command`. No script 
 id,session,agent`, a pane that runs an agent by `data::runs_agent`, and not by `running`'s
 rule, so a pane's `◆` and the `o` key can still disagree on which sessions run (#1719, #2718).
 
+`cockpit-tui resume restart %N` resumes a pane's session in that same pane (#2671). It builds
+the line as a restore does (`resume::resume_line`), from what a save reads of the pane: the
+account its hooks recorded, the session's start folder, and the flags a save keeps
+(`layout::resume_flags`, which a save's `run_of` calls too). It checks them as a restore
+checks a pane, by `folder_reason`, the transcript under the account and `check_flags`, and it
+refuses a session that runs in another pane too. See the
+[command reference](reference/cli.md) for its refusals and exits.
+
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
-  pane that holds the id in `@cockpit_session` and whose command is Claude Code's by
-  `data::session_runs` (#2039): `claude` while `@cockpit_agents_glob` names it or its hooks
-  mark its pane (`@panestate`, #2050), or a version-shaped name, Claude Code's process title. A
-  pane whose claude ended keeps the id, as SessionEnd leaves it, so one where another agent,
-  such as codex, runs now runs no session. The board's account of a pane with no `@panestate`
-  asks the same rule, with the process tree the board read. `running` does not look at the
-  tree, so a claude off the list whose `@panestate` SessionStart or idle cleared runs no session
-  here. One `list-panes -a`.
+  pane whose conversation is the id (`layout::conversation`), off a layout save's read of the
+  panes (`data::layout_panes`). A pane that holds the id in `@cockpit_session` runs it while its
+  command is Claude Code's by `data::session_runs` (#2039): `claude` while
+  `@cockpit_agents_glob` names it, its hooks mark its pane (`@panestate`, #2050) or the pane's
+  process tree holds an agent, a version-shaped name, Claude Code's process title, or a claude
+  behind a wrapper that tmux names the pane by, or under a foreground editor (#2169). A pane
+  whose claude ended keeps the id, as SessionEnd leaves it, so one where another agent, such as
+  codex, runs now runs no session.
+  A pane that holds no session id runs the conversation its claude's argv resumes,
+  `--resume <id>` or `--resume=<id>`, as a claude a layout restore just started does before its
+  SessionStart hook marks the pane (#2860). A claude whose argv cannot be read runs none.
   When tmux or the agent list cannot be read, or the list is empty (#2066), it refuses, exit 1
   with one line on stderr: no answer is no "not running". The listing is `data::pane_listing`'s,
   which reads a listing tmux's format time limit cut again, up to three times (#2718). Cut at each
-  read, it refuses with `tmux cut the pane listing three times: run it again`.
+  read, it refuses with `tmux cut the pane listing three times: run it again`. A listing that
+  left out a pane whose row did not parse, one a `\037` in a field shifted, refuses too, as that
+  pane may run the session: `the pane listing left out 1 pane whose row did not parse: what runs
+  cannot be told` (#2860).
 - **live** prints, one per line, each session id that `running` would name a pane for, once,
   in the order of its first pane. It refuses as `running` does.
 - **command** (#1796) prints the line that resumes the session in `<folder>`,

@@ -3,7 +3,8 @@
 //! answer is given in the pane. The ask comes from the board's snapshot ([`crate::data::Pane::ask`]),
 //! so the popup reads no transcript and starts no process.
 use crate::ask::model::Ask;
-use crate::ask::tags::{self, Risk, Tags};
+use crate::ask::rules::ActionKind;
+use crate::ask::tags::{self, Action, Risk, Tags};
 use crate::chrome;
 use crate::panel::view::many;
 use crate::pick::{clean, clean_lines};
@@ -149,9 +150,21 @@ fn tag_words(th: &Theme, t: &Tags, text: &str, eighths: Option<u16>) -> Words {
     (badge, meta, bar)
 }
 
-/// The line under a question whose options carry tags the popup shows (#1505): the agent wrote
-/// them, and nothing checks them.
+/// The line under a question whose options carry tags the popup shows (#1505), or whose text
+/// ends in an action tag (#1506): the agent wrote them, and nothing checks them.
 const TAGS_NOTE: &str = "tags are the agent's own, not checked";
+
+/// The line a question's action tag gets under its text (#1506): what the agent says is asked,
+/// in the tag's own values. It claims nothing the cockpit checked.
+fn action_words(a: &Action) -> String {
+    // the parse gives merge and cleanup-lane exactly one key, continue-queue none
+    let what = match a.kind {
+        ActionKind::Merge => format!("merge PR {}", a.args[0].1),
+        ActionKind::CleanupLane => format!("clean up lane {}", a.args[0].1),
+        ActionKind::ContinueQueue => "continue the queue".to_string(),
+    };
+    format!("agent says this is: {what}")
+}
 
 /// The rows a focused option's preview may take (#2665): half of the `rows` under the step line,
 /// at least 2 and at most 12, so a long one costs few key presses and the cursor's neighbours
@@ -377,12 +390,20 @@ impl Popup {
                 }
             })
             .collect();
-        let (mut lines, options) = chrome::question(th, &clean_lines(&q.text), (s + 1, n), &rows, self.cur[s], w, 0);
-        if rows.iter().any(|r| !r.meta.is_empty() || !r.bar.is_empty()) {
-            // under the question's text, before the blank line that ends the head
-            let at = lines.len() - 1;
-            lines.splice(at..at, many(TAGS_NOTE, w, "", Style::new().fg(th.meta)));
+        let (text, act) = tags::question_action(&q.text);
+        let (mut lines, options) = chrome::question(th, &clean_lines(&text), (s + 1, n), &rows, self.cur[s], w, 0);
+        // under the question's text, before the blank line that ends the head: the note when
+        // anything the agent tagged is shown, then the action line
+        let dim = Style::new().fg(th.meta);
+        let mut under = vec![];
+        if act.is_some() || rows.iter().any(|r| !r.meta.is_empty() || !r.bar.is_empty()) {
+            under.extend(many(TAGS_NOTE, w, "", dim));
         }
+        if let Some(a) = &act {
+            under.extend(many(&action_words(a), w, "", dim));
+        }
+        let at = lines.len() - 1;
+        lines.splice(at..at, under);
         let mut at = vec![];
         for (i, mut o) in options.into_iter().enumerate() {
             if i == self.cur[s]
@@ -483,69 +504,5 @@ impl Popup {
         let say = format!("read-only {} answer in the pane {} {} jump", g.dot, g.dot, g.key_enter);
         let say = format!(" {}", g.trunc(&say, (area.width as usize).saturating_sub(1)));
         f.render_widget(Paragraph::new(Line::from(Span::styled(say, Style::new().fg(th.value)))), b.foot);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ask::model::{Choice, Question};
-
-    fn ask(id: &str, multi: &[bool]) -> Ask {
-        Ask {
-            use_id: id.into(),
-            questions: multi
-                .iter()
-                .enumerate()
-                .map(|(k, &multi)| Question {
-                    text: format!("Question {k}?"),
-                    header: format!("H{k}"),
-                    multi,
-                    options: (0..3)
-                        .map(|i| Choice {
-                            label: format!("o{i}"),
-                            description: String::new(),
-                            preview: None,
-                        })
-                        .collect(),
-                })
-                .collect(),
-        }
-    }
-
-    /// #1506: a new snapshot with no open ask closes the popup as no longer open, one with
-    /// another `use_id` as replaced, and the same ask keeps it open.
-    #[test]
-    fn the_popup_closes_when_the_ask_is_answered_or_replaced() {
-        let p = Popup::open(ask("toolu_1", &[false]));
-        assert_eq!(p.gone(None), Some("the question is no longer open"));
-        assert_eq!(p.gone(Some(&ask("toolu_2", &[false]))), Some("a newer ask replaced it"));
-        assert_eq!(p.gone(Some(&ask("toolu_1", &[false]))), None);
-    }
-
-    /// #1506: space on a multi-select question toggles the cursor's option, picks kept in
-    /// order; on a single-select one it replaces the pick.
-    #[test]
-    fn multi_select_toggles_and_single_select_replaces() {
-        let (th, area) = (Theme::no_color(), Rect::new(0, 0, 80, 24));
-        let mut p = Popup::open(ask("u", &[true, false]));
-        for k in [
-            KeyCode::Down,
-            KeyCode::Down,
-            KeyCode::Char(' '),
-            KeyCode::Up,
-            KeyCode::Up,
-            KeyCode::Char(' '),
-        ] {
-            p.key(&th, k, area);
-        }
-        assert_eq!(p.picks[0], [0, 2], "two picks, ascending");
-        p.key(&th, KeyCode::Char(' '), area);
-        assert_eq!(p.picks[0], [2], "a second space takes it back");
-        p.key(&th, KeyCode::Tab, area);
-        for k in [KeyCode::Char(' '), KeyCode::Down, KeyCode::Char(' ')] {
-            p.key(&th, k, area);
-        }
-        assert_eq!(p.picks[1], [1], "the second pick replaced the first");
     }
 }

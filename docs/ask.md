@@ -80,6 +80,11 @@ another key amends this table.
   (`ask::facts`), so a prompt-injected agent that tags a question gains nothing past the
   never-list and the facts.
 - Tags show as plain text in Claude Code's own dialog too.
+- The ask popup takes a well-formed tag out of the question's text. Under the text, after the
+  line `tags are the agent's own, not checked`, it puts one dim line in the tag's own values:
+  `agent says this is: merge PR <n>`, `agent says this is: clean up lane <branch>` or
+  `agent says this is: continue the queue`. The line claims nothing the cockpit checked. A tag
+  that is not well formed stays in the text as written, with no line.
 
 An example option and question:
 
@@ -218,7 +223,7 @@ board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's 
 
 The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the columns its
 tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
-`golden_tablet_question` pins the tablet question. The ask popup (#1506) passes its
+The ask popup (#1506) passes its
 pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. It
 passes the description's text without its tags as `note`, `★ recommended` as `badge`, and
 two sets as `meta`, the risk and the undo, then `agent suggests: <why>`, each set on lines of

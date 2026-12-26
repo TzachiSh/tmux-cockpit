@@ -4,7 +4,9 @@
 use crate::ask::popup::{Popup, Step};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
-use crate::data::{Allowance, Asker, Fleet, Pane, ReadFail, State, Verdict, Window, fmt_dur, hash_rows, list_fleet, log};
+use crate::data::{
+    Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
+};
 use crate::panel::view::wrap;
 use crate::push::Push;
 use crate::theme::{Glyphs, Theme};
@@ -15,7 +17,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
@@ -172,6 +175,11 @@ pub fn too_small(area: Rect) -> bool {
 }
 
 pub fn render(f: &mut Frame, area: Rect, v: &View) {
+    // #2880: a confirm whose question is still read shows once its read has run SHOWN_AFTER
+    let v = &View {
+        confirm: v.confirm.filter(|c| c.shown(Instant::now())),
+        ..*v
+    };
     // below either floor every tile fails its own size guard and the board is a
     // blank rectangle with nothing saying why
     if area.width < MIN_BOARD_W {
@@ -209,8 +217,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
         grid_board(f, area, v);
     }
     if let Some(c) = v.confirm.filter(|_| !v.panes.is_empty()) {
-        let [_, body, _] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
-        confirm_card(f, body, v.th, c);
+        confirm_card(f, body_of(area), v.th, c);
     }
     if v.lost {
         lost_card(f, area, v);
@@ -394,12 +401,14 @@ pub fn hints_on(g: &Glyphs, list: bool, focus: Focus, p: &Pane) -> Vec<(String, 
             Some((names(g, key), verb.to_string()))
         })
         .collect();
-    // #228's actions need an agent; they go last before `?`, so the cut takes them first
-    if let Focus::Agent(_) = focus {
-        let at = out.iter().position(|(k, _)| k == "?").unwrap_or(out.len());
-        let on = EXTRAS.iter().filter(|e| (e.offered)(p));
-        out.splice(at..at, on.map(|e| (e.key.to_string(), e.label.to_string())));
-    }
+    // #228's actions need an agent, or a header where they act on one (#2671); they go last
+    // before `?`, so the cut takes them first
+    let at = out.iter().position(|(k, _)| k == "?").unwrap_or(out.len());
+    let on = EXTRAS.iter().filter(|e| match focus {
+        Focus::Agent(_) => (e.offered)(p),
+        Focus::Head(_) => e.head.is_some(),
+    });
+    out.splice(at..at, on.map(|e| (e.key.to_string(), e.label.to_string())));
     out
 }
 
@@ -589,16 +598,22 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
 /// The card's bottom border: the account and its allowance, then the model and the context,
 /// else the account and its allowance alone, else the context alone, each whole in `w` or not
 /// at all (#1330 A2, #1600, #1601). A window at its warning line is drawn in the warning
-/// colour, and the rest in the meta one (#1602).
+/// colour, and the rest in the meta one (#1602). #2673: a tile that shows the spent notice
+/// ([`spent_shown`]) tries the account and the notice without the allowance, then the notice
+/// alone, before the context alone.
 fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     let g = &th.g;
     let sep = format!(" {} ", g.dot);
-    let acct = acct_parts(p);
+    let acct = acct_parts(p, g);
     let ctx = ctx_text(p, g).map(|c| vec![(c, false)]);
     let both = acct.clone().zip(ctx.clone()).map(|(a, c)| [a, c].concat());
+    let spent = spent_shown(p).then(|| vec![(spent_tile(g), true)]);
+    let named = spent
+        .clone()
+        .map(|s| p.account.iter().map(|n| (n.clone(), false)).chain(s).collect::<Vec<_>>());
     let fits =
         |ps: &Vec<(String, bool)>| ps.iter().map(|(s, _)| s.width()).sum::<usize>() + sep.width() * ps.len().saturating_sub(1) + 2 <= w;
-    let parts = [both, acct, ctx].into_iter().flatten().find(fits)?;
+    let parts = [both, acct, named, spent, ctx].into_iter().flatten().find(fits)?;
     let meta = Style::new().fg(th.meta);
     let mut spans = vec![Span::styled(" ", meta)];
     for (i, (s, warn)) in parts.into_iter().enumerate() {
@@ -611,12 +626,32 @@ fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
     Some(Line::from(spans))
 }
 
-/// #1601: the pane's account name, then its allowance (#1600), each part with whether it is
-/// at its warning line (#1602); `None` with neither.
-fn acct_parts(p: &Pane) -> Option<Vec<(String, bool)>> {
+/// #1601: the pane's account name, then the spent notice while auto mode leaves the pane there
+/// (#2673, [`spent_tile`], [`spent_shown`]), then its allowance (#1600), each part with whether
+/// it is at its warning line (#1602), the notice drawn as one; `None` with neither.
+fn acct_parts(p: &Pane, g: &Glyphs) -> Option<Vec<(String, bool)>> {
     let name = p.account.iter().map(|n| (n.clone(), false));
-    let parts: Vec<(String, bool)> = name.chain(p.allow.iter().flat_map(allow_parts)).collect();
+    let spent = spent_shown(p).then(|| (spent_tile(g), true));
+    let parts: Vec<(String, bool)> = name.chain(spent).chain(p.allow.iter().flat_map(allow_parts)).collect();
     (!parts.is_empty()).then_some(parts)
+}
+
+/// #2673: whether the pane shows the spent notice: auto mode left its claude on its closed account
+/// (`Pane::spent`), and `m` is offered on it ([`switchable`]), so a pane that runs a turn shows
+/// none. The tile's and the list row's one test.
+fn spent_shown(p: &Pane) -> bool {
+    p.spent && switchable(p)
+}
+
+/// #2673: the spent notice's word, the owner's (2026-12-24): the list row's, and the start of the
+/// tile's ([`spent_tile`]). No tab word. The one place these words live.
+const SPENT_WORD: &str = "spent";
+
+/// #2673: the tile's spent notice, `spent · m switches`: auto mode left the claude on its closed
+/// account, as unsent or queued text or a background command it started may be lost (#2838), and
+/// `m` switches it, asking first before a restart that could lose either.
+fn spent_tile(g: &Glyphs) -> String {
+    format!("{SPENT_WORD} {} m switches", g.dot)
 }
 
 /// #1330 A2: `opus · 84k`, the model cut at 12 columns and the context floored to
@@ -1474,6 +1509,10 @@ impl Seen {
             if let Some(q) = self.prompt(p) {
                 self.prompts.insert(p.id.clone(), q);
             }
+            // #2876: subagents not read yet are not seen yet, so their first read is a first sight
+            if p.subs_unread.is_some() {
+                continue;
+            }
             let fresh = !self.first.contains_key(&p.id);
             let stamps: Vec<(String, (SubState, u64))> = p
                 .subs
@@ -1686,7 +1725,11 @@ pub fn find_match(p: &Pane, filter: &str) -> bool {
     ];
     // one line per field: a term holds no newline, so it never spans two
     let hay = fields.join("\n").to_lowercase();
-    filter.to_lowercase().split_whitespace().all(|t| hay.contains(t))
+    // #2876: subagents not read yet may hold any term, so their agent stays shown
+    filter
+        .to_lowercase()
+        .split_whitespace()
+        .all(|t| hay.contains(t) || p.subs_unread.is_some())
 }
 
 /// The longest filter the field takes; a `filter` line holds it whole.
@@ -2129,8 +2172,10 @@ impl Nav {
     /// `settle` with `room` already net of the field.
     fn settle_in(&mut self, ps: &[Pane], room: usize) {
         self.room = room;
-        // a tree whose subagents went (`/clear`) shuts, so the next ones do not reopen it
-        self.trees.retain(|id| ps.iter().any(|p| p.id == *id && !p.subs.is_empty()));
+        // a tree whose subagents went (`/clear`) shuts, so the next ones do not reopen it; one not
+        // read yet (#2876) stays open
+        self.trees
+            .retain(|id| ps.iter().any(|p| p.id == *id && (!p.subs.is_empty() || p.subs_unread.is_some())));
         let rows = self.rows(ps);
         let r = self.find(&rows, ps);
         if self.placed {
@@ -2303,9 +2348,14 @@ impl Nav {
 /// The subagent badge (#313), running and failed only, the wider that fits `left`
 /// with a column of air: `✦2·1✕`, then their total `✦3`. The failed role when one
 /// failed, else the running one. `None` with none running or failed, done ones
-/// or not, or with no room.
+/// or not, or with no room. Subagents not read yet (#2876) draw `✦…`, meta: their count is
+/// unknown, and the hook's may be stale.
 fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>> {
     let g = &th.g;
+    if p.subs_unread.is_some() {
+        let t = format!("{}{}", g.sub, g.ellipsis);
+        return (t.width() < left).then(|| Span::styled(format!(" {t}"), Style::new().fg(th.meta)));
+    }
     let (r, f) = sub_counts(p, seen);
     if r + f == 0 {
         return None;
@@ -2326,8 +2376,8 @@ fn badge(p: &Pane, th: &Theme, left: usize, seen: &Seen) -> Option<Span<'static>
 }
 
 /// The list row's extra cells (#253), drawn between the message and the age:
-/// the subagent badge (#313), the diff stat, then the branch (the review mark
-/// is the leading column's). `room` is the width they may take, which
+/// the subagent badge (#313), the spent notice (#2673), the diff stat, then the
+/// branch (the review mark is the leading column's). `room` is the width they may take, which
 /// `agent_row` sizes so the name and message keep at least 18 cells: 3 at 40
 /// columns, the narrow badge's. A cell that does not fit is dropped, with
 /// every cell to its right. The branch cell is [`loc_cell`]'s: `repo⑂branch`,
@@ -2350,6 +2400,14 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
     let mut out: Vec<Span<'static>> = badge(p, th, left, seen).into_iter().collect();
     left -= out.iter().map(|s| s.content.width()).sum::<usize>();
     let fits = |t: &str, left: usize| t.width() < left;
+    // #2673: the spent notice, after the badge
+    if spent_shown(p) {
+        if !fits(SPENT_WORD, left) {
+            return out;
+        }
+        out.push(Span::styled(format!(" {SPENT_WORD}"), Style::new().fg(th.error)));
+        left -= SPENT_WORD.width() + 1;
+    }
     let left = if stat.is_empty() {
         left
     } else if fits(&stat, left) {
@@ -3574,7 +3632,7 @@ fn info(_id: &str) -> Option<String> {
 // ------------------------------------------------ extra actions and the confirm (D8, D18)
 
 /// One board action beyond the key table: a key on an agent that exits with
-/// `<verb> %N` for the wrapper to run. Never on a list header.
+/// `<verb> %N` for the wrapper to run. On a list header only where [`Extra::head`] is set.
 pub struct Extra {
     pub key: char,
     /// the footer's verb, and `y`'s on the confirm
@@ -3583,9 +3641,15 @@ pub struct Extra {
     pub help: &'static str,
     /// the action line's verb, `[a-z]+` as `cockpit-board` checks it
     pub verb: &'static str,
-    /// the question naming the target, the one place each key's question lives; `None` writes
-    /// the action at once
-    pub confirm: fn(&Pane) -> Option<String>,
+    /// the question naming the target, the one place each key's question lives, with what a yes
+    /// to it covers; `None` writes the action at once, and `Err` is the note of a refusal the
+    /// key press already knows, with nothing written (#2671)
+    pub confirm: fn(&Pane) -> Result<Option<ConfirmAsk>, String>,
+    /// #2880: whether `confirm` reads the disk or tmux, as `m`'s and `R`'s read the account
+    /// folders: the board then runs it on a thread of its own ([`read_on_thread`]) and opens the
+    /// confirm at once ([`Confirm::reading`]), so a folder that gives no answer freezes no key;
+    /// `false` runs it on the key press
+    pub reads: bool,
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
     pub expect: Option<fn(&Pane) -> String>,
     /// what `expect` holds, for the note when it is empty
@@ -3595,7 +3659,16 @@ pub struct Extra {
     pub offered: fn(&Pane) -> bool,
     /// the note when the key is pressed where it is not offered
     pub not_here: &'static str,
+    /// #2671: the key on a list header, given the session, its panes in list order and the pane
+    /// the board was opened from: the question for all of them, with the panes a yes acts on
+    /// ([`ConfirmAsk::targets`]), or the note of a refusal. The board runs it off the key loop
+    /// ([`read_on_thread`]). `None` for a key that acts on one agent only.
+    pub head: Option<HeadRead>,
 }
+
+/// #2671: [`Extra::head`]'s read: the session, its panes in list order and the opener's pane id,
+/// to the header's question and the panes a yes acts on.
+pub type HeadRead = fn(&str, Vec<Pane>, &str) -> Asked;
 
 // #228: the board's extra actions. A key here must not clash with KEYS, D6's
 // keys, D7's `/` or D8's `a`; the wrapper's arms live under `# #228 verbs` in
@@ -3607,7 +3680,13 @@ pub static EXTRAS: &[Extra] = &[
         help: "kill its pane, after a confirm; on an ended agent, close the pane",
         verb: "kill",
         // #301: the pane dies, never the window, so the question names the pane, by its label (#1407)
-        confirm: |p| Some(format!("kill pane {}?", p.full_label().spelled("·"))),
+        confirm: |p| {
+            Ok(Some(ConfirmAsk {
+                text: format!("kill pane {}?", p.full_label().spelled("·")),
+                yes: None,
+                targets: None,
+            }))
+        },
         // `%N @W`: ids, never the name, as agent windows tend to share one
         // (`claude`). The pane must still be in the window the person saw; and
         // a wrapper from before #301, which kills the window, reads no `@W` here
@@ -3622,18 +3701,22 @@ pub static EXTRAS: &[Extra] = &[
         checks: "window id",
         offered: |_| true,
         not_here: "",
+        reads: false,
+        head: None,
     },
     Extra {
         key: 'o',
         label: "resume",
         help: "on an ended agent: claude --resume its session in a new pane",
         verb: "resume",
-        confirm: |_| None,
+        confirm: |_| Ok(None),
         // the session the row showed; the wrapper resumes only if the pane holds it still
         expect: Some(|p| p.sess.clone()),
         checks: "session id",
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
+        reads: false,
+        head: None,
     },
     Extra {
         key: 'm',
@@ -3647,6 +3730,23 @@ pub static EXTRAS: &[Extra] = &[
         checks: "account",
         offered: switchable,
         not_here: "switch needs a claude with no turn or background work running",
+        reads: true,
+        head: None,
+    },
+    Extra {
+        key: 'R',
+        label: "restart",
+        help: "restart and resume its claude, after a confirm; on a header, every idle claude there",
+        verb: "restart",
+        confirm: restart_ask,
+        // #2671: the claude the row showed, its pane's process and session: `resume restart
+        // --seen` leaves a pane that runs another claude since
+        expect: Some(crate::data::claude_id),
+        checks: "claude",
+        offered: restartable,
+        not_here: "restart needs a claude with a session and no turn or background work running",
+        reads: true,
+        head: Some(header_restart_ask),
     },
 ];
 
@@ -3658,24 +3758,317 @@ pub fn resumable(p: &Pane) -> bool {
 
 /// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) that
 /// [`Pane::busy`] does not hold for a person (#2671), the one rule `accounts switch` moves a pane
-/// by: free, or doubted, which [`switch_ask`] asks about.
+/// by: free, or doubted, which [`switch_ask`] asks about. Subagents not read yet (#2876) hold
+/// nothing here, as the hook's count of them may be stale: the question's own read decides.
 pub fn switchable(p: &Pane) -> bool {
-    crate::data::agentid::is_claude(&p.cmd, true) && !matches!(p.busy(Asker::Person { yes: false }), Verdict::Busy(_))
+    let held = |p: &Pane| matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Busy(_));
+    crate::data::agentid::is_claude(&p.cmd, true)
+        && !match p.subs_unread {
+            Some(_) => held(&Pane { subs_n: 0, ..p.clone() }),
+            None => held(p),
+        }
 }
 
-/// #2671: `m`'s confirm: [`ask_before_restart`] with the switch's own first pick for the pane
-/// ([`crate::fleet::restarts`]), read only for a claude it doubts.
-pub fn switch_ask(p: &Pane) -> Option<String> {
-    ask_before_restart(p, || crate::fleet::restarts(&p.id))
+/// #2671: `m`'s confirm: [`ask_before_restart`] with the pane's draft mark
+/// ([`crate::fleet::draft_now`], #2673) and the switch's own first pick for the pane
+/// ([`crate::fleet::restarts`]), read only for a claude it doubts or that may hold unsent or
+/// queued text. A pane whose subagents the board has not read yet (#2876) is asked of its own
+/// read ([`agent_at`](crate::data::agent_at)), whose subagents are read whole, and refused with a
+/// note that says why when the accounts cannot be read or that read finds no agent there.
+pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
+    let (restarts, draft) = (|| crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id));
+    if p.subs_unread.is_none() {
+        return Ok(ask_before_restart(p, restarts, draft));
+    }
+    let found = crate::data::accounts::read().map_err(|why| format!("✕ not switched: {}: {why}", p.wher))?;
+    let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)
+        .ok_or_else(|| format!("✕ not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
+    Ok(ask_before_restart(&own, restarts, draft))
 }
 
-/// #2671: `m`'s question, the owner's words (2026-12-24), for a claude [`Pane::busy`] doubts, as a
-/// background command of it may still run, when `restarts` says the switch would restart it. A
-/// switch through the account mod ends nothing and asks nothing. A yes passes `--yes` to
-/// `accounts switch` ([`Exit::confirmed`]).
-pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool) -> Option<String> {
-    let asks = matches!(p.busy(Asker::Person { yes: false }), Verdict::Ask(_)) && restarts();
-    asks.then(|| "A background command may still be running. Claude would lose track of it. Restart anyway?".to_string())
+/// #2671: the owner's words for a background command a restart would lose track of, which `m`'s
+/// question and `R`'s both say (2026-12-24).
+const BG_LOST: &str = "A background command may still be running. Claude would lose track of it.";
+
+/// #2671: `m`'s question, when `restarts` says the switch would restart the pane, for a claude
+/// [`Pane::busy`] doubts, as a background command of it may still run (the owner's words,
+/// 2026-12-24), or whose draft mark `draft` says holds unsent or queued text or may (#2673: the
+/// owner's rule that `m` asks when such text may be lost). It names what may be lost, and a yes
+/// covers just that: `text`, `background` or `text background` ([`Exit::yes`]), which
+/// `cockpit-board` passes to `accounts switch` as `--yes=text`, `--yes=background` or `--yes`. A
+/// switch through the account mod ends nothing and asks nothing.
+pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl FnOnce() -> Draft) -> Option<ConfirmAsk> {
+    let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
+    let draft = draft();
+    if (!doubt && draft == Draft::Empty) || !restarts() {
+        return None;
+    }
+    let (text, yes) = match (doubt, draft) {
+        (true, Draft::Empty) => (format!("{BG_LOST} Restart anyway?"), "background"),
+        (true, _) => (
+            "Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?".to_string(),
+            "text background",
+        ),
+        (false, Draft::Typed) => ("Unsent or queued text would be lost. Restart anyway?".to_string(), "text"),
+        (false, _) => ("It may have unsent or queued text. Restart anyway?".to_string(), "text"),
+    };
+    Some(ConfirmAsk {
+        text,
+        yes: Some(yes),
+        targets: None,
+    })
+}
+
+/// #2671: `R` is offered where `m` is ([`switchable`]: a claude [`Pane::busy`] does not hold for
+/// a person, a doubted one asked about), on a pane that holds a session id and is bound to no job
+/// (#448), whose session `resume restart` resumes.
+pub fn restartable(p: &Pane) -> bool {
+    switchable(p) && p.job.is_empty() && is_session_id(&p.sess)
+}
+
+/// #2671: `R`'s confirm: [`ask_before_resume`] with the pane's draft mark
+/// ([`crate::fleet::draft_now`]) and what its resume starts it without that changes its session,
+/// read once after the key press, off the key loop ([`Extra::reads`], [`resume_changes`]). A pane
+/// that cannot be read, one the account mod bills and flags a save cannot pass again are refused
+/// there, with the reason as the note. It asks of that read's pane, whose subagents are read whole,
+/// never of the board's, whose may not be read yet (#2876).
+/// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
+/// the transcript) comes back after `y` as its own line.
+pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
+    let (ask, _) = restart_read_ask(p).map_err(|r| format!("✕ not restarted: {}: {}", p.wher, r.why()))?;
+    Ok(Some(ask))
+}
+
+/// #2671: `R`'s read of `p` at the key press, for a row and a header alike: its question
+/// ([`ask_before_resume`]) and the draft mark it read, or why no yes would restart it.
+fn restart_read_ask(p: &Pane) -> Result<(ConfirmAsk, Draft), Refusal> {
+    let (own, changes) = resume_changes(&p.id)?;
+    let draft = crate::fleet::draft_now(&p.id);
+    Ok((ask_before_resume(&own, draft, changes), draft))
+}
+
+/// #2671: why `R` refuses a pane at the key press, by the kind a header counts it as.
+#[derive(Clone, Debug, PartialEq)]
+enum Refusal {
+    /// the pane, its tmux row or the accounts could not be read
+    Unreadable(String),
+    /// the account mod bills it ([`bill_why`](crate::resume::bill_why))
+    Billed(String),
+    /// flags a restart cannot pass again
+    Flags(String),
+}
+
+impl Refusal {
+    fn why(&self) -> &str {
+        match self {
+            Self::Unreadable(w) | Self::Billed(w) | Self::Flags(w) => w,
+        }
+    }
+}
+
+/// #2671: the kinds `R` on a header skips, in the order its question counts them (the
+/// orchestrator's words, 2026-12-25). [`header_restart_ask`] counts by index.
+const SKIPS: [&str; 8] = [
+    "busy",
+    "without a session cockpit knows",
+    "with typed text",
+    "that may run a background command",
+    "would lose part of its session",
+    "billed",
+    "with flags cockpit can't pass on",
+    "unreadable",
+];
+
+/// #2671: `R` on the list header of `session`: one question that restarts every idle claude of
+/// `panes` (the session's panes as the list holds them, in its order), one at a time, the opener
+/// (the pane the board was opened from) last, as its restart ends the board. Each pane is read by
+/// the row's own check ([`restart_read_ask`]), and one whose row R would ask about more than
+/// unsent text is skipped and counted ([`SKIPS`]): busy, without a session cockpit knows (no
+/// session id, or bound to a job), with typed text (a draft mark of 1), that may run a background
+/// command, would lose part of its session, billed, with flags cockpit can't pass on, unreadable.
+/// The first unreadable one is named with its reason, and each skip with a reason is logged. A
+/// pane whose draft mark cannot tell goes in with a yes to that text, named in the question. Panes
+/// that run no claude are not counted. `Err` is the note when nothing is left to restart, or when
+/// the panes' claudes or yes words would not fit one `.expect` or `.yes` line
+/// ([`EXPECT_MAX`](crate::panel::action::EXPECT_MAX)).
+pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Asked {
+    use crate::panel::action::EXPECT_MAX;
+    let mut skipped = [0usize; SKIPS.len()];
+    let (mut targets, mut unmarked, mut unread, mut last) = (vec![], vec![], vec![], None);
+    for p in &panes {
+        if p.ended || !crate::data::agentid::is_claude(&p.cmd, true) {
+            continue;
+        }
+        if !restartable(p) {
+            // an idle claude R cannot resume: no session id, or the pane shows a job's
+            skipped[usize::from(switchable(p))] += 1;
+            continue;
+        }
+        // the claude `resume restart --seen` checks: a pane id the wrapper takes and a process id
+        let read = if !is_pane_id(&p.id) || p.pid.is_empty() || !p.pid.bytes().all(|b| b.is_ascii_digit()) {
+            Err(Refusal::Unreadable(format!(
+                "tmux gave no pane id and process id for it: {:?} {:?}",
+                p.id, p.pid
+            )))
+        } else {
+            restart_read_ask(p)
+        };
+        let (ask, draft) = match read {
+            Ok(read) => read,
+            Err(r) => {
+                log(&format!("cockpit-tui: board: R on {session} skips {}: {}", p.wher, r.why()));
+                skipped[match r {
+                    Refusal::Billed(_) => 5,
+                    Refusal::Flags(_) => 6,
+                    Refusal::Unreadable(why) => {
+                        unread.push(format!("{}: {why}", p.wher));
+                        7
+                    }
+                }] += 1;
+                continue;
+            }
+        };
+        let words = ask.yes.unwrap_or_default();
+        let kind = if draft == Draft::Typed {
+            Some(2)
+        } else if words.contains("background") {
+            Some(3)
+        } else if words.contains("dropped") {
+            Some(4)
+        } else {
+            None
+        };
+        if let Some(k) = kind {
+            skipped[k] += 1;
+            continue;
+        }
+        // what is left to say yes to is unsent text a mark cannot tell of
+        if ask.yes.is_some() {
+            unmarked.push(p.wher.clone());
+        }
+        let t = Target {
+            pane: p.id.clone(),
+            expect: Some(crate::data::claude_id(p)),
+            yes: ask.yes,
+        };
+        if p.id == opener {
+            last = Some(t);
+        } else {
+            targets.push(t);
+        }
+    }
+    targets.extend(last);
+    let mut skip = SKIPS
+        .iter()
+        .zip(skipped)
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| format!("{n} {k}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // the row's R says why a pane cannot be read: so does the header, for the first
+    match unread.as_slice() {
+        [] => {}
+        [one] => skip.push_str(&format!(" ({one})")),
+        [one, rest @ ..] => skip.push_str(&format!(" ({one}, and {} more in the log)", rest.len())),
+    }
+    let n = targets.len();
+    if n == 0 {
+        let why = if skip.is_empty() { "it runs no claude".to_string() } else { skip };
+        return Err(format!("✕ nothing to restart in {session}: {why}"));
+    }
+    let mut text = if n == 1 {
+        format!("Restart 1 idle claude in {session}? It resumes its session.")
+    } else {
+        format!("Restart {n} idle claudes in {session}? Each resumes its session.")
+    };
+    match unmarked.as_slice() {
+        [] => {}
+        [a] => text.push_str(&format!(" Can't tell if {a} has unsent text: it would be lost.")),
+        [a, b] => text.push_str(&format!(" Can't tell if {a} and {b} have unsent text: it would be lost.")),
+        [a, b, rest @ ..] => text.push_str(&format!(
+            " Can't tell if {a}, {b} and {} more have unsent text: it would be lost.",
+            rest.len()
+        )),
+    }
+    if !skip.is_empty() {
+        text.push_str(&format!(" Skipped: {skip}."));
+    }
+    let exit = exit_for("restart", &targets);
+    let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
+    if over(&exit.expect) || over(&exit.yes) {
+        return Err(format!("✕ too many to restart at once in {session}: {n}"));
+    }
+    Ok(Some(ConfirmAsk {
+        text,
+        yes: None,
+        targets: Some(targets),
+    }))
+}
+
+/// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
+/// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rules: its
+/// flags ([`resume_flags`](crate::layout::resume_flags)), the account mod's bill
+/// ([`bill_why`](crate::resume::bill_why)) and flags a save cannot pass again
+/// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order, with the
+/// pane as that read has it. `Err` with why for any of them, and when the pane cannot be read.
+fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
+    let found = crate::data::accounts::read().map_err(Refusal::Unreadable)?;
+    let read =
+        crate::data::restart_read(pane, &found.accounts).ok_or_else(|| Refusal::Unreadable(format!("{pane} is gone or runs no agent")))?;
+    let layout = read
+        .layout
+        .as_ref()
+        .ok_or_else(|| Refusal::Unreadable("tmux's row of it is not one a layout save reads".into()))?;
+    let resumed = crate::layout::resume_flags(layout).map_err(Refusal::Flags)?;
+    if !read.bill.is_empty() {
+        return Err(Refusal::Billed(crate::resume::bill_why(&read.bill)));
+    }
+    crate::layout::restore::check_flags(&Ok(resumed.args)).map_err(Refusal::Flags)?;
+    Ok((read.pane, resumed.changes))
+}
+
+/// #2671: `R`'s question, in the owner's words: the restart and that unsent text is lost, then,
+/// for a claude [`Pane::busy`] doubts, that a background command may still run ([`BG_LOST`],
+/// `m`'s words), and what the resume starts it without that changes its session, `changes`,
+/// joined as `resume restart`'s refusal joins them. A yes covers what it names that
+/// `resume restart` asks a yes for, in its refusal's order: `dropped` for `changes`, `text` when
+/// the draft mark `draft` does not read `0` (with a `0` the draft gate guards the restart, and
+/// text typed after the question leaves the pane), and `background` for the doubt.
+pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> ConfirmAsk {
+    let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
+    let mut text = format!(
+        "restart {} and resume its conversation? Unsent text in its prompt is lost.",
+        p.full_label().spelled("·")
+    );
+    if doubt {
+        text.push_str(&format!(" {BG_LOST}"));
+    }
+    let dropped = !changes.is_empty();
+    if dropped {
+        text.push_str(&format!(" It starts without {}.", changes.join(", ")));
+    }
+    let yes = match (dropped, draft != Draft::Empty, doubt) {
+        (false, false, false) => None,
+        (true, false, false) => Some("dropped"),
+        (false, true, false) => Some("text"),
+        (false, false, true) => Some("background"),
+        (true, true, false) => Some("dropped text"),
+        (true, false, true) => Some("dropped background"),
+        (false, true, true) => Some("text background"),
+        (true, true, true) => Some("dropped text background"),
+    };
+    ConfirmAsk { text, yes, targets: None }
+}
+
+/// A confirm's question, and what a yes to it covers: the words `$COCKPIT_ACTION.yes` carries
+/// (#2673), `None` for a question whose yes carries nothing past the action line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfirmAsk {
+    pub text: String,
+    pub yes: Option<&'static str>,
+    /// #2671: the panes a yes acts on when the read chose them, each with its own yes, as `R` on
+    /// a header's ([`header_restart_ask`]); `None` for a row's key, whose pane the confirm holds
+    pub targets: Option<Vec<Target>>,
 }
 
 /// A Claude session id as the hooks publish it: a UUID, lowercase hex in
@@ -3714,29 +4107,109 @@ pub fn refused(e: &Extra, p: &Pane) -> Option<String> {
 pub struct Exit {
     pub line: String,
     pub expect: Option<String>,
-    /// #2671: the person said yes to the action's confirm, which `$COCKPIT_ACTION.yes` carries
-    pub confirmed: bool,
+    /// #2673: what the person said yes to on the action's confirm ([`ConfirmAsk::yes`]), the words
+    /// `$COCKPIT_ACTION.yes` carries, `;` between targets ([`exit_for`])
+    pub yes: Option<String>,
+}
+
+/// #2671: one pane an action acts on: its id, the value `$COCKPIT_ACTION.expect` carries for it,
+/// and the words of the person's yes to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub pane: String,
+    pub expect: Option<String>,
+    pub yes: Option<&'static str>,
+}
+
+/// #2671: the board's exit for `verb` on `targets`, its three parts from that one list in its
+/// order, so a pane, its value and its yes never fall out of step: the action line names each
+/// pane, `.expect` holds each pane's value space apart (`restart` alone names several, whose
+/// values hold no space), and `.yes` each pane's words with `;` between panes, none when no pane
+/// has a yes. A pane with no value leaves `.expect` out. One target gives the line, value and
+/// words as they are. Every caller passes at least one target: an empty list would give an
+/// empty `.expect`, which `write_expect` refuses, so the board would write nothing.
+pub fn exit_for(verb: &str, targets: &[Target]) -> Exit {
+    let panes: Vec<&str> = targets.iter().map(|t| t.pane.as_str()).collect();
+    // every pane's value or none, so no value stands beside another pane
+    let values: Option<Vec<&str>> = targets.iter().map(|t| t.expect.as_deref()).collect();
+    let yes = targets
+        .iter()
+        .any(|t| t.yes.is_some())
+        .then(|| targets.iter().map(|t| t.yes.unwrap_or("")).collect::<Vec<_>>().join(";"));
+    Exit {
+        line: format!("{verb} {}", panes.join(" ")),
+        expect: values.map(|v| v.join(" ")),
+        yes,
+    }
 }
 
 /// A confirm that is open: the action it writes on `y` and what it says.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Confirm {
-    /// the target, `%N`
-    pub id: String,
+    /// what `y` acts on, in order: the one agent of a row's key, or the panes of `R` on a
+    /// header (#2671), each with its `.expect` value and what a yes to it covers
+    /// ([`ConfirmAsk::yes`])
+    pub targets: Vec<Target>,
     pub verb: &'static str,
     /// `y`'s verb in the footer
     pub yes: &'static str,
     /// the frame's title: the action and the target as the board names it
     pub title: String,
     pub ask: String,
-    pub expect: Option<String>,
+    /// #2880: the read its question waits on, while it runs: `y` does nothing then
+    pub reading: Option<Reading>,
 }
 
+/// #2880: a confirm's read on a thread of its own ([`read_on_thread`]): its number, which its
+/// answer carries, and when the key was pressed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub seq: u64,
+    pub since: Instant,
+}
+
+/// #2880: what a confirm says while its question is read.
+pub const CHECKING: &str = "checking the accounts ...";
+
+/// #2880: how long a confirm's read runs before the board draws [`CHECKING`], so a read that
+/// lands sooner shows its question with nothing before it.
+pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
+
 impl Confirm {
-    /// `None` for an action that asks nothing.
-    pub fn open(e: &Extra, p: &Pane) -> Option<Self> {
-        Some(Self {
-            id: p.id.clone(),
+    /// `None` for an action that asks nothing, `Err` the note of one the key press refuses.
+    pub fn open(e: &Extra, p: &Pane) -> Result<Option<Self>, String> {
+        let Some(ask) = (e.confirm)(p)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self::frame(e, p, ask, None)))
+    }
+
+    /// #2880: `e`'s confirm on `p` while read number `seq` reads its question on a thread of its
+    /// own ([`read_on_thread`]): it says [`CHECKING`], and [`land`] fills it.
+    pub fn reading(e: &Extra, p: &Pane, seq: u64, since: Instant) -> Self {
+        let ask = ConfirmAsk {
+            text: CHECKING.to_string(),
+            yes: None,
+            targets: None,
+        };
+        Self::frame(e, p, ask, Some(Reading { seq, since }))
+    }
+
+    /// #2880: whether the board draws the confirm at `now`: once its question is read, or once its
+    /// read has run [`SHOWN_AFTER`]. Its keys work from the press on.
+    pub fn shown(&self, now: Instant) -> bool {
+        self.reading
+            .as_ref()
+            .is_none_or(|r| now.saturating_duration_since(r.since) >= SHOWN_AFTER)
+    }
+
+    fn frame(e: &Extra, p: &Pane, ask: ConfirmAsk, reading: Option<Reading>) -> Self {
+        Self {
+            targets: vec![Target {
+                pane: p.id.clone(),
+                expect: e.expect.map(|f| f(p)),
+                yes: ask.yes,
+            }],
             verb: e.verb,
             yes: e.label,
             // #460: a bound pane by its job, as its row names it (no mark: no glyphs here);
@@ -3748,27 +4221,91 @@ impl Confirm {
                 }
                 format!("{} · {}", e.label, name.spelled("·"))
             },
-            ask: (e.confirm)(p)?,
-            expect: e.expect.map(|f| f(p)),
-        })
+            ask: ask.text,
+            reading,
+        }
+    }
+
+    /// #2671: `e`'s confirm on the list header of `session` while read number `seq` reads its
+    /// question and its panes on a thread of its own ([`Extra::head`]): it says [`CHECKING`] and
+    /// acts on no pane until [`land`] fills it.
+    pub fn header_reading(e: &Extra, session: &str, seq: u64, since: Instant) -> Self {
+        Self {
+            targets: vec![],
+            verb: e.verb,
+            yes: e.label,
+            title: format!("{} · {session}", e.label),
+            ask: CHECKING.to_string(),
+            reading: Some(Reading { seq, since }),
+        }
     }
 
     pub fn exit(&self) -> Exit {
-        Exit {
-            line: format!("{} {}", self.verb, self.id),
-            expect: self.expect.clone(),
-            confirmed: true,
-        }
+        exit_for(self.verb, &self.targets)
     }
 }
 
 /// An action with no confirm, written as soon as its key is pressed.
 pub fn at_once(e: &Extra, p: &Pane) -> Exit {
-    Exit {
-        line: format!("{} {}", e.verb, p.id),
+    let t = Target {
+        pane: p.id.clone(),
         expect: e.expect.map(|f| f(p)),
-        confirmed: false,
-    }
+        yes: None,
+    };
+    exit_for(e.verb, &[t])
+}
+
+/// #2880: a confirm's question as its read on a thread gives it ([`Extra::confirm`]).
+pub type Asked = Result<Option<ConfirmAsk>, String>;
+
+/// #2880: runs `job`, a confirm's reads, on a thread of its own and sends what it gives, with
+/// `seq`, on `tx`. A read that never ends holds its thread alone.
+pub fn read_on_thread(seq: u64, job: impl FnOnce() -> Asked + Send + 'static, tx: Sender<(u64, Asked)>) {
+    std::thread::spawn(move || {
+        let _ = tx.send((seq, job()));
+    });
+}
+
+/// #2880: what the board does with the answer to a confirm's read ([`land`]).
+#[derive(Debug, PartialEq)]
+pub enum Landed {
+    /// no open confirm waits on that read: Esc closed it, or its target went
+    Dropped,
+    /// the confirm shows its question, and `y` says yes to it
+    Asks,
+    /// the key asks nothing, as `m` on a pane the account mod moves: its action goes out
+    Exit(Exit),
+    /// the confirm closed, with this note
+    Note(String),
+}
+
+/// #2880: fills the confirm `c` with `got`, the answer to read number `seq`, when `c` still
+/// waits on that read. An answer that asks nothing sends the action only while `under`, the pane
+/// the selected row holds now, is still the confirm's, as rows can move between the press and the
+/// answer. `Err` closes it with the refusal as the note.
+pub fn land(c: &mut Option<Confirm>, seq: u64, got: Asked, under: Option<&str>) -> Landed {
+    let Some(o) = c.as_mut().filter(|o| o.reading.as_ref().is_some_and(|r| r.seq == seq)) else {
+        return Landed::Dropped;
+    };
+    let done = match got {
+        Ok(Some(ask)) => {
+            (o.ask, o.reading) = (ask.text, None);
+            // #2671: a header's read chose its panes; a row's confirm holds its one pane
+            match ask.targets {
+                Some(targets) => o.targets = targets,
+                None => o.targets.iter_mut().for_each(|t| t.yes = ask.yes),
+            }
+            return Landed::Asks;
+        }
+        Ok(None) if under.is_some() && under == o.targets.first().map(|t| t.pane.as_str()) => Landed::Exit(o.exit()),
+        Ok(None) => Landed::Note(format!(
+            "✕ nothing done: the selected row moved while it was read, {} not sent",
+            o.verb
+        )),
+        Err(why) => Landed::Note(why),
+    };
+    *c = None;
+    done
 }
 
 /// What a key does on the confirm. It owns the keyboard: any other key is
@@ -3796,9 +4333,12 @@ pub fn confirm_key(k: KeyEvent) -> Option<Answer> {
 
 /// The confirm's footer, those keys only (D19).
 pub fn confirm_hints(c: &Confirm) -> Vec<(String, String)> {
-    [("y", c.yes), ("n", "back"), ("esc", "back"), ("?", "keys"), ("q", "close")]
+    // #2880: no y while the question is read, as y does nothing then
+    let y = c.reading.is_none().then_some(("y", c.yes));
+    y.into_iter()
+        .chain([("n", "back"), ("esc", "back"), ("?", "keys"), ("q", "close")])
         .map(|(k, v)| (k.to_string(), v.to_string()))
-        .into()
+        .collect()
 }
 
 /// `?` on the confirm: its keys, and nothing it would ignore.
@@ -3821,8 +4361,8 @@ pub fn confirm_help_rows() -> Vec<(String, String)> {
 /// place and takes the rest of its row (the age, the message) from `new`. A
 /// target that is gone closes the confirm: `Err` is the note to show.
 pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String> {
-    if !new.iter().any(|p| p.id == c.id) {
-        let who = old.iter().find(|p| p.id == c.id).map_or(c.id.as_str(), |p| p.wher.as_str());
+    if let Some(t) = c.targets.iter().find(|t| !new.iter().any(|p| p.id == t.pane)) {
+        let who = old.iter().find(|p| p.id == t.pane).map_or(t.pane.as_str(), |p| p.wher.as_str());
         return Err(format!("✕ nothing done: {who} is gone, {} not sent", c.verb));
     }
     Ok(old
@@ -3841,6 +4381,22 @@ pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String
         .collect())
 }
 
+/// The board's body in `area`: the area less the header row and the key bar, where the list or
+/// the tiles go and the confirm opens.
+pub fn body_of(area: Rect) -> Rect {
+    let [_, body, _] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(area);
+    body
+}
+
+/// #2671: whether the confirm's whole question shows in the board's body `body`
+/// ([`body_of`]): its lines as [`confirm_card`] wraps them, in the card's frame. The card cuts
+/// its own lines from the bottom, so a question that fits is never cut. Where it does not fit the
+/// card says so in place of a cut question, and `y` does nothing, as below the floor.
+pub fn confirm_fits(body: Rect, g: &Glyphs, c: &Confirm) -> bool {
+    let ask = if g.ascii { c.ask.replace('·', g.dot) } else { c.ask.clone() };
+    wrap(&ask, 62.min(body.width).saturating_sub(4) as usize).len() + 2 <= body.height as usize
+}
+
 /// The confirm, a focus frame over the foot of the body. Must-read text is fg (D17).
 fn confirm_card(f: &mut Frame, area: Rect, th: &Theme, c: &Confirm) {
     let g = &th.g;
@@ -3848,8 +4404,14 @@ fn confirm_card(f: &mut Frame, area: Rect, th: &Theme, c: &Confirm) {
     let w = 62.min(area.width);
     let tw = w.saturating_sub(4) as usize;
     let enter = format!("{} is off here, so a held Enter cannot send.", g.enter);
+    // a question cut would hide what a yes loses: below its height the card asks for room
+    let ask = if confirm_fits(area, g, c) {
+        dot(&c.ask)
+    } else {
+        "make the window taller to read the whole question; y does nothing until then".to_string()
+    };
     let mut lines: Vec<Line> = vec![];
-    for (i, para) in [dot(&c.ask), String::new(), enter, "the list holds still while this is open.".into()]
+    for (i, para) in [ask, String::new(), enter, "the list holds still while this is open.".into()]
         .iter()
         .enumerate()
     {
@@ -4063,6 +4625,10 @@ pub struct Snapshot {
     /// what `captures` chose, by pane id
     pub pvs: Vec<(String, Option<String>)>,
     pub took: Duration,
+    /// #2876: how long each part of the job took: a fetch that read tmux has its read's parts, a
+    /// failed read its time on list-panes (the listing is the one call before it fails), and every
+    /// job its previews
+    pub parts: Parts,
     /// how the list-panes read failed (#2378), `None` when it worked; `panes` is the last
     /// good one either way
     pub fail: Option<ReadFail>,
@@ -4073,9 +4639,8 @@ pub struct Snapshot {
     pub poll_err: String,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
-    /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or
-    /// transcript (#2026) the job could not read, or `@cockpit_subs` that is not a count
-    /// (#2029), in the reader's words
+    /// `@cockpit_subs` that is not a count (#2029), in the reader's words; the subagent files the
+    /// subagent thread reads say theirs apart ([`SubsMsg::Read`], #2876)
     pub unread: Option<String>,
 }
 
@@ -4268,8 +4833,8 @@ pub fn work(inbox: &mut impl Inbox, mut want: Want, mut job: impl FnMut(bool, &W
 pub struct Drained {
     /// the newest
     pub snap: Snapshot,
-    /// the slowest fetch's time among them; `None` if all were captures
-    pub fetched: Option<Duration>,
+    /// the slowest fetch's time among them, and its parts; `None` if all were captures
+    pub fetched: Option<(Duration, Parts)>,
 }
 
 /// Collapses the waiting snapshots to the newest. `reads` hears of the
@@ -4279,10 +4844,13 @@ pub fn drain<I>(first: Snapshot, rest: I, reads: &mut Reads, now: Instant) -> Dr
 where
     I: Iterator<Item = Snapshot>,
 {
-    let (mut fetched, mut read) = (None::<Duration>, None);
+    let (mut fetched, mut read) = (None::<(Duration, Parts)>, None);
     let mut note = |s: &Snapshot| {
         if s.fresh {
-            (fetched, read) = (fetched.max(Some(s.took)), Some(s.fail.clone()));
+            if fetched.is_none_or(|(took, _)| s.took >= took) {
+                fetched = Some((s.took, s.parts));
+            }
+            read = Some(s.fail.clone());
         }
     };
     let mut snap = first;
@@ -4333,15 +4901,18 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
     let mut fail: Option<ReadFail> = None;
     work(&mut rx, want, |fresh, want| {
         let t0 = Instant::now();
+        let mut parts = Parts::default();
         if fresh {
             // an Err is a list-panes tmux failed, or a listing it cut at each read; keep the
             // last good tile list rather than blanking the board on one failed read
             // the board waits for no git scan: the next read takes what lands
-            match list_fleet(Duration::ZERO) {
-                Ok(got) => (fleet, fail) = (got, None),
-                Err(e) => fail = Some(e),
+            // its subagents are the subagent thread's to read ([`sub_reader`], #2876)
+            match list_fleet(Duration::ZERO, false) {
+                Ok(got) => (parts, fleet, fail) = (got.parts, got, None),
+                Err(e) => (parts.list, fail) = (t0.elapsed(), Some(e)),
             }
         }
+        let shot = Instant::now();
         // the tiles take each pane's newest rows, all in one tmux call; the
         // list's pane its visible screen, cursor-aware (#284)
         let caps = captures(&fleet.panes, fail.is_none(), want);
@@ -4352,10 +4923,12 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
                 .map(|(id, rows)| (id.clone(), crate::data::screen(&id, rows)))
                 .collect()
         };
+        parts.previews = shot.elapsed();
         let snap = Snapshot {
             panes: fleet.panes.clone(),
             pvs,
             took: t0.elapsed(),
+            parts,
             fail: fail.clone(),
             sessions: fleet.sessions.clone(),
             poll_err: fleet.poll_err.clone(),
@@ -4364,6 +4937,189 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
         };
         tx.send(snap).is_ok()
     });
+}
+
+/// #2876: what the subagent thread ([`sub_reader`]) tells the key loop.
+enum SubsMsg {
+    /// it starts reading this `subagents/` dir
+    Start(PathBuf),
+    /// the dir's subagents, and the first file of them it could not read, in
+    /// [`Snapshot::unread`]'s words
+    Read(PathBuf, Vec<Sub>, Option<String>),
+}
+
+/// #2876: the board's one reader of subagent files, whose cache
+/// ([`subagents::read`](crate::data::subagents::read)) is this thread's. It reads the dirs of the
+/// newest order the key loop sent ([`SubsRead::order`]) one at a time, each once a pass, taking a
+/// newer order between reads; after a pass it waits for the next order, which each snapshot
+/// sends, and reads every dir again, the unchanged files from its cache. A dropped channel either
+/// way ends it, the order's before its next read.
+fn sub_reader(rx: Receiver<Vec<PathBuf>>, tx: Sender<SubsMsg>) {
+    let mut done = HashSet::new();
+    while let Ok(mut order) = rx.recv() {
+        done.clear();
+        loop {
+            loop {
+                match rx.try_recv() {
+                    Ok(newer) => order = newer,
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            }
+            let Some(d) = order.iter().find(|d| !done.contains(*d)).cloned() else {
+                break;
+            };
+            if tx.send(SubsMsg::Start(d.clone())).is_err() {
+                return;
+            }
+            let subs = crate::data::subagents::read(&d, crate::data::sessions::now());
+            if tx
+                .send(SubsMsg::Read(d.clone(), subs, crate::data::subagents::take_unread()))
+                .is_err()
+            {
+                return;
+            }
+            done.insert(d);
+        }
+    }
+}
+
+/// #2876: how long one dir's read may take before the key loop leaves it to itself
+/// ([`SubsRead::poll`]).
+const SUB_HANG: Duration = Duration::from_secs(20);
+
+/// #2876: the key loop's side of the subagent thread ([`sub_reader`]). Keys never wait on it.
+struct SubsRead {
+    tx: Sender<Vec<PathBuf>>,
+    rx: Receiver<SubsMsg>,
+    /// each dir's subagents as last read
+    got: HashMap<PathBuf, Vec<Sub>>,
+    /// the dir the thread reads now, and since when
+    reading: Option<(PathBuf, Instant)>,
+    /// dirs whose read outlived [`SUB_HANG`]: left out of every order until that read lands, so
+    /// only their panes keep their `…`
+    hung: HashSet<PathBuf>,
+    /// the channels of threads left on a hung read: each sends that read when it returns, then
+    /// ends, as its order channel is gone
+    left: Vec<Receiver<SubsMsg>>,
+}
+
+impl SubsRead {
+    fn start() -> Self {
+        let (tx, rx) = Self::spawn();
+        SubsRead {
+            tx,
+            rx,
+            got: HashMap::new(),
+            reading: None,
+            hung: HashSet::new(),
+            left: vec![],
+        }
+    }
+
+    fn spawn() -> (Sender<Vec<PathBuf>>, Receiver<SubsMsg>) {
+        let (order_tx, order_rx) = mpsc::channel();
+        let (msg_tx, msg_rx) = mpsc::channel();
+        std::thread::spawn(move || sub_reader(order_rx, msg_tx));
+        (order_tx, msg_rx)
+    }
+
+    /// Sends the thread the dirs of the unread panes in `ps`, a fetch's, in the order they are
+    /// read: `under`'s, the pane the board has selected, then those that need input, then the
+    /// rest, less the hung ones. A dir no pane names any more is forgotten, so its work ends.
+    fn order(&mut self, ps: &[Pane], under: Option<&str>) {
+        let mut unread: Vec<&Pane> = ps.iter().filter(|p| p.subs_unread.is_some()).collect();
+        unread.sort_by_key(|p| (Some(p.id.as_str()) != under, !needs(p)));
+        let mut named: Vec<PathBuf> = vec![];
+        for d in unread.into_iter().filter_map(|p| p.subs_unread.as_ref()) {
+            if !named.contains(d) {
+                named.push(d.clone());
+            }
+        }
+        self.got.retain(|d, _| named.contains(d));
+        self.hung.retain(|d| named.contains(d));
+        named.retain(|d| !self.hung.contains(d));
+        let _ = self.tx.send(named);
+    }
+
+    /// Takes the reads that landed: whether one did, and the first file one could not read. A
+    /// read past [`SUB_HANG`] is left to itself on a thread no one waits for, which ends once the
+    /// read returns, and a new thread takes the next order; that read, when it lands, is used and
+    /// its dir is no longer hung.
+    fn poll(&mut self, now: Instant) -> (bool, Option<String>) {
+        let (mut landed, mut unread) = (false, None);
+        let (got, hung) = (&mut self.got, &mut self.hung);
+        self.left.retain(|rx| {
+            loop {
+                match rx.try_recv() {
+                    Ok(SubsMsg::Read(d, subs, u)) => {
+                        hung.remove(&d);
+                        got.insert(d, subs);
+                        landed = true;
+                        if unread.is_none() {
+                            unread = u;
+                        }
+                    }
+                    Ok(SubsMsg::Start(_)) => {}
+                    Err(TryRecvError::Empty) => break true,
+                    Err(TryRecvError::Disconnected) => break false,
+                }
+            }
+        });
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                SubsMsg::Start(d) => self.reading = Some((d, now)),
+                SubsMsg::Read(d, subs, u) => {
+                    self.reading = None;
+                    self.got.insert(d, subs);
+                    landed = true;
+                    unread = unread.or(u);
+                }
+            }
+        }
+        if let Some((d, _)) = self.reading.take_if(|(_, at)| now.duration_since(*at) > SUB_HANG) {
+            log(&format!(
+                "board subagents read of {} past {}s, left",
+                d.display(),
+                SUB_HANG.as_secs()
+            ));
+            // its last read may be stale by now: the pane is drawn unread until this read lands
+            self.got.remove(&d);
+            self.hung.insert(d);
+            let (tx, rx) = Self::spawn();
+            self.tx = tx;
+            self.left.push(std::mem::replace(&mut self.rx, rx));
+        }
+        (landed, unread)
+    }
+
+    /// Fills each unread pane in `ps` whose dir has been read, and clears its mark. A pane whose
+    /// dir is hung keeps its mark and loses the hook's count, which a read that hangs leaves
+    /// unchecked: it is drawn by its own state. Whether a pane changed.
+    fn fill(&self, ps: &mut [Pane]) -> bool {
+        let mut changed = false;
+        for p in ps {
+            let Some(d) = p.subs_unread.as_ref() else { continue };
+            if let Some(subs) = self.got.get(d) {
+                p.subs = subs.clone();
+                p.subs_unread = None;
+                changed = true;
+            } else if self.hung.contains(d) && p.subs_n != 0 {
+                p.subs_n = 0;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// The pane under the cursor: the list's selection, else the tiles' `sel`.
+fn under(list: bool, nav: &Nav, ps: &[Pane], sel: usize) -> Option<String> {
+    if list {
+        nav.pane(ps).map(|p| p.id.clone())
+    } else {
+        order(ps).get(sel).map(|&i| ps[i].id.clone())
+    }
 }
 
 /// The list's pick, when the read worked, still has it, and the right pane shows:
@@ -4419,6 +5175,8 @@ pub fn read_gate(pick: Option<&str>, seen: &HashMap<String, Option<String>>) -> 
 }
 
 pub fn run(o: &Opts) -> Option<Exit> {
+    // #2876: the board's start, until its first rows are drawn
+    let mut unpainted = Some(Instant::now());
     // crossterm caches a failed event-reader init forever: probe before init, or
     // a run with no controlling terminal paints a TUI that ignores every key.
     if let Err(e) = event::poll(Duration::ZERO) {
@@ -4491,8 +5249,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // #291: the read's last outcome, so a tick is logged when it changes
     let mut last_ok = None::<bool>;
     let (mut dirty, mut draw_fails) = (true, 0u8);
-    let (mut action_line, mut expect, mut confirmed) = (None, None::<String>, false);
+    let (mut action_line, mut expect, mut yes) = (None, None::<String>, None);
     let mut confirm: Option<Confirm> = None;
+    // #2880: the answers to confirms' reads, the last read's number, whether a read runs, and
+    // whether CHECKING has been drawn for the open one
+    let (read_tx, read_rx) = mpsc::channel::<(u64, Asked)>();
+    let (mut read_seq, mut read_runs, mut checking_drawn) = (0u64, false, false);
     let area = |s: ratatui::layout::Size| Rect::new(0, 0, s.width, s.height);
 
     let (want_tx, want_rx) = mpsc::channel::<Ask>();
@@ -4530,6 +5292,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // #1954, #1984, #2026, #2029: whether a hook file, subagents/ folder, meta file or transcript a
     // fetch could not read, or a @cockpit_subs that is not a count, went on the footer
     let mut reads_told = false;
+    let mut subs = SubsRead::start();
 
     loop {
         if note.as_ref().is_some_and(|n| n.gone(Instant::now())) {
@@ -4537,12 +5300,38 @@ pub fn run(o: &Opts) -> Option<Exit> {
             dirty = true;
         }
         dirty |= note_guard(&mut note, Instant::now());
+        // #2880: a confirm's read ended, so m and R read again, and its answer fills the confirm
+        if let Ok((seq, got)) = read_rx.try_recv() {
+            read_runs = false;
+            dirty = true;
+            match land(&mut confirm, seq, got, under(list, &nav, &panes, sel).as_deref()) {
+                Landed::Exit(x) => {
+                    (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
+                    break;
+                }
+                Landed::Note(msg) => note = Some(Note::returned(msg, Instant::now())),
+                Landed::Asks | Landed::Dropped => {}
+            }
+        }
+        // #2876: subagent reads that landed fill their panes
+        let (landed, unread) = subs.poll(Instant::now());
+        if landed && subs.fill(&mut panes) {
+            nav.settle(&panes, list_room(area(term.size().unwrap_or_default())));
+            dirty = true;
+        }
+        dirty |= note_hooks(&mut note, &mut reads_told, || unread, Instant::now());
+        if !checking_drawn && confirm.as_ref().is_some_and(|c| c.reading.is_some() && c.shown(Instant::now())) {
+            (checking_drawn, dirty) = (true, true);
+        }
         match snap_rx.try_recv() {
             Ok(s) => {
                 let t0 = Instant::now();
                 let d = drain(s, snap_rx.try_iter(), &mut reads, Instant::now());
                 let (s, fetched) = (d.snap, d.fetched);
                 let ok = s.fail.is_none();
+                // #2876: the fetch's unread panes, for the subagent thread's order once the
+                // selection is placed; none before the first rows are drawn
+                let fetched_panes = (ok && fetched.is_some() && unpainted.is_none()).then(|| s.panes.clone());
                 dirty |= !ok;
                 if ok {
                     sessions = s.sessions;
@@ -4587,6 +5376,10 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     sel = tile_of(&panes, &id);
                     nav.sel = Sel::Pane(id);
                 }
+                if let Some(ps) = &fetched_panes {
+                    subs.order(ps, under(list, &nav, &panes, sel).as_deref());
+                }
+                subs.fill(&mut panes);
                 nav.seen.now = crate::data::sessions::now();
                 nav.settle(&panes, list_room(here));
                 let was = top;
@@ -4612,16 +5405,17 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 // #291: one line a second filled tui.log; log only a slow fetch
                 // or a read that started or stopped failing
                 // the slowest fetch: a capture in the same drain must not hide it
-                if let Some(took) = fetched
+                if let Some((took, parts)) = fetched
                     && (took > SLOW_TICK || last_ok != Some(ok))
                 {
                     log(&format!(
-                        "board tick {} tiles fetch {:?} apply {:?} redraw={} ok={}",
+                        "board tick {} tiles fetch {:?} apply {:?} redraw={} ok={} {}",
                         panes.len(),
                         took,
                         t0.elapsed(),
                         dirty,
-                        ok
+                        ok,
+                        parts.line(took)
                     ));
                 }
                 last_ok = Some(ok);
@@ -4683,6 +5477,21 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Ok(_) => {
                     draw_fails = 0;
                     dirty = false;
+                    // #2876: once a run, how long the board took to draw its first rows; the first
+                    // draw after a good read decides, and one with no row logs nothing. Only then do the
+                    // subagent reads start, so the first fetch and draw have the disk to themselves
+                    if reads.good.is_some()
+                        && let Some(t) = unpainted.take()
+                    {
+                        if !panes.is_empty() {
+                            log(&format!(
+                                "board first rows {}ms, {} subagent files opened",
+                                t.elapsed().as_millis(),
+                                crate::data::subagents::files_opened()
+                            ));
+                        }
+                        subs.order(&panes, under(list, &nav, &panes, sel).as_deref());
+                    }
                 }
                 Err(_) => {
                     draw_fails += 1;
@@ -4745,11 +5554,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
         // the confirm owns the keyboard: every key it does not name does nothing (D18)
         if let Some(c) = &confirm {
             match confirm_key(k) {
-                // under the floor the confirm is not on screen to say yes to
-                Some(Answer::Yes) if too_small(here) => {}
+                // under the floor the confirm is not on screen to say yes to, nor where its
+                // whole question is not (#2671)
+                // #2880: a y typed while the question is read is dropped, as nobody has read it
+                Some(Answer::Yes) if c.reading.is_some() => {}
+                Some(Answer::Yes) if too_small(here) || !confirm_fits(body_of(here), &th.g, c) => {}
                 Some(Answer::Yes) => {
                     let e = c.exit();
-                    (action_line, expect, confirmed) = (Some(e.line), e.expect, e.confirmed);
+                    (action_line, expect, yes) = (Some(e.line), e.expect, e.yes);
                     break;
                 }
                 Some(Answer::Back) => {
@@ -4852,6 +5664,33 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             // ↵ on a header toggles its fold (D4)
             (Act::Jump, None) => nav.act(Act::Toggle, &panes, room),
+            // #2671: an extra with a header action, on the selected header's session
+            (Act::Extra(c), None) if list => {
+                let (Some(e), Sel::Head(s)) = (extra(c), &nav.sel) else {
+                    continue;
+                };
+                let Some(head) = e.head else { continue };
+                // #2880: one read at a time, as on a row
+                if read_runs {
+                    let msg = format!("{s} {} still reading the account folders, {} not sent", th.g.dot, e.verb);
+                    note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
+                    continue;
+                }
+                // what the person sees is what is acted on: the rows a filter keeps, and all of a
+                // folded group, as folds hide no agent from the header's count
+                let ps: Vec<Pane> = list_order(&panes)
+                    .into_iter()
+                    .map(|i| &panes[i])
+                    .filter(|p| session(p) == s && find_match(p, &nav.filter))
+                    .cloned()
+                    .collect();
+                read_seq += 1;
+                (read_runs, checking_drawn) = (true, false);
+                confirm = Some(Confirm::header_reading(e, s, read_seq, Instant::now()));
+                let (s, opener) = (s.clone(), active.clone());
+                read_on_thread(read_seq, move || head(&s, ps, &opener), read_tx.clone());
+                continue;
+            }
             (Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
             // #313: a tree that would get no line: a folded group, or no slack
             (Act::Tree, Some(p)) if !p.subs.is_empty() && !nav.shows(&panes, &p.id) => {
@@ -4869,11 +5708,31 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     note = Some(Note::returned(msg, Instant::now()));
                     continue;
                 }
-                confirm = Confirm::open(e, p);
-                if confirm.is_none() {
-                    let x = at_once(e, p);
-                    (action_line, expect, confirmed) = (Some(x.line), x.expect, x.confirmed);
-                    break;
+                if e.reads {
+                    // #2880: one read at a time, so a folder that gives no answer holds one thread
+                    if read_runs {
+                        let msg = format!(
+                            "{} {} still reading the account folders and the pane's files, {} not sent",
+                            p.wher, th.g.dot, e.verb
+                        );
+                        note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
+                        continue;
+                    }
+                    read_seq += 1;
+                    (read_runs, checking_drawn) = (true, false);
+                    confirm = Some(Confirm::reading(e, p, read_seq, Instant::now()));
+                    let (ask_of, p) = (e.confirm, p.clone());
+                    read_on_thread(read_seq, move || ask_of(&p), read_tx.clone());
+                    continue;
+                }
+                match Confirm::open(e, p) {
+                    Ok(Some(c)) => confirm = Some(c),
+                    Ok(None) => {
+                        let x = at_once(e, p);
+                        (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
+                        break;
+                    }
+                    Err(msg) => note = Some(Note::returned(msg, Instant::now())),
                 }
             }
             (Act::Jump, Some(_)) => {
@@ -4954,99 +5813,5 @@ pub fn run(o: &Opts) -> Option<Exit> {
             crate::out::err_line(format_args!("cockpit-tui: cannot write {}: {e}", p.display()));
         }
     }
-    action_line.map(|line| Exit { line, expect, confirmed })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #2564: the pane-id refusal's one shape: each ASCII control character of the value a space,
-    /// then the clause the caller gives.
-    #[test]
-    fn pane_refusal_turns_each_control_into_a_space_and_says_what_was_not_done() {
-        let got = pane_refusal("%1\nx\t\u{7f}y", "it wrote nothing");
-        assert_eq!(got, "%1 x  y is no pane id, so it wrote nothing", "controls to spaces");
-    }
-
-    /// A blank COCKPIT_TMUX gives an empty argv. `run_raw` must then spawn
-    /// nothing and return `None`, never fall back to some program (#757 row
-    /// 22). The control runs `echo`, not tmux, so it reaches no server.
-    #[test]
-    fn run_raw_on_an_empty_argv_spawns_nothing() {
-        let args = ["-V".to_string()];
-        assert_eq!(run_raw(&[], &args), None);
-        assert_eq!(run_raw(&["echo".to_string()], &args), Some((b"-V\n".to_vec(), true)));
-    }
-
-    /// `f` on a thread of its own: a wait with no end fails the test at
-    /// [`crate::data::TMUX_WAIT`] and a margin rather than hang it.
-    fn within_wait<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, RecvTimeoutError> {
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(f());
-        });
-        rx.recv_timeout(crate::data::TMUX_WAIT + Duration::from_millis(1500))
-    }
-
-    /// A stand-in for tmux that answers nothing for 10 s.
-    fn silent() -> Vec<String> {
-        ["sh", "-c", "exec sleep 10"].map(String::from).to_vec()
-    }
-
-    /// #2369: a preview call that tmux does not answer in `TMUX_WAIT` gives `None`,
-    /// no sooner than that, rather than hold the worker.
-    #[test]
-    fn run_raw_on_a_silent_tmux_gives_none_at_its_wait() {
-        let t0 = Instant::now();
-        let got = within_wait(|| run_raw(&silent(), &["capture-pane".to_string()]));
-        let took = t0.elapsed();
-        assert_eq!(got, Ok(None), "after {took:?}");
-        assert!(took >= crate::data::TMUX_WAIT, "it ended after {took:?}");
-    }
-
-    /// #2369: on a tmux that does not answer, each tile with rows reads `None` after one
-    /// wait, and a zero-row tile its empty preview.
-    #[test]
-    fn previews_on_a_silent_tmux_leave_each_tile_out_at_its_wait() {
-        let caps = vec![("%1".to_string(), 3), ("%2".to_string(), 0), ("%3".to_string(), 5)];
-        let got = within_wait(move || previews(&silent(), &caps));
-        let want = vec![
-            ("%2".to_string(), Some(String::new())),
-            ("%1".to_string(), None),
-            ("%3".to_string(), None),
-        ];
-        assert_eq!(got, Ok(want));
-    }
-
-    /// #2369: a tmux that prints and then exits non-zero hands its stdout back with
-    /// `false`: a batch that tmux stopped at a gone pane keeps the chunks before it
-    /// (`split_batch`'s `Cut`).
-    #[test]
-    fn run_raw_keeps_the_stdout_of_a_failed_exit() {
-        let c = ["sh", "-c", "printf 'kept\\n'; exit 1"].map(String::from).to_vec();
-        assert_eq!(run_raw(&c, &[]), Some((b"kept\n".to_vec(), false)));
-    }
-
-    /// #2369: a batch whose split is lost asks each pane alone, and the first call tmux does
-    /// not answer ends the asking: every tile left reads `None` with no call of its own, so
-    /// the worker waits one `TMUX_WAIT`, not one a tile. The stand-in answers its first call
-    /// at once with a line that is no mark, and sleeps 10 s on each call after it.
-    #[test]
-    fn previews_after_a_call_with_no_answer_ask_tmux_no_more() {
-        let d = std::env::temp_dir().join(format!("cockpit-previews-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir(&d).expect("a temp dir");
-        let m = d.join("asked").display().to_string();
-        let script = format!("if [ -e '{m}' ]; then exec sleep 10; fi; : > '{m}'; echo x");
-        let c = vec!["sh".to_string(), "-c".to_string(), script];
-        let caps: Vec<(String, usize)> = (1..=5).map(|k| (format!("%{k}"), 3)).collect();
-        let t0 = Instant::now();
-        let got = within_wait(move || previews(&c, &caps));
-        let took = t0.elapsed();
-        let asked = std::path::Path::new(&m).exists();
-        let _ = std::fs::remove_dir_all(&d);
-        let want: Vec<(String, Option<String>)> = (1..=5).map(|k| (format!("%{k}"), None)).collect();
-        assert_eq!((asked, got), (true, Ok(want)), "after {took:?}");
-    }
+    action_line.map(|line| Exit { line, expect, yes })
 }

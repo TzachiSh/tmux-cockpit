@@ -37,7 +37,16 @@ picker by `tui_log` too. The poller's start (`start_cmd` in `tui/src/poll.rs`, #
 makes the log's folder when it has a line to write, and the board's and the panel's scripts make
 it first with `log_dir`, as they append to it (#2699). Past 1 MiB the binary
 moves it to `tui.log.1` and starts a new one. The board logs a tick only when the fetch
-took over 500 ms or the read started or stopped failing.
+took over 500 ms or the read started or stopped failing. The tick's line ends with the time of
+each part of that fetch in whole ms (#2876): `list-panes=` the pane listing, `options=` the
+reads of the plugin's options, such as the agent list, `accounts=` the account folders and the
+pool, `rows=` every row's process tree and transcript, `previews=` the screen
+captures, and `other=` the rest of the fetch's time. The fetch reads no subagent file: a thread of
+the board's reads them after its first rows are drawn. A read that failed at the listing has its
+time on `list-panes=`. Once a run, the board logs `board first rows <ms>, <n> subagent files
+opened`: the time from its start to the first frame drawn after a good read, when that frame shows
+rows, and the subagent files opened by then, 0 as their reads start after it. A board whose first read
+shows no agent writes no such line.
 
 **The glyphs shift the columns.** `▲ ● ✓ ◆` are East-Asian Ambiguous: a terminal
 with an emoji-preferring fallback draws them two cells wide. The 2-column gutter
@@ -94,7 +103,7 @@ reads. The lines:
   hook failed.
 - The same two lines for cockpit-tui's other reads, each named by its own words:
   `option read`, `poll scan`, `poll dirs`, `layout listing` (a save's, a
-  plan's or a restore's pane listing), `resume check`, `pane dirs` (goto's and
+  plan's, a restore's or `resume`'s pane listing), `pane dirs` (goto's and
   msg's list), `account panes` (the panes of one account), `fleet listing`
   (the board's, `--rows`' and `--json`'s), `panes listing` (the panes verb's,
   which tmux-jump and agent-state's account-mod held read), `sessions listing`

@@ -18,6 +18,10 @@ const UNREAD = 'the wake count could not be read'
 // The words a reset that fails is logged with, in the debug log alone (#1985).
 const NOT_RESET = 'the wake count could not be set back to 0'
 
+// The origins of a prompt the person sent (below): the one list, which draft.js's prompt.submit
+// hook takes too (#2862).
+export const PERSON = [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'slack-ping' }]
+
 // The session's key: wakes/ and its id as 32 hex digits, the form `cockpit-tui msg who` prints.
 // send.js reads a receiver's count by it.
 export const wakeKey = id => 'wakes/' + sessionHex(id)
@@ -67,7 +71,7 @@ export const wakes = on => {
   // for it, as turn.complete does not wait for its push, so a wake that holds the queue never
   // holds the person's prompt.
   on('prompt.submit',
-    { origin: [{ kind: 'composer' }, { kind: 'bridge' }, { kind: 'slack-ping' }] },
+    { origin: PERSON },
     async ($, e, next) => {
       void inTurn(() => reset($)).catch(() => {})
       return next(e)

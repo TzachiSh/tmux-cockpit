@@ -445,11 +445,6 @@ fn ticks(s: &str) -> Option<(usize, &str)> {
     (n >= 3 && !rest.contains('`')).then_some((n, rest))
 }
 
-/// A fence opener's tag: `Some("")` for a bare fence, `None` for no fence.
-pub fn fence(s: &str) -> Option<&str> {
-    ticks(s).map(|(_, rest)| tag(rest))
-}
-
 /// The tag in an opener's info string: its first word, cut at a `,`
 /// (`rust,ignore`), with a pandoc `{.python}` brace and dot taken off.
 pub fn tag(rest: &str) -> &str {

@@ -49,8 +49,16 @@ Run every command from the tmux-cockpit checkout. `gh api` fills in
 2. Read `git show M:AGENTS.md`, all of it. Its section "Keep one way to do
    each thing" holds the seven checks you apply. If that section is
    missing, say so in the report and do not post.
-3. Read the PR body: its issue, Cause, Fail-first record, Deviations and
-   gate numbers. Every claim in it is unverified until you check it.
+3. Read the PR body: its issue, Cause, how it shows the change from the
+   outside, the claim check it adds or extends, Deviations and gate
+   numbers. Every claim in it is unverified until you check it.
+4. Find the round. You review a PR at most twice, each time as a clean
+   agent with no memory of the last. The caller names the round, 1 or 2.
+   Without one, count the earlier verdicts with "Posting" step 3's
+   command, with the mark cut to `cockpit-review pr=<N> `: none is round 1,
+   one is round 2. A head that moves after round 2 gets no third round.
+   The round 2 reviewer checks that the fixes it asked for are in and
+   nothing else changed, compares CI with master's as below, and posts.
 
 ## How to check
 
@@ -74,15 +82,22 @@ miss by reading the diff alone:
   line.
 - Check 4: grep for an existing function that already decides what the
   diff decides. Name the function and the grep that found it.
-- Check 6, for a PR that changes behaviour: you cannot run tests or
-  mutants, so this check is unverified, never pass. For each value or
-  branch the diff adds, grep the tests at `H` for one that reads it. A test
-  that hands the value to an inner function does not cover the line that
-  produces it (a file read, an option read); name that line. List the
-  fail-first run and every mutant claim under "Could not check".
-- Check 6, for a rename, refactor or docs PR: it can pass. Every suite
-  totals line must equal master's, and the diff must edit no test beyond
-  the rename.
+- Check 6: the PR body shows the change working from the outside, once,
+  as a person uses it: the commands, on real tmux or real git, and what
+  they showed. You cannot rerun them. Read whether they reach the changed
+  lines, and list the run under "Could not check". A test the diff adds
+  must be the check of a claim in AGENTS.md "What must always hold", or of
+  a main user flow that has no check. The body names which, and the check
+  it looked for to extend first, and the PR adds the check's line to the
+  table in docs/contributing/checks.md. A test for a rare case, wording, a log
+  line, the tests, the harness or CI fails check 6. Ask for no mutants.
+  A rename, refactor or docs PR shows nothing from the outside and adds
+  no test.
+- Check 7: a PR that only deletes or trims tests is exempt. Read its list
+  of removed blocks and files instead. Every block and file the diff
+  removes must be on it, and none of them may be a check in the table in
+  docs/contributing/checks.md, which holds every part of AGENTS.md's claims
+  and the main flows.
 
 Freeze scope: lanes may edit only the lines their epic's freeze grants.
 Without freeze text from the caller, write "freeze scope: unverified"
@@ -93,7 +108,8 @@ then read its log with `gh api repos/{owner}/{repo}/actions/jobs/<id>/logs
 --allow-escape-sequences`. Read the suite jobs: the shell-suite legs,
 shell-suite-tmux-master and the tui-test legs. Each of their logs must
 show `HEAD is now at ... Merge H into M` and a totals line. Compare each
-total with the same job's total on master's latest run. Skipped jobs have
+total with the same job's total on master's latest run. A lower total is
+a finding unless the PR deletes those tests and lists them. Skipped jobs have
 no log; ignore them. Read the tmux-master job's own conclusion, since it
 runs with continue-on-error. A run on an older master is not a pass.
 The mod-tests legs have no suite totals. A pinned leg must pass, and the
@@ -117,7 +133,7 @@ whose steps you cannot write; a Not relevant case is at most one line.
 
 - BLOCKER: a Critical or Major finding (the issue-triage skill)
   in the lines this PR adds, a broken AGENTS.md rule, a red or missing
-  gate, or compatibility code left behind.
+  CI gate, or compatibility code left behind.
 - MAJOR: a plausible Critical or Major finding not yet confirmed.
 - MINOR: correct but unclear, misleading text, a small case users reach.
 - NIT: wording or layout. Never more than three.
@@ -126,12 +142,19 @@ Mark each `confirmed` (seen in code or command output) or `plausible`
 (reasoned, not shown); a plausible one says what would confirm it. The
 verdict is MERGE only with no BLOCKER and no MAJOR.
 
+After the second round, only a broken claim or a harm users feel in normal
+use blocks. So in round 2, a BLOCKER or a MAJOR is only a broken claim of
+AGENTS.md "What must always hold" or a Critical or Major finding in the
+lines this PR adds. Every other finding of round 2, a failed check 1 to 7
+included, is MINOR, and the verdict can be MERGE with it. A red or missing
+CI gate is a BLOCKER in every round, the second included.
+
 ## Report
 
 Plain text, no praise, in this shape:
 
 ```
-VERDICT: <MERGE|CHANGES> at <H>
+VERDICT: <MERGE|CHANGES> at <H>, round <1|2>
 
 ## Findings
 1. <SEVERITY> <confirmed|plausible> <path>:<line>: <what is wrong and why it
@@ -139,11 +162,13 @@ VERDICT: <MERGE|CHANGES> at <H>
 (or "None.")
 
 ## Checklist
-1-7: pass, the finding number, or "unverified: <why>". Item 6 passes only
-for a PR that changes no behaviour.
+1-7: pass, the finding number, or "unverified: <why>". Item 6 passes when
+the body shows the change from the outside and every added test is the
+check of a claim or a main flow. Item 7 reads "exempt: deletes tests" for
+a PR that only deletes or trims tests.
 
 ## Could not check
-<runs, mutants, freeze scope, live tmux, and why>
+<the outside run, freeze scope, live tmux, and why>
 
 ## Belongs elsewhere
 <older Critical, Major or Enabling items with file:line, each with its
