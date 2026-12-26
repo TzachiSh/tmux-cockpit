@@ -582,12 +582,13 @@ pub(crate) struct Answer {
 }
 
 /// `claude agents --json`, with `--all` when `all`: the board's lookup and the poller's
-/// read (#2255) share this one runner. Err on a spawn failure, `NotFound` when no claude is on
-/// PATH.
+/// read (#2255) share this one runner, and it runs the claude that
+/// [`claude_path`](crate::panel::request::claude_path) names (#1212). Err on a spawn failure,
+/// `NotFound` when that claude is not there.
 pub(crate) fn claude_agents(all: bool, deadline: Duration) -> std::io::Result<Answer> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
-    let mut cmd = Command::new("claude");
+    let mut cmd = Command::new(crate::panel::request::claude_path());
     cmd.args(["agents", "--json"]);
     if all {
         cmd.arg("--all");
