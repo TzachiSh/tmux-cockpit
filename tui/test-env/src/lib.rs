@@ -40,21 +40,12 @@ impl Drop for EnvHeld {
 /// by a holder that panicked is taken all the same: each holder puts its variables back
 /// in a `Drop` that runs before the token's, and the next check is to give its own
 /// refusal, not a poison panic. A thread that holds it must not join, or wait for the end
-/// of, a thread that calls a guard-less check (`fake::checked_state`, `fake::checked_tmux`,
-/// and through it `fake::fixed_env` and `fake::Server::start`) or a guard-less start of a
-/// child (`fake::handed`, and through it `fake::rows_pass_handed`, `fake::run_by_hand`, or
-/// `fake::spawn`, which spawn under this lock, #1142, #1206): that call waits for this lock
-/// and the join for the call, for ever. No test does. The holder itself starts a child
-/// through `fake::spawn_held`. A wait for such a thread to sleep, as the rows that hold a
-/// sibling's write do, ends. `fake::fixed_env` and
-/// `fake::Server::start` check under this lock and let it go before the tmux that follows
-/// (`fixed_env` takes it again for its own write), so a binary that writes TMUX or
-/// TMUX_TMPDIR in its own process must not call them: a sibling's value could reach that
-/// tmux. None does (panel_env). A binary that gains a transient writer, one
-/// that sets a value under this lock and puts it back later, routes that binary's own
-/// starts of a child through `fake::spawn`, or `fake::spawn_held` under a
-/// holder's token: a child started without the lock takes whatever a sibling holds set
-/// at its fork (#1206).
+/// of, a thread that calls the guard-less check `fake::checked_tmux`, or through it
+/// `fake::fixed_env` and `fake::Server::start`: that call waits for this lock and the join
+/// for the call, for ever. No test does. `fake::fixed_env` and `fake::Server::start` check
+/// under this lock and let it go before the tmux that follows (`fixed_env` takes it again
+/// for its own write), so a binary that writes TMUX or TMUX_TMPDIR in its own process must
+/// not call them: a sibling's value could reach that tmux. None does.
 /// On a thread that holds it already the take would wait for itself, so that call panics
 /// instead, naming what the holder does (#1132).
 pub fn env_lock() -> EnvHeld {
@@ -66,22 +57,16 @@ pub fn env_lock() -> EnvHeld {
     EnvHeld { _guard: guard }
 }
 
-/// The lock for the read of a guard-less check named `form`, or for the spawn of a
-/// guard-less start of a child, recovered as in [`env_lock`]. On a thread that holds it
-/// already the take would wait for itself, so that call panics instead, naming what the
-/// caller does instead: the form that takes the holder's token where there is one, else
-/// the call made before the take. For `fake`'s checks and starts alone: the guard it
+/// The lock for the read of a guard-less check named `form`, recovered as in [`env_lock`].
+/// On a thread that holds it already the take would wait for itself, so that call panics
+/// instead, naming what the caller does instead. For `fake`'s checks alone: the guard it
 /// returns writes nothing.
 pub fn for_check(form: &str) -> MutexGuard<'static, ()> {
     if HOLDS.get() {
-        // checked_tmux is also reached through a helper; a start of a child is not (#1142)
-        let instead = match form {
-            "checked_state" => "call fake::checked_state_held(&held) (#1110)",
-            "spawn" => "call fake::spawn_held(&held, ..) (#1142)",
-            "checked_tmux" => "call it, or fake::fixed_env or fake::Server::start, before you take the lock (#1110)",
-            _ => "call it before you take the lock, or start the child with fake::spawn_held(&held, ..) (#1142)",
-        };
-        panic!("fake::{form}() on a thread that holds fake::env_lock(): {instead}");
+        panic!(
+            "fake::{form}() on a thread that holds fake::env_lock(): call it, or fake::fixed_env or \
+             fake::Server::start that call it, before you take the lock (#1110)"
+        );
     }
     ENV.lock().unwrap_or_else(|e| e.into_inner())
 }

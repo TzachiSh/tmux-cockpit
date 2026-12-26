@@ -264,7 +264,7 @@ pub fn read_state(path: &Path, pane: &str) -> Result<(String, Resume), String> {
     ))
 }
 
-/// A hidden panel, as [`read_hidden`] reads it back: what [`App::unhide`] restores.
+/// A hidden panel, as [`read_hidden`] reads it back: what [`App::unhide_in`] restores.
 pub struct Hidden {
     /// The captured command, kept for the wrapper's pane guard, as in a steps resume.
     pub cmd: String,
@@ -274,7 +274,7 @@ pub struct Hidden {
     pub cur: usize,
     pub out: OutType,
     pub model: usize,
-    /// Explore first (#416); [`App::unhide`] drops it for a pane that is no longer local.
+    /// Explore first (#416); [`App::unhide_in`] drops it for a pane that is no longer local.
     pub explore: bool,
     /// A write or a fix has had the draft back (#2900), so a panel leaving keeps it no more.
     pub asked: bool,

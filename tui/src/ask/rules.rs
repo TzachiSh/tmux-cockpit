@@ -618,26 +618,3 @@ pub fn main(args: &[String]) -> i32 {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #1508: a file that is not the owner's is refused, with every other part right.
-    #[test]
-    fn another_owners_file_is_refused() {
-        assert_eq!(perms(true, 1000, 0o100600, 10, 1000), Ok(()));
-        assert_eq!(perms(true, 1001, 0o100600, 10, 1000), Err("not the owner's"));
-    }
-
-    /// #1508: one line changed between the copy and the file shows as one removed and
-    /// one added, with the kept lines around them.
-    #[test]
-    fn the_diff_marks_removed_and_added_lines() {
-        let d = diff("a\nb\nc\n", "a\nx\nc\n");
-        let want: Vec<(char, String)> = vec![(' ', "a".into()), ('-', "b".into()), ('+', "x".into()), (' ', "c".into())];
-        assert_eq!(d.0, want);
-        assert!(d.changed());
-        assert!(!diff("a\n", "a\n").changed());
-    }
-}

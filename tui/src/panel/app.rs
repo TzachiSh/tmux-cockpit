@@ -334,9 +334,6 @@ pub struct App {
     pub pending: bool,
     pub req: Option<Request>,
     pub started: Option<Instant>,
-    /// Secrets the last call's envelope hid, in all: Busy shows its split
-    /// ([`App::sent_hidden`]), and only tests read this total now.
-    pub hidden: usize,
     /// The screen's secrets, its window's name included, counted by the
     /// envelope's own call: Home's count.
     pub screen_hidden: usize,
@@ -454,7 +451,6 @@ impl App {
             pending: false,
             req: None,
             started: None,
-            hidden: 0,
             screen_hidden,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
@@ -527,12 +523,6 @@ impl App {
             None => self.say(Level::Error, format!("step {n}: no word on how it went")),
         }
         self.view = View::Steps { label, items, sel, done };
-    }
-
-    /// Back where ^Z left it. Nothing is inserted or sent: the draft and the
-    /// reply wait for a key, and the first view gets the resume's tap guard.
-    pub fn unhide(&mut self, h: Hidden) {
-        self.unhide_in(h, None);
     }
 
     /// #2875: cockpit-panel reopens a send it refused on `--resume <back> --last refused:<last>`: `back`
@@ -627,8 +617,9 @@ impl App {
         }
     }
 
-    /// [`App::unhide`], `was` being the work folder the panel was hidden on, as
-    /// cockpit-panel kept it beside the state (#1344), when it kept one.
+    /// Back where ^Z left it, `was` being the work folder the panel was hidden on, as
+    /// cockpit-panel kept it beside the state (#1344), when it kept one. Nothing is inserted or
+    /// sent: the draft and the reply wait for a key, and the first view gets the resume's tap guard.
     pub fn unhide_in(&mut self, h: Hidden, was: Option<&str>) {
         // as in a steps resume: the wrapper's guard checks what it was written for
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
@@ -1504,7 +1495,6 @@ impl App {
 
     /// What Busy says the call hid: an envelope's counts, or none until it is built.
     fn counted(&mut self, e: Option<&Envelope>) {
-        self.hidden = e.map_or(0, Envelope::hidden);
         self.sent = e.map_or_else(SentHidden::default, |e| SentHidden {
             screen: e.screen_hidden,
             repo: e.repo_hidden,
@@ -1602,6 +1592,7 @@ impl App {
     /// [`App::request_parts`], and for a write or an Explain (#1405) the
     /// [`prompts::files_hash`] of the prompt files this same call read, so a file
     /// edited after it does not change the hash (#711). `None` for any other flow.
+    /// Called by the panel eval example, which CI compiles with --all-targets.
     pub fn request_hashed(&self) -> Option<((String, String, String), Option<String>)> {
         self.request_noted().map(|(parts, _, hash)| (parts, hash))
     }
@@ -2661,29 +2652,3 @@ fn cut_prefill(text: &str) -> String {
 
 /// How far back [`cut_prefill`] looks for a space.
 const PREFILL_BACK: usize = 40;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A build thread that panicked drops its sender unsent (#1354): the call is
-    /// never made, the panel shows an error, and the loop stops ticking.
-    #[test]
-    fn a_build_thread_that_died_ends_in_an_error_not_a_wait() {
-        let mut a = App::new("%3", Capture::default());
-        (a.view, a.draft) = (View::Compose, "list the files".into());
-        a.write();
-        let (tx, rx) = std::sync::mpsc::channel::<Result<Envelope, String>>();
-        drop(tx);
-        a.building = Some(rx);
-        let call = Call {
-            claude: "/nonexistent/claude-stub".into(),
-            timeout: Duration::from_secs(1),
-            dir: Some(PathBuf::from("/nonexistent")),
-            effort: super::super::request::Effort::Medium,
-        };
-        a.launch(&call);
-        assert!(matches!(a.view, View::Error { .. }), "{:?}", a.view);
-        assert!(!a.pending && a.req.is_none() && !a.ticks(), "the panel still waits");
-    }
-}

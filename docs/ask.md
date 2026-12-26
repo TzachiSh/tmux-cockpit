@@ -223,7 +223,7 @@ board and the panel share" (the `chrome` row of docs/contributing/tui-code.md's 
 
 The panel passes `Run::place` (tui/src/panel/app.rs:273-276) as `place` and the columns its
 tablet box takes as `inset`, and keeps its taps, boxing, rounds line and footer.
-`golden_tablet_question` pins the tablet question. The ask popup (#1506) passes its
+The ask popup (#1506) passes its
 pick mark as `mark`: `[ ]` or `[x]` on a multiSelect question, `( )` or `(x)` on another. It
 passes the description's text without its tags as `note`, `★ recommended` as `badge`, and
 two sets as `meta`, the risk and the undo, then `agent suggests: <why>`, each set on lines of

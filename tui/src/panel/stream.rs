@@ -146,6 +146,7 @@ impl Events {
 
     /// Each tool call not refused as one line, its name then its arguments
     /// (`Read /r/a.rs`, `Grep fn main /r`), in order and each once.
+    // Called by the panel eval example (docs/contributing/panel-evals.md), which CI compiles.
     pub fn tool_calls(&self) -> Vec<String> {
         let mut lines: Vec<String> = vec![];
         for line in self.used().map(ToolCall::line) {

@@ -1,8 +1,0 @@
-"╭ files ───────────────╮"
-"│ make the window      │"
-"│ larger or rotate     │"
-"│ esc closes           │"
-"│                      │"
-"│                      │"
-"│                      │"
-"╰──────────────────────╯"

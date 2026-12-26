@@ -50,6 +50,10 @@ hands out an `EnvHeld` without the lock.
 docs/contributing/checks.md lists each part of every claim and main flow with
 its one check. A test in that table stays, and any other test is deleted.
 
+Three code rules have no check: only tui/src/panics.rs takes or sets the
+panic hook, only tui/src/backend.rs names ratatui's `CrosstermBackend`, and
+only backend.rs and push.rs leave raw mode or the alternate screen.
+
 ## What only a real Claude Code can prove
 
 A stand-in `claude` shows the rest. Claims 2, 3, 4, 9, 10 and 12 need no real one.
