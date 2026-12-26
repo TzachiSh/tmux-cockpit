@@ -438,14 +438,14 @@ type Answer = Result<String, Fail>;
 /// What a stream call does while it runs, for the busy view (#1881).
 #[derive(Debug, PartialEq)]
 pub enum Now {
-    /// The tool call that runs ([`Events::running`]): `Read /r/a.rs`.
-    Tool(String),
+    /// The tool call that runs ([`Events::running`]): `Read`, `/r/a.rs`.
+    Tool(Vec<String>),
     /// No tool call runs: the model thinks, or writes the answer.
     Answer,
 }
 
 /// The running tool call of a stream call, which its worker writes after each read of stdout.
-type Running = Arc<Mutex<Option<String>>>;
+type Running = Arc<Mutex<Option<Vec<String>>>>;
 
 /// An answer, and a stream call's events.
 type Done = (Answer, Option<Events>);
@@ -800,7 +800,7 @@ fn run(
 
 /// Feeds `e` from a stream call's stdout as the bytes arrive, to its end, and writes the tool
 /// call that runs to `running` after each read.
-fn feed(o: &mut impl Read, e: &mut Events, running: &Mutex<Option<String>>) {
+fn feed(o: &mut impl Read, e: &mut Events, running: &Mutex<Option<Vec<String>>>) {
     let mut buf = [0u8; 8192];
     loop {
         match o.read(&mut buf) {

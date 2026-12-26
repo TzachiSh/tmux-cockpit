@@ -394,7 +394,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   `stream::Events` reads them as the bytes arrive: it decodes a line only once
   its newline is in, as a read can end inside an event or a UTF-8 character, and
   reads a last line with no newline when stdout closes. It keeps the tool calls,
-  the refused ones and the last `result` event, and skips every other event and
+  the refused ones, the ones that ended and the last `result` event, and skips every other event and
   any line that is not json. The answer and its error come from the `result`
   alone: a budget stop is `Fail::Budget`, an error result fails in claude's
   words, and output with no result event fails with stderr's first line, else
@@ -403,7 +403,9 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
 - **Busy while it reads** (#1881). Under its first line, Busy shows what a
   reading call does now, on one row: the newest tool call that has no result
   yet, such as `Read src/main.rs`, with its paths under the folder the call
-  reads, and `thinking, or writing the answer` when no call waits for a result.
+  reads and that folder itself left out, and `thinking, or writing the answer`
+  when no call waits for a result. A line too long for the row is cut in its
+  middle, so the tool's name and the end of a path stay.
   A refused call has its result, so it is not shown. The worker shares
   `Events::running` after each read of stdout, and `App::busy_now` cleans the
   line with `pick::clean` before it is drawn, as the model names the tool and

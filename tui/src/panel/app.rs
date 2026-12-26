@@ -1736,15 +1736,19 @@ impl App {
         format!("{}/", root.trim_end_matches('/'))
     }
 
-    /// What a reading call does now, for Busy (#1881): its running tool call with its paths
-    /// under [`App::reads_root`], such as `Read src/a.rs`, else that it thinks or writes. `None`
-    /// for a text call. The model names the tool and its arguments: a bidi or control
-    /// character in one is not drawn.
+    /// What a reading call does now, for Busy (#1881): its running tool call with each path
+    /// under [`App::reads_root`] and that folder itself left out, such as `Read src/a.rs`, else
+    /// that it thinks or writes. `None` for a text call. The model names the tool and its
+    /// arguments: a bidi or control character in one is not drawn.
     pub fn busy_now(&self) -> Option<String> {
-        Some(match self.req.as_ref()?.now()? {
-            Now::Tool(line) => crate::pick::clean(&line.replace(&self.reads_root(), "")),
-            Now::Answer => "thinking, or writing the answer".into(),
-        })
+        let words = match self.req.as_ref()?.now()? {
+            Now::Tool(words) => words,
+            Now::Answer => return Some("thinking, or writing the answer".into()),
+        };
+        let root = self.reads_root();
+        let shown = words.iter().filter(|w| **w != root.trim_end_matches('/'));
+        let shown: Vec<&str> = shown.map(|w| w.strip_prefix(&root).unwrap_or(w)).collect();
+        Some(crate::pick::clean(&shown.join(" ")))
     }
 
     /// The files a reading call read, relative to the pane's folder (an exploring
