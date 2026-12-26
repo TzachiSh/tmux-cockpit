@@ -1,4 +1,4 @@
-//! The popup's own switch (#228) when the repo's filter config cannot be read (#2538): the
+//! The popup's own switch (#228) when the repo's config cannot be read (#2538): its
 //! drivers are unknown, so the switch, which checks files out through them, never starts. The
 //! one test of this binary puts a fake git first on PATH, under the lock.
 mod fake;
@@ -57,7 +57,7 @@ fn a_switch_whose_filter_config_read_fails_refuses_and_runs_no_filter() {
     unsafe { fake::set_var(&held, "PATH", &p) };
     let got = branch::act(d.to_str().unwrap(), b"switch conf");
     unsafe { fake::set_var(&held, "PATH", &path) };
-    let want = "cockpit: refusing this repo: git config could not read the filter drivers (no exit code)";
+    let want = "cockpit: refusing this repo: git config could not read the repo's config (no exit code)";
     assert_eq!(got, Err(want.to_string()));
     assert!(!marker.exists(), "the planted driver ran");
     assert_eq!(branches::current(d.to_str().unwrap()).unwrap(), "main");
