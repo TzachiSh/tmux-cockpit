@@ -3569,13 +3569,17 @@ is "s, after its confirm, sends the answer and presses Enter" "2" \
 # claude, as its process and its argv name it, working in the folder its @cockpit_dir declares.
 # Once the file it is given appears, it hands the terminal to a sleep of its own, as a claude
 # that opened an editor does, and the send then pastes nothing. The stand-in lives in a folder
-# with no blank, as tmux names a pane by its command's first word.
+# with no blank, as tmux names a pane by its command's first word. Both it and its child put the
+# child in a group of its own, so the group is there whichever runs first. Once the child has
+# become the sleep, the stand-in's own setpgid is refused (EACCES), and it goes on: left
+# uncaught on a loaded box, that ended the stand-in, and its pane with it.
 PNF1=$(mktmpd); PNF2=$(mktmpd); PNTG=$(mktmpd)
 ln -s "$(command -v python3)" "$PNTG/claude"
 printf '%s\n' 'import os, signal, sys, time' 'signal.signal(signal.SIGTTOU, signal.SIG_IGN)' \
     'while not os.path.exists(sys.argv[1]):' '    time.sleep(0.05)' 'pid = os.fork()' \
     'if pid == 0:' '    os.setpgid(0, 0)' '    os.execvp("sleep", ["sleep", "300"])' \
-    'os.setpgid(pid, pid)' 'os.tcsetpgrp(0, pid)' 'time.sleep(300)' > "$PND/hold.py"
+    'try:' '    os.setpgid(pid, pid)' 'except PermissionError:' '    pass' \
+    'os.tcsetpgrp(0, pid)' 'time.sleep(300)' > "$PND/hold.py"
 pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
     local p
     until_out claude "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
