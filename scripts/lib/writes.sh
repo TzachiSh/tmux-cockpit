@@ -36,10 +36,10 @@ writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
 # panes cannot be read: tui_panes, the one pane listing, which gives tmux's list whole or fails
 # (#2718), failed, and stderr has its line, REPLY, whole. A row tmux cut would have made a live
 # session's files nobody's, or the pane's own another session's. A session is live while a pane
-# of this server holds its id in @cockpit_session and runs an agent by the board's rule, the
-# listing's agent field. A file is another session's while that session's newest line for it is
-# newer than the file. Whatever else cannot be read, a path git quotes, a file stat cannot see,
-# a missing list, leaves the file nobody's.
+# of this server holds its id in @cockpit_session and runs it, the listing's runs field: a codex
+# in a dead claude's pane does not (#1719). A file is another session's while that session's
+# newest line for it is newer than the file. Whatever else cannot be read, a path git quotes, a
+# file stat cannot see, a missing list, leaves the file nobody's.
 writes_elsewhere() {
     local pane=$1 root=$2 dir own="" id p t m line g rc us=$'\037'
     local -A live=() other=() mine=() mtime=()
@@ -49,7 +49,7 @@ writes_elsewhere() {
     # tui_panes arms no trap, so the traps that remove its temp file are armed here and cleared
     # after: delta_mode, the caller, holds none of its own then.
     cleanup_traps tui_panes_rm
-    tui_panes id,session,agent; rc=$?
+    tui_panes id,session,runs; rc=$?
     trap - EXIT HUP INT TERM
     if [ "$rc" != 0 ]; then
         printf '%s\n' "$REPLY" >&2
