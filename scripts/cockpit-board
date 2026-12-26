@@ -86,6 +86,15 @@ f="$d/act" note="$d/note"
 # brings the board back once, as it is the only place a refusal is said (#2583).
 back() { [ "$(tmux show-option -gqv @cockpit_board_return 2>/dev/null)" != off ]; }
 
+# Why x or o could not read its pane, from marked_read's exit (#2933). A pane that is gone is no
+# failed read: tmux answers it whole, and empty.
+unread_why() {                # <1 or 2>
+    case $1 in
+        2) printf 'tmux cut its answer about the pane three times, try again' ;;
+        *) printf 'tmux failed to read the pane' ;;
+    esac
+}
+
 # #2671: whether $1 names a claude as the board writes one: its pane's process id, /, and a
 # session id in lowercase hex, 8-4-4-4-12.
 claude_named() {
@@ -295,15 +304,16 @@ while :; do
         kill)
             want=
             [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
-            have=$(tmux display-message -p -t "$target" "#{?pane_id,#{window_id},}" 2>/dev/null |
-                head -n 1)
+            have=$(marked_read display-message -p -t "$target" "#{?pane_id,#{window_id},}"); rc=$?
             [ "${want%% *}" = "$target" ] && want=${want#"$target" } || want=
             case "$want" in @[0-9]*) case "${want#@}" in *[!0-9]*) want= ;; esac ;; *) want= ;; esac
             # The notes name the pane by its label (#1407), read before the kill: a pane that
             # is gone has none. Only the log keeps the %N and the @W.
             lbl=
             [ -z "$have" ] || lbl=$(label_ask "$target")
-            if [ -z "$have" ]; then
+            if [ "$rc" != 0 ]; then
+                printf '✕ cockpit: nothing killed: %s\n' "$(unread_why "$rc")" > "$note"
+            elif [ -z "$have" ]; then
                 printf '✕ cockpit: the pane is gone, nothing killed\n' > "$note"
             elif [ -z "$want" ]; then
                 printf '✕ cockpit: not killed: the board named no window to confirm\n' > "$note"
@@ -348,9 +358,8 @@ while :; do
             [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
             is_session_id "$want" || want=
             # the start folder last: it is the free-form field
-            info=$(tmux display-message -p -t "$target" \
-                "#{?pane_id,=#{@cockpit_session}$sep#{@cockpit_resume_dir},}" 2>/dev/null |
-                head -n 1)
+            info=$(marked_read display-message -p -t "$target" \
+                "#{?pane_id,=#{@cockpit_session}$sep#{@cockpit_resume_dir},}"); rc=$?
             have=${info%%"$sep"*} dir=${info#*"$sep"}
             # A second copy of a live session: `cockpit-tui resume running` names a pane, this
             # one included, that holds the id and runs claude, by the board's rule (#1691, #2039),
@@ -360,7 +369,9 @@ while :; do
             live='' unread=''
             [ -z "$want" ] || live=$("$BIN" resume running "$want" 2>>"$LOG") || unread=1
             # Each note names a pane by its label, read as the note is written (#1407).
-            if [ -z "$have" ]; then
+            if [ "$rc" != 0 ]; then
+                printf '✕ cockpit: nothing resumed: %s\n' "$(unread_why "$rc")" > "$note"
+            elif [ -z "$have" ]; then
                 printf '✕ cockpit: the pane is gone, nothing resumed\n' > "$note"
             elif [ -z "$want" ]; then
                 printf '✕ cockpit: not resumed: the board named no session id\n' > "$note"
