@@ -111,7 +111,7 @@ cd "$DIR" 2>/dev/null || fail "cockpit: no such directory: $DIR"
 # A read past its bound, or no timeout to bound it, is said as such, not as either answer (#2572).
 git_refused .; rc=$?
 [ "$rc" != 0 ] || fail "$GIT_REFUSAL"
-! git_why "$rc" config || fail "cockpit: $REPLY, reading the filter drivers in $DIR"
+! git_why "$rc" config || fail "cockpit: $REPLY, reading the repo's config in $DIR"
 
 # git's 128 with a .git on the walk up is a repo git refuses, as one another user owns
 # (safe.directory): git's own words say why and what fixes it (#2748). Any other end is no repo.
