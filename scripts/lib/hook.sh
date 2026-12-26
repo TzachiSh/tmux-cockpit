@@ -6,7 +6,7 @@
 # cockpit-tui's hook (#2699), and each script that runs hook_run loads this lib.
 # shellcheck source=xdg.sh
 . "${BASH_SOURCE[0]%/*}/xdg.sh" || return 1
-# scrub_state's tmux call runs under bound.
+# scrub_state's tmux call runs under bound_tmux.
 # shellcheck source=bound.sh
 . "${BASH_SOURCE[0]%/*}/bound.sh" || return 1
 
@@ -60,37 +60,25 @@ scrub_on() {
 # why: no server, one silent past the bound, or no timeout on PATH to run the call under.
 # With the scrub off the hook's own value stands. A hook calls it before lib/xdg.sh's
 # state_home, and cockpit-tui's hook inherits what it exports.
-# The call has SCRUB_BOUND seconds, through bound, and a server that does not answer in them is
-# one that does not answer (#2901). The bound alone is not enough. A tmux client hands the server
-# a copy of its stdout, so a command substitution that reads it waits for a stopped server to
-# close that copy, long after the bound killed the client (#2905). So the answer is read line by
-# line and ends at a line written after tmux is gone, which holds a word made for this call and
-# tmux's exit. A read that never gets that line ends 2 s past the bound, as no server.
+# The call has SCRUB_BOUND seconds, through bound_tmux, and a server that does not answer in them
+# is one that does not answer (#2901).
 SCRUB_BOUND=2                 # cockpit-tui's TMUX_WAIT, as lib/fmt.sh's FAULT_BOUND is
 scrub_state() {
-    local l end rc='' val='' has=0 deadline left
+    local l rc
     scrub_on || return 0
-    end="end-$RANDOM$RANDOM$RANDOM"
-    deadline=$((SECONDS + SCRUB_BOUND + 2))
-    while left=$((deadline - SECONDS)); [ "$left" -gt 0 ] && IFS= read -r -t "$left" l; do
-        case $l in
-            "$end "*) rc=${l#"$end "}; break ;;
-            # the first one, as before
-            XDG_STATE_HOME=*) [ "$has" = 1 ] || { val=${l#XDG_STATE_HOME=}; has=1; } ;;
-        esac
-    done < <(bound -k 1 "$SCRUB_BOUND" tmux show-environment -g 2>/dev/null
-             printf '\n%s %s\n' "$end" "$?")
+    bound_tmux "$SCRUB_BOUND" show-environment -g; rc=$?
     SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
-    # 137 is bound's KILL, and no rc a read that never got the end line
     case $rc in
         0) ;;
-        124 | 137 | '') SCRUB_NO_STATE="$SCRUB_NO_STATE it gave no answer in $SCRUB_BOUND s"; return 1 ;;
+        124) SCRUB_NO_STATE="$SCRUB_NO_STATE it gave no answer in $SCRUB_BOUND s"; return 1 ;;
         125) SCRUB_NO_STATE="$SCRUB_NO_STATE it was not asked: $BOUND_MISS"; return 1 ;;
         *) SCRUB_NO_STATE="$SCRUB_NO_STATE no server answered"; return 1 ;;
     esac
     unset XDG_STATE_HOME
     SCRUB_TOOK=1
-    [ "$has" = 0 ] || export XDG_STATE_HOME="$val"
+    while IFS= read -r l; do
+        case $l in XDG_STATE_HOME=*) export XDG_STATE_HOME="${l#XDG_STATE_HOME=}"; return 0 ;; esac
+    done <<< "$REPLY"
     return 0
 }
 # hook_log -> REPLY: the log a hook's cockpit-tui writes in (#2699), lib/xdg.sh's tui_log. Under

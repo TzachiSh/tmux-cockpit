@@ -38,7 +38,7 @@ pub mod branch;
 pub mod sessions;
 // file browser (#363)
 pub mod files;
-// the storage contract, unwired (#1020)
+// the storage contract (#1020)
 pub mod store;
 // the open AskUserQuestion read whole (#1504), epic #1500
 pub mod ask;
