@@ -41,13 +41,15 @@ pub struct Snapshot {
     pub none: HashSet<String>,
 }
 
-/// Pid of the `claude agents` child while it runs, else 0.
-static CHILD: AtomicU32 = AtomicU32::new(0);
+/// The pids of the `claude agents` children that run, 0 for a free slot. The board's thread and
+/// the info screen it draws can each run one at once (#2323). Atomics, as a signal handler reads
+/// them ([`kill_lookup`]).
+static CHILDREN: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
 
-/// Held from just before the lookup forks until its child's pid is in `CHILD`, and by
-/// [`is_lookup_child`] to read `CHILD`: a walk that meets the child then finds it
+/// Held from just before the lookup forks until its child's pid is in `CHILDREN`, and by
+/// [`is_lookup_child`] to read `CHILDREN`: a walk that meets the child then finds it
 /// stored, after waiting one fork and exec at most. `spawn` returns only once the
-/// child has exec'd, so without it a walk can meet a running `claude` that `CHILD`
+/// child has exec'd, so without it a walk can meet a running `claude` that `CHILDREN`
 /// does not name yet (#1016).
 static SPAWNING: Mutex<()> = Mutex::new(());
 
@@ -77,9 +79,9 @@ pub fn lookups() -> usize {
     LOOKUPS.load(Ordering::SeqCst)
 }
 
-/// The last child, and when it ended: a `ps` snapshot taken during the call can
+/// The last children, and when each ended: a `ps` snapshot taken during the call can
 /// be walked after it.
-static RECENT: Mutex<Option<(u32, Instant)>> = Mutex::new(None);
+static RECENT: Mutex<Vec<(u32, Instant)>> = Mutex::new(Vec::new());
 const RECENT_FOR: Duration = Duration::from_secs(3);
 
 /// The board runs the lookup on a thread; anything else waits for it.
@@ -91,7 +93,7 @@ pub fn set_background(on: bool) {
 }
 
 /// Held by the board for its whole run: it turns the background lookup on, and
-/// dropping it kills a lookup still running, as a quit mid-call must.
+/// dropping it kills each lookup still running, as a quit mid-call must.
 pub struct Background;
 
 impl Background {
@@ -107,30 +109,29 @@ impl Drop for Background {
     }
 }
 
-/// SIGKILL the lookup's process group, if one runs. Also the hangup path's.
+/// SIGKILL the process group of each lookup that runs. Also the hangup path's.
 pub fn kill_lookup() {
-    let c = CHILD.load(Ordering::Relaxed);
-    if c != 0 {
+    for c in CHILDREN.iter().map(|c| c.load(Ordering::Relaxed)).filter(|&c| c != 0) {
         // SAFETY: killpg takes a plain integer and touches no memory.
         unsafe { libc::killpg(c as libc::pid_t, libc::SIGKILL) };
     }
 }
 
-/// Whether `pid` is the lookup's own child. The board sits in a pane, so that
+/// Whether `pid` is a lookup's own child. The board sits in a pane, so that
 /// child is in the pane's process tree: a walk would find a `claude` there and
 /// show the board's own pane as an agent for as long as the call runs. While a
 /// lookup forks, it waits for [`SPAWNING`].
 pub fn is_lookup_child(pid: &str) -> bool {
     let Ok(pid) = pid.parse::<u32>() else { return false };
-    let child = {
+    let runs = {
         let _no_spawn = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
-        CHILD.load(Ordering::Relaxed)
+        CHILDREN.iter().any(|c| c.load(Ordering::Relaxed) == pid)
     };
-    if pid == child && pid != 0 {
+    if runs && pid != 0 {
         return true;
     }
     let r = RECENT.lock().unwrap_or_else(|e| e.into_inner());
-    r.is_some_and(|(c, t)| c == pid && t.elapsed() < RECENT_FOR)
+    r.iter().any(|(c, t)| *c == pid && t.elapsed() < RECENT_FOR)
 }
 
 pub fn proc_root() -> PathBuf {
@@ -521,12 +522,19 @@ fn parse(out: &[u8]) -> Option<Vec<(String, Entry)>> {
     })
 }
 
+/// The rows of one `claude agents --json`, for the board and the info screen (#2323). Any output
+/// with a JSON array is read, whatever claude's exit. `Err` says why there is none, in the
+/// poller's words.
+pub(super) fn listed() -> Result<Vec<(String, Entry)>, &'static str> {
+    let a = claude_agents(false, AGENTS_DEADLINE).map_err(|e| unrun(&e))?;
+    a.out.as_deref().and_then(parse).ok_or(if a.ok { E_JSON } else { E_FAIL })
+}
+
 fn ask(gen_id: u64, path: Option<&Path>, asked: HashSet<String>) {
     let t0 = Instant::now();
-    // the board reads any output, whatever claude's exit
-    let out = claude_agents(false, AGENTS_DEADLINE).ok().and_then(|a| a.out);
+    let rows = listed().ok();
     let root = proc_root();
-    let answered = out.as_deref().and_then(parse).is_some();
+    let answered = rows.is_some();
     let doc = {
         let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = g.as_mut().filter(|s| s.gen_id == gen_id) else {
@@ -536,7 +544,7 @@ fn ask(gen_id: u64, path: Option<&Path>, asked: HashSet<String>) {
         s.last_ask = Some(Instant::now());
         super::log(&format!(
             "agents lookup ok={} asked={} ms={}",
-            out.is_some(),
+            answered,
             asked.len(),
             t0.elapsed().as_millis()
         ));
@@ -544,7 +552,6 @@ fn ask(gen_id: u64, path: Option<&Path>, asked: HashSet<String>) {
         // adds a pane's pid again if the answer still leaves it unknown.
         s.pending.clear();
         let now = Instant::now();
-        let rows = out.as_deref().and_then(parse);
         // a spawn failure, a deadline or no JSON array leaves what is known; the asked pids rest for NEG_TTL
         if let Some(rows) = rows {
             s.pos = rows
@@ -573,6 +580,22 @@ fn ask(gen_id: u64, path: Option<&Path>, asked: HashSet<String>) {
     }
 }
 
+pub(crate) const E_CLAUDE: &str = "no claude on PATH";
+/// As E_CLAUDE, when `COCKPIT_CLAUDE` names the claude to run (#1212).
+pub(crate) const E_CLAUDE_SET: &str = "COCKPIT_CLAUDE names no program";
+pub(crate) const E_FAIL: &str = "claude agents failed";
+pub(crate) const E_JSON: &str = "claude agents gave unreadable json";
+
+/// Why [`claude_agents`] did not start.
+pub(crate) fn unrun(e: &std::io::Error) -> &'static str {
+    match e.kind() {
+        // claude_path gives the bare name only when COCKPIT_CLAUDE names no other.
+        std::io::ErrorKind::NotFound if crate::panel::request::claude_path() == "claude" => E_CLAUDE,
+        std::io::ErrorKind::NotFound => E_CLAUDE_SET,
+        _ => E_FAIL,
+    }
+}
+
 /// What one `claude agents` call gave: its stdout, `None` when it had not closed by the
 /// deadline, and `ok` when claude exited 0 before the deadline. The board reads the output
 /// either way, and the poller's read takes it only when `ok` (tui/src/poll.rs, #2255).
@@ -581,10 +604,10 @@ pub(crate) struct Answer {
     pub(crate) ok: bool,
 }
 
-/// `claude agents --json`, with `--all` when `all`: the board's lookup and the poller's
-/// read (#2255) share this one runner, and it runs the claude that
+/// `claude agents --json`, with `--all` when `all`: the lookup of the board and the info screen
+/// ([`listed`]) and the poller's read (#2255) share this one runner, and it runs the claude that
 /// [`claude_path`](crate::panel::request::claude_path) names (#1212). Err on a spawn failure,
-/// `NotFound` when that claude is not there.
+/// `NotFound` when that claude is not there, or with no free slot in `CHILDREN`.
 pub(crate) fn claude_agents(all: bool, deadline: Duration) -> std::io::Result<Answer> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
@@ -598,7 +621,7 @@ pub(crate) fn claude_agents(all: bool, deadline: Duration) -> std::io::Result<An
         .stderr(Stdio::null())
         // its own group, so the kill takes anything it forked that holds stdout
         .process_group(0);
-    // From the fork to the store in CHILD a hang-up finds no child to kill (#607).
+    // From the fork to the store in CHILDREN a hang-up finds no child to kill (#607).
     // A board that dies there takes the child along. The check after the prctl is
     // for a board already gone by the time the child runs it. No test can reach
     // that check on purpose.
@@ -615,13 +638,15 @@ pub(crate) fn claude_agents(all: bool, deadline: Duration) -> std::io::Result<An
             });
         }
     }
-    let mut child = {
+    let (mut child, slot) = {
         let _spawning = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
+        let free = CHILDREN.iter().find(|c| c.load(Ordering::Relaxed) == 0);
+        let slot = free.ok_or_else(|| std::io::Error::other("too many lookups run"))?;
         let child = cmd.spawn()?;
-        CHILD.store(child.id(), Ordering::Relaxed);
-        child
+        slot.store(child.id(), Ordering::Relaxed);
+        (child, slot)
     };
-    Ok(lookup_output(&mut child, deadline))
+    Ok(lookup_output(&mut child, slot, deadline))
 }
 
 /// Whether the child has exited, seen without reaping it: its pid stays ours.
@@ -636,14 +661,14 @@ fn exited(child: &std::process::Child) -> bool {
     r != 0 || info.si_signo != 0
 }
 
-/// The end of a lookup: wait for the exit without reaping, clear `CHILD` while
-/// the pid is still ours, and only then reap. A `kill_lookup` that read `CHILD`
+/// The end of a lookup: wait for the exit without reaping, clear its `slot` while
+/// the pid is still ours, and only then reap. A `kill_lookup` that read the slot
 /// just before mostly hits an unreaped child. Practically never a reused pid,
 /// not never: its load and its killpg are two steps on the main thread, and a
 /// preemption between them that outlasts this reap and a pid reuse would still
 /// hit a stranger (#607, #619). push.rs's waiter has the same bound. `in_time`: the child
 /// exited before the deadline, so its exit status is its own and not the kill's.
-fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>, in_time: bool) -> Answer {
+fn finish(child: &mut std::process::Child, slot: &AtomicU32, out: Option<Vec<u8>>, in_time: bool) -> Answer {
     let (pid, flags) = (child.id() as libc::id_t, libc::WEXITED | libc::WNOWAIT);
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: waitid writes only into `info`.
@@ -652,8 +677,12 @@ fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>, in_time: bool) 
             break;
         }
     }
-    *RECENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((child.id(), Instant::now()));
-    CHILD.store(0, Ordering::Relaxed);
+    {
+        let mut r = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+        r.retain(|(_, t)| t.elapsed() < RECENT_FOR);
+        r.push((child.id(), Instant::now()));
+    }
+    slot.store(0, Ordering::Relaxed);
     // reaped on every path, a killed child too: one left unreaped stays a zombie in /proc
     let status = child.wait();
     Answer {
@@ -662,11 +691,11 @@ fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>, in_time: bool) 
     }
 }
 
-fn lookup_output(child: &mut std::process::Child, deadline: Duration) -> Answer {
+fn lookup_output(child: &mut std::process::Child, slot: &AtomicU32, deadline: Duration) -> Answer {
     let Some(mut stdout) = child.stdout.take() else {
         // SAFETY: killpg takes a plain integer and touches no memory; not reaped yet.
         unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
-        return finish(child, None, false);
+        return finish(child, slot, None, false);
     };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -679,12 +708,12 @@ fn lookup_output(child: &mut std::process::Child, deadline: Duration) -> Answer 
     // stdout closed is not exited: wait out what is left of the deadline
     while out.is_some() && Instant::now() < end {
         if exited(child) {
-            return finish(child, out, true);
+            return finish(child, slot, out, true);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     // Not reaped yet, so the pid and its group are still this child's.
     // SAFETY: killpg takes a plain integer and touches no memory.
     unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
-    finish(child, out, false)
+    finish(child, slot, out, false)
 }

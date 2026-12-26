@@ -64,6 +64,8 @@ pub struct Facts {
     /// an agent pane: it has the `/btw` pointer, and a transcript to read
     pub agent: bool,
     pub doing: Vec<Doing>,
+    /// why `claude agents` could not say which transcript is the pane's (#2323)
+    pub unlisted: Option<&'static str>,
     pub review: String,
     pub queued: String,
     /// by gitsafe's one reading of HEAD (#2277)
@@ -392,7 +394,14 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         x.dir_missing = !std::path::Path::new(f[4]).is_dir();
     }
     // `file` can ask `claude agents`: only an agent pane has a transcript to find
-    let tr = if x.agent { super::transcript::file(&x.id, f[3]) } else { None };
+    let tr = if x.agent {
+        super::transcript::file(&x.id, f[3]).unwrap_or_else(|why| {
+            x.unlisted = Some(why);
+            None
+        })
+    } else {
+        None
+    };
     // #1355: the folder by pane_work's rule (#2467), so the screen, `info --json` and `workdir
     // --source` name one folder and one source: an agent's off the board's candidates in the row
     // read above, any other pane's, or an agent's whose folder is not on disk, its @cockpit_dir

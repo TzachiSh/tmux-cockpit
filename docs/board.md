@@ -960,7 +960,9 @@ the one rule (`pane_work`, #2467): an agent's off the board's own row and
 candidates, never a
 `claude agents` lookup (#1355), and a pane the board does not count, or an agent's
 whose folder is not on disk, its `@cockpit_dir` when that is a folder, else its cwd.
-The `doing`, `said` and `asked` rows may still ask `claude agents` for the transcript.
+The `doing`, `said` and `asked` rows may still ask `claude agents` for the transcript, by the
+board's own call and its 2.5 s limit. When that call gives no list, one row says why, such as
+`doing  not known: claude agents failed` (#2323).
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the
 line, exit 1 and nothing on stdout when the pane is not there, and exit 2 for a
