@@ -635,6 +635,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 "",
                 Style::new().fg(th.running),
             ));
+            // one row, however long the model's argument is: the tool's name and the path's end stay
+            if let Some(now) = app.busy_now() {
+                b.lines.push(styled(g.trunc_middle(&now, w), meta));
+            }
             b.lines.push(plain(""));
             // split as the envelope counted it (#964): a write's path is the screen's (#937),
             // and only a write sends the repo block. An Ask sends its code, never the
