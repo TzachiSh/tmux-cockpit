@@ -106,7 +106,8 @@ const GLOB_MISS_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 const GLOBBED_MAX: usize = 256;
 
 /// `<projects>/<cwd's slug>/<sid>.jsonl`, where Claude Code writes a session started in
-/// `cwd`; the slug is Claude Code's ([`slug_in`]). None for no cwd or no config dir.
+/// `cwd`; the slug is Claude Code's ([`slug_in`]). None for no cwd or no config dir, and for a
+/// cwd whose slug is past [`SLUG_MAX`] with no such transcript.
 pub(crate) fn slug_path(sid: &str, cwd: &str) -> Option<PathBuf> {
     projects_dir().and_then(|d| slug_in(&d, sid, cwd))
 }
@@ -121,6 +122,13 @@ pub(crate) fn transcript_in(cfg: &Path, sid: &str, cwd: &str) -> Option<PathBuf>
 /// (the Agent SDK 0.3.358, built for Claude Code 2.1.358). That regex has no `u` flag, so it
 /// writes one `-` for each UTF-16 code unit: one for é or a Hebrew or Chinese letter, two for
 /// an emoji. A count by bytes looked in a folder Claude Code never makes (#2909).
+///
+/// A slug past [`SLUG_MAX`] code units is cut there and followed by `-` and a hash of the path
+/// (`Dt` in the same file). The hash is not rebuilt here: the SDK's is a 32-bit string hash, and
+/// the Python SDK's `_find_project_dir` says older builds of Claude Code used `Bun.hash`, so it
+/// looks by the cut name alone. So does this: the folder is the first, sorted, whose name starts
+/// with the cut slug and `-` and that holds the session's file. Two long folders can share the
+/// cut slug, and the session id tells them apart (#2903).
 fn slug_in(dir: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
     let mut slug = String::with_capacity(cwd.len());
     for c in cwd.chars() {
@@ -130,8 +138,27 @@ fn slug_in(dir: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
             slug.extend(std::iter::repeat_n('-', c.len_utf16()));
         }
     }
-    (!cwd.is_empty()).then(|| dir.join(slug).join(format!("{sid}.jsonl")))
+    if cwd.is_empty() {
+        return None;
+    }
+    let file = format!("{sid}.jsonl");
+    if slug.len() <= SLUG_MAX {
+        return Some(dir.join(slug).join(file));
+    }
+    // all ASCII, so a byte is a code unit
+    let head = format!("{}-", &slug[..SLUG_MAX]);
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.file_name()))
+        .filter(|n| n.as_bytes().starts_with(head.as_bytes()))
+        .collect();
+    names.sort();
+    names.into_iter().map(|n| dir.join(n).join(&file)).find(|p| p.is_file())
 }
+
+/// The longest project folder name Claude Code writes whole, in UTF-16 code units (`lt` in the
+/// Agent SDK 0.3.358).
+const SLUG_MAX: usize = 200;
 
 /// #500: the one transcript lookup the board, `workdir` and the info screen share,
 /// so they read the same file. In order: `opt` (@cockpit_transcript) when it resolves
