@@ -166,11 +166,11 @@ hidden_beside() {
     printf '%s' "$wd" > "$wdf" 2>/dev/null ||
         log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
 }
-# true when tmux lists its panes and the pane given is not among them, false when tmux is silent
+# true when tmux lists its panes and the pane given is not among them, false when tmux gives no
+# answer in FAULT_BOUND or cannot be asked (#2905): silence is never told as gone
 pane_gone() {
-    local l
-    l=$(bound -k 1 "$FAULT_BOUND" tmux list-panes -a -F '#{pane_id}' 2>/dev/null) &&
-        ! printf '%s\n' "$l" | grep -qxF -- "$1"
+    bound_tmux "$FAULT_BOUND" list-panes -a -F '#{pane_id}' &&
+        ! printf '%s\n' "$REPLY" | grep -qxF -- "$1"
 }
 panel_rm() {
     local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk
