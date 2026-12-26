@@ -109,6 +109,7 @@ reads. The lines:
   which tmux-jump and agent-state's account-mod held read), `sessions listing`
   (the sessions picker's), `restore read %5` (a restore's read of one pane),
   `bill read %5` (accounts switch's read back of the bill it wrote, #2774),
+  `session read %5` (msg's and trace's read of their own pane's session, #2325),
   `server read` (a save's read of the server's start and kept count), `last
   read` (`layout last`'s read of the last save's record), `session listing` (a
   restore's list of sessions), `restore panes` (a restore's list of the panes of
