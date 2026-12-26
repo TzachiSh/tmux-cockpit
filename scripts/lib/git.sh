@@ -75,16 +75,24 @@ git() {
         esac
         i=$((i + 1))
     done
-    local drv=() sub=${!i-} j=$((i + 1)) arg how rc
+    local drv=() hk=() sub=${!i-} j=$((i + 1)) arg how rc bad
     arg=${!j-}
     git_bound "$sub" "$arg"; how=("${GIT_HOW[@]}")
     case ${!i-} in
-        # These never read the worktree, so they cannot reach a filter. `worktree add`
-        # checks out and so runs the repo's filters: accepted, since only claude's own hook calls it
-        # and neutralising would leave LFS pointer files in the tree.
-        rev-parse|symbolic-ref|for-each-ref|show-ref|config|log|show|cat-file|merge-base|rev-list|ls-tree|describe|name-rev|update-ref|branch|worktree) ;;
-        # Anything else might; the repo names the driver, so neutralise it by name.
+        # These never read the worktree, so they cannot reach a filter, and they write no ref and
+        # no index, so they fire no hook.
+        rev-parse|symbolic-ref|for-each-ref|show-ref|config|log|show|cat-file|merge-base|rev-list|ls-tree|describe|name-rev) ;;
+        # Anything else might; the repo names the driver and the hook, so neutralise each by name.
         *)
+            # Hooks: core.hooksPath=/dev/null covers only the hooks folder. From git 2.54 a repo's
+            # config can name a hook too (hook.<name>.command and .event), and git has no one
+            # switch for those, so each is switched off by name, hook.<name>.enabled=false, which
+            # an older git ignores (#2895). On 2.54.0 such a hook fires on add, update-index and
+            # write-tree (post-index-change), on update-ref and branch (reference-transaction) and
+            # on worktree add (both, and post-checkout). update-ref, branch and worktree reach no
+            # filter, so they take the hook flags alone and a filter name refuses none of them.
+            # `worktree add` checks out and so runs the repo's filters: accepted, since only
+            # claude's own hook calls it and neutralising would leave LFS pointer files in the tree.
             # git-flags --filters: every key of every driver blanked, and an empty
             # driver is no filter; required=false keeps that legal. A name with `=`
             # cannot be blanked (git splits -c at the first `=`), so it is refused.
@@ -104,31 +112,53 @@ git() {
                 # The cache key is set or not, apart from its value: an empty -C matches an
                 # unset key read as "", which skipped the read and its flags (#2538).
                 if [ -z "${_git_dir+set}" ] || [ "$_git_dir" != "$dir" ]; then
-                    _git_dir=$dir _git_drv=() _git_bad='' _git_rc=''
-                    local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
+                    _git_dir=$dir _git_drv=() _git_hk=() _git_bad='' _git_hbad='' _git_rc=''
+                    local k n what nl=$'\n' seen=$'\n'   # a config name holds no newline
                     while IFS= read -r -d '' k; do
                         case $k in rc=*) _git_rc=${k#rc=}; continue ;; esac
-                        case $k in filter.*.*) k=${k#filter.}; n=${k%.*} ;; *) continue ;; esac
-                        case $n in *=*) _git_bad='='; continue ;; esac
+                        case $k in
+                            filter.*.*) k=${k#filter.}; n=${k%.*} bad='' what=f ;;
+                            hook.*.*) k=${k#hook.}; n=${k%.*} bad='' what=h ;;
+                            *) continue ;;
+                        esac
                         # A name that is not UTF-8 cannot pass as an argument everywhere: a timeout
                         # with a UTF-8 argument parser refuses it before git starts.
-                        case $(git_name_text "$n") in
-                            bad) _git_bad=utf8; continue ;;
-                            noiconv) _git_bad=noiconv; continue ;;
+                        case $n in
+                            *=*) bad='=' ;;
+                            *) case $(git_name_text "$n") in bad) bad=utf8 ;; noiconv) bad=noiconv ;; esac ;;
                         esac
-                        case $seen in *"$nl$n$nl"*) continue ;; esac
-                        seen+=$n$nl
-                        _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
+                        if [ -n "$bad" ]; then
+                            case $what in f) _git_bad=$bad ;; h) _git_hbad=$bad ;; esac
+                            continue
+                        fi
+                        case $seen in *"$nl$what$n$nl"*) continue ;; esac
+                        seen+=$what$n$nl
+                        case $what in
+                            f) _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false") ;;
+                            h) _git_hk+=(-c "hook.$n.enabled=false") ;;
+                        esac
                     done < <(git_bound config
                              GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' LC_ALL=C bound "${GIT_HOW[@]}" git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
                                  config -z --name-only --list 2>/dev/null </dev/null
                                  printf 'rc=%d\0' "$?")
                 fi
-                if [ -n "$_git_bad" ]; then
-                    case $_git_bad in
+                case $sub in
+                    update-ref|branch|worktree) bad='' ;;
+                    *) bad=$_git_bad ;;
+                esac
+                if [ -n "$bad" ]; then
+                    case $bad in
                         utf8) echo "git.sh: refusing: filter driver name is not valid UTF-8" >&2 ;;
                         noiconv) echo "git.sh: refusing: a filter driver name is not plain ASCII, and no iconv is on PATH to check it" >&2 ;;
                         *) echo "git.sh: refusing: filter driver name contains '='" >&2 ;;
+                    esac
+                    return 1
+                fi
+                if [ -n "$_git_hbad" ]; then
+                    case $_git_hbad in
+                        utf8) echo "git.sh: refusing: hook name is not valid UTF-8" >&2 ;;
+                        noiconv) echo "git.sh: refusing: a hook name is not plain ASCII, and no iconv is on PATH to check it" >&2 ;;
+                        *) echo "git.sh: refusing: hook name contains '='" >&2 ;;
                     esac
                     return 1
                 fi
@@ -144,7 +174,11 @@ git() {
                         echo "git.sh: refusing: git config could not read the filter drivers (rc ${_git_rc:-none})" >&2
                         return 1 ;;
                 esac
-                drv=(${_git_drv[@]+"${_git_drv[@]}"})
+                hk=(${_git_hk[@]+"${_git_hk[@]}"})
+                case $sub in
+                    update-ref|branch|worktree) ;;
+                    *) drv=(${_git_drv[@]+"${_git_drv[@]}"}) ;;
+                esac
             fi ;;
     esac
     # No external diff and no textconv: a textconv file shows as git's "Binary files differ" or
@@ -161,8 +195,8 @@ git() {
     case ${!i-} in
         # A lazy fetch runs the remote the repo names. GIT_ALLOW_PROTOCOL= refuses every transport,
         # a remote helper too, on git < 2.44. Only the worktree hook's add may fetch.
-        worktree) bound "${how[@]}" git "${GIT_SAFE[@]}" ${drv[@]+"${drv[@]}"} "$@" ;;
-        *) GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' bound "${how[@]}" git "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" ${drv[@]+"${drv[@]}"} "$@" ;;
+        worktree) bound "${how[@]}" git "${GIT_SAFE[@]}" ${hk[@]+"${hk[@]}"} "$@" ;;
+        *) GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' bound "${how[@]}" git "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" ${drv[@]+"${drv[@]}"} ${hk[@]+"${hk[@]}"} "$@" ;;
     esac
     rc=$?
     git_why "$rc" "$sub" "$arg" && echo "git.sh: $REPLY" >&2
@@ -191,6 +225,9 @@ GIT_REFUSAL_EQ="cockpit: refusing this repo: a git filter driver name contains '
 GIT_REFUSAL=$GIT_REFUSAL_EQ
 GIT_REFUSAL_UTF8="cockpit: refusing this repo: a git filter driver name is not valid UTF-8 (see #2887)"
 GIT_REFUSAL_NOICONV="cockpit: refusing this repo: a git filter driver name is not plain ASCII, and no iconv is on PATH to check it (see #2887)"
+GIT_REFUSAL_HOOK_EQ="cockpit: refusing this repo: a git hook name contains '=' (see #2895)"
+GIT_REFUSAL_HOOK_UTF8="cockpit: refusing this repo: a git hook name is not valid UTF-8 (see #2895)"
+GIT_REFUSAL_HOOK_NOICONV="cockpit: refusing this repo: a git hook name is not plain ASCII, and no iconv is on PATH to check it (see #2895)"
 GIT_REFUSAL_READ="cockpit: refusing this repo: git config could not read its filter drivers (see #2910)"
 git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 when not, and
     local rc                    # git()'s 124 or 125 when the filter read could not tell
@@ -198,11 +235,14 @@ git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 wh
     git -C "$1" version >/dev/null 2>&1; rc=$?
     # shellcheck disable=SC2034  # GIT_REFUSAL is read by git_refused's callers
     case $rc in
-        1) case ${_git_bad-} in                                  # what callers say
-               utf8) GIT_REFUSAL=$GIT_REFUSAL_UTF8 ;;
-               noiconv) GIT_REFUSAL=$GIT_REFUSAL_NOICONV ;;
-               '') GIT_REFUSAL=$GIT_REFUSAL_READ ;;              # no bad name: the read failed
-               *) GIT_REFUSAL=$GIT_REFUSAL_EQ ;;
+        1) case ${_git_bad-}:${_git_hbad-} in                    # what callers say
+               utf8:*) GIT_REFUSAL=$GIT_REFUSAL_UTF8 ;;
+               noiconv:*) GIT_REFUSAL=$GIT_REFUSAL_NOICONV ;;
+               ?*:*) GIT_REFUSAL=$GIT_REFUSAL_EQ ;;
+               :utf8) GIT_REFUSAL=$GIT_REFUSAL_HOOK_UTF8 ;;
+               :noiconv) GIT_REFUSAL=$GIT_REFUSAL_HOOK_NOICONV ;;
+               :?*) GIT_REFUSAL=$GIT_REFUSAL_HOOK_EQ ;;
+               *) GIT_REFUSAL=$GIT_REFUSAL_READ ;;               # no bad name: the read failed
            esac
            return 0 ;;
         124|125) return "$rc" ;;
