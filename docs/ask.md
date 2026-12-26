@@ -37,8 +37,10 @@ their ▲ still jumps.
 
 ## Tags
 
-D2, parsed by `ask::tags` (#1505). The agent writes them, following `skills/cockpit-ask`. The
-cockpit makes no model call and never guesses a missing tag (R3).
+D2, parsed by `ask::tags` (#1505). The agent writes them, following the `cockpit-ask` skill
+(`skills/cockpit-ask/SKILL.md`), which `install.sh` links as it does every skill. A box installed
+before the skill came has no link to it until you run `install.sh` again. The cockpit makes no
+model call and never guesses a missing tag (R3).
 
 **Option tags** go at the end of an option's `description`, after its text, separated by
 spaces:
@@ -53,7 +55,9 @@ spaces:
 - The parser reads tags from the end. It stops at the first group that is not a well-formed
   tag, and everything before that point stays description text. So a malformed or unknown tag
   is shown as text, and nothing is guessed.
-- A tag given twice stops the parse at the second, which stays text.
+- The last copy of a tag given twice counts. The parse stops at the one before it, which stays
+  text. A `[qty: ...]` group never stops the parse: the last well-formed one counts.
+- There is no tag for the easiest option. The agent can say so in the `rec` reason.
 - The forms are strict. Names are in lower case, with exactly one space after the colon. Each
   tag follows a space or a line break, or starts the description. A `qty` is
   `<name> <number><unit>`, with one space and no space before the unit. Anything else is shown
