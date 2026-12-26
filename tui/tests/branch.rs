@@ -108,19 +108,44 @@ fn the_switch_blanks_the_repos_filter_driver() {
     git(&r.0, d, &["add", ".gitattributes", "a"]);
     git(&r.0, d, &["commit", "-q", "-m", "attr"]);
     git(&r.0, d, &["switch", "-q", "main"]);
+    // a hook the repo's config names, which core.hooksPath does not stop (#2895); plain git runs
+    // it, so the plant is live
+    let hooked = r.0.join("hooked");
+    git(&r.0, d, &["config", "hook.evil.event", "post-checkout"]);
+    git(
+        &r.0,
+        d,
+        &["config", "hook.evil.command", &format!("touch '{}'; :", hooked.display())],
+    );
+    if fake::git_runs_config_hooks() {
+        git(&r.0, d, &["-c", "core.hooksPath=/dev/null", "switch", "-q", "conf"]);
+        assert!(hooked.exists(), "the planted hook never fired");
+        git(&r.0, d, &["switch", "-q", "main"]);
+        std::fs::remove_file(&hooked).unwrap();
+    }
     let smudge = format!("touch '{}'; cat", smudged.display());
     git(&r.0, d, &["config", "filter.x.smudge", &smudge]);
     acted(&r, b"switch attr");
     assert!(!smudged.exists(), "the repo's smudge ran");
+    assert!(!hooked.exists(), "the repo's config hook ran");
 }
 
 /// No `-c` can blank a driver named with `=` (#331), nor one whose name is not valid UTF-8
-/// and so read lossily names another (#2896): either refuses the switch.
+/// and so read lossily names another (#2896): either refuses the switch, and so does a hook
+/// named so (#2895).
 #[test]
 fn a_filter_driver_named_with_an_equals_sign_or_not_utf8_refuses_the_switch() {
-    use cockpit_tui::data::gitsafe::{REFUSAL, REFUSAL_UTF8};
     use std::os::unix::ffi::OsStrExt;
-    for (key, want) in [(&b"filter.a=b.smudge"[..], REFUSAL), (&b"filter.\xff.smudge"[..], REFUSAL_UTF8)] {
+    for (key, why) in [
+        (&b"filter.a=b.smudge"[..], "a git filter driver name contains '=' (see #331)"),
+        (
+            &b"filter.\xff.smudge"[..],
+            "a git filter driver name is not valid UTF-8 (see #2887)",
+        ),
+        (&b"hook.a=b.command"[..], "a git hook name contains '=' (see #2895)"),
+        (&b"hook.\xff.command"[..], "a git hook name is not valid UTF-8 (see #2895)"),
+    ] {
+        let want = format!("cockpit: refusing this repo: {why}");
         let (r, _rm) = act_repo();
         let key = std::ffi::OsStr::from_bytes(key);
         let o = Command::new("git")
@@ -132,7 +157,7 @@ fn a_filter_driver_named_with_an_equals_sign_or_not_utf8_refuses_the_switch() {
             .output()
             .unwrap();
         assert!(o.status.success(), "git config {key:?}: {}", String::from_utf8_lossy(&o.stderr));
-        assert_eq!(branch::act(r.s(), b"switch conf"), Err(want.to_string()), "{key:?}");
+        assert_eq!(branch::act(r.s(), b"switch conf"), Err(want), "{key:?}");
         assert_eq!(branches::current(r.s()).unwrap(), "main", "{key:?}");
     }
 }
