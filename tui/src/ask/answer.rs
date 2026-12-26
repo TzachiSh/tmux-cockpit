@@ -222,7 +222,7 @@ pub fn waits(store: &LocalStore, transcript: &Path, use_id: &str) -> bool {
 /// Hands `a` to the hook that waits on its ask. The ask must be open in `transcript` and waited on
 /// as this is called, whatever the popup last drew: the pane may have answered, or a newer ask come.
 pub fn put(store: &LocalStore, transcript: &Path, a: &Answer) -> Result<(), String> {
-    if !open_ask(transcript).is_some_and(|o| o.use_id == a.use_id) {
+    if open_ask(transcript).is_none_or(|o| o.use_id != a.use_id) {
         return Err("the question is no longer open".into());
     }
     let session = session_of(transcript).filter(|_| waits(store, transcript, &a.use_id));
