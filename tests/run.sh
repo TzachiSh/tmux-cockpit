@@ -1591,11 +1591,11 @@ cat > "$TMR/tmux" <<'STUB'
 . "$TMUX_STUB_FLAGS"
 case "$1" in
   list-sessions)  case $3 in
-                    *'#{pid}') { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
+                    '#{session_id}'*) { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
                                [ -z "${TM_SERVER:-}" ] || printf '$1 alpha\0371\n'
                                awk '$1 == "NEW" { for (i = 2; i < NF; i++)
                                    if ($i == "-s") printf "$9 %s\0371\n", $(i + 1) }' "$TM_LOG" ;;
-                    *)         [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
+                    *)         [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\0371\n' ;;
                   esac ;;
   show-option)    case $* in
                     'show-option -gqv @cockpit_glyphs') printf '%s\n' "${TM_GLYPHS:-}" ;;
@@ -4655,8 +4655,17 @@ sv_cap() { until_cap "$SVO" t "$1"; }
 sv_tm() {
     local d=$1; shift
     mkdir -p "$d/bin" "$d/work"
-    printf '#!/bin/sh\n[ -z "${SV_ARGS:-}" ] || printf "%%s\\n" "$*" >> "$SV_ARGS"\nexec "%s" -L "%s" "$@"\n' \
-        "$TMUX_REAL" "$SVS" > "$d/bin/tmux"; chmod +x "$d/bin/tmux"
+    # With SV_CUT the pane tm names as its own has tm's tty, and each read of that pane's session
+    # id comes back as tmux's format time limit cuts it: an empty row with no end mark (#2840).
+    printf '#!/bin/sh\n[ -z "${SV_ARGS:-}" ] || printf "%%s\\n" "$*" >> "$SV_ARGS"\n' > "$d/bin/tmux"
+    cat >> "$d/bin/tmux" <<'STUB'
+case "${SV_CUT:-}$*" in
+  1*display-message*'#{pane_tty}'*)   printf '%s\037%s\n' "$(tty)" 1; exit 0 ;;
+  1*display-message*'#{session_id}'*) echo; exit 0 ;;
+esac
+STUB
+    printf 'exec "%s" -L "%s" "$@"\n' \
+        "$TMUX_REAL" "$SVS" >> "$d/bin/tmux"; chmod +x "$d/bin/tmux"
     local -a ev=()
     while [ $# -gt 0 ] && [ "$1" != -- ]; do ev+=("$1"); shift; done
     shift
@@ -4739,6 +4748,14 @@ svrun SV_LINE="kill-session $SVG" SV_EXPECT=gamma SV_TARGET="$SVG" SV_RENAME=oth
 is "a session renamed between the print and the kill is not killed" \
     "alpha beta other " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" rename-session -t "$SVG" gamma
+
+# tm in a pane that was moved to gamma: $TMUX still names alpha, the session the pane was born
+# in. A guess from $TMUX would spare alpha and kill gamma, the session tm runs in.
+svrun TMUX="$SVD/sock,1,$("$TMUX_REAL" -L "$SVS" display-message -p -t alpha: '#{session_id}' | tr -d '$')" \
+    TMUX_PANE=%0 SV_CUT=1 SV_LINE="kill-session $SVG" SV_EXPECT=gamma
+is "#2840: a cut read of the session tm runs in kills nothing, and tm says so" \
+    "alpha beta gamma |1|cockpit: could not read which session tm runs in: tmux cut each of three answers; nothing changed" \
+    "$(sv_names)|$(cat "$SVD/rc")|$(cat "$SVD/err")"
 
 svrun SV_LINE="kill-session $SVG" SV_EXPECT=gamma
 is "the same kill with the name unchanged goes through" "alpha beta " "$(sv_names)"
