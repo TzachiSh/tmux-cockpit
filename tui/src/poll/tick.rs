@@ -3,7 +3,8 @@
 //! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
 
 use super::{
-    DEADLINE, E_ASK, E_CAP, E_CLAUDE, E_FAIL, E_IVAL, E_JSON, E_LATE, E_PANES, IVAL_RETRY, Jobs, interval_read, jobs, read_interval, said,
+    DEADLINE, E_ASK, E_CAP, E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_IVAL, E_JSON, E_LATE, E_PANES, IVAL_RETRY, Jobs, interval_read, jobs,
+    read_interval, said,
 };
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
@@ -423,7 +424,14 @@ impl Tick {
             }
         }
         let got = match claude_agents(true, DEADLINE) {
-            Err(e) if e.kind() == ErrorKind::NotFound => Err(E_CLAUDE),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                // claude_path gives the bare name only when COCKPIT_CLAUDE names no other.
+                Err(if crate::panel::request::claude_path() == "claude" {
+                    E_CLAUDE
+                } else {
+                    E_CLAUDE_SET
+                })
+            }
             Err(_) => Err(E_FAIL),
             Ok(a) => match a.out.filter(|_| a.ok) {
                 Some(json) => jobs(&json, &s.cand).ok_or(E_JSON),
