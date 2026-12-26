@@ -11,7 +11,7 @@ fails the run, so a block registers each server in `SOCKS` or `SOCKP`. The
 suite runs under its own `HOME` and drops the caller's XDG folders,
 `COCKPIT_LOG`, editors, `GIT_` names, `BASH_ENV` and cockpit switches.
 The tui runner gives each test binary its own `TMUX_TMPDIR` and unsets
-`TMUX`, `TMUX_PANE`, `TMUX_COCKPIT_DIR` and the log and cache variables.
+`TMUX`, `TMUX_PANE`, `TMUX_COCKPIT_DIR`, `COCKPIT_CLAUDE` and the log and cache variables.
 
 ## The guard and its switch
 
