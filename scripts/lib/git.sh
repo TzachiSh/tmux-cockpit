@@ -88,10 +88,13 @@ git() {
             # git-flags --filters: every key of every driver blanked, and an empty
             # driver is no filter; required=false keeps that legal. A name with `=`
             # cannot be blanked (git splits -c at the first `=`), so it is refused.
-            # Cached for the shell's lifetime per dir, which assumes a single -C. git config
-            # exits 0 with names or 1 with none; any other end, or no rc record (the
-            # substitution killed), leaves the drivers unknown, so it refuses (#2538). The rc
-            # rides in the stream, as bash 4 has no wait for a process substitution.
+            # Cached for the shell's lifetime per dir, which assumes a single -C. The read
+            # lists every config name and keeps the filter ones, so git config exits 0 with
+            # drivers or with none. A read by pattern exits 1 with none, and 1 is also what
+            # bound gives when timeout itself failed, which then read as no drivers (#2910).
+            # Any end but 0, or no rc record (the substitution killed), leaves the drivers
+            # unknown, so it refuses (#2538). The rc rides in the stream, as bash 4 has no
+            # wait for a process substitution.
             # A -C dir that is not empty and no directory holds no config to plant a driver, and
             # git fails on it before it reads one: nothing to blank, and the git below says why
             # (#2538). An empty -C is git's current dir (git.c chdirs only for a non-empty
@@ -105,8 +108,7 @@ git() {
                     local k n nl=$'\n' seen=$'\n'   # a config name holds no newline
                     while IFS= read -r -d '' k; do
                         case $k in rc=*) _git_rc=${k#rc=}; continue ;; esac
-                        k=${k#filter.}
-                        case $k in *.*) n=${k%.*} ;; *) continue ;; esac
+                        case $k in filter.*.*) k=${k#filter.}; n=${k%.*} ;; *) continue ;; esac
                         case $n in *=*) _git_bad='='; continue ;; esac
                         # A name that is not UTF-8 cannot pass as an argument everywhere: a timeout
                         # with a UTF-8 argument parser refuses it before git starts.
@@ -119,7 +121,7 @@ git() {
                         _git_drv+=(-c "filter.$n.clean=" -c "filter.$n.smudge=" -c "filter.$n.process=" -c "filter.$n.required=false")
                     done < <(git_bound config
                              GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' LC_ALL=C bound "${GIT_HOW[@]}" git -C "$dir" "${GIT_SAFE[@]}" "${GIT_NOFETCH[@]}" \
-                                 config -z --name-only --get-regexp '^filter\.' 2>/dev/null </dev/null
+                                 config -z --name-only --list 2>/dev/null </dev/null
                                  printf 'rc=%d\0' "$?")
                 fi
                 if [ -n "$_git_bad" ]; then
@@ -131,7 +133,7 @@ git() {
                     return 1
                 fi
                 case $_git_rc in
-                    0|1) ;;
+                    0) ;;
                     124|125)
                         unset _git_dir   # read again next time
                         git_why "$_git_rc" config
@@ -185,9 +187,11 @@ copy_git() {                   # <index copy> <git args...>
 # same driver scan and fails the same way. It reads the drivers again each time, and git()
 # keeps that read for the dir's later calls.
 # shellcheck disable=SC2034  # read by the callers
-GIT_REFUSAL="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
+GIT_REFUSAL_EQ="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
+GIT_REFUSAL=$GIT_REFUSAL_EQ
 GIT_REFUSAL_UTF8="cockpit: refusing this repo: a git filter driver name is not valid UTF-8 (see #2887)"
 GIT_REFUSAL_NOICONV="cockpit: refusing this repo: a git filter driver name is not plain ASCII, and no iconv is on PATH to check it (see #2887)"
+GIT_REFUSAL_READ="cockpit: refusing this repo: git config could not read its filter drivers (see #2910)"
 git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 when not, and
     local rc                    # git()'s 124 or 125 when the filter read could not tell
     unset _git_dir              # read the drivers now, not from an earlier review (#2887)
@@ -197,6 +201,8 @@ git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 wh
         1) case ${_git_bad-} in                                  # what callers say
                utf8) GIT_REFUSAL=$GIT_REFUSAL_UTF8 ;;
                noiconv) GIT_REFUSAL=$GIT_REFUSAL_NOICONV ;;
+               '') GIT_REFUSAL=$GIT_REFUSAL_READ ;;              # no bad name: the read failed
+               *) GIT_REFUSAL=$GIT_REFUSAL_EQ ;;
            esac
            return 0 ;;
         124|125) return "$rc" ;;
