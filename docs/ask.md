@@ -14,9 +14,8 @@ amends this page in its own PR and says so in the PR body.
    (#1507) waits up to 590 s for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits.
 4. On the board, `a` on that ▲ row opens the ask popup (D1), on the ask the board's transcript
-   fold carries for that pane (R5). Until #1507's second PR it is read-only: its footer says
-   `read-only · answer in the pane · ↵ jump`, and `↵` jumps to the pane. It offers submit
-   only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
+   fold carries for that pane (R5). `s` on its check step sends the picks, and `↵` jumps to the
+   pane. It offers the send only while the hook still waits on that ask. Otherwise it shows the ask read-only and says
    to answer in the pane: a box without the hook, a hook that timed out, or a board started
    after the ask.
 5. The user answers in one of two places:

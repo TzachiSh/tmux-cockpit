@@ -1,7 +1,9 @@
 //! The ask popup (#1506): `a` on a ▲ row whose pane has an open AskUserQuestion draws its
-//! questions over the board, read-only. Picks stay in the popup and fill the check step; the
-//! answer is given in the pane. The ask comes from the board's snapshot ([`crate::data::Pane::ask`]),
+//! questions over the board. Picks stay in the popup and fill the check step, where `s` sends them
+//! to the hook that waits on the ask (#1507, [`crate::ask::answer`]). With no such hook the popup is
+//! read-only, and the answer is given in the pane. The ask comes from the board's snapshot ([`crate::data::Pane::ask`]),
 //! so the popup reads no transcript and starts no process.
+use crate::ask::answer::{Answer, answers};
 use crate::ask::model::Ask;
 use crate::ask::rules::ActionKind;
 use crate::ask::tags::{self, Action, Risk, Tags};
@@ -16,11 +18,15 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use std::ops::Range;
+use std::time::{Duration, Instant};
 use unicode_width::UnicodeWidthStr;
 
 /// Narrower or shorter than this the options have no room.
 const MIN_W: u16 = 40;
 const MIN_H: u16 = 10;
+/// How long a sent answer may take before the popup says to answer in the pane. The hook looks
+/// every 0.5 s and the board reads the transcript every second, so one it took shows by then.
+const TAKEN: Duration = Duration::from_secs(5);
 
 pub struct Popup {
     pub ask: Ask,
@@ -34,6 +40,10 @@ pub struct Popup {
     pub help: Option<usize>,
     /// each question's first line on screen, then the check step's; 0 at open
     pub top: Vec<usize>,
+    /// a hook waits on this ask, by the board's last read ([`crate::ask::answer::waits`])
+    pub waits: bool,
+    /// when the picks were sent
+    pub sent: Option<Instant>,
 }
 
 /// The popup laid out for an area, by [`Popup::lay`] for its keys and its draw alike: the box,
@@ -72,6 +82,8 @@ pub enum Step {
     Close,
     /// jump to the pane, as `↵` on its row does
     Jump,
+    /// send these picks to the hook that waits (#1507)
+    Submit(Answer),
 }
 
 /// A pick's mark before its option: a box for a multi-select question, a round one for the others.
@@ -207,6 +219,7 @@ fn help_rows(g: &Glyphs) -> Vec<(String, String)> {
         kv("← → ⇥ ⇧⇥", "change question"),
         kv("c", "check: every question and its picks"),
         kv("1-9", "on the check, back to that question"),
+        kv("s", "on the check, send the picks to the agent"),
         kv("↵", "jump to the pane"),
         kv("esc q", "close"),
         kv("?", "this help"),
@@ -224,14 +237,22 @@ impl Popup {
             picks: vec![Vec::new(); n],
             help: None,
             top: vec![0; n + 1],
+            waits: false,
+            sent: None,
         }
     }
 
+    /// Whether `s` sends: a hook waits, nothing was sent, and the picks answer every question.
+    fn ready(&self) -> bool {
+        self.waits && self.sent.is_none() && answers(&self.ask, &self.picks).is_some()
+    }
+
     /// Why the popup closes, now that its pane holds the ask `now`: none open is no longer open,
-    /// whether answered, dismissed or its pane gone; one with another `use_id` replaced it. The
+    /// whether answered, dismissed or its pane gone, and answered once the picks were sent; one with another `use_id` replaced it. The
     /// same ask keeps it open.
     pub fn gone(&self, now: Option<&Ask>) -> Option<&'static str> {
         match now {
+            None if self.sent.is_some() => Some("the question is answered"),
             None => Some("the question is no longer open"),
             Some(a) if a.use_id != self.ask.use_id => Some("a newer ask replaced it"),
             Some(_) => None,
@@ -264,7 +285,13 @@ impl Popup {
             }
             KeyCode::Up | KeyCode::Char('k') => self.mv(th, area, true),
             KeyCode::Down | KeyCode::Char('j') => self.mv(th, area, false),
-            KeyCode::Char(' ') if s < n => self.pick(s),
+            KeyCode::Char(' ') if s < n && self.sent.is_none() => self.pick(s),
+            KeyCode::Char('s') if s == n && self.ready() => {
+                return Step::Submit(Answer {
+                    use_id: self.ask.use_id.clone(),
+                    picks: self.picks.clone(),
+                });
+            }
             _ => {}
         }
         Step::Stay
@@ -479,6 +506,24 @@ impl Popup {
         }
     }
 
+    /// The footer before its jump: what `s` does now, or where the answer goes.
+    fn foot(&self, g: &Glyphs) -> String {
+        match self.sent {
+            Some(at) if at.elapsed() < TAKEN => "sent, waiting for the agent".into(),
+            Some(_) => format!("not taken {} answer in the pane", g.dot),
+            // two questions of one text cannot both be answered by the hook
+            None if !self.waits || self.twice() => format!("read-only {} answer in the pane", g.dot),
+            None if !self.ready() => "pick an answer to each question".into(),
+            None if self.step == self.ask.questions.len() => "s send to the agent".into(),
+            None => format!("c check {} then s sends", g.dot),
+        }
+    }
+
+    fn twice(&self) -> bool {
+        let q = &self.ask.questions;
+        q.iter().enumerate().any(|(i, a)| q[..i].iter().any(|b| b.text == a.text))
+    }
+
     pub fn render(&self, f: &mut Frame, area: Rect, th: &Theme) {
         if area.width < MIN_W || area.height < MIN_H {
             chrome::floor(f, area, th, "ask", "make the window larger or rotate", "esc or q closes");
@@ -501,7 +546,7 @@ impl Popup {
         f.render_widget(Paragraph::new(b.steps), steps);
         f.render_widget(Paragraph::new(b.lines.into_iter().skip(b.top).collect::<Vec<_>>()), rest);
         let g = &th.g;
-        let say = format!("read-only {} answer in the pane {} {} jump", g.dot, g.dot, g.key_enter);
+        let say = format!("{} {} {} jump", self.foot(g), g.dot, g.key_enter);
         let say = format!(" {}", g.trunc(&say, (area.width as usize).saturating_sub(1)));
         f.render_widget(Paragraph::new(Line::from(Span::styled(say, Style::new().fg(th.value)))), b.foot);
     }

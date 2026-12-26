@@ -1,14 +1,14 @@
-//! An answer from the board to an open AskUserQuestion (#1507): the PermissionRequest hook's
-//! wait. The ask plugin plans a [`Wait`], and the dispatcher runs it last, once the pane's state is
+//! An answer from the board to an open AskUserQuestion (#1507): the popup's send ([`put`]) and the
+//! PermissionRequest hook's wait. The ask plugin plans a [`Wait`], and the dispatcher runs it last, once the pane's state is
 //! written ([`crate::hook`]). While it waits, Claude Code's own dialog stays on the pane, and an
 //! answer given there wins. docs/contributing/ask.md, "The answer channel", holds the store keys
 //! and what was measured.
 use crate::ask::model::Ask;
-use crate::data::transcript::{AskState, ask_state};
+use crate::data::transcript::{AskState, ask_state, open_ask};
 use crate::store::{Key, LocalStore, PutError, Store};
 use serde_json::{Map, Value, json};
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -173,16 +173,65 @@ fn secs(t: SystemTime) -> u64 {
 /// second claude on the session may have put its own ask there.
 fn publish(store: &LocalStore, key: &Key, use_id: &str, until: SystemTime, own: bool) -> Result<(), String> {
     let v = json!({"schema_version": 1, "use_id": use_id, "until": crate::panel::changes::utc(secs(until))});
+    write(store, key, &v, |now| !own || now.is_some_and(|v| v["use_id"] == use_id))
+        .map_err(|e| format!("the ask cannot be answered from the board: {e}"))
+}
+
+/// `v` in `key`, over whatever it holds while `may` takes that.
+fn write(store: &LocalStore, key: &Key, v: &Value, may: impl Fn(Option<&Value>) -> bool) -> Result<(), String> {
     loop {
         let now = store.get(key);
-        if own && !now.as_ref().is_some_and(|(v, _)| v["use_id"] == use_id) {
+        if !may(now.as_ref().map(|(v, _)| v)) {
             return Ok(());
         }
-        match store.put_if_revision(key, &v, now.map(|(_, r)| r)) {
+        match store.put_if_revision(key, v, now.map(|(_, r)| r)) {
             Ok(_) => return Ok(()),
-            // another hook wrote between the read and the put
+            // another writer came between the read and the put
             Err(PutError::Conflict { .. }) => {}
-            Err(e) => return Err(format!("the ask cannot be answered from the board: {e}")),
+            Err(e) => return Err(e.to_string()),
         }
     }
+}
+
+/// The user's picks for the ask `use_id`, as the popup sends them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub use_id: String,
+    pub picks: Vec<Vec<usize>>,
+}
+
+/// The session a transcript is of, as the store keys name it: Claude Code names the file by its id.
+fn session_of(transcript: &Path) -> Option<String> {
+    crate::msg::sid_hex(transcript.file_stem()?.to_str()?)
+}
+
+/// Whether a hook waits now on the ask `use_id` of `transcript`'s session, so an answer put in
+/// `store` is taken.
+pub fn waits(store: &LocalStore, transcript: &Path, use_id: &str) -> bool {
+    let key = session_of(transcript).and_then(|s| Key::new(&format!("ask.{s}.wait")).ok());
+    let Some((v, _)) = key.and_then(|k| store.get(&k)) else {
+        return false;
+    };
+    // one form of UTC time, so the texts order as the times do
+    v["use_id"] == use_id
+        && v["until"]
+            .as_str()
+            .is_some_and(|u| *u > *crate::panel::changes::utc(secs(SystemTime::now())))
+}
+
+/// Hands `a` to the hook that waits on its ask. The ask must be open in `transcript` and waited on
+/// as this is called, whatever the popup last drew: the pane may have answered, or a newer ask come.
+pub fn put(store: &LocalStore, transcript: &Path, a: &Answer) -> Result<(), String> {
+    if !open_ask(transcript).is_some_and(|o| o.use_id == a.use_id) {
+        return Err("the question is no longer open".into());
+    }
+    let session = session_of(transcript).filter(|_| waits(store, transcript, &a.use_id));
+    let session = session.ok_or("nothing waits for an answer from the board: answer in the pane")?;
+    let key = Key::new(&format!("ask.{session}")).map_err(|e| e.to_string())?;
+    write(
+        store,
+        &key,
+        &json!({"schema_version": 1, "use_id": a.use_id, "picks": a.picks}),
+        |_| true,
+    )
 }

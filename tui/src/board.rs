@@ -1811,10 +1811,15 @@ pub fn find_key(k: KeyEvent) -> Option<FindKey> {
 /// What is open over the board, one at a time: it is drawn after the board and takes keys
 /// before it.
 enum Overlay {
-    /// The info screen (#252), boxed: it is several times the ask popup's size.
     Info(Box<crate::info::Screen>),
-    /// The ask popup (#1506) on the open ask of the agent `pane`.
-    Ask { pane: String, popup: Popup },
+    /// The ask popup (#1506) on the open ask of the agent `pane`, boxed as the info screen (#252)
+    /// is.
+    Ask {
+        pane: String,
+        popup: Box<Popup>,
+        /// the transcript the ask is in ([`Pane::ask_in`])
+        file: std::path::PathBuf,
+    },
 }
 
 impl Overlay {
@@ -1825,7 +1830,8 @@ impl Overlay {
         }
     }
 
-    /// The key's outcome: [`Step::Close`] closes the overlay, [`Step::Jump`] jumps to its pane.
+    /// The key's outcome: [`Step::Close`] closes the overlay, [`Step::Jump`] jumps to its pane,
+    /// [`Step::Submit`] sends the popup's picks.
     fn key(&mut self, th: &Theme, code: KeyCode, area: Rect) -> Step {
         match self {
             Overlay::Info(s) => match crate::info::key(s, th, code, area) {
@@ -1837,21 +1843,26 @@ impl Overlay {
     }
 }
 
+/// Whether a hook waits on the ask `use_id` of the transcript `file` (#1507).
+fn ask_waits(file: &std::path::Path, use_id: &str) -> bool {
+    crate::store::LocalStore::at_default_root().is_some_and(|s| crate::ask::answer::waits(&s, file, use_id))
+}
+
 /// What `a` does on the agent `p` (#1506): on a ▲ whose snapshot holds its open ask, the popup
 /// on that ask; on another ▲ (a tool's permission prompt, a subagent's ask, an unread
 /// transcript), the jump; on an agent not waiting, the note.
 #[derive(Debug, PartialEq)]
 pub enum AskGo<'a> {
-    Popup(&'a crate::ask::model::Ask),
+    Popup(&'a crate::ask::model::Ask, &'a std::path::Path),
     Jump,
     NotWaiting,
 }
 
 /// [`AskGo`] for the agent `p`.
 pub fn ask_go(p: &Pane) -> AskGo<'_> {
-    match &p.ask {
+    match p.ask.as_ref().zip(p.ask_in.as_deref()) {
         _ if !needs(p) => AskGo::NotWaiting,
-        Some(a) => AskGo::Popup(a),
+        Some((a, file)) => AskGo::Popup(a, file),
         None => AskGo::Jump,
     }
 }
@@ -5350,12 +5361,14 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     }
                 }
                 // #1506: the popup closes when its pane's ask goes or another takes its place
-                if ok
-                    && let Some(Overlay::Ask { pane, popup }) = &overlay
-                    && let Some(why) = popup.gone(panes.iter().find(|p| &p.id == pane).and_then(|p| p.ask.as_ref()))
-                {
-                    note = Some(Note::timed(why.to_string(), NOTE_TTL, Instant::now()));
-                    overlay = None;
+                if ok && let Some(Overlay::Ask { pane, popup, file }) = &mut overlay {
+                    let why = popup.gone(panes.iter().find(|p| &p.id == pane).and_then(|p| p.ask.as_ref()));
+                    // #1507: the footer follows the hook, which may start after the popup or end first
+                    popup.waits = ask_waits(file, &popup.ask.use_id);
+                    if let Some(why) = why {
+                        note = Some(Note::timed(why.to_string(), NOTE_TTL, Instant::now()));
+                        overlay = None;
+                    }
                     dirty = true;
                 }
                 seen.retain(|id, _| panes.iter().any(|p| &p.id == id));
@@ -5603,6 +5616,18 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     }
                     break;
                 }
+                Step::Submit(a) => {
+                    if let Overlay::Ask { popup, file, .. } = o {
+                        let store = crate::store::LocalStore::at_default_root().ok_or_else(|| "no state folder".to_string());
+                        match store.and_then(|s| crate::ask::answer::put(&s, file, &a)) {
+                            Ok(()) => popup.sent = Some(Instant::now()),
+                            Err(why) => {
+                                note = Some(Note::returned(format!("✕ not sent: {why}"), Instant::now()));
+                                overlay = None;
+                            }
+                        }
+                    }
+                }
             }
             continue;
         }
@@ -5762,10 +5787,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 overlay = Some(Overlay::Info(Box::new(crate::info::Screen::open(&id))));
             }
             (Act::Ask, Some(p)) => match ask_go(p) {
-                AskGo::Popup(a) => {
+                AskGo::Popup(a, file) => {
+                    let mut popup = Box::new(Popup::open(a.clone()));
+                    popup.waits = ask_waits(file, &a.use_id);
                     overlay = Some(Overlay::Ask {
                         pane: id,
-                        popup: Popup::open(a.clone()),
+                        popup,
+                        file: file.to_path_buf(),
                     })
                 }
                 AskGo::Jump => {

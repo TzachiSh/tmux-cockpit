@@ -1112,6 +1112,8 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+    /// #1507: the transcript [`Pane::ask`] was read from, which names the session its answer goes to
+    pub ask_in: Option<std::path::PathBuf>,
 }
 
 /// #2671: `@cockpit_bg` as [`Pane::bg`] holds it: unset, a count of the tasks that hold the turn,
@@ -1428,6 +1430,8 @@ impl Hash for Pane {
             bg,
             spent,
             ask,
+            // where the ask is read from is never drawn
+            ask_in: _,
         } = self;
         [
             id, wher, name, cmd, title, msg, sess, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job, agent_name,
@@ -1755,6 +1759,7 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
     {
         p.msg = q;
     }
+    p.ask_in = fa.ask.is_some().then_some(t);
     p.ask = fa.ask;
     p.doing = fa.tool;
     p.doing_failed = fa.tool_failed;

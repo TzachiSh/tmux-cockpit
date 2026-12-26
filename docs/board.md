@@ -860,8 +860,24 @@ lane's `ux.md` §2.
 
 `a` on a `▲` agent whose transcript holds an open AskUserQuestion of its main thread draws
 that ask over the board (#1506). The board's transcript fold reads the ask each tick, so the
-popup reads no transcript and starts no process. It is read-only: the footer says
-`read-only · answer in the pane · ↵ jump`, and the answer is given in the pane.
+popup draws from it and starts no process. Claude Code's own dialog stays open in the pane, and an
+answer given there wins.
+
+`s` on the check step sends your picks to the agent (#1507). The agent's hook waits up to 590 s
+for them ([ask.md, "The flow"](ask.md#the-flow)). The footer says what applies now:
+
+| footer | when |
+|--------|------|
+| `c check · then s sends` | the hook waits and every question has a pick |
+| `pick an answer to each question` | the hook waits and a question has none |
+| `s send to the agent` | on the check step, ready to send |
+| `sent, waiting for the agent` | the first 5 s after `s` |
+| `not taken · answer in the pane` | the ask is still open 5 s after `s` |
+| `read-only · answer in the pane` | no hook waits: its time is over, or the box's hooks are older. Also when two questions have the same text |
+
+As `s` is pressed the board reads the transcript and the hook's wait again. When the ask was
+answered in the pane, a newer one took its place or nothing waits any more, nothing is sent and
+the note says `✕ not sent:` and why.
 
 The top line lists each question's header, then `check`. The one on screen is marked by `▎`
 (`>` in ascii) and reverse video, so it shows under `NO_COLOR`. Below it are the question,
@@ -895,12 +911,14 @@ compare, stay in the text.
 | `←` `→` `⇥` `⇧⇥` | the previous / next question. `→` past the last is the check step |
 | `c` | the check step |
 | `1`-`9` | on the check step, back to that question |
+| `s` | on the check step, send the picks to the agent |
 | `↵` | jump to the pane and close the board, as `↵` on its row does |
-| `esc` `q` | close the popup |
+| `esc` `q` | close the popup. Nothing is sent |
 | `?` | the keys |
 
 When a new read finds the pane's ask gone (answered or dismissed in the pane, or the pane
-closed), the popup closes with the note `the question is no longer open`; when it finds
+closed), the popup closes with the note `the question is no longer open`, or `the question is
+answered` once you sent your picks; when it finds
 another ask in its place, with `a newer ask replaced it`. A board too
 small for the popup shows `make the window larger or rotate`, and any key closes it.
 
