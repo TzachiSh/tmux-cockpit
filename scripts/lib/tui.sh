@@ -143,9 +143,10 @@ pinned_fields() {
 }
 
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
-# entry: never an exec, the binary's stdout dropped, but sub-reconcile's, session's and
+# entry: this shell never execs it, as it reads how the verb ended, the binary's stdout dropped, but sub-reconcile's, session's and
 # needs-input's, which go on to the caller's stdout through fd 3 as the one line of Claude Code's
-# hook JSON a plugin planned (tui/src/hook/dispatch.rs, #2112, #2672, #1507), and its stderr read into a variable. The rule of which
+# hook JSON a plugin planned (tui/src/hook/dispatch.rs, #2112, #2672, #1507). Those three
+# run by an exec in the $(...), so no second bash sleeps beside needs-input's wait. And its stderr read into a variable. The rule of which
 # verb's stdout passes lives here alone (#2112). Its return is the contract (#1992): 0 when the verb did its work,
 # 4 when the claude above the hook is nested, a claude -p that the pane's claude runs, and 1 on any
 # fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
@@ -169,7 +170,7 @@ hook_run() {
     local rc said err msg sig
     if hook_log; then local -x COCKPIT_LOG=$REPLY; fi
     case $1 in
-        sub-reconcile|session|needs-input) { said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
+        sub-reconcile|session|needs-input) { said=$(exec "$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >&3 3>&-); } 3>&1 ;;
         *) said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) ;;
     esac && return 0
     rc=$?
