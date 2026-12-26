@@ -56,3 +56,32 @@ pane_read() {                 # <pane> <format>
     [ "${out%% *}" = "$1" ] || return 2
     printf '%s\n' "${out#* }"
 }
+
+# tmux for a read whose answer can hold a session name (#1701). A client in a locale that is not
+# UTF-8 gets each non-ASCII character of an answer as _, and -u makes it write UTF-8 whatever the
+# locale says (tmux(1)). Never for attach-session: that client draws the terminal, which in such a
+# locale may take no UTF-8. switch-client prints no answer for -u to change.
+name_tmux() { tmux -u "$@"; }
+
+# One tmux read whose answer the caller can trust whole: ARGS are the read (list-sessions -F, or
+# display-message -p), its format last. tmux's 100 ms format time limit cuts the rest of a row to
+# "" (#2746), so each row ends in \037 and the server's pid, as lib/review-deliver.sh's check and
+# cockpit-tui's READ_END do, and an answer with a row without that end is read again, up to three
+# reads in all. Prints the rows without their end. 1: tmux failed, as with no server. 2: tmux cut
+# each of three answers. Either prints nothing, and the caller says what it could not do.
+marked_read() {  # marked_read ARGS... FORMAT
+    local out l rows tries=0 US=$'\037'
+    while [ $((tries += 1)) -le 3 ]; do
+        # The . keeps a last row that the cut left empty, which $() would drop.
+        out=$(name_tmux "${@:1:$#-1}" "${!#}$US#{pid}" 2>/dev/null; r=$?; printf .; exit "$r") ||
+            return 1
+        rows=''
+        while IFS= read -r l; do
+            [[ $l =~ ^(.*)${US}[0123456789]+$ ]] || continue 2
+            rows+=${BASH_REMATCH[1]}$'\n'
+        done < <(printf '%s' "${out%.}")
+        printf '%s' "$rows"
+        return 0
+    done
+    return 2
+}
