@@ -495,13 +495,14 @@ box() {
 # its arguments joined by "; "
 joined() { local s; s=$(printf '%s; ' "$@"); printf '%s' "${s%; }"; }
 # #2875: <file> into a tmux buffer of its own name, printed, bounded with a KILL 1 s after its TERM;
-# the status is the load's, 124 when tmux did not answer.
+# the status is the load's, 124 when tmux did not answer. The load's stdout is dropped: the callers
+# read this in a $(...), and a stopped server holds a copy of its client's stdout (#2905).
 unsent_load() {
     local name
     name="cockpit-unsent-${PANE#%}-$(date +%s)-$$-${1##*.}"
     # the status named: a bare return in a function the EXIT trap calls may give the status from
     # before the trap, as CI's bash did, so a load tmux refused read as one it took
-    bound -k 1 "$FAULT_BOUND" tmux load-buffer -b "$name" - < "$1" 2>/dev/null || return "$?"
+    bound -k 1 "$FAULT_BOUND" tmux load-buffer -b "$name" - < "$1" >/dev/null 2>&1 || return "$?"
     printf '%s' "$name"
 }
 # Control characters written as escapes, so a line stays one line.
