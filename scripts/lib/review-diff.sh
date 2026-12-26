@@ -317,7 +317,7 @@ tree_diff() {
     local drc=0
     if [ -n "$br" ]; then
         # core.quotePath=false, as tui/src/data/gitsafe.rs's diff: literal non-ASCII
-        # paths. The nonascii and untracked rows in tests/run.sh pin it.
+        # paths.
         copy_git "$idx" -C "$dir" --no-optional-locks -c core.quotePath=false \
             diff --no-color --no-ext-diff --ignore-submodules=dirty "$base" "$@" \
             "${ex[@]+"${ex[@]}"}" 2>/dev/null || drc=$?

@@ -2,7 +2,8 @@
 # Sourced, never run. Shadows git: an agent can write its repo's config, and
 # fsmonitor, filters, textconv, external diff and hooks there run as the user.
 # The lists are cockpit-tui's (tui/src/data/gitsafe.rs), copied so the worktree
-# hook runs with no binary; tests/run.sh pins the copy to `cockpit-tui git-flags`.
+# hook runs with no binary. No test compares the copy with `cockpit-tui git-flags`:
+# change both together.
 
 # shellcheck source=bound.sh
 . "${BASH_SOURCE[0]%/*}/bound.sh" || return 1

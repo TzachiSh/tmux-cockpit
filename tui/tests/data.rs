@@ -395,18 +395,3 @@ fn the_allowance_shows_before_the_model_and_context_on_the_card() {
     let foot = card_foot_at("rlmain", &opus_84k(), &rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR))), 60);
     assert!(foot.contains(" 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
 }
-
-// ------------------------------------------------ warning lines and the weekly pace (#1602)
-//
-// The board reads @cockpit_warn_5h and @cockpit_warn_7d at the first reading it parses. Each
-// thread keeps each of them once its read answered (#1709), so a test that sets them holds one rig
-// and fetches on its own thread.
-
-// ------------------------------------------------ the account a pane runs under (#1601)
-//
-// The accounts are the config folders under HOME (#1814): `.claude` is `main`, each
-// `.claude-<name>` is `<name>`. A tile names one only when there are two or more to tell apart.
-
-// ------------------------------------------------ a pane's own name before its title (#1409)
-
-// ------------------------------------------------ a hook count that is not a count (#2029)

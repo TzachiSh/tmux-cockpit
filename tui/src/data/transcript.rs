@@ -864,8 +864,7 @@ mod tests {
     }
 
     /// tests/fixtures/transcript-rule.tsv: the transcript paths [`under`] takes and refuses.
-    /// tests/run.sh runs the same table through the hook's `session`, which calls `under` (#1623,
-    /// #1624). `{root}` is the projects dir under a HOME, `{out}` the folder
+    /// `{root}` is the projects dir under a HOME, `{out}` the folder
     /// around that HOME, `\xHH` one byte. Its cfg lines are data.rs's.
     const RULE: &str = include_str!("../../../tests/fixtures/transcript-rule.tsv");
 
