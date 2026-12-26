@@ -164,28 +164,24 @@ pub(crate) fn run_as(config: &str, claude: &str, none: &std::path::Path) -> Resu
 }
 
 /// #1746: what `resume command` reads of the pane it resumes from, in one read, so the account is
-/// that of the session it checks: `pane_id`, `@cockpit_session`, `@cockpit_cfg_unseen`, then
-/// `@cockpit_cfg`, the config dir last as the free-form field. `display-message -t` does not fail on
-/// a pane that is gone: it reads each field empty, so `pane_id` says whether the pane is there.
-const ACCOUNT: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{@cockpit_cfg}";
+/// that of the session it checks: `@cockpit_session`, `@cockpit_cfg_unseen`, then `@cockpit_cfg`,
+/// the config dir last as the free-form field. An empty config dir is the main account, and an
+/// answer tmux cut there looks the same, so it is read by
+/// [`pane_read`](crate::layout::pane_read), whose end mark tells the two apart (#2930).
+const ACCOUNT: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{@cockpit_cfg}";
 
 /// #1746: the line a new pane runs to resume session `id` in `folder` ([`in_folder`]), under the
 /// account the session ran under, read off `pane`, the pane it ran in ([`pane_words`]). `Err`
-/// says why not, with tmux's words when it gives no answer.
+/// says why not: the pane is gone, or tmux's words when it gives no answer, or that it cut each
+/// read.
 fn pane_command(id: &str, folder: &str, pane: &str) -> Result<String, String> {
-    let read = data::tmux_said(&["display-message", "-p", "-t", pane, ACCOUNT]).map_err(|said| format!("cannot read {pane}: {said}"))?;
+    let read = crate::layout::pane_read("account read", pane, ACCOUNT)
+        .map_err(|why| format!("cannot read {pane}: {why}"))?
+        .ok_or_else(|| format!("{pane} is gone"))?;
     let home = std::env::var("HOME").ok();
     let managed = data::accounts::managed_root();
     let none = data::accounts::no_profile(std::env::var("XDG_STATE_HOME").ok().as_deref(), home.as_deref())?;
-    let words = pane_words(
-        id,
-        pane,
-        &read,
-        home.as_deref(),
-        &managed,
-        &crate::panel::request::claude_path(),
-        &none,
-    )?;
+    let words = pane_words(id, &read, home.as_deref(), &managed, &crate::panel::request::claude_path(), &none)?;
     let why = format!("cockpit: not resumed: {folder} is gone or can't be entered");
     Ok(in_folder(folder, &why, &words))
 }
@@ -193,26 +189,20 @@ fn pane_command(id: &str, folder: &str, pane: &str) -> Result<String, String> {
 /// #1746: the words that resume session `id` off `read`, `pane`'s [`ACCOUNT`]: under the account
 /// its hooks recorded for the session, [`data::session_cfg`] (#2003), by [`account`] and
 /// [`run_as`], with `claude` the program, `managed` the managed settings' folder and `none` the
-/// empty profile folder ([`words_under`]). `Err` when `pane` is gone, when it no longer holds
-/// `id`, when its hooks marked the dir unseen, or as [`account`] and [`run_as`] refuse.
+/// empty profile folder ([`words_under`]). `Err` when a field is missing, when the pane no longer
+/// holds `id`, when its hooks marked the dir unseen, or as [`account`] and [`run_as`] refuse.
 fn pane_words(
     id: &str,
-    pane: &str,
     read: &str,
     home: Option<&str>,
     managed: &std::path::Path,
     claude: &str,
     none: &std::path::Path,
 ) -> Result<String, String> {
-    let Some(rest) = data::pane_answer(pane, read) else {
-        return Err(format!("{pane} is gone"));
+    let f: Vec<&str> = read.splitn(3, SEP).collect();
+    let [session, unseen, cfg] = f[..] else {
+        return Err("tmux gave no whole answer for the pane's account".into());
     };
-    let mut f = rest.splitn(3, SEP);
-    let (session, unseen, cfg) = (
-        f.next().unwrap_or_default(),
-        f.next().unwrap_or_default(),
-        f.next().unwrap_or_default(),
-    );
     if session != id {
         return Err(format!("the pane no longer holds session {id}"));
     }
@@ -408,9 +398,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     if let Some(why) = crate::layout::restore::folder_reason(&folder, false) {
         return Err(refused(&why).into());
     }
-    if !data::transcript::transcript_in(&dir, &id, &folder).is_some_and(|t| t.is_file()) {
-        return Err(refused(&format!("no transcript of {} for {folder}", short(&id))).into());
-    }
+    crate::layout::restore::resumable(&dir, &id, &folder).map_err(|why| refused(&why))?;
     let flags = Ok(resumed.args);
     crate::layout::restore::check_flags(&flags).map_err(|why| refused(&why))?;
     let left_out = resumed.left_out;

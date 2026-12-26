@@ -26,9 +26,6 @@ const SUMMARY_MAX: usize = 200;
 /// newline, and one byte more to tell a longer file. SUMMARY_MAX + 2, written out so it stays a
 /// constant.
 const SUMMARY_READ: u64 = 202;
-/// The calling pane's id and session in one display-message: a pane that is not there
-/// answers with no id, or with another one.
-const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
 /// What who prints in place of a branch. A ref name holds no space (git check-ref-format), so
 /// no branch reads as one of these.
 const DETACHED: &str = "(no branch)";
@@ -50,7 +47,6 @@ fn unlabeled_line() -> String {
 /// hands it the real ones, a test its own.
 trait World {
     fn var(&self, name: &str) -> Option<String>;
-    fn tmux(&self, args: &[&str]) -> Option<String>;
     /// Every pane's id, session and work folder off the one pane listing, or why there is none:
     /// tmux failed the call, or cut the listing at each read (#2718).
     fn panes(&self) -> Result<Vec<PaneDir>, String>;
@@ -71,10 +67,6 @@ struct Os;
 impl World for Os {
     fn var(&self, name: &str) -> Option<String> {
         std::env::var(name).ok()
-    }
-
-    fn tmux(&self, args: &[&str]) -> Option<String> {
-        crate::data::tmux(args)
     }
 
     fn panes(&self) -> Result<Vec<PaneDir>, String> {
@@ -278,7 +270,7 @@ fn one_line(s: &str) -> String {
 /// `given` must be.
 fn caller(w: &dyn World, given: &str) -> Result<String, String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
-    let me = hex_of(&published(&pane, |a| w.tmux(a))?);
+    let me = hex_of(&published(&pane)?);
     if given != me {
         return Err(format!("--session is not the session of pane {pane}"));
     }
@@ -296,13 +288,14 @@ pub(crate) fn in_pane(tmux: Option<&str>, pane: Option<&str>) -> Result<String, 
 
 /// The session id `pane` holds in `@cockpit_session`, as the hooks save it: the UUID
 /// [`crate::board::is_session_id`] takes. It is the read of a pane's session for [`caller`] and for
-/// `cockpit-tui trace` ([`crate::hook::trace_main`], #2119), one display-message of [`PANE_FMT`]
-/// through `tmux`. `tmux` answers `None` when tmux failed, which is a refusal of its own, never "no
-/// session".
-pub(crate) fn published(pane: &str, tmux: impl FnOnce(&[&str]) -> Option<String>) -> Result<String, String> {
-    let answer = tmux(&["display-message", "-p", "-t", pane, PANE_FMT]);
-    let a = answer.ok_or_else(|| format!("cannot read pane {pane}: tmux failed"))?;
-    let value = crate::data::pane_answer(pane, &a).ok_or_else(|| format!("pane {pane} is not a pane of this tmux server"))?;
+/// `cockpit-tui trace` ([`crate::hook::trace_main`], #2119), through
+/// [`pane_read`](crate::layout::pane_read), which reads an answer tmux cut again (#2325). A tmux
+/// that failed, or cut each read, is a refusal of its own, never "no session".
+pub(crate) fn published(pane: &str) -> Result<String, String> {
+    let read = crate::layout::pane_read("session read", pane, "#{@cockpit_session}");
+    let value = read
+        .map_err(|why| format!("cannot read pane {pane}: {why}"))?
+        .ok_or_else(|| format!("pane {pane} is not a pane of this tmux server"))?;
     let found = crate::board::is_session_id(&value).then_some(value);
     found.ok_or_else(|| format!("pane {pane} publishes no session in @cockpit_session"))
 }

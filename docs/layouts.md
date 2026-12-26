@@ -855,8 +855,11 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   `<file> sets apiKeyHelper, whose key outranks the account's sign-in` or `cannot tell whether
   <file> sets apiKeyHelper: <why>` (the account's `settings.json` or the managed settings in
   `/etc/claude-code/`, #2606)
-  and `no transcript of <id8> for <dir>` (`claude --resume` finds a session only under the
-  folder it started in), then its flags, as "The flags of a conversation to resume" says. ssh:
+  and `no transcript of <id8> for <dir>` or `more than one project folder holds a transcript of
+  <id8>, and cockpit cannot tell which one claude --resume takes` (`claude --resume` looks in the
+  folder's own project folder under the account, then in the account's others, and there takes a
+  session only one of them holds. Cockpit knows the folder's own one only by the name it can
+  build, #2903, #2907), then its flags, as "The flags of a conversation to resume" says. ssh:
   `no ssh command saved`. Nothing else takes its place, but your home folder for a pane with no
   folder saved (#2689, above).
 - **What the folder check can't see** (#1796). The folder can still go away before tmux enters
@@ -1192,7 +1195,8 @@ refuses a session that runs in another pane too. See the
   <file> sets apiKeyHelper: <why>`, #2606), an `anthropic-none` that cannot be made, is not a
   private folder or holds anything (its reason, #2612), a claude program `env` cannot run, a pane
   that is gone (`<pane> is gone`: `display-message` reads a gone pane's fields empty and does not
-  fail), and a tmux that gives no answer (`cannot read <pane>: <tmux's words>`).
+  fail), a tmux that gives no answer (`cannot read <pane>: <tmux's words>`), and one that cuts each
+  of three reads (`cannot read <pane>: tmux cut the read of pane <pane> three times`).
 - Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), for a
   folder that is not absolute, and for a pane that is no pane id (`%N`).
 

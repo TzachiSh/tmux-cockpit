@@ -370,7 +370,7 @@ fn session(whose: &Whose) -> Result<String, String> {
             crate::msg::in_pane(var("TMUX").as_deref(), var("TMUX_PANE").as_deref())?
         }
     };
-    crate::msg::published(&pane, |a| crate::data::tmux_said(a).ok())
+    crate::msg::published(&pane)
 }
 
 /// [`main`]'s work: the session's trace in the hook's `trace/` of the environment's state folder

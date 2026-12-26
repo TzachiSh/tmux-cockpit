@@ -148,7 +148,7 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
 }
 
 /// #2367: how long one quick read waits for git: the fleet's rev-parse ([`probe`]), the branch
-/// popup's reads ([`git_said`]) and the filter-config read before a write ([`no_filters`]). The hook
+/// popup's reads ([`git_said`]) and the config read before a write ([`no_filters`]). The hook
 /// path's rev-parse took about 18 ms on a repo on a Windows drive under WSL2 (#2367). Past 2 s,
 /// as for tmux ([`TMUX_WAIT`]), git is stuck, not slow.
 ///
@@ -174,7 +174,7 @@ pub enum NotRun {
 }
 
 /// The words every reader says a git past its limit in (#2367): the board's diff count, the
-/// info screen, `msg who`, the branch popup and a write's filter-config read.
+/// info screen, `msg who`, the branch popup and a write's config read.
 pub(crate) fn timed_out(wait: Duration) -> String {
     format!("git timed out after {} s", wait.as_secs())
 }
@@ -359,32 +359,18 @@ fn not_run(e: NotRun, wait: Duration) -> String {
 /// the pins.
 pub const WRITE_SAFE: usize = 9;
 
-/// The refusal for a repo whose filter driver name holds `=`, in `scripts/lib/git.sh`'s
-/// words (#331): such a driver cannot be blanked by `-c`, so nothing that writes runs.
-pub const REFUSAL: &str = "cockpit: refusing this repo: a git filter driver name contains '=' (see #331)";
-
-/// The refusal for a repo whose filter driver name is not valid UTF-8, in
-/// `scripts/lib/git.sh`'s words (#2887, #2896): no `-c` built from it could be trusted to
-/// name the same driver, so nothing that writes runs.
-pub const REFUSAL_UTF8: &str = "cockpit: refusing this repo: a git filter driver name is not valid UTF-8 (see #2887)";
-
 /// A git that writes the work tree (a branch switch): [`SAFE`] up to [`WRITE_SAFE`],
-/// every filter driver the repo names blanked ([`no_filters`]), no submodule checked
+/// every filter driver the repo names blanked and every hook its config names switched off
+/// ([`no_filters`]), no submodule checked
 /// out, the [`REDIRECT`] and [`PATHSPEC`] variables gone, no prompt on the terminal the
 /// popup holds. A submodule's own config names drivers [`no_filters`] never reads, and
 /// `submodule.recurse` would have the switch check that submodule out (#1272). Either way
 /// the text is git's own words (stderr, where `switch` says what it did, else
-/// stdout); `Err` may also be [`REFUSAL`] or [`REFUSAL_UTF8`], or [`unread`]'s words when
-/// the repo's filter config could not be read (#2538), or [`not_run`]'s when that read did not end (#2367). The write
+/// stdout); `Err` may also be [`NoFilters::why`]'s refusal. The write
 /// itself has no time limit (#2367): a git killed in the middle of a write can leave
 /// index.lock or a half-written index in the user's repo.
 pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
-    let drv = no_filters(dir).map_err(|e| match e {
-        NoFilters::Planted => REFUSAL.to_string(),
-        NoFilters::NotUtf8 => REFUSAL_UTF8.to_string(),
-        NoFilters::Unread(code) => format!("cockpit: refusing this repo: {}", unread(code)),
-        NoFilters::NotRun(why) => format!("cockpit: refusing this repo: {why}"),
-    })?;
+    let drv = no_filters(dir).map_err(|e| format!("cockpit: refusing this repo: {}", e.why()))?;
     let mut c = Command::new("git");
     for v in REDIRECT.iter().chain(&PATHSPEC) {
         c.env_remove(v);
@@ -405,7 +391,9 @@ pub fn git_write(dir: &str, args: &[&str]) -> Result<String, String> {
 }
 
 /// Filter drivers are named in config, so each one the repo defines is blanked
-/// by name; an empty driver is no filter, and `required=false` keeps it legal.
+/// by name; an empty driver is no filter, and `required=false` keeps it legal. So are the hooks
+/// git 2.54 on runs from config, which `core.hooksPath` does not stop: each is switched off by
+/// name (#2895).
 /// [`filters_read`] of the repo's config read. A `root` that is not empty and no directory holds
 /// no config to plant a driver, and git fails on it before it reads one: nothing to blank, and
 /// the caller's git says why, as `scripts/lib/git.sh` does (#2538). An empty `root` is git's
@@ -420,16 +408,26 @@ pub fn no_filters(root: &str) -> Result<Vec<String>, NoFilters> {
     filters_read(code, &out)
 }
 
-/// Why a repo's filter drivers cannot be blanked, so no git that could run one may start.
+/// What a repo's config names a command by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Named {
+    /// `filter.<name>.clean` and its kin.
+    Filter,
+    /// `hook.<name>.command`, git 2.54 on.
+    Hook,
+}
+
+/// Why a repo's filter drivers and hooks cannot be switched off, so no git that could run one
+/// may start.
 #[derive(Debug, PartialEq)]
 pub enum NoFilters {
     /// A name holds `=`: git splits `-c` at the first one, so `filter.a=b.clean=` would set
     /// `filter.a` and leave the planted driver live (#331).
-    Planted,
+    Planted(Named),
     /// A name is not valid UTF-8: read lossily it would be another name, and the real driver
-    /// would stay live (#2896).
-    NotUtf8,
-    /// The config read ended any other way than exit 0 or 1, with this exit code, `None` for
+    /// or hook would stay live (#2896).
+    NotUtf8(Named),
+    /// The config read ended any other way than exit 0, with this exit code, `None` for
     /// a signal or a git that never ran (#2538).
     Unread(Option<i32>),
     /// The config read did not end: past its wait, or its wait failed, in [`not_run`]'s words
@@ -437,54 +435,73 @@ pub enum NoFilters {
     NotRun(String),
 }
 
-/// The words for [`NoFilters::Unread`].
-pub fn unread(code: Option<i32>) -> String {
-    match code {
-        Some(c) => format!("git config could not read the filter drivers (exit {c})"),
-        None => "git config could not read the filter drivers (no exit code)".into(),
+impl NoFilters {
+    /// The words after "refusing", for a name those of `scripts/lib/git.sh`.
+    pub fn why(&self) -> String {
+        match self {
+            NoFilters::Planted(Named::Filter) => "a git filter driver name contains '=' (see #331)".into(),
+            NoFilters::Planted(Named::Hook) => "a git hook name contains '=' (see #2895)".into(),
+            NoFilters::NotUtf8(Named::Filter) => "a git filter driver name is not valid UTF-8 (see #2887)".into(),
+            NoFilters::NotUtf8(Named::Hook) => "a git hook name is not valid UTF-8 (see #2895)".into(),
+            NoFilters::Unread(Some(c)) => format!("git config could not read the repo's config (exit {c})"),
+            NoFilters::Unread(None) => "git config could not read the repo's config (no exit code)".into(),
+            NoFilters::NotRun(why) => why.clone(),
+        }
     }
 }
 
-/// The one reading of the repo's filter-config read ([`FILTER_CONFIG`]), from git config's exit
-/// code and raw stdout (#2538): exit 0 names the drivers to blank ([`filter_flags`]), exit 1 is no
-/// match and so no driver. Any other end leaves the drivers unknown, and the caller starts no
+/// The one reading of the repo's config read ([`FILTER_CONFIG`]), from git config's exit
+/// code and raw stdout (#2538): exit 0 names the drivers and hooks to switch off
+/// ([`filter_flags`]). Any other end leaves them unknown, and the caller starts no
 /// git that could run one: nothing a repo's config plants may run as the user.
 pub fn filters_read(code: Option<i32>, out: &[u8]) -> Result<Vec<String>, NoFilters> {
     match code {
         Some(0) => filter_flags(out),
-        Some(1) => Ok(vec![]),
         _ => Err(NoFilters::Unread(code)),
     }
 }
 
-/// The config read [`filter_flags`] parses, for a caller that runs git itself.
-pub const FILTER_CONFIG: [&str; 4] = ["config", "-z", "--get-regexp", r"^filter\."];
+/// The config read [`filter_flags`] parses, for a caller that runs git itself. The whole list,
+/// as `scripts/lib/git.sh` reads it: with a pattern, exit 1 would mean both "no match" and a
+/// failure (#2910).
+pub const FILTER_CONFIG: [&str; 4] = ["config", "-z", "--name-only", "--list"];
 
-/// The flags that blank every driver `out`, the output of `git config` run with
-/// [`FILTER_CONFIG`], names, as [`filters_read`] takes it: its raw bytes, never a lossy
+/// The flags that blank every driver and switch off every hook `out`, the output of `git config`
+/// run with [`FILTER_CONFIG`], names, as [`filters_read`] takes it: its raw bytes, never a lossy
 /// copy. [`NoFilters::Planted`] when a name holds `=`, [`NoFilters::NotUtf8`] when one is
-/// not valid UTF-8.
+/// not valid UTF-8. `hook.<name>.enabled=false` is git's own switch, and a git before 2.54 reads
+/// no such key (#2895).
 pub fn filter_flags(out: &[u8]) -> Result<Vec<String>, NoFilters> {
-    let mut names: Vec<&str> = vec![];
-    for r in out.split(|b| *b == 0) {
-        let key = r.split(|b| *b == b'\n').next().unwrap_or_default();
-        let Some(rest) = key.strip_prefix(b"filter.") else { continue };
-        let Some(dot) = rest.iter().rposition(|b| *b == b'.') else {
-            continue;
-        };
-        let n = std::str::from_utf8(&rest[..dot]).map_err(|_| NoFilters::NotUtf8)?;
-        if n.contains('=') {
-            return Err(NoFilters::Planted);
+    let kinds: [(Named, &[u8], &str, &[&str]); 2] = [
+        (
+            Named::Filter,
+            b"filter.",
+            "filter",
+            &["clean=", "smudge=", "process=", "required=false"],
+        ),
+        (Named::Hook, b"hook.", "hook", &["enabled=false"]),
+    ];
+    let mut flags = vec![];
+    for (kind, prefix, section, keys) in kinds {
+        let mut names: Vec<&str> = vec![];
+        for key in out.split(|b| *b == 0) {
+            let Some(rest) = key.strip_prefix(prefix) else { continue };
+            let Some(dot) = rest.iter().rposition(|b| *b == b'.') else {
+                continue;
+            };
+            let n = std::str::from_utf8(&rest[..dot]).map_err(|_| NoFilters::NotUtf8(kind))?;
+            if n.contains('=') {
+                return Err(NoFilters::Planted(kind));
+            }
+            names.push(n);
         }
-        names.push(n);
+        names.sort_unstable();
+        names.dedup();
+        for n in names {
+            flags.extend(keys.iter().flat_map(|k| ["-c".to_string(), format!("{section}.{n}.{k}")]));
+        }
     }
-    names.sort_unstable();
-    names.dedup();
-    Ok(names
-        .iter()
-        .flat_map(|n| ["clean=", "smudge=", "process=", "required=false"].map(|k| ["-c".to_string(), format!("filter.{n}.{k}")]))
-        .flatten()
-        .collect())
+    Ok(flags)
 }
 
 /// tmux-review's BIGCAP: past this a file is never hashed, only reported.
@@ -804,7 +821,7 @@ fn write_new(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
     File::options().write(true).create_new(true).mode(0o600).open(p)?.write_all(bytes)
 }
 
-/// The count's list of what changed (#2585): the repo's filter drivers, blanked, and the one
+/// The count's list of what changed (#2585): the flags of [`filters_read`], and the one
 /// `git status` record per path, all of its git before `end`. [`tree_stat_with`] counts from it,
 /// and `cockpit-tui nested-repos` reads its nested repos ([`nested_repo`]).
 fn listed(root: &str, end: Instant) -> Result<(Vec<String>, Vec<u8>), NoStat> {
@@ -1150,20 +1167,8 @@ pub fn git_flags(args: &[String]) -> i32 {
         [] => SAFE.iter().map(|s| s.to_string()).collect(),
         [f, dir] if f == "--filters" => match no_filters(dir) {
             Ok(w) => w,
-            Err(NoFilters::Planted) => {
-                crate::out::err_line("cockpit-tui: refusing: filter driver name contains '='");
-                return 1;
-            }
-            Err(NoFilters::NotUtf8) => {
-                crate::out::err_line("cockpit-tui: refusing: filter driver name is not valid UTF-8");
-                return 1;
-            }
-            Err(NoFilters::Unread(code)) => {
-                crate::out::err_line(format_args!("cockpit-tui: refusing: {}", unread(code)));
-                return 1;
-            }
-            Err(NoFilters::NotRun(why)) => {
-                crate::out::err_line(format_args!("cockpit-tui: refusing: {why}"));
+            Err(e) => {
+                crate::out::err_line(format_args!("cockpit-tui: refusing: {}", e.why()));
                 return 1;
             }
         },
