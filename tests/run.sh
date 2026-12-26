@@ -5567,8 +5567,8 @@ rm -rf "$LF"; unset LF LFM
 
 echo "== git.sh on a failed filter-config read runs no filter and refuses (#2538) =="
 # A repo's config can plant a filter driver whose command git runs as the user. Every git that
-# could run one first reads the filter config and blanks each driver it names. git config exits
-# 0 with names and 1 with none; any other end leaves the drivers unknown, so no such git starts.
+# could run one first reads the filter config and blanks each driver it names. The read exits 0
+# with drivers or with none; any other end leaves the drivers unknown, so no such git starts.
 # A fake git first on PATH kills itself for config and runs the real git for the rest: the
 # config read is the only failure. The repo's clean filter touches a marker, its file modified.
 CRD=$(mktmpd)
