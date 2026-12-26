@@ -19,15 +19,19 @@ Without it the binding prints one message and exits 0.
 The board is the fleet view: every agent pane, in the list or the tiles, and
 the one place to act on them, one agent at a time.
 
-The binary renders and decides. It never acts. It writes one line,
-`<verb> <pane-id>`, and the binding runs the same `tmux-jump` / `tmux-review`
-script the keys already use. After `r` review or `f` panel the board comes
-back on the same pane, with the outcome as a note in its footer. A failure
-(`✕`) stays until a key. `i` never leaves it: the pane's info draws over the
-board. `@cockpit_board_return off` makes every action that comes back one-way (review,
-panel, kill, resume, switch and a cancelled `L`, the layout saves), except that a `✕` note
-brings the board back once to show it (#2583). The last
-selection, the folds and a kept filter are kept in
+The board renders and decides. It never acts. It writes one line,
+`<verb> <pane-id>`, and `scripts/cockpit-board` carries it out. A jump is its own
+`switch-client`, `select-window` and `select-pane`. `r` runs `tmux-review`, `f` runs
+`cockpit-panel` and `L` runs `tm -r`. `m` runs `cockpit-tui accounts switch` and `R` runs
+`cockpit-tui resume restart`. `x` is the script's own checks and tmux calls. So is `o`, with
+the [resume rules](layouts.md#resume-rules) from `cockpit-tui resume`.
+
+After `r` review or `f` panel the board comes back on the same pane, with the outcome as a
+note in its footer. A failure (`✕`) stays until a key. `i` never leaves it: the pane's info
+draws over the board. `@cockpit_board_return off` makes every action that comes back one-way
+(review, panel, kill, resume, switch and a cancelled `L`, the layout saves), except that a `✕`
+note brings the board back once to show it (#2583). The last selection, the folds and a kept
+filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
 
