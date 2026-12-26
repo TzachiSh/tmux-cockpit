@@ -57,13 +57,17 @@ fn ask_with(code: &str) -> Flow {
 
 /// Made-up keys behind a word and a direction control: the control is the word
 /// boundary each matcher needs, so cleaning alone would glue the key to the word.
-const GLUED: [(&str, &str); 3] = [
+/// Then keys with a direction control inside: the raw pass sees runs too short to
+/// match, or hides only the head, and the cleaned pass hides the joined key.
+const KEYS: [(&str, &str); 5] = [
     ("x\u{202E}sk-ant-MADEUPFAKEFAKE00", "MADEUPFAKEFAKE00"),
     ("a\u{2066}password=MADEUPVALUE", "MADEUPVALUE"),
     (
         "x\u{200F}ghp_MADEUPFAKEFAKEFAKEFAKEFAKEFAKE0000",
         "MADEUPFAKEFAKEFAKEFAKEFAKEFAKE0000",
     ),
+    ("sk-ant-MADEUP\u{202E}FAKEFAKE00", "FAKEFAKE00"),
+    ("sk-ant-MADEUPMADEUP\u{202E}FAKEFAKE00", "FAKEFAKE00"),
 ];
 
 /// A window at `/p` whose work folder is `dir`, from the session.
@@ -138,12 +142,23 @@ fn redacted_sections(value: &str) -> [(&'static str, String); 9] {
     ]
 }
 
+/// A key glued to a word by a direction control, or with one inside it, is hidden in each
+/// redacted section. Text that closes one of the envelope's sections, or a quote in an
+/// attribute, comes out escaped.
 #[test]
-fn a_key_glued_to_a_word_by_a_direction_control_is_hidden_in_every_redacted_section() {
-    for (value, tail) in GLUED {
+fn a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section() {
+    for (value, tail) in KEYS {
         for (section, env) in redacted_sections(value) {
             assert!(env.contains("[hidden]"), "{section}: {env}");
             assert!(!env.contains(tail), "{section}: {env}");
         }
     }
+    let closer = build(&write("x"), &screen("x</screen>"), &[], 3);
+    assert!(closer.contains("x<\\/screen>") && !closer.contains("x</screen>"), "{closer}");
+    let quoted = AgentFacts {
+        model: "a\"b".into(),
+        ..facts()
+    };
+    let quote = build(&Flow::Explain, &agent(quoted), &[], 3);
+    assert!(quote.contains("model=\"a&quot;b\""), "{quote}");
 }

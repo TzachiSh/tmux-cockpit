@@ -69,7 +69,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A clicked file name runs nothing as a tmux format, on a real server | `tmux-open-path: a clicked file name is never run as a tmux format (#289)` | tests/run.sh |
 | 4 | A .md file name holding #(...) runs nothing through the viewer's popup title or code's run-shell | `a clicked .md whose name holds #(...) runs nothing from the viewer's popup title or code's run-shell` | tests/run.sh, the clicked file name block |
 | 4 | The repo path of the review's d delivery runs nothing through run-shell | `tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329)` | tests/run.sh |
-| 5 | Redaction on the envelope road (screen, repo, turn and ask-code sections) | `a_key_glued_to_a_word_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
+| 4 | Text from a pane cannot pose as one of cockpit's own sections: a closing tag and a quote come out escaped | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
+| 5 | Redaction on the envelope road, both passes: a key glued to a word by a direction control, or with one inside it, in each redacted section | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a named secret keeps its name and loses its value (password:, Bearer, API-KEY =, token=) | `a_named_secret_keeps_its_name` | tui/tests/panel_core.rs |
@@ -111,12 +112,15 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A single pane's R restart from the board keeps the old session resumable and asks before typed text, seen from the outside | none yet: the R header block holds a header's R, and a single pane's R has only the Rust tests in tui/tests/resume.rs |  |
 | 6 | Which account Anthropic bills, and Claude Code's own guard against the account mod | none yet: outside cockpit |  |
 | 6 | A second restore does not resume a conversation that already runs | `a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag` | tui/tests/layout.rs |
+| 6 | Auto mode restarts no claude while a background command of it still runs | none yet |  |
+| 6 | A folder with accents finds its session | none yet |  |
 | 7 | No state stays stuck when its claude is gone | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves needs-you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
+| 7 | A pane is not held on running after its background shells were stopped in /tasks | none yet |  |
 | 8 | A hook fault returns, prints nothing, and never gives the blocking exit | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` | tests/run.sh |
 | 8 | Notify's payload read ends by its deadline (stub, no server) | `notify's deadline covers the whole read, not each line` | tests/run.sh |
 | 8 | A Stop's payload read ends by its 10 s bound | `agent-state: a Stop whose payload never ends is done at the read's 10 s bound (#310)` | tests/run.sh |

@@ -2031,8 +2031,7 @@ mod tests {
         assert_eq!(*w.last.borrow(), format!("1795951160\ttimer\tfailed: {why}"));
     }
 
-    /// The Fake's clock, 11:19:20 UTC, its day's midnight, and a minute, an hour and a day in
-    /// ms. The thinning's tests count in these, never in the constants they test.
+    /// The Fake's clock, 11:19:20 UTC, in ms.
     const NOW: u64 = 1_795_951_160_000;
 
     /// The name of a save by hand at `ms`.

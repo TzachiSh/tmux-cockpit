@@ -865,7 +865,7 @@ mod tests {
 
     /// tests/fixtures/transcript-rule.tsv: the transcript paths [`under`] takes and refuses.
     /// `{root}` is the projects dir under a HOME, `{out}` the folder
-    /// around that HOME, `\xHH` one byte. Its cfg lines are data.rs's.
+    /// around that HOME, `\xHH` one byte.
     const RULE: &str = include_str!("../../../tests/fixtures/transcript-rule.tsv");
 
     #[test]

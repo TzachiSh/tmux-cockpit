@@ -259,8 +259,6 @@ fn every_read_only_profile_denies_the_secret_paths() {
     assert!(Profile::TEXT.deny.is_empty(), "the panel's own calls are as they were");
 }
 
-// ------------------------------------------------- confined reads (#365, #416)
-
 // ------------------------------------------------------------- read_dir_ok
 
 /// A `read_dir_ok` refusal with the quoted folder cut off its front, `None`
@@ -321,7 +319,3 @@ fn read_dir_ok_refuses_a_link_to_home() {
     let why = read_dir_ok(&link).expect_err("a link to home");
     assert_eq!(said(&why, &link), Some("is your home folder or holds it; refused"), "{why}");
 }
-
-// ------------------------------------------------ settings and effort (#623)
-
-// ------------------------------------------------------------- stream-json (#1881)

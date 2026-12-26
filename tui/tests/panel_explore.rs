@@ -47,14 +47,6 @@ fn scratch(tag: &str) -> Scratch {
     Scratch::fresh(std::env::temp_dir().join(name))
 }
 
-// ---------------------------------------------------------------- Explain reads the folder (#1647)
-
-// ---------------------------------------------------------------- Explain's reading section (#1649)
-
-// ---------------------------------------------------------------- the folder check (#465)
-
-// ---------------------------------------------------------------- files read (#416)
-
 // ---------------------------------------------------------------- the repo, not the pane's folder
 
 /// The folder the explore call would add, from its argv.

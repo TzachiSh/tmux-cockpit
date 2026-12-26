@@ -25,10 +25,6 @@ fn refusal(shown: &str) -> String {
     format!("{shown:?} {WHY}")
 }
 
-// ------------------------------------------------------------- the check
-
-// ------------------------------------------------------------- a write
-
 // ------------------------------------------------------------- the call
 
 /// The check `start` runs: whatever profile names such a folder (a resumed
@@ -51,5 +47,3 @@ fn no_claude_starts_on_a_secret_read_dir() {
     assert_eq!(req.poll(), Some(Err(Fail::Failed(refusal("/u/deploy-[hidden]")))));
     assert!(!d.join("ran").exists(), "a claude ran");
 }
-
-// ------------------------------------------------------------- an Ask
