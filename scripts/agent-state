@@ -96,7 +96,8 @@ lib_fault() {
 # TaskStop mid-turn, and the set still in flight at the parent's turn end (#403).
 # cockpit-tui's hook writes them all (tui/src/hook/subs.rs, #1621), through hook_run, with no pane
 # argument and no tmux call but hook_run's error, lib_fault's, under the env scrub lib/hook.sh's
-# scrub_state read of the state folder (#1622), and in a pane cockpit-tui's one read of
+# scrub_state read of the state folder (#1622) and hook_fault's line when that read fails (#2901),
+# and in a pane cockpit-tui's one read of
 # @cockpit_trace and the plugin switches (#2119). In a pane sub-reconcile's Stop also runs the
 # session plugin, which reads the pane's options and saves a new session id, and the pane-state
 # plugin, which ends the turn: done with auto mode's account-auto, or only the counts while a task
