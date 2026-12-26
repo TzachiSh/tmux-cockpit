@@ -2,14 +2,14 @@
 //! for the scripts. Cockpit's own popups are left out, and a listing tmux's format time limit cut
 //! is read again, so a script never takes a cut listing for fewer panes. Each name is a field the verb
 //! knows, never a tmux format. tmux-jump asks `id,state,review`, lib/writes.sh's writes_elsewhere
-//! `id,session,agent`, the board's kill `id`, the board's resume `id,made` and agent-state's
+//! `id,session,runs`, the board's kill `id`, the board's resume `id,made` and agent-state's
 //! account-mod held `id,bill_mod,bill,bill_file,bill_said`, to read its write back (#2774), and the
 //! verb knows no other name until a caller needs one.
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
 const USAGE: &str =
-    "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session agent made bill_mod bill bill_file bill_said";
+    "usage: cockpit-tui panes <name>[,<name>...], each once, from id state review session runs made bill_mod bill bill_file bill_said";
 
 /// The names a caller may ask.
 const NAMES: [&str; 10] = [
@@ -17,7 +17,7 @@ const NAMES: [&str; 10] = [
     "state",
     "review",
     "session",
-    "agent",
+    "runs",
     "made",
     "bill_mod",
     "bill",
@@ -91,12 +91,12 @@ fn names(args: &[String]) -> Option<Vec<usize>> {
     Some(asked)
 }
 
-/// The rows of [`main`]. With state, review or agent asked, the agent list is read first and an
+/// The rows of [`main`]. With state, review or runs asked, the agent list is read first and an
 /// unread or empty list refuses ([`data::agents_read`], [`data::agents_named`]), as resume does:
 /// those fields would say no pane runs an agent, tmux-jump would say no agent needs you, and
 /// writes_elsewhere would read no session as live.
 fn listed(asked: &[usize]) -> Result<String, String> {
-    if asked.iter().any(|&at| matches!(NAMES[at], "state" | "review" | "agent")) {
+    if asked.iter().any(|&at| matches!(NAMES[at], "state" | "review" | "runs")) {
         data::agents_read()?;
         data::agents_named()?;
     }
@@ -109,9 +109,11 @@ fn listed(asked: &[usize]) -> Result<String, String> {
     Ok(text)
 }
 
-/// One row of [`listing`] as the fields `asked`. agent is 1 when the pane runs an agent by
-/// [`data::runs_agent`], the board's rule, and 0 otherwise. state and review are the pane's only
-/// when it runs one, and empty otherwise, so a mark left on a pane whose agent ended is not read.
+/// One row of [`listing`] as the fields `asked`. runs is 1 when the claude session of the
+/// pane's `@cockpit_session` runs in it, by [`data::session_runs`], the rule `cockpit-tui resume`
+/// reads too (#1719), and 0 otherwise. This listing reads no process tree, so a claude tmux names by
+/// its wrapper is 0 here. state and review are the pane's only when it runs an agent, by
+/// [`data::runs_agent`], and empty otherwise, so a mark left on a pane whose agent ended is not read.
 /// session, made and the bill's four are the pane's either way: what is written there is what a
 /// caller checks.
 fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
@@ -138,8 +140,8 @@ fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
         "state" if agent => state,
         "review" if agent => review,
         "session" => session,
-        "agent" if agent => "1",
-        "agent" => "0",
+        "runs" if data::session_runs(command, state, false, false, session) => "1",
+        "runs" => "0",
         "made" => made,
         "bill_mod" => bill_mod,
         "bill" => bill,

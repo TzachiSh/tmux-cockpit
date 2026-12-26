@@ -1131,8 +1131,10 @@ the board's `L` in the board's own popup.
 `cockpit-tui resume command <id> <folder> <pane>` are the rules of resuming a Claude Code
 session in a new pane. The board's `o` calls `running` and `command`. No script calls `live`:
 `scripts/lib/writes.sh`'s `writes_elsewhere` reads the live sessions from `cockpit-tui panes
-id,session,agent`, a pane that runs an agent by `data::runs_agent`, and not by `running`'s
-rule, so a pane's `◆` and the `o` key can still disagree on which sessions run (#1719, #2718).
+id,session,runs`. Both ask `data::session_runs`, so a codex in a dead claude's pane runs no
+session for a pane's `◆` or for the `o` key (#1719, #2718). They can still differ on a claude tmux
+names by its wrapper: `running` reads the process tree and finds it, `panes` does not, and the
+`◆` then shows.
 
 `cockpit-tui resume restart %N` resumes a pane's session in that same pane (#2671). It builds
 the line as a restore does (`resume::resume_line`), from what a save reads of the pane: the
