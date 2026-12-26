@@ -1211,6 +1211,10 @@ elif [ "$dqr" != 0 ]; then
 else
 DQP=$(dqt display -p -t t: '#{pane_id}'); DQQ="cockpit-review-${DQP#%}"
 dqt set -g @cockpit_agents_glob '|claude|'
+# The rename of a window whose pane printed reads the clock 13 times, at a moment of the server's
+# own. Inside a counted call it made that call's count too high, and the walk below looked at no
+# call.
+dqt set -g automatic-rename off
 until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
 # Each message the delivery shows (dmsg: display-message, -l right before its text) is kept in
 # said, as the #1322 block's stub keeps it. A check read is list-buffers, with -u before it or
@@ -1381,6 +1385,9 @@ dqj=
 if [ -z "$dqq" ] || [ "$dqq" -le 2 ] || [ -z "$dqc" ]; then
     bad "a delivery runs its arms in an if-shell that reads the clock" "an if-shell count above 2" \
         "busy if-shell [$dqq], idle [$(tr '\n' ' ' < "$DQD/wcl")]"
+elif [ $((dqn + dqq - 1)) -gt $((dqn + dqc)) ]; then
+    bad "#2774: the idle arm has clock calls to cut" "a first call no later than the last" \
+        "calls $((dqn + dqq - 1))-$((dqn + dqc)), so none was cut: a count is wrong"
 else
     for ((dqi = dqn + dqq - 1; dqi <= dqn + dqc; dqi++)); do
         : > "$DQD/one"; dqstep "$dqi" dqwalk done "one$dqi"; rm -f "$DQD/one"
