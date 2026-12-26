@@ -119,10 +119,20 @@ deliver() {                   # <client> <pane> <store> [root]
         say_to "$client" "cockpit: refusing to deliver: $REPLY$(keep_hint "$pane" "$store")"
         return 5; }
 
-    local is_agent
-    is_agent=$(tmux display-message -p -t "$pane" \
-        '#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}' \
-        2>/dev/null)
+    # A read tmux failed or cut is no "not an agent" (#2945): each has its own words.
+    local is_agent unread=''
+    is_agent=$(marked_read display-message -p -t "$pane" \
+        '#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}')
+    case $? in
+        0) ;;
+        2) unread='tmux cut each of three answers' ;;
+        *) unread='tmux did not answer' ;;
+    esac
+    [ -z "$unread" ] || {
+        say_to "$client" "cockpit: could not read whether $(label_ask "$pane") runs an agent: $unread, refusing to deliver$(
+            keep_hint "$pane" "$store")"
+        return 1
+    }
     [ "$is_agent" = 1 ] || {
         # the pane by its label (#1407); the command to deliver later keeps its id
         say_to "$client" "cockpit: $(label_ask "$pane") is not an agent pane, refusing to deliver$(
