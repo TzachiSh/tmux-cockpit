@@ -5,7 +5,7 @@
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
 use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, pane_answer};
-use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
+use crate::store::{Held, create_file, euid, hold, keep_count, own_leaf, present_dir, remove_names, shown, stamped, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, Write};
@@ -503,28 +503,16 @@ fn server(w: &dyn World) -> Result<(u64, bool, usize), String> {
         "0" => false,
         d => return Err(format!("tmux answered '{}' for the restore decision", restore::escaped(d))),
     };
-    let keep = match keep {
-        "" => KEEP,
-        k => match k.parse::<usize>() {
-            Ok(n) if n > 0 => n,
-            _ => {
-                let k = restore::escaped(k);
-                return Err(format!("@cockpit_layout_keep is '{k}': a whole number of saves, 1 or more"));
-            }
-        },
-    };
-    Ok((start, decided, keep))
+    Ok((start, decided, keep_count("@cockpit_layout_keep", "saves", keep, KEEP)?))
 }
 
 /// A save's file name: its time in ms since the epoch, 13 digits so names sort by time, and
 /// its trigger. `None` for any other name in the folder.
 fn save_name(name: &str) -> Option<(u64, &str)> {
-    let (ms, rest) = name.split_once('-')?;
+    let (ms, rest) = stamped(name)?;
     let trigger = rest.strip_suffix(".json")?;
-    if ms.len() != 13 || !ms.bytes().all(|b| b.is_ascii_digit()) || Trigger::named(trigger).is_none() {
-        return None;
-    }
-    Some((ms.parse().ok()?, trigger))
+    Trigger::named(trigger)?;
+    Some((ms, trigger))
 }
 
 /// The saves in `dir`, oldest first.
@@ -1290,10 +1278,7 @@ fn prune(dir: &Path, keep: usize, start: u64) -> Result<(usize, Option<String>),
         .into_iter()
         .filter(|n| unsure.is_none() || save_name(n).is_some_and(|(ms, _)| !before(ms, start)))
         .collect();
-    for name in &gone {
-        let path = dir.join(name);
-        std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", shown(&path)))?;
-    }
+    remove_names(dir, &gone)?;
     Ok((gone.len(), unsure))
 }
 
