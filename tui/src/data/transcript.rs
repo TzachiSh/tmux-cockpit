@@ -111,10 +111,61 @@ pub(crate) fn slug_path(sid: &str, cwd: &str) -> Option<PathBuf> {
     projects_dir().and_then(|d| slug_in(&d, sid, cwd))
 }
 
-/// [`slug_path`] under the config dir `cfg`, an account's: where a restore looks for the
-/// transcript `claude --resume` will read (#1691).
-pub(crate) fn transcript_in(cfg: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
-    slug_in(&projects_of(cfg), sid, cwd)
+/// What `claude --resume <sid>`, started in `cwd` under the config dir `cfg`, finds.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Resume {
+    /// The session's transcript: in `cwd`'s own project folder, or in one other and no more.
+    Found,
+    /// No project folder of the account holds it.
+    Missing,
+    /// `cwd`'s folder does not hold it and more than one other does: claude takes none.
+    Several,
+}
+
+/// Whether `claude --resume <sid>` will find session `sid` when started in `cwd` under the
+/// config dir `cfg`, an account's, before a restart or a restore runs it (#1691). The order is
+/// Claude Code's own (its sessions page, "Resume by session ID or name"): "the current project
+/// directory and its git worktrees", then "every other project on this machine", which "resolves
+/// the ID only when exactly one other project holds a transcript with messages for it". So a
+/// session is found whatever its project folder is called: a name cut and hashed past 200
+/// characters (#2903), or one CLAUDE_CODE_PROJECT_DIR_NAME gave (#2907), neither of which can be
+/// built from `cwd`. Only `cfg`'s own projects folder is read, never another account's. Stricter
+/// than claude in two cases, never looser: a worktree's folder counts as another project, and so
+/// does a copy with no messages.
+pub(crate) fn resume_finds(cfg: &Path, sid: &str, cwd: &str) -> Resume {
+    let projects = projects_of(cfg);
+    if slug_in(&projects, sid, cwd).is_some_and(|p| p.is_file()) {
+        return Resume::Found;
+    }
+    if !plain(sid) {
+        return Resume::Missing;
+    }
+    match holders(&projects, sid).take(2).count() {
+        0 => Resume::Missing,
+        1 => Resume::Found,
+        _ => Resume::Several,
+    }
+}
+
+/// A session id that can name no path and no glob.
+fn plain(sid: &str) -> bool {
+    !sid.is_empty() && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Each `<dir>/*/<sid>.jsonl` that is a file, as the shell's glob lists them: sorted, dot
+/// directories left out. A `dir` that cannot be listed gives none.
+fn holders(dir: &Path, sid: &str) -> impl Iterator<Item = PathBuf> {
+    let mut names: Vec<_> = std::fs::read_dir(dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok().map(|e| e.file_name()))
+        .collect();
+    names.retain(|n| !n.as_bytes().starts_with(b"."));
+    names.sort();
+    let file = format!("{sid}.jsonl");
+    let dir = dir.to_path_buf();
+    names.into_iter().map(move |n| dir.join(n).join(&file)).filter(|p| p.is_file())
 }
 
 /// The slug is Claude Code's own rule, `cwd.replace(/[^a-zA-Z0-9]/g, "-")` in its JavaScript
@@ -154,7 +205,7 @@ fn find(dirs: &[PathBuf], opt: &str, sid: &str, cwd: &str, now: Option<std::time
     if let Some(p) = dirs.iter().find_map(|d| under(d, opt)) {
         return Some(p);
     }
-    if sid.is_empty() || !sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+    if !plain(sid) {
         return None;
     }
     if let Some(p) = dirs.iter().find_map(|d| slug_in(d, sid, cwd).filter(|p| p.is_file())) {
@@ -166,21 +217,7 @@ fn find(dirs: &[PathBuf], opt: &str, sid: &str, cwd: &str, now: Option<std::time
         (Some((at, None)), Some(now)) if now.saturating_duration_since(at) < GLOB_MISS_TTL => return None,
         _ => {}
     }
-    // The shell's glob: sorted, dot directories left out.
-    let found = dirs.iter().find_map(|dir| {
-        let mut names: Vec<_> = std::fs::read_dir(dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok().map(|e| e.file_name()))
-            .collect();
-        names.retain(|n| !n.as_bytes().starts_with(b"."));
-        names.sort();
-        names
-            .into_iter()
-            .map(|n| dir.join(n).join(format!("{sid}.jsonl")))
-            .find(|p| p.is_file())
-    });
+    let found = dirs.iter().find_map(|dir| holders(dir, sid).next());
     if let Some(now) = now {
         GLOBBED.with(|c| {
             let mut c = c.borrow_mut();
