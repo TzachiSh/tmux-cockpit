@@ -2,8 +2,8 @@
 //! runs already, which sessions run, and the command that resumes one. The board's `o`
 //! (scripts/cockpit-board `resume)`) calls `running` and `command` through `cockpit-tui resume`,
 //! and keeps its own checks on the pane, the split and the notes. No script calls `live`:
-//! `scripts/lib/writes.sh`'s `writes_elsewhere` reads `cockpit-tui panes id,session,agent`,
-//! whose agent is [`data::runs_agent`], so "a session runs" is still two rules (#1719, #2718).
+//! `scripts/lib/writes.sh`'s `writes_elsewhere` reads `cockpit-tui panes id,session,runs`,
+//! whose runs is [`data::session_runs`], as here (#1719, #2718).
 //! [`in_folder`] is what a pane runs to start a program in a folder (#1796). [`account`] and
 //! [`run_as`] are the account a session resumes under, for the board's `o` and a layout restore
 //! alike (#1746). [`resume_line`] is the whole line a layout restore's pane runs to resume its

@@ -2909,7 +2909,8 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// Claude Code's SessionStart hook saves the id and SessionEnd leaves it, so a pane whose claude
 /// ended and that runs codex holds the id but runs no session. [`account_of`]'s, with `tree` true,
 /// and the layout read's, for a save, a plan and `cockpit-tui resume` ([`LayoutPane::claude_session`],
-/// #2048, #2860), with [`row_pane`]'s verdict as `tree` (#2159).
+/// #2048, #2860), with [`row_pane`]'s verdict as `tree` (#2159). And `cockpit-tui panes`' runs
+/// field ([`crate::panes`], #1719), with `tree` false, as that listing reads no process tree.
 /// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
 /// a wrapper that tmux names the pane by ([`tree_claude`], #2169). Its other callers pass false.
 pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {

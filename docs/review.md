@@ -121,8 +121,9 @@ session's list,
 the call's microsecond, a tab and the absolute path the tool was given. A
 file is left out of a pane's mark only when the pane's own session has no line for it, and
 another session has a line newer than the file. That other session must also be live,
-meaning a pane of the server holds it in `@cockpit_session` and runs an agent: its command
-in the agent glob, read by tmux's `m/i`, or a name shaped like a Claude version. The
+meaning a pane of the server holds it in `@cockpit_session` and runs it, by the rule of
+`cockpit-tui panes`' `runs` ([command reference](reference/cli.md)): a claude that died and left
+its pane to codex counts for nothing (#1719). The
 pane's own line counts whatever its time, since its edit may still be in the file. A file no
 session holds, such as one a Bash command or a person wrote, one written again since, or one
 deleted, flags every pane on the tree. A path is matched as the tool was given it, so a file
