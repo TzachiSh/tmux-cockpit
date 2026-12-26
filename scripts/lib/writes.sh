@@ -37,9 +37,9 @@ writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
 # (#2718), failed, and stderr has its line, REPLY, whole. A row tmux cut would have made a live
 # session's files nobody's, or the pane's own another session's. A session is live while a pane
 # of this server holds its id in @cockpit_session and runs it, the listing's runs field: a codex
-# in a dead claude's pane does not (#1719). A file is another session's while that session's newest line for it is
-# newer than the file. Whatever else cannot be read, a path git quotes, a file stat cannot see,
-# a missing list, leaves the file nobody's.
+# in a dead claude's pane does not (#1719). A file is another session's while that session's
+# newest line for it is newer than the file. Whatever else cannot be read, a path git quotes, a
+# file stat cannot see, a missing list, leaves the file nobody's.
 writes_elsewhere() {
     local pane=$1 root=$2 dir own="" id p t m line g rc us=$'\037'
     local -A live=() other=() mine=() mtime=()
