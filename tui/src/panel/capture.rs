@@ -521,10 +521,10 @@ fn section(b: &mut String, head: &str, lines: &[&str], cap: usize) {
 /// `./` ones there that do not (#1352). Plain git under `budget` (the panel's is
 /// [`REPO_BUDGET`]).
 ///
-/// "" when `dir` is not in a work tree, when the root or the filter config is
-/// not read in time or its read fails any other way than git config's "no match" (#2459,
-/// #2538), when a filter name holds `=` or is not valid UTF-8 ([`filters_read`] refuses
-/// them all, so no git that could run a filter is started), and when status fails.
+/// "" when `dir` is not in a work tree, when the root or the config is not read in time or its
+/// read fails (#2459, #2538), when a filter or hook name holds `=` or is not valid UTF-8
+/// ([`filters_read`] refuses them all, so no git that could run one is started), and when status
+/// fails.
 /// A late status shows as `status: timed out`. A log or diff stat that is late
 /// or fails (a repo with no commits yet has neither) is left out. A path scan
 /// that runs out of time keeps the paths it checked by then, but one stat that
@@ -548,8 +548,8 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
         &[],
         &["rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir"],
     );
-    // A timeout, or any end filters_read does not take as read, leaves the filters unknown, so
-    // no git that could run one starts.
+    // A timeout, or any end filters_read does not take as read, leaves the filters and hooks
+    // unknown, so no git that could run one starts.
     let (code, cfg) = match finish_raw(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
         Ran::Ok(b) => (Some(0), b),
         Ran::Failed(code) => (code, vec![]),
