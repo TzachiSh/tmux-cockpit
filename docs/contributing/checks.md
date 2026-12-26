@@ -46,7 +46,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 3 | A review leaves the files, the index and the branches alone, and approve adds no ref but its own | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 3 | Approve writes only objects and its checkpoint ref, never the real index | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 3 | Approve runs no gitlink filter, and a raced link keeps the victim | `tmux-review: approve keeps out of every gitlink, in a private temp dir (#441)` | tests/run.sh |
-| 3 | The board's own git reads run nothing the repo configures, a config hook on git 2.54 on among it (also the git guard function `gitsafe::command`) | `planted_git_config_never_runs` | tui/tests/data.rs |
+| 3 | The board's own git reads run nothing the repo configures, config hooks (git 2.54 on) included (also the git guard function `gitsafe::command`) | `planted_git_config_never_runs` | tui/tests/data.rs |
 | 3 | revdiff 1.13.0 runs nothing the repo configures (fsmonitor, textconv, filters, the post-index-change hook) | `repo git config cannot run commands through a review` (its revdiff rows skip in CI, which installs no revdiff) | tests/run.sh |
 | 3 | A partial clone's lazy fetch runs no planted remote config through git.sh | `a partial clone's lazy fetch cannot run the repo's planted remote config through git.sh's git (#217)` | tests/run.sh |
 | 3 | A failed filter-config read in git.sh starts no git that could run a filter, and refuses | `git.sh on a failed filter-config read runs no filter and refuses (#2538)` | tests/run.sh |
