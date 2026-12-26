@@ -106,8 +106,7 @@ const GLOB_MISS_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 const GLOBBED_MAX: usize = 256;
 
 /// `<projects>/<cwd's slug>/<sid>.jsonl`, where Claude Code writes a session started in
-/// `cwd`; the slug maps every byte outside `[A-Za-z0-9-]` to `-`. None for no cwd or no config
-/// dir.
+/// `cwd`; the slug is Claude Code's ([`slug_in`]). None for no cwd or no config dir.
 pub(crate) fn slug_path(sid: &str, cwd: &str) -> Option<PathBuf> {
     projects_dir().and_then(|d| slug_in(&d, sid, cwd))
 }
@@ -118,12 +117,19 @@ pub(crate) fn transcript_in(cfg: &Path, sid: &str, cwd: &str) -> Option<PathBuf>
     slug_in(&projects_of(cfg), sid, cwd)
 }
 
+/// The slug is Claude Code's own rule, `cwd.replace(/[^a-zA-Z0-9]/g, "-")` in its JavaScript
+/// (the Agent SDK 0.3.358, built for Claude Code 2.1.358). That regex has no `u` flag, so it
+/// writes one `-` for each UTF-16 code unit: one for é or a Hebrew or Chinese letter, two for
+/// an emoji. A count by bytes looked in a folder Claude Code never makes (#2909).
 fn slug_in(dir: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
-    // Per byte, not per char: a two-byte glyph in the cwd becomes two dashes.
-    let slug: String = cwd
-        .bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b == b'-' { b as char } else { '-' })
-        .collect();
+    let mut slug = String::with_capacity(cwd.len());
+    for c in cwd.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else {
+            slug.extend(std::iter::repeat_n('-', c.len_utf16()));
+        }
+    }
     (!cwd.is_empty()).then(|| dir.join(slug).join(format!("{sid}.jsonl")))
 }
 
