@@ -232,9 +232,9 @@ proc root and clock, for a test).
 - **Not a fuzzy filter.** The fzf fleet queue is gone (#253): `prefix r` opens
   the board, a grouped list of agents with their diff stat and branch.
 - **Not an actor.** The binary renders and decides. It writes one line,
-  `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
-  runs the existing `tmux-jump` / `tmux-review` script. Every action the user
-  takes stays shell but a few (the rule under "Modules" in
+  `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and
+  `scripts/cockpit-board` carries it out. [Using the board](board.md) says what each verb
+  runs. Every action the user takes stays shell but a few (the rule under "Modules" in
   [tui-code.md](contributing/tui-code.md#modules) names them, and says what the binary writes
   itself).
   Of those, `cockpit-tui layout restore` (#1691) makes the sessions,
