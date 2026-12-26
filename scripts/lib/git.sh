@@ -187,9 +187,11 @@ copy_git() {                   # <index copy> <git args...>
 # same driver scan and fails the same way. It reads the drivers again each time, and git()
 # keeps that read for the dir's later calls.
 # shellcheck disable=SC2034  # read by the callers
-GIT_REFUSAL="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
+GIT_REFUSAL_EQ="cockpit: refusing this repo: a git filter driver name contains '=' (see #331)"
+GIT_REFUSAL=$GIT_REFUSAL_EQ
 GIT_REFUSAL_UTF8="cockpit: refusing this repo: a git filter driver name is not valid UTF-8 (see #2887)"
 GIT_REFUSAL_NOICONV="cockpit: refusing this repo: a git filter driver name is not plain ASCII, and no iconv is on PATH to check it (see #2887)"
+GIT_REFUSAL_READ="cockpit: refusing this repo: git config could not read its filter drivers (see #2910)"
 git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 when not, and
     local rc                    # git()'s 124 or 125 when the filter read could not tell
     unset _git_dir              # read the drivers now, not from an earlier review (#2887)
@@ -199,6 +201,8 @@ git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 wh
         1) case ${_git_bad-} in                                  # what callers say
                utf8) GIT_REFUSAL=$GIT_REFUSAL_UTF8 ;;
                noiconv) GIT_REFUSAL=$GIT_REFUSAL_NOICONV ;;
+               '') GIT_REFUSAL=$GIT_REFUSAL_READ ;;              # no bad name: the read failed
+               *) GIT_REFUSAL=$GIT_REFUSAL_EQ ;;
            esac
            return 0 ;;
         124|125) return "$rc" ;;
