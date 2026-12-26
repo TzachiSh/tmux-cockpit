@@ -415,7 +415,7 @@ pub(crate) fn resumable(cfg: &Path, id: &str, folder: &str) -> Result<(), String
         Resume::Found => Ok(()),
         Resume::Missing => Err(format!("no transcript of {} for {folder}", short(id))),
         Resume::Several => Err(format!(
-            "more than one project folder holds a transcript of {}, and claude --resume takes none of them",
+            "more than one project folder holds a transcript of {}, and cockpit cannot tell which one claude --resume takes",
             short(id)
         )),
     }

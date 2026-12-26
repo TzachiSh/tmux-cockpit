@@ -2,6 +2,7 @@
 //! reader it replaced (#54). Every failure is `None`. `open_ask` reads the open
 //! AskUserQuestion whole (#1504).
 use crate::ask::model::{self, Ask};
+use crate::hook::subs::plain;
 use serde_json::Value;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
@@ -118,7 +119,8 @@ pub(crate) enum Resume {
     Found,
     /// No project folder of the account holds it.
     Missing,
-    /// `cwd`'s folder does not hold it and more than one other does: claude takes none.
+    /// The folder [`slug_in`] names for `cwd` does not hold it and more than one other does.
+    /// Which one claude takes, if any, cannot be told from here.
     Several,
 }
 
@@ -129,9 +131,14 @@ pub(crate) enum Resume {
 /// the ID only when exactly one other project holds a transcript with messages for it". So a
 /// session is found whatever its project folder is called: a name cut and hashed past 200
 /// characters (#2903), or one CLAUDE_CODE_PROJECT_DIR_NAME gave (#2907), neither of which can be
-/// built from `cwd`. Only `cfg`'s own projects folder is read, never another account's. Stricter
-/// than claude in two cases, never looser: a worktree's folder counts as another project, and so
-/// does a copy with no messages.
+/// built from `cwd`. Only `cfg`'s own projects folder is read, never another account's.
+///
+/// Where this and claude differ. The current project's folder is known here only by
+/// [`slug_in`]'s name, so one with a cut name, one the variable named, or a git worktree's
+/// counts as another project: with a second copy elsewhere this says [`Resume::Several`], where
+/// claude would take the current project's. And a copy is any file of the session's name,
+/// messages or none: one copy with no messages is [`Resume::Found`], and claude then reports
+/// that it found no conversation.
 pub(crate) fn resume_finds(cfg: &Path, sid: &str, cwd: &str) -> Resume {
     let projects = projects_of(cfg);
     if slug_in(&projects, sid, cwd).is_some_and(|p| p.is_file()) {
@@ -145,11 +152,6 @@ pub(crate) fn resume_finds(cfg: &Path, sid: &str, cwd: &str) -> Resume {
         1 => Resume::Found,
         _ => Resume::Several,
     }
-}
-
-/// A session id that can name no path and no glob.
-fn plain(sid: &str) -> bool {
-    !sid.is_empty() && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Each `<dir>/*/<sid>.jsonl` that is a file, as the shell's glob lists them: sorted, dot

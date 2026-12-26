@@ -856,9 +856,10 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   <file> sets apiKeyHelper: <why>` (the account's `settings.json` or the managed settings in
   `/etc/claude-code/`, #2606)
   and `no transcript of <id8> for <dir>` or `more than one project folder holds a transcript of
-  <id8>, and claude --resume takes none of them` (`claude --resume` looks in the folder's own
-  project folder under the account, then in the account's others, and there takes a session
-  only one of them holds, #2903, #2907), then its flags, as "The flags of a conversation to resume" says. ssh:
+  <id8>, and cockpit cannot tell which one claude --resume takes` (`claude --resume` looks in the
+  folder's own project folder under the account, then in the account's others, and there takes a
+  session only one of them holds. Cockpit knows the folder's own one only by the name it can
+  build, #2903, #2907), then its flags, as "The flags of a conversation to resume" says. ssh:
   `no ssh command saved`. Nothing else takes its place, but your home folder for a pane with no
   folder saved (#2689, above).
 - **What the folder check can't see** (#1796). The folder can still go away before tmux enters
