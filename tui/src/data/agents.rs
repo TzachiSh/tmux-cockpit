@@ -607,7 +607,7 @@ pub(crate) struct Answer {
 /// `claude agents --json`, with `--all` when `all`: the lookup of the board and the info screen
 /// ([`listed`]) and the poller's read (#2255) share this one runner, and it runs the claude that
 /// [`claude_path`](crate::panel::request::claude_path) names (#1212). Err on a spawn failure,
-/// `NotFound` when that claude is not there, or with no free slot in `CHILDREN`.
+/// `NotFound` when that claude is not there, and Err with no free slot in `CHILDREN`.
 pub(crate) fn claude_agents(all: bool, deadline: Duration) -> std::io::Result<Answer> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
