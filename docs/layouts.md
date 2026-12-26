@@ -43,9 +43,10 @@ the picker comes back. `tm` uses `switch-client` inside tmux and `attach-session
 outside, and checks `session_attached` rather than `$TMUX` to tell the
 difference: anything launched from a pane inherits `$TMUX`, so a terminal
 opened inside tmux still carries it after the session is detached. `tm` finds a
-session by its name in the session list, and reads the list again when tmux's
-format time limit cuts it; after three cut reads it says it could not read the
-session list and exits 1, and a session it has just made is left in the picker.
+session by its name in the session list, and reads the list, `session_attached`,
+and the pane and session it runs in again when tmux's format time limit cuts the
+answer; after three cut reads it says what it could not read and exits 1, and a
+session it has just made is left in the picker.
 
 `tm` acts on what the picker wrote only after checking it again: the target must
 be a session id, and the name the picker showed must still be the session's live
