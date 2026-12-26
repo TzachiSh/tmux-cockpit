@@ -56,7 +56,8 @@ scrub_on() {
 # the tmux server's global one, the folder a board started there reads (#1619's E4a). Only the
 # global one: a board may start in any session, so a session's own value names no one folder.
 # None there is HOME's, as for that board: the scrub leaves HOME, and the hook and the server run
-# as one user. 1 when no server answers: the hook keeps no state, and SCRUB_NO_STATE says why.
+# as one user. 1 when no server answers: the hook keeps no state, and SCRUB_NO_STATE, set then, says
+# why: no server, one silent past the bound, or no timeout on PATH to run the call under.
 # With the scrub off the hook's own value stands. A hook calls it before lib/xdg.sh's
 # state_home, and cockpit-tui's hook inherits what it exports.
 # The call has SCRUB_BOUND seconds, through bound, and a server that does not answer in them is
@@ -79,7 +80,14 @@ scrub_state() {
         esac
     done < <(bound -k 1 "$SCRUB_BOUND" tmux show-environment -g 2>/dev/null
              printf '\n%s %s\n' "$end" "$?")
-    [ "$rc" = 0 ] || return 1
+    SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
+    # 137 is bound's KILL, and no rc a read that never got the end line
+    case $rc in
+        0) ;;
+        124 | 137 | '') SCRUB_NO_STATE="$SCRUB_NO_STATE it gave no answer in $SCRUB_BOUND s"; return 1 ;;
+        125) SCRUB_NO_STATE="$SCRUB_NO_STATE it was not asked: $BOUND_MISS"; return 1 ;;
+        *) SCRUB_NO_STATE="$SCRUB_NO_STATE no server answered"; return 1 ;;
+    esac
     unset XDG_STATE_HOME
     SCRUB_TOOK=1
     [ "$has" = 0 ] || export XDG_STATE_HOME="$val"
@@ -93,6 +101,3 @@ hook_log() {
     if scrub_on && [ -z "${SCRUB_TOOK:-}" ]; then return 1; fi
     tui_log
 }
-# shellcheck disable=SC2034  # read by review-gate --concede
-SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
-SCRUB_NO_STATE="$SCRUB_NO_STATE no server answered"
