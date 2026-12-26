@@ -174,9 +174,13 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     export COCKPIT_MSG="${d%/*}/cockpit-msg"
     # Under the env scrub with no server answering there is no state folder: the verb runs no hook
     # and says so on stderr with lib/hook.sh's SCRUB_NO_STATE, as cockpit-msg, review-gate
-    # --concede and tmux-review do, then exits 0 as every hook arm does (#2358).
+    # --concede and tmux-review do, then exits 0 as every hook arm does (#2358). Claude Code shows
+    # no stderr of such a hook, so the hook's client is told too: a server that was stalled shows
+    # the line once it goes on (#2901).
     scrub_state || {
-        printf 'agent-state %s: %s, so %s\n' "$1" "$SCRUB_NO_STATE" "$lost" >&2
+        lost="agent-state $1: $SCRUB_NO_STATE, so $lost"
+        printf '%s\n' "$lost" >&2
+        hook_fault "$lost"
         exit 0
     }
     # sub-reconcile's, session's and needs-input's stdout is Claude Code's: hook_run hands on the one
