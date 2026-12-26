@@ -212,6 +212,9 @@ fn planted_git_config_never_runs() {
     r.git(&["config", "filter.proc.process", &plant("process")]);
     r.git(&["config", "diff.evil.textconv", &plant("textconv")]);
     r.git(&["config", "diff.external", &plant("external")]);
+    // a hook the config names, which core.hooksPath does not stop (git 2.54, #2895)
+    r.git(&["config", "hook.evil.event", "post-index-change"]);
+    r.git(&["config", "hook.evil.command", &plant("cfghook")]);
     r.write(".gitattributes", "f filter=evil\nt filter=proc\ng diff=evil\n");
     r.write("f", "a\nb\n");
     r.write("g", "b\n");
@@ -233,8 +236,10 @@ fn planted_git_config_never_runs() {
     // g alone: a patch of f would die in its required filter before reaching g
     r.git(&["diff", "HEAD", "--", "g"]);
     r.git(&["diff", "--no-ext-diff", "HEAD", "--", "g"]);
+    r.git(&["-c", "core.hooksPath=/dev/null", "update-index", "--force-write-index"]);
     let ran = std::fs::read_to_string(&marker).unwrap_or_default();
-    for p in ["fsmonitor", "filter", "process", "textconv", "external"] {
+    let hook = fake::git_runs_config_hooks().then_some("cfghook");
+    for p in ["fsmonitor", "filter", "process", "textconv", "external"].into_iter().chain(hook) {
         assert!(ran.contains(p), "the {p} plant never fired: {ran:?}");
     }
     std::fs::remove_file(&marker).unwrap();

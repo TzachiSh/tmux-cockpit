@@ -1582,7 +1582,9 @@ passed as a session id. A path in the line has its control, bidi, line separator
 separator characters dropped. When tmux fails, that line says tmux failed, never that no session is
 there. With no list of the panes, who, send and list say why:
 `cannot list the panes of this tmux server: <why>`, tmux's own words for a call that failed, or
-`tmux cut the pane listing three times` (#2718). A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
+`tmux cut the pane listing three times` (#2718). When the read of the caller's own pane fails, the
+line is `cannot read pane %5: <why>`, tmux's own words or `tmux cut the read of pane %5 three times`
+(#2325). A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
 names the `msg_id` of the message it stored. A read writes its marker only after the body is
 printed. A read that cannot print the body exits 1 and leaves no marker, and one that cannot write
 the marker exits 1 after the body.

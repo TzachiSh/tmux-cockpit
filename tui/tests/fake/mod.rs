@@ -21,6 +21,21 @@ mod exec;
 #[allow(unused_imports)]
 pub use exec::{copy_exec, write_exec};
 
+/// Whether the git on PATH runs the hooks a repo's config names: 2.54 on (#2895).
+#[allow(dead_code)]
+pub fn git_runs_config_hooks() -> bool {
+    let o = Command::new("git").arg("version").output().unwrap();
+    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+    let mut v = said
+        .trim_start_matches("git version ")
+        .split('.')
+        .map(|n| n.trim().parse::<u32>().ok());
+    match (v.next().flatten(), v.next().flatten()) {
+        (Some(major), Some(minor)) => (major, minor) >= (2, 54),
+        _ => panic!("no version in {said:?}"),
+    }
+}
+
 /// The lock's token as a rig keeps it: its own, taken for the rig's life, or lent by a
 /// holder that outlives the rig, for one built inside another (#1132).
 #[allow(dead_code)]
