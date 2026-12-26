@@ -6,7 +6,7 @@ use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn,
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
 use super::prompts::{self, Ctx};
-use super::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
+use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::route::{Route, route};
 use super::stream::Events;
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
@@ -1723,11 +1723,9 @@ impl App {
         true
     }
 
-    /// The files a reading call read, relative to the pane's folder (an exploring
-    /// write or Explain) or the repo (an ask), on the view its answer opened: after a warning
-    /// there, never in its place.
-    fn note_reads(&mut self, read: Option<Vec<String>>) {
-        let Some(read) = read else { return };
+    /// The folder a reading call's paths are shown under, with its closing slash: the pane's
+    /// folder (an exploring write or Explain) or the repo (an ask).
+    fn reads_root(&self) -> String {
         let root = match self.run.as_ref().map(|r| &r.flow) {
             Some(Flow::Ask(a)) => a.repo.display().to_string(),
             _ => match self.explore_dir() {
@@ -1735,7 +1733,26 @@ impl App {
                 Err(_) => self.cap.path.clone(),
             },
         };
-        let root = format!("{}/", root.trim_end_matches('/'));
+        format!("{}/", root.trim_end_matches('/'))
+    }
+
+    /// What a reading call does now, for Busy (#1881): its running tool call with its paths
+    /// under [`App::reads_root`], such as `Read src/a.rs`, else that it thinks or writes. `None`
+    /// for a text call. The model names the tool and its arguments: a bidi or control
+    /// character in one is not drawn.
+    pub fn busy_now(&self) -> Option<String> {
+        Some(match self.req.as_ref()?.now()? {
+            Now::Tool(line) => crate::pick::clean(&line.replace(&self.reads_root(), "")),
+            Now::Answer => "thinking, or writing the answer".into(),
+        })
+    }
+
+    /// The files a reading call read, relative to the pane's folder (an exploring
+    /// write or Explain) or the repo (an ask), on the view its answer opened: after a warning
+    /// there, never in its place.
+    fn note_reads(&mut self, read: Option<Vec<String>>) {
+        let Some(read) = read else { return };
+        let root = self.reads_root();
         // the model names the files: a bidi or control character in one is not drawn
         let names: Vec<String> = read
             .iter()

@@ -400,6 +400,14 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   words, and output with no result event fails with stderr's first line, else
   `no answer`, so a stand-in claude that prints plain text fails. A timed-out
   call keeps no events.
+- **Busy while it reads** (#1881). Under its first line, Busy shows what a
+  reading call does now, on one row: the newest tool call that has no result
+  yet, such as `Read src/main.rs`, with its paths under the folder the call
+  reads, and `thinking, or writing the answer` when no call waits for a result.
+  A refused call has its result, so it is not shown. The worker shares
+  `Events::running` after each read of stdout, and `App::busy_now` cleans the
+  line with `pick::clean` before it is drawn, as the model names the tool and
+  its arguments. A text call has no such row.
 - **Accepted risks** (#416):
   - Reads stop at the folder (`dontAsk`, #465), with the deny list as a second
     wall. #465's limit, a user `settings.json` whose broad `Read` allow or
