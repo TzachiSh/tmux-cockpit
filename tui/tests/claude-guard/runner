@@ -143,7 +143,7 @@ fi
 # that died before its rigs were dropped or a server started past fake::Server.
 # It is named here, and it and its folder stay for a look. A rig's server that
 # outlived its kill-server has lost its socket file to the rig, and this line
-# cannot see it: rows that ask /proc do (fake::assert_no_server_left). This line
+# cannot see it, and no row asks /proc for it either. This line
 # runs on every way out but a signal this script does not trap: one it traps
 # waits for the binary.
 rmdir "$t"/tmux-* 2>/dev/null

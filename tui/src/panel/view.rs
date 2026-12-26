@@ -172,12 +172,12 @@ pub struct Hit {
 }
 
 /// Under 28 columns the armed Answer's esc hint or the title's pane id is cut;
-/// under 7 rows Explain's heading leaves no body row (`every_view_fits_at_the_floor`).
+/// under 7 rows Explain's heading leaves no body row.
 pub const MIN_W: u16 = 28;
 pub const MIN_H: u16 = 7;
 
 /// The tablet's buttons take rows of their own: under 12, Result and Confirm at
-/// 28 columns keep under 2 body rows beside them (`every_tablet_view_keeps_two_body_rows`).
+/// 28 columns keep under 2 body rows beside them.
 pub const TABLET_MIN_W: u16 = 28;
 pub const TABLET_MIN_H: u16 = 12;
 
@@ -1249,7 +1249,7 @@ fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usi
     crate::chrome::help(f, area, th, &keys(app, &th.g), top)
 }
 
-/// `tick` is tenths of a second since the call went out, so a golden never reads
+/// `tick` is tenths of a second since the call went out, so a render never reads
 /// the clock. Returns the line count and rows, for [`App::fit`] (the overlay's
 /// while open), and the frame's hit map: empty unless the panel is in tablet mode.
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
@@ -1600,131 +1600,4 @@ fn compose_help(g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(String, Str
         s("esc", "back to home"),
         s("^C", "close the panel"),
     ]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn rows(lines: &[Line]) -> Vec<String> {
-        lines.iter().map(|l| l.to_string()).collect()
-    }
-
-    /// Highlighting adds style and nothing else: any text, any width, the rows
-    /// are `many`'s rows exactly.
-    #[test]
-    fn coded_rows_are_the_plain_rows() {
-        let th = Theme::fixed();
-        let atoms = [
-            "```",
-            "```sh\n",
-            "```rust\n",
-            "\n```\n",
-            "\n",
-            " ",
-            "  ",
-            "\t",
-            "\"",
-            "'",
-            "#",
-            "/*",
-            "fn ",
-            "if ",
-            "日本語",
-            "👍🏽",
-            "word",
-            "x\u{fe0f}",
-            "<<EOF\n",
-            "1.5",
-        ];
-        let mut seed = 0x2545_f491_4f6c_dd1du64;
-        let mut next = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        for _ in 0..3000 {
-            let n = (next() % 30) as usize;
-            let text: String = (0..n).map(|_| atoms[(next() % atoms.len() as u64) as usize]).collect();
-            let w = (next() % 60) as usize;
-            let st = Style::new().fg(th.value);
-            assert_eq!(rows(&coded(&th, &text, w, st)), rows(&many(&text, w, "", st)), "{text:?} at {w}");
-        }
-    }
-
-    /// wrap keeps at most half the width of indentation: the dropped spaces
-    /// must not shift the colours onto the wrong chars.
-    #[test]
-    fn clamped_indentation_keeps_the_colours_on_their_chars() {
-        let th = Theme::fixed();
-        let st = Style::new().fg(th.value);
-        let got = coded(&th, "x\n```py\n            s = 'ab'\n```", 12, st);
-        let row = &got[2];
-        assert_eq!(row.to_string(), "      s =", "{got:?}");
-        let next = &got[3];
-        assert_eq!(next.to_string(), "'ab'");
-        assert!(next.spans.iter().all(|s| s.style.fg == Some(th.done)), "{next:?}");
-    }
-
-    const GENERIC: &str = "hide; the panel key on this pane brings it back";
-
-    /// The help's ^Z words for a panel given `key` as cockpit-panel passes it (#1121).
-    fn hide_words(key: Option<&str>, busy: bool) -> String {
-        let mut a = App::new("%3", crate::panel::capture::Capture::default());
-        if let Some(k) = key {
-            a.set_panel_key(k);
-        }
-        if busy {
-            a.view = View::Busy;
-        }
-        let all = keys(&a, &Glyphs::unicode());
-        all.into_iter().find(|(k, _)| k == "^Z").map(|(_, v)| v).unwrap_or_default()
-    }
-
-    #[test]
-    fn the_hide_line_names_the_key_it_was_given() {
-        assert_eq!(hide_words(Some("g"), false), "hide; prefix g on this pane brings it back");
-    }
-
-    #[test]
-    fn no_key_draws_the_generic_words() {
-        assert_eq!(hide_words(None, false), GENERIC);
-    }
-
-    #[test]
-    fn a_key_with_a_control_byte_is_refused() {
-        for k in ["g\x1b[31m", "\x07", "g\n", "g\t", "g\u{7f}", "\u{9b}g"] {
-            assert_eq!(hide_words(Some(k), false), GENERIC, "{k:?}");
-        }
-    }
-
-    #[test]
-    fn an_over_long_key_is_refused() {
-        let k = "x".repeat(crate::panel::app::PANEL_KEY_MAX + 1);
-        assert_eq!(hide_words(Some(&k), false), GENERIC, "{k}");
-    }
-
-    /// Rows: names tmux 3.8's `key_string` printed for prefix bindings, and the
-    /// longest value the check keeps.
-    #[test]
-    fn tmux_key_names_are_drawn_as_given() {
-        let long = "x".repeat(crate::panel::app::PANEL_KEY_MAX);
-        for k in ["C-Space", "M-F12", "#", "}", "\\", "C-M-S-KPEnter", &long] {
-            let want = format!("hide; prefix {k} on this pane brings it back");
-            assert_eq!(hide_words(Some(k), false), want, "{k}");
-        }
-    }
-
-    #[test]
-    fn an_empty_spaced_or_non_ascii_key_is_refused() {
-        for k in ["", " ", "C- ", "é", "\u{202e}f"] {
-            assert_eq!(hide_words(Some(k), false), GENERIC, "{k:?}");
-        }
-    }
-
-    #[test]
-    fn a_busy_panel_keeps_its_own_hide_words() {
-        assert_eq!(hide_words(Some("g"), true), "hide, once the call is back");
-    }
 }

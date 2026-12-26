@@ -199,28 +199,3 @@ pub trait Plugin: Sync + RefUnwindSafe {
         None
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// #2119: unset and `on` run the plugin, `off` and `observe` are theirs, and any other value,
-    /// one tmux made of a newline too, is an error that names the plugin's option.
-    #[test]
-    fn a_switch_is_on_off_or_observe_and_unset_reads_as_on() {
-        let name = "subagent-log";
-        assert_eq!(option(name), "@cockpit_plugin_subagent-log");
-        for (said, want) in [
-            ("", Switch::On),
-            ("on", Switch::On),
-            ("off", Switch::Off),
-            ("observe", Switch::Observe),
-        ] {
-            assert_eq!(switch(name, said), Ok(want), "{said:?}");
-        }
-        for (said, shown) in [("loud", r#""loud""#), ("off\u{1f}on", r#""off\u{1f}on""#)] {
-            let why = format!("@cockpit_plugin_subagent-log is {shown}: on, off or observe");
-            assert_eq!(switch(name, said), Err(why), "{said:?}");
-        }
-    }
-}

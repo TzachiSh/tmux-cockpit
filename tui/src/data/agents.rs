@@ -44,12 +44,6 @@ pub struct Snapshot {
 /// Pid of the `claude agents` child while it runs, else 0.
 static CHILD: AtomicU32 = AtomicU32::new(0);
 
-/// The lookup's child while one runs, once the board holds its pid, which is
-/// what `kill_lookup` reads. The tests wait for it before they hang up.
-pub fn lookup_pid() -> Option<u32> {
-    Some(CHILD.load(Ordering::Relaxed)).filter(|&c| c != 0)
-}
-
 /// Held from just before the lookup forks until its child's pid is in `CHILD`, and by
 /// [`is_lookup_child`] to read `CHILD`: a walk that meets the child then finds it
 /// stored, after waiting one fork and exec at most. `spawn` returns only once the
@@ -57,43 +51,8 @@ pub fn lookup_pid() -> Option<u32> {
 /// does not name yet (#1016).
 static SPAWNING: Mutex<()> = Mutex::new(());
 
-/// Where a lookup is, for a test that has to act inside one of its windows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    /// about to fork, holding [`SPAWNING`]; there is no child yet, so the pid is 0
-    Forking,
-    /// forked, and its pid not yet in `CHILD`
-    Spawned,
-    /// exited, `CHILD` cleared, and not yet reaped
-    Reaping,
-}
-
-/// A function run at each [`Stage`] with the child's pid.
-pub type StageHook = fn(Stage, u32);
-
-/// A test's hook. None in a board.
-static STAGE_HOOK: Mutex<Option<StageHook>> = Mutex::new(None);
-
-/// For a test: a function run at each [`Stage`] of every lookup, or none.
-pub fn set_stage_hook(hook: Option<StageHook>) {
-    *STAGE_HOOK.lock().unwrap_or_else(|e| e.into_inner()) = hook;
-}
-
-fn stage(at: Stage, pid: u32) {
-    let hook = *STAGE_HOOK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(h) = hook {
-        h(at, pid);
-    }
-}
-
 /// Lookup threads started and not yet done, the cache write included.
 static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
-
-/// How many lookup threads are still running, their cache write included: a
-/// test waits for 0 before it removes the dir that write lands in (#608).
-pub fn lookups() -> usize {
-    LOOKUPS.load(Ordering::SeqCst)
-}
 
 /// One lookup thread counted: up when made, down when dropped, whichever way the
 /// thread returns, and also when a spawn that panicked drops it unrun (#619).
@@ -110,6 +69,12 @@ impl Drop for Running {
     fn drop(&mut self) {
         LOOKUPS.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// How many lookup threads are still running, their cache write included: a
+/// test waits for 0 before it removes the dir that write lands in (#608).
+pub fn lookups() -> usize {
+    LOOKUPS.load(Ordering::SeqCst)
 }
 
 /// The last child, and when it ended: a `ps` snapshot taken during the call can
@@ -651,9 +616,7 @@ pub(crate) fn claude_agents(all: bool, deadline: Duration) -> std::io::Result<An
     }
     let mut child = {
         let _spawning = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
-        stage(Stage::Forking, 0);
         let child = cmd.spawn()?;
-        stage(Stage::Spawned, child.id());
         CHILD.store(child.id(), Ordering::Relaxed);
         child
     };
@@ -690,7 +653,6 @@ fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>, in_time: bool) 
     }
     *RECENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((child.id(), Instant::now()));
     CHILD.store(0, Ordering::Relaxed);
-    stage(Stage::Reaping, child.id());
     // reaped on every path, a killed child too: one left unreaped stays a zombie in /proc
     let status = child.wait();
     Answer {

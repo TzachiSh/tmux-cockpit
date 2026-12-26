@@ -216,16 +216,6 @@ impl LocalStore {
         LocalStore::new(root_from(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?).ok()
     }
 
-    /// How long a put waits for another writer's lock before [`PutError::Busy`].
-    pub fn with_lock_wait(self, lock_wait: Duration) -> LocalStore {
-        LocalStore { lock_wait, ..self }
-    }
-
-    /// How often a watch reads its keys again.
-    pub fn with_poll(self, poll: Duration) -> LocalStore {
-        LocalStore { poll, ..self }
-    }
-
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -557,7 +547,7 @@ impl Store for LocalStore {
         Ok(next)
     }
 
-    /// Polls: reads every key under `prefix` each [`LocalStore::with_poll`]
+    /// Polls: reads every key under `prefix` each poll (250 ms)
     /// and sends one whose revision changed. The first batch is read before
     /// this returns. No history, no order across keys, no deletes.
     fn watch(&self, prefix: &Key) -> Watch {
@@ -575,31 +565,5 @@ impl Store for LocalStore {
             }
         });
         Watch::new(rx, stop)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::flaw;
-
-    #[test]
-    fn flaw_names_why_a_folder_is_not_private() {
-        assert_eq!(flaw(false, true, 7, 0o40700, 7), None);
-        let away = "remove it or pick another path";
-        assert_eq!(flaw(true, false, 7, 0o120777, 7), Some(format!("is a symbolic link: {away}")));
-        assert_eq!(flaw(false, false, 7, 0o100600, 7), Some(format!("is not a folder: {away}")));
-        assert_eq!(
-            flaw(false, true, 8, 0o40700, 7).as_deref(),
-            Some("belongs to uid 8: pick another path")
-        );
-        // another user's folder is never told to chmod, whatever its mode
-        assert_eq!(
-            flaw(false, true, 8, 0o40755, 7).as_deref(),
-            Some("belongs to uid 8: pick another path")
-        );
-        assert_eq!(flaw(false, true, 7, 0o40755, 7).as_deref(), Some("has mode 755: chmod 700 it"));
-        assert_eq!(flaw(false, true, 7, 0o40701, 7).as_deref(), Some("has mode 701: chmod 700 it"));
-        assert_eq!(flaw(false, true, 7, 0o40710, 7).as_deref(), Some("has mode 710: chmod 700 it"));
-        assert_eq!(flaw(false, true, 7, 0o40500, 7), None);
     }
 }

@@ -40,6 +40,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 3 | A review never writes the agent's index | `tree_diff never writes the agent's index` | tests/run.sh |
 | 3 | A review runs nothing the repo configures | `repo git config cannot run commands through a review` | tests/run.sh |
 | 3 | A filter driver named with = is refused | `git.sh refusal is shown by tmux-review (#330)` | tests/run.sh |
+| 3 | A switch refuses a repo whose filter driver name holds = or is not UTF-8 | `a_filter_driver_named_with_an_equals_sign_or_not_utf8_refuses_the_switch` | tui/tests/branch.rs |
 | 3 | A review leaves the files, the index and the branches alone, and approve adds no ref but its own | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 3 | Approve writes only objects and its checkpoint ref, never the real index | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 3 | Approve runs no gitlink filter, and a raced link keeps the victim | `tmux-review: approve keeps out of every gitlink, in a private temp dir (#441)` | tests/run.sh |
@@ -68,15 +69,18 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A clicked file name runs nothing as a tmux format, on a real server | `tmux-open-path: a clicked file name is never run as a tmux format (#289)` | tests/run.sh |
 | 4 | A .md file name holding #(...) runs nothing through the viewer's popup title or code's run-shell | `a clicked .md whose name holds #(...) runs nothing from the viewer's popup title or code's run-shell` | tests/run.sh, the clicked file name block |
 | 4 | The repo path of the review's d delivery runs nothing through run-shell | `tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329)` | tests/run.sh |
-| 5 | Redaction on the envelope road (screen, repo, turn and ask-code sections) | `a_key_glued_to_a_word_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
+| 4 | Text from a pane cannot pose as one of cockpit's own sections: a closing tag and a quote come out escaped | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
+| 5 | Redaction on the envelope road, both passes: a key glued to a word by a direction control, or with one inside it, in each redacted section | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
+| 5 | The redaction patterns: a named secret keeps its name and loses its value (password:, Bearer, API-KEY =, token=) | `a_named_secret_keeps_its_name` | tui/tests/panel_core.rs |
+| 5 | The redaction patterns: a _-joined, camelCase or quoted secret name has its value hidden | `a_quoted_or_camelcase_secret_name_has_its_value_hidden` | tui/tests/panel_core.rs |
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the ^Z state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
 | 5 | Redaction on the changes road: folder names come out redacted on one line | `folder_names_come_out_redacted_on_one_line` | tui/tests/panel_changes.rs |
 | 5 | Redaction on the wrapper env note written to disk | `layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169)` | tests/run.sh |
-| 5 | Each secret shape (token shapes, PEM, secret names) on each road | none yet: each road uses one secret, and one test covers the token shapes |  |
+| 5 | Each secret shape (token shapes, PEM, secret names) on each road | none yet: each shape is checked at the shared redaction function by the pattern rows above, and each road by sk-ant, ghp and password= only |  |
 | 5 | The explore root refuses home and the folders above it (`read_dir_ok`) | `read_dir_ok_refuses_each_class` | tui/tests/panel_request.rs |
 | 5 | The explore root refuses a link to home | `read_dir_ok_refuses_a_link_to_home` | tui/tests/panel_request.rs |
 | 5 | The explore root refuses a folder with a secret name | `no_claude_starts_on_a_secret_read_dir` | tui/tests/panel_explore_secret.rs |
@@ -107,12 +111,16 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A switch without the account mod forgets the old session on the pane | none yet |  |
 | 6 | A single pane's R restart from the board keeps the old session resumable and asks before typed text, seen from the outside | none yet: the R header block holds a header's R, and a single pane's R has only the Rust tests in tui/tests/resume.rs |  |
 | 6 | Which account Anthropic bills, and Claude Code's own guard against the account mod | none yet: outside cockpit |  |
+| 6 | A second restore does not resume a conversation that already runs | `a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag` | tui/tests/layout.rs |
+| 6 | Auto mode restarts no claude while a background command of it still runs | none yet |  |
+| 6 | A folder with accents finds its session | none yet |  |
 | 7 | No state stays stuck when its claude is gone | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves needs-you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
+| 7 | A pane is not held on running after its background shells were stopped in /tasks | none yet |  |
 | 8 | A hook fault returns, prints nothing, and never gives the blocking exit | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` | tests/run.sh |
 | 8 | Notify's payload read ends by its deadline (stub, no server) | `notify's deadline covers the whole read, not each line` | tests/run.sh |
 | 8 | A Stop's payload read ends by its 10 s bound | `agent-state: a Stop whose payload never ends is done at the read's 10 s bound (#310)` | tests/run.sh |

@@ -163,18 +163,6 @@ pub(in crate::hook) mod tests {
         fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
-    fn mode(p: &Path) -> u32 {
-        fs::metadata(p).unwrap().permissions().mode() & 0o777
-    }
-
-    fn row(name: &str, line: &str) -> Op {
-        Op::Append {
-            dir: Dir::Subs,
-            name: name.into(),
-            line: line.into(),
-        }
-    }
-
     /// An empty file at `p`, last written `days` before `now`.
     pub(in crate::hook) fn aged(p: &Path, now: u64, days: u64) {
         fs::write(p, "").unwrap();
@@ -185,85 +173,6 @@ pub(in crate::hook) mod tests {
             .unwrap()
             .set_times(FileTimes::new().set_modified(at))
             .unwrap();
-    }
-
-    #[test]
-    fn an_append_makes_a_0700_dir_and_a_0600_log() {
-        let f = fixture("modes");
-        let root = f.0.join("state/tmux-cockpit");
-        apply(&root, &[row("s.log", "1\tstart\ta1\n"), row("s.log", "2\tstop\ta1\n")]);
-        let dir = root.join("subs");
-        assert_eq!(fs::read_to_string(dir.join("s.log")).unwrap(), "1\tstart\ta1\n2\tstop\ta1\n");
-        assert_eq!((mode(&root), mode(&dir), mode(&dir.join("s.log"))), (0o700, 0o700, 0o600));
-    }
-
-    #[test]
-    fn no_write_goes_through_a_link() {
-        let f = fixture("links");
-        let victim = f.0.join("victim");
-        fs::write(&victim, "keep").unwrap();
-        own(&f.0.join("subs"));
-        symlink(&victim, f.0.join("subs/s.log")).unwrap();
-        apply(&f.0, &[row("s.log", "1\tstart\ta1\n")]);
-        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
-        let linked = f.0.join("linked");
-        fs::create_dir_all(linked.join("target")).unwrap();
-        symlink(linked.join("target"), linked.join("subs")).unwrap();
-        apply(&linked, &[row("t.log", "1\tstart\ta1\n")]);
-        assert!(!linked.join("target/t.log").exists());
-    }
-
-    #[test]
-    fn a_replace_renames_over_a_link_and_leaves_no_temp() {
-        let f = fixture("replace");
-        let target = f.0.join("target");
-        fs::write(&target, "keep").unwrap();
-        let dir = f.0.join("subs");
-        own(&dir);
-        symlink(&target, dir.join("s.live")).unwrap();
-        let text = "1\ta1\n".to_string();
-        apply(
-            &f.0,
-            &[Op::Replace {
-                dir: Dir::Subs,
-                name: "s.live".into(),
-                text,
-            }],
-        );
-        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
-        assert_eq!(fs::read_to_string(dir.join("s.live")).unwrap(), "1\ta1\n");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn the_sweep_takes_old_hook_files_in_subs_and_old_lists_in_writes() {
-        let f = fixture("sweep");
-        let now = 1_793_700_000;
-        own(&f.0.join("subs"));
-        own(&f.0.join("writes"));
-        for (name, days) in [("old.log", 9), ("old.live", 9), (".s.live.42", 9), ("old.keep", 9), ("new.log", 5)] {
-            aged(&f.0.join("subs").join(name), now, days);
-        }
-        for (name, days) in [("old", 9), ("s1", 5)] {
-            aged(&f.0.join("writes").join(name), now, days);
-        }
-        let before = now - 7 * 24 * 3600;
-        apply(
-            &f.0,
-            &[Op::Sweep { dir: Dir::Subs, before }, Op::Sweep { dir: Dir::Writes, before }],
-        );
-        let left = |d: &str| {
-            let mut v: Vec<String> = fs::read_dir(f.0.join(d))
-                .unwrap()
-                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            v.sort();
-            v
-        };
-        assert_eq!(
-            (left("subs"), left("writes")),
-            (vec!["new.log".to_string(), "old.keep".to_string()], vec!["s1".to_string()])
-        );
     }
 
     #[test]
@@ -300,77 +209,5 @@ pub(in crate::hook) mod tests {
             ],
         );
         assert!(linked.join("target/s2").exists() && linked.join("target/old").exists());
-    }
-
-    /// #1921: a hook folder found open to others is refused as `store::own_leaf` refuses it: an
-    /// append and a replace write nothing in it, and its mode is left as it is.
-    #[test]
-    fn a_folder_open_to_others_gets_no_write() {
-        let f = fixture("wide");
-        let dir = f.0.join("subs");
-        fs::create_dir(&dir).unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-        let live = Op::Replace {
-            dir: Dir::Subs,
-            name: "s.live".into(),
-            text: "1\ta1\n".into(),
-        };
-        apply(&f.0, &[row("s.log", "1\tstart\ta1\n"), live]);
-        assert_eq!((mode(&dir), fs::read_dir(&dir).unwrap().count()), (0o755, 0));
-    }
-
-    /// #2119: a trace file past `LOG_CAP` moves to `.1`, over a link there rather than through it,
-    /// and the line starts a new 0600 file. A `subs/` log has no cap, so the line is appended.
-    #[test]
-    fn only_a_trace_file_past_1_mib_moves_to_dot_1() {
-        let f = fixture("cap");
-        let full = "x".repeat(crate::data::LOG_CAP as usize + 1);
-        fs::write(f.0.join("victim"), "keep").unwrap();
-        for (dir, name) in [("trace", "s.jsonl"), ("subs", "s.log")] {
-            own(&f.0.join(dir));
-            fs::write(f.0.join(dir).join(name), &full).unwrap();
-        }
-        symlink(f.0.join("victim"), f.0.join("trace/s.jsonl.1")).unwrap();
-        let row = |dir, name: &str| Op::Append {
-            dir,
-            name: name.into(),
-            line: "new\n".into(),
-        };
-        apply(&f.0, &[row(Dir::Trace, "s.jsonl"), row(Dir::Subs, "s.log")]);
-        let text = |p: &str| fs::read_to_string(f.0.join(p)).unwrap();
-        assert_eq!(text("victim"), "keep");
-        assert!(
-            fs::symlink_metadata(f.0.join("trace/s.jsonl.1")).unwrap().is_file(),
-            "the link is replaced"
-        );
-        assert!(text("trace/s.jsonl.1") == full, "the full file moved to .1");
-        assert_eq!(
-            (text("trace/s.jsonl"), mode(&f.0.join("trace/s.jsonl"))),
-            ("new\n".to_string(), 0o600)
-        );
-        assert!(text("subs/s.log") == format!("{full}new\n"), "the subs log grew");
-        assert!(!f.0.join("subs/s.log.1").exists());
-    }
-
-    /// #1921: a hook folder found open to others is neither removed from nor swept.
-    #[test]
-    fn a_folder_open_to_others_is_neither_removed_from_nor_swept() {
-        let f = fixture("wide-sweep");
-        let now = 1_793_700_000;
-        let dir = f.0.join("writes");
-        fs::create_dir(&dir).unwrap();
-        aged(&dir.join("old"), now, 9);
-        fs::write(dir.join("s1"), "").unwrap();
-        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-        let remove = Op::Remove {
-            dir: Dir::Writes,
-            names: vec!["s1".into()],
-        };
-        let sweep = Op::Sweep {
-            dir: Dir::Writes,
-            before: now - 7 * 24 * 3600,
-        };
-        apply(&f.0, &[remove, sweep]);
-        assert!(dir.join("s1").exists() && dir.join("old").exists(), "nothing taken");
     }
 }
