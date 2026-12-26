@@ -125,6 +125,23 @@ a message, a corrected text, and the prompt an Explain or an ask offers for the
 agent. It is kept once it is on screen, also when you only read it and close the
 panel. An Explain's or an ask's answer itself is not kept.
 
+**The History tile on Home** lists them. It sits before Close, whose number is
+one higher for it. Pins come first, then this project's entries, newest first,
+and `^E` adds the other projects' and takes them away. A project is a repo with
+all its worktrees. Where the pane or the entry has none, it is the folder.
+
+- Letters filter: an entry stays when any of its text, or its project's name,
+  holds what you typed.
+- `Tab` reads the whole entry: the request, each question with your answer, and
+  the text. On a wide screen the list shows its first lines beside it.
+- `Enter` opens it as when it was written, so `i`, `s`, `x` and `c` insert, send,
+  copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
+  pane the panel was opened on, also for an entry of another project.
+- `c`, `i` and `s` on it would lose a draft you typed into Compose and did not
+  send. The first press says so, and a second goes on.
+- An entry that cannot be read is listed as `cannot be read`, in every project,
+  and says why beside the list and on `Enter`.
+
 **Secrets are kept as written.** A password or a token in your request, your
 answers or the text is in the file as it is. Only the screen is redacted, before
 a call, and the screen is not in the file.
@@ -164,8 +181,8 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `text` | the text |
 | `steps` | the steps of a steps result, or `null` |
 
-A file named `<time in ms>-<process id>.pin.json` is never deleted by the count
-and does not count.
+A file named `<time in ms>-<process id>.pin.json` is a pinned entry: the count
+never deletes it and leaves it out.
 
 The board, `prefix + w`, is in [docs/board.md](board.md). The panel's prompts and its eval
 rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker in
@@ -925,7 +942,7 @@ In tablet mode:
   the card's remedy, a larger window or a rotation, needs no tap.
 - **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
-  a fixed height: Home on a Claude Code pane (5 tiles) needs 21 rows, so a
+  a fixed height: Home on a Claude Code pane (6 tiles) needs 24 rows, so a
   80x24 popup gets tall tiles and a 40x20 phone in portrait does not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
