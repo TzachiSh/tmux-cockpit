@@ -143,14 +143,14 @@ fn a_save_that_cannot_be_written_leaves_the_good_save_whole() {
     assert_eq!(list.lines().count(), 1, "{list}");
 }
 
-/// `<projects>/<slug>`: Claude Code's folder for a session started in `cwd`, every byte outside
-/// `[A-Za-z0-9-]` a `-` (the rule `data::transcript` reads by).
+/// `<projects>/<slug>`: Claude Code's folder for a session started in `cwd`, an ASCII path here,
+/// every character outside `[A-Za-z0-9]` a `-` (the rule `data::transcript` reads by).
 fn transcript(account: &Path, cwd: &Path) -> PathBuf {
     let slug: String = cwd
         .display()
         .to_string()
-        .bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b == b'-' { b as char } else { '-' })
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
     account.join("projects").join(slug).join(format!("{ID}.jsonl"))
 }
