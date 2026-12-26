@@ -2319,7 +2319,7 @@ GH=$(mktmpd); GHM="$GH/marker"
 # The marker is the whole signal, so a plant never reads stdin (#214): git hands
 # core.fsmonitor, textconv and the diff commands its caller's stdin, and a bare
 # cat there blocked forever whenever that was an open terminal or socket.
-for h in fsmon textconv dcmd extdiff clean proc gpg pager; do
+for h in fsmon textconv dcmd extdiff clean proc gpg pager cfghook; do
     printf '#!/bin/sh\nm=${GH_MARK:-%s}\necho %s >> "$m"\ncat </dev/null\n' "$(tq "$GHM")" "$h" > "$GH/$h"
     chmod +x "$GH/$h"
 done
@@ -2343,6 +2343,28 @@ case "$(cat "$GHM" 2>/dev/null)" in *fsmon*) ok "the planted config fires under 
 rm -f "$GHM"
 tdiff "$GH/r" </dev/null >/dev/null 2>&1
 is "and nothing it names runs under tree_diff" "" "$(cat "$GHM" 2>/dev/null)"
+# #2895: from git 2.54 a repo's config can name a hook as well, which core.hooksPath does not
+# cover. One on post-index-change, which a review's writes to its index copy fire. The control
+# is plain git's add on an index copy, with core.hooksPath=/dev/null. An older git has no such
+# hooks, so there the rows skip. The revdiff rows below run with this hook in the config too.
+ghv=$(git version); ghv=${ghv#git version }; ghm=${ghv#*.}
+if [ "${ghv%%.*}" -lt 2 ] || { [ "${ghv%%.*}" -eq 2 ] && [ "${ghm%%.*}" -lt 54 ]; }; then
+    skip_ "#2895: a hook the repo's config names does not run under tree_diff (git $ghv has no such hooks)"
+else
+    git -C "$GH/r" config hook.evil.command "$(tq "$GH/cfghook")" &&
+        git -C "$GH/r" config hook.evil.event post-index-change
+    rm -f "$GHM"; cp "$GH/r/.git/index" "$GH/idx"
+    GIT_INDEX_FILE="$GH/idx" git -C "$GH/r" -c core.hooksPath=/dev/null add -A </dev/null >/dev/null 2>&1
+    case "$(cat "$GHM" 2>/dev/null)" in
+        *cfghook*) ok "#2895: a hook the repo's config names fires under plain git, core.hooksPath=/dev/null or not" ;;
+        *) bad "#2895: a hook the repo's config names fires under plain git, core.hooksPath=/dev/null or not" \
+               "cfghook in the marker" "$(cat "$GHM" 2>/dev/null)" ;;
+    esac
+    rm -f "$GHM"
+    tdiff "$GH/r" </dev/null >/dev/null 2>&1
+    is "#2895: and it does not run under tree_diff" "" "$(cat "$GHM" 2>/dev/null)"
+fi
+unset ghv ghm
 # #2887: revdiff runs its own git, so the review puts scripts/revdiff-git/git first on its PATH,
 # which runs each through git(). The real revdiff in a private pane, on the repo above with a
 # smudge filter and a post-index-change hook added, an embedded repo committed as a gitlink with a
@@ -5586,7 +5608,7 @@ chmod +x "$CRD/self/git"
 cr_repo gs
 cr_out=$( ( PATH="$CRD/self:$PATH"; . "$DIR/scripts/lib/git.sh"; git -C "$CRD/gs" diff > /dev/null; echo "rc=$?" ) 2>&1)
 is "#2538: git.sh on a config read that fails runs no filter and refuses" \
-   "absent|git.sh: refusing: git config could not read the filter drivers (rc 137)|rc=1" \
+   "absent|git.sh: refusing: git config could not read the repo's config (rc 137)|rc=1" \
    "$([ -e "$CRD/gs.ran" ] && echo ran || echo absent)|$(printf '%s\n' "$cr_out" | paste -sd'|')"
 unset CRD cr_out
 unset -f cr_repo

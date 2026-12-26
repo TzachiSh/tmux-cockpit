@@ -8,7 +8,7 @@
 # shellcheck source=bound.sh
 . "${BASH_SOURCE[0]%/*}/bound.sh" || return 1
 
-# Every git git() runs, the filter-driver read before it too, stops at a bound: GIT_BOUND
+# Every git git() runs, the config read before it too, stops at a bound: GIT_BOUND
 # seconds, GIT_BOUND_TREE for the review's reads of the whole tree, and GIT_BOUND_WORKTREE for
 # the worktree hooks' add and remove, which check a tree out or delete one. Past the bound git()
 # says so on stderr and returns 124. With no timeout on PATH it runs no git, says BOUND_MISS and
@@ -97,11 +97,11 @@ git() {
             # driver is no filter; required=false keeps that legal. A name with `=`
             # cannot be blanked (git splits -c at the first `=`), so it is refused.
             # Cached for the shell's lifetime per dir, which assumes a single -C. The read
-            # lists every config name and keeps the filter ones, so git config exits 0 with
-            # drivers or with none. A read by pattern exits 1 with none, and 1 is also what
-            # bound gives when timeout itself failed, which then read as no drivers (#2910).
-            # Any end but 0, or no rc record (the substitution killed), leaves the drivers
-            # unknown, so it refuses (#2538). The rc rides in the stream, as bash 4 has no
+            # lists every config name and keeps the filter and the hook ones, so git config
+            # exits 0 with names or with none. A read by pattern exits 1 with none, and 1 is also
+            # what bound gives when timeout itself failed, which then read as none (#2910).
+            # Any end but 0, or no rc record (the substitution killed), leaves the drivers and
+            # the hooks unknown, so it refuses (#2538). The rc rides in the stream, as bash 4 has no
             # wait for a process substitution.
             # A -C dir that is not empty and no directory holds no config to plant a driver, and
             # git fails on it before it reads one: nothing to blank, and the git below says why
@@ -167,11 +167,11 @@ git() {
                     124|125)
                         unset _git_dir   # read again next time
                         git_why "$_git_rc" config
-                        echo "git.sh: refusing: $REPLY, reading the filter drivers" >&2
+                        echo "git.sh: refusing: $REPLY, reading the repo's config" >&2
                         return "$_git_rc" ;;
                     *)
                         unset _git_dir   # read again next time, -C "" too
-                        echo "git.sh: refusing: git config could not read the filter drivers (rc ${_git_rc:-none})" >&2
+                        echo "git.sh: refusing: git config could not read the repo's config (rc ${_git_rc:-none})" >&2
                         return 1 ;;
                 esac
                 hk=(${_git_hk[@]+"${_git_hk[@]}"})
@@ -228,7 +228,7 @@ GIT_REFUSAL_NOICONV="cockpit: refusing this repo: a git filter driver name is no
 GIT_REFUSAL_HOOK_EQ="cockpit: refusing this repo: a git hook name contains '=' (see #2895)"
 GIT_REFUSAL_HOOK_UTF8="cockpit: refusing this repo: a git hook name is not valid UTF-8 (see #2895)"
 GIT_REFUSAL_HOOK_NOICONV="cockpit: refusing this repo: a git hook name is not plain ASCII, and no iconv is on PATH to check it (see #2895)"
-GIT_REFUSAL_READ="cockpit: refusing this repo: git config could not read its filter drivers (see #2910)"
+GIT_REFUSAL_READ="cockpit: refusing this repo: git config could not read its config (see #2910)"
 git_refused() {                # <dir>: 0 when git() would refuse that dir, 1 when not, and
     local rc                    # git()'s 124 or 125 when the filter read could not tell
     unset _git_dir              # read the drivers now, not from an earlier review (#2887)
