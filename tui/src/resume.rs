@@ -408,9 +408,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     if let Some(why) = crate::layout::restore::folder_reason(&folder, false) {
         return Err(refused(&why).into());
     }
-    if !data::transcript::transcript_in(&dir, &id, &folder).is_some_and(|t| t.is_file()) {
-        return Err(refused(&format!("no transcript of {} for {folder}", short(&id))).into());
-    }
+    crate::layout::restore::resumable(&dir, &id, &folder).map_err(|why| refused(&why))?;
     let flags = Ok(resumed.args);
     crate::layout::restore::check_flags(&flags).map_err(|why| refused(&why))?;
     let left_out = resumed.left_out;

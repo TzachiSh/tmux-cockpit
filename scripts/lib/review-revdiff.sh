@@ -127,8 +127,8 @@ review_loop() {
             exit 125
         fi
         if git_why "$frc" config; then
-            say_to "$REVIEW_CLIENT" "cockpit: $REPLY, reading the filter drivers in $dir"
-            printf '%s, reading the filter drivers in %s\n' "$REPLY" "$dir" > "${store%/*}/revdiff.err"
+            say_to "$REVIEW_CLIENT" "cockpit: $REPLY, reading the repo's config in $dir"
+            printf "%s, reading the repo's config in %s\\n" "$REPLY" "$dir" > "${store%/*}/revdiff.err"
             [ -s "$store" ] || drop_store "$store"
             exit 124
         fi
