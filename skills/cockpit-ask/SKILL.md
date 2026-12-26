@@ -10,8 +10,9 @@ Never put them in the label. Copy the forms exactly: lower case, one space after
 - `[risk: low]`, `[risk: medium]` or `[risk: high]`: the harm if picking it goes wrong.
 - `[undo: yes]` or `[undo: no]`: whether it can be undone afterwards.
 - `[qty: <name> <number><unit>]`: a number to compare the options by, no space before the unit.
-  Give it on every option or on none, with the same name and unit. The name and unit are lower
-  case, and the unit is letters or `%`. The popup then draws bars.
+  Give it on every option or on none, with the same name and unit. The name is one word, as in
+  `build-time`, and the number is digits with an optional decimal part, no comma. The name and
+  unit are lower case, and the unit is letters or `%`. The popup then draws bars.
 
 Tag only what you know and leave out the rest. A `rec` option that is `[risk: high]` or
 `[undo: no]` gets no star, so never soften those two to win one. Give each tag once. There is no

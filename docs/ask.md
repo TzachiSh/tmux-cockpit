@@ -56,7 +56,7 @@ spaces:
   tag, and everything before that point stays description text. So a malformed or unknown tag
   is shown as text, and nothing is guessed.
 - The last copy of a tag given twice counts. The parse stops at the one before it, which stays
-  text.
+  text. A `[qty: ...]` group never stops the parse: the last well-formed one counts.
 - There is no tag for the easiest option. The agent can say so in the `rec` reason.
 - The forms are strict. Names are in lower case, with exactly one space after the colon. Each
   tag follows a space or a line break, or starts the description. A `qty` is
