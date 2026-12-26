@@ -304,8 +304,8 @@ fn pane_fate(
                 Ok(dir) => dir,
                 Err(why) => return fail(why),
             };
-            if !crate::data::transcript::transcript_in(&dir, id, &folder).is_some_and(|f| f.is_file()) {
-                return fail(format!("no transcript of {} for {folder}", short(id)));
+            if let Err(why) = resumable(&dir, id, &folder) {
+                return fail(why);
             }
             if let Err(why) = check_flags(flags) {
                 return fail(why);
@@ -403,6 +403,21 @@ fn settings_mode(settings: &str) -> Result<(), String> {
         Some(Some(super::BYPASS)) => Err("it turns on bypassPermissions".into()),
         Some(Some(_)) => Err("its defaultMode is not default or manual".into()),
         Some(None) => Err("its defaultMode is no mode name".into()),
+    }
+}
+
+/// Why `claude --resume <id>` started in `folder` under the account `cfg` would find no
+/// session, in the words a restore and a restart refuse with
+/// ([`crate::data::transcript::resume_finds`]).
+pub(crate) fn resumable(cfg: &Path, id: &str, folder: &str) -> Result<(), String> {
+    use crate::data::transcript::Resume;
+    match crate::data::transcript::resume_finds(cfg, id, folder) {
+        Resume::Found => Ok(()),
+        Resume::Missing => Err(format!("no transcript of {} for {folder}", short(id))),
+        Resume::Several => Err(format!(
+            "more than one project folder holds a transcript of {}, and cockpit cannot tell which one claude --resume takes",
+            short(id)
+        )),
     }
 }
 
