@@ -255,9 +255,10 @@ deliver() {                   # <client> <pane> <store> [root]
     # again, up to three reads in all. A third cut cannot be checked, as a failed read cannot.
     # The mark is read as n or as q and its value: a bare name in #{?} is looked up, never expanded,
     # so only an unset mark gives n, and a cut that drops the value cannot pass as no mark.
-    # -u, as tm's name_tmux reads: a client outside tmux in a locale that is not UTF-8 gets each
-    # control character of an answer as _ (tmux 3.8 server-client.c:3243-3250, utf8.c:877-880), the
-    # \037 too, so no row would end whole. -u marks the client UTF-8 (tmux.c:478-479), as TMUX does.
+    # -u, as lib/pane.sh's name_tmux reads: a client outside tmux in a locale that is not UTF-8
+    # gets each control character of an answer as _ (tmux 3.8 server-client.c:3243-3250,
+    # utf8.c:877-880), the \037 too, so no row would end whole. -u marks the client UTF-8
+    # (tmux.c:478-479), as TMUX does.
     local seen opt failed='' b why='' tries=0 us=$'\037'
     local mark="o:#{?@cockpit_review_queued,q#{@cockpit_review_queued},n}$us#{pid}"
     while :; do

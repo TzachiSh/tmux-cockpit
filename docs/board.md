@@ -1187,6 +1187,7 @@ pane id is the action's, compares the window id with the window the pane is in
 now, and kills the pane in the same tmux call. It refuses with a `✕` note if
 the pane moved to another window, if the file is missing, empty, names another
 pane, is a bare `@<digits>` (an older binary's, whose confirm promised the
-window) or a symlink, or if the pane is gone. The `✓` note and the log carry
+window) or a symlink, if the pane is gone, or if tmux failed to read the pane or cut its
+answer three times, each with a reason of its own (#2933). The `✓` note and the log carry
 the pane and the `session:index` and name of its window.
 The board's key for it is `x`, one of its extra actions (#228).
