@@ -1316,7 +1316,7 @@ pub(crate) enum Unswitched {
     Unsure(String),
     /// #2673: auto mode's restart the draft gate left, or #2838's hold for a background command its
     /// claude may still run, or a pane whose shell holds another agent or that has no loaded mark (#2975), why, and the claude of the spent mark, which [`auto_move`] writes: the
-    /// draft gate's [`spent_claude`], or the claude the hold read from [`claude_named`].
+    /// draft gate's [`spent_claude`], or for the hold the claude the switch read.
     Left(String, Option<String>),
 }
 
