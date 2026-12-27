@@ -3973,6 +3973,32 @@ aswcut="$aswh/.claude/projects/-w/s1.jsonl"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
     "$(asw_hand '1 7:7')"
+# #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
+# asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
+# run-shell so: takes it, exits 0 and starts nothing. The pane idle on 3 is still restarted, by one
+# run, and no edge is left.
+printf '%s\n' '#!/bin/sh' "case \" \$* \" in *' run-shell '*) [ -e $(tq "$aswd/lost") ] || { : > $(tq "$aswd/lost"); exit 0; } ;; esac" \
+    "exec $(tq "$TMUX_REAL") -L $ASW \"\$@\"" > "$aswd/lose-tmux"
+printf '%s\n' '#!/bin/sh' "echo start >> $(tq "$aswd/starts")" \
+    "export HOME=$(tq "$aswh") XDG_STATE_HOME=$(tq "$aswd/state") COCKPIT_LOG=$(tq "$aswd/log")" \
+    "export COCKPIT_CLAUDE=$(tq "$aswd/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")" \
+    "exec $(tq "$DIR/scripts/agent-state") \"\$@\"" > "$aswd/state-cmd"
+chmod +x "$aswd/lose-tmux" "$aswd/state-cmd"
+asw_mark '0 7:7'
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
+    set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
+    set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
+rm -f "$aswd/state/tmux-cockpit/accounts/3"
+aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+feed "$aswp $(( $(date +%s) / 60 * 60 ))_100_$(( $(date +%s) + 3600 ))_-_-"$'\n' \
+    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
+        TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
+        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" acct-note >/dev/null 2>&1
+until_file "$aswd/log" '*moved from 3 to main*'
+is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
+    "lost|restarted|1 start|none kept" \
+    "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start|$(
+        ls "$aswd/state/tmux-cockpit/accounts" | grep -F .due || echo none) kept"
 end_block "$aswd" -L "$ASW"
 unset -f asw_run asw_draft asw_mark asw_kept asw_hand
 fi
