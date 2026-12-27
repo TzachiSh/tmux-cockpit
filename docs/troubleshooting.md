@@ -159,6 +159,25 @@ stuck that hook waits for the drive, up to Claude Code's own hook timeout
 the binary cannot write the line after the client's message, which `hook_run`
 shows once the binary has ended.
 
+## tmux 3.8 can crash
+
+**The tmux server is gone, with every session, after a menu was open.**
+tmux 3.8 can crash when a pane ends while a menu is open on it and its window stays (#2995).
+Every session on that server ends, with every agent and shell in it. The menu can be
+cockpit's (`prefix a`, a tap on `≡`) or tmux's own right-click menu. The menu keeps drawing with
+the pane that is gone, so whether it crashes is chance. 3.8a has tmux's fix: its CHANGES names
+"a crash when redrawing a menu after its target pane or session has been destroyed".
+
+To fix it, run `bootstrap.sh`, which builds 3.8a, then save the layout and restart the tmux
+server. A running server stays on its old version until it ends:
+`tmux display-message -p '#{version}'` prints the one that runs. Until then, close a menu before
+the program in its pane ends.
+
+On 3.8 cockpit loads and warns on the status line, once in a server's life: 15 seconds after the
+first attach, or after a reload with a client attached. It stays 10 seconds or until a key. While
+a window needs you it is not shown, and the next session change or reload tries again. The doctor
+has it on its `tmux` row each time.
+
 ## A busy tmux server
 
 **A busy or paused tmux server misreads a test or a value.**

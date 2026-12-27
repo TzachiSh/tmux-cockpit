@@ -514,8 +514,10 @@ runs no timed save, and the row warns, naming the value.
 
 cockpit runs on Linux only.
 
-- **tmux >= 3.8**. Below it the plugin says so and binds nothing. `bootstrap.sh`
-  builds 3.8 into `~/.local/bin` when the distro's tmux is older, from the
+- **tmux >= 3.8**, and 3.8a is better. Below 3.8 the plugin says so and binds nothing.
+  On 3.8 it loads and warns, since a menu can crash that tmux
+  ([troubleshooting](troubleshooting.md#tmux-38-can-crash), #2995). `bootstrap.sh`
+  builds 3.8a into `~/.local/bin` when the distro's tmux is older, from the
   release tarball checked against a sha256 kept in the script (#1465). It first
   installs the build's packages with sudo, and when that fails it points to
   `--no-sudo`. Where sudo cannot run, with no terminal for its password or no

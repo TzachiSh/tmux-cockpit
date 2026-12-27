@@ -168,8 +168,10 @@ if [ "$check" -eq 1 ]; then
     # Graded as cockpit.tmux grades it: next-3.9 is 3.9, a bare word (master) is ok.
     tmux_old=0
     vnum_ge "$v" 3.8 || tmux_old=1
-    if [ -z "$v" ]; then row fail tmux 'not found' 'bootstrap.sh builds tmux 3.8'
-    elif [ "$tmux_old" = 1 ]; then row fail tmux "$v" 'bootstrap.sh builds tmux 3.8'
+    if [ -z "$v" ]; then row fail tmux 'not found' 'bootstrap.sh builds tmux 3.8a'
+    elif [ "$tmux_old" = 1 ]; then row fail tmux "$v" 'bootstrap.sh builds tmux 3.8a'
+    elif ! vnum_ge "$v" 3.8a; then
+        row warn tmux "$v" 'a pane that ends while its menu is open can crash tmux 3.8, with every session; bootstrap.sh builds 3.8a, which fixes it'
     else row ok tmux "$v"
     fi
 

@@ -2535,7 +2535,7 @@ echo "== bootstrap.sh's tmux build refuses a tarball off its pin and configures 
 # fails. The third field counts make, cc and gcc calls.
 # pin: the real script. The tarball is off the pin, so the build says so
 # and configures nothing, and no "TLS only" note is left (#1465).
-bt_v=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*\).*/\1/p' "$DIR/bootstrap.sh")
+bt_v=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*[a-z]*\).*/\1/p' "$DIR/bootstrap.sh")
 bt_run() {      # tmux pin <check> -> "<mark>,<FAIL>,<TLS only>|<FAIL>|<cc>"
     local o k c what='the tmux build' t b=$DIR/bootstrap.sh
     o=$(mktmpd); bs_box "$o"; mkdir -p "$o/cwd" "$o/rel"
@@ -2575,7 +2575,7 @@ if ! command -v sha256sum >/dev/null 2>&1; then skip_ "bootstrap.sh --no-sudo (n
 else
 ns_le=$(sed -n 's/^LIBEVENT_V=//p' "$DIR/bootstrap.sh")
 ns_nc=$(sed -n 's/^NCURSES_V=//p' "$DIR/bootstrap.sh")
-ns_tv=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*\).*/\1/p' "$DIR/bootstrap.sh")
+ns_tv=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*[a-z]*\).*/\1/p' "$DIR/bootstrap.sh")
 ns_box() {                    # <dir> <real|libevent>: the box, and which pins match
     local o=$1 d
     bs_box "$o" || return 1

@@ -791,6 +791,29 @@ if [ -n "$load_hint" ]; then
     fi
 fi
 
+# tmux 3.8 reads freed memory when a pane ends while a menu is open on it, and can crash (#2995).
+# cockpit loads on it all the same, and says so once in a server's life. It is not a load hint:
+# one load shows one of those, and the reload key shows it again each time. It waits 15 s, so the
+# load hint and "config reloaded" are read first. It covers the status line for 10 s or until a
+# key, so it is not shown while a window needs you: the hook stays, and the next session change or
+# reload tries again. A cut test (docs/troubleshooting.md) reads "" and shows nothing either. The
+# mark is set twice with -q, so a cut on its name ends one copy, and the hook goes last. The
+# version is the server's own: after an upgrade tmux -V is the new one, and the old server runs on.
+tw_hook='client-session-changed[11]'
+tmux set-hook -gu "$tw_hook"
+tmux set-option -gu @cockpit_tmux_warn
+if ! vnum_ge "$(tmux display-message -p '#{version}')" 3.8a && \
+   [ -z "$(tmux show-option -gqv @cockpit_tmux_warned)" ]; then
+    tw_ok='#{?#{@cockpit_tmux_warned},,#{?#{S:#{W:#{?#{==:#{@cockpit_win_state},needs-input},x,}}},,1}}'
+    tw_text='tmux 3.8 can crash, and end every session, when a pane ends while its menu is open.'
+    tmux set-option -g @cockpit_tmux_warn "if-shell -F '$tw_ok' { \
+display-message -d 10000 '$tw_text 3.8a fixes it: run bootstrap.sh, then restart tmux' ; \
+set-option -gq @cockpit_tmux_warned 1 ; set-option -gq @cockpit_tmux_warned 1 ; \
+set-hook -gu '$tw_hook' }"
+    tmux set-hook -g "$tw_hook" "run-shell -b -d 15 -C '#{@cockpit_tmux_warn}'"
+    [ -z "$lh_clients" ] || tmux run-shell -b -d 15 -C '#{@cockpit_tmux_warn}'
+fi
+
 # The restore decision (#1691 task 6), which the automatic saves are to wait for: a save made
 # while the server is still empty must not become the newest one. A load makes it at once when
 # `layout pinned` names no save, or when a client is on a session

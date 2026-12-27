@@ -18,12 +18,13 @@ me=${BASH_SOURCE[0]}; case $me in (*/*) ;; (*) me=./$me ;; esac
         case $t in (/*) me=$t ;; (*) me=${me%/*}/$t ;; esac; done; printf %s "$me")
 DIR="$(cd -P "$(dirname "$me")" && pwd)"
 
-TMUX_FLOOR_MAJ=3 TMUX_FLOOR_MIN=8 TMUX_BUILD=3.8
+# cockpit loads on tmux 3.8 and warns: a menu can crash it, and 3.8a has the fix (#2995).
+TMUX_BUILD=3.8a
 # None of the three tarballs the build fetches comes with a published sha256, so each pin is
-# the sha256 of its release tarball. tmux's matches Homebrew's formula, and Fedora's sources
-# file as sha512 (#1465). --no-sudo builds the other two into tmux, and theirs are of the
+# the sha256 of its release tarball. tmux's matches Homebrew's formula and the digest
+# GitHub lists for the release's file (#2995). --no-sudo builds the other two into tmux, and theirs are of the
 # tarballs whose signatures verified (#189).
-TMUX_SHA256=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+TMUX_SHA256=fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9
 LIBEVENT_V=2.1.12-stable
 LIBEVENT_SHA256=92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb
 NCURSES_V=6.5
@@ -82,10 +83,6 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # plugins when an XDG tmux.conf is there, else ~/.tmux/plugins. A folder picked any other way
 # left tpm installing a second copy in its own (#1310).
 cockpit_conf_tpm_where; PLUGINS=$cockpit_tpm_dir
-ver_ge() {  # ver_ge <have> <maj> <min>
-    local v=${1#tmux }; v=${v#v}                      # v1.13.0-abc1234-date: x.y.z leads
-    vnum_ge "$v" "$2.$3"                              # next-3.9 is 3.9; no number: modern
-}
 
 # ---------------------------------------------------------------- packages ---
 # An unknown package manager is not an error: the user installs the missing tools by hand.
@@ -225,10 +222,10 @@ build_tmux() {
 step "tmux version"
 v=$(tmux -V 2>/dev/null)
 note "found  ${v:-no tmux}"
-if [ -n "$v" ] && ver_ge "$v" "$TMUX_FLOOR_MAJ" "$TMUX_FLOOR_MIN"; then :
+if [ -n "$v" ] && vnum_ge "${v#tmux }" "$TMUX_BUILD"; then :
 elif [ "$PKG" = brew ]; then
     run "upgrade tmux" brew upgrade tmux
-elif ask "tmux-cockpit needs tmux $TMUX_BUILD; build it into ~/.local/bin?" y &&
+elif ask "build tmux $TMUX_BUILD into ~/.local/bin?" y &&
      in_own_tmpdir 'the tmux build' build_tmux; then
     case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) note "add ~/.local/bin to PATH, before /usr/bin" ;; esac
     hash -r
@@ -435,8 +432,8 @@ REVDIFF=1.13.0
 step "revdiff"
 rv_have=$(revdiff --version 2>/dev/null); rv_have=${rv_have#version: }; rv_have=${rv_have%% *}
 BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
-# ver_ge calls an unparseable word ("unknown", "dev") modern, so those are left alone too.
-if [ -n "$rv_have" ] && ver_ge "$rv_have" 1 13; then
+# vnum_ge calls an unparseable word ("unknown", "dev") modern, so those are left alone too.
+if [ -n "$rv_have" ] && vnum_ge "$rv_have" 1.13; then
     note "revdiff $rv_have already present"
 else
     case "$(uname -s)/$(uname -m)" in
