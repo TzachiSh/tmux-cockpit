@@ -8,7 +8,7 @@
 mod tick;
 
 use crate::branch::{fesc, semi_esc};
-use crate::data::agents::all_digits;
+use crate::data::agents::{E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_JSON, all_digits};
 use crate::data::{global_option, listing_why, pane_listing, tmux_said, tmux_set, tmux_write_said};
 use crate::msg::sh_quote;
 use crate::out;
@@ -197,11 +197,6 @@ const E_PANES: &str = "tmux gave the poller no panes";
 /// made ([`Poller::run`]). The start's job writes E_LIB and E_LOG, and no poller runs then.
 const OWN_ERRS: [&str; 7] = [E_WAKE, E_PID, E_CLAIM, E_HELD, E_PANES, E_LIB, E_LOG];
 /// The read errors a tick takes on and takes back ([`tick`]).
-const E_CLAUDE: &str = "no claude on PATH";
-/// As E_CLAUDE, when `COCKPIT_CLAUDE` names the claude to run (#1212).
-const E_CLAUDE_SET: &str = "COCKPIT_CLAUDE names no program";
-const E_FAIL: &str = "claude agents failed";
-const E_JSON: &str = "claude agents gave unreadable json";
 const E_CAP: &str = "tmux could not read the claude panes' screens";
 /// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372), or came back cut by tmux's
 /// format time limit at each of its reads (#2700): that tick ends, and the poller stays and lists
