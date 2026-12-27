@@ -409,3 +409,38 @@ fn text_typed_after_the_question_leaves_the_pane_through_the_draft_gate() {
     // #2671: the mark rides the gated respawn, so a pane left as it is gets none
     assert_eq!(r.tmux(&["show-options", "-pqv", "-t", &p, "@cockpit_restarted"]), "", "no mark");
 }
+
+/// #3009: the plugin's format `@cockpit_lent` and `data::lent` are one rule: for each saved command
+/// tmux and Rust give the same answer.
+#[test]
+fn the_format_and_the_board_agree_on_whose_state_a_pane_holds() {
+    let Some(r) = Rig::start("lent") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let conf = include_str!("../../scripts/lib/statusbar.conf");
+    let line = conf.lines().find_map(|l| l.strip_prefix("set -g @cockpit_lent \"")).unwrap();
+    r.tmux(&["set-option", "-g", "@cockpit_lent", line.strip_suffix('"').unwrap()]);
+    fake::settle(&r.sock, "t:", "sleep", &["sleep", "300"]);
+    let sets = [
+        ("", "", "0"),
+        ("1:2", "", "0"),
+        ("1:2", "sleep", "0"),
+        ("sandbox:1:2", "sleep", "0"),
+        ("sandbox:1:2", "", "1"),
+        ("", "claude", "1"),
+        ("1:2", "Sleep", "1"),
+        ("1:2", "a,b}#{pid}", "1"),
+    ];
+    for (named, stored, lent) in sets {
+        r.tmux(&["set-option", "-p", "-t", "t:", "@cockpit_claude_pid", named]);
+        r.tmux(&["set-option", "-p", "-t", "t:", "@cockpit_agent_cmd", stored]);
+        let said = r.tmux(&["display-message", "-p", "-t", "t:", "#{E:@cockpit_lent}"]);
+        assert_eq!(said, lent, "tmux on {named:?} and {stored:?}");
+        assert_eq!(
+            cockpit_tui::data::lent(named, stored, "sleep"),
+            lent == "1",
+            "Rust on {named:?} and {stored:?}"
+        );
+    }
+}

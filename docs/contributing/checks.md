@@ -23,6 +23,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
 | 1 | Panel text reaches only its own pane | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
+| 1 | Another agent in front of a stopped claude gets its own review, and the claude's stays queued | `#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued` | tests/run.sh |
 | 1 | A queued review is handed over once, at the next Stop | `review-gate plugin: a queued review is the Stop's whole additionalContext` | tests/run.sh |
 | 1 | Each delivered batch stays in delivered.md until the next approve | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 1 | A delivery cut on the older review's queue mark is handed over once | `a review delivery cut on the older review's queue mark delivers once, never handed over twice (#2774)` | tests/run.sh |
@@ -133,6 +134,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
 | 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |
+| 7 | The bar and the board tell by one rule whose state a pane holds | `the_format_and_the_board_agree_on_whose_state_a_pane_holds` | tui/tests/resume.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves needs-you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 7 | A pane is not held on running after its background shells were stopped in /tasks | none yet |  |

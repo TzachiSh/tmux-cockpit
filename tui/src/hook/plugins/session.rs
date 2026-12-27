@@ -65,10 +65,15 @@ impl Plugin for Session {
         // then. A Stop or a folder change can end late, with another agent in front, and stores the
         // command only where none is. Nothing stores it with no claude named, for a claude the host
         // sees behind, or for one that another agent runs, by that agent's name.
-        let named = seen.claude.as_ref().map_or(!had.pid.is_empty(), Option::is_some);
+        // In a sandbox the claude's pid may be another process's in this /proc, so it is not asked.
+        let named = seen
+            .claude
+            .as_ref()
+            .map_or(Some(&had.pid), Option::as_ref)
+            .filter(|m| !m.is_empty());
         let front = matches!(ev.body, Body::SessionStart(_) | Body::UserPromptSubmit(_)) || had.stored.is_empty();
-        let behind = || cx.claude_pid.is_some_and(|p| crate::data::in_front(p) == Some(false));
-        if named && front && !had.cmd.is_empty() && !crate::data::other_agent(&had.cmd) && !behind() {
+        let behind = |m: &str| !crate::data::agents::sandboxed(m) && cx.claude_pid.is_some_and(|p| crate::data::in_front(p) == Some(false));
+        if front && !had.cmd.is_empty() && !crate::data::other_agent(&had.cmd) && named.is_some_and(|m| !behind(m)) {
             seen.cmd = Some(had.cmd.clone());
         }
         let folder = |d: &str| crate::data::folder_name(d, seen.tp.as_deref());

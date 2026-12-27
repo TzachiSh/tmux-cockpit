@@ -240,6 +240,9 @@ deliver() {                   # <client> <pane> <store> [root]
     local paste_arm="set-option -p -t $pane @cockpit_review sent"
     paste_arm="$paste_arm ; paste-buffer -p -r -d -b $bufname -t $pane"
     [ -z "$qbuf" ] || paste_arm="$paste_arm ; delete-buffer -b $qbuf"
+    # The lent arm pastes for another agent in front of the claude (@cockpit_lent, #3009), and leaves
+    # what is queued for that claude.
+    local lent_arm="$paste_arm ; display-message -p lent"
     paste_arm="$paste_arm ; set-option -pqu -t $pane @cockpit_review_queued"
     paste_arm="$paste_arm ; set-option -pqu -t $pane @cockpit_review_queued ; delete-buffer -b $queued"
     # The queue arm arms the option the drain reads, then renames the Stop hook's text
@@ -251,14 +254,17 @@ deliver() {                   # <client> <pane> <store> [root]
     # Each test ends in the server's pid (#2948). tmux's 100 ms limit is one deadline for the whole
     # format, checked before each part expands (tmux 3.8 format.c:4750, 6717), and && reads its
     # operands in order (5176). So a pid that expands says no part before it was cut, and a cut
-    # test is false. The queue arm has a test of its own, or a cut would queue for an idle pane.
+    # test is false. Each arm has a test of its own, asked before anything is pasted, or a cut would
+    # queue for an idle pane, or keep an older review for the next Stop.
     # A cut test runs no arm of its own and answers "again", the one answer that asks again, up to three
     # times in all: an answer that is lost after an arm ran is empty, so no review goes twice.
-    local go="#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}}"
-    local asks=0
-    while [ "$(tmux if-shell -F -t "$pane" "#{&&:$go,#{pid}}" "$paste_arm" \
-        "if-shell -F -t $pane '#{&&:#{?$go,0,1},#{pid}}' { $queue_arm } { display-message -p again }" \
-        2>/dev/null)" = again ] && [ $((asks += 1)) -lt 3 ]; do :; done
+    local agent='#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}}' lent='#{E:@cockpit_lent}'
+    local idle='#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}'
+    local asks=0 ran
+    while ran=$(tmux if-shell -F -t "$pane" "#{&&:#{&&:$agent,#{&&:#{!:$lent},$idle}},#{pid}}" "$paste_arm" \
+        "if-shell -F -t $pane '#{&&:#{&&:$agent,$lent},#{pid}}' { $lent_arm } {
+        if-shell -F -t $pane '#{&&:#{?#{&&:$agent,#{||:$lent,$idle}},0,1},#{pid}}' { $queue_arm } { display-message -p again } }" \
+        2>/dev/null); [ "$ran" = again ] && [ $((asks += 1)) -lt 3 ]; do :; done
 
     # What the arms left, read in one tmux call so the buffers and the option are one moment's:
     # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails ends as one
@@ -292,6 +298,7 @@ deliver() {                   # <client> <pane> <store> [root]
     if [ -z "$why" ]; then
         seen=$(printf '%s\n' "$seen" | sed "s/${us}[0-9]*\$//")
         opt=$(printf '%s\n' "$seen" | sed -n 's/^o:q//p')
+        [ "$ran" != lent ] || opt=''   # what is queued is the other claude's
         # A staged buffer left over: tmux ran neither arm, or an arm stopped at a failing command.
         for b in "$bufname" ${qbuf:+"$qbuf"}; do
             printf '%s\n' "$seen" | grep -qxF "b:$b" || continue

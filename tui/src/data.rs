@@ -390,8 +390,8 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// `panestate::sweep`'s list of marked panes stays off it: its `-f` is the marked-pane test, not
 /// the popup test, so a cut filter only leaves a pane to the next sweep. A row cut short is skipped,
 /// or meets `gone`'s guard, which clears only on a test read whole in the server
-/// (`panestate::guard_whole`). Its fields, the pane, [`GLOB_FIELD`], `@cockpit_claude_pid` and the
-/// command, hold no newline.
+/// (`panestate::guard_whole`). Its fields, the pane, its pid, `@cockpit_claude_pid` and
+/// `@cockpit_agent_cmd`, hold no newline.
 pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
     pane_listing_by(tmux_said, label, &["-a"], fields, sep)
 }
@@ -2078,19 +2078,9 @@ pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 
 /// Whether a pane runs an agent now, from its [`GLOB_FIELD`] as read and its command: the glob
 /// names it, or the command is version-shaped, as a live claude renames itself. The poller's
-/// scan and the gone test (`panestate::gone`, #2711) ask it, and [`no_agent`] is its twin
-/// inside the server.
+/// scan asks it.
 pub fn runs_agent(glob: &str, cmd: &str) -> bool {
     glob == "1" || version_shaped(&cmd_base(cmd))
-}
-
-/// [`runs_agent`]'s test as a tmux format on the pane, which reads 1 whole only when the pane
-/// runs no agent: [`GLOB_FIELD`] reads 0, and the command's basename does not match the regex,
-/// which is [`version_shaped`]'s rule on [`cmd_base`]: any leading dashes, a digit, then only
-/// digits, dots and underscores, two or more of them dots or underscores (case cannot matter to
-/// digits). The two copies of that rule live side by side here (#2711).
-pub fn no_agent() -> String {
-    format!("#{{&&:#{{==:{GLOB_FIELD},0}},#{{==:#{{m/r:^-*[0-9]+[._][0-9]*[._][0-9._]*$,#{{b:pane_current_command}}}},0}}}}")
 }
 
 fn find_session(pid: &str, procs_t: &mut Option<Procs>) -> String {
@@ -3627,6 +3617,14 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
     found.unwrap_or(TreeClaude::None)
 }
 
+/// #3009: whether a set the hooks wrote while tmux named the pane by `stored` is not of `cmd`, the
+/// command in front now: the rule of the plugin's format `@cockpit_lent`, for the readers in Rust.
+/// With none stored it is so for a claude in a sandbox (`named`), which an agent the hook knew by
+/// name runs, and for no other.
+pub fn lent(named: &str, stored: &str, cmd: &str) -> bool {
+    stored != cmd && (!stored.is_empty() || agents::sandboxed(named))
+}
+
 /// #2976, #3009: whether what a claude's hooks left in the pane of FIELDS row `f` is not of the
 /// program in front there. They store the command tmux named the pane by, and it is another's when
 /// the one in front is neither that nor a shell, or is no claude and the claude they named is
@@ -3642,15 +3640,11 @@ fn other_in_front(f: &[&str]) -> bool {
     if named.is_empty() && stored.is_empty() {
         return empty(Field::State) && !empty(Field::Sess) && !agentid::claude_cmd(cmd);
     }
-    // a claude may change its name to its version
-    let same = stored == cmd || agentid::claude_cmd(stored) && agentid::claude_cmd(cmd);
     let behind = || {
         let ended = agents::claude_ended(named, stored, f[Field::Pid.i()]);
         agents::split_key(named).is_some_and(|(pid, _)| !ended && in_front(pid) == Some(false))
     };
-    // a sandbox's claude with none saved is run by an agent the hook knew by name
-    let saved = !stored.is_empty() || agents::sandboxed(named);
-    saved && !same || !agentid::claude_cmd(cmd) && behind()
+    lent(named, stored, cmd) || !agentid::claude_cmd(cmd) && behind()
 }
 
 /// The agents cockpit knows by name, `a|b|c`, which cockpit.tmux reads from the same file. The

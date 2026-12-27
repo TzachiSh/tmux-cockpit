@@ -194,17 +194,30 @@ fn mark_gone(root: &Path, mark: &str) -> bool {
 /// test every reader asks. One the host can see has when its process is gone ([`mark_gone`]). One in
 /// a sandbox has no process here to ask for, so it has when nothing in the tree of the pane's
 /// process `pane_pid` but a shell someone types in goes by `stored`, its `@cockpit_agent_cmd`, or,
-/// with none saved, when nothing but that shell runs there. False when the tree cannot be read.
+/// with none saved, when no other agent cockpit knows runs there, as one ran it. False when the
+/// tree cannot be read.
 pub fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
     let root = proc_root();
     if !sandboxed(mark) {
         return mark_gone(&root, mark);
     }
-    let its = |n: &str| if stored.is_empty() { !n.is_empty() } else { n == stored };
+    let its = |n: &str| if stored.is_empty() { super::other_agent(n) } else { n == stored };
     let runs = |p: &String| {
         tmux_name(&root, p).is_some_and(|n| its(&n) && !(p == pane_pid && crate::panel::capture::is_shell(&n) && super::takes_lines(p)))
     };
     super::proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
+}
+
+/// #2711: [`claude_ended`] of `row`, a pane's process, the tmux server's, its mark and its saved
+/// command, for a caller that then ends the claude's state: true only where [`under`] holds.
+pub fn left_behind([pane, server, mark, stored]: [&str; 4]) -> bool {
+    under(&proc_root(), pane, server) && claude_ended(mark, stored, pane)
+}
+
+/// Whether the /proc at `root` shows process `pane` as a child of `server`, so that it is the one
+/// tmux names them by. A container's own does not, also where it has a process by one of the pids.
+fn under(root: &Path, pane: &str, server: &str) -> bool {
+    std::fs::read_to_string(root.join(pane).join("stat")).is_ok_and(|s| stat_field(&s, 1) == Some(server))
 }
 
 /// The name tmux gives a pane by process `pid`: the first argument, without its folder and leading
@@ -239,18 +252,19 @@ const SANDBOX: &str = "sandbox:";
 
 /// #3009: [`proc_mark`] of claude `pid` as its hook writes it. `pane` is its pane's process and
 /// `server` the tmux server's, by tmux's word, and where this /proc shows the one as the other's
-/// child the host can find the claude by its mark too. In a sandbox with pids of its own it cannot:
-/// the mark gets [`SANDBOX`] before it, so no reader takes its pid for a process of the host.
+/// child ([`under`]), and this process by its own pid, the host can find the claude by its mark too. In a
+/// sandbox with pids of its own it cannot, also not where the host's /proc shows: the mark gets [`SANDBOX`] before it, so no reader takes its pid for a process of the host.
 pub fn hook_mark(root: &Path, pid: &str, pane: &str, server: &str) -> Option<String> {
     let mark = proc_mark(root, pid)?;
-    let stat = std::fs::read_to_string(root.join(pane).join("stat")).unwrap_or_default();
-    let seen = !pane.is_empty() && stat_field(&stat, 1) == Some(server);
+    let me = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let own = me.split(' ').next() == Some(std::process::id().to_string().as_str());
+    let seen = own && under(root, pane, server);
     Some(if seen { mark } else { format!("{SANDBOX}{mark}") })
 }
 
 /// #3009: whether `mark` names a claude in a sandbox ([`hook_mark`]).
 pub fn sandboxed(mark: &str) -> bool {
-    mark.starts_with(SANDBOX)
+    mark.strip_prefix(SANDBOX).is_some_and(|m| split_key(m).is_some())
 }
 
 /// The one shape that names a process, `pid:start`: the cache's keys on disk, which [`split_key`]
