@@ -153,9 +153,10 @@ fn enter(paste: bool, mouse_on: bool) -> io::Result<Terminal<WideCellBackend<Std
     Terminal::new(WideCellBackend::new(stdout()))
 }
 
-/// Press, release and the wheel, SGR-encoded. Not crossterm's own capture command:
-/// its ?1003h reports every pointer move, a wakeup and a redraw each.
-pub const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1006h";
+/// Press, release, the wheel and a move with a button held, SGR-encoded. tmux gives a program
+/// no drag under ?1000h (#3017). Not crossterm's own capture command: its ?1003h reports every
+/// pointer move, a wakeup and a redraw each.
+pub const MOUSE_ON: &str = "\x1b[?1002h\x1b[?1006h";
 /// Also clears the modes crossterm's capture sets, whoever set them.
 pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
 static MOUSE: AtomicBool = AtomicBool::new(false);

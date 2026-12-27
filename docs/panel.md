@@ -1032,10 +1032,10 @@ screen needs both.
 
 In tablet mode:
 
-- **Mouse capture** is `?1000h ?1006h`: presses, releases and the wheel, SGR
-  encoded. Not `?1003h`: a report for every pointer move is a wakeup and a
-  redraw each. Every exit path writes `?1006l ?1015l ?1003l ?1002l ?1000l`: `q`,
-  `esc`, `^C`, an action, SIGHUP and SIGTERM (through the loop's restore), the
+- **Mouse capture** is `?1002h ?1006h`, as on every screen that takes the mouse:
+  presses, releases, the wheel and drags, SGR encoded. Not `?1003h`: a report for
+  every pointer move is a wakeup and a redraw each. Every exit path writes
+  `?1006l ?1015l ?1003l ?1002l ?1000l`: `q`, `esc`, `^C`, an action, SIGHUP and SIGTERM (through the loop's restore), the
   panic hook (`restore()`), a failed `init()`, and the hangup watch before its
   `_exit`. These are set-mode sequences, not queries: the terminal answers
   nothing, so crossterm #1104 (a wedged parser on an unknown report) cannot
