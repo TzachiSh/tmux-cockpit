@@ -690,8 +690,8 @@ mode: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 `scripts/cockpit-board` is a loop. After `review` and `panel` it runs
 the board again in the same popup, as
 `cockpit-tui board --select %N --note <file>`: the selection is back on the pane
-just acted on, and the footer row shows the note, when the action left one. `jump`, `q`, `deliver` (still
-reserved), a verb the plugin does not know (from an older or a newer binary), a
+just acted on, and the footer row shows the note, when the action left one. `jump`, `q`,
+`deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
 board that exits non-zero, and
 `@cockpit_board_return off` end the loop. With the option off, an action whose note is a `✕`
 line still runs the board once more to show it, and the next action is one-way again.
