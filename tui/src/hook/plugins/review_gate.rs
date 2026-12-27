@@ -495,13 +495,7 @@ fn delta(review: &str, tool: Option<&Path>, pane: &str) -> (String, String) {
 /// cannot run, with the exit, then that first line, as for 5 its refusal of the board.
 fn of_exit(review: &str, rc: i32, err: &[u8]) -> (String, String) {
     let said = String::from_utf8_lossy(err);
-    let line: String = said
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let line = crate::pick::spaced(said.lines().next().unwrap_or_default());
     let line = line.trim();
     let why = match rc {
         0 => return ("pending".into(), String::new()),

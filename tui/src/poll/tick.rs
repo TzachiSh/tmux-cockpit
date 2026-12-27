@@ -30,7 +30,7 @@ const US: &str = "\x1f";
 /// bracket class: tmux keeps an option's value as it was set, and an agent can set the last two.
 /// tmux 3.8 cleans a command and a title (`clean_name` in tmux.c). The rest hold none:
 /// [`GLOB_FIELD`] prints 1 or 0, the view mark is 1 (`panestate::view_part`), the foreground mark a
-/// time (`panestate::own_part`), the job's id scrubbed (`scrub` in tui/src/poll.rs) and its state a
+/// time (`panestate::own_part`), the job's id [`spaced`](crate::pick::spaced) and its state a
 /// word (`Tick::apply`), @panestate a state word (`panestate::poll_call`), the slot a pid (`claim`
 /// in tui/src/poll.rs), and the claude's mark `<digits>:<digits>`: its one writer,
 /// tui/src/hook/session.rs:206, sets what `claude_of` (:43) gives, `agents::proc_mark`
@@ -561,12 +561,7 @@ fn job_seen(screen: &str) -> Option<&str> {
 /// ending " · claude agents", after a leading "✳ ", with control characters as blanks and blanks
 /// run together.
 fn list_title(title: &str) -> bool {
-    let t: String = title
-        .strip_prefix("✳ ")
-        .unwrap_or(title)
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
+    let t = crate::pick::spaced(title.strip_prefix("✳ ").unwrap_or(title));
     let words = t.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
     words == "claude agents" || words.ends_with(" · claude agents")
 }

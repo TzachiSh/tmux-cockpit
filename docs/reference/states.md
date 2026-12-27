@@ -29,7 +29,7 @@ not done>`: the hook scripts through `lib/pane.sh`'s `pane_refusal`, and cockpit
 `board::pane_refusal`, which the hook verbs (`env::read`), the setup-token window's clear and the
 basket call. `<who>: ` is left out where the line is a window's or a view's own note: the
 setup-token window's line, and the basket's line from `basket add` and in the panel, which puts it
-after its own words. Each ASCII control character of the value, a newline
+after its own words. Each control character of the value, a newline
 too, becomes a space, so the refusal stays one line.
 cockpit-tui's typed hook verbs (`session`, `pre-tool`, `post-tool`, `needs-input`, `error`,
 `notify` and the `sub-*` verbs) take no argument and read their pane from `TMUX_PANE`, a pane id

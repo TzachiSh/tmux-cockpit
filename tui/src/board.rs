@@ -3426,12 +3426,12 @@ pub fn is_pane_id(s: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The refusal of a value [`is_pane_id`] turns down: `<value> is no pane id, so <lost>`, each ASCII
-/// control character of the value, a newline too, a space, so it stays one line. The shape of
+/// The refusal of a value [`is_pane_id`] turns down: `<value> is no pane id, so <lost>`, each
+/// control character of the value, a newline too, a space ([`crate::pick::spaced`]), so it stays one line. The shape of
 /// lib/pane.sh's `pane_refusal`, which docs/reference/states.md (Hooks) writes once; the caller
 /// puts its `<who>: ` before it where its line has one.
 pub fn pane_refusal(value: &str, lost: &str) -> String {
-    let value: String = value.chars().map(|c| if c.is_ascii_control() { ' ' } else { c }).collect();
+    let value = crate::pick::spaced(value);
     format!("{value} is no pane id, so {lost}")
 }
 

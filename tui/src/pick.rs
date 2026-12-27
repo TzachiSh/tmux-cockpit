@@ -108,6 +108,13 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
+/// `s` with each control character a space, the C1 range (U+0080 to U+009F) too: a terminal can take
+/// U+009B as `ESC [`. The one such map (#2563). The shell's is `[[:cntrl:]]` in lib/pane.sh's
+/// `pane_refusal` and lib/fmt.sh's `err_line`, which takes in C1 in a UTF-8 locale and not in C.
+pub(crate) fn spaced(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
+}
+
 /// #1096: `s` as `display-message -l` shows it. tmux draws a message's `##` as `#` and `#[` as a
 /// style even with `-l`, so each `#` goes doubled, as scripts/lib/fmt.sh's `dmsg` sends it, and
 /// a character [`breaks_line`] names goes as [`clean`] drops it. [`crate::resume::in_folder`]'s
