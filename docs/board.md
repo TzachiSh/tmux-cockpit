@@ -662,18 +662,32 @@ over the foot of the list or the tiles: the action and the target in its title,
 the keys do, all in fg. It owns the keyboard (D18): `y` exits with the action,
 `n` and `esc` go back with nothing written, `?` shows its keys, `q` and `^C`
 close the board. Every other key does nothing, `↵` included, so a held Enter
-cannot send (D8). For `m` and `R` (`reads`, #2880) the frame opens at the key press and a
+cannot send (D8). For `x`, `m` and `R` (`reads`, #2880) the frame opens at the key press and a
 thread of its own reads its question, so an account folder whose `.claude.json` gives no answer
-freezes no key. The frame says `checking the accounts ...` once the read has run 150 ms, and a
+freezes no key. The frame says `checking the accounts ...`, for `x`
+`checking what runs in the pane ...`, once the read has run 150 ms, and a
 read that lands sooner shows the question with nothing before it. `y` does nothing, and the
 footer lists no `y`, until the question shows: a `y` typed ahead is dropped, not kept. `n`,
 `esc`, `?`, `q` and `^C` work from the press on. A refusal closes the frame with its note. An
 answer that asks nothing, as `m` on a pane the account mod moves, exits with the action only
 while the selected row is still that pane, and else closes with `✕ nothing done: the selected row
-moved while it was read, switch not sent`. One read runs at a time: after `esc` on a read that
-has not ended, `m` and `R` leave the note `<sess:idx> · still reading the account folders and the
-pane's files, switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
-themselves after `y`. A question too long for the body is never shown cut: the card says
+moved while it was read, switch not sent`. One read of the accounts and one of what runs in
+the pane run at a time: after `esc` on a read that has not ended, `m` and `R` leave the note
+`<sess:idx> · still reading the accounts, switch not sent` (or `restart`) until it ends, and `x`
+`<sess:idx> · still reading what runs in the pane, kill not sent`. The switch and the restart still check the pane
+themselves after `y`.
+
+**What a kill ends.** A pane can hold more agents than the one in front: `^Z` stops one behind
+the shell, where a second can start. `x` reads the pane's process tree and names each such agent
+(#2978): `kill pane a:1 · api, and codex, stopped behind it?`, `and codex, in the background?`,
+`and claude, stopped in its shell?` with no agent in front, and `and 2 more agents behind it:
+codex, claude?`. An agent that another agent runs is not named. When the tree cannot be read, or
+which agent is in front, the question ends with `it may hold other agents, cockpit cannot tell`,
+and `y` still kills. A dead pane that tmux keeps open holds no agent. After `y` the board reads the tree once more. It says `checking what runs in
+the pane ...` at once, so a slow read shows that the `y` was taken. If the answer is another one it
+kills nothing and asks again, with `This changed meanwhile:` in front.
+
+A question too long for the body is never shown cut: the card says
 `make the window taller to read the whole question; y does nothing until then`, and `y` does
 nothing until it fits (`board::confirm_fits`, #2671). The footer lists those keys only (D19):
 `y kill   n back   esc back   ? keys   q close`. While it is open a refresh
