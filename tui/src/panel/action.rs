@@ -1,7 +1,7 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel (version 2, #278).
-use super::app::{Action, App, InputKind, MAX_DRAFT, MODELS, OUT_CYCLE, Resume, Run, Shown, View, assumed};
+use super::app::{Action, App, InputKind, MAX_DRAFT, MODELS, OUT_CYCLE, Resume, Run, Shown, View, assumed, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::parse::{Opt, Query, Step};
 use super::template::Form;
@@ -492,8 +492,8 @@ fn view_out(v: &View) -> Option<Value> {
         // the basket is the pane's, so a hidden panel comes back on the draft
         View::Basket { .. } => json!({"v": "compose"}),
         View::Home { sel } => json!({"v": "home", "sel": sel}),
-        // the history is read again from its folder
         View::Form => json!({"v": "form"}),
+        // the history is read again from its folder
         View::History | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
@@ -699,15 +699,13 @@ pub(super) fn tuple<const N: usize>(v: Value) -> Result<[Value; N], String> {
     list(v)?.try_into().map_err(|_| format!("a list of {N} expected"))
 }
 
-/// A cursor on a char boundary of a box that holds at most MAX_DRAFT characters.
-pub(super) fn boxed(text: &str, cur: usize) -> Result<(), String> {
+/// The cursor `cur` of a box that holds at most MAX_DRAFT characters. One that is off the text is
+/// moved onto it, as what was typed is worth more than its place.
+pub(super) fn boxed(text: &str, cur: usize) -> Result<usize, String> {
     if text.chars().count() > MAX_DRAFT {
         return Err("a box over its cap".into());
     }
-    if !text.is_char_boundary(cur) {
-        return Err("a cursor off the text".into());
-    }
-    Ok(())
+    Ok(boundary(text, cur))
 }
 
 fn out_in(s: &str) -> Result<OutType, String> {
@@ -765,8 +763,8 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
                 "correct" => InputKind::Correct(o.num("which")?),
                 _ => return Err("an unknown box".into()),
             };
-            let (text, cur) = (o.text("text")?, o.num("cur")?);
-            boxed(&text, cur)?;
+            let text = o.text("text")?;
+            let cur = boxed(&text, o.num("cur")?)?;
             let back = Box::new(view_in(o.take("back")?, true)?);
             // a correction is to one of the result's assumptions
             if let InputKind::Correct(i) = kind
@@ -903,8 +901,8 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     if now.saturating_sub(saved) > HIDE_AGE {
         return Err(format!("it is older than {} h", HIDE_AGE / 3600));
     }
-    let (cmd, draft, cur) = (o.text("cmd")?, o.text("draft")?, o.num("cur")?);
-    boxed(&draft, cur)?;
+    let (cmd, draft) = (o.text("cmd")?, o.text("draft")?);
+    let cur = boxed(&draft, o.num("cur")?)?;
     let out = out_in(&o.text("out")?)?;
     let model = o.num("model")?;
     if model >= MODELS.len() {

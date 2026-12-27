@@ -276,7 +276,7 @@ preview.
 | `1`-`9` | switch to that row, only while the filter is empty |
 | `↵` | switch to the selected session. With nothing matching, create the typed name |
 | `alt-↵` | create the typed name even when a row matches |
-| `^X` | arm a kill: the header names what dies (`kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). A second `^X` confirms. Any other key, `esc` and a click keep the session and are spent. Your own session refuses |
+| `^X` | arm a kill: the header names what dies (`kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). A second `^X` confirms. Any other key, `esc` and a click keep the session and are spent. A window too small to show the question keeps it too. Your own session refuses |
 | `F2` | rename: the prompt becomes `rename>` with the old name; `↵` confirms, `esc` goes back |
 | click | select. Click the selected row again to switch (two taps, so a stray one never switches) |
 | `F1`, `esc` `^C` | the keys, cancel |

@@ -1144,7 +1144,7 @@ question open leave it out.
   out or was cancelled leaves its draft kept. The wrapper says
   `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
-  `template kept` and `Esc Esc drops`, and for an answer `conversation kept` and `Esc until Home drops`. To drop a draft, ^U
+  `template kept` and `Esc to the list drops`, and for an answer `conversation kept` and `Esc until Home drops`. To drop a draft, ^U
   empties it, and the panel then closes with nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
   it was written, as a ^Z state does.

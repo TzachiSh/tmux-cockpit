@@ -160,9 +160,10 @@ pub struct Form {
 impl Form {
     /// The form on an entry's `text`. The folder it was written in is proposed when the text has it.
     pub fn new(text: String, folder: String) -> Self {
+        // clean as an insert would send it, and as `restore` reads it back
         let mut f = Self {
-            text,
-            folder,
+            text: sanitize(&text),
+            folder: sanitize(&folder),
             name: String::new(),
             about: String::new(),
             rows: vec![],
@@ -266,8 +267,8 @@ impl Form {
             v => {
                 let [name, line, cur] = tuple(v)?;
                 let field = FIELDS.iter().find(|(_, n)| name == *n).ok_or("an unknown field")?.0;
-                let (line, cur) = (said(line)?, num(cur)?);
-                boxed(&line, cur)?;
+                let line = said(line)?;
+                let cur = boxed(&line, num(cur)?)?;
                 Some((field, line, cur))
             }
         };
