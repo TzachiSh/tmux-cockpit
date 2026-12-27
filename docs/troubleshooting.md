@@ -115,7 +115,8 @@ reads. The lines:
   `server read` (a save's read of the server's start and kept count), `last
   read` (`layout last`'s read of the last save's record), `session listing` (a
   restore's list of sessions), `restore panes` (a restore's list of the panes of
-  the session it writes to) and `buffer listing` (the login window's check of
+  the session it writes to), `named panes` and `pane names` (the panes, then each one's own
+  name, for Name this pane and the pane verb) and `buffer listing` (the login window's check of
   tmux's paste buffers, #2785). A read not named here leaves no line when cut,
   as the heal's list of gone panes and the folder read at a session's end do.
 - `tmux cut state write %5, try 1 of 3`, and `try 2 of 3`: the state write's
@@ -345,8 +346,6 @@ buffer, as after cuts on both unsets, cannot be told either (#2774). These stay 
   board on its 1 s tick, or a gone board listed until the next board starts.
 - `Theme::load` in `tui/src/theme.rs`: a cut fails the board's one theme read, and it reads the
   roles again without the client's theme, so that board draws dark.
-- `panes_named` in `tui/src/data.rs` reads with `-q`, so a cut name reads as empty for that
-  one call.
 
 **A busy or paused tmux server cuts the pane listing.**
 A cut in a `list-panes` row leaves it without its end, `\037` and the server's pid. The layout
