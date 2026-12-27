@@ -247,9 +247,17 @@ deliver() {                   # <client> <pane> <store> [root]
     local queue_arm="set-option -p -t $pane @cockpit_review_queued $queued"
     queue_arm="$queue_arm ; set-buffer -b ${qbuf:-$bufname} -n $queued"
     [ -z "$qbuf" ] || queue_arm="$queue_arm ; delete-buffer -b $bufname"
-    tmux if-shell -F -t "$pane" \
-        "#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}}" \
-        "$paste_arm" "$queue_arm" 2>/dev/null
+    # Each test ends in the server's pid (#2948). tmux's 100 ms limit is one deadline for the whole
+    # format, checked before each part expands (tmux 3.8 format.c:4750, 6717), and && reads its
+    # operands in order (5176). So a pid that expands says no part before it was cut, and a cut
+    # test is false. The queue arm has a test of its own, or a cut would queue for an idle pane.
+    # A cut runs neither arm and answers "again", the one answer that asks again, up to three
+    # times in all: an answer that is lost after an arm ran is empty, so no review goes twice.
+    local go="#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}}"
+    local asks=0
+    while [ "$(tmux if-shell -F -t "$pane" "#{&&:$go,#{pid}}" "$paste_arm" \
+        "if-shell -F -t $pane '#{&&:#{?$go,0,1},#{pid}}' { $queue_arm } { display-message -p again }" \
+        2>/dev/null)" = again ] && [ $((asks += 1)) -lt 3 ]; do :; done
 
     # What the arms left, read in one tmux call so the buffers and the option are one moment's:
     # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails ends as one
