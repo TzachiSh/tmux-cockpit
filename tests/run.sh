@@ -1489,16 +1489,17 @@ cat > "$ETMUX/tmux" <<'STUB'
 #!/usr/bin/env bash
 # Just enough tmux for tmux-open-path: answer its queries from the environment
 # and record what it tried to run. No server, so this runs anywhere.
+[ "$1" != -u ] || shift
 case "$1" in
   show-options)
       case " $* " in
           *@cockpit_click_line*)  printf '%s\n' "${CLICK_LINE:-}" ;;
-          *@cockpit_editor*)      printf '%s\n' "${OPEN_EDITOR:-}" ;;
       esac ;;
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
-          *window_id*)         printf '%s @0\n' "$4" ;;
+          *window_id*)         printf '@0\0371\n' ;;
+          *@cockpit_editor*)   printf '%s\0371\n' "${OPEN_EDITOR:-}" ;;
           *)                   printf 'MSG %s\n' "$*" >> "$TMUX_LOG" ;;
       esac ;;
   new-window)    printf 'NEWWIN %s\n' "${!#}" >> "$TMUX_LOG" ;;
@@ -5938,7 +5939,7 @@ is "a click opens a window named for the file, literally, and nothing in the nam
 # says whether its #() ran.
 oxm='y#(touch${IFS}$OXM).md'
 : > "$OXD/$oxm"; mkdir -p "$OXD/bin"
-{ printf '#!/bin/sh\ncase "$1" in\n    list-clients) echo x; exit 0 ;;\n'
+{ printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in\n    list-clients) printf "x\\0371\\n"; exit 0 ;;\n'
   printf '    display-popup) t=; while [ $# -gt 0 ]; do [ "$1" = -T ] && t=$2; shift; done\n'
   printf '        printf "%%s\\n" "$t" > %s; exit 0 ;;\nesac\n' "$(tq "$OXD/title")"
   printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")"; } > "$OXD/bin/tmux"
