@@ -1487,9 +1487,9 @@ impl App {
 
     /// Whether the key `c` stops here (#2921): on a text the panel wrote, edit, insert and send each
     /// lose a draft typed into Compose and never sent, so the first press only says so and the
-    /// second, `warned`, goes on. The one
-    /// rule for it, whatever brought the text on screen: a call, the history, or a panel that was
-    /// hidden or refused. A text written from the draft itself loses nothing: that draft was asked.
+    /// second, `warned`, goes on. The one rule for it, whatever brought the text on screen: a call,
+    /// the history, or a panel that was hidden or refused. A text written from the draft itself
+    /// loses nothing: that draft was asked.
     fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
         let KeyCode::Char(c) = c else { return false };
         let sends = matches!(c, 'i' | 's');
