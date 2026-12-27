@@ -4104,9 +4104,9 @@ is "it writes the next open account and its token file into the pane's bill opti
 "$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @panestate \; \
     set -p -t "$amsp" @cockpit_draft "1 $(ams_proc)" >/dev/null 2>&1
 # #2671: the real board asks before a restart from the switch's own first pick. The pane, on its
-# login main again with no state from its hooks, would go on to 2: with 2's setup-token file in
-# place the mod moves it, so m asks nothing and the board exits with switch %N; with the file moved
-# away the pick is a restart, so m shows the owner's question. The file comes back after.
+# login main again with no state from its hooks, would go on to 2: with its loaded mark the mod
+# moves it, so m asks nothing and the board exits with switch %N; with no mark, as for a claude
+# without the account mod, the pick is a restart, so m shows the owner's question.
 "$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill \; set -pu -t "$amsp" @cockpit_bill_file \; \
     set -pu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
 ams_board() {                 # <action-dir> -> amsbw, a board on the pane
@@ -4129,7 +4129,7 @@ ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$T
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
     "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
-mv "$amstok" "$amstok.away"
+"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill_mod >/dev/null 2>&1
 # #2673: the pick is a restart, and its draft mark still reads 1, so the question names both
 amsb=$(mktmpd)
 ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
@@ -4147,7 +4147,6 @@ ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "#2673: y on that question writes the switch and .yes text background, 0600" \
     "switch $amsp|text background|600" \
     "$(cat "$amsb/act" 2>/dev/null)|$(cat "$amsb/act.yes" 2>/dev/null)|$(stat -c %a "$amsb/act.yes" 2>/dev/null)"
-mv "$amstok.away" "$amstok"
 rm -f "$amsd/auth.out"
 end_block "$amsd" -L "$AMS"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone
