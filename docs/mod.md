@@ -573,7 +573,8 @@ the other's end drops the mark and the name too. So the
 call that reads the bill at each model request reads `@cockpit_bill_mod` and
 `@cockpit_claude_pid` too. When the hooks last named the mod's own claude there,
 or name none, and the mark is not that claude's, the mod writes `loaded` again, beside the request, one
-write at a time. A write that fails is tried again at the next model request.
+write at a time. A write that fails is tried again at the next model request, unless Claude Code never
+gave the mod its claude's process.
 agent-state writes it only for the claude in front, by the pane's process tree
 (`accounts claude %N`). For any other it prints why, as `agent-state account-mod:
 another agent is in front in its pane, so loaded was not written`, and exits 5,
@@ -598,7 +599,8 @@ request. Its failure
 goes to the debug log alone, and the main turn's end, after it awaits the write,
 tries it once more, never in a request path. A retry that fails too is said on
 the transcript, once per pane, with `So m restarts %N until a model request writes
-it.` after its why, as a switch by hand restarts a pane with no `loaded` mark. Auto
+it.` after its why, or `So m restarts %N.` when Claude Code never gave the mod its claude's
+process, as a switch by hand restarts a pane with no `loaded` mark. Auto
 mode leaves such a pane (#2975). A retry that writes the mark
 says nothing. A `held` comes only before that first request, which then writes
 `loaded`. The mod also keeps, per pane, whether its hook has got an engine

@@ -282,7 +282,7 @@ test('a hookEnv that rejects runs no loaded write, and the turn end says why onc
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So m restarts ${w.pane} until a model request writes it.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane}.`, to: 'transcript' },
     ])
   })
 
@@ -482,7 +482,7 @@ test('a session start with no TMUX_PANE writes no mark, and says so in the debug
   })
 
 // The request's own try is quiet: only a turn end's retry that fails too is said on the
-// transcript, with the restart the pane gets at its next switch (#2331).
+// transcript, with the restart the pane gets at a switch by hand (#2331).
 test('a loaded write that fails is tried once more at the turn end, and that failure is said once, naming the restart',
   async ($, on) => {
     const w = world($, on, { state: 'fail', bill: '' })

@@ -257,7 +257,9 @@ async function loaded($, pane) {
   loading.delete(pane)
   if ((await started) === null) return
   if (told.get(`${pane} mod`) === 'loaded') return
-  await tell($, pane, 'mod', ['loaded'], { then: `So m restarts ${pane} until a model request writes it.` })
+  // a mod that never learned its claude's process writes no mark again (lost)
+  const until = mine.get(pane) ? ' until a model request writes it' : ''
+  await tell($, pane, 'mod', ['loaded'], { then: `So m restarts ${pane}${until}.` })
 }
 
 // refuse: the deny for a request on `name`'s token, told to the cockpit first when `name` is an
@@ -383,7 +385,7 @@ async function engine($, e, next) {
   // mark only when the write, bounded at RUN_MS, ends while the model answers that first request.
   // It is quiet, and an agent-state that fails holds up no request. Every engine request
   // counts, count_tokens and an unbilled pane's too: a pane on its login needs the mark, or its
-  // first switch restarts it.
+  // first switch by hand restarts it.
   if (pane && !fetched.has(pane)) {
     fetched.add(pane)
     load($, pane)
