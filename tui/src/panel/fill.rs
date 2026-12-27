@@ -3,7 +3,7 @@
 use super::action::{Obj, num, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
-use super::template::{Act, FILE_MAX, Form, Row};
+use super::template::{Act, FILE_MAX, Form, Id, Row};
 use crate::board::read_small;
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
@@ -27,8 +27,8 @@ impl Answer {
 
 pub struct Fill {
     form: Form,
-    /// The template's name, and its file as it was opened.
-    from: (String, String),
+    /// The template, and its file as it was opened.
+    from: (Id, String),
     /// One for each place of the text, in the order of [`Fill::rows`].
     pub answers: Vec<Answer>,
     pub sel: usize,
@@ -39,10 +39,10 @@ pub struct Fill {
 }
 
 impl Fill {
-    /// The template `name`, whose file holds `file`, on `folder`, the pane's. Without one that box
+    /// The template `id`, whose file holds `file`, on `folder`, the pane's. Without one that box
     /// is empty: the template's own is another project's.
-    pub fn new(name: &str, file: String, folder: Option<&str>) -> Result<Self, String> {
-        let form = Form::edit(name, file.clone())?;
+    pub fn new(id: &Id, file: String, folder: Option<&str>) -> Result<Self, String> {
+        let form = Form::edit(id, file.clone())?;
         let first = |r: &Row| match form.is_folder(r) {
             true => sanitize(folder.unwrap_or_default()).replace('\n', " "),
             false => r.default.clone(),
@@ -50,7 +50,7 @@ impl Fill {
         let answers = form.rows.iter().map(first).map(Answer::new).collect();
         Ok(Self {
             form,
-            from: (name.into(), file),
+            from: (id.clone(), file),
             answers,
             sel: 0,
             touched: false,
@@ -58,7 +58,7 @@ impl Fill {
         })
     }
 
-    pub fn name(&self) -> &str {
+    pub fn id(&self) -> &Id {
         &self.from.0
     }
 
@@ -93,13 +93,15 @@ impl Fill {
 
     /// What became of the template's file since it was opened: this goes on with the text it had.
     pub fn stale(&self, templates: Option<&Path>) -> Option<String> {
-        let path = templates?.join(format!("{}.json", self.name()));
-        let what = match read_small(&path, FILE_MAX) {
+        let what = match read_small(&self.id().file(templates?), FILE_MAX) {
             Ok(now) if now == self.from.1 => return None,
             Ok(_) => "changed",
             Err(_) => "was deleted or cannot be read",
         };
-        Some(format!("the template {} {what} meanwhile: this is the text it had", self.name()))
+        Some(format!(
+            "the template {} {what} meanwhile: this is the text it had",
+            self.id().title()
+        ))
     }
 
     /// Enter: `None` when every box is answered. Else it goes to an empty one, and names it.
@@ -153,7 +155,7 @@ impl Fill {
         let all: Vec<String> = self.rows().iter().zip(&self.answers).map(one).collect();
         format!(
             "Answers for the template {}\n{}\n\nThe text:\n{}",
-            self.name(),
+            self.id().title(),
             all.join("\n"),
             self.text()
         )
@@ -163,7 +165,7 @@ impl Fill {
     pub fn state(&self) -> Value {
         let one = |a: &Answer| json!([a.text, a.cur]);
         json!({
-            "template": [self.from.0, self.from.1],
+            "template": [self.from.0.state(), self.from.1],
             "answers": self.answers.iter().map(one).collect::<Vec<_>>(),
             "sel": self.sel,
             "touched": self.touched,
@@ -173,8 +175,8 @@ impl Fill {
     /// A [`Fill::state`] read back, on the template's text it holds: the file may be another by now.
     pub fn restore(v: Value) -> Result<Self, String> {
         let mut o = Obj::of(v)?;
-        let [name, file] = tuple(o.take("template")?)?;
-        let mut f = Self::new(&text(name)?, text(file)?, None)?;
+        let [id, file] = tuple(o.take("template")?)?;
+        let mut f = Self::new(&Id::restore(id)?, text(file)?, None)?;
         let answers = o.list("answers")?;
         (f.sel, f.touched) = (o.num("sel")?, o.flag("touched")?);
         o.done()?;
