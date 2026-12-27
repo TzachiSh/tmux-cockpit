@@ -11,12 +11,14 @@ use super::past::Past;
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::route::{Route, route};
+use super::shelf::{self, Shelf};
 use super::stream::Events;
 use super::template::{Act, Form};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
+use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -122,6 +124,8 @@ pub enum Tile {
     Mode,
     /// The prompts the panel wrote before (#2921).
     History,
+    /// The saved templates (#2922).
+    Templates,
     Close,
 }
 
@@ -200,6 +204,8 @@ pub enum View {
     },
     /// The kept prompts (#2921), in [`App::past`].
     History,
+    /// The saved templates (#2922), drawn from [`App::shelf`].
+    Templates,
     /// The selected one, whole, to read.
     Entry {
         scroll: usize,
@@ -342,7 +348,7 @@ pub struct App {
     /// [`is_local`]. A resume's older command does not change it.
     local: bool,
     /// [`App::explore_dir`]'s answer, worked out once: Busy asks it every frame.
-    explore_root: std::cell::OnceCell<Result<PathBuf, String>>,
+    explore_root: OnceCell<Result<PathBuf, String>>,
     /// The panel's effort, as its calls get it ([`Effort::from_env`]): it picks what a
     /// local Explain reads (#1666).
     effort: Effort,
@@ -440,6 +446,10 @@ pub struct App {
     /// The History view's list, from its tile until its way back to Home or on to Compose: an
     /// entry opened from it goes back to it.
     pub past: Option<Past>,
+    /// The Templates list, from when it opens until it goes back to Home.
+    pub shelf: Option<Shelf>,
+    /// The width, the text and the rows of the long text last read by scrolling, for its next frame.
+    pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// The template being made, while [`View::Form`] is on screen.
     pub form: Option<Form>,
     /// The entry of a text just written, until [`App::keep_written`] writes it.
@@ -481,7 +491,7 @@ impl App {
             model: 0,
             explore: false,
             local,
-            explore_root: std::cell::OnceCell::new(),
+            explore_root: OnceCell::new(),
             effort: Effort::from_env(),
             run: None,
             pending: false,
@@ -507,6 +517,8 @@ impl App {
             draft_asked: String::new(),
             filled: String::new(),
             again: None,
+            shelf: None,
+            wrapped: RefCell::default(),
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -660,7 +672,16 @@ impl App {
             Err(e) => {
                 let f = state.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the hidden panel back from {f}: {e}"));
-                self.say(Level::Warn, format!("the hidden panel was dropped: {e}"));
+                // cockpit-panel keeps each unsent.* as the panel closes
+                let mut text = state.as_os_str().to_owned();
+                text.push(".text");
+                let kept = std::fs::rename(&text, state.with_file_name("unsent.0")).is_ok();
+                let kept = if kept {
+                    "; its text goes to a tmux buffer as this panel closes"
+                } else {
+                    ""
+                };
+                self.say(Level::Warn, format!("the hidden panel was dropped: {e}{kept}"));
             }
         }
     }
@@ -688,8 +709,11 @@ impl App {
         }
         self.first_guard = RESUME_GUARD_MS;
         let mut back = "back where you left it".to_string();
-        // a draft alone is on screen with its keys; the rest says what it is and what drops it
-        if let Some((what, how)) = work(self).map(|w| w.words()).filter(|(what, _)| what != "draft") {
+        // a draft or a typed line alone is on screen with its keys; the rest says what it is and what drops it
+        if let Some((what, how)) = work(self)
+            .map(|w| w.words())
+            .filter(|(what, _)| what != "draft" && what != "typed line")
+        {
             back.push_str(&format!(", with the {what}; {how}"));
         }
         let moved = now != self.cap.cmd;
@@ -730,6 +754,7 @@ impl App {
         if self.history.is_some() {
             t.push((Tile::History, "History", "a prompt the panel wrote before"));
         }
+        t.push((Tile::Templates, "Templates", "prompts with named places: read, edit, delete"));
         t.push((Tile::Close, "Close", ""));
         t
     }
@@ -792,6 +817,10 @@ impl App {
             View::Question { sel, scroll } => (*sel, *scroll) = (i, None),
             View::History => match self.past.as_mut() {
                 Some(p) => p.pick.sel = i,
+                None => return,
+            },
+            View::Templates => match self.shelf.as_mut() {
+                Some(s) => s.pick.sel = i,
                 None => return,
             },
             View::Form => match self.form.as_mut() {
@@ -963,7 +992,7 @@ impl App {
         // esc and q act as on the view under the card, so nothing is lost unasked;
         // a key whose effect nobody can see is dropped, q typed into a box too
         let form_box = self.view == View::Form && self.form.as_ref().is_some_and(|f| f.typing.is_some());
-        let boxed = matches!(self.view, View::Compose | View::Input { .. } | View::History) || form_box;
+        let boxed = matches!(self.view, View::Compose | View::Input { .. } | View::History | View::Templates) || form_box;
         if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
             return;
         }
@@ -976,6 +1005,7 @@ impl App {
                 | View::Answer { .. }
                 | View::Refused { .. }
                 | View::History
+                | View::Templates
                 | View::Form
         );
         if !typing && k.code == KeyCode::Char('q') {
@@ -995,6 +1025,7 @@ impl App {
             View::Compose => self.compose_key(k, ctrl),
             View::Basket { sel } => self.basket_key(k, *sel),
             View::History => self.history_key(k, ctrl),
+            View::Templates => self.shelf_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
             View::Form => self.form_key(k, ctrl),
             View::Busy => {
@@ -1046,6 +1077,15 @@ impl App {
                 }
             }
             About::Delete(name) => self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted"))),
+            About::DeleteTemplate(name, seen) => {
+                let Some(dir) = self.templates.clone() else { return };
+                let done = shelf::delete(&dir, &name, &seen);
+                self.reload_shelf(&dir);
+                match done {
+                    Ok(()) => self.say(Level::Info, format!("deleted the template {name}")),
+                    Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
+                }
+            }
             About::FormLeave => self.form_did(Act::Leave(None)),
             About::FormSecret | About::FormReplace(_) => {
                 let over = match &about {
@@ -1098,6 +1138,10 @@ impl App {
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
             p.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
             p.pick.clamp(p.area);
+        }
+        if let (View::Templates, Some(s), Some((w, _))) = (&self.view, &mut self.shelf, self.size) {
+            s.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
+            s.pick.clamp(s.area);
         }
         // a resize that fits it all unpins: nothing is left to read from the start
         if let View::Question { scroll: s @ Some(_), .. } = &mut self.view {
@@ -1289,6 +1333,7 @@ impl App {
                 self.say(Level::Info, format!("{m} mode until the panel closes"));
             }
             Tile::History => self.open_history(),
+            Tile::Templates => self.open_shelf(None),
             Tile::Close => self.exit(),
         }
     }
@@ -1436,16 +1481,84 @@ impl App {
             return;
         };
         let why = match &k.entry {
-            Ok(e) if e.steps.is_empty() => {
+            Ok(e) if e.steps.is_empty() && !super::template::slot(&e.text) => {
                 let mut f = Form::new(e.text.clone(), e.dir.clone());
                 f.tablet = self.tablet;
                 self.form = Some(f);
                 return self.view = View::Form;
             }
+            Ok(e) if e.steps.is_empty() => "its text has a character the panel marks a place with, so it cannot become a template",
             Ok(_) => "steps cannot become a template: only an entry of one text can",
             Err(_) => "an entry that cannot be read cannot become a template",
         };
         self.say(Level::Warn, why);
+    }
+
+    /// The Templates list (#2922), read again, on the one named `select`.
+    fn open_shelf(&mut self, select: Option<&str>) {
+        let read = match &self.templates {
+            Some(d) => shelf::list(d),
+            None => Err("HOME and XDG_CONFIG_HOME name no folder".into()),
+        };
+        match read {
+            Ok(saved) => (self.shelf, self.view) = (Some(Shelf::new(saved, select)), View::Templates),
+            Err(why) => {
+                (self.shelf, self.view) = (None, View::Home { sel: 0 });
+                self.say(Level::Warn, format!("the templates cannot be read: {why}"));
+            }
+        }
+    }
+
+    /// The list read again where it is: the filter stays, and the selection on its row or place.
+    fn reload_shelf(&mut self, dir: &Path) {
+        match (shelf::list(dir), &mut self.shelf) {
+            (Ok(saved), Some(s)) => s.reload(saved),
+            _ => self.open_shelf(None),
+        }
+    }
+
+    fn shelf_key(&mut self, k: KeyEvent, ctrl: bool) {
+        let Some(s) = &mut self.shelf else {
+            return self.view = View::Home { sel: 0 };
+        };
+        self.note = None;
+        match k.code {
+            KeyCode::Char('x') if ctrl => {
+                let Some(t) = s.selected() else { return };
+                let (name, seen) = match &t.seen {
+                    Ok(seen) => (t.name.clone(), seen.clone()),
+                    Err(why) => {
+                        let why = format!("not deleted: {why}");
+                        return self.say(Level::Warn, why);
+                    }
+                };
+                let how = if self.tablet {
+                    "tap delete again, or ^X, to delete it, anything else keeps it"
+                } else {
+                    "^X again deletes it, any other key keeps it"
+                };
+                let ask = format!("delete the template {}? {how}", pick::clean(&name));
+                return self.ask_first(About::DeleteTemplate(name, seen), ask);
+            }
+            KeyCode::Char('e') if ctrl => {
+                let Some(t) = s.selected() else { return };
+                match t.form.clone() {
+                    Ok(mut f) => {
+                        f.tablet = self.tablet;
+                        (self.form, self.view) = (Some(f), View::Form);
+                    }
+                    Err(why) => self.say(Level::Warn, format!("cannot be read: {why}")),
+                }
+                return;
+            }
+            KeyCode::Tab if s.selected().is_some() => return self.view = View::Entry { scroll: 0 },
+            _ => {}
+        }
+        match s.pick.key(k, s.area) {
+            pick::Outcome::Cancel => (self.shelf, self.view) = (None, View::Home { sel: 0 }),
+            pick::Outcome::Choose(_) => self.say(Level::Info, "^E edits it, ^X deletes it"),
+            _ => {}
+        }
     }
 
     fn form_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -1466,11 +1579,16 @@ impl App {
         match act {
             Act::Stay => {}
             Act::Warn(why) => self.say(Level::Warn, why),
+            Act::Said(what) => self.say(Level::Info, what),
             Act::Ask(about, words) => self.ask_first(about, words),
             Act::Leave(saved) => {
-                (self.form, self.view) = (None, View::History);
-                // a panel that came back on the form has not read the history yet
-                if self.past.is_none() {
+                let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.name);
+                self.view = View::History;
+                if edited.is_some() {
+                    self.view = View::Home { sel: 0 };
+                    self.open_shelf(edited.as_deref());
+                } else if self.past.is_none() {
+                    // a panel that came back on the form has not read the history yet
                     self.view = View::Home { sel: 0 };
                     self.open_history();
                 }
@@ -1483,7 +1601,9 @@ impl App {
 
     fn entry_key(&mut self, k: KeyEvent, scroll: usize) {
         match k.code {
+            KeyCode::Esc | KeyCode::Tab if self.shelf.is_some() => self.view = View::Templates,
             KeyCode::Esc | KeyCode::Tab => self.view = View::History,
+            KeyCode::Enter if self.shelf.is_some() => {}
             KeyCode::Enter => self.open_entry(),
             c => {
                 self.view = View::Entry {
