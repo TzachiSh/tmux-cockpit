@@ -172,8 +172,8 @@ pub fn mouse(on: bool) -> io::Result<()> {
 }
 
 /// The OSC 52 sequence that puts `text` on the terminal's clipboard. BEL ends
-/// it: tmux and Termux both take it, and it is one byte shorter than ST.
-pub fn osc52(text: &str) -> String {
+/// it: Termux takes it, and it is one byte shorter than ST.
+fn osc52(text: &str) -> String {
     const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::from("\x1b]52;c;");
     for c in text.as_bytes().chunks(3) {
@@ -190,11 +190,26 @@ pub fn osc52(text: &str) -> String {
     out
 }
 
-/// Writes [`osc52`] to the terminal; tmux passes it on only under `set-clipboard on`.
-pub fn copy(text: &str) -> io::Result<()> {
-    let mut o = stdout();
-    o.write_all(osc52(text).as_bytes())?;
-    o.flush()
+/// Copies `text`, and the note that says so of `what`: the one way anything here is copied (#3012).
+/// tmux takes it in a buffer and hands it to the terminal of `COCKPIT_CLIENT`, the client the
+/// launcher was given. Outside tmux it is OSC 52. No terminal answers, so no note says that one took it.
+pub fn copy(text: &str, what: &str) -> Result<String, String> {
+    let set = |v: &str| std::env::var(v).ok().filter(|v| !v.is_empty());
+    let refused = |e: String| format!("not copied: {e}");
+    if set("TMUX").is_none() {
+        let mut o = stdout();
+        let wrote = o.write_all(osc52(text).as_bytes()).and_then(|()| o.flush());
+        return match wrote {
+            Ok(()) => Ok(format!("sent {what} to the terminal, which does not say if it took it")),
+            Err(e) => Err(refused(e.to_string())),
+        };
+    }
+    match crate::data::tmux_copy(text, set("COCKPIT_CLIENT").as_deref()) {
+        Ok(true) => Ok(format!("copied {what} to tmux; your terminal may take it too")),
+        Ok(false) => Ok(format!("copied {what} to tmux only: the terminal this was opened from is gone")),
+        // a tmux that gave no answer may still copy, so that is not "not copied"
+        Err(e) => Err(e.refused_as(refused)),
+    }
 }
 
 /// The fd crossterm reads keys from: stdin when it is a tty, else /dev/tty,

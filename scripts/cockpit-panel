@@ -574,6 +574,12 @@ effort=$(tmux show-option -gqv @cockpit_panel_effort 2>/dev/null)
 # None noted passes none, and one from the caller's environment is dropped: the binary
 # then says "the panel key". The binary checks the value again before drawing it.
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
+# #3012: a click may press the footer's copy where a plain drag selects nothing anyway: in a popup
+# that is no pane, with tmux's mouse on. In a pane, or with it off, taking the mouse would end the
+# drag that selects there.
+click=''
+[ -z "${COCKPIT_POPUP:-}" ] || [ -n "${TMUX_PANE:-}" ] ||
+    [ "$(tmux show-options -Aqv -t "$PANE" mouse 2>/dev/null)" != on ] || click=1
 while :; do
     rm -f "$f" "$f.text" "$f.cmd" "$f.state" "$f.basket" "$f.back"
     # The binary, and with it the claude -p it starts, gets none of one Claude session's
@@ -581,6 +587,7 @@ while :; do
     # by its path: as env's command, a path holding = is a setting (#1808).
     (   claude_unset_session; unset COCKPIT_PANEL_KEY
         export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_PANEL_DROPPED="${dropped# }"
+        export COCKPIT_CLIENT="$CLIENT" COCKPIT_PANEL_CLICK="$click"
         tui_glyphs_export
         [ -z "$effort" ] || export COCKPIT_PANEL_EFFORT="$effort"
         [ -z "$taken" ] || export COCKPIT_PANEL_HIDE_TAKEN=1

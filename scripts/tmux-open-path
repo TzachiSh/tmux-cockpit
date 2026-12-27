@@ -193,6 +193,7 @@ md_view() {
         # adds to the basket of the pane the file came from (#365 child 5);
         # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close
         out=$(COCKPIT_VIEW_ASK=1 COCKPIT_BASKET_PANE="$bp" COCKPIT_VIEW_BACK=$BROWSE \
+            COCKPIT_CLIENT="$client" \
             "$COCKPIT_TUI_BIN" view ${ln:+--line "$ln"} -- "$file" 2>"$err"); rc=$?
         [ ! -s "$err" ] || cat "$err" >&2
         if tui_stale "$rc" "$err"; then rc=stale; fi
