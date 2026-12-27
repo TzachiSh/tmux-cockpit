@@ -1792,24 +1792,19 @@ pub fn run(app: &mut App) {
     let call = Call::from_env();
     let born = std::time::Instant::now();
     let ms = || born.elapsed().as_millis() as u64;
-    // #2900: where a hangup keeps the draft, and the draft last held for it
+    // #2900: where a hangup keeps the draft
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
-    let mut held: Option<(String, String)> = None;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
         }
         app.launch(&call);
         app.poll();
-        // held in memory when it changes, written only by a hangup or the exit
+        // held in memory as it is after each event, written only by a hangup or the exit
         let work = super::action::work(app);
-        let now = work.as_ref().map(|w| (w.text(), w.line()));
-        if now != held {
-            held = now;
-            super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
-        }
+        super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
         if app.quit {
             break;
         }
