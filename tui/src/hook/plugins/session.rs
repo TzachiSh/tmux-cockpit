@@ -65,7 +65,7 @@ impl Plugin for Session {
         // then. A Stop or a folder change can end late, with another agent in front, and stores the
         // command only where none is. Nothing stores it with no claude named, for a claude the host
         // sees behind, or for one that another agent runs, by that agent's name.
-        // In a sandbox the claude's pid may be another process's in this /proc, so it is not asked.
+        // A sandbox's own /proc does not show the pane's terminal, so it is not asked.
         let named = seen
             .claude
             .as_ref()
