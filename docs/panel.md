@@ -154,7 +154,8 @@ entry written before the panel kept the window's name shows its project alone.
 - `c`, `i` and `s` on it can lose a draft you typed into Compose and did not send.
   The first press then says so, and the same key again goes on. Another key asks
   anew. It is the same on any result, steps or answer of the panel. A text
-  written from that very draft does not ask.
+  written from that very draft does not ask. A filled [template](#templates) that
+  `c` put in Compose is such a draft when you typed an answer in it.
 - `^K` pins the entry, or unpins it. The count never deletes a pinned one. An
   unpinned one can go at the next write.
 - `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
