@@ -1147,9 +1147,8 @@ tmux that fails is not asked again, and its words follow the colon. One that doe
 2 s may still start it: `auto mode's start for <pane>: tmux did not answer run-shell in 2 s; it may
 still do it`. A state write that gets no answer in 2 s may still land, so the start is made after
 that too. When tmux has stopped answering, the start so adds up to 2 s to the Stop hook. A hook says
-either through
-`hook_fault`, and the poller, which starts it after a killed background task, logs it in `tui.log`.
-`start_job` in tui/src/data.rs does this for each start of auto mode.
+either through `hook_fault`, and the poller, which starts it after a killed background task, logs it
+in `tui.log`. `start_job` in tui/src/data.rs does this for each start of auto mode.
 
 A StopFailure whose
 `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds

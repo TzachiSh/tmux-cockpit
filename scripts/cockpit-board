@@ -221,8 +221,9 @@ restart_all() {
     fi > "$note"
 }
 
-# The board comes back after review, panel and a cancelled layouts, on the pane it acted on and
-# with the action's last line as its note, until an action or an exit ends it.
+# The board comes back after review, panel, kill, switch, restart, a refused resume and a cancelled
+# layouts, on the pane it acted on and with the action's last line as its note, when it left one,
+# until an action or an exit ends it.
 args=()
 # The binary reads $COCKPIT_GLYPHS, never the option (#293): lib/tui.sh's tui_glyphs.
 tui_glyphs

@@ -687,8 +687,8 @@ mode: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The return trip
 
-`scripts/cockpit-board` is a loop. After `review` and `panel` it runs
-the board again in the same popup, as
+`scripts/cockpit-board` is a loop. After `review`, `panel`, `kill`, `switch`, `restart`, a refused
+`resume` and a cancelled `layouts` it runs the board again in the same popup, as
 `cockpit-tui board --select %N --note <file>`: the selection is back on the pane
 just acted on, and the footer row shows the note, when the action left one. `jump`, `q`,
 `deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
