@@ -394,8 +394,8 @@ pub struct App {
     /// The draft as `c` last filled it from a text on screen: until it is edited, losing it loses
     /// nothing the person typed.
     filled: String,
-    /// The last key would have lost an unsent draft, and only said so ([`App::loses_draft`]).
-    draft_armed: bool,
+    /// The last key, when it would have lost an unsent draft and only said so ([`App::loses_draft`]).
+    draft_armed: Option<char>,
     pub quit: bool,
     /// The step this run was resumed for, and its verb: the mark says what was done.
     pub last_step: Option<(usize, &'static str)>,
@@ -416,7 +416,7 @@ pub struct App {
     /// Under Termux, whose OSC limit is lower: see [`COPY_TERMUX`].
     pub termux: bool,
     /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
-    seen: Option<(std::mem::Discriminant<View>, bool, bool)>,
+    seen: Option<(std::mem::Discriminant<View>, bool, Option<char>, bool)>,
     seen_at: u64,
     /// The guard for the first view: longer after a resume.
     first_guard: u64,
@@ -495,7 +495,7 @@ impl App {
             compose_back: None,
             draft_asked: String::new(),
             filled: String::new(),
-            draft_armed: false,
+            draft_armed: None,
             reopened: false,
             quit: false,
             last_step: None,
@@ -756,7 +756,7 @@ impl App {
         if self.help.is_some() {
             return;
         }
-        self.draft_armed = false;
+        self.draft_armed = None;
         match &mut self.view {
             View::Home { sel } | View::ExplainAsk { sel } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } => *sel = i,
@@ -775,9 +775,8 @@ impl App {
     /// Called after each frame is drawn: a view that differs from the last
     /// frame's starts the tap guard. The selection moving is not a new view.
     pub fn frame(&mut self, now: u64) {
-        // nor does a double tap answer the draft's warning its first tap brought up
-        let armed = matches!(self.view, View::Answer { armed: true, .. }) || self.draft_armed;
-        let seen = Some((std::mem::discriminant(&self.view), armed, self.help.is_some()));
+        let armed = matches!(self.view, View::Answer { armed: true, .. });
+        let seen = Some((std::mem::discriminant(&self.view), armed, self.draft_armed, self.help.is_some()));
         if seen != self.seen {
             self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
             (self.seen, self.seen_at) = (seen, now);
@@ -1292,10 +1291,10 @@ impl App {
 
     /// Whether the key `c` stops here (#2921): on a text the panel wrote, edit, insert and send each
     /// lose a draft typed into Compose and never sent, so the first press only says so and the
-    /// second, `warned`, goes on. The one rule for it, whatever brought the text on screen: a call,
-    /// the history, or a panel that was hidden or refused. A text written from the draft itself
-    /// loses nothing: that draft was asked.
-    fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
+    /// second goes on. `warned` is the key the last press said it for: another key asks anew. The one
+    /// rule for it, whatever brought the text on screen: a call, the history, or a panel that was
+    /// hidden or refused. A text written from the draft itself loses nothing: that draft was asked.
+    fn loses_draft(&mut self, c: KeyCode, warned: Option<char>) -> bool {
         let KeyCode::Char(c) = c else { return false };
         let sends = matches!(c, 'i' | 's');
         let drops = match &self.view {
@@ -1304,14 +1303,14 @@ impl App {
             View::Answer { .. } => (c == 'c' && self.answer_drafts()) || (sends && self.run.as_ref().is_some_and(|r| r.ready.is_some())),
             _ => false,
         };
-        if !drops || warned || !self.unsent_draft() || self.draft == self.filled {
+        if !drops || warned == Some(c) || !self.unsent_draft() || self.draft == self.filled {
             return false;
         }
         // as any key but esc does, it calls off the discard an esc armed
         if let View::Answer { armed, .. } = &mut self.view {
             *armed = false;
         }
-        self.draft_armed = true;
+        self.draft_armed = Some(c);
         self.say(Level::Warn, format!("the unsent draft in Compose would be lost: {c} again goes on"));
         true
     }

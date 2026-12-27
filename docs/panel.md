@@ -139,9 +139,9 @@ time, it is the folder.
   copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
   pane the panel was opened on, also for an entry of another project.
 - `c`, `i` and `s` on it can lose a draft you typed into Compose and did not send.
-  The first press then says so, and a second goes on. It is the same on any
-  result, steps or answer of the panel. A text written from that very draft does
-  not ask.
+  The first press then says so, and the same key again goes on. Another key asks
+  anew. It is the same on any result, steps or answer of the panel. A text
+  written from that very draft does not ask.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
   and says why beside the list and on `Enter`.
 

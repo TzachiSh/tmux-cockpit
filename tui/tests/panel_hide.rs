@@ -121,7 +121,7 @@ fn a_failed_call_leaves_the_draft_unsent() {
     assert!(!b.unsent_draft(), "a write whose text came back has had it");
 }
 
-/// A key that would lose a draft typed and never sent only says so at its first press, on an
+/// Each key that would lose a draft typed and never sent only says so at its first press, on an
 /// answer and on a text that came back after ^Z. A text written from the draft does not ask (#2921).
 #[test]
 fn a_draft_never_sent_is_lost_only_on_a_second_key() {
@@ -143,9 +143,15 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
     key(&mut e, KeyCode::Char('1'));
     e.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
     for a in [&mut b, &mut e] {
-        for c in ['i', 'x', 's', 'x', 'c'] {
+        // each asks for itself: the warning for one key is no yes to the next
+        for c in ['c', 'i', 's', 'c'] {
             key(a, KeyCode::Char(c));
             assert_eq!((a.draft.as_str(), a.quit), ("my words", false), "{c}");
+            assert!(
+                note(a).is_some_and(|n| n.ends_with(&format!("{c} again goes on"))),
+                "{c}: {:?}",
+                a.note
+            );
         }
         key(a, KeyCode::Char('c'));
         assert_eq!((a.draft.as_str(), &a.view), ("theirs", &View::Compose));
