@@ -5,10 +5,6 @@ and the agent-event line an agent's adapter sends to the core.
 
 ## cockpit-tui verbs
 
-An install puts no `cockpit-tui` on PATH. To run a verb by hand, use a pane opened after cockpit
-loaded, where `TMUX_COCKPIT_DIR` is the plugin's folder: `"$TMUX_COCKPIT_DIR"/bin/cockpit-tui accounts`. The
-docs write `cockpit-tui <verb>` for short.
-
 `cockpit-tui -h` or `--help` prints the usage:
 
 ```
