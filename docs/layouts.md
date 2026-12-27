@@ -727,8 +727,10 @@ on top.
   session, `cockpit.tmux` names it to the first client, and with no session `tm` offers it
   ([tm and layout saves](#tm-and-layout-saves)).
   `layout list` and the saves picker list every save, the `exit` ones too.
-- **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
-  tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
+- **One tmux per save.** tmux 3.8 writes `#{window_layout}` as JSON (`{"V":2,...}`): a save is for
+  the tmux that wrote it. The save keeps only the panes it lists in that text: a pane of cockpit's own is
+  taken out, floating or tiled, and a tiled one's space goes to the pane beside it. When it was the active pane, the pane active before it is saved as the active one
+  (#3062).
 - **One schema.** A save holds `schema_version` 4 (1 had no `auto_name`, 2 no `dir`, 3 no
   `args`, `args_fault` or `left_out` in a Claude pane's `run`). A save of another schema
   cannot be read: `layout list` says so on its line, and a save does not take it for the newest

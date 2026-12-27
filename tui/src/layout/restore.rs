@@ -1283,8 +1283,8 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
     }
 }
 
-/// A window layout's size: `<csum>,<w>x<h>,...` (tmux 3.8 and before), or the `"w"` and `"h"` of
-/// a JSON one's `"L"` (tmux master).
+/// A window layout's size: the `"w"` and `"h"` of the `"L"` in the JSON that tmux 3.8 writes, or of
+/// the older `<csum>,<w>x<h>,...`.
 fn layout_size(layout: &str) -> Option<(u32, u32)> {
     if layout.starts_with('{') {
         let v: Value = serde_json::from_str(layout).ok()?;
