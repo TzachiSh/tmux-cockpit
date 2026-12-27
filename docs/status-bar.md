@@ -34,6 +34,8 @@ happening.
   - the path;
   - the branch;
   - on a split window, `[z]` (`[u]` while zoomed).
+- **On its left, after the corner, it shows the pane's name and description** when it has one of
+  them (#3064), in what the path and the branch leave, and nothing under 8 columns.
 - **A floating pane's border ends in `[x]`,** active or not, and a click on it closes that pane
   (#3011). An idle shell, or a pane whose program has ended, closes at once. Anything else asks
   first, as the menu's [Kill pane](pickers-and-menus.md#prefix--a-the-menu) does. On a narrow pane
