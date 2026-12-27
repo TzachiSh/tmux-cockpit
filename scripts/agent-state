@@ -268,8 +268,10 @@ account-auto|account-auto-all)
 # the mod hands it from $.process.hookEnv() (#2646), as cockpit-tui's accounts claude prints it.
 # accounts switch takes the mod's way only while the pane runs that claude. With no CLAUDE_PID, or
 # one that names no process, it writes no loaded mark: it says why and exits 1, and the switch
-# restarts the pane, whose mark names no claude. An answer of accounts claude that tui_stale reads
-# as a board older than the plugin, and any other exit of it, write no mark, say so and exit 2.
+# restarts the pane, whose mark names no claude. A claude that is not the one in front in the pane
+# writes no loaded mark either, and exits 5, or 1 when tmux or the process tree cannot say (#2969).
+# An answer of accounts claude that tui_stale reads as a board older than the plugin, and any other
+# exit of it, write no mark, say so and exit 2.
 # held also unsets the pane's bill, its file and what the mod said, as no request goes out on that
 # bill.
 # It writes first, each of the four sets twice with -q, then checks the write through tui_panes
@@ -341,7 +343,10 @@ account-mod)
     esac
     # loaded, and draft's 0 and 1 (#2673), name the claude they were written for.
     if [ "$am_val" = loaded ] || { [ "$3" = draft ] && [ "$am_val" != - ]; }; then
-        am_cl=$("$COCKPIT_TUI_BIN" accounts claude 2>&1)
+        # loaded names the pane too, as only the claude in front there may write it (#2969)
+        am_front=()
+        [ "$am_val" != loaded ] || am_front=("$pane")
+        am_cl=$("$COCKPIT_TUI_BIN" accounts claude ${am_front[@]+"${am_front[@]}"} 2>&1)
         am_rc=$?
         if tui_stale "$am_rc" /dev/stdin <<< "$am_cl"; then
             stale_fix
@@ -350,8 +355,8 @@ account-mod)
         fi
         case $am_rc in
             0) am_val="$am_val $am_cl" ;;
-            1) printf 'agent-state account-mod: %s, so %s was not written\n' "${am_cl%%$'\n'*}" "$3" >&2
-               exit 1 ;;
+            1|5) printf 'agent-state account-mod: %s, so %s was not written\n' "${am_cl%%$'\n'*}" "$3" >&2
+               exit "$am_rc" ;;
             *) printf 'agent-state account-mod: cockpit-tui accounts claude exited %s: %s, so %s was not written\n' \
                    "$am_rc" "${am_cl%%$'\n'*}" "$3" >&2
                exit 2 ;;

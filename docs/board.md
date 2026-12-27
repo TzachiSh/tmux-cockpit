@@ -966,7 +966,8 @@ candidates, never a
 whose folder is not on disk, its `@cockpit_dir` when that is a folder, else its cwd.
 For a pane that runs Claude Code and holds no session id, the `doing`, `said` and `asked` rows
 still ask `claude agents` for the transcript, by the board's own call and its 2.5 s limit. When that call gives no list, one row says why, such as
-`doing  not known: claude agents failed` (#2323).
+`doing  not known: claude agents failed` (#2323), and so does one when it cannot tell
+which of several agents in the pane is in front (#2969).
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the
 line, exit 1 and nothing on stdout when the pane is not there, and exit 2 for a
