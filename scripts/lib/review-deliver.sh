@@ -205,8 +205,9 @@ deliver() {                   # <client> <pane> <store> [root]
     # The is-agent test above is ~50 ms stale by now; a killed agent left its
     # shell to take the paste. So tmux re-tests it, and @panestate, in the same
     # command-queue item as the paste (if-shell -F). Both arms consume both
-    # buffers; one survives only if tmux ran neither arm (the pane vanished) or an
-    # arm stopped at a failing command, checked below.
+    # buffers; one survives only if tmux ran neither arm (the pane vanished, or tmux
+    # cut the test each time it was asked) or an arm stopped at a failing command,
+    # checked below.
 
     # Where it landed: the pane's label, read now against the target (#1407). The notice
     # carries no -t, so a format left in it would name the reader's window. The notice goes
