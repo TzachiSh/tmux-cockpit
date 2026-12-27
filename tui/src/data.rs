@@ -4544,7 +4544,7 @@ pub(crate) fn claude_of_read<T>(pane: &str, got: Option<T>, p: impl Fn(&T) -> &P
         Some(g) if agents::alive(&p(&g).claude) || agents::sandboxed(&p(&g).claude) => {
             let p = p(&g);
             let why = if agents::sandboxed(&p.claude) {
-                (p.cmd != p.claude_cmd).then_some(BEHIND)
+                lent(&p.claude, &p.claude_cmd, &p.cmd).then_some(BEHIND)
             } else {
                 named_front(&p.claude).err()
             };
