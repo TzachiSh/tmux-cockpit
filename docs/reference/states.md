@@ -6,7 +6,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 
 | hook | state |
 |------|-------|
-| `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state, and `compact` and `fork` keep it (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). `install.sh --hooks` strips the retired `off` line under this event |
+| `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state, and `compact` and `fork` keep it (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
 | `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` and `@cockpit_bg_ids` (see [Subagent count](#subagent-count), #2112, #1565) |
 | `CwdChanged` | `session` saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
@@ -1250,10 +1250,33 @@ too, is said once on the client through `hook_fault`
 Both decide the mode with the same function, `accounts::is_auto`: `acct-note` before its start, and
 a turn's end in the `cockpit-tui accounts auto` it starts.
 
+## A pane an agent named
+
+A Claude can name its own pane with `scripts/cockpit-msg name <Name>` (#3064), and every start note
+says how: at a start, a resume, a `/clear`, a fork and after a compaction. The note says one of three
+things: the pane has no name and how to set one, the name an agent set and to keep it for the same
+work, or the name the user set and to leave it. A `claude -p` and a claude another agent started get
+no such words, and the command refuses them. A subagent runs its commands in the same claude with
+the same environment, so cockpit cannot tell it apart, and the note asks it not to.
+
+`@cockpit_role_by` marks a name an agent set, with the claude that set it as `@cockpit_claude_pid`
+names it. A name with no mark is the user's, and no agent replaces it. The menu's Name this pane
+takes the mark off with the write, and an empty name there clears both, so the agent may name the
+pane again. The name and its mark live as long as that claude:
+
+- `/clear`, `/resume` in the same process and a compaction keep them.
+- A restart by R or an account switch sets the mark to `kept` before the respawn, and the claude that
+  resumes writes its own. A layout save keeps whether an agent set the name (`role_agent`), and a
+  restore sets `kept` too. A save from before #3064 does not say, so its names are the user's.
+- The `SessionEnd` of the claude the mark names takes both off. So do the poller, for a claude that
+  is gone with no `SessionEnd`, and the start of another claude in the pane.
+
+After a restart whose claude never starts, the name stays until another claude starts there.
+
 ## Session identity
 
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
-new `session_id`. Not `compact`, which keeps it), at `UserPromptSubmit` and at `CwdChanged`. It changes no
+new `session_id`. `compact` keeps it, and runs the verb for the start note alone, #3064), at `UserPromptSubmit` and at `CwdChanged`. It changes no
 state. cockpit-tui's hook does the work (`hook session`, #1624), which `agent-state` calls
 through `hook_run` with the pane in `TMUX_PANE`. It calls it before its pane checks, as the
 `sub-*` verbs, so it runs out of a pane too, as in an agent-view worker, whose start and prompt
@@ -1559,7 +1582,7 @@ Claude Code does not drop a later note as a repeat. When mail waits, one sentenc
 as in `3 unread messages wait: 2 from "t:1 · lead · fixer", 1 from "t:2 · claude"; '<launcher>'
 list --session <id> lists them.`, with the list command in backticks. A resume in the same process,
 a resume whose hook names no process, and a `/clear` get the time and that sentence alone, and with
-nothing unread no note at all. `startup`, `compact` and `fork` get none. The count is list's: the
+nothing unread no mail sentence. `startup`, `compact` and `fork` get none of it. The count is list's: the
 same walk of the links and the same read markers, so the note counts what list shows. A sender
 is named by its pane's label, as who prints it, in double quotes with any backtick or double quote
 dropped, as a title another session wrote can hold them, the sender of the most messages first, then of

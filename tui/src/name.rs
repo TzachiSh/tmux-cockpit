@@ -138,12 +138,16 @@ fn own(want: &str) -> Result<String, String> {
     }
     let _held = lock()?;
     let unread = || format!("tmux did not answer for {pane}");
-    let read = format!("#{{pane_id}}\u{1f}#{{pane_pid}}\u{1f}#{{pid}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{{BY}}}");
+    let read =
+        format!("#{{pane_id}}\u{1f}#{{pane_pid}}\u{1f}#{{pid}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{{BY}}}\u{1f}#{{E:@cockpit_own}}");
     let said = data::tmux_said(&["display-message", "-p", "-t", &pane, &read]).map_err(|e| e.to_string())?;
     let said = data::pane_answer(&pane, &said).ok_or_else(unread)?;
-    let [shell, server, claude, by] = said.split('\u{1f}').collect::<Vec<_>>()[..] else {
+    let [shell, server, claude, by, cockpits] = said.split('\u{1f}').collect::<Vec<_>>()[..] else {
         return Err(unread());
     };
+    if cockpits == "1" {
+        return Err(format!("{pane} is a pane of cockpit's own, which has no name"));
+    }
     let me = agents::hook_mark(&agents::proc_root(), &pid, shell, server).ok_or("this claude's process cannot be read")?;
     if claude != me {
         return Err(format!("cockpit's hooks did not name this claude as the one of {pane}"));
@@ -179,15 +183,19 @@ pub enum Named {
 }
 
 impl Named {
-    /// The start note's words, `cmd` the launcher as one shell word. The user's name is data: it goes
-    /// in with no backtick and no quote.
+    /// The start note's words, `cmd` the launcher as one shell word. A path that needs no quotes goes
+    /// in without them, as a permission rule names it (docs/pickers-and-menus.md). The user's name is
+    /// data: it goes in with no backtick and no quote.
     pub(crate) fn words(&self, cmd: &str) -> String {
+        let bare = cmd.trim_matches('\'');
+        let plain = bare.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b));
+        let cmd = if plain { bare } else { cmd };
         match self {
             Named::No => format!(
                 "This pane has no name. When you know your role or your work, run `{cmd} name <Name>`: CamelCase, up to {OWN_MAX} characters, a role first (Builder1), else the work (DockerInstall). Subagents never do this. Rename only when unrelated work begins."
             ),
             Named::Agent(n) => format!(
-                "This pane is named {n}. Your work has changed only in part? Keep the name. For unrelated work run `{cmd} name <Name>` (CamelCase, up to {OWN_MAX} characters)."
+                "This pane is named {n}. Keep it, and only for unrelated work run `{cmd} name <Name>` (CamelCase, up to {OWN_MAX} characters). Your work has changed only in part? Keep the name."
             ),
             Named::User(n) => format!(
                 "The user named this pane \"{}\". Leave the name as it is.",

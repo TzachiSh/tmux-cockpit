@@ -3,7 +3,7 @@
 //! options, and at a SessionStart the claude process its hook runs under (#2290). Its grants are
 //! the pane's options on SessionStart, UserPromptSubmit, CwdChanged and Stop, which saves the id
 //! alone, as review-gate's Stop did (#1624), and `msg/` on SessionStart, where a /clear links the
-//! new session's inbox to the old one's (#2676). A SessionStart but a compact's plans the start
+//! new session's inbox to the old one's (#2676). A SessionStart plans the start
 //! note the dispatcher makes once the writes are in ([`crate::msg::start_note`], #2672, #3064). It names one
 //! pane read,
 //! [`session::READ`], and plans its writes from that read with [`session::calls`]. With no pane, as
@@ -90,9 +90,10 @@ impl Plugin for Session {
         // new process is one the hook names and the pane's @cockpit_claude_pid does not. An unread
         // CLAUDE_PID names none, and is never taken for a new one. #2671: a new process in a pane
         // `resume restart` marked was restarted in place by cockpit.
-        // #3064: each start says the pane's name too, but to a claude -p, which names no pane.
+        // #3064: each start says the pane's name too, a compaction's as well, since the note before
+        // it is no longer in the context. A claude -p gets none, as it names no pane.
         let note = match &ev.body {
-            Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear" | "fork")) => {
+            Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear" | "compact" | "fork")) => {
                 let new_process = e.source == Some("resume") && matches!(&seen.claude, Some(Some(p)) if *p != had.pid);
                 let named = cx
                     .claude_pid

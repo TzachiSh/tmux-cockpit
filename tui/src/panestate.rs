@@ -18,6 +18,7 @@
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
+use crate::data::agents::SANDBOX;
 use crate::data::agents::{all_digits, left_behind};
 use crate::data::{HELD, Launch, NOT_OWN, PANE_PID, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
@@ -431,8 +432,9 @@ pub enum Req {
     Off(Option<String>),
     /// SessionEnd: off's guard and body with the pane's own part, `@cockpit_fg` taken away, and the
     /// folder the session found put back as [`End`] says ([`end_part`], #323, #1817, #2112), then
-    /// the queued review's buffer deleted, as off's.
-    Ended(End, Option<String>),
+    /// the queued review's buffer deleted, as off's. Last, the mark of the claude that ends, none when
+    /// its process cannot be read (#3064).
+    Ended(End, Option<String>, Option<String>),
     /// A pane whose claude is gone with no SessionEnd ([`gone`], #2711): off's body and the mark
     /// unset, under a test that reads 1 whole ([`guard_whole`]) only while the pane holds a state and
     /// `@cockpit_claude_pid` is still this mark, with
@@ -623,12 +625,15 @@ pub fn ended_unset(pane: &str) -> String {
 }
 
 /// #3064: the test and the body that take an agent's name off `pane` with the claude that ends: only
-/// while the mark ([`BY`](crate::name::BY)) names the pane's claude, so a name the user typed stays, and
-/// so does one a restart kept for the claude it resumes. It goes ahead of `@cockpit_claude_pid`'s unset.
-fn role_drop(pane: &str) -> (String, String) {
+/// while the mark ([`BY`](crate::name::BY)) is one of `who`, so a name the user typed stays, and so does
+/// one a restart kept for the claude it resumes.
+fn role_drop(pane: &str, who: &[String]) -> (String, String) {
     let by = crate::name::BY;
+    let is = who
+        .iter()
+        .fold("0".to_string(), |t, m| format!("#{{||:{t},#{{==:#{{{by}}},{m}}}}}"));
     (
-        format!("#{{&&:#{{{by}}},#{{==:#{{{by}}},#{{@cockpit_claude_pid}}}}}}"),
+        format!("#{{&&:#{{{by}}},{is}}}"),
         crate::data::twice_q(pane, &[(crate::data::ROLE, None), (by, None)]).join(" "),
     )
 }
@@ -636,7 +641,8 @@ fn role_drop(pane: &str) -> (String, String) {
 /// The clauses that end the state of a pane whose claude is gone ([`Req::Gone`], [`Req::Left`]):
 /// off's, an ended session's, its name, and the claude's.
 fn named_unset(pane: &str) -> String {
-    let (when, drop) = role_drop(pane);
+    // ahead of the claude's own unset, whose value it reads
+    let (when, drop) = role_drop(pane, &["#{@cockpit_claude_pid}".into()]);
     let role = format!(" ; if -F -t {pane} '{when}' {{ {drop} }}");
     let named = ["@cockpit_claude_pid", "@cockpit_agent_cmd"].map(|o| format!(" ; set-option -pqu -t {pane} {o}"));
     off_unset(pane) + &ended_unset(pane) + &role + &named.concat()
@@ -660,8 +666,9 @@ fn held_unset(pane: &str) -> String {
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod. Its draft
 /// mark goes too (#2673): a `0` left behind would let auto mode restart a new claude without the
-/// mod while it holds text a restart would lose.
-fn end_part(pane: &str, end: &End) -> Vec<String> {
+/// mod while it holds text a restart would lose. An agent's name goes with the claude that set it,
+/// `me`, the mark of the one that ends (#3064).
+fn end_part(pane: &str, end: &End, me: Option<&str>) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
     let mut c = match end {
         End::Keep => return Vec::new(),
@@ -684,7 +691,9 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
             .to_vec()
         }
     };
-    let (when, drop) = role_drop(pane);
+    // by the ending claude's own mark: after a restart the pane can hold the next claude's already
+    let who = me.map(|m| vec![m.to_string(), format!("{SANDBOX}{m}")]).unwrap_or_default();
+    let (when, drop) = role_drop(pane, &who);
     c.extend(["if-shell", "-F", "-t", pane, &when, &drop, ";"].map(String::from));
     for o in ["@cockpit_cwd", "@cockpit_dir_before", "@cockpit_claude_pid", "@cockpit_agent_cmd"]
         .into_iter()
@@ -964,10 +973,10 @@ fn owns(r: &Req) -> bool {
 /// tmux call ([`mark_clause`], #2719), none for no mark.
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) -> Vec<String> {
     let mark = mark.map(|at| Mark { at, held: None });
-    if let Req::Ended(e, _) = &r {
+    if let Req::Ended(e, _, me) = &r {
         return own_part_with(pane, &own.config, own.scrub, &unview(pane), &unfg(pane))
             .into_iter()
-            .chain(end_part(pane, e))
+            .chain(end_part(pane, e, me.as_deref()))
             .chain(call_with(pane, &r, Some(now), "", None))
             .collect();
     }
@@ -1126,7 +1135,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::Running | Req::Wake | Req::TurnStart | Req::PreTool(_) | Req::PostTool(..) => {
             call.into_iter().chain(ids_clear(pane)).collect()
         }
-        Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
+        Req::Off(Some(b)) | Req::Ended(_, Some(b), _) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) | Req::Left(_) => {
             let b = crate::hook::queued(pane);
             let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
