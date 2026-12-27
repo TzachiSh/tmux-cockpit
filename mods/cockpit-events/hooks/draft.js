@@ -364,8 +364,8 @@ function wait($, seen, verb) {
 // letGo: the count let go at a turn end's wait. The Stop's auto run found the mark at 1 and left
 // the pane, and nothing runs auto mode again until the next turn ends, so once the 0 is written,
 // and only if the mark is 0, it asks for that run: agent-state's request auto, the Stop's own
-// account-auto behind the pane's done or error in its one tmux call (tui/src/panestate.rs,
-// auto_part), from a run-shell of tmux's, outside this claude, which the restart ends. The request
+// account-auto after a read that the pane is done or error (tui/src/panestate.rs, auto_when and
+// auto_start), from a run-shell of tmux's, outside this claude, which the restart ends. The request
 // is tried once more at once when it fails, as a write is. A 0 write that fails twice (typed
 // undefined) asks for nothing more: write said it, or an unload stopped it. So does a box read
 // that rejects, which markRead said and which leaves the 1. A TMUX_PANE read that rejects, or a
@@ -389,7 +389,7 @@ async function letGo($, verb) {
 // the pane as spent on that 1, and nothing runs it again until the pane's next turn end or its
 // account's next closing edge, so it asks for agent-state's request retry: letGo's run, which
 // also runs only while the pane's spent mark names its own claude (tui/src/panestate.rs,
-// Req::Retry). Tried and said as letGo's request is. A nested claude, or one outside tmux, asks
+// auto_when). Tried and said as letGo's request is. A nested claude, or one outside tmux, asks
 // for nothing.
 async function retry($) {
   let pane

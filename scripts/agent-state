@@ -193,11 +193,11 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     exit 0
     ;;
 # account-auto <pane> [limit]: auto mode's move of the pane's claude (#1604). cockpit-tui's hook has
-# tmux run it at a turn's end, done or error (tui/src/panestate.rs, auto_part), through run-shell
-# -b: outside claude's process tree, so the restart it may make cannot end the hook that asked for
+# tmux run it at a turn's end, done or error (tui/src/panestate.rs, auto_start), through run-shell:
+# outside claude's process tree, so the restart it may make cannot end the hook that asked for
 # it. It runs cockpit-tui's accounts auto
-# with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0: run-shell would show
-# its output, or a failed exit, in a pane. account-auto-all <account> is the same for each pane on
+# with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0, as
+# nothing reads its output or its exit. account-auto-all <account> is the same for each pane on
 # the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
 # (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
 # account-auto's pane goes through lib/pane.sh's is_pane first (#2530): a value it refuses, %1x
@@ -242,7 +242,7 @@ account-auto|account-auto-all)
            exit 0 ;;
     esac
     # A here-string, which bash fills before the call. A process substitution's printf could meet
-    # a pipe tui_stale closed unread, and its write error would reach run-shell's output.
+    # a pipe tui_stale closed unread, and fail with a write error.
     if tui_stale "$rc" /dev/stdin <<< "$err"; then
         stale_fix
         hook_fault "agent-state $1: $REPLY, so auto mode moved nothing"
@@ -492,9 +492,8 @@ token-kept)
 # needs-input, error, done, off, interrupted, input-ended and turn-start, cockpit-event's, and auto
 # and retry, the draft mark's (#2806, #2673). A request writes no ask and sets no count of its own:
 # done clears the counts ahead of its guard, and off drops them with the marks. It writes no own
-# part of the pane's, and only auto and retry start auto mode: the Stop's account-auto, while the
-# pane reads done or error in that same tmux call, and for retry while the pane's spent mark names
-# its own claude too. It exits 0 when done and 4 for a nested claude, which writes
+# part of the pane's, and only auto and retry start auto mode: the Stop's account-auto, when the
+# pane reads done or error, and for retry when the pane's spent mark names its own claude too. It exits 0 when done and 4 for a nested claude, which writes
 # nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through
 # hook_fault, as any other exit is, the board's own failures with stale_fix's line. No request
 # runs at the load.

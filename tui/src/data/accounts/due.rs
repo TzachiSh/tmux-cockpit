@@ -1,8 +1,8 @@
 //! An account's closing edge, kept until auto mode has acted on it (#2952): the file `<name>.due`
 //! beside the account's reading, `<tried> <told> <pid>` on one line. An account's name holds no
 //! dot, so no reading has that name. `acct-note` writes it before the reading that closes the
-//! account, and `accounts auto-all` removes it as its run starts. tmux can lose the start between
-//! the two with no word, by its 100 ms format time limit, so only the file says whether it came.
+//! account, and `accounts auto-all` removes it as its run starts. The start between the two can
+//! fail, or its run can die, so only the file says whether the run took the edge.
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
