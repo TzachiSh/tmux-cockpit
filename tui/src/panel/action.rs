@@ -6,7 +6,7 @@ use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
 use super::template::Form;
-pub(super) use crate::board::read_small;
+use crate::board::read_small;
 use serde_json::{Map, Value, json};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
