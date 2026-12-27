@@ -18,8 +18,8 @@
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
-use crate::data::agents::{all_digits, claude_ended, proc_root};
-use crate::data::{HELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
+use crate::data::agents::{all_digits, left_behind};
+use crate::data::{HELD, Launch, NOT_POPUP, PANE_PID, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -79,7 +79,7 @@ const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
 /// The eight formats by name, in the order the stamp reads them.
 fn formats() -> [(&'static str, String); 8] {
     let agent = AGENT.replace("%NP%", NOT_POPUP);
-    let own = format!("#{{?#{{E:@cockpit_lent}},0,{agent}}}");
+    let own = format!("#{{?{agent},#{{!:#{{E:@cockpit_lent}}}},0}}");
     let a = |t: &str| t.replace("%A%", &agent).replace("%O%", &own);
     let fleet = FLEET.replace("%NR%", &a(NR)).replace("%NS%", &a(NS));
     [
@@ -1249,8 +1249,7 @@ pub enum Sent {
 /// #2976: a state that the pane's own process sends with no claude above it is another agent's, as
 /// codex's hooks send it. Where `@cockpit_claude_pid` names a claude that has ended, the same call
 /// ends that one's state first ([`Req::Left`]), so the pane shows no more of it as the agent's. One
-/// stopped behind the agent keeps its name. As for [`heal`], a `/proc` that does not name the pane's
-/// own process, as a container's, says nothing of its claude. A read that fails sends nothing.
+/// stopped behind the agent keeps its name. A read that fails sends nothing.
 pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     let launch = own_launch(pane);
     let other = launch == Some(Launch::NoClaude) && sets(&r).is_some();
@@ -1259,19 +1258,10 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     }
     let mut rs = Vec::new();
     if other {
-        let row = tmux_said(&[
-            "display-message",
-            "-p",
-            "-t",
-            pane,
-            "#{pane_pid} #{@cockpit_claude_pid} #{@cockpit_agent_cmd}",
-        ])
-        .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
-        if let [pid, mark, stored] = row.trim_end_matches('\n').splitn(3, ' ').collect::<Vec<_>>()[..]
-            && proc_root().join(pid).exists()
-            && claude_ended(mark, stored, pid)
-        {
-            rs.push(Req::Left(mark.into()));
+        let row = tmux_said(&["display-message", "-p", "-t", pane, &format!("{PANE_PID} {NAMED}")])
+            .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
+        if let Some(r) = named(row.trim_end_matches('\n')).filter(|r| left_behind(*r)) {
+            rs.push(Req::Left(r[2].into()));
         }
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
@@ -1520,19 +1510,30 @@ fn window_format(seq: Option<&str>) -> String {
     }
 }
 
-/// #2711: the call that ends the state of `pane`, whose `@cockpit_claude_pid` is `mark`, when that
+/// What [`left_behind`] asks of a pane, for one tmux read after its [`PANE_PID`]. The server's pid ends it, so a row that
+/// tmux's format time limit cut has none, and [`named`] gives nothing that [`left_behind`] takes.
+const NAMED: &str = "#{@cockpit_claude_pid} #{@cockpit_agent_cmd} #{pid}";
+
+/// [`PANE_PID`] and [`NAMED`]'s answer in [`left_behind`]'s order.
+fn named(row: &str) -> Option<[&str; 4]> {
+    let (row, server) = row.rsplit_once(' ')?;
+    let mut f = row.splitn(3, ' ');
+    Some([f.next()?, server, f.next()?, f.next()?])
+}
+
+/// #2711: the call that ends the state of `pane`, whose `@cockpit_claude_pid` is `row`'s mark, when that
 /// claude is gone with no SessionEnd, as after a crash or a SessionEnd hook that was killed: the
 /// mark, `pid:start` as the session hook writes it, names no process, or one with another start
-/// time, as a pid the kernel handed on ([`claude_ended`], which asks the tree of the pane's process
-/// `pane_pid` for `stored`, its `@cockpit_agent_cmd`, or with none for an agent cockpit knows, where
-/// the mark is a sandbox's). What runs in
+/// time, as a pid the kernel handed on ([`left_behind`], which asks the tree of the pane's process
+/// for its `@cockpit_agent_cmd`, or with none for an agent cockpit knows, where the mark is a
+/// sandbox's). What runs in
 /// the pane now is not asked (#3009): a clean exit takes the mark with it, and a new claude's
 /// SessionStart and each prompt write its own. Only a new claude that lost both would lose its state
 /// here. The call is off's ([`Req::Gone`]) with the sums, and its guard tests the mark again in the
 /// server, so a new claude that wrote its own meanwhile keeps its state. None for a live mark, a
-/// stat that cannot be read for another reason, and a mark that is not two runs of digits.
-pub fn gone(pane: &str, mark: &str, (pane_pid, stored): (&str, &str)) -> Option<Vec<String>> {
-    claude_ended(mark, stored, pane_pid).then(|| call_with(pane, &Req::Gone(mark.into()), None, "", None))
+/// /proc that does not show the pane's process under the tmux server, as a container's, a stat that cannot be read for another reason, and a mark that is not two runs of digits.
+pub fn gone(pane: &str, row: [&str; 4]) -> Option<Vec<String>> {
+    left_behind(row).then(|| call_with(pane, &Req::Gone(row[2].into()), None, "", None))
 }
 
 /// #1565: the call that ends the hold of `pane` when each task it holds for was killed, which fires
@@ -1564,26 +1565,19 @@ pub fn held_ended(pane: &str, ids: &str, notes: &[(String, String)]) -> (Option<
 
 /// The heal (#2711): [`gone`]'s call for each pane with a state and a mark whose claude is gone,
 /// from one pane list. The sweep runs it, and so does the hook's dispatcher
-/// at a turn's edge that woke no poller (crate::hook::dispatch). A pane whose own pid has no entry under the
-/// proc root is left alone: that proc, as a hook's in a container, cannot see the pane's processes. The list or
-/// each call that tmux refused or gave no answer to, in its words.
+/// at a turn's edge that woke no poller (crate::hook::dispatch). The list or each call that tmux refused or gave no answer to, in its words.
 pub fn heal() -> Vec<String> {
     // tmux expands a -f filter apart from the row, and one its format time limit cut reads false: the pane is left
-    // out of this list and the next heal sends its call. A row cut short can send gone's call, but its guard
-    // clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
+    // out of this list and the next heal sends its call. A row cut short sends nothing ([`NAMED`]), and the call's
+    // guard clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
     let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
-    let row = "#{pane_id} #{pane_pid} #{@cockpit_claude_pid} #{@cockpit_agent_cmd}";
-    let l = match tmux_said(&["list-panes", "-a", "-f", marked, "-F", row]) {
+    let row = format!("#{{pane_id}} {PANE_PID} {NAMED}");
+    let l = match tmux_said(&["list-panes", "-a", "-f", marked, "-F", &row]) {
         Ok(l) => l,
         Err(e) => return vec![format!("tmux refused a call: list-panes: {e}")],
     };
-    let root = proc_root();
     let mut refused = Vec::new();
-    let rows = l.lines().map(|r| r.splitn(4, ' ').collect::<Vec<_>>());
-    for c in rows.filter_map(|f| match f[..] {
-        [p, pid, m, stored] if root.join(pid).exists() => gone(p, m, (pid, stored)),
-        _ => None,
-    }) {
+    for c in l.lines().filter_map(|r| r.split_once(' ')).filter_map(|(p, r)| gone(p, named(r)?)) {
         if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {
             refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
