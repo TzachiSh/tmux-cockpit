@@ -4,7 +4,7 @@
 mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::action::{draft_keep, read_hidden, write_hidden};
+use cockpit_tui::panel::action::{hide_body, read_hidden, work, write_hidden};
 use cockpit_tui::panel::app::{App, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::envelope::OutType;
@@ -212,7 +212,8 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     }
     ctrl(&mut a, 'c');
     assert!(a.quit, "^C asks nothing");
-    let (body, text) = draft_keep(&a).unwrap();
+    let k = work(&a).unwrap().keep("x".into());
+    let (body, text) = (k.body, k.text);
     for part in ["name: mine", "place: version", "  value: v3", "איזו גרסה \"one\"?", "Deploy v3 now"] {
         assert!(text.contains(part), "{part} in {text}");
     }
@@ -228,7 +229,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     b.templates = Some(d.to_path_buf());
     b.unhide_in(read(&body).unwrap(), None);
     assert_eq!(b.form.as_ref().unwrap().state(), a.form.as_ref().unwrap().state());
-    assert!(note(&b).unwrap().contains("a template not saved yet"));
+    assert!(note(&b).unwrap().contains("with the template; Esc to the list drops it"));
     std::fs::write(d.join("mine.json"), "old").unwrap();
     key(&mut b, KeyCode::Esc);
     ctrl(&mut b, 's');
@@ -251,5 +252,118 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         let mut j = body.clone();
         *j.pointer_mut(at).unwrap() = odd;
         assert!(read(&j).is_err(), "{at}");
+    }
+}
+
+/// #2979: what a panel holds comes back whatever lies on top as it ends: a draft made from an
+/// answer with that answer behind it, an answer, a form. ^Z, ^C and a killed panel keep it for the
+/// next panel, and a slot that is taken gives it as text. The words name each part.
+#[test]
+fn the_work_under_any_view_is_kept_each_way_out() {
+    let said = "הכל תקין\u{200f} (All fine).";
+    let boxed = |a: &mut App, top: &str| {
+        let back = Box::new(a.view.clone());
+        match top {
+            "confirm" => {
+                a.view = View::Confirm {
+                    text: "x".into(),
+                    send: true,
+                    warn: vec![],
+                    back,
+                    scroll: 0,
+                }
+            }
+            "refused" => {
+                a.view = View::Refused {
+                    lines: vec!["why".into()],
+                    verb: "paste",
+                    shell: false,
+                    back,
+                }
+            }
+            "basket" => ctrl(a, 'b'),
+            "help" => key(a, KeyCode::F(1)),
+            "small" => a.shrunk(true),
+            "typed" => typ(a, "fwhy"),
+            "empty" => typ(a, "f"),
+            _ => {}
+        }
+    };
+    let table: [(&str, &[&str]); 3] = [
+        ("draft", &["", "confirm", "refused", "basket", "help", "small"]),
+        ("answer", &["", "confirm", "refused", "help", "small", "typed", "empty"]),
+        ("form", &["", "help", "small"]),
+    ];
+    for (held, tops) in table {
+        for top in tops {
+            for out in ["^Z", "^C", "killed", "taken"] {
+                let at = format!("{top} over {held}, {out}");
+                let mut a = app("bash");
+                if held == "form" {
+                    (a.view, a.form) = (View::Form, Some(Form::new("Deploy v3 now".into(), "/w".into())));
+                    typ(&mut a, "n");
+                    typ(&mut a, "mine");
+                } else {
+                    key(&mut a, KeyCode::Char('3'));
+                    key(&mut a, KeyCode::Char('1'));
+                    a.reply(Ok(said.into()));
+                    if held == "draft" {
+                        key(&mut a, KeyCode::Char('c'));
+                        typ(&mut a, " and שלום");
+                    }
+                }
+                let draft = a.draft.clone();
+                boxed(&mut a, top);
+                a.hide_taken = out == "taken";
+                match out {
+                    "^Z" => ctrl(&mut a, 'z'),
+                    "killed" => {}
+                    _ => ctrl(&mut a, 'c'),
+                }
+                assert_eq!((a.quit, a.hide), (out != "killed", out == "^Z"), "{at}");
+                let w = work(&a).unwrap_or_else(|| panic!("{at}: nothing kept"));
+                let (words, k) = (w.words().0, w.keep("x".into()));
+                let want = match (held, *top) {
+                    ("draft", _) | (_, "typed") => "draft and conversation",
+                    ("answer", _) => "conversation",
+                    _ => "template",
+                };
+                assert_eq!(words, want, "{at}");
+                let whole = if held == "form" { "Deploy v3 now" } else { said };
+                assert!(k.text.contains(whole) && k.text.contains(&draft), "{at}: {}", k.text);
+                if out == "taken" {
+                    assert!(k.body.is_none(), "{at}");
+                    continue;
+                }
+                let body = match k.body {
+                    Some(mut j) if out != "^Z" => {
+                        j["saved"] = serde_json::json!(NOW);
+                        format!("cockpit-panel-state 2\n{j}\n")
+                    }
+                    _ => hide_body(&a, NOW).expect("kept"),
+                };
+                let d = dir("work");
+                write_hidden(&d.join("act"), &body).unwrap();
+                let mut b = app("bash");
+                b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+                assert!(note(&b).unwrap().contains(&format!("with the {want}; ")), "{at}: {:?}", note(&b));
+                assert_eq!(work(&b).unwrap().text(), k.text, "{at}");
+                if held == "form" {
+                    assert_eq!(b.form.as_ref().unwrap().state(), a.form.as_ref().unwrap().state(), "{at}");
+                    continue;
+                }
+                if held == "draft" {
+                    assert_eq!((&b.view, &b.draft), (&View::Compose, &draft), "{at}");
+                    key(&mut b, KeyCode::Esc);
+                } else if matches!(b.view, View::Input { .. }) {
+                    key(&mut b, KeyCode::Esc);
+                }
+                assert!(matches!(b.view, View::Answer { .. }), "{at}: {:?}", b.view);
+                key(&mut b, KeyCode::Esc);
+                key(&mut b, KeyCode::Esc);
+                assert_eq!(b.view, View::Home { sel: 0 }, "{at}");
+                assert_eq!(work(&b).map(|w| w.words().0), (held == "draft").then(|| "draft".into()), "{at}");
+            }
+        }
     }
 }

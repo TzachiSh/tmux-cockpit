@@ -1159,12 +1159,7 @@ fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
 fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
-    let back = match app.view {
-        // ^C loses the conversation there, ^Z keeps it
-        View::Answer { .. } if !app.hide_taken => "^Z hides and keeps it, ^C closes",
-        _ if app.esc_asks() => "only ^C closes here",
-        _ => "esc goes back",
-    };
+    let back = if app.esc_asks() { "only ^C closes here" } else { "esc goes back" };
     crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", back);
 }
 
@@ -1675,7 +1670,7 @@ pub fn run(app: &mut App) {
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
-    let mut held: Option<String> = None;
+    let mut held: Option<(String, String)> = None;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -1683,15 +1678,11 @@ pub fn run(app: &mut App) {
         app.launch(&call);
         app.poll();
         // held in memory when it changes, written only by a hangup or the exit
-        let typed = super::action::keep_text(app);
-        if typed != held {
-            held = typed;
-            let k = super::action::draft_keep(app);
-            let k = keep_to
-                .clone()
-                .zip(k)
-                .map(|(path, (body, text))| super::action::Keep { path, body, text });
-            super::action::keep_set(k);
+        let work = super::action::work(app);
+        let now = work.as_ref().map(|w| (w.text(), w.line()));
+        if now != held {
+            held = now;
+            super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
         }
         if app.quit {
             break;
