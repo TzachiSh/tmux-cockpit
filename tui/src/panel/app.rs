@@ -414,7 +414,7 @@ pub struct App {
     /// Under Termux, whose OSC limit is lower: see [`COPY_TERMUX`].
     pub termux: bool,
     /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
-    seen: Option<(std::mem::Discriminant<View>, bool, bool)>,
+    seen: Option<(std::mem::Discriminant<View>, bool, usize, bool)>,
     seen_at: u64,
     /// The guard for the first view: longer after a resume.
     first_guard: u64,
@@ -786,9 +786,10 @@ impl App {
     pub fn frame(&mut self, now: u64) {
         // a double tap never answers the question its first tap asked
         let asked = self.past.as_ref().is_some_and(|p| p.asked.is_some());
-        let asked = asked || self.form.as_ref().is_some_and(Form::asks);
+        // each question of the form is a new one, also right after another
+        let form = self.form.as_ref().map_or(0, |f| f.asked);
         let armed = matches!(self.view, View::Answer { armed: true, .. }) || asked;
-        let seen = Some((std::mem::discriminant(&self.view), armed, self.help.is_some()));
+        let seen = Some((std::mem::discriminant(&self.view), armed, form, self.help.is_some()));
         if seen != self.seen {
             self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
             (self.seen, self.seen_at) = (seen, now);

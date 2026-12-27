@@ -127,6 +127,8 @@ pub struct Form {
     pub whole: Option<usize>,
     changed: bool,
     ask: Option<Ask>,
+    /// How many questions were asked. A tap waits a moment after each new one.
+    pub asked: usize,
 }
 
 impl Form {
@@ -143,6 +145,7 @@ impl Form {
             whole: None,
             changed: false,
             ask: None,
+            asked: 0,
         };
         let row = Row {
             on: true,
@@ -165,6 +168,11 @@ impl Form {
     /// A question is on screen that the next key answers.
     pub fn asks(&self) -> bool {
         self.ask.is_some()
+    }
+
+    fn ask(&mut self, a: Ask) {
+        self.ask = Some(a);
+        self.asked += 1;
     }
 
     fn parts(&self) -> Vec<Part<'_>> {
@@ -356,7 +364,7 @@ impl Form {
         match k.code {
             _ if save => return self.save(templates, false, None),
             KeyCode::Esc if self.changed => {
-                self.ask = Some(Ask::Leave);
+                self.ask(Ask::Leave);
                 return Act::Warn("not saved: esc again leaves it, any other key stays".into());
             }
             KeyCode::Esc => return Act::Leave(None),
@@ -393,7 +401,7 @@ impl Form {
         }
         let found = self.secrets();
         if !secret_ok && !found.is_empty() {
-            self.ask = Some(Ask::Secret);
+            self.ask(Ask::Secret);
             return Act::Warn(format!(
                 "this would save {}. ^S again saves it, any other key does not",
                 found.join(", ")
@@ -409,7 +417,7 @@ impl Form {
                     "is there already"
                 };
                 let said = format!("a template named {name} {what}. ^S again replaces it, any other key keeps it");
-                self.ask = Some(Ask::Replace(there));
+                self.ask(Ask::Replace(there));
                 Act::Warn(said)
             }
             Err(why) => Act::Warn(format!("not saved: {why}")),
