@@ -18,6 +18,7 @@ use super::view::{TABLET_MIN_H, TABLET_MIN_W};
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
+use std::cell::{OnceCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
@@ -347,7 +348,7 @@ pub struct App {
     /// [`is_local`]. A resume's older command does not change it.
     local: bool,
     /// [`App::explore_dir`]'s answer, worked out once: Busy asks it every frame.
-    explore_root: std::cell::OnceCell<Result<PathBuf, String>>,
+    explore_root: OnceCell<Result<PathBuf, String>>,
     /// The panel's effort, as its calls get it ([`Effort::from_env`]): it picks what a
     /// local Explain reads (#1666).
     effort: Effort,
@@ -447,6 +448,8 @@ pub struct App {
     pub past: Option<Past>,
     /// The Templates list, from when it opens until it goes back to Home.
     pub shelf: Option<Shelf>,
+    /// The width, the text and the rows of the long text last read by scrolling, for its next frame.
+    pub wrapped: RefCell<(usize, String, Vec<String>)>,
     /// The template being made, while [`View::Form`] is on screen.
     pub form: Option<Form>,
     /// The entry of a text just written, until [`App::keep_written`] writes it.
@@ -488,7 +491,7 @@ impl App {
             model: 0,
             explore: false,
             local,
-            explore_root: std::cell::OnceCell::new(),
+            explore_root: OnceCell::new(),
             effort: Effort::from_env(),
             run: None,
             pending: false,
@@ -515,6 +518,7 @@ impl App {
             filled: String::new(),
             again: None,
             shelf: None,
+            wrapped: RefCell::default(),
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -668,7 +672,16 @@ impl App {
             Err(e) => {
                 let f = state.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the hidden panel back from {f}: {e}"));
-                self.say(Level::Warn, format!("the hidden panel was dropped: {e}"));
+                // cockpit-panel keeps each unsent.* as the panel closes
+                let mut text = state.as_os_str().to_owned();
+                text.push(".text");
+                let kept = std::fs::rename(&text, state.with_file_name("unsent.0")).is_ok();
+                let kept = if kept {
+                    "; its text goes to a tmux buffer as this panel closes"
+                } else {
+                    ""
+                };
+                self.say(Level::Warn, format!("the hidden panel was dropped: {e}{kept}"));
             }
         }
     }
@@ -1067,7 +1080,7 @@ impl App {
             About::DeleteTemplate(name, seen) => {
                 let Some(dir) = self.templates.clone() else { return };
                 let done = shelf::delete(&dir, &name, &seen);
-                self.open_shelf(None);
+                self.reload_shelf(&dir);
                 match done {
                     Ok(()) => self.say(Level::Info, format!("deleted the template {name}")),
                     Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
@@ -1468,12 +1481,13 @@ impl App {
             return;
         };
         let why = match &k.entry {
-            Ok(e) if e.steps.is_empty() => {
+            Ok(e) if e.steps.is_empty() && !super::template::slot(&e.text) => {
                 let mut f = Form::new(e.text.clone(), e.dir.clone());
                 f.tablet = self.tablet;
                 self.form = Some(f);
                 return self.view = View::Form;
             }
+            Ok(e) if e.steps.is_empty() => "its text has a character the panel marks a place with, so it cannot become a template",
             Ok(_) => "steps cannot become a template: only an entry of one text can",
             Err(_) => "an entry that cannot be read cannot become a template",
         };
@@ -1492,6 +1506,14 @@ impl App {
                 (self.shelf, self.view) = (None, View::Home { sel: 0 });
                 self.say(Level::Warn, format!("the templates cannot be read: {why}"));
             }
+        }
+    }
+
+    /// The list read again where it is: the filter stays, and the selection on its row or place.
+    fn reload_shelf(&mut self, dir: &Path) {
+        match (shelf::list(dir), &mut self.shelf) {
+            (Ok(saved), Some(s)) => s.reload(saved),
+            _ => self.open_shelf(None),
         }
     }
 

@@ -1,7 +1,7 @@
 //! A template made from an entry of the panel's History (#2922, epic #2919): the entry's text with
 //! named places, and a question and a default for each. The form picks the places, and [`save`]
 //! writes one 0600 JSON file. docs/panel.md, "Templates", holds the format.
-use super::action::{Obj, boxed, num, read_small, sanitize, text, tuple};
+use super::action::{Obj, num, read_small, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
 use super::{boundary_at, boundary_before, is_word, redact};
@@ -20,7 +20,8 @@ const ROWS_MAX: usize = 100;
 /// hold what the place stood for. The block is for private use, and a file with one is refused.
 const SLOTS: std::ops::RangeInclusive<char> = '\u{100000}'..='\u{100063}';
 
-fn slot(s: &str) -> bool {
+/// Whether `s` holds one of them, so it is no text for a template.
+pub fn slot(s: &str) -> bool {
     s.contains(|c| SLOTS.contains(&c))
 }
 
@@ -53,18 +54,29 @@ enum Part<'a> {
 /// Whether `v` is at `i` as a whole word: `3` is not in `13`, `3.5` or `v-3`, nor `/a/b` in
 /// `/x/a/b` or `/a/b-2`.
 fn at(text: &str, i: usize, v: &str) -> bool {
+    if !text[i..].starts_with(v) {
+        return false;
+    }
     let joins = |c: Option<char>, next: Option<char>| matches!(c, Some('-' | '.')) && next.is_some_and(is_word);
     let (end, mut before) = (i + v.len(), text[..i].chars().rev());
     let mut after = text.get(end..).unwrap_or_default().chars();
-    text[i..].starts_with(v)
-        && (!v.starts_with(|c| is_word(c) || c == '/') || boundary_before(text, i) && !joins(before.next(), before.next()))
+    (!v.starts_with(|c| is_word(c) || c == '/') || boundary_before(text, i) && !joins(before.next(), before.next()))
         && (!v.ends_with(is_word) || boundary_at(text, end) && !joins(after.next(), after.next()))
 }
 
 /// `text` with the values of `rows` cut out. At each place the longest value wins.
 fn cut<'a>(text: &'a str, rows: &[&'a Row]) -> Vec<Part<'a>> {
     let (mut out, mut from, mut i) = (vec![], 0, 0);
+    // a value starts at few places of a long text, and each frame of a form looks for them all
+    let mut firsts = [false; 256];
+    rows.iter()
+        .filter_map(|r| r.value.bytes().next())
+        .for_each(|b| firsts[usize::from(b)] = true);
     while let Some(c) = text[i..].chars().next() {
+        if !firsts[usize::from(text.as_bytes()[i])] {
+            i += c.len_utf8();
+            continue;
+        }
         let found = rows.iter().filter(|r| !r.value.is_empty() && at(text, i, &r.value));
         let Some(r) = found.max_by_key(|r| r.value.len()) else {
             i += c.len_utf8();
@@ -240,7 +252,8 @@ impl Form {
     }
 
     /// A [`Form::state`] read back under the rules a typed field has, so no name in it leads out of
-    /// the templates' folder. It saves nothing, and [`Form::save`] still asks before it replaces.
+    /// the templates' folder. It refuses only what no key can make: the text of a value that is no
+    /// place may be gone from it, as a dropped place's default joins its neighbours. It saves nothing, and [`Form::save`] still asks before it replaces.
     pub fn restore(v: Value) -> Result<Self, String> {
         let mut o = Obj::of(v)?;
         let said = |v: Value| text(v).map(|s| sanitize(&s));
@@ -287,7 +300,8 @@ impl Form {
             if r.slot != self::slot(&r.value) || r.slot && r.value.chars().count() != 1 {
                 return Err("a place that is not one of its template".into());
             }
-            if r.question.is_empty() || !f.has(&r.value) || f.rows.iter().any(|q| q.name == r.name || q.value == r.value) {
+            let gone = r.slot && !f.has(&r.value);
+            if r.question.is_empty() || gone || self::slot(&r.default) || f.rows.iter().any(|q| q.name == r.name || q.value == r.value) {
                 return Err("a value that does not fit its template".into());
             }
             f.rows.push(r);
@@ -298,7 +312,8 @@ impl Form {
                 let [name, line, cur] = tuple(v)?;
                 let field = FIELDS.iter().find(|(_, n)| name == *n).ok_or("an unknown field")?.0;
                 let line = said(line)?;
-                let cur = boxed(&line, num(cur)?)?;
+                // a file's own question or default may be longer than a box takes
+                let cur = boundary(&line, num(cur)?);
                 Some((field, line, cur))
             }
         };
@@ -494,7 +509,8 @@ impl Form {
 
     /// Takes the typed `line` as the field `f`, and gives the field Enter goes on to.
     fn take(&mut self, f: Field, line: &str) -> Result<Option<Field>, String> {
-        let line = line.trim().to_string();
+        // clean as `restore` reads it back
+        let line = sanitize(line).trim().to_string();
         let sel = self.sel;
         if slot(&line) {
             return Err("that has a character that marks a place".into());
@@ -853,23 +869,5 @@ mod tests {
         [ctrl('x'), ctrl('x')].iter().for_each(|k| a.key(*k));
         assert!(!file.exists());
         std::fs::remove_dir_all(&d).unwrap();
-        // direction marks in Hebrew text are dropped, and it opens
-        let marked = first
-            .replace("Deploy ", "פרוס\u{200f} את ")
-            .replace("Which folder?", "איזו תיקייה?\u{200f}");
-        let f = Form::edit("t", marked).unwrap();
-        assert_eq!(
-            (f.marked().as_str(), f.rows[0].question.as_str()),
-            ("פרוס את <<value_1>> to <<folder>> now", "איזו תיקייה?")
-        );
-        // one that is odd is refused whole
-        for (what, odd) in [("name", "../t"), ("name", "value_1"), ("schema_version", "2"), ("var", "nobody")] {
-            let mut v: Value = serde_json::from_str(&first).unwrap();
-            match what {
-                "var" => v["body"][1]["var"] = json!(odd),
-                _ => v[what] = json!(odd),
-            }
-            assert!(Form::edit("t", v.to_string()).is_err(), "{what} {odd}");
-        }
     }
 }

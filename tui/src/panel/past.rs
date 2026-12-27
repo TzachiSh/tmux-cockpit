@@ -11,6 +11,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::cmp::Reverse;
 use std::path::Path;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// The most of the row the project's name takes.
@@ -220,6 +221,27 @@ impl Past {
     }
 }
 
+/// The start of `text` that fills more than `rows` rows of `w` columns once wrapped, or all of it:
+/// a text may be megabytes, and each frame wraps this.
+fn top(text: &str, w: usize, rows: usize) -> &str {
+    let (mut cells, mut lines) = ((rows + 1) * (w.max(4) + 1), 0);
+    for (i, g) in text.grapheme_indices(true) {
+        let wide = match g {
+            "\n" => {
+                lines += 1;
+                0
+            }
+            "\t" => 4,
+            g => g.width(),
+        };
+        if lines > rows || wide > cells {
+            return &text[..i];
+        }
+        cells -= wide;
+    }
+    text
+}
+
 /// A list of the panel under its title, and beside it, with the room, the first lines of `text`,
 /// the selected row's.
 pub fn draw_list(
@@ -232,11 +254,10 @@ pub fn draw_list(
     row: &dyn Fn(&pick::Row, bool, usize) -> Line<'static>,
 ) {
     let preview = |w: usize, rows: usize| {
-        let mut l = wrap(&text.replace('\t', "    "), w);
+        let mut l = wrap(&top(text, w, rows).replace('\t', "    "), w);
         if l.len() > rows {
-            let more = l.len() + 1 - rows.max(1);
             l.truncate(rows.saturating_sub(1));
-            l.push(format!("{} {more} more lines: {} reads it all", th.g.ellipsis, th.g.key_tab));
+            l.push(format!("{} more: {} reads it all", th.g.ellipsis, th.g.key_tab));
         }
         l.join("\n")
     };

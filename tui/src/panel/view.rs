@@ -204,6 +204,16 @@ pub(crate) fn many(text: &str, w: usize, indent: &str, st: Style) -> Vec<Line<'s
         .collect()
 }
 
+/// [`many`] for a text that is read by scrolling, wrapped once and not at each frame: it may be
+/// megabytes.
+fn read(app: &App, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
+    let mut kept = app.wrapped.borrow_mut();
+    if (kept.0, kept.1.as_str()) != (w, text) {
+        *kept = (w, text.into(), wrap(&text.replace('\t', "    "), w));
+    }
+    kept.2.iter().map(|l| styled(l.clone(), st)).collect()
+}
+
 /// [`many`] for text that may hold fenced code (#282): the rows are the same,
 /// only a fenced block's tokens take a colour, so no width moves.
 fn coded(th: &Theme, text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
@@ -892,7 +902,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             };
             b.head.push(styled(th.g.trunc(&from, w), heading));
             b.head.push(plain(""));
-            b.lines = many(&text, w, "", value);
+            b.lines = read(app, &text, w, value);
             b.scroll = *scroll;
             b.count = true;
             b.footer = pills(&[(open, "open"), (g.key_updown, "scroll"), help, ("esc", list)]);
@@ -911,7 +921,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             if let Some(top) = f.whole {
                 b.head.push(styled("the text, each place as <<its name>>", heading));
                 b.head.push(plain(""));
-                b.lines = many(&f.marked(), w, "", value);
+                b.lines = read(app, &f.marked(), w, value);
                 (b.scroll, b.count) = (top, true);
                 b.footer = pills(&[(g.key_updown, "scroll"), help, ("esc", "back")]);
                 return b;
