@@ -364,7 +364,20 @@ tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}'
 '#{client_height}' 78% 40% - ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
 # tmux keeps its drag flag when a popup eats the release and turns the next press
 # into MouseDragEnd1<where>, losing a tab click (#21). Stock leaves this unbound.
-tmux bind-key -n MouseDragEnd1Status switch-client -t =
+# tmux hands a drag's end to what is under the mouse, so text selected in a floating pane and
+# let go outside it was not copied (#3013). Then the active pane still holds the selection, and
+# send-keys runs that pane's own MouseDragEnd1Pane from its copy mode table, yours if you bound it.
+# A keyboard selection is copied too when its pane is moved by the border or scrolled by the bar:
+# tmux says the same of both drags at their end.
+# The places are all that tmux 3.8 names (KEYC_MOUSE_STRING in tmux.h). None has a stock binding
+# outside copy mode. The SideStatus ones of tmux 3.9 are left out: 3.8 refuses a key it does not know.
+drag_out=(if-shell -F -t '{active}' '#{&&:#{pane_floating_flag},#{!=:#{selection_start_x},}}'
+  "send-keys -t '{active}' MouseDragEnd1Pane")
+tmux bind-key -n MouseDragEnd1Status "${drag_out[@]}" 'switch-client -t ='
+tmux bind-key -n MouseDragEnd1Pane "${drag_out[@]}" 'send-keys -M'
+for at in Status{Left,Right,Default} Scrollbar{Up,Slider,Down} Empty Border Control{0..9}; do
+  tmux bind-key -n "MouseDragEnd1$at" "${drag_out[@]}"
+done
 # The same lost press on a pane or a border (#53) is caught on its release. While the flag
 # is set, tmux 3.8's server-client.c turns the press into a drag end, which stock forwards
 # unbound, and its release then arrives as MouseUp1Pane or MouseUp1Border. A real drag's

@@ -11,10 +11,11 @@ selection is the one that works. With `mouse off` a plain drag does it, unless t
 popup takes the mouse itself.
 
 With `mouse on`, a plain drag in a floating pane copies that pane's text and nothing behind it, as
-in any pane (#3013). Let go inside the pane: when the drag ends on its border or over another
-pane, tmux copies nothing and leaves the pane in copy mode, where `q` ends it. When the
-program in the pane takes the mouse itself, the drag goes to that program. **Shift** and
-drag is the terminal's own selection, which knows no panes and takes the text beside them too.
+in any pane (#3013). You may let go anywhere outside it, as on its border, another pane or the status bar. One
+end is lost: over a pane that is in copy mode itself, nothing is copied and the floating pane stays
+in copy mode, where `q` ends it. When the program in the pane takes the mouse itself, the drag goes
+to that program. **Shift** and drag is the terminal's own selection, which knows no panes and takes
+the text beside them too.
 
 ## The path picker
 
@@ -400,10 +401,12 @@ The `[x]` on a pane's border asks the same question (#3011). It closes a floatin
 its program has ended, or when it holds an idle shell: one that waits at its prompt, with no job
 running or stopped. Cockpit tells the prompt by the terminal's line mode, which bash, zsh and fish
 switch off there. dash and `bash --noediting` do not, so it always asks about them, and so it does
-where no `/proc` lists a process's children, as on macOS. A shell that was started to run a script
-or a command always asks. At a shell you type in, these look like a prompt, so the pane closes at
-once: a command typed and not sent, `read` in fish, and a builtin that reads single keys or edits a
-line, as `read -n 1` and `read -e` in bash and `read -k` and `vared` in zsh.
+where no `/proc` lists a process's children, as on macOS. It also asks about a shell that was started
+with an argument that is no option: a script, a command, or an option's value, as in
+`bash --rcfile F`. These look like a prompt, so the pane closes at once: a command typed and not
+sent, `read` in fish, and a builtin that reads single keys or edits a line, as `read -n 1` and
+`read -e` in bash and `read -k` and `vared` in zsh. So does such a read in a script that the shell's
+arguments do not show, as in `fish --command=...`.
 
 Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
 ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are

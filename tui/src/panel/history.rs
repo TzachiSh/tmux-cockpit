@@ -33,8 +33,8 @@ pub enum Wrote<'a> {
 }
 
 /// The entry of what `r` wrote in the pane's work folder `dir`, of the repo whose common git
-/// folder is `repo`. `None` for a run that asked for nothing.
-pub fn entry(r: &Run, wrote: &Wrote, dir: &str, repo: Option<&str>) -> Option<Value> {
+/// folder is `repo`, in the window named `window`. `None` for a run that asked for nothing.
+pub fn entry(r: &Run, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str) -> Option<Value> {
     // the user's turn the first question came after, or the last one with no question asked
     let asked = || match r.qstack.first() {
         Some(q) => r.turns.get(..q.turns.len().checked_sub(1)?)?.last(),
@@ -77,6 +77,7 @@ pub fn entry(r: &Run, wrote: &Wrote, dir: &str, repo: Option<&str>) -> Option<Va
         "schema_version": 1,
         "dir": dir,
         "repo": repo,
+        "window": window,
         "flow": flow,
         "out": out,
         "request": request,
@@ -130,6 +131,9 @@ fn named(name: &str) -> Option<(u64, bool)> {
 pub struct Entry {
     pub dir: String,
     pub repo: Option<String>,
+    /// The name its window had. Empty for a window with no name, and for an entry written before
+    /// #3029, which holds none.
+    pub window: String,
     pub request: String,
     /// Each question the panel asked, with its answer.
     pub answers: Vec<(String, String)>,
@@ -205,6 +209,7 @@ fn parse(body: &str) -> Result<Entry, String> {
     Ok(Entry {
         dir: text(&v, "dir")?,
         repo: v["repo"].as_str().map(String::from),
+        window: v["window"].as_str().map(sanitize).unwrap_or_default(),
         request: text(&v, "request")?,
         answers: list("answers")
             .iter()

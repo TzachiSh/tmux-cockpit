@@ -871,7 +871,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         // the list itself is drawn by render, in the body's place
         View::History => {
             let Some(p) = &app.past else { return b };
-            let scope = if p.all { "this project" } else { "all projects" };
+            let scope = if p.all { "this project" } else { "see all" };
             let pin = if p.selected().is_some_and(|k| k.pinned) { "unpin" } else { "pin" };
             b.footer = pills(&[
                 (g.key_enter, "open"),
@@ -1357,7 +1357,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("PgUp PgDn", "move a page"),
             s(ret, "open it, to insert, send, copy or edit"),
             s(g.key_tab, "read it whole, with the request and answers"),
-            s("^E", "all projects, or only this one"),
+            s("^E", "see all projects, or this project alone"),
             s("^K", "keep it: pin or unpin, a pin is never pruned"),
             s("^X", "delete it, on a second ^X"),
             s("^T", "make a template of it"),
