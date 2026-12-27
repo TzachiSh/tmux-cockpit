@@ -16,6 +16,8 @@ pub enum About {
     SendToShell,
     /// `^X` deletes the history's entry whose file has this name (#2921).
     Delete(String),
+    /// `^X` deletes the template of this name, whose file held this (#2922).
+    DeleteTemplate(String, String),
     /// Esc leaves a changed template form (#2922).
     FormLeave,
     /// `^S` saves a template with a secret in it.
@@ -32,7 +34,7 @@ impl About {
             About::Draft(c) => is(*c) && !ctrl,
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
             About::SendToShell => is('y') && !ctrl,
-            About::Delete(_) => is('x') && ctrl,
+            About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
             About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }
@@ -85,7 +87,7 @@ impl Again {
 
 #[cfg(test)]
 mod tests {
-    use crate::panel::app::{App, Tap, View};
+    use crate::panel::app::{App, Tap, Tile, View};
     use crate::panel::capture::Capture;
     use crate::panel::template::Form;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -138,7 +140,7 @@ mod tests {
             }
             "delete" => {
                 std::fs::write(d.join("1000000000001-7.json"), "").unwrap();
-                let tile = a.tiles().len() - 2;
+                let tile = a.tiles().iter().position(|t| t.0 == Tile::History).unwrap();
                 a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
                 ctrl('x')
             }
