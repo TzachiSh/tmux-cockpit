@@ -4116,8 +4116,8 @@ is "it writes the next open account and its token file into the pane's bill opti
     set -p -t "$amsp" @cockpit_draft "1 $(ams_proc)" >/dev/null 2>&1
 # #2671: the real board asks before a restart from the switch's own first pick. The pane, on its
 # login main again with no state from its hooks, would go on to 2: with its loaded mark the mod
-# moves it, so m asks nothing and the board exits with switch %N; with no mark, as for a claude
-# without the account mod, the pick is a restart, so m shows the owner's question.
+# moves it, so m asks nothing and the board exits with switch %N; where the pick is a restart, m
+# shows the owner's question.
 "$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill \; set -pu -t "$amsp" @cockpit_bill_file \; \
     set -pu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
 ams_board() {                 # <action-dir> -> amsbw, a board on the pane
@@ -4140,18 +4140,23 @@ ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$T
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
     "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
-"$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill_mod >/dev/null 2>&1
-# #2673: the pick is a restart, and its draft mark still reads 1, so the question names both
+# #2673: the pick is a restart, for each of its causes: a guard that holds the mod off (held), then
+# no loaded mark (#2985). The draft mark still reads 1, so the question names both. The second board
+# stays open for the y below.
 amsb=$(mktmpd)
-ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
-"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
-if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
-    ok "#2673: m on a restart whose draft mark reads 1 names the unsent or queued text and the background command"
-else
-    bad "#2673: m on a restart whose draft mark reads 1 names the unsent or queued text and the background command" \
-        "Unsent or queued text may be lost, and Claude would lose" \
-        "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
-fi
+for amsk in held none; do
+    if [ "$amsk" = held ]; then "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_mod held >/dev/null 2>&1
+    else "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" \; set -pu -t "$amsp" @cockpit_bill_mod >/dev/null 2>&1; fi
+    ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+    "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+    if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
+        ok "#2673: m on a restart (mod mark: $amsk) whose draft mark reads 1 names the unsent or queued text and the background command"
+    else
+        bad "#2673: m on a restart (mod mark: $amsk) whose draft mark reads 1 names the unsent or queued text and the background command" \
+            "Unsent or queued text may be lost, and Claude would lose" \
+            "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
+    fi
+done
 # y writes the switch and, as .yes, what the question covers (#2673), 0600 as .expect is
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1

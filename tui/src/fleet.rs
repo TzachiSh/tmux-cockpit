@@ -1214,7 +1214,8 @@ impl Read {
 
 /// #2671: whether the switch's first pick for `pane` restarts its claude, by the switch's own read
 /// and pick ([`Read::pick`]), so the board's `m` asks exactly where the switch wants a yes. A
-/// read or pick that fails is no restart: the switch then refuses with why, and a question would
+/// read or pick that fails is no restart, nor is a pane whose shell holds another agent
+/// ([`alone`](crate::data::alone), #2975): the switch then refuses with why, and a question would
 /// ask about nothing. A restart onto a later account, after one claude says is not logged in, is a
 /// restart too, so the first pick decides.
 pub(crate) fn restarts(pane: &str) -> bool {
@@ -1223,12 +1224,13 @@ pub(crate) fn restarts(pane: &str) -> bool {
     let Some((_, on, login)) = crate::data::agent_at(pane, &found.accounts) else {
         return false;
     };
-    Read::new(pane, found, root, on, login)
-        .and_then(|r| r.pick(pane, &[]))
-        .is_ok_and(|(_, way)| match way {
-            Way::Restart(_) | Way::Unmarked(_) => true,
-            Way::Mod | Way::Clear => false,
-        })
+    let Ok(read) = Read::new(pane, found, root, on, login) else {
+        return false;
+    };
+    read.pick(pane, &[]).is_ok_and(|(_, way)| match way {
+        Way::Restart(_) | Way::Unmarked(_) => crate::data::alone(&read.pid).is_ok(),
+        Way::Mod | Way::Clear => false,
+    })
 }
 
 /// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s:

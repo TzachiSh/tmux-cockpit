@@ -4,10 +4,11 @@
 mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
-use cockpit_tui::panel::action::{read_hidden, write_hidden};
+use cockpit_tui::panel::action::{draft_keep, read_hidden, write_hidden};
 use cockpit_tui::panel::app::{App, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::envelope::OutType;
+use cockpit_tui::panel::template::Form;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fake::Scratch;
@@ -190,4 +191,65 @@ fn the_state_is_per_pane_private_and_never_overwritten() {
         write_hidden(&p.with_file_name("act"), &body).is_err(),
         "created new, never over a file"
     );
+}
+
+/// #2970: a changed form that ^C closes comes back as it was, with the line that was being typed,
+/// and the text beside it can be read. A state no form could have written is refused, and a
+/// template of the same name is replaced only after a yes.
+#[test]
+fn a_changed_template_form_is_kept_when_the_panel_ends() {
+    let d = dir("form");
+    std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut a = app("bash");
+    (a.view, a.form) = (View::Form, Some(Form::new("Deploy v3 now".into(), "/w".into())));
+    // `~` is ^U: a place's name and question come filled in
+    for c in "nmine\nabout it\nav3\n~version\n~איזו גרסה\u{200f} \"one\"?\u{200f}".chars() {
+        match c {
+            '\n' => key(&mut a, KeyCode::Enter),
+            '~' => ctrl(&mut a, 'u'),
+            c => key(&mut a, KeyCode::Char(c)),
+        }
+    }
+    ctrl(&mut a, 'c');
+    assert!(a.quit, "^C asks nothing");
+    let (body, text) = draft_keep(&a).unwrap();
+    for part in ["name: mine", "place: version", "  value: v3", "איזו גרסה \"one\"?", "Deploy v3 now"] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+    let mut body = body.unwrap();
+    body["saved"] = serde_json::json!(NOW);
+    let read = |j: &serde_json::Value| {
+        let p = d.join("act.state");
+        let _ = std::fs::remove_file(&p);
+        write_hidden(&d.join("act"), &format!("cockpit-panel-state 2\n{j}\n")).unwrap();
+        read_hidden(&p, "%3", NOW)
+    };
+    let mut b = app("bash");
+    b.templates = Some(d.to_path_buf());
+    b.unhide_in(read(&body).unwrap(), None);
+    assert_eq!(b.form.as_ref().unwrap().state(), a.form.as_ref().unwrap().state());
+    assert!(note(&b).unwrap().contains("a template not saved yet"));
+    std::fs::write(d.join("mine.json"), "old").unwrap();
+    key(&mut b, KeyCode::Esc);
+    ctrl(&mut b, 's');
+    assert_eq!(std::fs::read_to_string(d.join("mine.json")).unwrap(), "old");
+    // a cursor that is off costs nothing, also beside a mark that is dropped on the way in
+    for (at, typed) in [("/form/typing/1", "/form/typing/2"), ("/draft", "/cur")] {
+        let mut j = body.clone();
+        *j.pointer_mut(at).unwrap() = serde_json::json!("איזו\u{200f}");
+        *j.pointer_mut(typed).unwrap() = serde_json::json!(999);
+        assert!(read(&j).is_ok(), "{at}");
+    }
+    for (at, odd) in [
+        ("/form/name", serde_json::json!("../mine")),
+        ("/form/rows/0/1", serde_json::json!("a b")),
+        ("/form/rows/0/3", serde_json::json!("not in it")),
+        ("/form/sel", serde_json::json!(7)),
+        ("/form", serde_json::json!(null)),
+        ("/busy_back", serde_json::json!({"v": "form"})),
+    ] {
+        let mut j = body.clone();
+        *j.pointer_mut(at).unwrap() = odd;
+        assert!(read(&j).is_err(), "{at}");
+    }
 }
