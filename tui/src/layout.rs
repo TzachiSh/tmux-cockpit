@@ -609,13 +609,13 @@ fn only_listed(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
         cells.into_iter().flatten().for_each(|c| leaves(c, out));
     }
     let unlisted = |p: &Value| p["I"].as_str().is_some_and(|id| !listed.contains(id));
-    let mut all: Value = serde_json::from_str(layout).map_err(|e| format!("tmux's window layout is not the JSON of tmux 3.8: {e}"))?;
+    let mut all: Value = serde_json::from_str(layout).map_err(|e| format!("is not the JSON of tmux 3.8: {e}"))?;
     let mut panes = Vec::new();
     leaves(&mut all["L"], &mut panes);
     if !panes.iter().any(|p| unlisted(p)) {
         return Ok(layout.into());
     }
-    let mut root = kept(all["L"].take(), &unlisted).ok_or("tmux's window layout holds none of the window's panes")?;
+    let mut root = kept(all["L"].take(), &unlisted).ok_or("holds none of its panes")?;
     let mut panes = Vec::new();
     leaves(&mut root, &mut panes);
     if !panes.iter().any(|p| p["a"] == true)
@@ -640,8 +640,12 @@ fn sessions(panes: &[LayoutPane]) -> Result<Value, String> {
             continue;
         };
         if windows.last().is_none_or(|w| w["index"] != p.window) {
+            let layout = only_listed(&p.layout, &listed).map_err(|why| {
+                let at = restore::escaped(&format!("{}:{}", p.session, p.window));
+                format!("the layout of window {at} {why}")
+            })?;
             windows.push(json!({
-                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": only_listed(&p.layout, &listed)?, "panes": []
+                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": layout, "panes": []
             }));
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
