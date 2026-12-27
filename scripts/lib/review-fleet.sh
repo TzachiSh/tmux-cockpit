@@ -2,9 +2,38 @@
 # tmux-review's review entry (what r on a board row runs) and --request.
 # Sourced by tmux-review, never run. Bash 4+.
 
-# The loop is re-exec'd, not called: it ends in `exit`, and rc 20 is handed to
-# --deliver via `run-shell -b` because a popup kills its children as it closes. --deliver gets
-# the client too, as run-shell -b drops its stderr (#2630).
+# Starts --deliver, then --done, for the review in <store>, via `run-shell -b` because a popup
+# kills its children as it closes. --deliver gets the client too, as run-shell -b drops its stderr
+# (#2630). tmux expands that text as a format, and past its 100 ms limit runs nothing with no error
+# (#2954), so the job itself says that it came: it removes the file `deliver` beside the store
+# first, and goes on only if it did. One process alone can remove a file, so two starts deliver
+# once. With no start in half a second tmux is asked once more, and after the second wait the file
+# is taken back here: once it is, no late start can deliver, and the line that says so stays true.
+start_deliver() {             # <pane> <store> <dir>
+    local pane=$1 store=$2 dir=$3 mark="${2%/*}/deliver" i why='tmux did not start it'
+    if rm -f -- "$mark" && (umask 077; set -C; : > "$mark") 2>/dev/null; then
+        for _ in 1 2; do
+            # The store goes only when --deliver succeeds: a refusal comes after the
+            # popup is gone, and the store is the only copy. An `if`, not `&&`: the
+            # job exits 0 on a refusal, which tmux would otherwise show in view-mode.
+            # run-shell hands this to `sh -c`; every path is shq-quoted and the
+            # whole string fesc'd.
+            tmux run-shell -b "$(fesc "rm -- $(shq "$mark") 2>/dev/null || exit 0; \
+if $(shq "$SELF") --deliver $(shq "$REVIEW_CLIENT") \
+$(shq "$pane") $(shq "$store") $(shq "$dir"); then $(shq "$SELF") --done $(shq "$store"); fi")"
+            for ((i = 0; i < 10; i++)); do
+                [ -e "$mark" ] || return 0
+                sleep 0.05
+            done
+        done
+        rm -- "$mark" 2>/dev/null || return 0
+    else
+        why="could not write $mark"
+    fi
+    say_to "$REVIEW_CLIENT" "cockpit: the review was not sent: $why$(keep_hint "$pane" "$store")"
+}
+
+# The loop is re-exec'd, not called: it ends in `exit`.
 review_pane() {
     local pane=$1 dir=$2 store rc
     local sess
@@ -18,13 +47,7 @@ review_pane() {
     REVIEW_PANE_ID=$pane REVIEW_CLIENT=$REVIEW_CLIENT "$SELF" --loop "$dir" "$store"
     rc=$?
     if [ "$rc" -eq 20 ]; then
-        # The store goes only when --deliver succeeds: a refusal comes after the
-        # popup is gone, and the store is the only copy. An `if`, not `&&`: the
-        # job exits 0 on a refusal, which tmux would otherwise show in view-mode.
-        # run-shell hands this to `sh -c`; every path is shq-quoted and the
-        # whole string fesc'd.
-        tmux run-shell -b "$(fesc "if $(shq "$SELF") --deliver $(shq "$REVIEW_CLIENT") \
-$(shq "$pane") $(shq "$store") $(shq "$dir"); then $(shq "$SELF") --done $(shq "$store"); fi")"
+        start_deliver "$pane" "$store" "$dir"
     elif [ "$rc" -eq 21 ]; then
         # Approved (the loop wrote the ref). clear_sess, not rm -rf: a review
         # already queued for a busy pane must survive the approval.

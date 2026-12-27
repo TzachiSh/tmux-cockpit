@@ -2472,6 +2472,8 @@ fi
 echo "== tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329) =="
 # run-shell expands formats: without fesc a dir named x#S... reached --deliver
 # as x<session>..., and without its shq'd dir the "Paths are relative" line went.
+# #2954: the stub loses the first run-shell as tmux's format time limit can, with exit 0 and nothing
+# started. The review still comes, by the second.
 if need_tmux "tmux-review rc 20 run-shell"; then :; else
 RD9="cockpit-rd9-$$"; SOCKS="$SOCKS $RD9"; RD9D=$(mktmpd); RD9S=$(mktmpd)
 RD9R="$RD9D/x#S#(touch MARK)"
@@ -2486,7 +2488,8 @@ printf '## f:2 (+)\nRD9-MARKER\n' > "$RD9W/out.1"; echo 10 > "$RD9W/rc.1"
 RD9P=$("$TMUX_REAL" -L "$RD9" list-panes -t t: -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$RD9" display-message -p -t "$RD9P" '#{pane_current_command}'
 RD9SHIM=$(mktmpd)
-printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
+printf '#!/bin/sh\n[ "$1" != run-shell ] || { echo >> "%s"; [ -s "%s" ] || { echo > "%s"; exit 0; }; }\nexec "%s" -L "%s" "$@"\n' \
+    "$RD9SHIM/starts" "$RD9SHIM/lost" "$RD9SHIM/lost" "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
 chmod +x "$RD9SHIM/tmux"
 feed d env PATH="$RD9SHIM:$RD9B:$PATH" FAKE_RD_DIR="$RD9W" XDG_STATE_HOME=$RD9S \
     "$DIR/scripts/tmux-review" -p "$RD9P" -c rd9c >/dev/null 2>&1
@@ -2501,6 +2504,8 @@ case "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P")" in
     *) bad "and --deliver got the repo path literally" "Paths are relative to $RD9ROOT." \
          "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P" | grep -a 'relative')" ;;
 esac
+is "#2954: a delivery whose first start tmux loses still comes, once" "2 starts, 1 review" \
+    "$(grep -c '' "$RD9SHIM/starts") starts, $("$TMUX_REAL" -L "$RD9" capture-pane -p -J -S - -t "$RD9P" | grep -c RD9-MARKER) review"
 is "and nothing ran" "no" \
     "$([ -e "$RD9D/MARK" ] || [ -e "$DIR/MARK" ] || [ -e MARK ] && echo yes || echo no)"
 "$TMUX_REAL" -L "$RD9" kill-server >/dev/null 2>&1

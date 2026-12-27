@@ -29,7 +29,7 @@ clear_sess() {                # <sess dir>
     [ -d "$s" ] && [ ! -L "$s" ] || return 0
     rm -rf -- "$s/history"
     rm -f -- "$s/comments.md" "$s/comments.md.rdin" "$s/comments.md.rdout" \
-             "$s/comments.md.base" "$s/delivered.md" "$s/rc"
+             "$s/comments.md.base" "$s/delivered.md" "$s/rc" "$s/deliver"
     rmdir -- "$s" 2>/dev/null
     return 0
 }
@@ -112,7 +112,7 @@ deliver() {                   # <client> <pane> <store> [root]
         return 1; }
 
     # A board tui_state refuses is said to the client in a line that names the store, as each
-    # refusal here is: review_pane runs this from run-shell -b inside an if, which reads only its
+    # refusal here is: start_deliver runs this from run-shell -b inside an if, which reads only its
     # status. 5, as in each mode of tmux-review that reads a pane (#2146).
     tui_state || {
         tui_refusal "$TUI_RC" "$TUI_VER"
@@ -252,7 +252,7 @@ deliver() {                   # <client> <pane> <store> [root]
     # format, checked before each part expands (tmux 3.8 format.c:4750, 6717), and && reads its
     # operands in order (5176). So a pid that expands says no part before it was cut, and a cut
     # test is false. The queue arm has a test of its own, or a cut would queue for an idle pane.
-    # A cut runs neither arm and answers "again", the one answer that asks again, up to three
+    # A cut test runs no arm of its own and answers "again", the one answer that asks again, up to three
     # times in all: an answer that is lost after an arm ran is empty, so no review goes twice.
     local go="#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}}"
     local asks=0
