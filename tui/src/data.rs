@@ -3516,11 +3516,12 @@ pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Resul
 /// #3011: the programs that end with the pane whose process is `pane_pid`, as [`PANE_PID`] gives it,
 /// and that are no agent and run none ([`behind`] has those): each job of the pane's shell, running
 /// or stopped, else the pane's own process. And whether nothing runs there: its program has
-/// ended ([`DEAD`]), or the pane is an idle shell, a shell started with options alone, so by no script or command, that has no
-/// child and sleeps, as at its prompt. Its children come from the kernel's own list, which names
-/// another user's process too, as sudo's, where /proc hides it from the tree and from `ps`
-/// (`hidepid=2`), and the tree, read before it, must show nothing under the shell either. `Err`
-/// when the tree cannot be read. Without a /proc that lists children no shell is known to be idle.
+/// ended ([`DEAD`]), or the pane is an idle shell. That is a shell started with options alone, so
+/// by no script or command, that has no child and sleeps, as at its prompt. Its children come from
+/// the kernel's own list, which names another user's process too, as sudo's, where /proc hides it
+/// from the tree and from `ps` (`hidepid=2`), and the tree, read before it, must show nothing
+/// under the shell either. `Err` when the tree cannot be read. Without a /proc that lists children
+/// no shell is known to be idle.
 pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
     if pane_pid == DEAD {
         return Ok((vec![], true));
