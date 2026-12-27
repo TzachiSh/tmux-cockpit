@@ -238,9 +238,10 @@ fn pane_fate(
         .find(|l| !p.role.is_empty() && l.role == p.role)
         .map(|l| place(&l.session, l.window, l.pane));
     let mut running = None;
-    if let Run::Claude { id, .. } = &p.run {
+    if let Run::Claude { id, flags, .. } = &p.run {
         let Some(id) = id.as_deref().filter(|id| crate::board::is_session_id(id)) else {
-            return fail("no session id saved".into());
+            // #2974: a save that kept no session of a claude it could not tell says why there
+            return fail(flags.as_ref().err().map_or("no session id saved", |why| why).to_string());
         };
         let first = || started.iter().find(|(s, _)| s == id).map(|(_, at)| at.clone());
         running = w

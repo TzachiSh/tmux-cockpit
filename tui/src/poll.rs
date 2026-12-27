@@ -191,7 +191,6 @@ const E_PANES: &str = "tmux gave the poller no panes";
 /// The texts that outlive their poller, which the next one takes back once its slot and wake are
 /// made ([`Poller::run`]). The start's job writes E_LIB and E_LOG, and no poller runs then.
 const OWN_ERRS: [&str; 7] = [E_WAKE, E_PID, E_CLAIM, E_HELD, E_PANES, E_LIB, E_LOG];
-/// The read errors a tick takes on and takes back ([`tick`]).
 const E_CAP: &str = "tmux could not read the claude panes' screens";
 /// A tick's list-panes gave no answer in `TMUX_WAIT` (data.rs, #2372), or came back cut by tmux's
 /// format time limit at each of its reads (#2700): that tick ends, and the poller stays and lists
@@ -205,6 +204,7 @@ const E_ASK: &str = "tmux did not give the poller a pane's ask";
 /// after [`IVAL_RETRY`]. No guessed interval takes the user's place. A tick's read that tmux
 /// refuses ends the poller, as when its server goes, and the next start says it.
 const E_IVAL: &str = "tmux did not give the poller its interval";
+/// The read errors a tick takes on and takes back ([`tick`]).
 const READ_ERRS: [&str; 8] = [E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_JSON, E_CAP, E_LATE, E_ASK, E_IVAL];
 /// The words before each one in its message.
 const E_SAY: &str = "tmux-cockpit: the agent view cannot poll:";

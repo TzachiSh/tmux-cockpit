@@ -327,9 +327,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
-        ["switch", pane, rest @ ..] if crate::board::is_pane_id(pane) && switch_flags(rest, false).is_some() => {
-            let (seen, yes) = switch_flags(rest, false).unwrap_or_default();
-            let extra: Vec<_> = seen.map(|a| crate::data::Seen::Pressed(a.to_string())).into_iter().collect();
+        ["switch", pane, rest @ ..] if crate::board::is_pane_id(pane) && switch_words(rest).is_some() => {
+            let (extra, yes) = switch_words(rest).unwrap_or_default();
             return switch_main(pane, &extra, yes, &managed);
         }
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
@@ -340,10 +339,11 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
         ["kept", file] => return accounts_token::kept_main(file),
-        ["claude"] => return claude_main(),
+        ["claude"] => return claude_main(None),
+        ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude [%N]]",
             );
             return 2;
         }
@@ -360,8 +360,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
 /// #2695: `accounts switch %N` ([`accounts_switch`]): 0 when it moved the pane, with the line that
 /// says how, 4 when tmux did not answer its write or the bill it wrote could not be read back,
 /// either of which may still move the pane, and 1 for the rest, each line on stderr as
-/// [`accounts_main`] says its error. `extra` is what the caller saw: `--seen`'s account, the one
-/// the board showed when `m` was pressed (#2695). `yes` is what `--yes`, `--yes=text` or
+/// [`accounts_main`] says its error. `extra` is what the caller saw: `--seen`'s account and
+/// claude, the ones the board showed when `m` was pressed (#2695, #2986). `yes` is what `--yes`, `--yes=text` or
 /// `--yes=background` said yes to before a restart ([`Yes`](crate::data::Yes), #2673).
 fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: crate::data::Yes, managed: &Path) -> i32 {
     match accounts_switch(
@@ -387,9 +387,28 @@ fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: crate::data::Yes, m
 /// #2646: `cockpit-tui accounts claude`: [`claude_mark`] of `CLAUDE_PID` on stdout with exit 0,
 /// or why not on stderr with exit 1, a line each. agent-state's `account-mod <pane> loaded` runs
 /// it for the account mod, which hands it the `CLAUDE_PID` of the claude it runs in, so the
-/// loaded mark names that claude whether or not its `SessionStart` hook has run yet.
-fn claude_main() -> i32 {
+/// loaded mark names that claude whether or not its `SessionStart` hook has run yet. With `pane`,
+/// as that verb gives it, exit 5 and why when that claude is not the one in front there
+/// ([`owns_pane`](crate::data::owns_pane), #2969), as a pane holds one mark, and exit 1 when that
+/// cannot be read.
+fn claude_main(pane: Option<&str>) -> i32 {
     let pid = std::env::var("CLAUDE_PID").ok();
+    if let (Some(pane), Some(pid)) = (pane, pid.as_deref().filter(|p| !p.is_empty())) {
+        let front = match crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_pid}"]) {
+            Ok(shell) => crate::data::owns_pane(shell.trim_end(), pid)
+                .map_err(|why| format!("cockpit cannot tell what is in front in its pane: {why}")),
+            Err(e) => Err(format!("tmux did not name the pane's process: {e}")),
+        };
+        let (why, code) = match front {
+            Ok(None) => (String::new(), 0),
+            Ok(Some(why)) => (why.to_string(), 5),
+            Err(why) => (why, 1),
+        };
+        if code != 0 {
+            crate::out::err_line(why);
+            return code;
+        }
+    }
     match claude_mark(pid.as_deref(), &crate::data::agents::proc_root()) {
         Ok(mark) => {
             crate::out::line(mark);
@@ -698,7 +717,6 @@ fn accounts_switch(
     let read = Read::new(pane, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
-        crate::data::Seen::Claude(claude),
         crate::data::Seen::Idle { by, free: doubt.is_none() },
         crate::data::Seen::Account(Some(on.clone())),
     ];
@@ -713,11 +731,25 @@ fn accounts_switch(
     let mut state_seen = None;
     let (next, go) = loop {
         let (next, way) = read.pick(pane, &passed)?;
-        let why = match way {
+        let (why, marked) = match way {
             Way::Mod => break (next, Go::Mod),
             Way::Clear => break (next, Go::Clear),
-            Way::Restart(why) => why,
+            Way::Unmarked(why) => (why.to_string(), false),
+            Way::Restart(why) => (why, true),
         };
+        // #2975: the restart ends the pane's shell, so it leaves one that holds another agent. Auto
+        // mode's leaves the pane on its closed account, as for the draft gate, with the spent mark
+        crate::data::alone(&p.pid).map_err(|why| {
+            let why = format!("{pane} was not restarted under {next}: {why}");
+            match by {
+                Asker::Auto => Unswitched::Left(why, claude_named(pane).filter(|c| crate::data::agents::split_key(c).is_some())),
+                Asker::Person { .. } => Unswitched::Not(why),
+            }
+        })?;
+        if !marked && by == Asker::Auto {
+            let (why, claude) = unmarked_left(draft_read(pane).as_deref());
+            return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
+        }
         state_seen = hand_yes(pane, by, doubt, &[], "switch")?;
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
@@ -734,6 +766,9 @@ fn accounts_switch(
         }
     };
     let also = passed_words(&passed);
+    let act = crate::data::Act::Switch;
+    let claude = claude.map_err(|why| crate::data::untold(pane, why, act.words().1))?;
+    seen.insert(0, crate::data::Seen::Claude(claude));
     // #2696: the login check above can wait on claude, so the pane is read once more right before
     // the write, and a pane that started a turn, was restarted by another run or moved to another
     // account in the meantime is left as it is
@@ -742,7 +777,10 @@ fn accounts_switch(
     if let Go::Restart { dir, set: Some(_), .. } = &go {
         trust_said(&next, dir, note);
     }
-    crate::data::unchanged(pane, crate::data::Act::Switch, &seen)?;
+    if matches!(go, Go::Restart { .. }) {
+        seen.push(crate::data::Seen::Alone);
+    }
+    crate::data::unchanged(pane, act, &seen)?;
     match go {
         Go::Mod => {
             let file = accounts_token::path_for(&next)?;
@@ -872,7 +910,10 @@ pub(crate) fn gated_launch(
         _ => None,
     };
     if gate {
-        args = crate::data::when_no_draft(pane, &args, want).ok_or_else(|| {
+        // the claude in front, as the format in the gate sees no process (#2983)
+        let read = draft_read(pane);
+        let (_, claude, _) = draft_fields(read.as_deref()).ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?;
+        args = crate::data::when_no_draft(pane, &args, claude, want).ok_or_else(|| {
             refused(format!(
                 "its @panestate reads {:?}, which the draft gate cannot test",
                 want.unwrap_or_default()
@@ -1089,6 +1130,8 @@ struct Read {
     pool: Vec<String>,
     now: u64,
     pid: String,
+    /// `@cockpit_claude_pid`
+    named: String,
     mark: String,
     said: String,
 }
@@ -1121,15 +1164,13 @@ impl Read {
             "-p",
             "-t",
             pane,
-            "#{pane_pid}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
+            "#{pane_pid}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
         ])
         .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
-        let (pid, mark, said) = marks
-            .trim_end_matches('\n')
-            .split_once('\u{1f}')
-            .and_then(|(pid, rest)| Some((pid, rest.split_once('\u{1f}')?)))
-            .map(|(pid, (mark, said))| (pid.to_string(), mark.to_string(), said.to_string()))
-            .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
+        let f: Vec<&str> = marks.trim_end_matches('\n').splitn(4, '\u{1f}').collect();
+        let [pid, named, mark, said] = f[..] else {
+            return Err(format!("tmux did not say whether {pane}'s claude has the account mod").into());
+        };
         let now = crate::data::sessions::now();
         Ok(Read {
             found,
@@ -1138,9 +1179,10 @@ impl Read {
             login,
             pool,
             now,
-            pid,
-            mark,
-            said,
+            pid: pid.to_string(),
+            named: named.to_string(),
+            mark: mark.to_string(),
+            said: said.to_string(),
         })
     }
 
@@ -1160,8 +1202,8 @@ impl Read {
             }
         })?;
         let live = || {
-            crate::data::claude_proc(&self.pid)
-                .ok_or_else(|| "claude process cannot be read, so the switch cannot tell whether it loaded the account mod".to_string())
+            crate::data::claude_proc(&self.pid, &self.named)
+                .map_err(|why| format!("claude cannot be told: {why}, so the switch cannot tell whether it loaded the account mod"))
         };
         let way = switch_way(&next, self.login.as_deref(), &self.mark, &self.said, live).map_err(|e| format!("{pane}'s {e}"))?;
         let way = token_kept(way, &next)?;
@@ -1171,7 +1213,8 @@ impl Read {
 
 /// #2671: whether the switch's first pick for `pane` restarts its claude, by the switch's own read
 /// and pick ([`Read::pick`]), so the board's `m` asks exactly where the switch wants a yes. A
-/// read or pick that fails is no restart: the switch then refuses with why, and a question would
+/// read or pick that fails is no restart, nor is a pane whose shell holds another agent
+/// ([`alone`](crate::data::alone), #2975): the switch then refuses with why, and a question would
 /// ask about nothing. A restart onto a later account, after one claude says is not logged in, is a
 /// restart too, so the first pick decides.
 pub(crate) fn restarts(pane: &str) -> bool {
@@ -1180,15 +1223,31 @@ pub(crate) fn restarts(pane: &str) -> bool {
     let Some((_, on, login)) = crate::data::agent_at(pane, &found.accounts) else {
         return false;
     };
-    Read::new(pane, found, root, on, login)
-        .and_then(|r| r.pick(pane, &[]))
-        .is_ok_and(|(_, way)| matches!(way, Way::Restart(_)))
+    let Ok(read) = Read::new(pane, found, root, on, login) else {
+        return false;
+    };
+    read.pick(pane, &[]).is_ok_and(|(_, way)| match way {
+        Way::Restart(_) | Way::Unmarked(_) => crate::data::alone(&read.pid).is_ok(),
+        Way::Mod | Way::Clear => false,
+    })
+}
+
+/// #2986: `accounts switch %N`'s words after the pane ([`switch_flags`]), its `--seen` value
+/// `<account>:<claude>`, the claude as [`claude_id`](crate::data::claude_id) names it, taken apart:
+/// a claude with no session id yet has none between the two `/`. `None` for a value of another shape.
+fn switch_words(rest: &[&str]) -> Option<(Vec<crate::data::Seen>, crate::data::Yes)> {
+    use crate::data::Seen;
+    let (seen, yes) = switch_flags(rest, false)?;
+    let Some(seen) = seen else { return Some((Vec::new(), yes)) };
+    let (account, claude) = seen.split_once(':')?;
+    let (pid, _) = claude.split_once('/')?;
+    let named = !account.is_empty() && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+    named.then(|| (vec![Seen::Pressed(account.to_string()), Seen::Claude(claude.to_string())], yes))
 }
 
 /// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s:
-/// `--seen <value>`, which its caller checks (an account for the switch, a claude for the restart),
-/// then a plain `--yes` for all of
-/// [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
+/// `--seen <value>`, which its caller checks (an account and a claude for the switch, a claude for
+/// the restart), then a plain `--yes` for all of [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
 /// restart`'s) `--yes=dropped`, each at most once and in any order. `None` for any other words,
 /// another `--yes=` value included, and `--yes=dropped` without `dropped`.
 ///
@@ -1243,7 +1302,7 @@ pub(crate) enum Unswitched {
     /// for a write tmux did not answer: exit 4, and no caller words it as nothing moved.
     Unsure(String),
     /// #2673: auto mode's restart the draft gate left, or #2838's hold for a background command its
-    /// claude may still run, why, and the claude of the spent mark, which [`auto_move`] writes: the
+    /// claude may still run, or a pane whose shell holds another agent or that has no loaded mark (#2975), why, and the claude of the spent mark, which [`auto_move`] writes: the
     /// draft gate's [`spent_claude`], or the claude the hold read from [`claude_named`].
     Left(String, Option<String>),
 }
@@ -1294,6 +1353,9 @@ enum Way {
     Clear,
     /// The restart, with why the account mod cannot take the switch.
     Restart(String),
+    /// The restart too, with why: the pane has no loaded mark of its claude. Auto mode leaves it
+    /// ([`unmarked_left`]).
+    Unmarked(&'static str),
 }
 
 /// #1817: `way`, but a [`Way::Mod`] onto `next` restarts when the account mod would refuse
@@ -1350,7 +1412,7 @@ fn switch_way(
     }
     if let Some(its) = crate::data::loaded_claude(mark) {
         return Ok(if live()? != its {
-            Way::Restart(NOT_ITS.to_string())
+            Way::Unmarked(NOT_ITS)
         } else if login == Some(next) {
             Way::Clear
         } else {
@@ -1359,7 +1421,7 @@ fn switch_way(
     }
     Ok(match mark {
         "held" => Way::Restart(GUARD.to_string()),
-        _ => Way::Restart("its claude has not loaded the account mod".to_string()),
+        _ => Way::Unmarked("its claude has not loaded the account mod"),
     })
 }
 
@@ -1657,6 +1719,20 @@ fn draft_left(read: Option<&str>) -> String {
     )
 }
 
+/// #2975: why auto mode leaves a pane with no loaded mark of its claude, and the claude of its
+/// spent mark, from `read` ([`draft_read`]). A restart needs a draft mark that reads `0` for that
+/// claude, which only the account mod in it writes. So the mod is there, and the loaded mark is late
+/// or failed: the mod writes it again at its next model request, and a restart would end a
+/// conversation the switch can keep. Any other draft mark leaves the pane as [`draft_left`] says.
+fn unmarked_left(read: Option<&str>) -> (String, Option<String>) {
+    if draft_in(read) != crate::data::Draft::Empty {
+        return (draft_left(read), spent_claude(read));
+    }
+    let why = "its account mod runs, but the pane has no loaded mark of it yet; auto mode restarts no claude whose account mod runs, and m restarts it by hand";
+    let claude = named_in(read).filter(|c| crate::data::agents::split_key(c).is_some());
+    (why.to_string(), claude.map(str::to_string))
+}
+
 /// #2673: the claude for the spent mark of a pane auto mode's draft gate left, from `read`
 /// ([`draft_read`]) as tmux gave it after the restart's call: its `@cockpit_claude_pid`, when its
 /// draft mark does not read `0` for it, as it may hold unsent or queued text. `None` for a mark
@@ -1665,28 +1741,49 @@ fn draft_left(read: Option<&str>) -> String {
 /// ([`split_key`](crate::data::agents::split_key)), as the board shows a mark only for the claude
 /// it names.
 fn spent_claude(read: Option<&str>) -> Option<String> {
-    let (mark, claude, _) = draft_fields(read)?;
-    (crate::data::draft_of(mark, claude) != crate::data::Draft::Empty && crate::data::agents::split_key(claude).is_some())
-        .then(|| claude.to_string())
+    let named = named_in(read)?;
+    (draft_in(read) != crate::data::Draft::Empty && crate::data::agents::split_key(named).is_some()).then(|| named.to_string())
 }
 
-/// #2673: `pane`'s draft mark ([`DRAFT`](crate::data::DRAFT)), its `@cockpit_claude_pid` and its
-/// `@panestate`, joined by `\x1f` in one read, as [`draft_why`] and [`restart_asks`] take them.
+/// #2673: `pane`'s draft mark ([`DRAFT`](crate::data::DRAFT)), the claude it is held against, its
+/// `@panestate` and its `@cockpit_claude_pid`, joined by `\x1f`, for [`draft_fields`]. The claude is
+/// the one in front, by the process tree ([`claude_proc`](crate::data::claude_proc)): one killed in
+/// the same shell leaves its mark and its name in the option behind, which agree (#2983). It is
+/// empty when the hooks last named another one, as `@panestate` is that one's: the claude in front
+/// may be in a turn it began before, whatever its own mark says. Where the tree names none, as for
+/// one that runs under another process name (`exec -a claude`), or cannot be read, it is the option's.
 fn draft_read(pane: &str) -> Option<String> {
-    let read = format!("#{{{}}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{@panestate}}", crate::data::DRAFT);
-    crate::data::tmux(&["display-message", "-p", "-t", pane, read.as_str()])
+    let read = format!(
+        "#{{pane_pid}}\u{1f}#{{{}}}\u{1f}#{{@panestate}}\u{1f}#{{@cockpit_claude_pid}}",
+        crate::data::DRAFT
+    );
+    let said = crate::data::tmux(&["display-message", "-p", "-t", pane, read.as_str()])?;
+    let [pid, mark, state, named] = said.trim_end_matches('\n').split('\u{1f}').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let held = match crate::data::claude_proc(pid, named) {
+        Ok(front) if front != named => "",
+        _ => named,
+    };
+    Some(format!("{mark}\u{1f}{held}\u{1f}{state}\u{1f}{named}"))
 }
 
 /// #2838: the claude `pane`'s `@cockpit_claude_pid` names, from one [`draft_read`], or `None` when
 /// tmux gave no answer, which auto mode's hold reads as cannot tell.
 fn claude_named(pane: &str) -> Option<String> {
-    draft_fields(draft_read(pane).as_deref()).map(|(_, claude, _)| claude.to_string())
+    named_in(draft_read(pane).as_deref()).map(str::to_string)
 }
 
-/// #2673: the three fields of `read` ([`draft_read`]), or `None` for no answer or fewer fields.
+/// #2673: the mark, the claude it is held against and the state of `read` ([`draft_read`]), or
+/// `None` for no answer or fewer fields.
 fn draft_fields(read: Option<&str>) -> Option<(&str, &str, &str)> {
-    let mut f = read?.trim_end_matches('\n').split('\u{1f}');
+    let mut f = read?.split('\u{1f}');
     Some((f.next()?, f.next()?, f.next()?))
+}
+
+/// The claude the hooks named, `@cockpit_claude_pid`, in `read` ([`draft_read`]).
+fn named_in(read: Option<&str>) -> Option<&str> {
+    read?.split('\u{1f}').nth(3)
 }
 
 /// #2673: what the switch says when tmux gave no draft mark to read.
@@ -1696,14 +1793,15 @@ const NO_DRAFT_WORD: &str = "tmux did not say whether it holds unsent or queued 
 /// whose claude is `claude`, as [`draft_of`](crate::data::draft_of) reads them. None for a `0` of
 /// its claude. A `1` is unsent or queued text. None is a claude without the account mod's draft
 /// mark, where nobody can tell (the owner ruled on 2026-12-24 that auto mode leaves such a pane,
-/// and `m` asks). A `0` of another claude is a mark its claude outlived.
+/// and `m` asks). A `0` with another claude than
+/// the one in front, in the mark or as the one the hooks named, tells nothing of that one.
 fn unsent_why(mark: &str, claude: &str) -> Option<String> {
     use crate::data::Draft;
     let nobody = "so nobody can tell whether it holds unsent or queued text";
     Some(match crate::data::draft_of(mark, claude) {
         Draft::Empty => return None,
         Draft::Typed => "it holds unsent or queued text".to_string(),
-        Draft::Other => format!("its draft mark is from another claude than the one it runs, {nobody}"),
+        Draft::Other => format!("its draft mark or its state is from another claude than the one in front, {nobody}"),
         Draft::Unknown if mark.is_empty() => format!("its claude has no draft mark from the account mod, {nobody}"),
         Draft::Unknown => format!("its draft mark reads {mark:?}, not 0 or 1 and a claude"),
     })

@@ -64,6 +64,7 @@ pub struct Pick {
     pub top: usize,
     pub help: Option<usize>,
     pub prompt: String,
+    /// One row for each of its lines, each cut to the width.
     pub header: String,
     pub preview: Option<String>,
     pub copy: bool,
@@ -236,7 +237,7 @@ pub struct Geo {
 }
 
 pub fn geo(area: Rect, p: &Pick) -> Geo {
-    let hh = u16::from(!p.header.is_empty());
+    let hh = p.header.lines().count() as u16;
     let [prompt, header, body, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(hh),
@@ -541,7 +542,12 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
     prompt_line(f, g.prompt, p, th);
     if !p.header.is_empty() {
         f.render_widget(
-            Paragraph::new(Span::styled(th.g.trunc(&p.header, area.width as usize - 2), value)),
+            Paragraph::new(
+                p.header
+                    .lines()
+                    .map(|l| Line::styled(th.g.trunc(l, area.width as usize - 2), value))
+                    .collect::<Vec<_>>(),
+            ),
             pad(g.header),
         );
     }

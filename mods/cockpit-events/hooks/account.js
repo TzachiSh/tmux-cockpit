@@ -7,7 +7,8 @@
 // https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
-// the first engine request this hook gets, held at the end of a main turn the model answered when
+// the first engine request this hook gets, and again at a model request that finds the mark lost
+// while this claude is in front (#2969), held at the end of a main turn the model answered when
 // it has got none since the session started (#2331), on <account> after a request went out on a
 // token, and refused <account> <why> when it refused one. A bill that names no account gets no
 // mark: agent-state refuses that name and writes nothing.
@@ -26,9 +27,15 @@ const TOKEN = /^sk-ant-oat0[12]-[A-Za-z0-9_-]+$/
 const ACCOUNT = /^[A-Za-z0-9_-]+$/
 const US = String.fromCharCode(31)
 const STATE = '/../../scripts/agent-state'
+// What billOf reads of the pane.
+const BILL_READ = ['@cockpit_bill', '@cockpit_bill_file', '@cockpit_bill_mod', '@cockpit_claude_pid']
+  .map(o => `#{${o}}`)
+  .join(US)
 const RUN_MS = 1500
 // agent-state account-mod's exit under a nested claude, which marks nothing (#2797).
 const NESTED = 3
+// Its exit when another agent is in front in the pane, or none is (#2969).
+const BEHIND = 5
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
 const NO_PANE = 'cockpit: the account mod writes no mark: TMUX_PANE is not set'
@@ -59,8 +66,10 @@ const MARKS_KEY = 'account.refused'
 const told = new Map() // `<pane> <option>` -> the last word account-mod wrote there
 // The panes whose hook got an engine request since their session started.
 const fetched = new Set()
-// pane -> the loaded write that pane's first engine request of its session started (engine)
+// pane -> the loaded write a request started, until a turn's end awaits it (load, loaded)
 const loading = new Map()
+const writing = new Set() // the panes whose loaded write runs now (load)
+const mine = new Map() // pane -> the CLAUDE_PID the last loaded write named
 const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
 // The panes agent-state answered as a nested claude's (#2797): no more marks, and nothing said.
 const nested = new Set()
@@ -82,9 +91,9 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 
 // tell: agent-state account-mod for `pane`, unless that option already holds the word. Bounded, and
 // awaited before the turn-end hooks read the mark: loaded by accountTurn, the others by the
-// request. A run that fails is told again at the next call. loaded is called once a session at its
-// first request (engine), quiet: its failure goes to the debug log alone, and accountTurn tries it
-// once more (loaded). Each other failure is said through $.ui.log, a line "drawn like a system
+// request. A run that fails is told again at the next call. loaded is called at a session's first
+// request and at a model request that finds its mark lost (engine), quiet: its failure goes to the
+// debug log alone, and accountTurn tries it once more (loaded). Each other failure is said through $.ui.log, a line "drawn like a system
 // notice", dim and not sent to the model, which the debug log has too (API types of Claude Code
 // 2.1.339, $.ui.log). On the transcript once per pane and mark word, until a write of that word
 // succeeds, and in the debug log alone each time after, "nothing on screen" (UiLogSink). An exit
@@ -116,7 +125,9 @@ async function tell($, pane, option, words, how = {}) {
   // started it, and is empty when hookEnv gives none, which agent-state refuses.
   if (words[0] === 'loaded') {
     try {
-      init.env = { CLAUDE_PID: (await $.process.hookEnv()).CLAUDE_PID ?? '' }
+      const pid = (await $.process.hookEnv()).CLAUDE_PID ?? ''
+      init.env = { CLAUDE_PID: pid }
+      mine.set(pane, pid)
     } catch {
       why = NO_HOOK_ENV
     }
@@ -136,6 +147,9 @@ async function tell($, pane, option, words, how = {}) {
         nested.add(pane)
         return null
       }
+      // #2969: another agent is in front in this shell, so the pane's mark is not this claude's to
+      // write. It is tried again once the hooks name this claude (lost).
+      if (r.exitCode === BEHIND) return null
       if (r.exitCode === 4) done = 'could not be checked'
       why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
     } catch {
@@ -232,19 +246,20 @@ export async function accountTurn($, e) {
   }
 }
 
-// loaded: at a main turn's end, the loaded write the session's first engine request started
-// (engine), awaited, and tried once more when it did not write the mark: here alone, never in a
-// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0;
+// loaded: at a main turn's end, the last loaded write a request started (load), awaited, and tried
+// once more when it did not write the mark: here alone, never in a request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0;
 // a pane agent-state answered as a nested claude's is not tried again (#2797). A retry that
-// fails too is said once per pane, with the restart that a pane with no loaded mark gets at its
-// next switch (fleet::switch_way). Once a session: the write is forgotten after its turn end.
+// fails too is said once per pane, with the restart that a pane with no loaded mark gets at a
+// switch by hand (fleet::switch_way), until a model request writes the mark (lost). The write is forgotten after its turn end.
 async function loaded($, pane) {
   const started = loading.get(pane)
   if (started === undefined) return
   loading.delete(pane)
-  await started
+  if ((await started) === null) return
   if (told.get(`${pane} mod`) === 'loaded') return
-  await tell($, pane, 'mod', ['loaded'], { then: `So ${pane} restarts on its next switch.` })
+  // a mod that never learned its claude's process writes no mark again (lost)
+  const until = mine.get(pane) ? ' until a model request writes it' : ''
+  await tell($, pane, 'mod', ['loaded'], { then: `So m restarts ${pane}${until}.` })
 }
 
 // refuse: the deny for a request on `name`'s token, told to the cockpit first when `name` is an
@@ -333,14 +348,32 @@ async function answered($, r, p) {
   return { why, done: 'It was sent once, and nothing more goes on it' }
 }
 
-// The pane's bill, `{ name, file }`, name '' for none. Throws when tmux does not answer: the hook
-// then fails and its .catch refuses, as the pane may hold a bill.
+// load: the loaded write, started and not awaited, one at a time for a pane.
+function load($, pane) {
+  if (writing.has(pane)) return
+  writing.add(pane)
+  told.delete(`${pane} mod`)
+  loading.set(pane, tell($, pane, 'mod', ['loaded'], { quiet: true }).finally(() => writing.delete(pane)))
+}
+
+// lost: the hooks last named this claude on the pane, or name none, and the pane's loaded mark is
+// not its own (#2969). A pane holds one mark, and with two claudes in one shell a prompt in the
+// other one drops it, and so does that one's end, which leaves no name. A claude beside the one the
+// hooks named leaves the mark alone, so two never write in turns.
+function lost(pane, { mark, claude }) {
+  const pid = mine.get(pane)
+  if (!pid || mark.startsWith(`loaded ${pid}:`)) return false
+  return claude === '' || claude.startsWith(`${pid}:`)
+}
+
+// The pane's bill, `{ name, file }`, name '' for none, with its mod mark and the claude its hooks
+// last named, for lost. Throws when tmux does not answer: the hook then fails and its .catch refuses, as the pane may hold a bill.
 async function billOf($, pane) {
-  const argv = ['tmux', 'display-message', '-p', '-t', pane, `#{@cockpit_bill}${US}#{@cockpit_bill_file}`]
+  const argv = ['tmux', 'display-message', '-p', '-t', pane, BILL_READ]
   const r = await $.process.run(argv, { timeoutMs: RUN_MS })
-  const [name, file] = r.stdout.replace(/\n$/, '').split(US)
-  if (r.exitCode !== 0 || file === undefined) throw new Error("tmux did not give the pane's bill")
-  return { name, file }
+  const [name, file, mark, claude] = r.stdout.replace(/\n$/, '').split(US)
+  if (r.exitCode !== 0 || claude === undefined) throw new Error("tmux did not give the pane's bill")
+  return { name, file, mark, claude }
 }
 
 async function engine($, e, next) {
@@ -350,16 +383,19 @@ async function engine($, e, next) {
   // accountTurn awaits it before the mod's own turn end goes on, and tries it once more if it
   // failed (loaded). Auto mode's Stop hook is not ordered against that turn end, so it finds the
   // mark only when the write, bounded at RUN_MS, ends while the model answers that first request.
-  // It runs once a session, quiet, so an agent-state that fails holds up no request. Every engine
-  // request counts, count_tokens and an unbilled pane's too: a pane on its login needs the mark, or
-  // its first switch restarts it.
+  // It is quiet, and an agent-state that fails holds up no request. Every engine request
+  // counts, count_tokens and an unbilled pane's too: a pane on its login needs the mark, or its
+  // first switch by hand restarts it.
   if (pane && !fetched.has(pane)) {
     fetched.add(pane)
-    loading.set(pane, tell($, pane, 'mod', ['loaded'], { quiet: true }))
+    load($, pane)
   }
   // /v1/messages/count_tokens and every other request stay on the login (#1817 rig, check 3).
   if (method !== 'POST' || pathOf(e.url) !== MODEL_PATH || !pane) return next(e)
-  const { name, file } = await billOf($, pane)
+  const bill = await billOf($, pane)
+  // #2969: written again, beside the request, at each model request that finds the mark lost
+  if (lost(pane, bill)) load($, pane)
+  const { name, file } = bill
   if (name === '') return next(e)
   const p = await plan($, name, file, e).catch(() => ({ why: 'the switch hook failed' }))
   if (p.why !== undefined) return refuse($, pane, name, p.why)

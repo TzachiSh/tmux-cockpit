@@ -56,7 +56,7 @@ PANE=${2:-}; shift; [ $# -eq 0 ] || shift
 # The client the key was pressed in, whose status line takes the outcome (say_to, #2619).
 # Required unless the board's note takes the outcome instead.
 if [ "${1:-}" = -c ]; then CLIENT=${2:-}; shift; [ $# -eq 0 ] || shift; fi
-[ -n "$CLIENT" ] || [ -n "${COCKPIT_PANEL_NOTE:-}" ] || usage
+[ -n "$CLIENT" ] || [ -n "${COCKPIT_PANEL_NOTES:-}" ] || usage
 # --ask (#365): the first run opens on the question; the binary checks the lines again
 if [ "${1:-}" = --ask ]; then
     # digits spelled out: in a UTF-8 locale [1-9] and [0-9] also match ² and ١ (#842)
@@ -69,16 +69,18 @@ elif [ "$#" -gt 0 ]; then
     usage
 fi
 # Opened from the board, the outcome is the board's note on its return rather
-# than a status-line message; the board keeps a line starting with ✕ until a key.
+# than a status-line message: a file in cockpit-board's folder COCKPIT_PANEL_NOTES, said or failed by
+# its kind (#2613). The last line said is the one kept.
 said() {                      # [-b <secs>] <ok|fail> <text>
     local b=''
     [ "$1" != -b ] || { b=$2; shift 2; }
     local how=$1 text=$2
-    if [ -n "${COCKPIT_PANEL_NOTE:-}" ]; then
-        [ "$how" = ok ] || text="✕ $text"
+    if [ -n "${COCKPIT_PANEL_NOTES:-}" ]; then
+        local to=failed other=said
+        [ "$how" != ok ] || { to=said other=failed; }
         # One line: a newline in, say, a pane's command would make the board refuse it.
         text=$(printf '%s' "$text" | LC_ALL=C tr '\000-\037\177' ' ')
-        printf '%s\n' "$text" > "$COCKPIT_PANEL_NOTE" 2>/dev/null
+        { : > "$COCKPIT_PANEL_NOTES/$other" && printf '%s\n' "$text" > "$COCKPIT_PANEL_NOTES/$to"; } 2>/dev/null
     else
         # The pane's command, a path or a pane id, shown as written (#1096).
         say_to ${b:+-b "$b"} "$CLIENT" "$text"
@@ -86,7 +88,7 @@ said() {                      # [-b <secs>] <ok|fail> <text>
 }
 # The messages outside a paste; under COCKPIT_READONLY they go to the log only.
 tell() {
-    if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+    if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
         log "readonly, not said: $1"
     else said fail "$1"; fi
 }
@@ -110,9 +112,10 @@ HDIR=$STATE/tmux-cockpit/panel
 spid=$(tmux display -p '#{pid}' 2>/dev/null) saved='' dropped=''
 case "$spid" in ''|*[!0-9]*) ;; *) saved="$HDIR/$spid-${PANE#%}.state" ;; esac
 if [ -n "$saved" ] && [ -d "$HDIR" ]; then
-    # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it
+    # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it, as does the
+    # text of what it holds, <same>.text (#2922),
     # and a text tmux did not take as <same>-<time>-<pid>-<k>.unsent (#2875)
-    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.unsent' \) \
+    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.text' -o -name '*.unsent' \) \
         -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
     # This server's other panes: one that is gone can never be brought back.
@@ -132,7 +135,7 @@ if [ -n "$saved" ] && [ -d "$HDIR" ]; then
             124) log "label %$n gave no answer within its bound; its hidden panel stays"
                  continue ;;
         esac
-        rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" && dropped="$dropped %$n"
+        rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" "${s%.state}.text" && dropped="$dropped %$n"
     done
 fi
 # A private 0700 directory: a name beside a mktemp file in a shared /tmp is
@@ -152,19 +155,24 @@ d=''
 # text went, as the status line cuts a long one: "cockpit: not sent, text in tmux buffer <name>:
 # <why>". unsent_why holds each text's why, the default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
-unsent_k=0 unsent_why=() panel_exit='' textkeep=''
+# the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
+unsent_k=0 unsent_why=("the hidden panel could not be brought back") panel_exit='' textkeep=''
 # #2875: the box's text, verb, key, basket and lines, for its y and c; reopen is the box to show
 kept_txt='' kept_verb='' kept_key='' kept_basket='' kept_head='' kept_body='' reopen=''
 # #2875: whether the last send went through, so the way out does not call it not sent; and a
 # copied text's refusal, which the way out says as the text is no longer among the unsent
 sent_ok='' copied_why='' kept_buf=''
-# The claude and the folder a hidden panel was opened on, beside its state (#1344, #2875).
+# The claude and the folder a hidden panel was opened on (#1344, #2875), and what it holds as
+# text (#2922), beside its state. A text that cannot go there stays $f.draft, which panel_rm keeps.
 hidden_beside() {
     rm -f "$cidf"
     [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
         log "could not keep the claude of the hidden panel of $PANE at [$cidf]"
     printf '%s' "$wd" > "$wdf" 2>/dev/null ||
         log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
+    rm -f "$textf"
+    [ ! -s "$f.draft" ] || mv -f -- "$f.draft" "$textf" ||
+        log "could not keep the text of the hidden panel of $PANE at [$textf]"
 }
 # true when tmux lists its panes and the pane given is not among them, false when tmux gives no
 # answer in FAULT_BOUND or cannot be asked (#2905): silence is never told as gone
@@ -173,7 +181,7 @@ pane_gone() {
         ! printf '%s\n' "$REPLY" | grep -qxF -- "$1"
 }
 panel_rm() {
-    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk
+    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk what drops
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
     [ -n "$d" ] || return 0
     # #2900: a draft the binary kept as it left with no action (Esc at Home, q, ^C, a hangup).
@@ -185,15 +193,16 @@ panel_rm() {
         ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
         chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
         hidden_beside
-        rm -f -- "$f.draft"
         # the way back, on the pane by its label as the ^Z line names it, and the way to drop it
         hk=${pkey:+prefix $pkey}
-        dline="cockpit: draft kept · ${hk:-the panel key} on $(label_ask "$PANE") · ^U Esc drops"
+        # the binary's own words, written before the .keep
+        IFS=$'\t' read -r what drops < "$f.words"
+        dline="cockpit: $what · ${hk:-the panel key} on $(label_ask "$PANE") · $drops"
     fi
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1))
         mv -f -- "$f.draft" "$d/unsent.$unsent_k" &&
-            unsent_why[unsent_k]="a draft the panel could not keep for its next open"
+            unsent_why[unsent_k]="a draft, a template or a conversation the panel could not keep for its next open"
     fi
     for x in "$d"/unsent.* ${textkeep:+"$textkeep"}; do
         [ -s "$x" ] || continue
@@ -239,14 +248,14 @@ panel_rm() {
     fi
     if [ -n "$where" ] || [ -n "$copied_why" ]; then
         [ -z "$dline" ] || x="$x; ${dline#cockpit: }"
-        if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+        if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
             log "not said, as tmux did not answer: $x"
         else
             said -b "$FAULT_BOUND" fail "$x"
         fi
     elif [ -n "$dline" ]; then
         dline="$dline${panel_exit:+; $panel_exit}"
-        if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+        if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
             log "readonly, not said: $dline"
         else
             said -b "$FAULT_BOUND" ok "$dline"
@@ -312,7 +321,7 @@ act() {
         # Screenshots and probes: the whole panel runs, and the pane is never written.
         if [ -n "${COCKPIT_READONLY:-}" ]; then
             log "readonly, not sent: $verb $target"
-            [ -z "${COCKPIT_PANEL_NOTE:-}" ] || said fail "cockpit: COCKPIT_READONLY is set; nothing sent"
+            [ -z "${COCKPIT_PANEL_NOTES:-}" ] || said fail "cockpit: COCKPIT_READONLY is set; nothing sent"
             last="failed:COCKPIT_READONLY is set; nothing sent"
             return 0
         fi
@@ -526,6 +535,9 @@ kept=''; [ -n "$saved" ] && { [ -e "$saved" ] || [ -L "$saved" ]; } && kept=1
 if [ "${#ask[@]}" -eq 0 ] && [ -n "$kept" ] && mv -f "$saved" "$d/resume" 2>/dev/null; then
     resume=(--resume "$d/resume" --last hidden)
 fi
+textf=${saved:+${saved%.state}.text}
+[ "${#resume[@]}" -eq 0 ] || [ ! -f "$textf" ] || mv -f "$textf" "$d/resume.text" 2>/dev/null ||
+    log "could not take the text of the hidden panel of $PANE from [$textf]"
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
 # beside its state. A hide from before #1344 has none, and takes the folder of now: the pane's
 # work folder, the board's (pane_workdir, #2247). The refusal above ends the run before a
@@ -586,7 +598,7 @@ while :; do
         fi
         exit 0
     }
-    rm -f "$d/resume"; dropped='' ask=()
+    rm -f "$d/resume" "$d/resume.text"; dropped='' ask=()
     # No action line and a state file: ^Z hid the panel. From the board the note
     # is the board's, and the board loop goes on as after esc.
     if [ ! -s "$f" ] && [ -s "$f.state" ]; then
@@ -611,7 +623,7 @@ while :; do
             if compgen -G "$d/unsent.*" > /dev/null; then
                 panel_exit=${msg#cockpit: }
                 log "$msg"
-            elif [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+            elif [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
                 log "readonly, not said: $msg"
             else said ok "$msg"; fi
         else

@@ -3,7 +3,7 @@
 //! a git past it is killed with its group, and `Err` carries gitsafe's words for it (#2367).
 //! A git that fails is said, never read as empty output: each reader takes as an answer only the
 //! exits its command gives one (#2582).
-use super::gitsafe::{BRANCH, OnBranch, PROBE_WAIT, SCAN_WAIT, Said, branch_said, git_said_within, no_repo, said_why};
+use super::gitsafe::{BRANCH, OnBranch, PROBE_WAIT, SCAN_WAIT, Said, branch_said, git_said_within, in_no_repo, said_why};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,12 +34,12 @@ fn read(dir: &str, args: &[&str]) -> Result<String, String> {
     said(dir, args).map_err(|(code, err)| said_why(code, &err))
 }
 
-/// False when `dir` is not inside a git repository: git says so ([`no_repo`]). Any other
+/// False when `dir` is not inside a git repository: [`in_no_repo`]. Any other
 /// failure, a repo git refuses (safe.directory) or a git that cannot start, is said.
 pub fn is_repo(dir: &str) -> Result<bool, String> {
     match said(dir, &["rev-parse", "--git-dir"]) {
         Ok(out) => Ok(!out.trim().is_empty()),
-        Err((code, err)) if no_repo(code, &err) => Ok(false),
+        Err((code, _)) if in_no_repo(dir, code) => Ok(false),
         Err((code, err)) => Err(said_why(code, &err)),
     }
 }
@@ -265,10 +265,9 @@ pub fn worktree_paths(dir: &str) -> Result<Vec<String>, String> {
 
 /// The branch checked out in `dir`'s tree, or "" on a detached HEAD, as [`branch_said`] reads it.
 pub fn current(dir: &str) -> Result<String, String> {
-    match branch_said(said(dir, &BRANCH))? {
+    match branch_said(said(dir, &BRANCH)).map_err(|(code, err)| said_why(code, &err))? {
         OnBranch::Named(b) => Ok(b),
         OnBranch::Detached => Ok(String::new()),
-        OnBranch::NoRepo => Err(format!("{dir} is in no git repository")),
     }
 }
 
