@@ -298,15 +298,14 @@ agent.
 ## Stale state
 
 Hooks cannot fire if an agent is killed or crashes, so `@panestate` can outlive
-the agent it describes. The formats therefore only believe it while the pane is
-actually running one:
+the agent it describes. The formats therefore believe it only while the pane runs an agent,
+by the command that tmux names it by (`@cockpit_is_agent`).
 
-```tmux
-#{m/r:^(claude|codex|aider|cursor|opencode|gemini|crush)$,#{pane_current_command}}
-```
-
-Other projects solve this by polling the process tree from a background daemon.
-tmux already knows the foreground command, so this costs nothing.
+The one exception is a question. A `needs-input` shows behind any program when the pane's hooks
+named a claude there (`@cockpit_claude_pid`), as after ^Z or behind `less` (#3036). When that claude
+was killed, its question stays until a poller's tick or a sweep ends it. That is up to 10 seconds by default, or the
+seconds that `@cockpit_bg_poll` sets. With `@cockpit_bg_poll off` it stays until the next prompt,
+`Stop` or session start of a claude in any pane, or the next sweep, which has no upper limit.
 
 The review state is per-pane for the same reason. `@cockpit_review`
 (`pending` or `sent`), `@cockpit_review_queued`, `@cockpit_title` and

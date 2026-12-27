@@ -31,8 +31,8 @@ if [ -z "$client" ]; then
     exit 1
 fi
 # The panes come from tui_panes, the one pane listing: cockpit's own popups left out, a listing
-# tmux's format time limit cut read again, and state and review read only on a pane that runs an
-# agent by the board's rule (#2718). When the board cannot give it, the client is told why and
+# tmux's format time limit cut read again, the state as the bar shows it, so a claude that waits
+# behind a shell too (#3036), and review only on a pane that runs an agent (#2718). When the board cannot give it, the client is told why and
 # nothing moves. Exit 0 after it: the key runs this by run-shell with no -b, which shows a job
 # that exits non-zero in the pane's view mode and takes the user's keys until q (#493).
 # tui_panes arms no trap: tui_panes_rm removes its temp file however this script ends.
