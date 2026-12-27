@@ -1994,7 +1994,7 @@ fn proc_tree(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
 /// #2838: the children of process `pid` under `root`, from each of its threads' `children` files,
 /// unsorted. `None` when its task folder or a children file cannot be read, as for a process that
 /// ended during the read. The one read of a process's children, which [`proc_tree`],
-/// [`bg_under`] and [`programs`] take.
+/// [`bg_under`] and [`at_prompt`] take.
 fn proc_children(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
     let mut kids = vec![];
     for t in std::fs::read_dir(root.join(pid).join("task")).ok()? {
@@ -3517,8 +3517,8 @@ pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Resul
 /// #3011: the programs that end with the pane whose process is `pane_pid`, as [`PANE_PID`] gives it,
 /// and that are no agent and run none ([`behind`] has those): each job of the pane's shell, running
 /// or stopped, else the pane's own process. And whether nothing runs there: its program has
-/// ended ([`DEAD`]), or it is a shell [`at_prompt`] of the pane's terminal, `tty`. `Err` when the
-/// tree cannot be read.
+/// ended ([`DEAD`]), or it is a shell that [`takes_lines`] and is [`at_prompt`] of the pane's
+/// terminal, `tty`. `Err` when the tree cannot be read.
 pub fn programs(pane_pid: &str, tty: &str) -> Result<(Vec<String>, bool), &'static str> {
     if pane_pid == DEAD {
         return Ok((vec![], true));
@@ -3541,11 +3541,21 @@ pub fn programs(pane_pid: &str, tty: &str) -> Result<(Vec<String>, bool), &'stat
         }
         seen.extend(under);
     }
-    let idle = shell && at_prompt(pid, tty).unwrap_or(false);
+    let idle = shell && takes_lines(pid) && at_prompt(pid, tty).unwrap_or(false);
     if names.is_empty() && agents.is_empty() && !idle {
         names.push(crate::pick::clean(own));
     }
     Ok((names, idle))
+}
+
+/// #3011: whether the shell `pid` was started with options alone, so to take command lines and not
+/// to run a script or a command. One that runs those has its line mode off too, in a `read` of a
+/// single key. That holds for the shell's whole life. False when it cannot be read.
+fn takes_lines(pid: &str) -> bool {
+    std::fs::read(agents::proc_root().join(pid).join("cmdline")).is_ok_and(|c| {
+        let mut words = c.strip_suffix(b"\0").unwrap_or(&c).split(|b| *b == 0);
+        words.next().is_some_and(|w| !w.is_empty()) && words.all(|w| matches!(w.first(), Some(b'-' | b'+')))
+    })
 }
 
 /// #3011: whether the shell `pid` waits at its prompt with no job, `None` when that cannot be read.
