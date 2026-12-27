@@ -528,7 +528,7 @@ if [ -n "$mk" ]; then
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{pane_id}"
     set -gu @cockpit_move_cwd
-    run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
+    run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
 }
 EOF
     } | skey move "$mk" || mk=""
@@ -603,15 +603,15 @@ row 'Move window to a session...' M "$mk"
 # pressed, and the client's current pane then is the one named.
 tmux set-option -g @cockpit_rename_cmd "$(shq "$DIR/scripts/tmux-rename")"
 Q_REN='##{@cockpit_rename_cmd}'
-rows+=('Rename window' ',' "command-prompt -p '(rename-window)' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}'\\\"\"")
-Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{pane_id}'\\\""
+rows+=('Rename window' ',' "command-prompt -p '(rename-window)' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
+Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{pane_id}' '#{client_name}'\\\""
 rows+=('Name this pane' n "command-prompt -p '(pane name)' -I '##{@cockpit_role}' \"$Q_NAME\"")
 rows+=('#{?#{e|>:#{window_panes},1},Kill pane…,Close window…}' x \
        "confirm-before -p '#{?#{e|>:#{window_panes},1},Kill pane ##P?,Close window ##I?} (y/n)' kill-pane")
 rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
-rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}'\\\"\"")
+rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}' '#{client_name}'\\\"\"")
 rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
        "switch-client -T cockpit ; send-keys -K $COCKPIT_SAVES_LETTER")
 rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')

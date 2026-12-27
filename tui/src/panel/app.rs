@@ -762,7 +762,12 @@ impl App {
             View::Steps { sel, .. } | View::Basket { sel } => *sel = i,
             View::Question { sel, scroll } => (*sel, *scroll) = (i, None),
             View::History => match self.past.as_mut() {
-                Some(p) => p.pick.sel = i,
+                Some(p) => {
+                    if p.asked.take().is_some() {
+                        self.note = None;
+                    }
+                    p.pick.sel = i;
+                }
                 None => return,
             },
             _ => return,
@@ -775,7 +780,9 @@ impl App {
     /// Called after each frame is drawn: a view that differs from the last
     /// frame's starts the tap guard. The selection moving is not a new view.
     pub fn frame(&mut self, now: u64) {
-        let armed = matches!(self.view, View::Answer { armed: true, .. });
+        // a double tap never answers the question its first tap asked
+        let asked = self.past.as_ref().is_some_and(|p| p.asked.is_some());
+        let armed = matches!(self.view, View::Answer { armed: true, .. }) || asked;
         let seen = Some((std::mem::discriminant(&self.view), armed, self.draft_armed, self.help.is_some()));
         if seen != self.seen {
             self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
@@ -880,6 +887,15 @@ impl App {
         if ctrl && k.code == KeyCode::Char('c') {
             return self.exit();
         }
+        // the history's delete was asked: any key but a second ^X keeps the entry and is spent, F1
+        // and ^Z too, and so is a ^X under the card, which hides the question
+        if let Some(name) = self.past.as_mut().and_then(|p| p.asked.take()) {
+            self.note = None;
+            if ctrl && k.code == KeyCode::Char('x') && !self.tiny {
+                self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted")));
+            }
+            return;
+        }
         // before the card and the overlay: hiding loses nothing, whatever is on screen
         if ctrl && k.code == KeyCode::Char('z') {
             return self.hide_key();
@@ -961,6 +977,9 @@ impl App {
     /// A bracketed paste: the Compose box takes it whole, a one-line box joins
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
+        if self.past.as_mut().is_some_and(|p| p.asked.take().is_some()) {
+            self.note = None;
+        }
         if self.tiny {
             return;
         }
@@ -1262,7 +1281,31 @@ impl App {
         let Some(p) = &mut self.past else {
             return self.view = View::Home { sel: 0 };
         };
+        self.note = None;
         match k.code {
+            KeyCode::Char('x') if ctrl => {
+                let Some(e) = p.selected() else { return };
+                let (name, pinned) = (e.name.clone(), if e.pinned { "the pinned " } else { "" });
+                let how = if self.tablet {
+                    "tap delete again, or ^X, to delete it, anything else keeps it"
+                } else {
+                    "^X again deletes it, any other key keeps it"
+                };
+                let ask = format!("delete {pinned}\"{}\"? {how}", Past::title(e));
+                p.asked = Some(name);
+                return self.say(Level::Warn, ask);
+            }
+            KeyCode::Char('k') if ctrl => {
+                let Some(e) = p.selected() else { return };
+                let (name, said) = match e.pinned {
+                    true => (e.name.clone(), "unpinned: the next write can delete it"),
+                    false => (e.name.clone(), "pinned: the count never deletes it"),
+                };
+                if !e.pinned && e.entry.is_err() {
+                    return self.say(Level::Warn, "an entry that cannot be read is not pinned");
+                }
+                return self.change_entry(&name, |d| Ok((history::flip_pin(d, &name)?, said)));
+            }
             KeyCode::Char('e') if ctrl => return p.widen(),
             KeyCode::Tab if p.selected().is_some() => return self.view = View::Entry { scroll: 0 },
             _ => {}
@@ -1274,6 +1317,23 @@ impl App {
             }
             pick::Outcome::Choose(_) => self.open_entry(),
             _ => {}
+        }
+    }
+
+    /// Runs `f` on the history's folder, reads it again, and says what was done or why not. `f`
+    /// gives the name to select after it.
+    fn change_entry(&mut self, name: &str, f: impl Fn(&Path) -> Result<(String, &'static str), String>) {
+        let Some(Ok(d)) = &self.history else { return };
+        let done = f(d);
+        let read = history::list(d);
+        let select = done.as_ref().map_or(name, |(n, _)| n).to_string();
+        if let (Ok(kept), Some(p)) = (&read, &mut self.past) {
+            p.reload(kept.clone(), &select);
+        }
+        match (done, read) {
+            (Err(why), _) => self.say(Level::Warn, format!("not done: {why}")),
+            (Ok((_, said)), Ok(_)) => self.say(Level::Info, said),
+            (Ok((_, said)), Err(why)) => self.say(Level::Warn, format!("{said}, but the history cannot be read again: {why}")),
         }
     }
 

@@ -5058,7 +5058,8 @@ fe_msg="cockpit: a pane name is up to 32 letters, digits, - _ or /, from a lette
 TMUX=$FETMUX "$DIR/scripts/tmux-rename" window \
     "$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{window_id}')" </dev/null >/dev/null 2>&1
 "$TMUX_REAL" -L "$FE" set -g @cockpit_rename_to "$fe_nm" >/dev/null 2>&1
-TMUX=$FETMUX "$DIR/scripts/tmux-rename" pane "$FEP" </dev/null >/dev/null 2>&1
+TMUX=$FETMUX "$DIR/scripts/tmux-rename" pane "$FEP" \
+    "$("$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}' | head -1)" </dev/null >/dev/null 2>&1
 until_cap "$FEO" o "*$fe_msg*"
 is "a name typed into Rename window or Name this pane, and its message, show it as written and run nothing (#1096)" \
    "$fe_nm|1|none" \
