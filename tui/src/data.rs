@@ -22,7 +22,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -3515,13 +3516,10 @@ pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Resul
 
 /// #3011: the programs that end with the pane whose process is `pane_pid`, as [`PANE_PID`] gives it,
 /// and that are no agent and run none ([`behind`] has those): each job of the pane's shell, running
-/// or stopped, else the pane's own process. And whether the pane is an idle shell, which runs
-/// nothing at all: a shell started with options alone, so by no script or command, that has no
-/// child and sleeps, as at its prompt. Its children come from the kernel's own list, which names
-/// another user's process too, as sudo's, where /proc hides it from the tree and from `ps`
-/// (`hidepid=2`), and the tree, read before it, must show nothing under the shell either. `Err`
-/// when the tree cannot be read. Without a /proc that lists children no shell is known to be idle.
-pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
+/// or stopped, else the pane's own process. And whether nothing runs there: its program has
+/// ended ([`DEAD`]), or it is a shell [`at_prompt`] of the pane's terminal, `tty`. `Err` when the
+/// tree cannot be read.
+pub fn programs(pane_pid: &str, tty: &str) -> Result<(Vec<String>, bool), &'static str> {
     if pane_pid == DEAD {
         return Ok((vec![], true));
     }
@@ -3543,19 +3541,38 @@ pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
         }
         seen.extend(under);
     }
-    let root = agents::proc_root();
-    let alone = proc_children(&root, pid).is_some_and(|kids| kids.is_empty());
-    let dir = root.join(pid);
-    let waits = std::fs::read_to_string(dir.join("stat")).is_ok_and(|s| agents::stat_field(&s, 0) == Some("S"));
-    let options = std::fs::read(dir.join("cmdline")).is_ok_and(|c| {
-        let mut words = c.strip_suffix(b"\0").unwrap_or(&c).split(|b| *b == 0);
-        words.next().is_some_and(|w| !w.is_empty()) && words.all(|w| matches!(w.first(), Some(b'-' | b'+')))
-    });
-    let idle = shell && procs.len() == 1 && alone && waits && options;
+    let idle = shell && at_prompt(pid, tty).unwrap_or(false);
     if names.is_empty() && agents.is_empty() && !idle {
         names.push(crate::pick::clean(own));
     }
     Ok((names, idle))
+}
+
+/// #3011: whether the shell `pid` waits at its prompt with no job, `None` when that cannot be read.
+/// bash, zsh and fish switch the terminal's line mode off while they edit a command line, and on
+/// while one runs, so a loop between two commands is no prompt. A shell that edits no line, as dash,
+/// never looks so. A stopped or a background job is a child, by the kernel's own list, which names
+/// another user's process too, as sudo's, where /proc hides it (`hidepid=2`). The mode is read last:
+/// a program that switches it off itself, as less does, takes longer to start than to end. `tty` must
+/// be the shell's own terminal still.
+fn at_prompt(pid: &str, tty: &str) -> Option<bool> {
+    let root = agents::proc_root();
+    let stat = std::fs::read_to_string(root.join(pid).join("stat")).ok()?;
+    let own: u64 = agents::stat_field(&stat, 4)?.parse().ok()?;
+    let t = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
+        .open(tty)
+        .ok()?;
+    if t.metadata().ok()?.rdev() != own {
+        return None;
+    }
+    let alone = proc_children(&root, pid)?.is_empty();
+    // SAFETY: termios is plain integers, so all zeroes is a value of it.
+    let mut mode: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: tcgetattr writes the terminal's settings into `mode`, and `t` stays open over it.
+    let read = unsafe { libc::tcgetattr(t.as_raw_fd(), &mut mode) } == 0;
+    read.then_some(alone && mode.c_lflag & libc::ICANON == 0)
 }
 
 /// #2169, #2969: the claude of the pane whose process is `pane_pid`: its agent, when that is

@@ -213,9 +213,10 @@ fn mark_of(pid: &str, start: &str) -> String {
 
 /// Word `n` of a `/proc/<pid>/stat` line counted from field 3, the first after the comm in
 /// field 2, which may hold spaces and parens, so the count starts at the last `)`: 0 the
-/// state, 1 the parent pid, 5 the terminal's foreground process group, 19 the start time.
-/// The one parse of the line, for [`start_of`], `transcript::ppid`, the layout save's foreground
-/// job (#1691) and the walk to a hook's claude (`data::launch_by`, #1750).
+/// state, 1 the parent pid, 4 the terminal's device, 5 the terminal's foreground process group,
+/// 19 the start time. The one parse of the line, for [`start_of`], `transcript::ppid`, the layout
+/// save's foreground job (#1691), the walk to a hook's claude (`data::launch_by`, #1750) and the
+/// shell's own terminal (`data::at_prompt`, #3011).
 pub(crate) fn stat_field(stat: &str, n: usize) -> Option<&str> {
     stat.rsplit_once(')')?.1.split_whitespace().nth(n)
 }
