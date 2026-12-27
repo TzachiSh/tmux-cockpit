@@ -96,13 +96,11 @@ row() {                       # row <ok|skip|warn|fail> <what> <found> [fix]
 # what the row says.
 NO_SRV='no tmux server'
 ask_tmux() {
+    REPLY=''
     [ "$NO_SRV" = 'no tmux server' ] || return 1
-    bound_tmux "$RUNNING_BOUND" "$@"
-    case $? in
-        0) return 0 ;;
-        124) NO_SRV="the tmux server gave no answer in $RUNNING_BOUND s" ;;
-        125) NO_SRV="the tmux server was not asked: $BOUND_MISS" ;;
-    esac
+    bound_tmux "$RUNNING_BOUND" "$@" && return 0
+    ! tmux_unread "$?" || NO_SRV=$UNREAD_WHY
+    REPLY=''
     return 1
 }
 
@@ -192,7 +190,8 @@ if [ "$check" -eq 1 ]; then
     fi
     if [ -z "$w" ]; then row fail tmux 'not found' "$fix"
     elif [ "$tmux_rc" = 1 ]; then
-        row warn tmux "$RUNNING_WHY" 'its version is not known: run install.sh --check again once it answers'
+        row warn tmux "$UNREAD_WHY" \
+            "its version is not known: ${UNREAD_FIX:-run install.sh --check again once it answers}"
     elif [ "$tmux_old" = 1 ]; then row fail tmux "$v" "$fix"
     elif ! vnum_ge "$v" 3.8a; then
         row warn tmux "$v" "a pane that ends while its menu is open can crash tmux 3.8, with every session; $fix"
@@ -588,9 +587,11 @@ set*\ @catppuccin_window_current_text\ *)
             *) row warn layout-save "${lsave#cockpit-tui: layout: }" 'tm --save writes a new record or says why' ;;
         esac
     else
-        ask_tmux show -gqv @cockpit_layout_interval
-        lrow=ok lfix='' lival=$REPLY
-        if ask_tmux show -gqv @cockpit_bg_poll && [ "$REPLY" = off ]; then
+        lrow=ok lfix=''
+        if ! ask_tmux show -gqv @cockpit_layout_interval ||
+            { lival=$REPLY; ! ask_tmux show -gqv @cockpit_bg_poll; }; then
+            lrow=warn lfix="the timed saves were not checked: $NO_SRV"
+        elif [ "$REPLY" = off ]; then
             lfix='only event and exit saves run: @cockpit_bg_poll is off'
         else
             lival=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" layout every "$lival" 2>&1)

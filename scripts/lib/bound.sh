@@ -35,22 +35,31 @@ bound_tmux() {                # <secs> <tmux args...>
     [ "$rc" != 137 ] || rc=124     # bound's KILL
     return "$rc"
 }
+# tmux_unread <exit>: why a read under RUNNING_BOUND got no answer, from bound_tmux's exit, in
+# UNREAD_WHY. UNREAD_FIX is the fix, "" when only asking again helps. 1 for any other exit.
+RUNNING_BOUND=2
+# shellcheck disable=SC2034  # UNREAD_FIX is read by the callers
+tmux_unread() {
+    case $1 in
+        124) UNREAD_WHY="the tmux server gave no answer in $RUNNING_BOUND s" UNREAD_FIX='' ;;
+        125) UNREAD_WHY="the tmux server was not asked: $BOUND_MISS" UNREAD_FIX=$BOUND_FIX ;;
+        *) return 1 ;;
+    esac
+}
 # running_tmux: REPLY is the version of the tmux server that runs. After an upgrade the old server
 # runs on, and it is the one that has the old faults (#2995). 2 when no server runs. 1 when one did
-# not say, with why in RUNNING_WHY: no answer in RUNNING_BOUND seconds, no timeout to ask it under,
-# or three empty answers, as a busy server cuts one to "" (docs/troubleshooting.md).
-RUNNING_BOUND=2
+# not say, with tmux_unread's why and fix: it was not asked or did not answer, or it gave three
+# empty answers, as a busy server cuts one to "" (docs/troubleshooting.md).
 running_tmux() {
-    local i
+    local i rc
     for i in 1 2 3; do
-        bound_tmux "$RUNNING_BOUND" display-message -p '#{version}'
-        case $? in
-            0) [ -z "$REPLY" ] || return 0
-               RUNNING_WHY="the tmux server's answers were empty" ;;
-            124) RUNNING_WHY="the tmux server gave no answer in $RUNNING_BOUND s"; return 1 ;;
-            125) RUNNING_WHY="the tmux server was not asked: $BOUND_MISS"; return 1 ;;
-            *) return 2 ;;
-        esac
+        bound_tmux "$RUNNING_BOUND" display-message -p '#{version}'; rc=$?
+        if [ "$rc" != 0 ]; then
+            tmux_unread "$rc" || return 2
+            return 1
+        fi
+        [ -z "$REPLY" ] || return 0
     done
+    UNREAD_WHY="the tmux server's answers were empty" UNREAD_FIX=''
     return 1
 }

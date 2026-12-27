@@ -20,8 +20,13 @@ DIR="$(cd -P "$(dirname "$me")" && pwd)" || exit 1
 . "$DIR/scripts/lib/tui.sh" || exit 1
 # tpm hides plugin output, so an old tmux only hears this message. vnum_ge
 # grades a master build (next-3.9) by its number and lets a bare word through.
-running_tmux || tmux display-message "tmux-cockpit: this server's version is not known: ${RUNNING_WHY-no server}"
-tmux_version=$REPLY
+# The server that loads this is the one asked, so the read waits for it, as the load's other calls
+# do: with no version the floor and the 3.8 warning below would both be skipped. A busy server can
+# cut the answer to "" (docs/troubleshooting.md), so it is asked three times.
+for _ in 1 2 3; do
+    tmux_version=$(tmux display-message -p '#{version}' 2>/dev/null)
+    [ -z "$tmux_version" ] || break
+done
 if ! vnum_ge "$tmux_version" 3.8; then
     tmux display-message "tmux-cockpit needs tmux 3.8 or newer, and this server is $tmux_version: run bootstrap.sh, then restart tmux"
     exit 0

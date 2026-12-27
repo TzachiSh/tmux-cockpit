@@ -506,8 +506,8 @@ if [ -n "$new" ] && vnum_ge "$new" "$TMUX_BUILD" && { [ -z "$v" ] || ! vnum_ge "
 fi
 running_tmux; rc=$?
 if [ "$rc" = 1 ]; then
-    printf '  - The version of the tmux server that runs is not known: %s.\n' "$RUNNING_WHY"
-    printf '    Run ./bootstrap.sh --check once it answers.\n'
+    printf '  - The version of the tmux server that runs is not known: %s.\n' "$UNREAD_WHY"
+    printf '    To check it, %s.\n' "${UNREAD_FIX:-run ./bootstrap.sh --check once it answers}"
 elif [ "$rc" = 0 ] && ! vnum_ge "$REPLY" "$TMUX_BUILD" && [ -n "$v" ] && vnum_ge "$v" "$TMUX_BUILD"; then
     printf '  - The tmux server that runs is still %s. A restart ends all its sessions, so save the\n' "$REPLY"
     printf '    layout first: tm --save. Go on only when it printed the name of a save and no error.\n'
