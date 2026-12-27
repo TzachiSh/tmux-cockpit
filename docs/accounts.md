@@ -418,7 +418,7 @@ as Volta's is, gives way to the claude it started and waits for, once a hook has
 (#2984). Its mod may write the mark before that, and the mod's way is taken once a hook has named it. A bare `loaded`, as marks were written before #2290, names no claude,
 and its pane restarts at a switch by hand, and auto mode leaves it. With no `CLAUDE_PID`, as under a Claude Code that gives
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
-`CLAUDE_PID is not set, so loaded was not written`, and the mod says it as it says a write that
+`CLAUDE_PID is not set, or names no claude that /proc shows above this process, so loaded was not written`, and the mod says it as it says a write that
 failed.
 
 ### An account's setup-token
@@ -430,7 +430,7 @@ failed.
 and paste the token when it asks:
 
 ```sh
-cockpit-tui accounts token 2
+"$TMUX_COCKPIT_DIR"/bin/cockpit-tui accounts token 2
 ```
 
 On a terminal it reads one line with echo off, so the paste does not show, and gives the terminal
@@ -438,7 +438,8 @@ its settings back after Enter, Ctrl-D, Ctrl-C and a panic. A terminal that close
 window closed with part of a paste typed, writes nothing: the part typed is no line. A SIGINT,
 SIGTERM or SIGHUP sent from outside while it reads ends it with echo still off: run `stty sane` to
 get echo back. Else it reads its whole stdin, as in
-`cockpit-tui accounts token 2 < token.txt`. The input, blanks around it aside, must be one token:
+`"$TMUX_COCKPIT_DIR"/bin/cockpit-tui accounts token 2 < token.txt`.
+The input, blanks around it aside, must be one token:
 `sk-ant-oat01-` or `sk-ant-oat02-`, then letters, digits, `_` and `-`. It writes the token to
 `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, or under `~/.config` when that is unset or
 not an absolute path: a 0600 file in a 0700 folder. Run it again to replace the token. It writes
@@ -544,6 +545,13 @@ and looks again at the pane's next turn end or the account's next closing edge. 
 tile reads `spent · m switches` there too, though `m` refuses until you close the other agent. A move
 through the account mod ends nothing, so it goes on, and an agent that the claude runs itself does not
 count.
+
+Auto mode restarts no claude in a sandbox, as the new one would start outside it (#3037). A claude is in
+one when its pid, mount, user or network namespace is not the tmux server's, or cannot be read. The log
+says `its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it
+outside`. A claude that an FHS wrapper, distrobox or a package's own bwrap starts counts too, and so does
+each one under a tmux installed setgid. Close such a claude and start it again by hand. `m` without the
+account mod restarts it outside the sandbox.
 
 Auto mode also leaves a claude whose account mod runs but whose `loaded` mark is not on the pane, as
 when its write failed or is late (#2975). The mod writes the mark again at that claude's next model

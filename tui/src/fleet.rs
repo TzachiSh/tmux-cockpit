@@ -392,7 +392,7 @@ fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: crate::data::Yes, m
 /// ([`owns_pane`](crate::data::owns_pane), #2969), as a pane holds one mark, and exit 1 when that
 /// cannot be read.
 fn claude_main(pane: Option<&str>) -> i32 {
-    let pid = std::env::var("CLAUDE_PID").ok();
+    let pid = crate::data::agents::claude_pid();
     if let (Some(pane), Some(pid)) = (pane, pid.as_deref().filter(|p| !p.is_empty())) {
         let front = match crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_pid}"]) {
             Ok(shell) => crate::data::owns_pane(shell.trim_end(), pid)
@@ -425,7 +425,9 @@ fn claude_main(pane: Option<&str>) -> i32 {
 /// ([`proc_mark`](crate::data::agents::proc_mark)), the shape of `@cockpit_claude_pid`. Err says
 /// why not: no `pid`, or an empty one, or one that names no process whose start can be read.
 fn claude_mark(pid: Option<&str>, root: &std::path::Path) -> Result<String, String> {
-    let pid = pid.filter(|p| !p.is_empty()).ok_or("CLAUDE_PID is not set")?;
+    let pid = pid
+        .filter(|p| !p.is_empty())
+        .ok_or("CLAUDE_PID is not set, or names no claude that /proc shows above this process")?;
     crate::data::agents::proc_mark(root, pid).ok_or_else(|| format!("CLAUDE_PID {pid:?} names no process whose start time can be read"))
 }
 
@@ -739,7 +741,17 @@ fn accounts_switch(
         };
         // #2975: the restart ends the pane's shell, so it leaves one that holds another agent. Auto
         // mode's leaves the pane on its closed account, as for the draft gate, with the spent mark
-        crate::data::alone(&p.pid).map_err(|why| {
+        // #3037: nor one in a sandbox. By hand it goes, until the owner decides (#3009)
+        let apart = by == Asker::Auto && {
+            let front = crate::data::claude_proc(&p.pid, &read.named).unwrap_or_else(|_| read.named.clone());
+            crate::data::agents::split_key(&front).is_some_and(|(pid, _)| crate::data::agents::apart(pid, &p.pid))
+        };
+        let held = if apart {
+            Err(crate::data::agents::APART.into())
+        } else {
+            crate::data::alone(&p.pid)
+        };
+        held.map_err(|why| {
             let why = format!("{pane} was not restarted under {next}: {why}");
             match by {
                 Asker::Auto => Unswitched::Left(why, claude_named(pane).filter(|c| crate::data::agents::split_key(c).is_some())),
@@ -2217,7 +2229,7 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     use std::sync::atomic::Ordering::SeqCst;
     let later = || {
         crate::out::line(format_args!(
-            "no setup-token kept; run cockpit-tui accounts token {name} later to keep one"
+            "no setup-token kept; run \"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts token {name} later to keep one"
         ))
     };
     crate::out::print(format_args!(

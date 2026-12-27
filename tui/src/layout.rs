@@ -609,6 +609,10 @@ fn kept_flags<'a>(p: &'a LayoutPane, argv: Option<&'a [String]>) -> Result<PassA
     flags_to_save(argv)
         .and_then(|pass| with_wrapper(pass, p.wrapper.as_ref(), p.cfg.is_some()))
         .and_then(|pass| with_shell_env(pass, p.shell_env.as_ref(), p.cfg.is_some()))
+        .map(|mut pass| {
+            pass.left_out.extend(p.apart.then(|| "its sandbox".to_string()));
+            pass
+        })
 }
 
 /// #2671: what `cockpit-tui resume restart` passes again to a pane's claude, and what it leaves out
@@ -1908,6 +1912,7 @@ mod tests {
             shell_env: None,
             claude_session: None,
             other_named: false,
+            apart: false,
             cfg: None,
             role: String::new(),
             resume_dir: None,

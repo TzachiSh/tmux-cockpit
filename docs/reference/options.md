@@ -267,7 +267,7 @@ cannot hold, a plugin's time past the int64 range included, or whose id hashes t
 span and is counted on stderr. A session of all zeros is refused, as OTLP has no such trace id.
 
 ```sh
-cockpit-tui trace %3
+"$TMUX_COCKPIT_DIR"/bin/cockpit-tui trace %3
 ```
 
 ## Plugin switches
