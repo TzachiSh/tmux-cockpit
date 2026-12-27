@@ -1189,7 +1189,8 @@ question open leave it out.
   out or was cancelled leaves its draft kept. The wrapper names what is kept and how each
   part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
-  `template kept` and `Esc to the list drops it`, for an answer `conversation kept` and
+  `template kept` and `Esc to the list drops it`, for a template with answers typed
+  `filled template kept` and the same, for an answer `conversation kept` and
   `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
   and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
   the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
