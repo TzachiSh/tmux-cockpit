@@ -670,8 +670,9 @@ footer lists no `y`, until the question shows: a `y` typed ahead is dropped, not
 answer that asks nothing, as `m` on a pane the account mod moves, exits with the action only
 while the selected row is still that pane, and else closes with `✕ nothing done: the selected row
 moved while it was read, switch not sent`. One read of the accounts and one of what runs in
-the pane run at a time: after `esc` on a read that has not ended, `m` and `R` leave the note `<sess:idx> · still reading the accounts,
-switch not sent` (or `restart`) until it ends. The switch and the restart still check the pane
+the pane run at a time: after `esc` on a read that has not ended, `m` and `R` leave the note
+`<sess:idx> · still reading the accounts, switch not sent` (or `restart`) until it ends, and `x`
+`<sess:idx> · still reading what runs in the pane, kill not sent`. The switch and the restart still check the pane
 themselves after `y`.
 
 **What a kill ends.** A pane can hold more agents than the one in front: `^Z` stops one behind
@@ -680,7 +681,7 @@ the shell, where a second can start. `x` reads the pane's process tree and names
 `and claude, stopped in its shell?` with no agent in front, and `and 2 more agents behind it:
 codex, claude?`. An agent that another agent runs is not named. When the tree cannot be read, or
 which agent is in front, the question ends with `it may hold other agents, cockpit cannot tell`,
-and `y` still kills. After `y` the board reads the tree once more. It says `checking what runs in
+and `y` still kills. A dead pane that tmux keeps open holds no agent. After `y` the board reads the tree once more. It says `checking what runs in
 the pane ...` at once, so a slow read shows that the `y` was taken. If the answer is another one it
 kills nothing and asks again, with `This changed meanwhile:` in front.
 

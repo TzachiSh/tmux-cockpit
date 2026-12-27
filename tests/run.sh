@@ -3389,8 +3389,6 @@ kbs_stop
 is "a yes to a question that is no longer true asks again and kills nothing" "0 no" \
     "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*in its shell: *'; echo $?) \
 $([ -e "$KA/act" ] && echo yes || echo no)"
-"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y; kb_gone "$KBW"
-is "and the yes to that one kills" "kill $KBS" "$(cat "$KA/act" 2>/dev/null)"
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
 echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="

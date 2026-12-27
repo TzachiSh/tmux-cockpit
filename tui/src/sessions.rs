@@ -325,7 +325,7 @@ impl View {
                     return Step::Continue;
                 }
                 // nobody has read the question yet, or its yes is being checked
-                if ends.is_none() || sure {
+                if ends.is_none() || sure || !self.fits(area) {
                     return Step::Continue;
                 }
                 if let Mode::Armed { sure, .. } = &mut self.mode {
@@ -434,6 +434,17 @@ impl View {
         }
     }
 
+    /// The header over as many rows as `area`'s width needs, for the armed kill.
+    fn wrapped(&self, area: Rect) -> Vec<String> {
+        wrap(&self.header(), area.width.saturating_sub(2) as usize)
+    }
+
+    /// Whether the kill's whole question shows, with a row of the list under it. Where it does
+    /// not, a second ^X does nothing.
+    fn fits(&self, area: Rect) -> bool {
+        self.wrapped(area).len() + 3 <= area.height as usize
+    }
+
     /// Whether an armed kill waits on a read.
     fn reading(&self) -> bool {
         matches!(self.mode, Mode::Armed { ends: None, .. } | Mode::Armed { sure: true, .. })
@@ -491,11 +502,11 @@ impl View {
     }
 
     /// The footer's hints for the mode.
-    fn hints(&self) -> Vec<(String, String)> {
+    fn hints(&self, area: Rect) -> Vec<(String, String)> {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         let e = self.g.key_enter;
         match &self.mode {
-            Mode::Armed { ends: None, .. } | Mode::Armed { sure: true, .. } => vec![h("esc", "keep it")],
+            Mode::Armed { .. } if self.reading() || !self.fits(area) => vec![h("esc", "keep it")],
             Mode::Armed { .. } => vec![h("^X", "kill it"), h("esc", "keep it")],
             Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "cancel")],
             Mode::Normal if self.pick.shown.is_empty() && !self.pick.query.is_empty() => {
@@ -603,14 +614,18 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
     if pick::too_small(area) && matches!(v.mode, Mode::Armed { .. }) {
         v.mode = Mode::Normal;
     }
-    v.pick.header = v.header();
+    v.pick.header = match v.mode {
+        Mode::Armed { .. } if v.fits(area) => v.wrapped(area).join("\n"),
+        Mode::Armed { .. } => "make the window larger to read it; ^X is off".into(),
+        _ => v.header(),
+    };
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
     v.pick.preview = Some(v.preview(th, pw));
     let row = |r: &pick::Row, sel: bool, w: usize| v.line(r, sel, w, th);
     let look = Look {
         preview: None,
         title: Some("sessions"),
-        hints: Some(v.hints()),
+        hints: Some(v.hints(area)),
         help: Some(v.help()),
         row: Some(&row),
         empty: Some(if v.pick.query.is_empty() {

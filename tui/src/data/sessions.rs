@@ -21,7 +21,7 @@ fn format() -> String {
         "#{window_index}",
         "#{window_active}",
         "#{pane_id}",
-        "#{pane_pid}",
+        "#{?pane_dead,,#{pane_pid}}",
         agent,
         "#{@panestate}",
         msg,
@@ -57,7 +57,8 @@ pub struct Sess {
     /// Epoch seconds of the last attach, else of creation.
     pub last: u64,
     pub wins: Vec<Win>,
-    /// Each pane's process, and whether tmux names the pane by an agent.
+    /// Each pane's process, and whether tmux names the pane by an agent. A dead pane that tmux
+    /// keeps open has no process.
     pub panes: Vec<(String, bool)>,
 }
 
@@ -83,7 +84,7 @@ pub fn ends(id: &str) -> Ends {
         return unsure;
     };
     let (mut e, mut procs) = (Ends::default(), None);
-    for (pid, agent) in &s.panes {
+    for (pid, agent) in s.panes.iter().filter(|(pid, _)| !pid.is_empty()) {
         match super::behind(pid, *agent, &mut procs) {
             Ok(b) => {
                 let stopped = b.others.iter().filter(|(_, stopped)| *stopped).count();
