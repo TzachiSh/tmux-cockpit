@@ -1146,7 +1146,8 @@ times in all, and then says `auto mode did not start for <pane>: tmux ran none o
 tmux that fails is not asked again, and its words follow the colon. One that does not answer in
 2 s may still start it: `auto mode's start for <pane>: tmux did not answer run-shell in 2 s; it may
 still do it`. A state write that gets no answer in 2 s may still land, so the start is made after
-that too, and a tmux that answers neither holds the Stop hook for 4 s. A hook says either through
+that too. A tmux that stops answering after the options read so holds the Stop hook for up to 6 s: 2 s
+each for the write, the start and the heal. A hook says either through
 `hook_fault`, and the poller, which starts it after a killed background task, logs it in `tui.log`.
 `start_job` in tui/src/data.rs does this for each start of auto mode.
 
