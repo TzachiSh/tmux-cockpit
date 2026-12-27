@@ -271,7 +271,7 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
     // the same claude in another session, as after /clear: no other claude, and no restart
     let cleared = format!("{was}/0b5e7c1a-3f2d-4e8b-9a6c-0000000000ff/{claude}");
     let why = format!(
-        "cockpit-tui: resume: {p}'s claude is in another session than when it was read, as after /clear or /resume, so it was not restarted: nothing changed, try again\n"
+        "cockpit-tui: resume: {p} is in another session than when it was read, as after /clear or /resume, so it was not restarted: nothing changed, try again\n"
     );
     assert_eq!(r.restart(&[&p, "--seen", &cleared]), (Some(1), String::new(), why));
     let seen = format!("{was}/{ID}/{claude}");

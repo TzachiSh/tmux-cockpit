@@ -4347,7 +4347,7 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                 if now != *id {
                     return Err(if session_moved(&now, id) {
                         format!(
-                            "{pane}'s claude is in another session than when it was read, as after /clear or /resume, so {undone}: nothing changed, try again"
+                            "{pane} is in another session than when it was read, as after /clear or /resume, so {undone}: nothing changed, try again"
                         )
                     } else {
                         format!("{pane} runs another claude than when it was read: nothing changed")
