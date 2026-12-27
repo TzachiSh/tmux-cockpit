@@ -59,6 +59,8 @@ impl Plugin for Session {
         // and the id was this claude's already
         if anew || had.pid.is_empty() {
             let claude = session::claude_of(cx.claude_pid, &crate::data::agents::proc_root(), &had);
+            // #3043: whether it runs in a sandbox, asked while it runs, for the board's o after it ended
+            seen.apart = claude.as_ref().is_some_and(|m| crate::data::agents::mark_apart(m, &had.pane_pid));
             seen.claude = (anew || claude.is_some()).then_some(claude);
         }
         // #3009: a start and a prompt come from the claude in front, so tmux names the pane by it

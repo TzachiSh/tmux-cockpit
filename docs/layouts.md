@@ -1145,7 +1145,8 @@ the board's `L` in the board's own popup.
 
 ## Resume rules
 
-`cockpit-tui resume running <id>` and `cockpit-tui resume command <id> <folder> <pane>` are the
+`cockpit-tui resume running <id>` and
+`cockpit-tui resume command <id> <folder> <pane> [--yes=sandbox]` are the
 rules of resuming a Claude Code session in a new pane. The board's `o` calls both.
 `scripts/lib/writes.sh`'s `writes_elsewhere` reads the live sessions from `cockpit-tui panes
 id,session,runs`. That and `running` ask `data::session_runs`, so a codex in a dead claude's
@@ -1196,8 +1197,11 @@ refuses a session that runs in another pane too. See the
   has the saved ones before `--resume`, quoted the same way. The forms with no folder and
   with no pane, `resume command <id>` and `resume command <id> <folder>`, are usage (#1796,
   #1746).
+- **The sandbox** (#3043): when the pane has `@cockpit_sandboxed`, `command` prints no line without
+  `--yes=sandbox`: `its claude ran in a sandbox, or in one cockpit cannot rule out, and the resume
+  would start it outside: pass --yes=sandbox to resume it anyway`.
 - **The account** (#1746): `command` reads `<pane>`'s `pane_id`, `@cockpit_session`,
-  `@cockpit_cfg_unseen` and `@cockpit_cfg` in one tmux read, so the account is that of the session
+  `@cockpit_cfg_unseen`, `@cockpit_sandboxed` and `@cockpit_cfg` in one tmux read, so the account is that of the session
   it checks, and resumes under the dir the hooks recorded, as a layout restore does
   (`resume::account`, `resume::run_as`): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>'
   'ANTHROPIC_CONFIG_DIR=<none>' '<claude>'`, or `-u CLAUDE_CONFIG_DIR` for an empty one, Claude

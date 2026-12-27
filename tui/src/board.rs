@@ -3720,13 +3720,13 @@ pub static EXTRAS: &[Extra] = &[
         label: "resume",
         help: "on an ended agent: claude --resume its session in a new pane",
         verb: "resume",
-        confirm: |_| Ok(None),
+        confirm: resume_ask,
         // the session the row showed; the wrapper resumes only if the pane holds it still
         expect: Some(|p| Ok(p.sess.clone())),
         checks: "session id",
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
-        reads: None,
+        reads: Some("its last claude"),
         head: None,
     },
     Extra {
@@ -3814,6 +3814,20 @@ pub fn kill_words(id: &str, cmd: &str) -> (Option<String>, String) {
 /// while the pane is bound to a job (#448): its session is then the job's, not the pane's.
 pub fn resumable(p: &Pane) -> bool {
     p.ended && p.job.is_empty() && is_session_id(&p.sess)
+}
+
+/// #3043: `o`'s confirm: a question when the claude that ended ran in a sandbox, by the trace its
+/// hooks left on the pane ([`SANDBOXED`](crate::data::SANDBOXED)), as the resume starts the next one
+/// outside, and none for any other. `resume command` reads the trace again and refuses without the yes.
+fn resume_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
+    let read = crate::layout::pane_read("sandbox read", &p.id, "#{@cockpit_sandboxed}");
+    let trace = read.map_err(|why| format!("not resumed: {}: {why}", p.wher))?;
+    Ok(trace.is_some_and(|t| !t.is_empty()).then(|| ConfirmAsk {
+        text: "It ran in a sandbox, or in one cockpit cannot rule out. The new Claude would run outside it, with your full access. Resume anyway?"
+            .into(),
+        yes: Some("sandbox"),
+        targets: None,
+    }))
 }
 
 /// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) that

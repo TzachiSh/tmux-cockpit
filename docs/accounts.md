@@ -424,7 +424,7 @@ in front of its terminal (#3009). Each refusal says what to do.
 | the named one ended, and an older one in the same shell is back in front | refuse: send the one in front a prompt first, which names it | keeps no session |
 | another program is in front of it, as an editor it opened, or another claude after `^Z` | refuse: close that program or bring the claude back with `fg`, as a restart would end the program too. If it is a claude, send it a prompt. The board offers neither key on a pane with no claude in front | keeps the session, but none behind another claude |
 | a script or docker runs it, and tmux names the pane by that program | refuse: close the claude and start it again by hand. The board offers neither key there | a script: keeps the session, with a note that names the wrapper. Docker: keeps none, as its claude is not in the pane's process tree |
-| it runs in a sandbox | `R` and auto mode refuse: close it and start it again by hand. `m` without the account mod restarts it outside the sandbox | keeps the session, and the restore says `without its sandbox`. Docker's, see the row above |
+| it runs in a sandbox | refuse, and so does auto mode: close it and start it again by hand. `m` through the account mod restarts nothing, so it goes on | keeps the session, and the restore says `without its sandbox`. Docker's, see the row above |
 
 A Claude Code before 2.1.214 has no name after a prompt either, so there only the start by hand helps.
 
@@ -545,12 +545,13 @@ tile reads `spent · m switches` there too, though `m` refuses until you close t
 through the account mod ends nothing, so it goes on, and an agent that the claude runs itself does not
 count.
 
-Auto mode restarts no claude in a sandbox, as the new one would start outside it (#3037). A claude is in
-one when its pid, mount, user or network namespace is not the tmux server's, or cannot be read. The log
-says `its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it
-outside: close it and start it again by hand`. A claude that an FHS wrapper, distrobox or a package's own bwrap starts counts too, and so does
-each one under a tmux installed setgid. Close such a claude and start it again by hand. `m` without the
-account mod restarts it outside the sandbox.
+No switch restarts a claude in a sandbox, as the new one would start outside it (#3037, #3043). A
+claude is in one when its pid, mount, user or network namespace is not the tmux server's, or cannot
+be read. `m`, `accounts switch` and auto mode's log say `its claude runs in a sandbox, or in one
+cockpit cannot rule out, and the restart would start it outside: close it and start it again by
+hand`. A claude that an FHS wrapper, distrobox or a package's own bwrap starts counts too, and so
+does each one under a tmux installed setgid. The tile reads `spent · m switches` there too, though
+`m` refuses.
 
 Auto mode also leaves a claude whose account mod runs but whose `loaded` mark is not on the pane, as
 when its write failed or is late (#2975). The mod writes the mark again at that claude's next model

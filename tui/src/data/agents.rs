@@ -293,7 +293,7 @@ pub fn claude_pid() -> Option<String> {
     None
 }
 
-/// #3037: why no `R` and no auto mode ends a claude that [`apart`] finds.
+/// #3037: why no `m`, no `R` and no auto mode ends a claude that [`apart`] finds.
 pub const APART: &str = "its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it outside: close it and start it again by hand";
 
 /// #3037: whether the claude that `mark`, read by [`named_now`], names runs in a sandbox: one the host
