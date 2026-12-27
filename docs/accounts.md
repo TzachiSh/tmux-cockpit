@@ -398,10 +398,13 @@ is not `clear` or `resume` unsets them, and so does a switch's restart. A claude
 fires no `SessionEnd`, so the next claude's `SessionStart` unsets them (#2290). The session hook
 writes `@cockpit_claude_pid` at a `SessionStart` from Claude Code's `CLAUDE_PID` and that
 process's start time, and a `SessionStart` of another process, or one that names none, drops the
-bill and the marks first. So does a prompt in another claude of the same shell that `fg` brought back
-in front, as it gives the pane its own session id (#2969). That prompt keeps the `loaded` mark of the
-other claude, which still runs, so once back in front it still switches through the mod. It keeps a `loaded` mark that names the process starting (#2646), since
-that claude's mod may write it before the hook runs. A `/clear`, `/resume` or compact keeps the
+bill and the marks first. A `SessionStart` keeps a `loaded` mark that names the process starting
+(#2646), since that claude's mod may write it before the hook runs. A prompt in another claude of the
+same shell that `fg` brought back in front gives the pane its own session id, so it drops the bill and
+the marks too, but for the `loaded` mark of the other claude, which still runs (#2969). A pane keeps
+one `loaded` mark, the last claude's that wrote it, and a mod writes it once a session. So with two
+claudes in one shell, the switch of the one that wrote it first cannot go through the mod, and is
+refused until the other one is closed (#2975). After that it restarts the pane. A `/clear`, `/resume` or compact keeps the
 process, and the bill holds. Once the bill is gone, the tile and auto mode go by the pane's login
 account, and `acct-note` files the status line's reading under it again, where a pane with a bill
 files none.
