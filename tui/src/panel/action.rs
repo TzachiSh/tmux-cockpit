@@ -409,8 +409,12 @@ impl Work<'_> {
         };
         let form = self.form.map(Form::plain).unwrap_or_default();
         let fill = self.fill.map(|(f, _)| f.plain()).unwrap_or_default();
-        let talk = self.run.as_ref().zip(self.talk);
-        let talk = talk.map(|(r, v)| conversation(r, v)).unwrap_or_default();
+        let talk = self
+            .run
+            .as_ref()
+            .filter(|_| self.talk.is_some())
+            .map(conversation)
+            .unwrap_or_default();
         let all = [boxed, &form, &fill, self.draft, &talk];
         all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
@@ -498,18 +502,18 @@ impl Work<'_> {
 }
 
 /// The conversation to read, for a tmux buffer: cleaned as any text a pane gets, since a control
-/// character in it would act as a key when it is pasted. A write keeps no log, so its turns
-/// are read: a correction, the questions and the answers. `v` is the view it is shown on.
-fn conversation(r: &Run, v: &View) -> String {
-    let mut log = r.log.clone();
-    if !r.flow.is_qa() {
-        log.extend(r.turns.iter().map(|t| (t.role == Role::User, t.text.clone())));
-    } else if matches!(v, View::Question { .. }) {
-        log.push((false, r.question.clone()));
-    }
-    let said = |(you, t): &(bool, String)| format!("{}:\n{t}", if *you { "You" } else { "Claude" });
+/// character in it would act as a key when it is pasted. The turns are the whole of it. An
+/// Explain's or an ask's log has all but Claude's questions, as the panel shows them, and a write
+/// keeps none, so a turn is read as the log has it, if it does.
+fn conversation(r: &Run) -> String {
+    let mut log = r.log.iter().peekable();
+    let turns = r.turns.iter().map(|t| {
+        let you = t.role == Role::User;
+        let said = log.next_if(|(y, _)| *y == you).map_or(&t.text, |(_, said)| said);
+        format!("{}:\n{said}", if you { "You" } else { "Claude" })
+    });
     let ready = r.ready.iter().map(|t| format!("The prompt for the agent:\n{t}"));
-    let all = log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n");
+    let all = turns.chain(ready).collect::<Vec<_>>().join("\n\n");
     sanitize(&strip_escapes(&all))
 }
 

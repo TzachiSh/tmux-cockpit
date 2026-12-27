@@ -424,8 +424,13 @@ fn the_work_under_any_view_is_kept_each_way_out() {
         ("correction", vec![]),
         ("answer", vec!["fix the deploy", "Which host?", "host nine", "Which port?"]),
         ("answer after a correction", vec!["fix it for all", "Which host?"]),
+        ("answer to an explain", vec!["Which host?", "host nine", "Which port?"]),
     ] {
-        for out in ["out", "failed", "cancelled"] {
+        for out in ["out", "failed", "refused", "cancelled"] {
+            // <edit> is a refusal of a write, and an Explain's plain answer
+            if out == "refused" && !matches!(held, "correction" | "answer" | "answer after a correction") {
+                continue;
+            }
             let at = format!("{held}, its call {out}");
             let mut a = match held {
                 "answer" => replied("fix the deploy", asks),
@@ -439,6 +444,15 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     typ(&mut a, "o");
                 }
                 "correction" => typ(&mut a, "a"),
+                "answer to an explain" => {
+                    typ(&mut a, "35why");
+                    key(&mut a, KeyCode::Enter);
+                    a.reply(Ok("<question>Which host?</question>".into()));
+                    typ(&mut a, "ohost nine");
+                    key(&mut a, KeyCode::Enter);
+                    a.reply(Ok("<question>Which port?</question>".into()));
+                    typ(&mut a, "o");
+                }
                 "answer after a correction" => {
                     typ(&mut a, "afix it for all");
                     key(&mut a, KeyCode::Enter);
@@ -462,6 +476,10 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             assert_eq!(a.view, View::Busy, "{at}");
             match out {
                 "failed" => a.reply(Err(cockpit_tui::panel::request::Fail::Timeout)),
+                "refused" => {
+                    a.reply(Ok("<edit path=\"a\">x</edit>".into()));
+                    key(&mut a, KeyCode::Esc);
+                }
                 "cancelled" => key(&mut a, KeyCode::Esc),
                 _ => {}
             }

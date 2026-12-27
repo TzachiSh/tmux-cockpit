@@ -2521,6 +2521,10 @@ impl App {
             Reply::Untagged(t) => self.result("Result (unlabelled)", t),
             Reply::Unsupported(tag) => {
                 crate::out::err_line(format_args!("cockpit-tui: claude answered with <{tag}>"));
+                // no answer: the line is back in its box, so leaving drops its turn
+                if let Some(r) = self.run.as_mut() {
+                    (r.pending_turn, r.guessed_from) = (carried.pending, carried.from);
+                }
                 self.view = View::Error {
                     line: "file edits are not supported in the panel".into(),
                     hint: Some("ask for a command or a prompt for Claude Code instead, or r retries".into()),
