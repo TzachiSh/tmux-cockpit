@@ -107,7 +107,7 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let say = |t: &str| data::tmux_set(&["display-message", "-c", client, "-l", &pick::clean(t)]);
+    let say = |t: &str| data::tmux_set(&["display-message", "-c", client, "-l", &pick::shown_text(t)]);
     let what = if pane { "pane" } else { "session" };
     let (tx, rx) = mpsc::channel();
     let of = id.clone();
@@ -137,7 +137,8 @@ pub fn main(args: &[String]) -> i32 {
     if seen == Some(&now) {
         let verb = if pane { "kill-pane" } else { "kill-session" };
         if let Err(why) = data::tmux_write_said(&[verb, "-t", id]) {
-            say(&format!("cockpit: the {what} was not killed: {why}"));
+            let said = why.named_as(&format!("the kill of the {what}"), |e| format!("the {what} was not killed: {e}"));
+            say(&format!("cockpit: {said}"));
         }
         return 0;
     }
