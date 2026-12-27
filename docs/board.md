@@ -26,12 +26,12 @@ The board renders and decides. It never acts. It writes one line,
 `cockpit-tui resume restart`. `x` is the script's own checks and tmux calls. So is `o`, with
 the [resume rules](layouts.md#resume-rules) from `cockpit-tui resume`.
 
-After `r` review or `f` panel the board comes back on the same pane, with the outcome as a
-note in its footer. A failure (`✕`) stays until a key. `i` never leaves it: the pane's info
-draws over the board. `@cockpit_board_return off` makes every action that comes back one-way
-(review, panel, kill, resume, switch and a cancelled `L`, the layout saves), except that a `✕`
-note brings the board back once to show it (#2583). The last selection, the folds and a kept
-filter are kept in
+After `r` review or `f` panel the board comes back on the same pane. The panel's outcome is a
+note in its footer. A review leaves none: the client's status line says its outcome. A failure
+(`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
+`@cockpit_board_return off` makes every action that comes back one-way (review, panel, kill,
+resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the
+board back once to show it (#2583). The last selection, the folds and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.
 
@@ -687,11 +687,11 @@ mode: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The return trip
 
-`scripts/cockpit-board` is a loop. After `review` and `panel` it runs
-the board again in the same popup, as
+`scripts/cockpit-board` is a loop. After `review`, `panel`, `kill`, `switch`, `restart`, a refused
+`resume` and a cancelled `layouts` it runs the board again in the same popup, as
 `cockpit-tui board --select %N --note <file>`: the selection is back on the pane
-just acted on, and the footer row shows the note. `jump`, `q`, `deliver` (still
-reserved), a verb the plugin does not know (from an older or a newer binary), a
+just acted on, and the footer row shows the note, when the action left one. `jump`, `q`,
+`deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
 board that exits non-zero, and
 `@cockpit_board_return off` end the loop. With the option off, an action whose note is a `✕`
 line still runs the board once more to show it, and the next action is one-way again.
