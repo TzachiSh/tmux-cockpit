@@ -16,7 +16,9 @@ This page holds the rules cockpit-tui's code keeps and the contracts between its
   family around a popup. Keep `q` as an exit that does not route through Escape
   parsing.
 - **No mouse on the board, and on the panel only in tablet mode,** which turns it
-  off on every exit path. Capture takes the terminal's text selection away.
+  off on every exit path. With tmux's `mouse off`, capture takes the terminal's text selection away.
+  The one exception is the click on the panel's `x copy` in PC mode, in a popup with `mouse on`,
+  where tmux has the mouse already (`COCKPIT_PANEL_CLICK`, #3012).
 - **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
   git2.** One input source, one timer, about four forks a tick. `main`
   matches `args[0]` against the verbs and flags of the usage
@@ -340,7 +342,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 
 | module | owns |
 |--------|------|
-| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one. `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture. `copy()`, the one copy: through tmux by `data::tmux_copy`, or OSC 52 outside it (#3012). `exit_on_hangup()`, the tty hangup watch. `secret_line()`, a line read from a terminal with echo off, its settings put back after Enter, Ctrl-D, Ctrl-C and a panic (#1817). `restore()` is the terminal restore of every screen, on stdout or /dev/tty, except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on |
+| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one. `init()` / `restore()` with the panel's bracketed paste and its mouse capture (`App::mouse`). `copy()`, the one copy: through tmux by `data::tmux_copy`, or OSC 52 outside it (#3012). `exit_on_hangup()`, the tty hangup watch. `secret_line()`, a line read from a terminal with echo off, its settings put back after Enter, Ctrl-D, Ctrl-C and a panic (#1817). `restore()` is the terminal restore of every screen, on stdout or /dev/tty, except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on |
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, the question view with its option tiles and their lead (`lead`), the cut of a text's first lines (`cut`, the picker's and the ask popup's preview) and the `… N more lines` line (`more`, the panel's body and the ask popup's preview) |

@@ -195,19 +195,20 @@ fn osc52(text: &str) -> String {
 /// launcher was given. Outside tmux it is OSC 52. No terminal answers, so no note says that one took it.
 pub fn copy(text: &str, what: &str) -> Result<String, String> {
     let set = |v: &str| std::env::var(v).ok().filter(|v| !v.is_empty());
-    let failed = |e: String| format!("not copied: {e}");
+    let refused = |e: String| format!("not copied: {e}");
     if set("TMUX").is_none() {
         let mut o = stdout();
         let wrote = o.write_all(osc52(text).as_bytes()).and_then(|()| o.flush());
         return match wrote {
             Ok(()) => Ok(format!("sent {what} to the terminal, which does not say if it took it")),
-            Err(e) => Err(failed(e.to_string())),
+            Err(e) => Err(refused(e.to_string())),
         };
     }
     match crate::data::tmux_copy(text, set("COCKPIT_CLIENT").as_deref()) {
         Ok(true) => Ok(format!("copied {what} to tmux; your terminal may take it too")),
         Ok(false) => Ok(format!("copied {what} to tmux only: the terminal this was opened from is gone")),
-        Err(e) => Err(failed(e.to_string())),
+        // a tmux that gave no answer may still copy, so that is not "not copied"
+        Err(e) => Err(e.refused_as(refused)),
     }
 }
 

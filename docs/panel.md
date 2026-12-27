@@ -121,7 +121,9 @@ variables are in [docs/reference/options.md](reference/options.md), and the acti
 
 `x` on a result, a step or an answer copies it to a tmux buffer and to your
 terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
-In the popup, with tmux's `mouse on`, a click on `x copy` in the footer does the same.
+In the popup, with tmux's `mouse on`, a click on `x copy` in the footer does the
+same. For any other text, see
+[Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## The history of written prompts
 
@@ -318,9 +320,10 @@ set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
 The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. PC
-mode asks for the mouse only for a click on `x copy`, and only in a popup with
-tmux's `mouse on`, where tmux has the mouse already. So a drag does there what it
-did before. With `mouse off` nothing is asked for, and a drag selects text.
+mode takes one click, on `x copy` in the footer, and only in a popup with tmux's
+`mouse on`. To select text in the panel's popup, hold **shift** and drag: with
+`mouse on`, the default of tmux 3.8, tmux has the mouse, and a plain drag there
+selects nothing (#3013). With `mouse off` a plain drag selects.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
@@ -1027,10 +1030,10 @@ Termux. `tablet` is the default on it. The Home tile `Tablet mode` (`PC mode`
 in tablet mode) flips it until the panel closes. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
-Why two modes and not one layout: mouse capture inside a popup takes the
-terminal's own text selection away (you can no longer drag over an answer to
-copy it), and tall tiles cost rows a keyboard user has no use for. A touch
-screen needs both.
+Why two modes and not one layout: a touch screen needs tall tiles and taps, and
+the tiles cost rows a keyboard user has no use for. PC mode captures the mouse in one
+case, for the click on `x copy`: in a popup with `mouse on`, where tmux has the mouse
+already, so no selection is lost (#3012). With `mouse off` it would be.
 
 In tablet mode:
 
@@ -1129,8 +1132,9 @@ only the one that opened the panel gets it.
 The note says what tmux answered, and no terminal answers an OSC 52: `copied N
 chars to tmux; your terminal may take it too`. The terminal must accept OSC 52
 (Termux does). With that client gone it is `copied N chars to tmux only: the
-terminal this was opened from is gone`. When tmux takes nothing, or under
-`COCKPIT_READONLY`, it is `not copied:` and why. The viewer's `y` is the same
+terminal this was opened from is gone`. When tmux refuses, or under
+`COCKPIT_READONLY`, it is `not copied:` and why. A tmux that gives no answer in 2 s
+may still copy, and the note says that. The viewer's `y` is the same
 copy. Run outside tmux, the viewer writes OSC 52 itself and says `sent`.
 
 The text stays in tmux's list of buffers, as every tmux copy does, until

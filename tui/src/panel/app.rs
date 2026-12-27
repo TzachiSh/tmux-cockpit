@@ -767,7 +767,7 @@ impl App {
             _ => None,
         };
         let mode = if self.tablet {
-            (Tile::Mode, "PC mode", "keys only: x copies, shift and drag selects")
+            (Tile::Mode, "PC mode", "x copies, shift and drag selects")
         } else {
             (Tile::Mode, "Tablet mode", "big tiles, tap buttons, the mouse")
         };
