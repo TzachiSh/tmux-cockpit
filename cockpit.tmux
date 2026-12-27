@@ -458,15 +458,22 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 # with the version, and the folder the fix runs in (#1739, #2102). With no timeout on PATH (4) it
 # is tui_refusal's line, as its fix runs in no folder (#2154).
 tv=$(tui_check); tui_rc=$?
+# kill_ok: the board answers kill-menu, which the menu's kill rows run (#2978)
+kill_ok=''
 case $tui_rc in
     0) hook_abi_ok
        case $? in
-           # The hooks run bar-branch with its output dropped (#2467), so a board that meets
-           # TUI_MIN but was built before bar-branch is said here, once a load: a bare call
-           # gives its usage, and an older board's is tui_stale's "unknown screen". This call
-           # can go once TUI_MIN names a release that has bar-branch.
-           0) bb=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" bar-branch 2>&1 >/dev/null)
-              ! tui_stale "$?" /dev/stdin <<< "$bb" || lhint "tmux-cockpit: $TUI_BUILD_MSG" ;;
+           # The menu's kill rows need kill-menu (#2978), and the hooks run bar-branch with its
+           # output dropped (#2467), so a board that meets TUI_MIN but was built before either is
+           # said here, once a load. kill-menu is the newer, so it alone is asked: a bare call
+           # gives its usage, and an older board's is tui_stale's "unknown screen". The hint can
+           # go once TUI_MIN names a release that has kill-menu.
+           0) km=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" kill-menu 2>&1 >/dev/null); km_rc=$?
+              if tui_stale "$km_rc" /dev/stdin <<< "$km"; then
+                  lhint "tmux-cockpit: $TUI_BUILD_MSG"
+              elif [ "$km_rc" = 2 ]; then
+                  kill_ok=1
+              fi ;;
            3) tui_silent "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
            4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
            *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
@@ -606,8 +613,20 @@ Q_REN='##{@cockpit_rename_cmd}'
 rows+=('Rename window' ',' "command-prompt -p '(rename-window)' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
 Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{pane_id}' '#{client_name}'\\\""
 rows+=('Name this pane' n "command-prompt -p '(pane name)' -I '##{@cockpit_role}' \"$Q_NAME\"")
-rows+=('#{?#{e|>:#{window_panes},1},Kill pane…,Close window…}' x \
-       "confirm-before -p '#{?#{e|>:#{window_panes},1},Kill pane ##P?,Close window ##I?} (y/n)' kill-pane")
+# #2978: a kill ends the agents stopped behind the one in front too, so kill-menu asks, and names
+# each. The ids are the ones the menu was opened on. With no board to run it tmux asks, and says
+# that it cannot tell.
+if [ -n "$kill_ok" ]; then
+    Q_KILL="run-shell -b \"##{@cockpit_tui_cmd} kill-menu"
+    kill_pane="$Q_KILL pane '#{pane_id}' '#{client_name}'\""
+    kill_sess="$Q_KILL session '#{session_id}' '#{client_name}'\""
+else
+    # the (y/n) comes first, as a phone's line cuts the end
+    cannot='(y/n) it may hold other agents, cockpit cannot tell'
+    kill_pane="confirm-before -p '#{?#{e|>:#{window_panes},1},Kill pane #{pane_index}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{pane_id}'\""
+    kill_sess="confirm-before -p 'kill session ##{=/20/…:session_name}? $cannot' \"kill-session -t '#{session_id}'\""
+fi
+rows+=('#{?#{e|>:#{window_panes},1},Kill pane…,Close window…}' x "$kill_pane")
 rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
@@ -617,7 +636,7 @@ rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
 rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
 rows+=('Detach' d detach-client)
 row 'Reload config'               R "$rlk"
-rows+=('Kill session' Q "confirm-before -p 'kill session ##S? (y/n)' kill-session")
+rows+=('Kill session' Q "$kill_sess")
 tmux bind-key -T cockpit m display-menu -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
 if [ -n "$menuk" ]; then
     ckey menu "$menuk" display-menu -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
