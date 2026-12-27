@@ -2369,10 +2369,12 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
 pub(crate) const ROLE: &str = "@cockpit_role";
 
 /// #1408: each pane that has a name of its own, its `@cockpit_role`, with it, in tmux's order. Each
-/// pane's value is read with `show-options -p`, all in one tmux call: a format reads the window's
-/// value for a pane with none, and a server's ahead of the pane's own. Each answer is one line, the
-/// pane's [`option_record`]. A pane with no name, or gone since the list, prints nothing. The ids are
-/// [`pane_listing`]'s, so a pane in more than one session is named once (#3046). `Err` says why
+/// pane's options are read with `show-options -p`, all in one tmux call: a format reads the window's
+/// value for a pane with none, and a server's ahead of the pane's own. No name argument, as in
+/// [`options_and_reads`], whose rule the answer is read by ([`records`]) with the pane's id ahead of
+/// the option's name: a line tmux cut is read again ([`reread`]) and then an error, never a pane
+/// with no name. A pane with no option of its own, or gone since the list, prints nothing. The ids
+/// are [`pane_listing`]'s, so a pane in more than one session is named once (#3046). `Err` says why
 /// there is no answer.
 pub(crate) fn pane_names() -> Result<Vec<(String, String)>, String> {
     let ids = pane_listing("named panes", "#{pane_id}", SEP).map_err(listing_why)?;
@@ -2381,18 +2383,28 @@ pub(crate) fn pane_names() -> Result<Vec<(String, String)>, String> {
         if !argv.is_empty() {
             argv.push(";".into());
         }
-        let rec = option_record(id);
-        argv.extend(["show-options", "-pq", "-t", id, "-F", rec.as_str(), ROLE].map(String::from));
+        let rec = format!("{}{READ_END}", option_record(&format!("{id} #{{option_name}}")));
+        argv.extend(["show-options", "-pq", "-t", id, "-F", rec.as_str()].map(String::from));
     }
     // no pane, no call: tmux with no command at all is new-session
     if argv.is_empty() {
         return Ok(vec![]);
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = tmux(&argv).ok_or(UNREACHABLE)?;
-    // split, not lines: lines would take a value's trailing \r off with the newline
-    let named = out.split('\n').filter_map(|l| l.split_once('\u{1f}'));
-    Ok(named.map(|(id, v)| (id.to_string(), v.to_string())).collect())
+    let keys: Vec<String> = ids.iter().map(|id| format!("{id} {ROLE}")).collect();
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let parse = |out: &str| match records(out, &keys) {
+        // no pane has an option of its own
+        Err(RecordFault::Empty) => Ok(vec![]),
+        Err(RecordFault::Cut) => Err(Parsed::Cut(cut_words("read of the panes' names"))),
+        Err(RecordFault::Stray(line)) => Err(Parsed::Bad(format!("tmux gave a second name: {line:?}"))),
+        Ok(names) => Ok(names),
+    };
+    let (names, _) = reread(&argv, "pane names", None, parse).map_err(|e| match e {
+        Reread::Cut(why) => why,
+        e => listing_why(e),
+    })?;
+    Ok(ids.into_iter().zip(names).filter(|(_, n)| !n.is_empty()).collect())
 }
 
 thread_local! {

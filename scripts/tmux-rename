@@ -22,8 +22,8 @@ case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 . "$d/lib/fmt.sh" || exit 1
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1
-# shellcheck source=lib/label.sh
-. "$d/lib/label.sh" || exit 1
+# shellcheck source=lib/tui.sh
+. "$d/lib/tui.sh" || exit 1
 
 # Take the staged name first, so a rejected id leaves nothing behind.
 name=$(tmux show-option -gqv @cockpit_rename_to 2>/dev/null)
@@ -47,7 +47,7 @@ if [ "$kind" = pane ]; then
         case $? in
             0) exit 0 ;;
             1) say_to "$client" "cockpit: $said"; exit 0 ;;
-            124) REPLY="cockpit-tui gave no answer within 3 s" ;;
+            124) REPLY="cockpit-tui gave no answer within 3 s; it may still do it" ;;
             *) stale_fix ;;
         esac
     else

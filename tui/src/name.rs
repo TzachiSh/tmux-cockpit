@@ -21,7 +21,7 @@ fn refused(name: &str) -> Option<&'static str> {
 }
 
 /// `name` as two names are compared: small letters, with no space, `-` or `_`.
-fn same(name: &str) -> String {
+pub(crate) fn same(name: &str) -> String {
     name.chars()
         .filter(|c| !matches!(c, ' ' | '-' | '_'))
         .map(|c| c.to_ascii_lowercase())
@@ -40,7 +40,7 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         return data::tmux_write_said(&["set-option", "-pu", "-t", pane, ROLE])
             .map(drop)
-            .map_err(|_| format!("could not clear the name of {}", label(pane)));
+            .map_err(|e| format!("could not clear the name of {}: {e}", label(pane)));
     }
     if let Some(why) = refused(name) {
         return Err(format!("a pane name {why}: {name}"));
@@ -51,7 +51,7 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     }
     data::tmux_write_said(&["set-option", "-p", "-t", pane, ROLE, name])
         .map(drop)
-        .map_err(|_| format!("could not name {} {name}", label(pane)))
+        .map_err(|e| format!("could not name {} {name}: {e}", label(pane)))
 }
 
 /// `cockpit-tui name %N <name>`: 0 once it is set, or cleared for an empty name. 1 with the line
