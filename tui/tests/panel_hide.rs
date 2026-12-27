@@ -589,6 +589,14 @@ fn a_template_is_for_every_project_or_for_one() {
     assert!(global.contains("for all") && !global.contains("edited"), "{global}");
     list(&mut p);
     assert_eq!(p.shelf.as_ref().unwrap().selected().unwrap().form.as_ref().unwrap().about, "edited");
+    // a list that opened before git answered takes the project's in once it has
+    let mut p = pane(&lane);
+    p.cap.repo = Repo::start(lane.to_str().unwrap(), "", Duration::from_secs(20));
+    list(&mut p);
+    p.cap.repo.get();
+    p.poll();
+    let rows = &p.shelf.as_ref().unwrap().pick.rows;
+    assert!(rows.len() == 3 && rows[0].key == b"project plan" && !p.ticks());
     // git gave no repo for a folder that is in one: nothing is saved under a guess
     let mut p = pane(&lane);
     p.cap.repo = Repo::ready("");

@@ -139,7 +139,8 @@ entry has none, or git did not answer in time, it is the folder.
 
 A row ends with the entry's project. Under `see all` it ends with the project and
 the name the window had when the panel opened on it, as in `shop · api`. Both
-names together take at most two fifths of the row, and longer ones are cut. An
+names together take at most two fifths of the row, and longer ones are cut. A panel
+that came back from `^Z` reads the window's name again. An
 entry written before the panel kept the window's name shows its project alone.
 
 - Letters filter: an entry stays when its request, a question, an answer, its
@@ -228,8 +229,8 @@ the text holds it. You add the others.
   project of the pane the panel is on, also when the entry is another project's, and `g`
   again makes it for every project. A project is what it is in the
   [History](#the-history-of-written-prompts). When it is not known, because git has not
-  answered yet or failed, or the pane may run on another machine, the line stays as it
-  was and the panel says why.
+  answered yet, failed or was too slow, or the pane may run on another machine, the line
+  stays as it was and the panel says why.
 - `^S` saves it. When the line's project, or every project, has a template of that name
   already, it asks, and only a second `^S` replaces it. If that file changed in between,
   it asks again.
@@ -239,7 +240,8 @@ the text holds it. You add the others.
 those for every project, each part by name. A row starts with its mark, `project` or
 `global`, and has what the template is for and its number of places. Letters filter by
 any text of a template and by its mark. When the project is not known, only the global
-ones are listed and the panel says so.
+ones are listed and the panel says so. When git answers after the list opened, the
+project's join it.
 
 A project's template and a global one may have the same name. Both are listed, and each
 key acts on the row you chose, never on the other one.
