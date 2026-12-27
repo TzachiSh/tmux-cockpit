@@ -1,6 +1,6 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
-use super::action::{Hidden, hide_body, sanitize, state_body};
+use super::action::{Hidden, hide_body, sanitize, state_body, work};
 use super::again::{About, Again, Press};
 use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
@@ -696,12 +696,9 @@ impl App {
         }
         self.first_guard = RESUME_GUARD_MS;
         let mut back = "back where you left it".to_string();
-        if let Some(f) = self.form.as_ref().filter(|f| f.unsaved()) {
-            let list = if f.from.is_some() { "templates show" } else { "history shows" };
-            back.push_str(&format!(": a template not saved yet; esc until the {list} drops it"));
-        }
-        if matches!(self.view, View::Answer { .. }) || matches!(self.view, View::Question { .. }) && self.explain_answered() {
-            back.push_str("; esc until Home drops this conversation");
+        // a draft alone is on screen with its keys; the rest says what it is and what drops it
+        if let Some((what, how)) = work(self).map(|w| w.words()).filter(|(what, _)| what != "draft") {
+            back.push_str(&format!(", with the {what}; {how}"));
         }
         let moved = now != self.cap.cmd;
         if moved {
@@ -2548,9 +2545,8 @@ impl App {
 
     /// Where [`App::leave`] goes, named for the footer and the `?` overlay.
     pub fn leave_to(&self) -> &'static str {
-        let answered = self.run.as_ref().is_some_and(|r| r.log.iter().any(|(you, _)| !you));
         match self.run.as_ref().map(|r| &r.flow) {
-            Some(f) if f.is_qa() && answered => "answer",
+            Some(f) if f.is_qa() && self.explain_answered() => "answer",
             Some(f) if f.is_qa() => "home",
             None if self.past.is_some() => "history",
             None => "home",

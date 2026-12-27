@@ -36,6 +36,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 2 | A window too small to show the question calls off a session kill | `a_window_too_small_calls_off_an_armed_kill` | tui/src/sessions.rs |
 | 2 | A session kill stops when tmux cuts the read of the session tm runs in | `#2840: a cut read of the session tm runs in kills nothing, and tm says so` | tests/run.sh, the tm re-checks block |
 | 2 | Restart hits only the chosen pane, for a single pane's R (the R header block holds a header's R) | `a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed` | tui/tests/resume.rs |
+| 2 | With two claudes in one shell, a restart leaves the pane when the hooks named the one behind, and while that one is there, and resumes the session of the one in front once it is alone | `with_two_claudes_in_one_shell_a_restart_waits_until_the_one_in_front_is_named_and_alone` | tui/tests/resume.rs |
 | 2 | A reused published pid is never signalled | `agent-view: a stale poller pid that names another process is not trusted, and only a pid checked at the kill is signalled (#174, #1213)` | tests/run.sh |
 | 2 | A sweep never signals a stale poller pid | `poller: a sweep takes back a dead dir slot no pane holds, and signals nothing (#194)` | tests/run.sh |
 | 2 | A kill with no .expect, an empty one or a link refuses, and the pane lives | `kill %N with no .expect, an empty one or a link refuses, and the pane lives` | tests/run.sh, the kill %N block |
@@ -105,9 +106,11 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A billed pane's request goes out on the billed token | `a model request goes out on the billed token` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A bill that cannot be set up sends nothing on the login | `a hook that fails before the send refuses the request, and nothing goes on the login` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A switch through the account mod loses no session | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
+| 6 | A claude back in front after another one in its shell gets its loaded mark again, so its switch loses no session | `a loaded mark that was lost is written again at a model request, by the claude the hooks named alone` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
 | 6 | No typed text is lost without asking (the m key rows are in `accounts switch hands a pane with the account mod to the mod (#1817)`) | `accounts switch restarts a pane's claude under the next open account (#1725)` | tests/run.sh |
+| 6 | A killed claude's empty prompt box is not taken for that of the claude back in front | `#2983: a hand switch does not take the empty box of a killed claude for that of the one in front` | tests/run.sh |
 | 6 | Text typed after the question leaves the pane through the draft gate | `text_typed_after_the_question_leaves_the_pane_through_the_draft_gate` | tui/tests/resume.rs |
 | 6 | A yes to what a resume drops is no yes to typed text | `a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text` | tui/tests/resume.rs |
 | 6 | The draft mark the switch reads is written | `register() starts the draft mark at the session start and hooks the edits` | mods/cockpit-events/tests/register.test.ts |
@@ -211,7 +214,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
 | lost work | Each question that a second press answers goes on only at that very next key, never after the help, a paste, another key, the card or another view | `a_question_is_answered_only_by_the_next_key` | tui/src/panel/again.rs |
 | lost work | A changed template form comes back after the panel ends, an odd state of one is refused, and neither replaces a template | `a_changed_template_form_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
-| lost work | An Explain's conversation comes back after the panel ends, until esc drops it | `an_answer_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
+| lost work | A draft, an answer with its conversation and a form are kept whatever view is on top, each way a panel ends | `the_work_under_any_view_is_kept_each_way_out` | tui/tests/panel_hide.rs |
 | lost work | A double tap drops no row of a template form | `a_double_tap_drops_no_row_of_a_form` | tui/src/panel/template.rs |
 | lost work | A template is replaced only on a second key, and only while it is the file asked about | `a_template_is_replaced_only_on_a_second_key` | tui/src/panel/template.rs |
 | lost work | An edit or a delete of a saved template never touches a file that changed since it was read | `a_saved_template_is_edited_and_deleted_only_as_it_was_read` | tui/src/panel/template.rs |

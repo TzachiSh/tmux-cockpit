@@ -57,7 +57,7 @@ function world($: Engine, on: On, w: World = {}) {
       return { value: OK }
     }
     // the account mod's read of the pane's bill: none
-    if (e.argv[0] === 'tmux') return { value: { ...OK, stdout: '\x1f\n' } }
+    if (e.argv[0] === 'tmux') return { value: { ...OK, stdout: '\x1f\x1f\x1f\n' } }
     runs.push({ argv: e.argv, stdin: e.init?.stdin ?? '', timeoutMs: e.init?.timeoutMs })
     for (const [n, done] of waits) if (runs.length >= n) done()
     if (how.run === 'throw-once') {
@@ -448,7 +448,7 @@ test('a main turn start ends the 1 of a prompt sent over the turn, and a subagen
         hookEnv: async () => ({ CLAUDE_PID: '42' }),
         run: async (argv: readonly string[]) => {
           runs.push(argv)
-          return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\n' : '' }
+          return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\x1f\x1f\n' : '' }
         },
       },
     }
@@ -510,7 +510,7 @@ test("a main turn's end asks for its wait only once the hooks beneath it ran", a
       hookEnv: async () => ({ CLAUDE_PID: '42' }),
       run: async (argv: readonly string[]) => ({
         ...OK,
-        stdout: argv[0] === 'tmux' ? '\x1f\n' : '',
+        stdout: argv[0] === 'tmux' ? '\x1f\x1f\x1f\n' : '',
       }),
     },
   }
@@ -564,7 +564,7 @@ test("a main turn start's 0 waits for its turn.start line's run", async () => {
       run: async (argv: readonly string[]) => {
         runs.push(argv)
         if (argv[0]!.endsWith('/cockpit-event')) await held
-        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\n' : '' }
+        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\x1f\x1f\n' : '' }
       },
     },
   }
@@ -622,7 +622,7 @@ test("a prompt sent at idle writes its 0 only once its turn.start line's run end
       run: async (argv: readonly string[]) => {
         runs.push(argv)
         if (argv[0]!.endsWith('/cockpit-event')) await held
-        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\n' : '' }
+        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\x1f\x1f\n' : '' }
       },
     },
   }
@@ -680,7 +680,7 @@ test("a counted start whose turn.start run is refused twice writes no 0 and says
       run: async (argv: readonly string[]) => {
         runs.push(argv)
         if (argv[0]!.endsWith('/cockpit-event')) throw new Error('timed out')
-        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\n' : '' }
+        return { ...OK, stdout: argv[0] === 'tmux' ? '\x1f\x1f\x1f\n' : '' }
       },
     },
   }

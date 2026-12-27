@@ -190,12 +190,9 @@ panel_rm() {
         rm -f -- "$f.draft"
         # the way back, on the pane by its label as the ^Z line names it, and the way to drop it
         hk=${pkey:+prefix $pkey}
-        what=draft drops='^U Esc'
-        # no text in the body reads so: JSON puts a backslash before a quote
-        ! grep -qF '"view":{"v":"form"}' "$saved" || { what=template drops='Esc to the list'; }
-        ! grep -qE '"view":\{"v":"(answer|question)"' "$saved" ||
-            { what=conversation drops='Esc until Home'; }
-        dline="cockpit: $what kept · ${hk:-the panel key} on $(label_ask "$PANE") · $drops drops"
+        # the binary's own words, written before the .keep
+        IFS=$'\t' read -r what drops < "$f.words"
+        dline="cockpit: $what · ${hk:-the panel key} on $(label_ask "$PANE") · $drops"
     fi
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1))
