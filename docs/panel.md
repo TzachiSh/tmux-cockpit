@@ -1202,7 +1202,8 @@ question open leave it out.
   does, a draft no write or fix has had back, the text of a one-line box
   (an ask's question, an other answer, a correction), and a changed template form.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
-  (#3010), as each was a paid call, and a write's questions keep the answers given. What lies on top does not matter: a confirm, the basket list, a refused send, the
+  (#3010), as each was a paid call, and a write's questions keep the answers given.
+  What lies on top does not matter: a confirm, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the form or the draft,
   and else on the answer or the question that came after it. Behind a draft that `c` made
   from an answer is that answer, where `Esc` goes. A call that failed, timed

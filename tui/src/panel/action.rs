@@ -498,15 +498,12 @@ impl Work<'_> {
 }
 
 /// The conversation to read, for a tmux buffer: cleaned as any text a pane gets, since a control
-/// character in it would act as a key when it is pasted. A write keeps no log, so its questions
-/// come from their stack, each with the turn that answered it. `v` is the view it is shown on.
+/// character in it would act as a key when it is pasted. A write keeps no log, so its turns
+/// are read: a correction, the questions and the answers. `v` is the view it is shown on.
 fn conversation(r: &Run, v: &View) -> String {
     let mut log = r.log.clone();
     if !r.flow.is_qa() {
-        for q in &r.qstack {
-            log.push((false, q.text.clone()));
-            log.extend(r.turns.get(q.turns.len()).map(|t| (true, t.text.clone())));
-        }
+        log.extend(r.turns.iter().map(|t| (t.role == Role::User, t.text.clone())));
     } else if matches!(v, View::Question { .. }) {
         log.push((false, r.question.clone()));
     }
