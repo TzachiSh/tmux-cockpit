@@ -110,9 +110,10 @@ pub fn clean(s: &str) -> String {
 }
 
 /// `s` with each control character a space, the C1 range (U+0080 to U+009F) too: a terminal can take
-/// U+009B as `ESC [`. The one such map (#2563). The shell's is `[[:cntrl:]]` in lib/pane.sh's
-/// `pane_refusal` and lib/fmt.sh's `err_line`, which takes in C1 in a UTF-8 locale and not in C.
-pub(crate) fn spaced(s: &str) -> String {
+/// U+009B as `ESC [`. The one such map (#2563), `pub` for tui/examples/panel_eval. The shell's is
+/// `[[:cntrl:]]` in lib/pane.sh's `pane_refusal`, lib/fmt.sh's `err_line` and lib/tui.sh's
+/// `pinned_fields`, which takes in C1 in a UTF-8 locale and not in C.
+pub fn spaced(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
