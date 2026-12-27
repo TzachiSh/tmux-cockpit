@@ -173,9 +173,10 @@ pub struct Form {
 impl Form {
     /// The form on an entry's `text`. The folder it was written in is proposed when the text has it.
     pub fn new(text: String, folder: String) -> Self {
+        // clean as an insert would send it, and as `restore` reads it back
         let mut f = Self {
-            text,
-            folder,
+            text: sanitize(&text),
+            folder: sanitize(&folder),
             name: String::new(),
             about: String::new(),
             rows: vec![],
@@ -296,8 +297,8 @@ impl Form {
             v => {
                 let [name, line, cur] = tuple(v)?;
                 let field = FIELDS.iter().find(|(_, n)| name == *n).ok_or("an unknown field")?.0;
-                let (line, cur) = (said(line)?, num(cur)?);
-                boxed(&line, cur)?;
+                let line = said(line)?;
+                let cur = boxed(&line, num(cur)?)?;
                 Some((field, line, cur))
             }
         };
@@ -852,6 +853,15 @@ mod tests {
         [ctrl('x'), ctrl('x')].iter().for_each(|k| a.key(*k));
         assert!(!file.exists());
         std::fs::remove_dir_all(&d).unwrap();
+        // direction marks in Hebrew text are dropped, and it opens
+        let marked = first
+            .replace("Deploy ", "פרוס\u{200f} את ")
+            .replace("Which folder?", "איזו תיקייה?\u{200f}");
+        let f = Form::edit("t", marked).unwrap();
+        assert_eq!(
+            (f.marked().as_str(), f.rows[0].question.as_str()),
+            ("פרוס את <<value_1>> to <<folder>> now", "איזו תיקייה?")
+        );
         // one that is odd is refused whole
         for (what, odd) in [("name", "../t"), ("name", "value_1"), ("schema_version", "2"), ("var", "nobody")] {
             let mut v: Value = serde_json::from_str(&first).unwrap();
