@@ -33,6 +33,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A session kill re-checks the id and the name at that moment | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | tests/run.sh |
+| 2 | A window too small to show the question calls off a session kill | `a_window_too_small_calls_off_an_armed_kill` | tui/src/sessions.rs |
 | 2 | A session kill stops when tmux cuts the read of the session tm runs in | `#2840: a cut read of the session tm runs in kills nothing, and tm says so` | tests/run.sh, the tm re-checks block |
 | 2 | Restart hits only the chosen pane, for a single pane's R (the R header block holds a header's R) | `a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed` | tui/tests/resume.rs |
 | 2 | With two claudes in one shell, a restart leaves the pane when the hooks named the one behind, and while that one is there, and resumes the session of the one in front once it is alone | `with_two_claudes_in_one_shell_a_restart_waits_until_the_one_in_front_is_named_and_alone` | tui/tests/resume.rs |

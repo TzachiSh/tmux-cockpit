@@ -532,8 +532,12 @@ impl View {
     }
 }
 
-/// Syncs what depends on the selection and the mode, then draws.
+/// Syncs what depends on the selection and the mode, then draws. Under the floor the card hides
+/// what an armed kill asks, so the kill is called off there, whatever comes next (#2977).
 pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
+    if pick::too_small(area) && matches!(v.mode, Mode::Armed { .. }) {
+        v.mode = Mode::Normal;
+    }
     v.pick.header = v.header();
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
     v.pick.preview = Some(v.preview(th, pw));
@@ -661,5 +665,41 @@ pub fn main(args: &[String]) -> i32 {
             }
         },
         _ => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    /// A second ^X kills only when nothing came in between, a window too small to show the
+    /// question included (#2977).
+    #[test]
+    fn a_window_too_small_calls_off_an_armed_kill() {
+        let th = Theme::load();
+        let run = |sizes: &[(u16, u16)]| {
+            let one = Sess {
+                id: "$1".into(),
+                name: "victim".into(),
+                attached: 0,
+                last: 0,
+                wins: vec![],
+            };
+            let a = Args {
+                needs: false,
+                current: None,
+            };
+            let mut v = View::new(vec![one], &a, true, 0, th.g);
+            let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+            let big = Rect::new(0, 0, 100, 25);
+            assert_eq!(v.key(x, big), Step::Continue);
+            for (w, h) in sizes {
+                let mut t = Terminal::new(TestBackend::new(*w, *h)).unwrap();
+                t.draw(|f| draw(f, f.area(), &mut v, &th)).unwrap();
+            }
+            matches!(v.key(x, big), Step::Act(_))
+        };
+        assert_eq!([run(&[(100, 25)]), run(&[(20, 6), (100, 25)])], [true, false]);
     }
 }
