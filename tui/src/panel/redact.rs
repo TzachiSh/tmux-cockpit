@@ -148,12 +148,14 @@ fn sk_ant(s: &str, i: usize) -> Option<(usize, usize)> {
 }
 
 /// `\bsk-[A-Za-z0-9_-]{20,}`, but for plain words such as `sk-learn-tutorial-notebooks` (#998):
-/// small letters alone, no word of 20 or more, and no value, which follows `=` or `:`. A random key
-/// has a digit or a capital in it; one made up by hand from plain words, with no `=` or `:` before
-/// it, is missed.
+/// small letters alone, no word of 20 or more, and no value. A value follows `=` or `:` on its line,
+/// with blanks, quotes, escaped ones too, brackets, the `>` of `=>`, or a shell's `$` or `-` between.
+/// A random key has a digit or a capital in it; one made up by hand from plain words, with no `=` or
+/// `:` before it, is missed.
 fn sk(s: &str, i: usize) -> Option<(usize, usize)> {
     let word = |w: &str| w.len() < 20 && w.bytes().all(|b| b.is_ascii_lowercase());
-    let value = || s[..i].trim_end_matches([' ', '"', '\'']).ends_with(['=', ':']);
+    let opens = [' ', '\t', '"', '\'', '`', '\\', '(', '[', '{', '<', '>', '$', '-'];
+    let value = || s[..i].trim_end_matches(opens).ends_with(['=', ':']);
     prefixed(s, i, "sk-", tok, 20).filter(|&(i, end)| !s[i..end].split(['-', '_']).all(word) || value())
 }
 

@@ -21,6 +21,7 @@ fn each_token_shape_is_hidden() {
     let cases = [
         ("k sk-ant-api03-abcdefghij end", "k [hidden] end"),
         ("sk-abcdefghijklmnopqrst1", "[hidden]"),
+        (r#"{\"k\":\"sk-my-local-master-key-please\"}"#, r#"{\"k\":\"[hidden]\"}"#),
         ("ghp_abcdefghijABCDEFGHIJ12", "[hidden]"),
         ("gho_abcdefghijABCDEFGHIJ12", "[hidden]"),
         ("ghu_abcdefghijABCDEFGHIJ12", "[hidden]"),
