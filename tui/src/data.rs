@@ -1940,10 +1940,9 @@ fn proc_children(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
 
 /// `pid` and everything under it with each name, in [`tree`] order: from
 /// `procs_t` when `ps` already ran this refresh, else a [`proc_tree`] walk,
-/// else one `ps` kept in `procs_t` for the next ask. `COCKPIT_PROC_DIR` moves
-/// the proc root, so a test can aim the walk at a fake one or at none.
+/// else one `ps` kept in `procs_t` for the next ask.
 fn lineage(pid: &str, procs_t: &mut Option<Procs>) -> Vec<(String, String)> {
-    let root = std::env::var_os("COCKPIT_PROC_DIR").map_or_else(|| "/proc".into(), std::path::PathBuf::from);
+    let root = agents::proc_root();
     if procs_t.is_none()
         && let Some(ps) = proc_tree(&root, pid)
     {
