@@ -327,9 +327,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(&managed),
         ["start", name, pane] if crate::board::is_pane_id(pane) => accounts_start(name, pane, &managed),
-        ["switch", pane, rest @ ..] if crate::board::is_pane_id(pane) && switch_flags(rest, false).is_some() => {
-            let (seen, yes) = switch_flags(rest, false).unwrap_or_default();
-            let extra: Vec<_> = seen.map(|a| crate::data::Seen::Pressed(a.to_string())).into_iter().collect();
+        ["switch", pane, rest @ ..] if crate::board::is_pane_id(pane) && switch_words(rest).is_some() => {
+            let (extra, yes) = switch_words(rest).unwrap_or_default();
             return switch_main(pane, &extra, yes, &managed);
         }
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
@@ -344,7 +343,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude [%N]]",
             );
             return 2;
         }
@@ -361,8 +360,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
 /// #2695: `accounts switch %N` ([`accounts_switch`]): 0 when it moved the pane, with the line that
 /// says how, 4 when tmux did not answer its write or the bill it wrote could not be read back,
 /// either of which may still move the pane, and 1 for the rest, each line on stderr as
-/// [`accounts_main`] says its error. `extra` is what the caller saw: `--seen`'s account, the one
-/// the board showed when `m` was pressed (#2695). `yes` is what `--yes`, `--yes=text` or
+/// [`accounts_main`] says its error. `extra` is what the caller saw: `--seen`'s account and
+/// claude, the ones the board showed when `m` was pressed (#2695, #2986). `yes` is what `--yes`, `--yes=text` or
 /// `--yes=background` said yes to before a restart ([`Yes`](crate::data::Yes), #2673).
 fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: crate::data::Yes, managed: &Path) -> i32 {
     match accounts_switch(
@@ -718,7 +717,6 @@ fn accounts_switch(
     let read = Read::new(pane, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
-        crate::data::Seen::Claude(claude),
         crate::data::Seen::Idle { by, free: doubt.is_none() },
         crate::data::Seen::Account(Some(on.clone())),
     ];
@@ -768,6 +766,9 @@ fn accounts_switch(
         }
     };
     let also = passed_words(&passed);
+    let act = crate::data::Act::Switch;
+    let claude = claude.map_err(|why| crate::data::untold(pane, why, act.words().1))?;
+    seen.insert(0, crate::data::Seen::Claude(claude));
     // #2696: the login check above can wait on claude, so the pane is read once more right before
     // the write, and a pane that started a turn, was restarted by another run or moved to another
     // account in the meantime is left as it is
@@ -779,7 +780,7 @@ fn accounts_switch(
     if matches!(go, Go::Restart { .. }) {
         seen.push(crate::data::Seen::Alone);
     }
-    crate::data::unchanged(pane, crate::data::Act::Switch, &seen)?;
+    crate::data::unchanged(pane, act, &seen)?;
     match go {
         Go::Mod => {
             let file = accounts_token::path_for(&next)?;
@@ -1231,10 +1232,22 @@ pub(crate) fn restarts(pane: &str) -> bool {
     })
 }
 
+/// #2986: `accounts switch %N`'s words after the pane ([`switch_flags`]), its `--seen` value
+/// `<account>:<claude>`, the claude as [`claude_id`](crate::data::claude_id) names it, taken apart:
+/// a claude with no session id yet has none between the two `/`. `None` for a value of another shape.
+fn switch_words(rest: &[&str]) -> Option<(Vec<crate::data::Seen>, crate::data::Yes)> {
+    use crate::data::Seen;
+    let (seen, yes) = switch_flags(rest, false)?;
+    let Some(seen) = seen else { return Some((Vec::new(), yes)) };
+    let (account, claude) = seen.split_once(':')?;
+    let (pid, _) = claude.split_once('/')?;
+    let named = !account.is_empty() && !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit());
+    named.then(|| (vec![Seen::Pressed(account.to_string()), Seen::Claude(claude.to_string())], yes))
+}
+
 /// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s:
-/// `--seen <value>`, which its caller checks (an account for the switch, a claude for the restart),
-/// then a plain `--yes` for all of
-/// [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
+/// `--seen <value>`, which its caller checks (an account and a claude for the switch, a claude for
+/// the restart), then a plain `--yes` for all of [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
 /// restart`'s) `--yes=dropped`, each at most once and in any order. `None` for any other words,
 /// another `--yes=` value included, and `--yes=dropped` without `dropped`.
 ///

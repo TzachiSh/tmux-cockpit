@@ -84,8 +84,9 @@ pub fn write_basket(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.basket", path.display())), body)
 }
 
-/// The longest `.expect` written: far over a tmux name, and the wrapper reads one line.
-pub const EXPECT_MAX: usize = 1024;
+/// The longest `.expect` or `.yes` written, room for `R` on about 35 claudes at once. The wrapper
+/// reads one line of as many bytes: `EXPECT_MAX` in scripts/cockpit-board, to change with this.
+pub const EXPECT_MAX: usize = 2048;
 
 /// `.expect`'s text: one line, every ASCII control character out, `\t` and
 /// `\n` too, and nothing else, so its bytes are what a shell reader sees.
