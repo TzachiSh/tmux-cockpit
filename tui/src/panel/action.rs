@@ -85,8 +85,9 @@ pub fn write_basket(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.basket", path.display())), body)
 }
 
-/// The longest `.expect` written: far over a tmux name, and the wrapper reads one line.
-pub const EXPECT_MAX: usize = 1024;
+/// The longest `.expect` or `.yes` written, room for `R` on about 35 claudes at once. The wrapper
+/// reads one line of as many bytes: `EXPECT_MAX` in scripts/cockpit-board, to change with this.
+pub const EXPECT_MAX: usize = 2048;
 
 /// `.expect`'s text: one line, every ASCII control character out, `\t` and
 /// `\n` too, and nothing else, so its bytes are what a shell reader sees.
@@ -529,6 +530,11 @@ pub fn keep_set(k: Option<Keep>) {
     }
 }
 
+/// `<path>.draft`: what the panel holds, as text, beside a state that brings it back.
+pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
+    fresh(Path::new(&format!("{}.draft", path.display())), text)
+}
+
 /// #2900: writes what [`keep_set`] holds, once: `<action>.draft`, the text, `<action>.words`, then
 /// `<action>.keep`, the body stamped with the time of this write, when it fits [`HIDE_MAX`], each
 /// created fresh at 0600. A write that fails removes what it made, so nothing half written counts
@@ -547,7 +553,7 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
     }
     let k = KEEP.lock().ok().and_then(|mut g| g.take());
     let r = k.map(|k| -> std::io::Result<()> {
-        let (keep, draft) = (format!("{}.keep", k.path.display()), format!("{}.draft", k.path.display()));
+        let keep = format!("{}.keep", k.path.display());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -558,7 +564,7 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
         let body = body.filter(|b| b.len() as u64 <= HIDE_MAX);
         // the text first, so a folder with little room left keeps what the person typed; a body
         // that does not fit then leaves the text to the wrapper's buffer
-        fresh(Path::new(&draft), &k.text)?;
+        write_text(&k.path, &k.text)?;
         if let Some(b) = body {
             // no body with no words beside it: the text then goes to the wrapper's buffer too
             let words = fresh(Path::new(&format!("{}.words", k.path.display())), &k.words);

@@ -244,7 +244,6 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     for (at, odd) in [
         ("/form/name", serde_json::json!("../mine")),
         ("/form/rows/0/1", serde_json::json!("a b")),
-        ("/form/rows/0/3", serde_json::json!("not in it")),
         ("/form/sel", serde_json::json!(7)),
         ("/form", serde_json::json!(null)),
         ("/busy_back", serde_json::json!({"v": "form"})),
@@ -252,6 +251,30 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         let mut j = body.clone();
         *j.pointer_mut(at).unwrap() = odd;
         assert!(read(&j).is_err(), "{at}");
+    }
+    // whatever its keys leave of a saved one comes back (`<` is Up, `!` Esc): a value a dropped
+    // place joined to its neighbour, a default longer than a box takes, a question of marks alone
+    let long = "x".repeat(9000);
+    for (default, keys) in [("3", "abeta\n!<d"), (long.as_str(), "\n\n\n"), ("3", "\n\n~\u{200f}\n")] {
+        let file = serde_json::json!({
+            "schema_version": 1, "name": "t", "description": "", "body": ["v", {"var": "rel"}, "beta"],
+            "vars": [{"name": "rel", "question": "Which?", "default": default, "folder": false}],
+        });
+        let mut a = app("bash");
+        (a.view, a.form) = (View::Form, Some(Form::edit("t", file.to_string()).unwrap()));
+        for c in keys.chars() {
+            match c {
+                '\n' => key(&mut a, KeyCode::Enter),
+                '<' => key(&mut a, KeyCode::Up),
+                '!' => key(&mut a, KeyCode::Esc),
+                '~' => ctrl(&mut a, 'u'),
+                c => key(&mut a, KeyCode::Char(c)),
+            }
+        }
+        let j = hide_body(&a, NOW).unwrap();
+        let j = serde_json::from_str(j.split_once('\n').unwrap().1).unwrap();
+        let back = read(&j).unwrap_or_else(|e| panic!("{keys:?}: {e}")).form.unwrap();
+        assert_eq!(back.marked(), a.form.unwrap().marked(), "{keys:?}");
     }
 }
 
@@ -443,6 +466,10 @@ fn a_template_is_filled_in_for_another_project() {
     key(&mut b, KeyCode::Char('n'));
     key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Fill);
+    // an answer longer than a box takes, as a template's own default may be, comes back
+    let mut j = body.clone();
+    j["fill"]["answers"][1][0] = serde_json::json!("x".repeat(9000));
+    assert!(read(&j).is_ok());
     for (at, odd) in [
         ("/fill/answers", serde_json::json!([])),
         ("/fill/sel", serde_json::json!(3)),

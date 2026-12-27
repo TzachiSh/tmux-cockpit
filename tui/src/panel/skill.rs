@@ -44,10 +44,10 @@ impl Skill {
                 "Claude Code loads no skill of yours named {name}: save the template under another name"
             ));
         }
-        let rows = form.used();
-        for r in &rows {
+        let rows = &form.rows;
+        for r in rows {
             // the page does not say where a name ends, so none may start another
-            let starts = |q: &&&Row| q.name != r.name && q.name.to_lowercase().starts_with(&r.name.to_lowercase());
+            let starts = |q: &&Row| q.name != r.name && q.name.to_lowercase().starts_with(&r.name.to_lowercase());
             if let Some(q) = rows.iter().find(starts) {
                 return Err(format!("the place {} starts the name of {}: rename one with ^E", r.name, q.name));
             }
@@ -66,7 +66,7 @@ impl Skill {
                 "what the template is for holds {run}, which Claude Code would act on: change it with ^E"
             ));
         }
-        let prompt = prompt_file(form, &rows);
+        let prompt = prompt_file(form);
         let names: Vec<&str> = rows.iter().map(|r| r.name.as_str()).collect();
         let list = |open: &str, close: &str| names.iter().map(|n| format!("{open}{n}{close}")).collect::<Vec<_>>().join(" ");
         let about = if form.about.is_empty() {
@@ -90,10 +90,10 @@ fn prompt_name(prompt: &str) -> String {
 }
 
 /// Every text of the person: each place's question and default, then the prompt as it is.
-fn prompt_file(form: &Form, rows: &[&Row]) -> String {
+fn prompt_file(form: &Form) -> String {
     let line = |s: &str| s.replace('\n', " ");
     let mut out = String::from("# The values\n");
-    for r in rows {
+    for r in &form.rows {
         let default = match (form.is_folder(r), r.default.as_str()) {
             (true, _) => "the folder this session works in".into(),
             (_, "") => "none".into(),
@@ -101,7 +101,7 @@ fn prompt_file(form: &Form, rows: &[&Row]) -> String {
         };
         out.push_str(&format!("\n<<{}>>\nQuestion: {}\nDefault: {default}\n", r.name, line(&r.question)));
     }
-    if rows.is_empty() {
+    if form.rows.is_empty() {
         out.push_str("\nIt has none.\n");
     }
     out.push_str(&format!("\n# The prompt, from the next line to the end\n{}\n", form.marked()));

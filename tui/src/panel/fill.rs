@@ -1,8 +1,8 @@
 //! A saved template filled in for this pane (#2923): every question on one screen, each with its
 //! default, the folder's with the pane's own. No model is called, and nothing here writes a file.
-use super::action::{Obj, boxed, num, read_small, sanitize, text, tuple};
+use super::action::{Obj, num, read_small, sanitize, text, tuple};
 use super::again::About;
-use super::app::edit;
+use super::app::{boundary, edit};
 use super::template::{Act, FILE_MAX, Form, Row};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
@@ -42,11 +42,11 @@ impl Fill {
     /// is empty: the template's own is another project's.
     pub fn new(name: &str, file: String, folder: Option<&str>) -> Result<Self, String> {
         let form = Form::edit(name, file.clone())?;
-        let first = |r: &&Row| match form.is_folder(r) {
+        let first = |r: &Row| match form.is_folder(r) {
             true => sanitize(folder.unwrap_or_default()).replace('\n', " "),
             false => r.default.clone(),
         };
-        let answers = form.used().iter().map(first).map(Answer::new).collect();
+        let answers = form.rows.iter().map(first).map(Answer::new).collect();
         Ok(Self {
             form,
             from: (name.into(), file),
@@ -65,14 +65,15 @@ impl Fill {
         &self.form.about
     }
 
-    pub fn rows(&self) -> Vec<&Row> {
-        self.form.used()
+    /// Each place, all of them in the text: [`Form::edit`] refuses a file with one that is not.
+    pub fn rows(&self) -> &[Row] {
+        &self.form.rows
     }
 
     /// Where the answer `i` comes from, for the person to see which are another project's.
     /// `folder` is the pane's, or why there is none.
     pub fn source(&self, i: usize, folder: &Result<String, String>) -> String {
-        let (r, a) = (self.rows()[i], &self.answers[i].text);
+        let (r, a) = (&self.rows()[i], &self.answers[i].text);
         match folder {
             Ok(f) if self.form.is_folder(r) && a == f => "this pane's folder".into(),
             Err(why) if self.form.is_folder(r) && a.is_empty() => why.clone(),
@@ -143,7 +144,7 @@ impl Fill {
     /// The answers as text a person can read, for a tmux buffer.
     pub fn plain(&self) -> String {
         let one = |(r, a): (&Row, &Answer)| format!("{}: {}", r.name, a.text);
-        let all: Vec<String> = self.rows().into_iter().zip(&self.answers).map(one).collect();
+        let all: Vec<String> = self.rows().iter().zip(&self.answers).map(one).collect();
         format!(
             "Answers for the template {}\n{}\n\nThe text:\n{}",
             self.name(),
@@ -177,7 +178,8 @@ impl Fill {
         for (a, v) in f.answers.iter_mut().zip(answers) {
             let [t, cur] = tuple(v)?;
             a.text = sanitize(&text(t)?);
-            a.cur = boxed(&a.text, num(cur)?)?;
+            // a template's own default may be longer than a box takes
+            a.cur = boundary(&a.text, num(cur)?);
         }
         Ok(f)
     }
