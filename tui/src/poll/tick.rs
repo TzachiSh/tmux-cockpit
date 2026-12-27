@@ -2,18 +2,14 @@
 //! config dir, binds a claude pane whose screen shows a job marker to that background job, and
 //! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
 
-use super::{
-    DEADLINE, E_ASK, E_CAP, E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_IVAL, E_JSON, E_LATE, E_PANES, IVAL_RETRY, Jobs, interval_read, jobs,
-    read_interval, said,
-};
+use super::{DEADLINE, E_ASK, E_CAP, E_IVAL, E_LATE, E_PANES, IVAL_RETRY, Jobs, interval_read, jobs, read_interval, said};
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
-use crate::data::agents::{claude_agents, proc_root};
+use crate::data::agents::{E_FAIL, E_JSON, claude_agents, proc_root, unrun};
 use crate::data::transcript::Notes;
 use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
-use std::io::ErrorKind;
 use std::time::Duration;
 
 /// The waits, in ms, before each rescan while a claude pane may be redrawing its screen: a pane
@@ -271,7 +267,8 @@ impl Tick {
     /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
     /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
     /// tasks that were each killed, as its transcript says, leaves running, and a held task of
-    /// another status is kept for the log ([`panestate::held_ended`], #1565). The accounts'
+    /// another status is kept for the log ([`panestate::held_ended`], #1565), as is why auto mode did
+    /// not start after such an end ([`panestate::end_held`]). The accounts'
     /// roots are read once per scan, and only for a pane with held ids.
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
@@ -341,10 +338,8 @@ impl Tick {
                 let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
                 if let Some(n) = crate::data::transcript::task_notes(roots, transcript, self.notes.get(transcript)) {
                     let (call, odd) = panestate::held_ended(id, ids, &n.tasks);
-                    if let Some(c) = call {
-                        tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
-                    }
                     s.odd.extend(odd);
+                    s.odd.extend(call.and_then(|c| panestate::end_held(id, &c).err()));
                     s.notes.insert(transcript.to_string(), n);
                 }
             }
@@ -424,15 +419,7 @@ impl Tick {
             }
         }
         let got = match claude_agents(true, DEADLINE) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                // claude_path gives the bare name only when COCKPIT_CLAUDE names no other.
-                Err(if crate::panel::request::claude_path() == "claude" {
-                    E_CLAUDE
-                } else {
-                    E_CLAUDE_SET
-                })
-            }
-            Err(_) => Err(E_FAIL),
+            Err(e) => Err(unrun(&e)),
             Ok(a) => match a.out.filter(|_| a.ok) {
                 Some(json) => jobs(&json, &s.cand).ok_or(E_JSON),
                 None => Err(E_FAIL),

@@ -34,8 +34,6 @@ pub struct Past {
     now: u64,
     /// The entry the last key asked to delete, by its file's name.
     pub asked: Option<String>,
-    /// The last key was one that loses an unsent draft, and it was said.
-    pub armed: bool,
 }
 
 /// The name of the project `e` was written in: its repo's folder, else its own.
@@ -68,6 +66,15 @@ fn whole(k: &Kept) -> String {
     s
 }
 
+/// What the filter searches: the project's name and what the entry holds, none of the panel's own
+/// labels. One that cannot be read is found by the words its row and its preview show.
+fn searched(k: &Kept) -> String {
+    let Ok(e) = &k.entry else { return whole(k) };
+    let mut s = vec![project(e), e.request.clone(), e.text.clone()];
+    s.extend(e.answers.iter().flat_map(|(q, a)| [q.clone(), a.clone()]));
+    s.join("\n")
+}
+
 impl Past {
     pub fn new(kept: Vec<Kept>, dir: &str, repo: Option<&str>, now: u64) -> Self {
         let o = Opts {
@@ -85,7 +92,6 @@ impl Past {
             here: (dir.into(), repo.map(String::from)),
             now,
             asked: None,
-            armed: false,
         };
         p.pick.list_pct = 50;
         p.sort();
@@ -98,6 +104,11 @@ impl Past {
             self.here = (dir.into(), repo.map(String::from));
             self.sort();
         }
+    }
+
+    /// The repo's common git folder it is sorted by.
+    pub fn repo(&self) -> Option<&str> {
+        self.here.1.as_deref()
     }
 
     /// Written in this pane's project: its repo, by the git folder all its worktrees share, or its
@@ -120,12 +131,12 @@ impl Past {
         self.fill();
     }
 
-    /// The list's rows. A row's text is what the filter searches: the whole entry and its project.
+    /// The list's rows. A row's text is what the filter searches ([`searched`]).
     fn fill(&mut self) {
         let n = if self.all { self.kept.len() } else { self.others };
         let row = |k: &Kept| pick::Row {
             key: k.name.clone().into_bytes(),
-            text: format!("{}\n{}", k.entry.as_ref().map(project).unwrap_or_default(), whole(k)),
+            text: searched(k),
         };
         self.pick.set_rows(self.kept[..n].iter().map(row).collect(), self.area);
     }
@@ -197,6 +208,8 @@ impl Past {
     fn empty(&self) -> String {
         match (self.kept.len(), self.pick.query.is_empty()) {
             (0, _) => "nothing yet: each text the panel writes is kept here".into(),
+            // with no repo, or none git gave in time, only the folder was compared
+            (n, true) if self.here.1.is_none() => format!("nothing from this folder yet: ^E shows all {n}"),
             (n, true) => format!("nothing from this project yet: ^E shows all {n}"),
             (_, false) => format!("no match for \"{}\"", self.pick.query),
         }
@@ -234,8 +247,8 @@ mod tests {
     use crate::panel::capture::Capture;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    /// `^X` deletes only on its second press, and only the entry it named: any other key keeps it
-    /// (#2921).
+    /// `^X` deletes only on its second press, and only the entry it named: any other key keeps it, and
+    /// one that another panel pinned meanwhile is never said to be deleted (#2921).
     #[test]
     fn a_delete_in_the_history_needs_its_second_key() {
         let d = std::env::temp_dir().join(format!("cockpit-past-{}", std::process::id()));
@@ -250,13 +263,20 @@ mod tests {
         a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
         let there = || (new.exists(), old.exists());
         let mut seen = vec![];
-        for k in [ctrl('x'), KeyEvent::from(KeyCode::Down), ctrl('x'), ctrl('x')] {
+        let no = [KeyCode::F(1), KeyCode::Down].map(KeyEvent::from);
+        for k in [ctrl('x'), no[0], ctrl('x'), no[1], ctrl('x'), ctrl('x')] {
             a.key(k);
             seen.push(there());
         }
+        // another panel pins the other one between the two keys: its text is still on disk
+        a.key(ctrl('x'));
+        std::fs::rename(&old, d.join("1000000000001-7.pin.json")).unwrap();
+        a.key(ctrl('x'));
+        let said = a.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();
         std::fs::remove_dir_all(&d).unwrap();
+        assert!(said.starts_with("not done"), "{said}");
         let both = (true, true);
-        assert_eq!(seen, [both, both, both, (false, true)]);
+        assert_eq!(seen, [both, both, both, both, both, (false, true)]);
     }
 
     /// Pins first, then this project's by its repo, newest first. An entry nobody can read is

@@ -323,6 +323,10 @@ impl Run {
     }
 }
 
+/// What a frame showed that a tap must not answer unread: the view, an armed answer or a delete that
+/// was asked, how many questions the form asked, the key a draft's warning named, and the help.
+type Seen = (std::mem::Discriminant<View>, bool, usize, Option<char>, bool);
+
 pub struct App {
     pub pane: String,
     pub cap: Capture,
@@ -394,6 +398,11 @@ pub struct App {
     /// The draft a write or a fix last had back (#2900): a draft that differs is the person's
     /// unsent text, which a panel leaving with no action keeps.
     draft_asked: String,
+    /// The draft as `c` last filled it from a text on screen: until it is edited, losing it loses
+    /// nothing the person typed.
+    filled: String,
+    /// The last key, when it would have lost an unsent draft and only said so ([`App::loses_draft`]).
+    draft_armed: Option<char>,
     pub quit: bool,
     /// The step this run was resumed for, and its verb: the mark says what was done.
     pub last_step: Option<(usize, &'static str)>,
@@ -414,7 +423,7 @@ pub struct App {
     /// Under Termux, whose OSC limit is lower: see [`COPY_TERMUX`].
     pub termux: bool,
     /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
-    seen: Option<(std::mem::Discriminant<View>, bool, usize, bool)>,
+    seen: Option<Seen>,
     seen_at: u64,
     /// The guard for the first view: longer after a resume.
     first_guard: u64,
@@ -494,6 +503,8 @@ impl App {
             sent_basket: None,
             compose_back: None,
             draft_asked: String::new(),
+            filled: String::new(),
+            draft_armed: None,
             reopened: false,
             quit: false,
             last_step: None,
@@ -755,6 +766,7 @@ impl App {
         if self.help.is_some() {
             return;
         }
+        self.draft_armed = None;
         match &mut self.view {
             View::Home { sel } | View::ExplainAsk { sel } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } => *sel = i,
@@ -789,7 +801,13 @@ impl App {
         // each question of the form is a new one, also right after another
         let form = self.form.as_ref().map_or(0, |f| f.asked);
         let armed = matches!(self.view, View::Answer { armed: true, .. }) || asked;
-        let seen = Some((std::mem::discriminant(&self.view), armed, form, self.help.is_some()));
+        let seen = Some((
+            std::mem::discriminant(&self.view),
+            armed,
+            form,
+            self.draft_armed,
+            self.help.is_some(),
+        ));
         if seen != self.seen {
             self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
             (self.seen, self.seen_at) = (seen, now);
@@ -813,7 +831,10 @@ impl App {
     pub fn ticks(&self) -> bool {
         let explain = self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain);
         let out = self.req.is_some() || self.building.is_some() || (self.pending && self.list_wait);
-        out || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
+        // the history's list sorts by the repo, which git may still be reading
+        let sorts = self.past.as_ref().filter(|_| self.view == View::History);
+        let sorts = sorts.is_some_and(|p| self.cap.repo.try_get().is_none() || p.repo() != self.cap.repo.common());
+        out || sorts || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
     }
 
     /// Starts collecting what changed for Explain in the pane's work folder (#1354),
@@ -885,6 +906,7 @@ impl App {
     }
 
     fn handle(&mut self, k: KeyEvent) {
+        let warned = std::mem::take(&mut self.draft_armed);
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && k.code == KeyCode::Char('c') {
             return self.exit();
@@ -893,6 +915,15 @@ impl App {
         // which hides the question, every key is one
         if self.view == View::Form && self.form.as_ref().is_some_and(Form::asks) {
             return if self.tiny { self.form_no() } else { self.form_key(k, ctrl) };
+        }
+        // the history's delete was asked: any key but a second ^X keeps the entry and is spent, F1
+        // and ^Z too, and so is a ^X under the card, which hides the question
+        if let Some(name) = self.past.as_mut().and_then(|p| p.asked.take()) {
+            self.note = None;
+            if ctrl && k.code == KeyCode::Char('x') && !self.tiny {
+                self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted")));
+            }
+            return;
         }
         // before the card and the overlay: hiding loses nothing, whatever is on screen
         if ctrl && k.code == KeyCode::Char('z') {
@@ -928,7 +959,7 @@ impl App {
             self.help = Some(0);
             return;
         }
-        if self.loses_draft(k.code) {
+        if self.loses_draft(k.code, warned) {
             return;
         }
         // the views that own text are moved out, never cloned: each handler puts its view back
@@ -984,6 +1015,9 @@ impl App {
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
         self.form_no();
+        if self.past.as_mut().is_some_and(|p| p.asked.take().is_some()) {
+            self.note = None;
+        }
         if self.tiny {
             return;
         }
@@ -1292,31 +1326,27 @@ impl App {
     }
 
     fn history_key(&mut self, k: KeyEvent, ctrl: bool) {
-        let (dir, repo) = (self.work_dir().to_string(), self.cap.repo.common().map(String::from));
         let Some(p) = &mut self.past else {
             return self.view = View::Home { sel: 0 };
         };
-        p.here(&dir, repo.as_deref());
         self.note = None;
-        // any key but the second ^X keeps the entry, and is spent
-        if let Some(name) = p.asked.take() {
-            if ctrl && k.code == KeyCode::Char('x') {
-                self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted")));
-            }
-            return;
-        }
         match k.code {
             KeyCode::Char('x') if ctrl => {
                 let Some(e) = p.selected() else { return };
                 let (name, pinned) = (e.name.clone(), if e.pinned { "the pinned " } else { "" });
-                let ask = format!("delete {pinned}\"{}\"? ^X again deletes it, any other key keeps it", Past::title(e));
+                let how = if self.tablet {
+                    "tap delete again, or ^X, to delete it, anything else keeps it"
+                } else {
+                    "^X again deletes it, any other key keeps it"
+                };
+                let ask = format!("delete {pinned}\"{}\"? {how}", Past::title(e));
                 p.asked = Some(name);
                 return self.say(Level::Warn, ask);
             }
             KeyCode::Char('k') if ctrl => {
                 let Some(e) = p.selected() else { return };
                 let (name, said) = match e.pinned {
-                    true => (e.name.clone(), "unpinned: the count applies to it again"),
+                    true => (e.name.clone(), "unpinned: the next write can delete it"),
                     false => (e.name.clone(), "pinned: the count never deletes it"),
                 };
                 if !e.pinned && e.entry.is_err() {
@@ -1413,23 +1443,30 @@ impl App {
         }
     }
 
-    /// Whether `c` stops here: on an entry of the history, edit, insert and send each lose a draft
-    /// typed into Compose and never sent, so the first press only says so and the second goes on.
-    fn loses_draft(&mut self, c: KeyCode) -> bool {
-        let key = match (&self.view, c) {
-            (View::Result { .. }, KeyCode::Char(c @ ('c' | 'i' | 's'))) | (View::Steps { .. }, KeyCode::Char(c @ ('i' | 's'))) => Some(c),
-            _ => None,
-        };
-        let unsent = self.unsent_draft();
-        let Some(p) = &mut self.past else { return false };
-        let warned = std::mem::replace(&mut p.armed, key.is_some());
-        match key {
-            Some(c) if unsent && !warned => {
-                self.say(Level::Warn, format!("the unsent draft in Compose would be lost: {c} again goes on"));
-                true
-            }
+    /// Whether the key `c` stops here (#2921): on a text the panel wrote, edit, insert and send each
+    /// lose a draft typed into Compose and never sent, so the first press only says so and the
+    /// second goes on. `warned` is the key the last press said it for: another key asks anew. The one
+    /// rule for it, whatever brought the text on screen: a call, the history, or a panel that was
+    /// hidden or refused. A text written from the draft itself loses nothing: that draft was asked.
+    fn loses_draft(&mut self, c: KeyCode, warned: Option<char>) -> bool {
+        let KeyCode::Char(c) = c else { return false };
+        let sends = matches!(c, 'i' | 's');
+        let drops = match &self.view {
+            View::Result { .. } => c == 'c' || sends,
+            View::Steps { items, sel, .. } => sends && items.get(*sel).is_some_and(|s| !s.cmd.is_empty()),
+            View::Answer { .. } => (c == 'c' && self.answer_drafts()) || (sends && self.run.as_ref().is_some_and(|r| r.ready.is_some())),
             _ => false,
+        };
+        if !drops || warned == Some(c) || !self.unsent_draft() || self.draft == self.filled {
+            return false;
         }
+        // as any key but esc does, it calls off the discard an esc armed
+        if let View::Answer { armed, .. } = &mut self.view {
+            *armed = false;
+        }
+        self.draft_armed = Some(c);
+        self.say(Level::Warn, format!("the unsent draft in Compose would be lost: {c} again goes on"));
+        true
     }
 
     /// The selected entry in the view it was first shown in. A run left at Home by a cancelled
@@ -1502,6 +1539,7 @@ impl App {
         // sanitize drops every character pick::breaks_line names but a tab and a newline
         let clean = pasted(&super::action::strip_escapes(&text), true);
         let n = put(&mut self.draft, &mut self.cur, &cut_prefill(clean.trim_end()));
+        self.filled = self.draft.clone();
         self.cap_note(n);
         if let Some(rf) = ask_ref
             && !self.basket.contains(&rf)
@@ -1981,6 +2019,12 @@ impl App {
 
     /// Takes a finished call's answer, if one has arrived.
     pub fn poll(&mut self) -> bool {
+        if self.view == View::History {
+            let (dir, repo) = (self.work_dir().to_string(), self.cap.repo.common().map(String::from));
+            if let Some(p) = &mut self.past {
+                p.here(&dir, repo.as_deref());
+            }
+        }
         // Explain's list, collected on its own thread (#1000): taken before the frame draws
         if let Some(l) = self.changes.as_mut() {
             l.poll();
@@ -2577,6 +2621,7 @@ impl App {
                 self.past = None;
                 (self.draft, self.cur) = (String::new(), 0);
                 let n = put(&mut self.draft, &mut self.cur, &text);
+                self.filled = self.draft.clone();
                 self.cap_note(n);
                 self.run = None;
                 self.view = View::Compose;

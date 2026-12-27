@@ -193,11 +193,11 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
     exit 0
     ;;
 # account-auto <pane> [limit]: auto mode's move of the pane's claude (#1604). cockpit-tui's hook has
-# tmux run it at a turn's end, done or error (tui/src/panestate.rs, auto_part), through run-shell
-# -b: outside claude's process tree, so the restart it may make cannot end the hook that asked for
+# tmux run it at a turn's end, done or error (tui/src/panestate.rs, auto_start), through run-shell:
+# outside claude's process tree, so the restart it may make cannot end the hook that asked for
 # it. It runs cockpit-tui's accounts auto
-# with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0: run-shell would show
-# its output, or a failed exit, in a pane. account-auto-all <account> is the same for each pane on
+# with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0, as
+# nothing reads its output or its exit. account-auto-all <account> is the same for each pane on
 # the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
 # (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
 # account-auto's pane goes through lib/pane.sh's is_pane first (#2530): a value it refuses, %1x
@@ -205,7 +205,8 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
 # The board is checked first, as #1899 asks of a script that runs a verb: this arm runs at a turn
 # end or a closing edge, never at a render. A board tui_state refuses runs no verb. An answer
 # tui_stale reads as a board older than the plugin, and any exit but 0 and 1, is said through
-# hook_fault. 1 is the verb's own refusal, which cockpit-tui logs with why (#2087).
+# hook_fault. 1 is the verb's own refusal, which cockpit-tui logs with why (#2087). 5 is auto-all's
+# first failure of a closing edge, which it keeps for another try (#2952): said with its first line.
 account-auto|account-auto-all)
     if [ "$1" = account-auto ]; then
         # shellcheck source=lib/pane.sh
@@ -234,9 +235,14 @@ account-auto|account-auto-all)
     export COCKPIT_LOG="$REPLY"
     err=$("$COCKPIT_TUI_BIN" accounts "${words[@]}" 2>&1 >/dev/null)
     rc=$?
-    case $rc in 0|1) exit 0 ;; esac
+    case $rc in
+        0|1) exit 0 ;;
+        5) err_line "$err"
+           hook_fault "agent-state $1: auto mode stopped, and a later reading tries again: $REPLY"
+           exit 0 ;;
+    esac
     # A here-string, which bash fills before the call. A process substitution's printf could meet
-    # a pipe tui_stale closed unread, and its write error would reach run-shell's output.
+    # a pipe tui_stale closed unread, and fail with a write error.
     if tui_stale "$rc" /dev/stdin <<< "$err"; then
         stale_fix
         hook_fault "agent-state $1: $REPLY, so auto mode moved nothing"
@@ -486,9 +492,8 @@ token-kept)
 # needs-input, error, done, off, interrupted, input-ended and turn-start, cockpit-event's, and auto
 # and retry, the draft mark's (#2806, #2673). A request writes no ask and sets no count of its own:
 # done clears the counts ahead of its guard, and off drops them with the marks. It writes no own
-# part of the pane's, and only auto and retry start auto mode: the Stop's account-auto, while the
-# pane reads done or error in that same tmux call, and for retry while the pane's spent mark names
-# its own claude too. It exits 0 when done and 4 for a nested claude, which writes
+# part of the pane's, and only auto and retry start auto mode: the Stop's account-auto, when the
+# pane reads done or error, and for retry when the pane's spent mark names its own claude too. It exits 0 when done and 4 for a nested claude, which writes
 # nothing, both said nowhere. A 1, the gate's or tmux's refusal or no answer, is said through
 # hook_fault, as any other exit is, the board's own failures with stale_fix's line. No request
 # runs at the load.

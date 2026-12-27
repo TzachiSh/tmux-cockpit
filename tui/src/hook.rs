@@ -36,6 +36,7 @@
 //! reads both with one tmux call. `acct-note`'s writes come from [`plan::note`], and its edge also
 //! reads the file of the pane's account, after tmux names that account. The session plugin writes
 //! tmux options, not files, by the rules [`session`] holds.
+use crate::data::accounts::due::{self, Due};
 use crate::data::{Fault, Kind, Launch, acts, options_and_reads};
 use std::io::Write;
 use std::time::{Duration, Instant, SystemTime};
@@ -64,9 +65,9 @@ pub(crate) use review::queued;
 /// the pane through the pane-state plugin, in place of agent-state's `wake`, gone (#2112). It was 9
 /// from a dispatched verb printing on stdout the one line of hook JSON a plugin plans
 /// ([`plugin::Effects`]), which `hook_run` handed to Claude Code for `sub-reconcile` (#2112). It
-/// is 10 since `hook_run` hands it on for `session` too, the start note of a resume or a /clear
-/// (#2672).
-pub const ABI: u32 = 10;
+/// was 9 until `hook_run` handed it on for `session` too, the start note of a resume or a /clear
+/// (#2672), and was 10 until `acct-note` kept a closing edge in `accounts/<name>.due` (#2952).
+pub const ABI: u32 = 11;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,8 +88,8 @@ pub enum Exit {
     /// tmux refused or did not answer, after its files and its line are written (#2112), and
     /// `acct-note` with a state folder and a clock before 1970 (#2351), and `acct-note` at a
     /// closing edge whose `@cockpit_switch`
-    /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or
-    /// whose `if-shell` tmux refuses (#1604).
+    /// [`is_auto`](crate::data::accounts::is_auto) refuses or tmux does not answer, whose
+    /// `run-shell` tmux refuses, or whose start did not come (#1604, #2952), once for each edge.
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
@@ -353,38 +354,69 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Fault
             let mut edge = None;
             files(&env, clock(), |root, now| {
                 let kept = |n: &str| crate::data::accounts::reading(root, n);
-                let note = plan::note(&payload, now, &crate::data::note_account_at, &kept);
-                let op = note.map(|n| {
-                    edge = n.edge;
-                    n.op
-                });
-                Ok(op.into_iter().collect())
+                let waits = |n: &str| due::read(root, n);
+                let Some(n) = plan::note(&payload, now, &crate::data::note_account_at, &kept, &waits) else {
+                    return Ok(Vec::new());
+                };
+                match n.edge {
+                    plan::Edge::None => {}
+                    plan::Edge::Drop => {
+                        due::take(root, &n.name);
+                    }
+                    // Before the reading, which uses the edge up. An edge that cannot be kept
+                    // keeps no reading either, so the next one makes the edge again. It is
+                    // unsaid, as any write that cannot happen is ([`apply`]).
+                    plan::Edge::Try(told) => {
+                        let mine = Due::new(now, told);
+                        if due::write(root, &n.name, mine).is_err() {
+                            return Ok(Vec::new());
+                        }
+                        edge = Some((root.to_path_buf(), n.name, mine));
+                    }
+                }
+                Ok(vec![n.op])
             })?;
-            edge.map_or(Ok(()), |(pane, name)| auto_edge(&pane, &name)).map_err(Fault::from)
+            edge.map_or(Ok(()), |(root, name, mine)| auto_edge(&root, &name, mine))
+                .map_err(Fault::from)
         }
         Call::Launch => Ok(()),
     }
 }
 
-/// #1604: auto mode at the closing edge of account `name`, which the reading `pane`'s status line
-/// passed has just closed ([`plan::note`]). With `@cockpit_switch auto`
-/// ([`switch_mode`](crate::data::accounts::switch_mode), the mode rule `accounts auto` reads
-/// too), tmux starts agent-state's `account-auto-all` apart, through `run-shell -b`, as it starts
-/// `account-auto` at a turn's end (`panestate::auto_part`) and `sweep` (cockpit.tmux): a switch of
-/// each idle pane on the account must not hold the status line. A server cockpit.tmux has not
-/// loaded has no `@cockpit_state_cmd`, and starts nothing. A mode it does not know is an error,
-/// which hook_run shows: the reading is kept by then. So is an `if-shell` tmux refuses, as for a
-/// pane gone since the reading: the edge comes once, so a start that did not happen must not be
-/// silent. One tmux does not answer says it may still start
-/// ([`WriteError`](crate::data::WriteError)). An account's name is letters, digits, `-`
-/// and `_` (accounts::find), so it needs no quoting in tmux's command or sh's.
-fn auto_edge(pane: &str, name: &str) -> Result<(), String> {
-    if crate::data::accounts::switch_mode()? {
-        let run = format!("run-shell -b \"exec #{{@cockpit_state_cmd}} account-auto-all {name}\"");
-        crate::data::tmux_write_said(&["if-shell", "-F", "-t", pane, "#{@cockpit_state_cmd}", &run])
-            .map_err(|e| e.refused_as(|e| format!("tmux started no account-auto-all for {name}: {e}")))?;
+/// #1604: auto mode at the closing edge of account `name`, kept as `mine` under `root`
+/// ([`due`], #2952). A try that fails is said once for each edge, as the verb's error, which
+/// hook_run shows, and the edge stays for a later reading ([`plan::note`]).
+fn auto_edge(root: &std::path::Path, name: &str, mine: Due) -> Result<(), String> {
+    let Err(why) = auto_start(root, name) else {
+        return Ok(());
+    };
+    if mine.told {
+        return Ok(());
     }
-    Ok(())
+    due::tell(root, name, mine);
+    Err(why)
+}
+
+/// One try of the edge `mine`. With `@cockpit_switch auto`
+/// ([`is_auto`](crate::data::accounts::is_auto), the mode rule `accounts auto` reads too), tmux
+/// starts agent-state's `account-auto-all` apart ([`start_job`](crate::data::start_job)), as it
+/// starts `account-auto` at a turn's end (`panestate::auto_start`): a switch of each idle pane on
+/// the account must not hold the status line. A server cockpit.tmux has not loaded has no
+/// `@cockpit_state_cmd`, and starts nothing: there, and with the mode off, the edge goes. Once
+/// started, `accounts auto-all` takes the edge, so of two starts one alone moves panes. One that
+/// dies before that leaves the edge for a later reading. An account's name is letters, digits, `-`
+/// and `_` (accounts::find), so it needs no quoting in sh's command.
+fn auto_start(root: &std::path::Path, name: &str) -> Result<(), String> {
+    let o = crate::data::global_options(&["@cockpit_switch", "@cockpit_state_cmd"])?;
+    if !crate::data::accounts::is_auto(&o[0])? || o[1].is_empty() {
+        due::take(root, name);
+        return Ok(());
+    }
+    crate::data::start_job(&format!("{} account-auto-all {name}", o[1])).map_err(|e| {
+        e.named_as(&format!("the switch of closed account {name}"), |e| {
+            format!("account {name} closed, but its switch did not start: {e}; a later reading tries again")
+        })
+    })
 }
 
 /// The writes `ops` plans from the state folder and `clock`, made in the hook's folders. No

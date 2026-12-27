@@ -128,20 +128,25 @@ panel. An Explain's or an ask's answer itself is not kept.
 **The History tile on Home** lists them. It sits before Close, whose number is
 one higher for it. Pins come first, then this project's entries, newest first,
 and `^E` adds the other projects' and takes them away. A project is a repo with
-all its worktrees. Where the pane or the entry has none, it is the folder.
+all its worktrees. Where the pane or the entry has none, or git did not answer in
+time, it is the folder.
 
-- Letters filter: an entry stays when any of its text, or its project's name,
-  holds what you typed.
+- Letters filter: an entry stays when its request, a question, an answer, its
+  text or its project's name holds what you typed.
 - `Tab` reads the whole entry: the request, each question with your answer, and
   the text. On a wide screen the list shows its first lines beside it.
 - `Enter` opens it as when it was written, so `i`, `s`, `x` and `c` insert, send,
   copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
   pane the panel was opened on, also for an entry of another project.
-- `c`, `i` and `s` on it would lose a draft you typed into Compose and did not
-  send. The first press says so, and a second goes on.
-- `^K` pins the entry, or unpins it. The count never deletes a pinned one.
+- `c`, `i` and `s` on it can lose a draft you typed into Compose and did not send.
+  The first press then says so, and the same key again goes on. Another key asks
+  anew. It is the same on any result, steps or answer of the panel. A text
+  written from that very draft does not ask.
+- `^K` pins the entry, or unpins it. The count never deletes a pinned one. An
+  unpinned one can go at the next write.
 - `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
-  keeps it.
+  keeps it. If another panel deleted, pinned or unpinned it in between, nothing is
+  deleted and the panel says so.
 - `^T` makes a [template](#templates) of the entry.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
   and says why beside the list and on `Enter`. It can be deleted, not pinned.
@@ -1009,7 +1014,8 @@ In tablet mode:
     from the tablet floor, 28x12, to 120x40 for each such button (Steps, Result and Answer send and
     insert, Answer home, Compose insert as typed).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
-    the Answer armed, `?` opened or closed) is dropped. Keys are never dropped.
+    the Answer armed, the warning that an unsent draft would be lost, `?` opened
+    or closed) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
@@ -1094,7 +1100,9 @@ narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
   come, the options, Explain's log, the
   prompt for the agent, the model the call went to and why. A Confirm is kept
   as the view it was opened from, so a resumed panel never opens on a yes. An
-  armed Answer comes back unarmed. The `?` overlay is not kept.
+  armed Answer comes back unarmed. The `?` overlay is not kept. The History's
+  list and the text `Tab` reads come back on Home. An entry opened from it comes
+  back as that result or steps, and `Esc` there goes to Home, not to the list.
 - **Not while Busy.** A running `claude -p` dies with the process, so `^Z`
   then says `a call is out: esc cancels it, then ^Z hides` and changes
   nothing. Saving the request and offering to run it again on the way back

@@ -9,7 +9,7 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # shellcheck source=lib/fmt.sh
-. "$d/lib/fmt.sh" || exit 1   # dmsg (#1096), say_to (#2619)
+. "$d/lib/fmt.sh" || exit 1   # say_to (#2619)
 # shellcheck source=lib/pane.sh
 . "$d/lib/pane.sh" || exit 1  # is_pane, pane_refusal (#2521)
 # shellcheck source=lib/tmpdir.sh
@@ -66,7 +66,7 @@ blocked+=(${pending[@]+"${pending[@]}"})
 blocked+=(${review_pending[@]+"${review_pending[@]}"})
 
 if [ ${#blocked[@]} -eq 0 ]; then
-    dmsg -c "$client" "cockpit: no agent needs you" 2>/dev/null
+    say_to "$client" "cockpit: no agent needs you"
     exit 0
 fi
 

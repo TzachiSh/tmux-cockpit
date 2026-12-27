@@ -468,7 +468,9 @@ the log, and nothing moves.
 
 A pane that is already idle when its account closes has no turn end to wait for. Auto mode moves
 it at the closing edge: when a pane's status line passes a reading that closes its account, and
-the reading kept before it did not, tmux runs `cockpit-tui accounts auto-all <account>`. That takes
+the reading kept before it did not, tmux runs `cockpit-tui accounts auto-all <account>`. The status
+line waits for tmux to answer that the run started, a few ms. A tmux that does not answer holds it
+for 2 s, and one that keeps losing the start for three tries. The run takes
 each pane the board names that account for through the same move: an idle one moves, and the
 switch refuses a busy one, whose own turn end moves it later. An account's first reading counts as
 an edge when it already closes the account, as the board has just learned it is closed. The run
@@ -536,10 +538,10 @@ the board's own read, only before that end, which must be digits alone, and only
 offered on the pane: a pane that runs a turn shows none. The pane's next auto run drops the mark,
 and so do a switch by `m` and a restart. An edit or a change that empties the box writes the draft
 mark's `0` over its `1`. 10 s after that write, with no edit since and the box still empty, the mod
-asks for that run through `agent-state request retry %N`: the Stop's account-auto, while the switch
-is set, the pane reads `done` or `error`, and its spent mark names its own claude, in one tmux
-call. The wait lets a person who empties the box to type anew keep the new text, and it lets a spent
-mark auto mode writes after it read the `1` land first. A clear keeps the `1` (below), so it asks
+asks for that run through `agent-state request retry %N`: the Stop's account-auto, when the switch
+is set, the pane reads `done` or `error`, and its spent mark names its own claude. The run tests
+the pane again as it restarts it. The wait lets a person who empties the box to type anew keep the
+new text, and it lets a spent mark auto mode writes after it read the `1` land first. A clear keeps the `1` (below), so it asks
 for no retry. On a pane a background command holds, that run finds the command still running and
 leaves the pane again. A box that still holds text keeps the spent mark until the pane's next turn
 end or the account's next closing edge. A claude that ends, or another that starts, changes
@@ -602,8 +604,16 @@ The hook writes no state on that `Stop`, so the turn has not ended for it (#1561
 tried again at the turn end after the task's end wakes the session.
 
 The closing edge comes once, when the account closes. An idle pane the switch refuses then stays
-until its next turn end. Two panes on one account can pass the closing reading at the same moment,
-and auto mode then runs twice. A pane that both runs move is restarted once: the first restart's
+until its next turn end. When tmux does not start the run, or the run stops on an error, the edge
+is kept in `accounts/<name>.due`, and a status line of a pane on that account tries again a minute
+or more later, while the account stays closed (#2952). The client shows the failure once for each
+edge.
+
+Two cases are not covered. A run that dies in the middle leaves the panes it had not reached, and if
+no pane on the account draws a status line again, nothing tries again.
+
+Two panes on one account can pass the closing reading at the same moment, and auto mode then runs
+twice. A pane that both runs move is restarted once: the first restart's
 tmux call unsets its `@cockpit_claude_pid`, draft mark and `@panestate`, so the second run's
 restart finds no `0` for a named claude, leaves the pane, and the log says it was not restarted. A
 move through the account mod restarts nothing, so a second one only bills the pane again.

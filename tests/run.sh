@@ -1195,70 +1195,43 @@ echo "== a review delivery cut on the older review's queue mark delivers once, n
 # Stop handed the older review over after the newer one was pasted. Its check read the buffers and
 # the option in one call, each row cut on its own (cmd-list-buffers.c), so a cut row could hide a
 # staged buffer and the delivery said pasted with nothing pasted, or hide the queued buffer and the
-# option went with the buffer left. The clock (#736) is armed once, inside one delivery into an
-# idle agent pane holding an older queued review (the paste). J counts only the clock calls of the
-# staging loads, the if-shell that runs either arm and the check reads, in the order they run, so
-# a change in any other call's count moves no J. The next Stop's hand-over runs after it, so a
-# delivery handed over twice shows.
+# option went with the buffer left. A cut turns what it lands on into "" and leaves the rest of
+# the text (tmux 3.8 format.c:4750, 6717), so the stub makes each cut itself, in the one if-shell
+# that tests the pane and runs an arm. The next Stop's hand-over runs after it, so a delivery
+# handed over twice shows.
 # The pane runs cat, so what is pasted lands in a file.
 if need_tmux "review delivery cut"; then :; else
 DQ="cockpit-delivcut-$$"; SOCKS="$SOCKS $DQ"; DQD=$(mktmpd); mkdir -p "$DQD/bin" "$DQD/w" "$DQD/state"
 dqt() { "$TMUX_REAL" -L "$DQ" "$@" 2>/dev/null; }
 : > "$DQD/got"
-cut_server "$DQD" "$DQ" -d -s t -x 120 -y 40 -c "$DQD/w" "exec -a claude cat >> $(tq "$DQD/got")"
-dqr=$?
-if [ "$dqr" = 2 ]; then skip_ "review delivery cut ($CUT_WHY)"
-elif [ "$dqr" != 0 ]; then
-    bad "the review delivery block's cut server runs the clock" "cutclock.so in a live server" \
-        "$CUT_WHY"
-else
+dqt -f /dev/null new-session -d -s t -x 120 -y 40 -c "$DQD/w" "exec -a claude cat >> $(tq "$DQD/got")"
 DQP=$(dqt display -p -t t: '#{pane_id}'); DQQ="cockpit-review-${DQP#%}"
 dqt set -g @cockpit_agents_glob '|claude|'
 until_out claude dqt display -p -t "$DQP" '#{pane_current_command}' >/dev/null
 # Each message the delivery shows (dmsg: display-message, -l right before its text) is kept in
-# said, as the #1322 block's stub keeps it. A check read is list-buffers, with -u before it or
-# not, as master's lib sends it.
+# said, as the #1322 block's stub keeps it.
 cat > "$DQD/bin/tmux" <<DQSHIM
 #!/bin/sh
-lb=; case "\$1 \$2" in "-u list-buffers"|"list-buffers -F") lb=1 ;; esac
 [ "\$1" = display-message ] && case " \$* " in *" -l "*)
     for a; do l=\$a; done; printf '%s\n' "\$l" >> "$DQD/said" ;; esac
-# While a walk file names a J, the clock is armed only inside each staging load, the if-shell that
-# runs either arm and each check read, with J less the calls they made before it. Each adds its
-# calls and its kind (load-buffer, if-shell or check) to wcl. The file goes once the cut fired: a
-# call count of J means the J-th call was cut. Each answer goes through ans: while an lbonce file
-# is there too, the next check read's o: line loses its end, as tmux's own format limit may cut
-# it, and the file goes. A call deliver makes again is left out of wcl, though the walk counts its
-# calls: a load that exits non-zero, or a check that exits 0 with a line deliver_whole refuses,
-# written here as the test's own rule: each line is b:<name>, o:n or o:q<value>, then \037 and
-# digits.
-# While a file one is there, the if-shell's paste arm unsets the queue mark once, with no -q, as
-# before #2774: the control that shows a cut at J lands on the mark's name.
-if [ "\$1" = if-shell ] && [ -e "$DQD/one" ]; then
-    p=\$(printf '%s' "\$6" | sed 's/set-option -pqu \(-t [^ ]* @cockpit_review_queued\) ; set-option -pqu -t [^ ]* @cockpit_review_queued/set-option -pu \1/')
-    set -- "\$1" "\$2" "\$3" "\$4" "\$5" "\$p" "\$7"
+# A file names the cut the next if-shell takes, and goes. name: the paste arm's first unset of the
+# queue mark loses the option's name. old: the same, in an arm that unsets the mark once with no
+# -q, as before #2774. word: the test loses its last state and all after it. test: it loses all.
+if [ "\$1" = if-shell ] && [ -e "$DQD/cut" ]; then
+    t=\$5 p=\$6; u='set-option -pqu -t [^ ]*' m=@cockpit_review_queued
+    case \$(cat "$DQD/cut") in
+        name) p=\$(printf '%s' "\$p" | sed "s/\(\$u\) \$m/\1 ''/") ;;
+        old) p=\$(printf '%s' "\$p" | sed "s/\$u \$m ; \$u \$m/set-option -pu -t $DQP ''/") ;;
+        word) t=\$(printf '%s' "\$t" | sed 's/,needs-input}/,}/; s/#{pid}//') ;;
+        test) t= ;;
+    esac
+    rm -f "$DQD/cut"; set -- "\$1" "\$2" "\$3" "\$4" "\$t" "\$p" "\$7"
 fi
 # While a blank file is there, each check read's o: line keeps its end and loses what it
 # expands, the other answer a cut may give.
-if [ -n "\$lb" ] && [ -e "$DQD/blank" ]; then
+if [ -e "$DQD/blank" ] && [ "\$1 \$2" = "-u list-buffers" ]; then
     u=\$(printf '\037')
     "$TMUX_REAL" -L "$DQ" "\$@" | sed "s/^o:[^\$u]*\$u/o:\$u/"; exit
-fi
-if [ -e "$DQD/walk" ] &&
-    { [ "\$1" = load-buffer ] || [ "\$1" = if-shell ] || [ -n "\$lb" ]; }; then
-    w=\$(cat "$DQD/walk"); : > "$DQD/log"; "$DQD/cutarm" "\$w"
-    "$TMUX_REAL" -L "$DQ" "\$@" > "$DQD/ans"; rc=\$?
-    "$DQD/cutarm" 0; c=\$(wc -l < "$DQD/log" | tr -d ' ')
-    [ -z "\$lb" ] || [ ! -e "$DQD/lbonce" ] ||
-        { rm -f "$DQD/lbonce"; sed -i 's/^o:.*/o:/' "$DQD/ans"; }
-    cat "$DQD/ans"
-    k=\$1; [ -z "\$lb" ] || k=check; u=\$(printf '\037')
-    if [ "\$k" = load-buffer ] && [ "\$rc" != 0 ]; then :
-    elif [ "\$k" = check ] && [ "\$rc" = 0 ] &&
-        grep -qvxE "(b:.+|o:n|o:q.+)\$u[0-9]+" "$DQD/ans"; then :
-    else echo "\$c \$k" >> "$DQD/wcl"; fi
-    if [ "\$c" -lt "\$w" ]; then echo \$((w - c)) > "$DQD/walk"; else rm -f "$DQD/walk"; fi
-    exit \$rc
 fi
 exec "$TMUX_REAL" -L "$DQ" "\$@"
 DQSHIM
@@ -1273,21 +1246,12 @@ dqreset() {                   # <@panestate> <tag>: the pane with an older revie
     done
     dqt "${a[@]}"
 }
-dqgo() {                      # <J> <tag>: one delivery of a review holding DQ-<tag>-Z, cut at J
-    local e=(-u TMUX_PANE TMUX="$SOCKDIR/$DQ,0,0")
-    # DQC set: run outside tmux, in a locale that is not UTF-8; the stub names the server
-    [ -z "${DQC:-}" ] || e=(-u TMUX_PANE -u TMUX LC_ALL=C)
-    printf '## src.go:1 (+)\n> foo\nDQ-%s-Z\nend\n' "$2" > "$DQD/store"
+dqgo() {                      # <tag>: one delivery of a review holding DQ-<tag>-Z
+    printf '## src.go:1 (+)\n> foo\nDQ-%s-Z\nend\n' "$1" > "$DQD/store"
     : > "$DQD/said"
-    "$DQD/cutarm" "$1"
-    env "${e[@]}" PATH="$DQD/bin:$PATH" timeout 30 \
+    env -u TMUX_PANE TMUX="$SOCKDIR/$DQ,0,0" PATH="$DQD/bin:$PATH" timeout 30 \
         "$DIR/scripts/tmux-review" --deliver dq-client "$DQP" "$DQD/store" </dev/null >/dev/null 2>&1
     dqrc=$?
-    "$DQD/cutarm" 0
-    dqt show-options -gqv @dq_none >/dev/null       # its first call reads the disarm
-}
-dqwalk() {                    # <J> <tag>: dqgo, J counting only the walked calls, their counts in wcl
-    : > "$DQD/wcl"; printf '%s\n' "$1" > "$DQD/walk"; dqgo 0 "$2"; rm -f "$DQD/walk"
 }
 # <tag>: what the delivery left and what the next Stop hands over. DQK: pasted, queued, cannot
 # (a check that cannot tell) or refused. DQKEPT: the queued option and whether its buffer holds
@@ -1336,84 +1300,49 @@ dqjudge() {
     else DQV=""; fi
     case $DQK in none*) DQV="exit $dqrc, $DQK" ;; esac
 }
-# <J> <run> <@panestate> <tag>: dqstep is one delivery and the next Stop through cqstep, from
-# dqreset <@panestate> <tag>, so a run whose Stop says tmux did not answer in 2 s is made again
-# from the reset (#2755): the hook gives up at 2 s and tmux may still run the call, so the queued
-# review may go to no one. <run> (dqgo, dqwalk or dqgoev) gets <J> and the run's tag, and dqjudge
-# reads that tag. A run made again has r and cqstep's CQRUN after its tag, so a paste of an earlier
-# run is not counted as its own. dqsrun puts what the delivery and the Stop said in inv, where
-# cqstep reads it: the Stop's fault is hook_fault's display-message, which the stub keeps in said.
-# Exit 1 after three such runs, cqstep's words in DQV.
+# <@panestate> <tag> [cut]: dqstep is one delivery and the next Stop through cqstep, from dqreset
+# <@panestate> <tag>, so a run whose Stop says tmux did not answer in 2 s is made again from the
+# reset (#2755): the hook gives up at 2 s and tmux may still run the call, so the queued review may
+# go to no one. dqjudge reads the run's tag. A run made again has r and cqstep's CQRUN after its
+# tag, so a paste of an earlier run is not counted as its own. dqsrun puts what the delivery and
+# the Stop said in inv, where cqstep reads it: the Stop's fault is hook_fault's display-message,
+# which the stub keeps in said. After three such runs cqstep's words are in DQV.
 dqsreset() { DQT=$2; [ "$CQRUN" = 1 ] || DQT=$2r$CQRUN; dqreset "$1" "$DQT"; }
-dqsrun() { "$2" "$1" "$DQT"; dqjudge "$DQT"; cat "$DQD/said" >> "$DQD/inv"; }   # <J> <run>
-dqstep() {
-    cqstep dqsreset "$DQD/inv" dqsrun "$@" > "$DQD/step" && return 0
-    DQV=$(cat "$DQD/step"); return 1
+dqsrun() {                    # <cut>, or none
+    [ "$1" = none ] || echo "$1" > "$DQD/cut"
+    dqgo "$DQT"; rm -f "$DQD/cut"; dqjudge "$DQT"; cat "$DQD/said" >> "$DQD/inv"
 }
-dqreset done u; dqgo 0 u; dqjudge u
+dqstep() {
+    cqstep dqsreset "$DQD/inv" dqsrun "${3:-none}" '' "$1" "$2" > "$DQD/step" ||
+        DQV=$(cat "$DQD/step")
+}
+dqstep done u
 is "an uncut delivery into an idle agent pane pastes the review once and drops the older one" \
     "pasted|" "$DQK|$DQV"
-dqstep 0 dqgo running v
+dqstep running v
 is "an uncut delivery into a busy agent pane queues the review, and the Stop hands it over once" \
     "queued|" "$DQK|$DQV"
 # A cut may keep the o: line's end and drop the mark it expands, at every check read of a
 # delivery into a busy pane. Only an unset mark reads n, so the delivery says it cannot tell,
 # exits 1 and keeps the queued review, its mark and its buffer, for the Stop to hand over once.
-: > "$DQD/blank"; dqreset running xo; dqgo 0 xo; rm -f "$DQD/blank"
+: > "$DQD/blank"; dqreset running xo; dqgo xo; rm -f "$DQD/blank"
 dqkept="$(dqt show-options -pqv -t "$DQP" @cockpit_review_queued)|$(dqt show-buffer -b "$DQQ" |
     grep -cxF DQ-xo-Z)"
 dqjudge xo
 is "#2774: a check whose o: answer keeps its end but loses the mark at each read says it cannot tell, exits 1 and keeps the queued review" \
     "cannot|1|$DQQ|1|" "$DQK|$dqrc|$dqkept|$DQV"
-# One cut, on the paste arm's first unset of the older review's queue mark, where a cut handed
-# the review over twice (#2774). Where that name's read falls among the clock calls of the
-# if-shell depends on the tmux: 3.8 and next-3.9 read an arm's option names a different number
-# of times. So J is found on the running tmux. The control, an arm that unsets the mark once
-# with no -q, is cut at each clock call of the idle if-shell's arm in turn, and the first that
-# hands the older review over twice is the read of the mark's name. The arm's calls follow the
-# test's own: the test's && stops at its first false operand (format.c format_bool_op_n), so in
-# a needs-input pane every operand is read, the last false, and the queue arm sets one option:
-# that if-shell's count less 2 is the test's own. The real arm, cut at the same J, must deliver
-# once. When no cut of the control lands, both rows are red on tmux 3.8, the floor, and skip,
-# saying so, on any other tmux.
-dqstep 1000000 dqwalk needs-input cnin
-dqq=$(awk '$2 == "if-shell" { print $1; exit }' "$DQD/wcl")
-dqstep 1000000 dqwalk done cdone
-read -r dqn dqc <<< "$(awk '$2 == "if-shell" { print n + 0, $1; exit } { n += $1 }' "$DQD/wcl")"
-dqj=
-if [ -z "$dqq" ] || [ "$dqq" -le 2 ] || [ -z "$dqc" ]; then
-    bad "a delivery runs its arms in an if-shell that reads the clock" "an if-shell count above 2" \
-        "busy if-shell [$dqq], idle [$(tr '\n' ' ' < "$DQD/wcl")]"
-elif [ $((dqn + dqq - 1)) -gt $((dqn + dqc)) ]; then
-    bad "#2774: the idle arm has clock calls to cut" "a first call no later than the last" \
-        "calls $((dqn + dqq - 1))-$((dqn + dqc)), so none was cut: a count is wrong"
-else
-    for ((dqi = dqn + dqq - 1; dqi <= dqn + dqc; dqi++)); do
-        : > "$DQD/one"; dqstep "$dqi" dqwalk done "one$dqi"; rm -f "$DQD/one"
-        case $DQV in *'handed over twice'*) dqj=$dqi; break ;; esac
-    done
-    if [ -z "$dqj" ]; then
-        dqsk="no cut of the idle arm's calls $((dqn + dqq - 1))-$((dqn + dqc)) lands the control on $("$TMUX_REAL" -V)"
-        # On tmux 3.8, the floor, the cut must land: a skip there would let claim 1's check go
-        # quiet with the run green. On another tmux the rows skip and say why.
-        case $("$TMUX_REAL" -V) in
-            'tmux 3.8'|'tmux 3.8'[a-z]*)
-                bad "#2774: control: the same cut on an arm with one plain unset hands the older review over twice" \
-                    "a J in the idle arm where the control hands the older review over twice" "$dqsk"
-                bad "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once, never handed over twice" \
-                    "a J the control found" "$dqsk" ;;
-            *)
-                skip_ "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once ($dqsk)"
-                skip_ "#2774: control: the same cut on an arm with one plain unset hands the older review over twice ($dqsk)" ;;
-        esac
-    else
-        ok "#2774: control: the same cut on an arm with one plain unset hands the older review over twice (J=$dqj on $("$TMUX_REAL" -V))"
-        dqstep "$dqj" dqwalk done "cut$dqj"
-        is "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once, never handed over twice" \
-            "" "${DQV:+J=$dqj $DQV}"
-    fi
-fi
-fi
+# The control: the same cut on the arm as it was before #2774 hands the older review over twice.
+dqstep done co old
+case $DQV in *'handed over twice'*) DQV=twice ;; esac
+is "#2774: control: a cut name in an arm with one plain unset hands the older review over twice" \
+    "twice" "$DQV"
+dqstep done cn name
+is "#2774: a delivery into an idle agent pane cut on the older review's queue mark delivers once, never handed over twice" \
+    "pasted|" "$DQK|$DQV"
+dqstep needs-input cw word; dqw="$DQK|$DQV"
+dqstep done ct test
+is "#2948: a cut in the test never pastes into a pane that waits for an answer, nor queues for an idle one" \
+    "queued||pasted|" "$dqw|$DQK|$DQV"
 dqt kill-server
 fi
 
@@ -2543,6 +2472,8 @@ fi
 echo "== tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329) =="
 # run-shell expands formats: without fesc a dir named x#S... reached --deliver
 # as x<session>..., and without its shq'd dir the "Paths are relative" line went.
+# #2954: the stub loses the first run-shell as tmux's format time limit can, with exit 0 and nothing
+# started. The review still comes, by the second.
 if need_tmux "tmux-review rc 20 run-shell"; then :; else
 RD9="cockpit-rd9-$$"; SOCKS="$SOCKS $RD9"; RD9D=$(mktmpd); RD9S=$(mktmpd)
 RD9R="$RD9D/x#S#(touch MARK)"
@@ -2557,7 +2488,8 @@ printf '## f:2 (+)\nRD9-MARKER\n' > "$RD9W/out.1"; echo 10 > "$RD9W/rc.1"
 RD9P=$("$TMUX_REAL" -L "$RD9" list-panes -t t: -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$RD9" display-message -p -t "$RD9P" '#{pane_current_command}'
 RD9SHIM=$(mktmpd)
-printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
+printf '#!/bin/sh\n[ "$1" != run-shell ] || { echo >> "%s"; [ -s "%s" ] || { echo > "%s"; exit 0; }; }\nexec "%s" -L "%s" "$@"\n' \
+    "$RD9SHIM/starts" "$RD9SHIM/lost" "$RD9SHIM/lost" "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
 chmod +x "$RD9SHIM/tmux"
 feed d env PATH="$RD9SHIM:$RD9B:$PATH" FAKE_RD_DIR="$RD9W" XDG_STATE_HOME=$RD9S \
     "$DIR/scripts/tmux-review" -p "$RD9P" -c rd9c >/dev/null 2>&1
@@ -2572,6 +2504,8 @@ case "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P")" in
     *) bad "and --deliver got the repo path literally" "Paths are relative to $RD9ROOT." \
          "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P" | grep -a 'relative')" ;;
 esac
+is "#2954: a delivery whose first start tmux loses still comes, once" "2 starts, 1 review" \
+    "$(grep -c '' "$RD9SHIM/starts") starts, $("$TMUX_REAL" -L "$RD9" capture-pane -p -J -S - -t "$RD9P" | grep -c RD9-MARKER) review"
 is "and nothing ran" "no" \
     "$([ -e "$RD9D/MARK" ] || [ -e "$DIR/MARK" ] || [ -e MARK ] && echo yes || echo no)"
 "$TMUX_REAL" -L "$RD9" kill-server >/dev/null 2>&1
@@ -2707,7 +2641,7 @@ RDSTORE="$STATE/deliver-store-$$"
 printf '## src.go:1 (+)\n> foo\nfix this\n\n' > "$RDSTORE"
 
 # Driven from NP, a plain shell pane already inside the session -- exactly the
-# way a real popup's `tmux run-shell -b` lands inside the session it targets,
+# way a real popup's `tmux run-shell` lands inside the session it targets,
 # so a bare `tmux` call in the script resolves $TMUX to this socket with no
 # -L threaded through by hand.
 rundeliver() {
@@ -3018,13 +2952,13 @@ fi
 
 
 echo "== tmux-review: a delivery into a busy pane still archives the comment store =="
-# The mirror of the block above, now for a busy target. review_pane() chains
-# the store cleanup after --deliver inside `tmux run-shell -b`, and --deliver
+# The mirror of the block above, now for a busy target. start_deliver chains
+# the store cleanup after --deliver in one `tmux run-shell` job, and --deliver
 # runs AFTER the popup is torn down -- but deliver() no longer refuses a busy
 # pane (needs-input, running): it queues the composed review in the pane's tmux
 # buffer and arms @cockpit_review_queued, and the review-gate plugin drains that buffer
 # at the agent's next Stop. Because deliver() now reports success (rc=0) even though
-# nothing was pasted, review_pane()'s chain still runs --done: the store is
+# nothing was pasted, start_deliver's job still runs --done: the store is
 # archived into delivered.md like any other successful delivery, and only the
 # buffer -- not the store -- carries the review onward from here.
 if need_tmux "tmux-review busy-delivery queue"; then :; else
@@ -3093,13 +3027,13 @@ for i in $(seq 1 20); do
     sleep 0.1
 done
 
-# d: the loop exits 20, review_pane fires --deliver through run-shell -b, and
+# d: the loop exits 20, start_deliver runs --deliver through run-shell, and
 # deliver() queues instead of pasting. Wait for the picker's own process to go
 # away first, so the run-shell chain has actually been reached.
 "$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" d
 # Bounded poll, not a fixed wait: unlike a real refusal, a queued delivery
-# still reports success (rc=0), so review_pane()'s chain still archives the
-# store -- its removal rides the same backgrounded run-shell -b as the
+# still reports success (rc=0), so start_deliver's job still archives the
+# store -- its removal runs in the background of the same job as the
 # delivery itself.
 for i in $(seq 1 40); do [ -n "$rkstore" ] && [ -e "$rkstore" ] || break; sleep 0.1; done
 if [ -n "$rkstore" ] && [ -e "$rkstore" ]; then
@@ -4039,6 +3973,48 @@ aswcut="$aswh/.claude/projects/-w/s1.jsonl"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
     "$(asw_hand '1 7:7')"
+# #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
+# asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
+# run-shell so: takes it, exits 0 and starts nothing. The pane idle on 3 is still restarted, by one
+# run, and no edge is left.
+printf '%s\n' '#!/bin/sh' "for a; do [ \"\$a\" != run-shell ] || [ -e $(tq "$aswd/lost") ] || { : > $(tq "$aswd/lost"); exit 0; }; done" \
+    "exec $(tq "$TMUX_REAL") -L $ASW \"\$@\"" > "$aswd/lose-tmux"
+printf '%s\n' '#!/bin/sh' "echo start >> $(tq "$aswd/starts")" \
+    "export HOME=$(tq "$aswh") XDG_STATE_HOME=$(tq "$aswd/state") COCKPIT_LOG=$(tq "$aswd/log")" \
+    "export COCKPIT_CLAUDE=$(tq "$aswd/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")" \
+    "exec $(tq "$DIR/scripts/agent-state") \"\$@\"" > "$aswd/state-cmd"
+chmod +x "$aswd/lose-tmux" "$aswd/state-cmd"
+asw_mark '0 7:7'
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
+    set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
+    set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
+rm -f "$aswd/state/tmux-cockpit/accounts/3"
+aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+feed "$aswp $(( $(date +%s) / 60 * 60 ))_100_$(( $(date +%s) + 3600 ))_-_-"$'\n' \
+    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
+        TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
+        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" acct-note >/dev/null 2>&1
+until_file "$aswd/log" '*moved from 3 to main*'
+is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
+    "lost|restarted|1 start|none kept" \
+    "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start|$(
+        ls "$aswd/state/tmux-cockpit/accounts" | grep -F .due || echo none) kept"
+# #2955: the same at a turn's end. Account 3 stays closed, and a turn of the pane's claude on 3 ends
+# with the Stop hook, whose first run-shell the stub loses.
+asw_mark '0 7:7'
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
+    set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
+    set -p -t "$aswp" @panestate running >/dev/null 2>&1
+rm -f "$aswd/lost" "$aswd/starts" "$aswd/log"
+aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+feed '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}'$'\n' \
+    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
+        CLAUDE_CONFIG_DIR="$aswh/.claude-3" TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
+        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" sub-reconcile >/dev/null 2>&1
+until_file "$aswd/log" '*moved from 3 to main*'
+is "#2955: a turn's end whose first start of auto mode tmux loses still restarts the pane on a closed account, once" \
+    "lost|restarted|1 start" \
+    "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
 unset -f asw_run asw_draft asw_mark asw_kept asw_hand
 fi
@@ -5082,7 +5058,8 @@ fe_msg="cockpit: a pane name is up to 32 letters, digits, - _ or /, from a lette
 TMUX=$FETMUX "$DIR/scripts/tmux-rename" window \
     "$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{window_id}')" </dev/null >/dev/null 2>&1
 "$TMUX_REAL" -L "$FE" set -g @cockpit_rename_to "$fe_nm" >/dev/null 2>&1
-TMUX=$FETMUX "$DIR/scripts/tmux-rename" pane "$FEP" </dev/null >/dev/null 2>&1
+TMUX=$FETMUX "$DIR/scripts/tmux-rename" pane "$FEP" \
+    "$("$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}' | head -1)" </dev/null >/dev/null 2>&1
 until_cap "$FEO" o "*$fe_msg*"
 is "a name typed into Rename window or Name this pane, and its message, show it as written and run nothing (#1096)" \
    "$fe_nm|1|none" \
