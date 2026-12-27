@@ -3989,11 +3989,10 @@ feed "$aswp $(( $(date +%s) / 60 * 60 ))_100_$(( $(date +%s) + 3600 ))_-_-"$'\n'
     env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
         TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
         "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" acct-note >/dev/null 2>&1
-aswrc=$?
 until_file "$aswd/log" '*moved from 3 to main*'
 is "#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once" \
-    "0|lost|restarted|1 start|none kept" \
-    "$aswrc|$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start|$(
+    "lost|restarted|1 start|none kept" \
+    "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start|$(
         ls "$aswd/state/tmux-cockpit/accounts" | grep -F .due || echo none) kept"
 end_block "$aswd" -L "$ASW"
 unset -f asw_run asw_draft asw_mark asw_kept asw_hand

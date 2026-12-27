@@ -1220,7 +1220,7 @@ other than unset, `key` or `auto`, a read of it that tmux does not answer
 (`tmux gave no @cockpit_switch: <why>`), a `run-shell` that tmux refuses
 (`tmux started no account-auto-all for <name>: <why>`), one it does not answer in 2 s
 (`tmux did not answer run-shell in 2 s; it may still do it`), or two starts that did not come
-(`account <name> closed, but its switch did not start; the next reading tries again`), ends the
+(`account <name> closed, but its switch did not start; a later reading tries again`), ends the
 hook with exit 1 and that reason, once for each edge,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
 reading is kept (#2358), and a clock before 1970, with

@@ -3,6 +3,7 @@
 //! dot, so no reading has that name. `acct-note` writes it before the reading that closes the
 //! account, and `accounts auto-all` removes it as its run starts. tmux can lose the start between
 //! the two with no word, by its 100 ms format time limit, so only the file says whether it came.
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The least seconds between two tries of one edge.
@@ -27,6 +28,10 @@ impl Due {
             told,
             by: std::process::id(),
         }
+    }
+
+    fn text(self) -> String {
+        format!("{} {} {}\n", self.tried, u8::from(self.told), self.by)
     }
 
     /// Whether the edge may be tried again at `now`. A clock set back since does not hold it.
@@ -64,9 +69,19 @@ pub fn write(root: &Path, name: &str, due: Due) -> Result<(), String> {
     let dir = root.join(super::DIR);
     crate::store::own_leaf(&dir, crate::store::euid())?;
     let tmp = dir.join(format!(".{name}.due.{}", due.by));
-    let text = format!("{} {} {}\n", due.tried, u8::from(due.told), due.by);
+    let text = due.text();
     crate::store::replace_file(&dir, &tmp, &path(root, name), text.as_bytes())
         .map_err(|(p, e)| format!("cannot write {}: {e}", crate::store::shown(&p)))
+}
+
+/// Marks the edge `mine` as told, if it is still kept. Written into the file that is there, never as
+/// a new one: a run that takes the edge at this moment has unlinked it, and it stays gone.
+pub fn tell(root: &Path, name: &str, mine: Due) {
+    if read(root, name) == Some(mine)
+        && let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(path(root, name))
+    {
+        let _ = f.write_all(Due { told: true, ..mine }.text().as_bytes());
+    }
 }
 
 /// Removes the edge kept for `name` and gives it back: `None` when there was none, or when

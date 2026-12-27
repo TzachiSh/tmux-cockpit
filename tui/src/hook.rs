@@ -398,9 +398,7 @@ fn auto_edge(root: &std::path::Path, name: &str, mine: Due) -> Result<(), String
     if mine.told {
         return Ok(());
     }
-    if due::read(root, name) == Some(mine) {
-        due::write(root, name, Due { told: true, ..mine })?;
-    }
+    due::tell(root, name, mine);
     Err(why)
 }
 
@@ -433,7 +431,7 @@ fn auto_start(root: &std::path::Path, name: &str, mine: Due) -> Result<(), Strin
         }
     }
     Err(format!(
-        "account {name} closed, but its switch did not start; the next reading tries again"
+        "account {name} closed, but its switch did not start; a later reading tries again"
     ))
 }
 

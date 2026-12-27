@@ -606,9 +606,13 @@ The closing edge comes once, when the account closes. An idle pane the switch re
 until its next turn end. When tmux does not start the run, or the run stops on an error, the edge
 is kept in `accounts/<name>.due`, and a status line of a pane on that account tries again a minute
 or more later, while the account stays closed (#2952). The client shows the failure once for each
-edge. Two cases are not covered. A run that dies in the middle leaves the panes it had not reached,
-and if no pane on the account draws a status line again, nothing tries again. Two panes on one account can pass the closing reading at the same moment,
-and auto mode then runs twice. A pane that both runs move is restarted once: the first restart's
+edge.
+
+Two cases are not covered. A run that dies in the middle leaves the panes it had not reached, and if
+no pane on the account draws a status line again, nothing tries again.
+
+Two panes on one account can pass the closing reading at the same moment, and auto mode then runs
+twice. A pane that both runs move is restarted once: the first restart's
 tmux call unsets its `@cockpit_claude_pid`, draft mark and `@panestate`, so the second run's
 restart finds no `0` for a named claude, leaves the pane, and the log says it was not restarted. A
 move through the account mod restarts nothing, so a second one only bills the pane again.
