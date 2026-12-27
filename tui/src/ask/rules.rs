@@ -162,8 +162,11 @@ impl fmt::Display for Off {
             Off::Unreadable(w, e) => write!(f, "{w} cannot be read: {e}"),
             Off::Parse(e) => write!(f, "not a rules file: {}", crate::pick::clean(e)),
             Off::UnknownKey(k) => write!(f, "unknown key {}", crate::pick::clean(k)),
-            Off::NoAcceptedCopy => write!(f, "never accepted: run cockpit-tui ask-rules accept"),
-            Off::NotAccepted => write!(f, "changed since it was accepted: run cockpit-tui ask-rules accept"),
+            Off::NoAcceptedCopy => write!(f, "never accepted: run \"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui ask-rules accept"),
+            Off::NotAccepted => write!(
+                f,
+                "changed since it was accepted: run \"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui ask-rules accept"
+            ),
             Off::BadField(k) => write!(f, "bad {k}"),
             Off::DupId => write!(f, "duplicate id"),
             Off::UnknownPred(n) => write!(f, "unknown predicate {}", crate::pick::clean(n)),
