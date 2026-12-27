@@ -3661,7 +3661,7 @@ pub struct Extra {
     pub reads: bool,
     /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against, or why it cannot be
     /// read ([`expected`]). With `reads` it is read on that thread too, before the question (#2986).
-    pub expect: Option<fn(&Pane) -> Result<String, String>>,
+    pub expect: Option<ExpectRead>,
     /// what `expect` holds, for the note when it is empty
     pub checks: &'static str,
     /// whether the agent is offered the key at all: the footer lists it, and
@@ -3675,6 +3675,9 @@ pub struct Extra {
     /// ([`read_on_thread`]). `None` for a key that acts on one agent only.
     pub head: Option<HeadRead>,
 }
+
+/// [`Extra::expect`]'s read of an agent: the value, or why it cannot be read.
+pub type ExpectRead = fn(&Pane) -> Result<String, String>;
 
 /// #2671: [`Extra::head`]'s read: the session, its panes in list order and the opener's pane id,
 /// to the header's question and the panes a yes acts on.
@@ -4287,21 +4290,29 @@ pub fn at_once(e: &Extra, p: &Pane, expect: Option<String>) -> Exit {
 /// #2880: a confirm's question as its read on a thread gives it ([`Extra::confirm`]).
 pub type Asked = Result<Option<ConfirmAsk>, String>;
 
-/// #2986: what a row's read gives: its question, with its `.expect` value ([`expected`]) read
-/// before it, so the yes is for the claude the question is about. A header's question holds each
-/// pane's value in its targets, so it gives none here.
-pub type RowRead = Result<(Option<String>, Option<ConfirmAsk>), String>;
+/// #2986: what a confirm's read gives: its question, and the `.expect` value of a row's pane
+/// ([`expected`]), read before it, so the yes is for the claude the question is about. A header's
+/// question holds each pane's value in its targets, so it gives none here.
+pub struct KeyRead {
+    pub expect: Option<String>,
+    pub ask: Option<ConfirmAsk>,
+}
 
 /// #2986: [`Extra::reads`]'s job for `e` on `p`.
-pub fn row_read(e: &Extra, p: &Pane) -> RowRead {
+pub fn row_read(e: &Extra, p: &Pane) -> Result<KeyRead, String> {
     let expect = expected(e, p)?;
-    Ok((expect, (e.confirm)(p)?))
+    let ask = (e.confirm)(p)?;
+    Ok(KeyRead { expect, ask })
 }
 
 /// #2880: runs `job`, a confirm's reads, on a thread of its own, in one
 /// [`ReadPass`](crate::data::ReadPass), and sends what it gives, with `seq`, on `tx`. A read that
 /// never ends holds its thread alone.
-pub fn read_on_thread(seq: u64, job: impl FnOnce() -> RowRead + Send + 'static, tx: Sender<(u64, RowRead)>) {
+pub fn read_on_thread(
+    seq: u64,
+    job: impl FnOnce() -> Result<KeyRead, String> + Send + 'static,
+    tx: Sender<(u64, Result<KeyRead, String>)>,
+) {
     std::thread::spawn(move || {
         let _pass = crate::data::ReadPass::begin();
         let _ = tx.send((seq, job()));
@@ -4325,11 +4336,11 @@ pub enum Landed {
 /// waits on that read. An answer that asks nothing sends the action only while `under`, the pane
 /// the selected row holds now, is still the confirm's, as rows can move between the press and the
 /// answer. `Err` closes it with the refusal as the note.
-pub fn land(c: &mut Option<Confirm>, seq: u64, got: RowRead, under: Option<&str>) -> Landed {
+pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, under: Option<&str>) -> Landed {
     let Some(o) = c.as_mut().filter(|o| o.reading.as_ref().is_some_and(|r| r.seq == seq)) else {
         return Landed::Dropped;
     };
-    let got = got.map(|(expect, ask)| {
+    let got = got.map(|KeyRead { expect, ask }| {
         if expect.is_some() {
             o.targets.iter_mut().for_each(|t| t.expect.clone_from(&expect));
         }
@@ -5307,7 +5318,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let mut confirm: Option<Confirm> = None;
     // #2880: the answers to confirms' reads, the last read's number, whether a read runs, and
     // whether CHECKING has been drawn for the open one
-    let (read_tx, read_rx) = mpsc::channel::<(u64, RowRead)>();
+    let (read_tx, read_rx) = mpsc::channel::<(u64, Result<KeyRead, String>)>();
     let (mut read_seq, mut read_runs, mut checking_drawn) = (0u64, false, false);
     let area = |s: ratatui::layout::Size| Rect::new(0, 0, s.width, s.height);
 
@@ -5742,7 +5753,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 (read_runs, checking_drawn) = (true, false);
                 confirm = Some(Confirm::header_reading(e, s, read_seq, Instant::now()));
                 let (s, opener) = (s.clone(), active.clone());
-                read_on_thread(read_seq, move || head(&s, ps, &opener).map(|ask| (None, ask)), read_tx.clone());
+                read_on_thread(
+                    read_seq,
+                    move || head(&s, ps, &opener).map(|ask| KeyRead { expect: None, ask }),
+                    read_tx.clone(),
+                );
                 continue;
             }
             (Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
