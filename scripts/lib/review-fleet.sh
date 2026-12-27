@@ -13,7 +13,7 @@
 # asks again. One case breaks that: tmux ends a client that stalls over 10 s with status 0 and its
 # output unsent (3.8 server-client.c:2373), so the job ran and a second one starts. That one finds
 # the store archived and says so, or pastes again if the first is still on its way. A tmux that
-# fails tells nothing, so it is not asked again.
+# fails tells nothing, so it is not asked again. start_job in tui/src/data.rs is the board's copy.
 start_deliver() {             # <pane> <store> <dir>
     local pane=$1 store=$2 job said rc
     # The store goes only when --deliver succeeds: a refusal comes after the

@@ -2641,7 +2641,7 @@ RDSTORE="$STATE/deliver-store-$$"
 printf '## src.go:1 (+)\n> foo\nfix this\n\n' > "$RDSTORE"
 
 # Driven from NP, a plain shell pane already inside the session -- exactly the
-# way a real popup's `tmux run-shell -b` lands inside the session it targets,
+# way a real popup's `tmux run-shell` lands inside the session it targets,
 # so a bare `tmux` call in the script resolves $TMUX to this socket with no
 # -L threaded through by hand.
 rundeliver() {
@@ -2958,7 +2958,7 @@ echo "== tmux-review: a delivery into a busy pane still archives the comment sto
 # pane (needs-input, running): it queues the composed review in the pane's tmux
 # buffer and arms @cockpit_review_queued, and the review-gate plugin drains that buffer
 # at the agent's next Stop. Because deliver() now reports success (rc=0) even though
-# nothing was pasted, review_pane()'s chain still runs --done: the store is
+# nothing was pasted, start_deliver's job still runs --done: the store is
 # archived into delivered.md like any other successful delivery, and only the
 # buffer -- not the store -- carries the review onward from here.
 if need_tmux "tmux-review busy-delivery queue"; then :; else
@@ -3977,7 +3977,7 @@ is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how 
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
 # run-shell so: takes it, exits 0 and starts nothing. The pane idle on 3 is still restarted, by one
 # run, and no edge is left.
-printf '%s\n' '#!/bin/sh' "case \" \$* \" in *' run-shell '*) [ -e $(tq "$aswd/lost") ] || { : > $(tq "$aswd/lost"); exit 0; } ;; esac" \
+printf '%s\n' '#!/bin/sh' "for a; do [ \"\$a\" != run-shell ] || [ -e $(tq "$aswd/lost") ] || { : > $(tq "$aswd/lost"); exit 0; }; done" \
     "exec $(tq "$TMUX_REAL") -L $ASW \"\$@\"" > "$aswd/lose-tmux"
 printf '%s\n' '#!/bin/sh' "echo start >> $(tq "$aswd/starts")" \
     "export HOME=$(tq "$aswh") XDG_STATE_HOME=$(tq "$aswd/state") COCKPIT_LOG=$(tq "$aswd/log")" \
@@ -3999,6 +3999,22 @@ is "#2952: an account's closing switch whose first start tmux loses still restar
     "lost|restarted|1 start|none kept" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start|$(
         ls "$aswd/state/tmux-cockpit/accounts" | grep -F .due || echo none) kept"
+# #2955: the same at a turn's end. Account 3 stays closed, and a turn of the pane's claude on 3 ends
+# with the Stop hook, whose first run-shell the stub loses.
+asw_mark '0 7:7'
+"$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
+    set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
+    set -p -t "$aswp" @panestate running >/dev/null 2>&1
+rm -f "$aswd/lost" "$aswd/starts" "$aswd/log"
+aswwas=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+feed '{"hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}'$'\n' \
+    env HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_TMUX="$aswd/lose-tmux" \
+        CLAUDE_CONFIG_DIR="$aswh/.claude-3" TMUX="$SOCKDIR/$ASW,0,0" TMUX_PANE="$aswp" \
+        "$COCKPIT_TUI_BIN" hook --abi "$("$COCKPIT_TUI_BIN" hook --abi)" sub-reconcile >/dev/null 2>&1
+until_file "$aswd/log" '*moved from 3 to main*'
+is "#2955: a turn's end whose first start of auto mode tmux loses still restarts the pane on a closed account, once" \
+    "lost|restarted|1 start" \
+    "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
 unset -f asw_run asw_draft asw_mark asw_kept asw_hand
 fi
@@ -5042,7 +5058,8 @@ fe_msg="cockpit: a pane name is up to 32 letters, digits, - _ or /, from a lette
 TMUX=$FETMUX "$DIR/scripts/tmux-rename" window \
     "$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{window_id}')" </dev/null >/dev/null 2>&1
 "$TMUX_REAL" -L "$FE" set -g @cockpit_rename_to "$fe_nm" >/dev/null 2>&1
-TMUX=$FETMUX "$DIR/scripts/tmux-rename" pane "$FEP" </dev/null >/dev/null 2>&1
+TMUX=$FETMUX "$DIR/scripts/tmux-rename" pane "$FEP" \
+    "$("$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}' | head -1)" </dev/null >/dev/null 2>&1
 until_cap "$FEO" o "*$fe_msg*"
 is "a name typed into Rename window or Name this pane, and its message, show it as written and run nothing (#1096)" \
    "$fe_nm|1|none" \
