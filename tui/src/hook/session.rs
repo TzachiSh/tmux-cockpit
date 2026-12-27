@@ -28,6 +28,8 @@ pub struct Seen {
     /// `cwd` is the folder claude was started in, where `claude --resume` found the session.
     /// `compact` runs in a claude that started before it, whose folder may have moved since.
     pub launch: bool,
+    /// The payload is a SessionStart, of any `source`.
+    pub start: bool,
     /// #2290: on a SessionStart, and at any event that gives the pane a new id (#2969), the claude
     /// process the hook runs under ([`claude_of`]), which [`calls`] writes as `@cockpit_claude_pid`,
     /// or `Some(None)` for none, which unsets it. `None` for any other event, which leaves the
@@ -73,6 +75,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
         dir,
         tp,
         launch,
+        start: matches!(ev.body, Body::SessionStart(_)),
         claude: None,
     }
 }
@@ -171,7 +174,10 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   one that `fg` brought back in front of another, whose id is new to the pane (#2969): the account mod's bill, its
 ///   file, its mark and what it said ([`crate::data::BILL`]) dropped, as they were written for the
 ///   claude before, but for a loaded mark that names the claude starting (#2646): its mod may
-///   write that mark before this SessionStart runs, and it is that claude's own. Then
+///   write that mark before this SessionStart runs, and it is that claude's own. At a prompt or a
+///   Stop a loaded mark stays whichever claude it names (#2969): the one behind still runs, its mod
+///   writes the mark once a session, and `switch_way` compares it with the claude in front. The bill
+///   itself goes, as nothing says that this claude has the mod. Then
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
@@ -228,9 +234,10 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
         c.push(set("@cockpit_session", sid.clone()));
     }
     if let Some(claude) = seen.claude.as_ref().filter(|p| p.as_deref() != Some(had.pid.as_str())) {
-        let own = claude.is_some() && crate::data::loaded_claude(&had.mark) == claude.as_deref();
+        let loaded = crate::data::loaded_claude(&had.mark);
+        let keep = loaded.is_some() && (!seen.start || loaded == claude.as_deref());
         for o in crate::data::BILL {
-            if own && o == crate::data::BILL_MOD {
+            if keep && o == crate::data::BILL_MOD {
                 continue;
             }
             c.push(unset(o));
@@ -337,6 +344,7 @@ mod tests {
         };
         let with = |claude| Seen {
             sid: Some(ID.into()),
+            start: true,
             claude,
             ..Seen::default()
         };
@@ -362,6 +370,17 @@ mod tests {
             "the same claude"
         );
         assert!(calls("%1", &with(None), &h("4343:1"), true, &name).is_empty(), "no SessionStart");
+        // #2969: a prompt's hook of this claude, back in front of 4343 that still runs, whose mod
+        // writes its loaded mark once a session, keeps that mark, and a SessionStart drops it
+        for (start, kept) in [(false, true), (true, false)] {
+            let seen = Seen { start, ..with(me.clone()) };
+            let had = Had {
+                mark: "loaded 4343:1".into(),
+                ..h("4343:1")
+            };
+            let mark = "set-option -pu -t %1 @cockpit_bill_mod".to_string();
+            assert_eq!(!argv(&calls("%1", &seen, &had, true, &name)).contains(&mark), kept, "start {start}");
+        }
         // #2671: the restart mark goes at a SessionStart whatever process it names
         for named in [true, false] {
             let marked = Had {

@@ -3317,7 +3317,8 @@ enum TreeClaude {
     Guess(String),
     /// the pane's agent is not Claude Code, or it runs none
     None,
-    /// several agents side by side, and why it cannot tell which is in front
+    /// why it cannot tell: the tree cannot be read, or which of several agents side by side is in
+    /// front
     CannotTell(&'static str),
 }
 
@@ -3337,6 +3338,8 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
     }
     let claude = |i: usize| agentid::claude_cmd(agents[i].0).then(|| agents[i].1[0].clone());
     let found = match agents.len() {
+        // the pane's own process with no name: neither /proc nor ps could be read
+        0 if procs.first().is_none_or(|(_, c)| c.is_empty()) => return TreeClaude::CannotTell("its process tree cannot be read"),
         0 => return TreeClaude::None,
         1 => claude(0).map(TreeClaude::One),
         _ => match front_of(pane_pid, &procs, &agents) {
@@ -4216,6 +4219,8 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                 let runs = |(pid, _): (&str, &str)| agents::proc_mark(&root, pid).as_deref() == Some(named.as_str());
                 Ok(agents::proc_mark(&root, &pid).as_deref() == Some(named.as_str()) || !agents::split_key(&named).is_some_and(runs))
             }
+            // a claude under another process name, that tmux names by its argv, as `exec -a claude`
+            // starts one
             TreeClaude::None => Ok(true),
             TreeClaude::Guess(_) => Err(NONE_IN_FRONT),
             TreeClaude::CannotTell(why) => Err(why),

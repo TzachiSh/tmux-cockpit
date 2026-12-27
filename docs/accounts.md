@@ -399,7 +399,8 @@ fires no `SessionEnd`, so the next claude's `SessionStart` unsets them (#2290). 
 writes `@cockpit_claude_pid` at a `SessionStart` from Claude Code's `CLAUDE_PID` and that
 process's start time, and a `SessionStart` of another process, or one that names none, drops the
 bill and the marks first. So does a prompt in another claude of the same shell that `fg` brought back
-in front, as it gives the pane its own session id (#2969). It keeps a `loaded` mark that names the process starting (#2646), since
+in front, as it gives the pane its own session id (#2969). That prompt keeps the `loaded` mark of the
+other claude, which still runs, so once back in front it still switches through the mod. It keeps a `loaded` mark that names the process starting (#2646), since
 that claude's mod may write it before the hook runs. A `/clear`, `/resume` or compact keeps the
 process, and the bill holds. Once the bill is gone, the tile and auto mode go by the pane's login
 account, and `acct-note` files the status line's reading under it again, where a pane with a bill

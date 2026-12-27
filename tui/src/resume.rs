@@ -332,8 +332,8 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         return Err(format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}").into());
     }
     let refused = |why: &str| format!("{pane} was not restarted: {why}");
-    // the session the pane's hooks recorded is its claude's only while that claude is the one its
-    // SessionStart named: a claude started with its hooks off writes neither, and a restart would
+    // the session the pane's hooks recorded is its claude's only while that claude is the one they
+    // named: a claude started with its hooks off writes neither, and a restart would
     // end it to resume another conversation
     let claude = crate::layout::pane_read("restart read", pane, "#{@cockpit_claude_pid}")
         .map_err(|said| refused(&format!("tmux did not say which claude it runs: {said}")))?
