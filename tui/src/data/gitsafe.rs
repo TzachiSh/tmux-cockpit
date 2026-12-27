@@ -246,7 +246,7 @@ pub(crate) fn in_no_repo(dir: &str, code: Option<i32>) -> bool {
 /// empty entry the later ones are taken as written, as git(1) says. The walk never goes up into
 /// a ceiling. Each gap but the bare repo that [`in_no_repo`] names errs toward `true`, a repo git
 /// cannot read, as the shell's does.
-fn git_entry_above(dir: &str) -> bool {
+pub(crate) fn git_entry_above(dir: &str) -> bool {
     let mut d = match std::fs::canonicalize(dir) {
         Ok(d) if d.join(".").is_dir() => d,
         _ => return true,

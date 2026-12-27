@@ -9,11 +9,12 @@ const US: char = '\u{1f}';
 /// a separator inside a name cannot shift the fields before it. An agent is a
 /// pane whose command's basename is in `@cockpit_agents_glob`, the test agent-state
 /// uses (#840: `./claude` is `claude`):
-/// a stale `@panestate` on a shell is not believed. `@panestate_since` (#225) is
+/// a stale `@panestate` on a shell is not believed, nor one of a claude behind the agent in front,
+/// but for its question (`@cockpit_pstate`, #3009). `@panestate_since` (#225) is
 /// the epoch second a pane entered needs-input, written by agent-state alone.
 fn format() -> String {
     let agent = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
-    let msg = concat!("#{?#{@panestate_msg},", super::clean_option!("@panestate_msg"), ",}");
+    let msg = concat!("#{?#{@panestate_msg},", super::clean_option!("E:@cockpit_ask"), ",}");
     [
         "#{session_id}",
         "#{session_attached}",
@@ -23,7 +24,7 @@ fn format() -> String {
         "#{pane_id}",
         super::PANE_PID,
         agent,
-        "#{@panestate}",
+        "#{E:@cockpit_pstate}",
         msg,
         // a separator in a hand-set value must not shift the name fields after it
         "#{s/\u{1f}//:#{@panestate_since}}",

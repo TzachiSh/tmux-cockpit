@@ -197,11 +197,19 @@ the last part of the pane's current path. A linked worktree shows its own folder
 name, not its main checkout's. The hook publishes it when the agent moves or a
 session starts, and `agent-state dir` when a folder is set by hand ([review.md](review.md)).
 The border, the board and the agents popup show the same name: the board reads the
-tab's own format, `@cockpit_agent_name`, which holds the order once. The tab counts a
+tab's own format, `@cockpit_agent_name`, which holds the order once. With another agent in
+front of the claude the name speaks of, the tab and the border show the folder's name instead
+(`@cockpit_front_name`). The tab counts a
 pane as an agent's by `@cockpit_is_agent`, its command against the agent list, and
 the board by its own test, which also counts `@panestate` and the process tree. So a
 crashed agent whose pane keeps its state, or one behind a wrapper the list misses,
 shows its window name on the tab and its agent name on the board.
+
+With another agent in front than the claude whose hooks wrote the pane's state, as a codex started
+after ^Z, the bar, the agents popup and the session picker show none of that state, its title or its
+gauge (`@cockpit_lent`, #3009). A claude that waits for an answer behind it still shows, as
+`▲ claude: <its ask>`. A tab's glyph and the counts follow at the next hook write or window event, as
+tmux tells no hook that a pane's command changed. Behind a shell the bar shows nothing of a claude.
 
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most
