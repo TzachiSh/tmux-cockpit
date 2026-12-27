@@ -4123,9 +4123,8 @@ pub fn is_agent(pane: &str) -> bool {
 /// `#{pane_id}`, when `pane` answered for itself: what follows its first `\037`, empty when there
 /// is none. `None` when another pane or none answered: tmux takes `-t` quietly there, so a pane
 /// that is not there answers an empty line and exit 0, not an error. The reads that test the
-/// answer's own id call it (#1769), `cockpit-panel` asks through `cockpit-tui label`, and
-/// lib/workdir.sh through `cockpit-tui workdir` (#2467). The info screen tests only that the id is
-/// not empty (#2126).
+/// answer's own id call it (#1769), and lib/workdir.sh asks through `cockpit-tui workdir` (#2467).
+/// The info screen tests only that the id is not empty (#2126).
 pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
     let said = said.strip_suffix('\n').unwrap_or(said);
     let (id, rest) = said.split_once(SEP).unwrap_or((said, ""));
