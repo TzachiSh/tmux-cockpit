@@ -6,7 +6,7 @@
 //! one diff scan per folder, so a slow repo holds up no other (#2363), and its
 //! repo and branch land before its counts.
 use super::branches::head_line;
-use super::gitsafe::{BRANCH, Head, NoStat, NotRun, OnBranch, PROBE_WAIT, Stat, branch_said, head, is_sha, run_by, tree_stat};
+use super::gitsafe::{BRANCH, Head, NoStat, NotRun, OnBranch, PROBE_WAIT, Stat, branch_said, head, in_no_repo, is_sha, run_by, tree_stat};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
@@ -225,9 +225,9 @@ where
 /// [`Located::Unresolved`] when the git dir or the common dir does not resolve
 /// ([`real`]), as the repo and the worktree are not known then (#2094), when
 /// rev-parse answered but [`parse`] refused the answer's shape: the fields are
-/// not known then either (#2328), and when [`head_at`] cannot read HEAD.
-/// [`Located::NoRepo`] for a relative path, or outside a repo, where rev-parse
-/// prints nothing. [`Located::TimedOut`] when rev-parse and [`head_at`]'s git run
+/// not known then either (#2328), when [`head_at`] cannot read HEAD, and in a
+/// repo git refuses or cannot read (#2662). [`Located::NoRepo`] for a relative
+/// path, or in no repo ([`in_no_repo`]). [`Located::TimedOut`] when rev-parse and [`head_at`]'s git run
 /// past [`PROBE_WAIT`] (#2367), [`Located::WaitFailed`] when the wait for either
 /// failed (#2459).
 pub(crate) fn probe(p: &str) -> Located {
@@ -245,10 +245,14 @@ fn located(p: &str, end: Instant) -> Result<Located, NotRun> {
         return Ok(Located::NoRepo);
     }
     let args = ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
-    let (_, out) = run_by(p, &[], None, &args, end)?;
+    let (code, out) = run_by(p, &[], None, &args, end)?;
     let out = String::from_utf8_lossy(&out);
     let Some([root, gd, common]) = parse(&out) else {
-        return Ok(if out.is_empty() { Located::NoRepo } else { Located::Unresolved });
+        return Ok(if in_no_repo(p, code) {
+            Located::NoRepo
+        } else {
+            Located::Unresolved
+        });
     };
     let Some((git_dir, common)) = real(p, &gd).zip(real(p, &common)) else {
         return Ok(Located::Unresolved);

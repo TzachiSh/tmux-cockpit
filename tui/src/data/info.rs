@@ -2,7 +2,7 @@
 //! git root and the review base are ports of tmux-review's `git_root` and
 //! `review_base`, so the screen and `prefix r` name the same tree and base, and say a git
 //! read that failed where tmux-review does (#2572).
-use super::gitsafe::{Head, NotRun, PROBE_WAIT, SCAN_WAIT, git_entry_above, head, run_by, timed_out};
+use super::gitsafe::{Head, NotRun, PROBE_WAIT, SCAN_WAIT, head, in_no_repo, run_by, timed_out};
 use super::workdir::Source;
 use crate::pick::clean;
 use std::path::PathBuf;
@@ -86,7 +86,7 @@ pub enum GitRoot {
     /// the worktree's top, or the dir itself where git printed nothing, as the shell's
     /// `${root:-$dir}`
     Root(String),
-    /// git's 128 with no `.git` on the walk up (gitsafe's `git_entry_above`): in no repo
+    /// git's 128 with no `.git` on the walk up (gitsafe's `in_no_repo`)
     NotRepo,
     /// any other end: another exit, a signal, a git that never started, or a 128 with a `.git`
     /// above, a repo git refuses or cannot read
@@ -117,7 +117,7 @@ pub fn git_root(dir: &str) -> Result<GitRoot, NotRun> {
             let out = out.trim_end_matches('\n');
             GitRoot::Root(if out.is_empty() { dir.to_string() } else { out.to_string() })
         }
-        Some(128) if !git_entry_above(dir) => GitRoot::NotRepo,
+        code if in_no_repo(dir, code) => GitRoot::NotRepo,
         _ => GitRoot::CannotTell,
     })
 }

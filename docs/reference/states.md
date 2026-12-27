@@ -1564,7 +1564,7 @@ whole listing read again, up to three times, and a listing cut at each read is r
 branch is what `git symbolic-ref --quiet --short HEAD` prints in the folder, git run in C and
 without `GIT_DIR` or the other variables that point it at another repository (#475, #683). A
 detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
-repository, exit 128 with a line that opens with `fatal: not a git repository`, prints `(no repo)`.
+repository, exit 128 with no `.git` in it or in a folder above it, prints `(no repo)` (#2662).
 The exit code decides, so a trace variable that writes on stderr changes neither. A folder that is
 not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
 holds no space, so no branch prints as one of these. Any other git failure prints `(git failed)`,
