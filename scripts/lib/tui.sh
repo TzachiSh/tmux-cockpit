@@ -92,13 +92,14 @@ tui_state() {
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and no test compares the two: change both together. A binary with no
 # `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 10 since hook_run hands session's stdout
+# number, refuses every hook verb the scripts move to it. 11 since acct-note keeps an account's
+# closing edge in accounts/<name>.due (#2952), 10 before it since hook_run hands session's stdout
 # on too, the start note of a resume or a /clear (#2672), 9 before it since hook_run hands
 # sub-reconcile's stdout on to its caller, the one line of hook JSON a plugin plans (#2112), 8
 # before it since sub-idle writes TeammateIdle's wake through the pane-state plugin, in place of
 # agent-state's wake, gone (#2112), 7 before it since Stop's session id moved from review-gate's
 # session-id, gone, into the session plugin under sub-reconcile (#2112).
-HOOK_ABI=10
+HOOK_ABI=11
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI within TUI_BOUND seconds, 1
 # for any other answer or a failed call, 3 for no answer within the bound, which timeout ends with
 # 124, and 4 with no timeout on PATH, which bound gives as 125: tui_check's codes for those two.
@@ -158,7 +159,7 @@ pinned_fields() {
 # that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
 # err_line makes that line's control characters spaces, so it stays one line. Every exit from a
 # binary tui_state refuses gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
-# TUI_MIN (0.6.0 to 0.8.3 on ABI 10), which tui-fetch replaces, for one that is missing or whose
+# TUI_MIN (0.6.0 to 0.8.3 on ABI 11), which tui-fetch replaces, for one that is missing or whose
 # --version fails, and for one not asked with no timeout on PATH (#2154). Each check reads
 # tui_state, so a refusal asks --version once, whichever checks it reaches (#2155). No tmux call
 # otherwise. The verb runs with COCKPIT_LOG set to the log lib/hook.sh's hook_log names, so its

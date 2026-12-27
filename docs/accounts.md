@@ -468,7 +468,8 @@ the log, and nothing moves.
 
 A pane that is already idle when its account closes has no turn end to wait for. Auto mode moves
 it at the closing edge: when a pane's status line passes a reading that closes its account, and
-the reading kept before it did not, tmux runs `cockpit-tui accounts auto-all <account>`. That takes
+the reading kept before it did not, tmux runs `cockpit-tui accounts auto-all <account>`. The status
+line waits for that run to start, 1 s at most. The run takes
 each pane the board names that account for through the same move: an idle one moves, and the
 switch refuses a busy one, whose own turn end moves it later. An account's first reading counts as
 an edge when it already closes the account, as the board has just learned it is closed. The run
@@ -602,8 +603,16 @@ The hook writes no state on that `Stop`, so the turn has not ended for it (#1561
 tried again at the turn end after the task's end wakes the session.
 
 The closing edge comes once, when the account closes. An idle pane the switch refuses then stays
-until its next turn end. Two panes on one account can pass the closing reading at the same moment,
-and auto mode then runs twice. A pane that both runs move is restarted once: the first restart's
+until its next turn end. When tmux does not start the run, or the run stops on an error, the edge
+is kept in `accounts/<name>.due`, and a status line of a pane on that account tries again a minute
+or more later, while the account stays closed (#2952). The client shows the failure once for each
+edge.
+
+Two cases are not covered. A run that dies in the middle leaves the panes it had not reached, and if
+no pane on the account draws a status line again, nothing tries again.
+
+Two panes on one account can pass the closing reading at the same moment, and auto mode then runs
+twice. A pane that both runs move is restarted once: the first restart's
 tmux call unsets its `@cockpit_claude_pid`, draft mark and `@panestate`, so the second run's
 restart finds no `0` for a named claude, leaves the pane, and the log says it was not restarted. A
 move through the account mod restarts nothing, so a second one only bills the pane again.
