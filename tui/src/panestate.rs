@@ -624,26 +624,26 @@ pub fn ended_unset(pane: &str) -> String {
         + &held_unset(pane)
 }
 
-/// #3064: the test and the body that take an agent's name off `pane` with the claude that ends: only
-/// while the mark ([`BY`](crate::name::BY)) is one of `who`, so a name the user typed stays, and so does
-/// one a restart kept for the claude it resumes.
-fn role_drop(pane: &str, who: &[String]) -> (String, String) {
-    let by = crate::name::BY;
-    let is = who
-        .iter()
-        .fold("0".to_string(), |t, m| format!("#{{||:{t},#{{==:#{{{by}}},{m}}}}}"));
-    (
-        format!("#{{&&:#{{{by}}},{is}}}"),
-        crate::data::twice_q(pane, &[(crate::data::ROLE, None), (by, None)]).join(" "),
-    )
+/// #3064: the test and the body that take each thing an agent set ([`OWNED`](crate::name::OWNED), its
+/// name and its description) off `pane` with the claude that ends: only while its mark is one of
+/// `who`, so a name the user typed stays, and so does what a restart kept for the claude it resumes.
+fn own_drop(pane: &str, who: &[String]) -> [(String, String); 2] {
+    crate::name::OWNED.map(|(by, set)| {
+        let is = who
+            .iter()
+            .fold("0".to_string(), |t, m| format!("#{{||:{t},#{{==:#{{{by}}},{m}}}}}"));
+        let off: Vec<_> = set.iter().chain([&by]).map(|o| (*o, None)).collect();
+        (format!("#{{&&:#{{{by}}},{is}}}"), crate::data::twice_q(pane, &off).join(" "))
+    })
 }
 
 /// The clauses that end the state of a pane whose claude is gone ([`Req::Gone`], [`Req::Left`]):
-/// off's, an ended session's, its name, and the claude's.
+/// off's, an ended session's, what the claude set, and the claude's.
 fn named_unset(pane: &str) -> String {
     // ahead of the claude's own unset, whose value it reads
-    let (when, drop) = role_drop(pane, &["#{@cockpit_claude_pid}".into()]);
-    let role = format!(" ; if -F -t {pane} '{when}' {{ {drop} }}");
+    let role = own_drop(pane, &["#{@cockpit_claude_pid}".into()])
+        .map(|(when, drop)| format!(" ; if -F -t {pane} '{when}' {{ {drop} }}"))
+        .concat();
     let named = ["@cockpit_claude_pid", "@cockpit_agent_cmd"].map(|o| format!(" ; set-option -pqu -t {pane} {o}"));
     off_unset(pane) + &ended_unset(pane) + &role + &named.concat()
 }
@@ -666,7 +666,7 @@ fn held_unset(pane: &str) -> String {
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod. Its draft
 /// mark goes too (#2673): a `0` left behind would let auto mode restart a new claude without the
-/// mod while it holds text a restart would lose. An agent's name goes with the claude that set it,
+/// mod while it holds text a restart would lose. An agent's name and description go with the claude that set them,
 /// `me`, the mark of the one that ends (#3064).
 fn end_part(pane: &str, end: &End, me: Option<&str>) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
@@ -693,8 +693,9 @@ fn end_part(pane: &str, end: &End, me: Option<&str>) -> Vec<String> {
     };
     // by the ending claude's own mark: after a restart the pane can hold the next claude's already
     let who = me.map(|m| vec![m.to_string(), format!("{SANDBOX}{m}")]).unwrap_or_default();
-    let (when, drop) = role_drop(pane, &who);
-    c.extend(["if-shell", "-F", "-t", pane, &when, &drop, ";"].map(String::from));
+    for (when, drop) in own_drop(pane, &who) {
+        c.extend(["if-shell", "-F", "-t", pane, &when, &drop, ";"].map(String::from));
+    }
     for o in ["@cockpit_cwd", "@cockpit_dir_before", "@cockpit_claude_pid", "@cockpit_agent_cmd"]
         .into_iter()
         .chain(crate::data::MOD_RECORD)

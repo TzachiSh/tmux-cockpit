@@ -193,7 +193,11 @@ tabs all reading `claude`:
  Color scheme for code … ●     Openvpn setup with voi… ○     build ○
 ```
 
-An agent with no session name yet shows its **folder's name**: `@cockpit_folder`,
+A Claude that described its work with `cockpit-msg name` (#3064) shows that text, `@cockpit_desc`, in
+place of the session's name, after the pane's name
+([reference/states.md](reference/states.md#a-pane-an-agent-named)).
+
+An agent with neither shows its **folder's name**: `@cockpit_folder`,
 which the session hook publishes from the folder `cockpit-tui workdir` names, else
 the last part of the pane's current path. A linked worktree shows its own folder's
 name, not its main checkout's. The hook publishes it when the agent moves or a

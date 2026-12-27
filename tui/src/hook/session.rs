@@ -9,8 +9,8 @@
 //! only in a tmux pane, with TMUX set too ([`super::env::Env::tmux_pane`], #2069). A nested
 //! claude's hook never gets here: the hook's gate stops it first (#1750, #1992).
 use super::event::{Body, HookEvent};
-use crate::data::{RESTARTED, ROLE, SANDBOXED};
-use crate::name::{BY, KEPT, Named};
+use crate::data::{RESTARTED, SANDBOXED};
+use crate::name::{KEPT, Named, OWNED};
 use std::path::Path;
 
 /// What the hook takes from a payload, each value checked.
@@ -102,7 +102,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 /// First after the id, the pane's process, the server's, the pane's command and the stored one
 /// (#3009). tmux leaves no control character in a command, so the stored one has none either.
-pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}";
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_role_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_by}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_desc_branch}}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -128,18 +128,26 @@ pub struct Had {
     pub rec: bool,
     /// #3043: [`SANDBOXED`] as it is, empty when unset.
     pub trace: String,
-    /// #3064: the pane's name and its mark ([`BY`]), each empty when unset.
+    /// #3064: the pane's name and its mark ([`BY`](crate::name::BY)), each empty when unset.
     pub role: String,
     pub role_by: String,
+    /// #3064: the description, its mark ([`DESC_BY`](crate::name::DESC_BY)) and the mark of its branch.
+    pub desc: String,
+    pub desc_by: String,
+    pub desc_branch: String,
 }
 
 /// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
 /// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
-/// hand-set folder may hold any byte. The last two are the pane's name and its mark, then comes
+/// hand-set folder may hold any byte. The last five are the pane's name and its mark, and its
+/// description, that one's mark and its branch, then comes
 /// [`SANDBOXED`], the one before it 1 when the record is, and the one before that 1 when [`RESTARTED`] names the pane's process,
 /// 2 when it names another, and 0 when it is unset.
 pub fn had(out: &str, pane: &str) -> Option<Had> {
     let rest = crate::data::pane_answer(pane, out)?;
+    let (rest, desc_branch) = rest.rsplit_once('\u{1f}')?;
+    let (rest, desc_by) = rest.rsplit_once('\u{1f}')?;
+    let (rest, desc) = rest.rsplit_once('\u{1f}')?;
     let (rest, role_by) = rest.rsplit_once('\u{1f}')?;
     let (rest, role) = rest.rsplit_once('\u{1f}')?;
     let (rest, trace) = rest.rsplit_once('\u{1f}')?;
@@ -174,30 +182,54 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         trace: trace.into(),
         role: role.into(),
         role_by: role_by.into(),
+        desc: desc.into(),
+        desc_by: desc_by.into(),
+        desc_branch: desc_branch.into(),
     })
 }
 
-/// #3064: whose name the pane holds once [`calls`] are made for `seen`. An agent's name goes when
-/// another claude than the one that set it is the pane's, but for a [`KEPT`] one, which the claude
-/// that resumes takes over.
+/// #3064: whether what an agent set stays on the pane once [`calls`] are made for `seen`, `by` its
+/// mark. It goes when another claude than the one that set it is the pane's, but for a [`KEPT`] one,
+/// which the claude that resumes takes over.
+fn stays(seen: &Seen, by: &str) -> bool {
+    match &seen.claude {
+        Some(c) if c.as_deref() != Some(by) => seen.resumed && by == KEPT && c.is_some(),
+        _ => true,
+    }
+}
+
+/// #3064: whose name the pane holds once [`calls`] are made for `seen` ([`stays`]).
 pub fn named(seen: &Seen, had: &Had) -> Named {
     if had.role.is_empty() {
         Named::No
     } else if had.role_by.is_empty() {
         Named::User(had.role.clone())
-    } else if let Some(c) = &seen.claude
-        && c.as_deref() != Some(had.role_by.as_str())
-        && !takes(seen, had)
-    {
+    } else if !stays(seen, &had.role_by) {
         Named::No
     } else {
         Named::Agent(had.role.clone())
     }
 }
 
-/// Whether the claude `seen` names takes over the pane's [`KEPT`] name.
-fn takes(seen: &Seen, had: &Had) -> bool {
-    seen.resumed && had.role_by == KEPT && matches!(seen.claude, Some(Some(_)))
+/// #3064: the pane's description once [`calls`] are made for `seen`, by its rule
+/// ([`described`](crate::name::described)), as a hand can set the option. None with no mark, too.
+pub fn desc(seen: &Seen, had: &Had) -> Option<String> {
+    let kept = !had.desc_by.is_empty() && stays(seen, &had.desc_by);
+    kept.then(|| crate::name::described(&had.desc).ok()).flatten()
+}
+
+/// #3064: the marks of the branch the pane's description was written on and of the one its folder is on
+/// now, when both are known and differ. The folder is the hook's when it moved, else the one the pane's
+/// two options name.
+pub fn moved(seen: &Seen, had: &Had) -> Option<(String, String)> {
+    use crate::data::workdir::{Candidates, choose};
+    let was = Some(&had.desc_branch).filter(|m| m.len() == 16 && m.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let dir = match &seen.dir {
+        Some(d) if *d != had.seen => d.clone(),
+        _ => choose(&Candidates::from_options(&had.was, &had.seen)).dir,
+    };
+    let now = crate::name::branch_mark(&dir)?;
+    (now != *was).then(|| (was.clone(), now))
 }
 
 /// The folder a @cockpit_dir_before record names, read by the form [`calls`] writes (#323, #2112):
@@ -240,8 +272,8 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
 /// - [`SANDBOXED`] (#3043) as `seen.trace` has it, unset for an empty one, when that changes it.
-/// - An agent's name of the pane goes with its mark ([`BY`]), or its mark becomes this claude,
-///   by [`named`]'s rule (#3064).
+/// - An agent's name of the pane goes with its mark ([`BY`](crate::name::BY)), or its mark becomes this claude,
+///   by [`stays`]' rule, and so do its description and that one's mark ([`DESC_BY`](crate::name::DESC_BY), #3064).
 /// - @cockpit_agent_cmd (#3009), when `seen.cmd` names another than the stored one.
 /// - When the hook names its claude (`seen.claude`), the unset of
 ///   [`RESTARTED`] when it is set, whatever process it names (#2671): the session plugin's note has read it, and it is read
@@ -311,10 +343,11 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     if let Some(t) = seen.trace.filter(|t| *t != had.trace) {
         c.push(if t.is_empty() { unset(SANDBOXED) } else { set(SANDBOXED, t.into()) });
     }
-    if !had.role_by.is_empty() {
-        match (named(seen, had), &seen.claude) {
-            (Named::No, _) => c.extend([unset(ROLE), unset(BY)]),
-            (_, Some(Some(me))) if *me != had.role_by => c.push(set(BY, me.clone())),
+    for ((by, set_with), mark) in OWNED.into_iter().zip([&had.role_by, &had.desc_by]) {
+        match &seen.claude {
+            _ if mark.is_empty() => {}
+            _ if !stays(seen, mark) => c.extend(set_with.iter().chain([&by]).map(|o| unset(o))),
+            Some(Some(me)) if me != mark => c.push(set(by, me.clone())),
             _ => {}
         }
     }
@@ -422,6 +455,9 @@ mod tests {
             trace: String::new(),
             role: String::new(),
             role_by: String::new(),
+            desc: String::new(),
+            desc_by: String::new(),
+            desc_branch: String::new(),
         };
         let with = |claude| Seen {
             sid: Some(ID.into()),

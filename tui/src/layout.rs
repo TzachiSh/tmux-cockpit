@@ -555,7 +555,9 @@ fn sessions(panes: &[LayoutPane]) -> Value {
             }));
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
-            panes.push(json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "role_agent": p.role_agent, "run": run_of(p) }));
+            panes.push(
+                json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "role_agent": p.role_agent, "desc": p.desc, "run": run_of(p) }),
+            );
         }
     }
     Value::Array(out)
@@ -1916,6 +1918,7 @@ mod tests {
             cfg: None,
             role: String::new(),
             role_agent: false,
+            desc: String::new(),
             resume_dir: None,
         }
     }

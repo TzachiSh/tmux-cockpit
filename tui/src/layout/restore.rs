@@ -34,6 +34,9 @@ pub(super) struct PanePlan {
     pub role: String,
     /// An agent set `role`. A save from before #3064 does not say, and its name is the user's.
     pub role_agent: bool,
+    /// The saved description by its one rule ([`described`](crate::name::described)), as anyone can edit
+    /// a save. None for one that breaks it.
+    pub desc: Option<String>,
     pub run: Run,
     pub fate: PaneFate,
     /// True once [`pane_fate`] chose your home folder for it, no folder being saved (#2689).
@@ -1044,9 +1047,26 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     Added::Made
 }
 
-/// Gives pane `id`, just made for `p`, its saved name, and says why it did not. Before the wait for
-/// what runs there: a resumed claude's SessionStart takes over an agent's name (#3064).
-fn name_pane(w: &dyn super::World, p: &PanePlan, id: &str) -> Option<String> {
+/// Gives pane `id`, just made for `p`, its saved name and description, and says why it did not. Before
+/// the wait for what runs there: a resumed claude's SessionStart takes over what an agent set (#3064).
+fn name_pane(w: &dyn super::World, p: &PanePlan, id: &str) -> Vec<String> {
+    let desc = p
+        .desc
+        .as_ref()
+        .filter(|_| matches!(p.fate, PaneFate::Restore { .. }))
+        .and_then(|d| {
+            use crate::name::{DESC, DESC_BY, KEPT};
+            let args = ["set", "-pq", "-t", id, DESC_BY, KEPT, ";", "set", "-p", "-t", id, DESC, d].map(String::from);
+            let e = write(w, &args).err()?;
+            Some(e.named_as(&format!("the description of {id}"), |s| {
+                format!("the description of {id} not set: tmux: {s}")
+            }))
+        });
+    role_pane(w, p, id).into_iter().chain(desc).collect()
+}
+
+/// [`name_pane`]'s name.
+fn role_pane(w: &dyn super::World, p: &PanePlan, id: &str) -> Option<String> {
     if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None, .. }) {
         return None;
     }
@@ -1598,6 +1618,7 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
         cwd: text(&p["cwd"]).filter(|c| !c.is_empty()),
         role: text(&p["role"])?,
         role_agent: p["role_agent"] == true,
+        desc: p["desc"].as_str().and_then(|d| crate::name::described(d).ok()),
         run,
         fate: PaneFate::There { missing: None },
         home: false,

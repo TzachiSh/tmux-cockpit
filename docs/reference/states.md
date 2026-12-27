@@ -8,7 +8,7 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 |------|-------|
 | `SessionStart` | `session` saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)). In a tmux pane its pane-state plugin also writes `off` with the pane's own part, the review marks and both counts dropped, when the payload's `source` is `startup`, `resume` or `clear`: a resumed pane must not inherit old state, and `compact` and `fork` keep it (#157, #2112). A `resume` in a new claude process also prints the start note Claude Code reads as context, and another `resume` or a `clear` prints it when mail waits (see [Messages between sessions](#messages-between-sessions), #2672). Each start's note, a compaction's too, also says the pane's name ([A pane an agent named](#a-pane-an-agent-named), #3064). `install.sh --hooks` strips the retired `off` line under this event |
 | `SessionStart` (2nd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
-| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` and `@cockpit_bg_ids` (see [Subagent count](#subagent-count), #2112, #1565) |
+| `UserPromptSubmit` | `session` makes the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt. After a branch change it prints one reminder line ([A pane an agent named](#a-pane-an-agent-named), #3064). In a tmux pane its pane-state plugin also writes `running`, after it unsets `@cockpit_bg` and `@cockpit_bg_ids` (see [Subagent count](#subagent-count), #2112, #1565) |
 | `CwdChanged` | `session` saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input`: cockpit-tui's hook writes the ask and the state, with the pane's own part, in one tmux call. `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489). For `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see [how-it-works.md](../how-it-works.md#the-ask-on-a-waiting-pane)) |
 | `PostToolUse` | `post-tool`, cockpit-tui's hook: its pane-state plugin writes `running` with the pane's own part. Over an ask with a key, only the asking agent's call of the asked tool (#1403). On `Edit`, `MultiEdit`, `Write` and `NotebookEdit` its writes plugin adds the file to the session's list, which scopes the `◆` in a shared checkout ([review.md](../review.md#review-the-agents-changes), #1658), and a Write past the hook's 256 KB input bound still names its file, which comes before the content. On `TaskStop` its subagent-log plugin records the stopped agent in the subagent log, since a TaskStop mid-turn fires no `SubagentStop` for a plain agent (see [Subagent event log](#subagent-event-log), #2112). `install.sh --hooks` strips the retired `running` and `sub-taskstop` lines |
@@ -1252,7 +1252,7 @@ a turn's end in the `cockpit-tui accounts auto` it starts.
 
 ## A pane an agent named
 
-A Claude can name its own pane with `scripts/cockpit-msg name <Name>` (#3064), and every start note
+A Claude can name its own pane with `scripts/cockpit-msg name <Name> ["<description>"]` (#3064), and every start note
 says how: at a start, a resume, a `/clear`, a fork and after a compaction. The note says one of three
 things: the pane has no name and how to set one, the name an agent set and to keep it for the same
 work, or the name the user set and to leave it. A `claude -p` and a claude another agent started get
@@ -1272,6 +1272,22 @@ pane again. The name and its mark live as long as that claude:
   is gone with no `SessionEnd`, and the start of another claude in the pane.
 
 After a restart whose claude never starts, the name stays until another claude starts there.
+
+The description is what the claude does now, in `@cockpit_desc`, with a mark of its own,
+`@cockpit_desc_by`, as the name may be the user's. It lives as an agent's name does. Its text has one
+rule, `described` in `tui/src/name.rs`, which the command, the start note and a layout restore go
+through: letters and digits of any language, spaces and `. , : - _ / ( ) + & ? ! '`, on one line of up
+to 60 columns. Any other character is taken out, so no tmux style, format or job is in it. A text with
+no word left, or a longer one, is refused, and the old description stays. A restore leaves such a one
+out.
+
+A prompt carries one line that reminds the claude of its description when the pane's folder is on
+another branch than it was when the description was written. `@cockpit_desc_branch` holds a sum of that
+branch's name. The hook reads HEAD's file and starts no git. A detached HEAD, a rebase under way, a HEAD
+that cannot be read and a reftable repo give no reminder and change nothing. The new branch is stored
+after the line is printed, so a hook that ends between the two says it once more at the next prompt. An
+agent that works in another worktree than its pane's folder gets no reminder. A new task on the same
+branch gives none either. Nor does a description a restore put back, until the claude writes a new one.
 
 ## Session identity
 

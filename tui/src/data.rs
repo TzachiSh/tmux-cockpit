@@ -2562,6 +2562,8 @@ const FIELDS: &str = concat!(
     // #3064: RoleBy, 1 when an agent set Role ([`crate::name::BY`]), for a layout save. Last, so no
     // reader of Subs to AgentCmd moves.
     "\u{1f}#{?#{@cockpit_role_by},1,}",
+    // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
+    concat!("\u{1f}", clean_option!("@cockpit_desc")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2619,6 +2621,7 @@ pub enum Field {
     ClaudePid,
     AgentCmd,
     RoleBy,
+    Desc,
 }
 
 impl Field {
@@ -2628,7 +2631,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::RoleBy.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Desc.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -3278,6 +3281,8 @@ pub struct LayoutPane {
     pub role: String,
     /// #3064: an agent set `role`, not the user
     pub role_agent: bool,
+    /// #3064: its description, empty when it has none
+    pub desc: String,
     /// `@cockpit_resume_dir`, the folder the session started in (Field::ResumeDir); `None` when
     /// unset
     pub resume_dir: Option<String>,
@@ -3415,6 +3420,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         cfg,
         role: role_of(f),
         role_agent: !f[Field::RoleBy.i()].is_empty(),
+        desc: f[Field::Desc.i()].into(),
         resume_dir: (!f[Field::ResumeDir.i()].is_empty()).then(|| f[Field::ResumeDir.i()].to_string()),
     })
 }

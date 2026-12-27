@@ -377,6 +377,16 @@ pub fn head_at(gitdir: &str, end: Instant) -> Result<Option<HeadAt>, NotRun> {
     Ok(Some(HeadAt { at, linked }))
 }
 
+/// The branch the folder `dir` is on, read from its repo's HEAD file with no git started, for the
+/// prompt hook (#3064). None outside a repo, for a detached HEAD, which a rebase has while it runs,
+/// for a HEAD that cannot be read, and in a reftable repo, whose HEAD file names no branch.
+pub(crate) fn branch_at(dir: &str) -> Option<String> {
+    let (_, gd) = super::activein::repo_at(dir)?;
+    let line = head_line(&gd.join("HEAD"))?;
+    let b = line.strip_prefix("ref: refs/heads/")?;
+    (!b.is_empty() && b != ".invalid").then(|| b.to_string())
+}
+
 /// A reftable repo's HEAD, from git as `run` runs it (#2467): the branch gitsafe's
 /// [`branch_said`] reads from [`BRANCH`], and on its detached HEAD (exit 1 alone) the commit
 /// [`head`] reads, cut to 7. None for any other answer. Why git gave none comes back as it is.
