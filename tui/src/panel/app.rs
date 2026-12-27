@@ -889,6 +889,11 @@ impl App {
         if ctrl && k.code == KeyCode::Char('c') {
             return self.exit();
         }
+        // the form asks: it reads the next key itself, so F1 and ^Z are a no too. Under the card,
+        // which hides the question, every key is one
+        if self.view == View::Form && self.form.as_ref().is_some_and(Form::asks) {
+            return if self.tiny { self.form_no() } else { self.form_key(k, ctrl) };
+        }
         // before the card and the overlay: hiding loses nothing, whatever is on screen
         if ctrl && k.code == KeyCode::Char('z') {
             return self.hide_key();
@@ -978,6 +983,7 @@ impl App {
     /// A bracketed paste: the Compose box takes it whole, a one-line box joins
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
+        self.form_no();
         if self.tiny {
             return;
         }
@@ -1364,6 +1370,13 @@ impl App {
             Err(_) => "an entry that cannot be read cannot become a template",
         };
         self.say(Level::Warn, why);
+    }
+
+    /// Calls off the question the form asks, if it asks one.
+    fn form_no(&mut self) {
+        if self.form.as_mut().is_some_and(Form::no) {
+            self.note = None;
+        }
     }
 
     fn form_key(&mut self, k: KeyEvent, ctrl: bool) {

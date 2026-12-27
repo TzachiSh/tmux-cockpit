@@ -170,6 +170,11 @@ impl Form {
         self.ask.is_some()
     }
 
+    /// Calls that question off, and says whether there was one.
+    pub fn no(&mut self) -> bool {
+        self.ask.take().is_some()
+    }
+
     fn ask(&mut self, a: Ask) {
         self.ask = Some(a);
         self.asked += 1;
