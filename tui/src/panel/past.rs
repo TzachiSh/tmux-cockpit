@@ -11,10 +11,13 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::cmp::Reverse;
 use std::path::Path;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// The most of the row the project's name takes.
 const PROJECT_MAX: usize = 20;
+/// The most of an entry's first line a question about it names.
+const TITLE_MAX: usize = 40;
 
 pub struct Past {
     /// Pins, then this project's entries, then the others, each newest first.
@@ -40,6 +43,12 @@ fn project(e: &Entry) -> String {
         Some(r) => own(r),
         None => own(Path::new(&e.dir)),
     }
+}
+
+/// The first line of `e`'s text that is not blank.
+fn first_line(e: &Entry) -> String {
+    let first = e.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    clean(first.trim())
 }
 
 /// An entry whole: the request, each question with its answer, then the text.
@@ -130,6 +139,16 @@ impl Past {
         self.pick.set_rows(self.kept[..n].iter().map(row).collect(), self.area);
     }
 
+    /// The folder's entries read again, the one named `select` selected, else the row that was.
+    pub fn reload(&mut self, kept: Vec<Kept>, select: &str) {
+        self.kept = kept;
+        self.sort();
+        if let Some(i) = self.pick.shown.iter().position(|&r| self.pick.rows[r].key == select.as_bytes()) {
+            self.pick.sel = i;
+            self.pick.clamp(self.area);
+        }
+    }
+
     pub fn widen(&mut self) {
         self.all = !self.all;
         self.fill();
@@ -150,6 +169,14 @@ impl Past {
         Some((format!("{from}{} ago", self.age(k)), whole(k)))
     }
 
+    /// `k` in the words of its row, for a question about it.
+    pub fn title(k: &Kept) -> String {
+        match &k.entry {
+            Ok(e) => first_line(e).chars().take(TITLE_MAX).collect(),
+            Err(_) => k.name.clone(),
+        }
+    }
+
     fn age(&self, k: &Kept) -> String {
         crate::layout::age(self.now.saturating_sub(k.ms / 1000))
     }
@@ -159,10 +186,7 @@ impl Past {
         let (value, meta, accent) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.accent));
         let lead = format!("{:>4} ", self.age(k));
         let (what, from) = match &k.entry {
-            Ok(e) => {
-                let first = e.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-                (clean(first.trim()), th.g.trunc(&project(e), PROJECT_MAX.min(w / 3)))
-            }
+            Ok(e) => (first_line(e), th.g.trunc(&project(e), PROJECT_MAX.min(w / 3))),
             Err(_) => ("cannot be read".into(), String::new()),
         };
         let mark = if k.pinned { th.g.star } else { " " };
@@ -191,32 +215,110 @@ impl Past {
 
     /// The list, and beside it, with the room, the first lines of the selected entry.
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) {
+        let text = self.selected().map(whole).unwrap_or_default();
         let row = |r: &pick::Row, sel: bool, w: usize| self.line(r, sel, w, th);
-        let preview = |w: usize, rows: usize| {
-            let text = self.selected().map(whole).unwrap_or_default().replace('\t', "    ");
-            let mut l = wrap(&text, w);
-            if l.len() > rows {
-                let more = l.len() + 1 - rows.max(1);
-                l.truncate(rows.saturating_sub(1));
-                l.push(format!("{} {more} more lines: {} reads it all", th.g.ellipsis, th.g.key_tab));
-            }
-            l.join("\n")
-        };
-        let look = Look {
-            title: Some("history"),
-            hints: Some(vec![]),
-            row: Some(&row),
-            preview: Some(&preview),
-            empty: Some(self.empty()),
-            ..Look::default()
-        };
-        pick::render_with(f, area, &self.pick, th, &look);
+        draw_list(f, area, th, (&self.pick, "history"), &text, self.empty(), &row);
     }
+}
+
+/// The start of `text` that fills more than `rows` rows of `w` columns once wrapped, or all of it:
+/// a text may be megabytes, and each frame wraps this. [`wrap`] draws an indent to half the width.
+fn top(text: &str, w: usize, rows: usize) -> &str {
+    let w = w.max(4);
+    let (mut cells, mut lines, mut indent) = ((rows + 1) * (w + 1), 0, Some(0));
+    for (i, g) in text.grapheme_indices(true) {
+        let wide = match (g, indent) {
+            ("\n", _) => {
+                (lines, indent) = (lines + 1, Some(0));
+                0
+            }
+            (" " | "\t", Some(was)) => {
+                let now = (was + if g == " " { 1 } else { 4 }).min(w / 2);
+                indent = Some(now);
+                now - was
+            }
+            ("\t", None) => 4,
+            _ => {
+                indent = None;
+                g.width()
+            }
+        };
+        if lines > rows || wide > cells {
+            return &text[..i];
+        }
+        cells -= wide;
+    }
+    text
+}
+
+/// A list of the panel under its title, and beside it, with the room, the first lines of `text`,
+/// the selected row's.
+pub fn draw_list(
+    f: &mut Frame,
+    area: Rect,
+    th: &Theme,
+    (pick, title): (&Pick, &str),
+    text: &str,
+    empty: String,
+    row: &dyn Fn(&pick::Row, bool, usize) -> Line<'static>,
+) {
+    let preview = |w: usize, rows: usize| {
+        let mut l = wrap(&top(text, w, rows).replace('\t', "    "), w);
+        if l.len() > rows {
+            l.truncate(rows.saturating_sub(1));
+            l.push(format!("{} more: {} reads it all", th.g.ellipsis, th.g.key_tab));
+        }
+        l.join("\n")
+    };
+    let look = Look {
+        title: Some(title),
+        hints: Some(vec![]),
+        row: Some(row),
+        preview: Some(&preview),
+        empty: Some(empty),
+        ..Look::default()
+    };
+    pick::render_with(f, area, pick, th, &look);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::app::{App, Tile, View};
+    use crate::panel::capture::Capture;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    /// `^X` deletes only on its second press, and only the entry it named: any other key keeps it, and
+    /// one that another panel pinned meanwhile is never said to be deleted (#2921).
+    #[test]
+    fn a_delete_in_the_history_needs_its_second_key() {
+        let d = std::env::temp_dir().join(format!("cockpit-past-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crate::store::own_leaf(&d, crate::store::euid()).unwrap();
+        let (new, old) = (d.join("1000000000002-7.json"), d.join("1000000000001-7.json"));
+        [&new, &old].iter().for_each(|f| std::fs::write(f, "").unwrap());
+        let mut a = App::new("%0", Capture::default());
+        (a.history, a.view, a.size) = (Some(Ok(d.clone())), View::Home { sel: 0 }, Some((80, 24)));
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let tile = a.tiles().iter().position(|t| t.0 == Tile::History).unwrap();
+        a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
+        let there = || (new.exists(), old.exists());
+        let mut seen = vec![];
+        let no = [KeyCode::F(1), KeyCode::Down].map(KeyEvent::from);
+        for k in [ctrl('x'), no[0], ctrl('x'), no[1], ctrl('x'), ctrl('x')] {
+            a.key(k);
+            seen.push(there());
+        }
+        // another panel pins the other one between the two keys: its text is still on disk
+        a.key(ctrl('x'));
+        std::fs::rename(&old, d.join("1000000000001-7.pin.json")).unwrap();
+        a.key(ctrl('x'));
+        let said = a.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(said.starts_with("not done"), "{said}");
+        let both = (true, true);
+        assert_eq!(seen, [both, both, both, both, both, (false, true)]);
+    }
 
     /// Pins first, then this project's by its repo, newest first. An entry nobody can read is
     /// listed, and another project's only after the widen key (#2921).

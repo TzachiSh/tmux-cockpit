@@ -41,7 +41,7 @@ pub struct View<'a> {
     pub top: usize,
     /// tmux's active pane id
     pub active: &'a str,
-    pub note: Option<&'a str>,
+    pub note: Option<&'a Note>,
     /// the help's scroll offset while it is open
     pub help: Option<usize>,
     /// seconds since the last good read, while reads fail or hang
@@ -200,7 +200,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
         return;
     }
     if v.panes.is_empty() {
-        // no key bar here, but a note still has to be seen: a ✕ one takes the next esc
+        // no key bar here, but a note still has to be seen: a failure takes the next esc
         let foot = u16::from(v.note.is_some());
         let [head, body, row] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(foot)]).areas(area);
         header(f, head, v, &grid(area, 0), 0, None);
@@ -336,18 +336,18 @@ fn footer(f: &mut Frame, area: Rect, v: &View, focus: Focus, p: Option<&Pane>) {
 }
 
 /// A failure note ends with its way out, `esc dismiss`, which the cut never
-/// takes (D20). The ascii tier gets its own `✕`.
-fn note_line(th: &Theme, n: &str, w: usize) -> Line<'static> {
+/// takes (D20). It starts with the glyph tier's cross.
+fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
     let g = &th.g;
-    let Some(rest) = n.strip_prefix('✕') else {
+    if !n.failed {
         return Line::from(Span::styled(
-            format!(" {}", g.trunc(n, w.saturating_sub(1))),
+            format!(" {}", g.trunc(&n.text, w.saturating_sub(1))),
             Style::new().fg(th.value),
         ));
-    };
+    }
     let tail = format!(" {} ", g.dot);
     let text = g.trunc(
-        &format!("{}{rest}", g.error),
+        &format!("{} {}", g.error, n.text),
         w.saturating_sub(1 + tail.width() + "esc dismiss".width()),
     );
     Line::from(vec![
@@ -715,6 +715,8 @@ fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<
         // never the word "unknown": a pane with no transcript reads as a dash
         let doing = if p.ended {
             g.trunc(ENDED, text_w)
+        } else if p.other {
+            g.trunc(NO_STATE, text_w)
         } else if p.doing.is_empty() {
             g.trunc(g.dash, text_w)
         } else {
@@ -1701,13 +1703,26 @@ pub fn state_word(s: State) -> &'static str {
     }
 }
 
+/// #2976: what the board and the info screen say for another agent than Claude Code, whose state no
+/// hook tells.
+pub const NO_STATE: &str = "no known state";
+
+/// The state word of agent `p`: [`ENDED`], [`NO_STATE`] or [`state_word`]'s.
+fn pane_word(p: &Pane) -> &'static str {
+    match p.state {
+        _ if p.ended => ENDED,
+        State::Unknown if p.other => NO_STATE,
+        s => state_word(s),
+    }
+}
+
 /// D7: every space-separated term is a substring, ignoring case, of one of
 /// the session, the window index, the window name, the title, the bound job a
 /// viewer row draws in its place (#460), the pane's name (#1409), the state word,
 /// the message or doing line, or a subagent's type or description (#313). An empty
 /// filter matches everything.
 pub fn find_match(p: &Pane, filter: &str) -> bool {
-    let word = if p.ended { ENDED } else { state_word(p.state) };
+    let word = pane_word(p);
     // #313: and its subagents' types and descriptions
     let subs: Vec<&str> = p.subs.iter().flat_map(|s| [s.ty.as_str(), s.desc.as_str()]).collect();
     let subs = subs.join("\n");
@@ -2531,7 +2546,7 @@ fn agent_row(p: &Pane, num: Option<usize>, sel: bool, active: bool, ww: usize, w
     let msg_w = flex.saturating_sub(name_w);
     let msg = match p.state {
         _ if p.ended => ENDED.to_string(),
-        State::Unknown => "idle".to_string(),
+        State::Unknown => g.trunc(pane_word(p), msg_w),
         State::NeedsInput | State::Error if !p.msg.is_empty() => g.trunc(&p.msg, msg_w),
         // #454: a done row whose last tool came back with an error says what the
         // agent said of it, not the tool
@@ -3005,13 +3020,7 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>) {
     } else {
         None
     };
-    let word = if p.ended {
-        ENDED
-    } else if needs(p) {
-        "needs you"
-    } else {
-        state_word(p.state)
-    };
+    let word = if needs(p) { "needs you" } else { pane_word(p) };
     // the list row's age rule: idle has none worth reading
     let right = match (p.state, p.since) {
         (State::Unknown, _) | (_, None) => format!(" {word} "),
@@ -3104,6 +3113,7 @@ fn said_lines(p: &Pane, w: usize, th: &Theme) -> Vec<Line<'static>> {
     let urgent = !p.msg.is_empty() && urgent(p);
     let (label, text, c) = match p.state {
         _ if p.ended => ("doing", ENDED.to_string(), th.meta),
+        State::Unknown if p.other => ("doing", g.trunc(NO_STATE, tw), th.meta),
         State::NeedsInput if urgent => ("needs", g.trunc(&p.msg, tw), th.needs),
         State::Error if urgent => ("error", g.trunc(&p.msg, tw), th.error),
         _ if p.doing.is_empty() => ("doing", String::new(), th.value),
@@ -3337,17 +3347,14 @@ pub const NOTE_TTL: Duration = Duration::from_secs(5);
 /// D8's note on `a`, unchanged by D20.
 const SHORT_NOTE: Duration = Duration::from_secs(2);
 
-/// A footer note. `ttl: None` stays until a key.
+/// A footer note. `ttl: None` stays until a key. `failed`: a failure or a refusal, which
+/// [`note_line`] draws as one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub text: String,
     pub at: Instant,
     pub ttl: Option<Duration>,
-}
-
-/// The wrapper starts a failure or a refusal with `✕`; the board keys on that (D20).
-pub fn failure(s: &str) -> bool {
-    s.starts_with('✕')
+    pub failed: bool,
 }
 
 impl Note {
@@ -3356,13 +3363,18 @@ impl Note {
             text,
             at: now,
             ttl: Some(ttl),
+            failed: false,
         }
     }
 
-    /// A line `--note` handed over: 5 s, or until a key when it is a failure.
-    pub fn returned(text: String, now: Instant) -> Self {
-        let ttl = (!failure(&text)).then_some(NOTE_TTL);
-        Self { text, at: now, ttl }
+    /// A failure or a refusal, which stays until a key (D20).
+    pub fn failed(text: String, now: Instant) -> Self {
+        Self {
+            text,
+            at: now,
+            ttl: None,
+            failed: true,
+        }
     }
 
     pub fn gone(&self, now: Instant) -> bool {
@@ -3378,11 +3390,12 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
         text: t.to_string(),
         at: now,
         ttl: None,
+        failed: false,
     });
     true
 }
 
-/// A hook problem, `why`'s line, goes on the footer as `✕ hooks:` until a key, once per run and
+/// A hook problem, `why`'s line, goes on the footer as a failure, `hooks:` and the line, until a key, once per run and
 /// never over another note; `why` is asked only while it may go. The board has two, each with its
 /// own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
 /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or transcript
@@ -3396,11 +3409,7 @@ pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -
         return false;
     };
     *told = true;
-    *note = Some(Note {
-        text: format!("✕ hooks: {why}"),
-        at: now,
-        ttl: None,
-    });
+    *note = Some(Note::failed(format!("hooks: {why}"), now));
     true
 }
 
@@ -3413,11 +3422,20 @@ pub fn note_key(n: &Note, code: KeyCode) -> (bool, bool) {
     (true, code != KeyCode::Esc)
 }
 
-/// `cockpit-tui board [--select %N] [--note <file>]`, each at most once.
+/// `cockpit-tui board [--select %N] [--said <file> | --failed <file>]`, each at most once. The
+/// flag says which kind the note is (#2613), so a wrapper from another build, whose flag this
+/// board does not have, is refused and never misread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Opts {
     pub select: Option<String>,
-    pub note: Option<std::path::PathBuf>,
+    pub note: Option<Handed>,
+}
+
+/// The note file the wrapper hands over, by its flag.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Handed {
+    Said(PathBuf),
+    Failed(PathBuf),
 }
 
 /// A tmux pane id as `#{pane_id}` prints it: `%` and digits.
@@ -3443,9 +3461,10 @@ pub fn opts(args: &[String]) -> Result<Opts, String> {
         match a.as_str() {
             "--select" if o.select.is_none() && is_pane_id(v) => o.select = Some(v.clone()),
             "--select" => return Err(format!("--select takes one pane id like %3, not [{v}]")),
-            "--note" if o.note.is_none() && !v.is_empty() => o.note = Some(v.into()),
-            "--note" => return Err("--note takes one file".into()),
-            _ => return Err(format!("board takes only --select %N and --note <file>, not [{a}]")),
+            "--said" if o.note.is_none() && !v.is_empty() => o.note = Some(Handed::Said(v.into())),
+            "--failed" if o.note.is_none() && !v.is_empty() => o.note = Some(Handed::Failed(v.into())),
+            "--said" | "--failed" => return Err("board takes one file, with --said or --failed".into()),
+            _ => return Err(format!("board takes only --select %N and --said or --failed <file>, not [{a}]")),
         }
     }
     Ok(o)
@@ -3645,13 +3664,14 @@ pub struct Extra {
     /// to it covers; `None` writes the action at once, and `Err` is the note of a refusal the
     /// key press already knows, with nothing written (#2671)
     pub confirm: fn(&Pane) -> Result<Option<ConfirmAsk>, String>,
-    /// #2880: whether `confirm` reads the disk or tmux, as `m`'s and `R`'s read the account
-    /// folders: the board then runs it on a thread of its own ([`read_on_thread`]) and opens the
+    /// #2880: what `confirm` reads off the disk or tmux, as `m`'s and `R`'s read the accounts and
+    /// `x`'s what runs in the pane (#2978): the board then runs it on a thread of its own ([`read_on_thread`]) and opens the
     /// confirm at once ([`Confirm::reading`]), so a folder that gives no answer freezes no key;
-    /// `false` runs it on the key press
-    pub reads: bool,
-    /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
-    pub expect: Option<fn(&Pane) -> String>,
+    /// `None` runs it on the key press
+    pub reads: Option<&'static str>,
+    /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against, or why it cannot be
+    /// read ([`expected`]). With `reads` it is read on that thread too, before the question (#2986).
+    pub expect: Option<ExpectRead>,
     /// what `expect` holds, for the note when it is empty
     pub checks: &'static str,
     /// whether the agent is offered the key at all: the footer lists it, and
@@ -3665,6 +3685,9 @@ pub struct Extra {
     /// ([`read_on_thread`]). `None` for a key that acts on one agent only.
     pub head: Option<HeadRead>,
 }
+
+/// [`Extra::expect`]'s read of an agent: the value, or why it cannot be read.
+pub type ExpectRead = fn(&Pane) -> Result<String, String>;
 
 /// #2671: [`Extra::head`]'s read: the session, its panes in list order and the opener's pane id,
 /// to the header's question and the panes a yes acts on.
@@ -3680,28 +3703,22 @@ pub static EXTRAS: &[Extra] = &[
         help: "kill its pane, after a confirm; on an ended agent, close the pane",
         verb: "kill",
         // #301: the pane dies, never the window, so the question names the pane, by its label (#1407)
-        confirm: |p| {
-            Ok(Some(ConfirmAsk {
-                text: format!("kill pane {}?", p.full_label().spelled("·")),
-                yes: None,
-                targets: None,
-            }))
-        },
+        confirm: kill_ask,
         // `%N @W`: ids, never the name, as agent windows tend to share one
         // (`claude`). The pane must still be in the window the person saw; and
         // a wrapper from before #301, which kills the window, reads no `@W` here
         // and refuses rather than kill more than was asked.
         expect: Some(|p| {
-            if is_window_id(&p.win) && is_pane_id(&p.id) {
+            Ok(if is_window_id(&p.win) && is_pane_id(&p.id) {
                 format!("{} {}", p.id, p.win)
             } else {
                 String::new()
-            }
+            })
         }),
         checks: "window id",
         offered: |_| true,
         not_here: "",
-        reads: false,
+        reads: Some("what runs in the pane"),
         head: None,
     },
     Extra {
@@ -3711,11 +3728,11 @@ pub static EXTRAS: &[Extra] = &[
         verb: "resume",
         confirm: |_| Ok(None),
         // the session the row showed; the wrapper resumes only if the pane holds it still
-        expect: Some(|p| p.sess.clone()),
+        expect: Some(|p| Ok(p.sess.clone())),
         checks: "session id",
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
-        reads: false,
+        reads: None,
         head: None,
     },
     Extra {
@@ -3724,13 +3741,17 @@ pub static EXTRAS: &[Extra] = &[
         help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
         confirm: switch_ask,
-        // the account the tile showed: `accounts switch --seen` leaves a pane that has moved off it
-        // since, as after a switch tmux answered late (#2695), and reads its state and pool again
-        expect: Some(|p| p.account.clone().unwrap_or_default()),
+        // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
+        // pane that has moved off the account since, as after a switch tmux answered late (#2695),
+        // or runs another claude, which the question was not about (#2986). No account, no value.
+        expect: Some(|p| match &p.account {
+            Some(a) => Ok(format!("{a}:{}", claude_of(p)?)),
+            None => Ok(String::new()),
+        }),
         checks: "account",
         offered: switchable,
         not_here: "switch needs a claude with no turn or background work running",
-        reads: true,
+        reads: Some("the accounts"),
         head: None,
     },
     Extra {
@@ -3739,16 +3760,61 @@ pub static EXTRAS: &[Extra] = &[
         help: "restart and resume its claude, after a confirm; on a header, every idle claude there",
         verb: "restart",
         confirm: restart_ask,
-        // #2671: the claude the row showed, its pane's process and session: `resume restart
+        // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
         // --seen` leaves a pane that runs another claude since
-        expect: Some(crate::data::claude_id),
+        expect: Some(claude_of),
         checks: "claude",
         offered: restartable,
         not_here: "restart needs a claude with a session and no turn or background work running",
-        reads: true,
+        reads: Some("the accounts"),
         head: Some(header_restart_ask),
     },
 ];
+
+/// #2978: `x`'s question: the pane by its label (#1407), and [`kill_words`].
+fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
+    let text = format!("kill pane {}{}", p.full_label().spelled("·"), kill_words(&p.id, &p.cmd).1);
+    Ok(Some(ConfirmAsk {
+        text,
+        yes: None,
+        targets: None,
+    }))
+}
+
+/// What a kill's question says when the agents it ends cannot be told.
+pub const CANNOT_TELL: &str = "it may hold other agents, cockpit cannot tell";
+
+/// The end of a question that kills pane `id`, whose program is `cmd`, the question mark included:
+/// each agent that the kill ends besides the program in front ([`behind`](crate::data::behind)).
+/// Where that cannot be told it says so, and a yes still kills: the person chose the pane. Before it,
+/// the agent in front, for a question that does not name it as the board's label does.
+pub fn kill_words(id: &str, cmd: &str) -> (Option<String>, String) {
+    // the pane's process now
+    let pid = crate::data::tmux(&["display-message", "-p", "-t", id, crate::data::PANE_PID]);
+    let found = match pid.as_deref().map(str::trim) {
+        Some(pid) if !pid.is_empty() => crate::data::behind(pid, crate::data::agentish(cmd), &mut None),
+        _ => Err("tmux did not answer the read of the pane"),
+    };
+    let Ok(b) = found else {
+        return (None, format!("? {CANNOT_TELL}"));
+    };
+    let words = match &b.others[..] {
+        [] => "?".into(),
+        [(name, false)] => format!(", and {name}, in the background?"),
+        [(name, true)] if b.front.is_some() => format!(", and {name}, stopped behind it?"),
+        [(name, true)] => format!(", and {name}, stopped in its shell?"),
+        more => {
+            let names: Vec<&str> = more.iter().map(|(n, _)| n.as_str()).collect();
+            let what = if b.front.is_some() {
+                "more agents behind it"
+            } else {
+                "agents in its shell"
+            };
+            format!(", and {} {what}: {}?", more.len(), names.join(", "))
+        }
+    };
+    (b.front, words)
+}
 
 /// #301: `o` is offered on an ended agent whose @cockpit_session is a session id. Not
 /// while the pane is bound to a job (#448): its session is then the job's, not the pane's.
@@ -3780,9 +3846,9 @@ pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     if p.subs_unread.is_none() {
         return Ok(ask_before_restart(p, restarts, draft));
     }
-    let found = crate::data::accounts::read().map_err(|why| format!("✕ not switched: {}: {why}", p.wher))?;
+    let found = crate::data::accounts::read().map_err(|why| format!("not switched: {}: {why}", p.wher))?;
     let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)
-        .ok_or_else(|| format!("✕ not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
+        .ok_or_else(|| format!("not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
     Ok(ask_before_restart(&own, restarts, draft))
 }
 
@@ -3835,7 +3901,7 @@ pub fn restartable(p: &Pane) -> bool {
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let (ask, _) = restart_read_ask(p).map_err(|r| format!("✕ not restarted: {}: {}", p.wher, r.why()))?;
+    let (ask, _) = restart_read_ask(p).map_err(|r| format!("not restarted: {}: {}", p.wher, r.why()))?;
     Ok(Some(ask))
 }
 
@@ -3911,9 +3977,12 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
                 p.id, p.pid
             )))
         } else {
-            restart_read_ask(p)
+            // the claude first, so the yes is for the one the question is about (#2986)
+            claude_of(p)
+                .map_err(Refusal::Unreadable)
+                .and_then(|id| restart_read_ask(p).map(|(ask, draft)| (id, ask, draft)))
         };
-        let (ask, draft) = match read {
+        let (id, ask, draft) = match read {
             Ok(read) => read,
             Err(r) => {
                 log(&format!("cockpit-tui: board: R on {session} skips {}: {}", p.wher, r.why()));
@@ -3948,7 +4017,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
         }
         let t = Target {
             pane: p.id.clone(),
-            expect: Some(crate::data::claude_id(p)),
+            expect: Some(id),
             yes: ask.yes,
         };
         if p.id == opener {
@@ -3974,7 +4043,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
     let n = targets.len();
     if n == 0 {
         let why = if skip.is_empty() { "it runs no claude".to_string() } else { skip };
-        return Err(format!("✕ nothing to restart in {session}: {why}"));
+        return Err(format!("nothing to restart in {session}: {why}"));
     }
     let mut text = if n == 1 {
         format!("Restart 1 idle claude in {session}? It resumes its session.")
@@ -3996,7 +4065,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
     let exit = exit_for("restart", &targets);
     let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
     if over(&exit.expect) || over(&exit.yes) {
-        return Err(format!("✕ too many to restart at once in {session}: {n}"));
+        return Err(format!("too many to restart at once in {session}: {n}"));
     }
     Ok(Some(ConfirmAsk {
         text,
@@ -4092,13 +4161,24 @@ pub fn is_window_id(s: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The `✕` note when `e` cannot be offered on `p`: its `.expect` would be
-/// empty, and an empty value checks nothing. `None` when it can go ahead.
-pub fn refused(e: &Extra, p: &Pane) -> Option<String> {
-    let f = e.expect?;
-    f(p).trim()
-        .is_empty()
-        .then(|| format!("✕ nothing done: {} has no {} to check, {} not sent", p.wher, e.checks, e.verb))
+/// #2986: the claude `p` runs ([`claude_id`](crate::data::claude_id)), for `m` and `R`, or why it
+/// cannot be told now.
+fn claude_of(p: &Pane) -> Result<String, String> {
+    crate::data::claude_id(p).map_err(|why| format!("cockpit cannot tell which claude it runs ({why})"))
+}
+
+/// The value `e`'s `.expect` carries for `p`, `None` for an action with none, or the failure note
+/// when `e` cannot go ahead: the value cannot be read, or is empty, which checks nothing.
+pub fn expected(e: &Extra, p: &Pane) -> Result<Option<String>, String> {
+    let Some(f) = e.expect else { return Ok(None) };
+    let value = f(p).map_err(|why| format!("nothing done: {}: {why}, {} not sent", p.wher, e.verb))?;
+    if value.trim().is_empty() {
+        return Err(format!(
+            "nothing done: {} has no {} to check, {} not sent",
+            p.wher, e.checks, e.verb
+        ));
+    }
+    Ok(Some(value))
 }
 
 /// What the board exits with: the action line and, when the action names one,
@@ -4158,6 +4238,9 @@ pub struct Confirm {
     pub ask: String,
     /// #2880: the read its question waits on, while it runs: `y` does nothing then
     pub reading: Option<Reading>,
+    /// #2978: the question `x` got its yes to, while it is read again: the same one kills, and
+    /// another one is asked
+    pub sure: Option<String>,
 }
 
 /// #2880: a confirm's read on a thread of its own ([`read_on_thread`]): its number, which its
@@ -4168,46 +4251,54 @@ pub struct Reading {
     pub since: Instant,
 }
 
-/// #2880: what a confirm says while its question is read.
-pub const CHECKING: &str = "checking the accounts ...";
+/// #2880: what a confirm of `e` says while its question is read.
+fn checking(e: &Extra) -> String {
+    format!("checking {} ...", e.reads.unwrap_or("it"))
+}
 
-/// #2880: how long a confirm's read runs before the board draws [`CHECKING`], so a read that
+/// #2978: before a question that is not the one the yes was to.
+const CHANGED: &str = "This changed meanwhile: ";
+
+/// #2880: how long a confirm's read runs before the board draws [`checking`], so a read that
 /// lands sooner shows its question with nothing before it.
 pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
 
 impl Confirm {
-    /// `None` for an action that asks nothing, `Err` the note of one the key press refuses.
-    pub fn open(e: &Extra, p: &Pane) -> Result<Option<Self>, String> {
+    /// `None` for an action that asks nothing, `Err` the note of one the key press refuses. `expect`
+    /// is [`expected`]'s value.
+    pub fn open(e: &Extra, p: &Pane, expect: Option<String>) -> Result<Option<Self>, String> {
         let Some(ask) = (e.confirm)(p)? else {
             return Ok(None);
         };
-        Ok(Some(Self::frame(e, p, ask, None)))
+        Ok(Some(Self::frame(e, p, expect, ask, None)))
     }
 
     /// #2880: `e`'s confirm on `p` while read number `seq` reads its question on a thread of its
-    /// own ([`read_on_thread`]): it says [`CHECKING`], and [`land`] fills it.
+    /// own ([`read_on_thread`]): it says [`checking`], and [`land`] fills it.
     pub fn reading(e: &Extra, p: &Pane, seq: u64, since: Instant) -> Self {
         let ask = ConfirmAsk {
-            text: CHECKING.to_string(),
+            text: checking(e),
             yes: None,
             targets: None,
         };
-        Self::frame(e, p, ask, Some(Reading { seq, since }))
+        Self::frame(e, p, None, ask, Some(Reading { seq, since }))
     }
 
     /// #2880: whether the board draws the confirm at `now`: once its question is read, or once its
-    /// read has run [`SHOWN_AFTER`]. Its keys work from the press on.
+    /// read has run [`SHOWN_AFTER`]. Its keys work from the press on. One whose question is read again stays.
     pub fn shown(&self, now: Instant) -> bool {
-        self.reading
-            .as_ref()
-            .is_none_or(|r| now.saturating_duration_since(r.since) >= SHOWN_AFTER)
+        self.sure.is_some()
+            || self
+                .reading
+                .as_ref()
+                .is_none_or(|r| now.saturating_duration_since(r.since) >= SHOWN_AFTER)
     }
 
-    fn frame(e: &Extra, p: &Pane, ask: ConfirmAsk, reading: Option<Reading>) -> Self {
+    fn frame(e: &Extra, p: &Pane, expect: Option<String>, ask: ConfirmAsk, reading: Option<Reading>) -> Self {
         Self {
             targets: vec![Target {
                 pane: p.id.clone(),
-                expect: e.expect.map(|f| f(p)),
+                expect,
                 yes: ask.yes,
             }],
             verb: e.verb,
@@ -4223,11 +4314,12 @@ impl Confirm {
             },
             ask: ask.text,
             reading,
+            sure: None,
         }
     }
 
     /// #2671: `e`'s confirm on the list header of `session` while read number `seq` reads its
-    /// question and its panes on a thread of its own ([`Extra::head`]): it says [`CHECKING`] and
+    /// question and its panes on a thread of its own ([`Extra::head`]): it says [`checking`] and
     /// acts on no pane until [`land`] fills it.
     pub fn header_reading(e: &Extra, session: &str, seq: u64, since: Instant) -> Self {
         Self {
@@ -4235,9 +4327,21 @@ impl Confirm {
             verb: e.verb,
             yes: e.label,
             title: format!("{} · {session}", e.label),
-            ask: CHECKING.to_string(),
+            ask: checking(e),
             reading: Some(Reading { seq, since }),
+            sure: None,
         }
+    }
+
+    /// #2978: the yes to `x`'s question, held while read number `seq` reads it again. The confirm
+    /// says so at once, so a slow read shows that the `y` was taken.
+    fn again(&mut self, e: &Extra, seq: u64) {
+        self.sure = Some(self.ask.strip_prefix(CHANGED).unwrap_or(&self.ask).to_string());
+        self.ask = checking(e);
+        self.reading = Some(Reading {
+            seq,
+            since: Instant::now(),
+        });
     }
 
     pub fn exit(&self) -> Exit {
@@ -4245,11 +4349,11 @@ impl Confirm {
     }
 }
 
-/// An action with no confirm, written as soon as its key is pressed.
-pub fn at_once(e: &Extra, p: &Pane) -> Exit {
+/// An action with no confirm, written as soon as its key is pressed, with [`expected`]'s value.
+pub fn at_once(e: &Extra, p: &Pane, expect: Option<String>) -> Exit {
     let t = Target {
         pane: p.id.clone(),
-        expect: e.expect.map(|f| f(p)),
+        expect,
         yes: None,
     };
     exit_for(e.verb, &[t])
@@ -4258,10 +4362,31 @@ pub fn at_once(e: &Extra, p: &Pane) -> Exit {
 /// #2880: a confirm's question as its read on a thread gives it ([`Extra::confirm`]).
 pub type Asked = Result<Option<ConfirmAsk>, String>;
 
-/// #2880: runs `job`, a confirm's reads, on a thread of its own and sends what it gives, with
-/// `seq`, on `tx`. A read that never ends holds its thread alone.
-pub fn read_on_thread(seq: u64, job: impl FnOnce() -> Asked + Send + 'static, tx: Sender<(u64, Asked)>) {
+/// #2986: what a confirm's read gives: its question, and the `.expect` value of a row's pane
+/// ([`expected`]), read before it, so the yes is for the claude the question is about. A header's
+/// question holds each pane's value in its targets, so it gives none here.
+pub struct KeyRead {
+    pub expect: Option<String>,
+    pub ask: Option<ConfirmAsk>,
+}
+
+/// #2986: [`Extra::reads`]'s job for `e` on `p`.
+pub fn row_read(e: &Extra, p: &Pane) -> Result<KeyRead, String> {
+    let expect = expected(e, p)?;
+    let ask = (e.confirm)(p)?;
+    Ok(KeyRead { expect, ask })
+}
+
+/// #2880: runs `job`, a confirm's reads, on a thread of its own, in one
+/// [`ReadPass`](crate::data::ReadPass), and sends what it gives, with `seq`, on `tx`. A read that
+/// never ends holds its thread alone.
+pub fn read_on_thread(
+    seq: u64,
+    job: impl FnOnce() -> Result<KeyRead, String> + Send + 'static,
+    tx: Sender<(u64, Result<KeyRead, String>)>,
+) {
     std::thread::spawn(move || {
+        let _pass = crate::data::ReadPass::begin();
         let _ = tx.send((seq, job()));
     });
 }
@@ -4283,13 +4408,21 @@ pub enum Landed {
 /// waits on that read. An answer that asks nothing sends the action only while `under`, the pane
 /// the selected row holds now, is still the confirm's, as rows can move between the press and the
 /// answer. `Err` closes it with the refusal as the note.
-pub fn land(c: &mut Option<Confirm>, seq: u64, got: Asked, under: Option<&str>) -> Landed {
+pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, under: Option<&str>) -> Landed {
     let Some(o) = c.as_mut().filter(|o| o.reading.as_ref().is_some_and(|r| r.seq == seq)) else {
         return Landed::Dropped;
     };
+    let got = got.map(|KeyRead { expect, ask }| {
+        if expect.is_some() {
+            o.targets.iter_mut().for_each(|t| t.expect.clone_from(&expect));
+        }
+        ask
+    });
     let done = match got {
+        Ok(Some(ask)) if o.sure.as_ref() == Some(&ask.text) => Landed::Exit(o.exit()),
         Ok(Some(ask)) => {
-            (o.ask, o.reading) = (ask.text, None);
+            let new = if o.sure.take().is_some() { CHANGED } else { "" };
+            (o.ask, o.reading) = (format!("{new}{}", ask.text), None);
             // #2671: a header's read chose its panes; a row's confirm holds its one pane
             match ask.targets {
                 Some(targets) => o.targets = targets,
@@ -4299,7 +4432,7 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Asked, under: Option<&str>) 
         }
         Ok(None) if under.is_some() && under == o.targets.first().map(|t| t.pane.as_str()) => Landed::Exit(o.exit()),
         Ok(None) => Landed::Note(format!(
-            "✕ nothing done: the selected row moved while it was read, {} not sent",
+            "nothing done: the selected row moved while it was read, {} not sent",
             o.verb
         )),
         Err(why) => Landed::Note(why),
@@ -4363,7 +4496,7 @@ pub fn confirm_help_rows() -> Vec<(String, String)> {
 pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String> {
     if let Some(t) = c.targets.iter().find(|t| !new.iter().any(|p| p.id == t.pane)) {
         let who = old.iter().find(|p| p.id == t.pane).map_or(t.pane.as_str(), |p| p.wher.as_str());
-        return Err(format!("✕ nothing done: {who} is gone, {} not sent", c.verb));
+        return Err(format!("nothing done: {who} is gone, {} not sent", c.verb));
     }
     Ok(old
         .iter()
@@ -5197,11 +5330,17 @@ pub fn run(o: &Opts) -> Option<Exit> {
         .to_string();
     // read before the terminal is taken, so a refusal can still reach stderr
     let t0 = Instant::now();
-    let mut note = o.note.as_deref().and_then(|f| match read_note(f) {
-        Ok(n) => n.map(|n| Note::returned(n, t0)),
-        Err(e) => {
-            crate::out::err_line(format_args!("cockpit-tui: cannot read the note {}: {e}", f.display()));
-            None
+    let mut note = o.note.as_ref().and_then(|h| {
+        let (Handed::Said(f) | Handed::Failed(f)) = h;
+        match read_note(f) {
+            Ok(n) => n.map(|n| match h {
+                Handed::Said(_) => Note::timed(n, NOTE_TTL, t0),
+                Handed::Failed(_) => Note::failed(n, t0),
+            }),
+            Err(e) => {
+                crate::out::err_line(format_args!("cockpit-tui: cannot read the note {}: {e}", f.display()));
+                None
+            }
         }
     });
     let path = state_path();
@@ -5252,9 +5391,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let (mut action_line, mut expect, mut yes) = (None, None::<String>, None);
     let mut confirm: Option<Confirm> = None;
     // #2880: the answers to confirms' reads, the last read's number, whether a read runs, and
-    // whether CHECKING has been drawn for the open one
-    let (read_tx, read_rx) = mpsc::channel::<(u64, Asked)>();
-    let (mut read_seq, mut read_runs, mut checking_drawn) = (0u64, false, false);
+    // whether that has been drawn for the open one
+    let (read_tx, read_rx) = mpsc::channel::<(u64, Result<KeyRead, String>)>();
+    // one read of each kind at a time, by its number: a stuck account folder holds no kill
+    let (mut read_seq, mut read_runs, mut checking_drawn) = (0u64, vec![], false);
+    // #2978: the row `x` asked about, for its second read
+    let mut asked_of: Option<Pane> = None;
     let area = |s: ratatui::layout::Size| Rect::new(0, 0, s.width, s.height);
 
     let (want_tx, want_rx) = mpsc::channel::<Ask>();
@@ -5300,16 +5442,16 @@ pub fn run(o: &Opts) -> Option<Exit> {
             dirty = true;
         }
         dirty |= note_guard(&mut note, Instant::now());
-        // #2880: a confirm's read ended, so m and R read again, and its answer fills the confirm
+        // #2880: a confirm's read ended, so its key reads again, and its answer fills the confirm
         if let Ok((seq, got)) = read_rx.try_recv() {
-            read_runs = false;
+            read_runs.retain(|(n, _)| *n != seq);
             dirty = true;
             match land(&mut confirm, seq, got, under(list, &nav, &panes, sel).as_deref()) {
                 Landed::Exit(x) => {
                     (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                     break;
                 }
-                Landed::Note(msg) => note = Some(Note::returned(msg, Instant::now())),
+                Landed::Note(msg) => note = Some(Note::failed(msg, Instant::now())),
                 Landed::Asks | Landed::Dropped => {}
             }
         }
@@ -5344,7 +5486,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     Some(Ok(ps)) => panes = ps,
                     Some(Err(msg)) => {
                         confirm = None;
-                        note = Some(Note::returned(msg, Instant::now()));
+                        note = Some(Note::failed(msg, Instant::now()));
                         panes = s.panes;
                         dirty = true;
                     }
@@ -5456,7 +5598,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 sel,
                 top,
                 active: &active,
-                note: note.as_ref().map(|n| n.text.as_str()),
+                note: note.as_ref(),
                 help,
                 stale,
                 lost: reads.lost(now),
@@ -5552,7 +5694,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             continue;
         }
         // the confirm owns the keyboard: every key it does not name does nothing (D18)
-        if let Some(c) = &confirm {
+        if let Some(c) = &mut confirm {
             match confirm_key(k) {
                 // under the floor the confirm is not on screen to say yes to, nor where its
                 // whole question is not (#2671)
@@ -5560,6 +5702,20 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(Answer::Yes) if c.reading.is_some() => {}
                 Some(Answer::Yes) if too_small(here) || !confirm_fits(body_of(here), &th.g, c) => {}
                 Some(Answer::Yes) => {
+                    // #2978: a kill ends whatever runs there by now, so its question is read again
+                    if let (Some(p), "kill", Some(e)) = (&asked_of, c.verb, extra('x')) {
+                        let p = p.clone();
+                        read_seq += 1;
+                        read_runs.push((read_seq, e.reads));
+                        c.again(e, read_seq);
+                        // the window its first read gave stays: the yes is for the pane seen then
+                        read_on_thread(
+                            read_seq,
+                            move || kill_ask(&p).map(|ask| KeyRead { expect: None, ask }),
+                            read_tx.clone(),
+                        );
+                        continue;
+                    }
                     let e = c.exit();
                     (action_line, expect, yes) = (Some(e.line), e.expect, e.yes);
                     break;
@@ -5671,8 +5827,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 };
                 let Some(head) = e.head else { continue };
                 // #2880: one read at a time, as on a row
-                if read_runs {
-                    let msg = format!("{s} {} still reading the account folders, {} not sent", th.g.dot, e.verb);
+                if read_runs.iter().any(|(_, what)| *what == e.reads) {
+                    let msg = format!("{s} {} still reading {}, {} not sent", th.g.dot, e.reads.unwrap_or("it"), e.verb);
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                     continue;
                 }
@@ -5685,10 +5841,15 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     .cloned()
                     .collect();
                 read_seq += 1;
-                (read_runs, checking_drawn) = (true, false);
+                checking_drawn = false;
+                read_runs.push((read_seq, e.reads));
                 confirm = Some(Confirm::header_reading(e, s, read_seq, Instant::now()));
                 let (s, opener) = (s.clone(), active.clone());
-                read_on_thread(read_seq, move || head(&s, ps, &opener), read_tx.clone());
+                read_on_thread(
+                    read_seq,
+                    move || head(&s, ps, &opener).map(|ask| KeyRead { expect: None, ask }),
+                    read_tx.clone(),
+                );
                 continue;
             }
             (Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
@@ -5704,35 +5865,37 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                     continue;
                 }
-                if let Some(msg) = refused(e, p) {
-                    note = Some(Note::returned(msg, Instant::now()));
-                    continue;
-                }
-                if e.reads {
+                if let Some(what) = e.reads {
                     // #2880: one read at a time, so a folder that gives no answer holds one thread
-                    if read_runs {
-                        let msg = format!(
-                            "{} {} still reading the account folders and the pane's files, {} not sent",
-                            p.wher, th.g.dot, e.verb
-                        );
+                    if read_runs.iter().any(|(_, r)| *r == e.reads) {
+                        let msg = format!("{} {} still reading {what}, {} not sent", p.wher, th.g.dot, e.verb);
                         note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                         continue;
                     }
                     read_seq += 1;
-                    (read_runs, checking_drawn) = (true, false);
+                    checking_drawn = false;
+                    read_runs.push((read_seq, e.reads));
+                    asked_of = Some(p.clone());
                     confirm = Some(Confirm::reading(e, p, read_seq, Instant::now()));
-                    let (ask_of, p) = (e.confirm, p.clone());
-                    read_on_thread(read_seq, move || ask_of(&p), read_tx.clone());
+                    let p = p.clone();
+                    read_on_thread(read_seq, move || row_read(e, &p), read_tx.clone());
                     continue;
                 }
-                match Confirm::open(e, p) {
+                let value = match expected(e, p) {
+                    Ok(value) => value,
+                    Err(msg) => {
+                        note = Some(Note::failed(msg, Instant::now()));
+                        continue;
+                    }
+                };
+                match Confirm::open(e, p, value.clone()) {
                     Ok(Some(c)) => confirm = Some(c),
                     Ok(None) => {
-                        let x = at_once(e, p);
+                        let x = at_once(e, p, value);
                         (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                         break;
                     }
-                    Err(msg) => note = Some(Note::returned(msg, Instant::now())),
+                    Err(msg) => note = Some(Note::failed(msg, Instant::now())),
                 }
             }
             (Act::Jump, Some(_)) => {

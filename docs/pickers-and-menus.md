@@ -352,8 +352,8 @@ window you moved. A new session gets exactly the moved window, no placeholder
 shell beside it. It starts in that window's work folder: the one the board
 shows for its active pane, and the one `tm` would start a session in. When
 that folder cannot be had (the pane is gone, tmux cannot read it, or the board
-is refused), no session is made, nothing moves, and the status line says
-`cockpit: could not create session 'NAME': <why>` until a key. `prefix + .`
+is refused), no session is made, nothing moves, and the status line of the client you
+pressed the key on says `cockpit: could not create session 'NAME': <why>` until a key. `prefix + .`
 is untouched for the "renumber to index N" case.
 
 The Shift is optional: the menu's `Move window to a session...` row (`prefix +
@@ -372,9 +372,20 @@ in the editor), switch branch `b`, new window `c`, split right `\` and down `-`,
 does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
 and kill session ask first.
 
+The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or
+running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or
+`kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A read that takes longer than a moment
+says `checking what runs in the pane ...` first. At the `y` cockpit reads again, and asks again,
+as `This changed: ...`, when other agents would end by then. The kill goes to the pane or the
+session the menu was opened on. On a narrow client a long session name is cut first, then the
+end of the question. Where cockpit cannot read what runs there, or its binary is missing or older
+than the plugin, the question says `it may hold other agents, cockpit cannot tell`, and a `y`
+still kills. When tmux itself does not answer, nothing is asked or killed, and a line says so.
+
 Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
 ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are
-refused, since tmux reads them in a target. An empty name clears it. The name goes to
+refused, since tmux reads them in a target. The status line of the client you opened the menu
+on says a refusal, as it does for a session or a window. An empty name clears it. The name goes to
 the pane that is current when you press Enter. No pane has a name by default, and none is
 numbered. `cockpit-tui pane <name>` finds it again.
 The board, the pane's border and its window's tab then show the name before the title.

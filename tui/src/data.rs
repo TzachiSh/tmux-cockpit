@@ -1134,6 +1134,9 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
+    /// #2976: an agent other than Claude Code is in front ([`other_in_front`]), so what a claude's
+    /// hooks left on the pane is not shown as this agent's
+    pub other: bool,
 }
 
 /// #2671: `@cockpit_bg` as [`Pane::bg`] holds it: unset, a count of the tasks that hold the turn,
@@ -1450,6 +1453,7 @@ impl Hash for Pane {
             bg,
             spent,
             ask,
+            other,
         } = self;
         [
             id, wher, name, cmd, title, msg, sess, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job, agent_name,
@@ -1457,7 +1461,7 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
-        (state_from_transcript, bg, spent).hash(h);
+        (state_from_transcript, bg, spent, other).hash(h);
         // an ask is drawn by its text, in `msg`; its id says when another took its place
         ask.as_ref().map(|a| a.use_id.as_str()).hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
@@ -1859,7 +1863,7 @@ fn rfc3339(t: &str) -> Option<SystemTime> {
 /// One `ps` for the whole fleet, serving both the agent classifier and the
 /// session lookup.
 #[derive(Default)]
-struct Procs {
+pub struct Procs {
     kids: HashMap<String, Vec<String>>,
     /// pid to the lowercased basename of its command
     comm: HashMap<String, String>,
@@ -1962,10 +1966,9 @@ fn proc_children(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
 
 /// `pid` and everything under it with each name, in [`tree`] order: from
 /// `procs_t` when `ps` already ran this refresh, else a [`proc_tree`] walk,
-/// else one `ps` kept in `procs_t` for the next ask. `COCKPIT_PROC_DIR` moves
-/// the proc root, so a test can aim the walk at a fake one or at none.
+/// else one `ps` kept in `procs_t` for the next ask.
 fn lineage(pid: &str, procs_t: &mut Option<Procs>) -> Vec<(String, String)> {
-    let root = std::env::var_os("COCKPIT_PROC_DIR").map_or_else(|| "/proc".into(), std::path::PathBuf::from);
+    let root = agents::proc_root();
     if procs_t.is_none()
         && let Some(ps) = proc_tree(&root, pid)
     {
@@ -2488,6 +2491,9 @@ const FIELDS: &str = concat!(
     // @cockpit_claude_pid, which tmux tests here (spent_mine). Last, so no reader of Subs to Bg
     // moves.
     concat!("\u{1f}#{?", spent_mine!(), ",", clean_option!("@cockpit_spent"), ",}"),
+    // #2976: ClaudePid the claude the hooks named, `<pid>:<start>`. Last, so no reader of Subs to
+    // Spent moves.
+    concat!("\u{1f}", clean_option!("@cockpit_claude_pid")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2542,6 +2548,7 @@ pub enum Field {
     PollErr,
     Bg,
     Spent,
+    ClaudePid,
 }
 
 impl Field {
@@ -2551,7 +2558,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Spent.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::ClaudePid.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
@@ -2728,13 +2735,15 @@ pub fn list_fleet(wait: Duration, read_subs: bool) -> Result<Fleet, ReadFail> {
             continue;
         };
         log_ended_flip(&p, live_by);
-        if p.sess.is_empty() {
+        if p.sess.is_empty() && !p.other {
             p.sess = find_session(&p.pid, &mut procs_t);
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
-        p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
-        p.allow = allowance(f[Field::Allowance.i()]);
-        p.spent = spent_live(f[Field::Spent.i()], sessions::now());
+        if !p.other {
+            p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
+            p.allow = allowance(f[Field::Allowance.i()]);
+            p.spent = spent_live(f[Field::Spent.i()], sessions::now());
+        }
         fill_subs(&mut p, &f, &roots, read_subs);
         ps.push(p);
     }
@@ -2788,17 +2797,32 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     if raw.is_empty() && !live {
         return None;
     }
+    // a caller that skips `ended` has no tree verdict of a marked pane
+    let other = (live || !want_ended) && other_in_front(f, procs_t);
+    // a claude stopped behind another agent may still wait for an answer; one that ended does not
+    let state = match State::from(raw.as_str()) {
+        s if !other => s,
+        State::NeedsInput if !agents::mark_gone(&agents::proc_root(), f[Field::ClaudePid.i()]) => State::NeedsInput,
+        _ => State::Unknown,
+    };
+    let msg = unsentinel(f[Field::Msg.i()]);
+    // what the claude's hooks wrote, which is not another agent's
+    let own = |s: String| if other { String::new() } else { s };
     let p = Pane {
         id: f[Field::Id.i()].into(),
         wher: f[Field::Wher.i()].into(),
         name: f[Field::Name.i()].into(),
         cmd: f[Field::Cmd.i()].into(),
-        state: raw.as_str().into(),
-        title: unsentinel(f[Field::Title.i()]),
-        msg: unsentinel(f[Field::Msg.i()]),
+        state,
+        title: own(unsentinel(f[Field::Title.i()])),
+        msg: match state {
+            // a request writes no words, so with none the wait may be of the agent in front
+            State::NeedsInput if other && !msg.is_empty() => format!("claude, stopped behind it: {msg}"),
+            _ => own(msg),
+        },
         // #448: a viewer bound to a background job runs no hook, so it has no session
         // of its own; the job's, which the poller records, finds the job's transcript
-        sess: match unsentinel(f[Field::Sess.i()]) {
+        sess: match own(unsentinel(f[Field::Sess.i()])) {
             s if s.is_empty() => f[Field::JobSess.i()].to_string(),
             s => s,
         },
@@ -2810,9 +2834,15 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         ended: want_ended && ended(&raw, live, listed == Some(true)),
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[Field::Job.i()]).trim().to_string(),
-        agent_name: name_of(f[Field::AgentName.i()]),
+        // the title and the folder the hooks wrote are the claude's
+        agent_name: if other {
+            folder_of(&workdir::choose(&other_candidates(f)).dir)
+        } else {
+            name_of(f[Field::AgentName.i()])
+        },
         role: role_of(f),
-        bg: bg_of(f[Field::Bg.i()]),
+        bg: if other { Count::Unset } else { bg_of(f[Field::Bg.i()]) },
+        other,
         ..Default::default()
     };
     let by = if by_cmd {
@@ -2828,12 +2858,28 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
 /// Reads `p`'s transcript, found under `roots` ([`transcript::roots`]), into it and returns its
 /// work dir's candidates (#452, #1343). `f` is a whole FIELDS row: the floor before this lets no
 /// shorter one through (#1374).
+///
+/// #2976: behind another agent the folder the hooks and the transcript saw is the claude's, so only
+/// one set by hand and the pane's own cwd count, and no transcript is read.
 fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Candidates {
+    if p.other {
+        return other_candidates(f);
+    }
     let (transcript_cwd, active) = read_transcript(p, f[Field::Transcript.i()], roots);
     Candidates {
         transcript_cwd,
         active,
         pane_cwd: p.path.clone(),
+        ..row_options(f)
+    }
+}
+
+/// #2976: the work dir's candidates of another agent than Claude Code, off its FIELDS row `f`: a
+/// folder set by hand and the pane's cwd.
+fn other_candidates(f: &[&str]) -> Candidates {
+    Candidates {
+        pane_cwd: f[Field::Path.i()].into(),
+        hook_cwd: String::new(),
         ..row_options(f)
     }
 }
@@ -2845,6 +2891,10 @@ fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Ca
 /// subagent thread and marked ([`Pane::subs_unread`], #2876). [`agent_at`], `accounts switch`'s
 /// read, and `--json` and `--rows` read them, for [`Pane::subs_running`].
 fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf], read: bool) {
+    // #2976: a claude's subagents are not another agent's
+    if p.other {
+        return;
+    }
     p.subs_n = subagents::hook_count(&p.id, f[Field::Subs.i()]);
     if let Some(d) = subagents::dir_of(roots, f[Field::Transcript.i()], &p.sess, &p.path) {
         if read {
@@ -2934,10 +2984,29 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// #2048, #2860), with [`row_pane`]'s verdict as `tree` (#2159). And `cockpit-tui panes`' runs
 /// field ([`crate::panes`], #1719), with `tree` false, as that listing reads no process tree.
 /// `wrapped` is a claude the layout read found first among the agents in the pane's tree, behind
-/// a wrapper that tmux names the pane by ([`tree_claude`], #2169). Its other callers pass false.
+/// a wrapper that tmux names the pane by ([`tree_claude`], #2169), or agents it cannot choose
+/// among (#2969), whose pane the save keeps with why. Its other callers pass false.
 pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool, session: &str) -> bool {
     let agent = marked_or_agentish(panestate, cmd) || tree;
     (agentid::is_claude(cmd, agent) || agent && wrapped) && crate::board::is_session_id(session)
+}
+
+/// #2974: whether the session that the pane of FIELDS row `f` holds is not that of the claude that
+/// runs there as process `front`. The hooks named another claude, which is neither `front` nor a
+/// process under it, as behind a launcher. Or they name none, and the session's claude ended: its
+/// SessionEnd, or the heal after a crash, unset its name with its folder or its state. One that the
+/// hooks could never name has both from its first prompt.
+fn others_session(f: &[&str], front: &str, procs_t: &mut Option<Procs>) -> bool {
+    let root = agents::proc_root();
+    let named = f[Field::ClaudePid.i()];
+    if named.is_empty() {
+        return f[Field::Cwd.i()].is_empty() || unsentinel(f[Field::State.i()]).is_empty();
+    }
+    let (Some(mark), Some((pid, _))) = (agents::proc_mark(&root, front), agents::split_key(named)) else {
+        return false;
+    };
+    let runs = agents::proc_mark(&root, pid).as_deref() == Some(named);
+    mark != named && !(runs && lineage(front, procs_t).iter().any(|(p, _)| p == pid))
 }
 
 /// The half of a pane's agent test that reads no process tree: its @panestate `panestate` set,
@@ -3113,7 +3182,7 @@ pub struct LayoutPane {
     pub cwd: Option<String>,
     pub runs: Runs,
     /// #2169: the wrapper the pane's claude runs under, when tmux names the pane by another program
-    /// and the claude is the first agent in its tree ([`tree_claude`]). `None` with no wrapper,
+    /// and the claude is its tree's ([`tree_claude`]). `None` with no wrapper,
     /// `Err` with why it could not be read.
     pub wrapper: Option<Result<Wrapper, String>>,
     /// #2512: the variables a claude that tmux names the pane by got that its shell was not started
@@ -3124,6 +3193,10 @@ pub struct LayoutPane {
     /// Claude Code or holds no session id: the option outlives its claude. [`session_runs`] decides
     /// it (#2048).
     pub claude_session: Option<String>,
+    /// #2974: `claude_session`, `cfg` and `resume_dir` are not those of the claude whose argv `runs`
+    /// holds ([`others_session`]), as with two claudes in one shell and the older one back in front,
+    /// until its next prompt. An argv that resumes that session is its own.
+    pub other_named: bool,
     /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
     /// `None` when they recorded none for the pane's session: it holds no session id, or they
     /// marked the dir unseen, as they do for a dir with a control character
@@ -3211,24 +3284,37 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     let (session, window) = f[Field::Wher.i()].rsplit_once(':')?;
     let agent = row_pane(f, procs_t, false).is_some();
     // #2169: tmux names a wrapper's pane by the wrapper, so its claude is looked for in the tree
-    let wrapped = (agent && !agentid::claude_cmd(f[Field::Cmd.i()]))
-        .then(|| tree_claude(f[Field::Pid.i()], procs_t))
-        .flatten();
-    let (runs, wrapper, shell_env) = match (&wrapped, crate::panel::capture::window_kind(f[Field::Cmd.i()], agent)) {
-        (Some(pid), _) => (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[Field::Pid.i()], pid), None),
+    let tree = if agent && !agentid::claude_cmd(f[Field::Cmd.i()]) {
+        tree_claude(f[Field::Pid.i()], procs_t)
+    } else {
+        TreeClaude::None
+    };
+    let wrapped = tree != TreeClaude::None;
+    let mut read = None;
+    let (runs, wrapper, shell_env) = match (&tree, crate::panel::capture::window_kind(f[Field::Cmd.i()], agent)) {
+        (TreeClaude::One(pid, _) | TreeClaude::Guess(pid), _) => {
+            read = Some(pid.clone());
+            (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[Field::Pid.i()], pid), None)
+        }
+        // #2969: saved with why, so a plan and a restore say it, and never as a shell
+        (TreeClaude::CannotTell(why), _) => (Runs::Claude(None), Some(Err((*why).into())), None),
         // #1691: the pane's session id was read from tmux before the job, so when a new claude
         // starts in between, its argv is taken for the old session's
-        (None, "claude") => {
+        (TreeClaude::None, "claude") => {
             let job = fg_job(f[Field::Pid.i()]);
             let env = shell_env_of(f[Field::Pid.i()], job.as_deref());
-            (Runs::Claude(job.as_deref().and_then(claude_argv_at)), None, Some(env))
+            let argv = job.as_deref().and_then(claude_argv_at);
+            read = job;
+            (Runs::Claude(argv), None, Some(env))
         }
-        (None, "ssh") if is_ssh(f[Field::Cmd.i()]) => (Runs::Ssh(ssh_argv(f[Field::Pid.i()])), None, None),
+        (TreeClaude::None, "ssh") if is_ssh(f[Field::Cmd.i()]) => (Runs::Ssh(ssh_argv(f[Field::Pid.i()])), None, None),
         _ => (Runs::Other, None, None),
     };
     let id = unsentinel(f[Field::Sess.i()]);
+    let resumes = matches!(&runs, Runs::Claude(Some(argv)) if !id.is_empty() && argv.contains(&id));
+    let other_named = !resumes && read.is_some_and(|pid| others_session(f, &pid, procs_t));
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
-    let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped.is_some(), &id).then_some(id);
+    let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped, &id).then_some(id);
     Some(LayoutPane {
         session: session.to_string(),
         window: window.parse().ok()?,
@@ -3249,6 +3335,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         wrapper,
         shell_env,
         claude_session,
+        other_named,
         cfg,
         role: role_of(f),
         resume_dir: (!f[Field::ResumeDir.i()].is_empty()).then(|| f[Field::ResumeDir.i()].to_string()),
@@ -3302,20 +3389,291 @@ fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
     claude_argv_by(|name, max| proc_file(pid, name, max))
 }
 
-/// #2169: the pid of the first agent in the pane's process tree ([`lineage`] order, [`agentish`]),
-/// when that one is Claude Code's by name ([`agentid::claude_cmd`]). So a codex that runs a
-/// claude is no Claude pane, and a wrapper named after no agent is passed over.
-fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> Option<String> {
-    let first = lineage(pane_pid, procs_t).into_iter().find(|(_, c)| agentish(c))?;
-    agentid::claude_cmd(&first.1).then_some(first.0)
+/// #2969: the pane's claude, as [`tree_claude`] finds it.
+#[derive(Debug, PartialEq, Eq)]
+enum TreeClaude {
+    /// this process: it is in front, or the pane runs no agent beside it. With the names of the
+    /// agents beside it, stopped or in the background of its shell (#2975)
+    One(String, Vec<String>),
+    /// several agents side by side and none in front, as claudes stopped with ^Z behind their
+    /// shell. This is the first in the tree's order, a guess that no act may take
+    Guess(String),
+    /// the pane's agent is not Claude Code, or it runs none
+    None,
+    /// why it cannot tell: the tree cannot be read, or which of several agents side by side is in
+    /// front
+    CannotTell(&'static str),
 }
 
-/// #2290: the claude in the pane whose process is `pane_pid` ([`tree_claude`]), named as
-/// `@cockpit_claude_pid` names one ([`agents::proc_mark`]). A wrapper that execs claude keeps
-/// its pid, and the claude it became is the tree's first process. `None` when the pane's tree
-/// holds no claude, or its start time cannot be read.
-pub(crate) fn claude_proc(pane_pid: &str) -> Option<String> {
-    agents::proc_mark(&agents::proc_root(), &tree_claude(pane_pid, &mut None)?)
+/// An agent of a pane: its command's name, and its pid with every one under it.
+type TreeAgent = (String, Vec<String>);
+/// A pane's processes, each pid with its name, and its agents.
+type AgentTree = (Vec<(String, String)>, Vec<TreeAgent>);
+
+/// The tree of the pane whose process is `pane_pid`, and each agent in it that no other one runs,
+/// in the tree's order. `Err` when neither /proc nor ps could be read, so the pane's own process
+/// has no name.
+fn tree_agents(pane_pid: &str, procs_t: &mut Option<Procs>) -> Result<AgentTree, &'static str> {
+    let procs = lineage(pane_pid, procs_t);
+    let mut agents: Vec<TreeAgent> = vec![];
+    for (pid, comm) in procs.iter().filter(|(_, c)| agentish(c)) {
+        if !agents.iter().any(|(_, under)| under.contains(pid)) {
+            agents.push((comm.clone(), lineage(pid, procs_t).into_iter().map(|(p, _)| p).collect()));
+        }
+    }
+    if agents.is_empty() && procs.first().is_none_or(|(_, c)| c.is_empty()) {
+        return Err("its process tree cannot be read");
+    }
+    Ok((procs, agents))
+}
+
+/// #2978: the format of a pane's process for [`behind`], and what it gives for a dead pane that
+/// tmux keeps open, which has no process, so it is told from a read that failed.
+pub const PANE_PID: &str = "#{?pane_dead,dead,#{pane_pid}}";
+pub const DEAD: &str = "dead";
+
+/// #2978: the agents a kill of a pane ends besides the program in front ([`behind`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Behind {
+    /// the agent in front, by its name: none for the shell or another program
+    pub front: Option<String>,
+    /// each other one: its name, and whether it is stopped, as with ^Z, or runs in the background
+    pub others: Vec<(String, bool)>,
+}
+
+/// #2978: the agents that end with the pane whose process is `pane_pid`, as [`PANE_PID`] gives it, and that are not in front
+/// there. One that another agent runs is that one's own and not listed. `shown` says that tmux
+/// names the pane by an agent, which tells the front one where /proc cannot. `Err` when the agent
+/// list, the tree or the one in front cannot be told.
+pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Result<Behind, &'static str> {
+    if pane_pid == DEAD {
+        return Ok(Behind::default());
+    }
+    agents_read()?;
+    agents_named()?;
+    let (procs, agents) = tree_agents(pane_pid, procs_t)?;
+    if agents.is_empty() {
+        return Ok(Behind::default());
+    }
+    let front = match front_of(pane_pid, &procs, &agents) {
+        Err(_) if shown && agents.len() == 1 => Some(0),
+        f => f?,
+    };
+    let named = |name: &str| crate::pick::clean(if agentid::claude_cmd(name) { "claude" } else { name });
+    let mut others = vec![];
+    for (_, (name, under)) in agents.iter().enumerate().filter(|(i, _)| Some(*i) != front) {
+        match std::fs::read_to_string(agents::proc_root().join(&under[0]).join("stat")) {
+            Ok(s) => others.push((named(name), agents::stat_field(&s, 0) == Some("T"))),
+            Err(e) if agents::proc_ended(&e) => {}
+            Err(_) => return Err("the state of an agent in it cannot be read"),
+        }
+    }
+    Ok(Behind {
+        front: front.map(|i| named(&agents[i].0)),
+        others,
+    })
+}
+
+/// #2169, #2969: the claude of the pane whose process is `pane_pid`: its agent, when that is
+/// Claude Code's by name ([`agentid::claude_cmd`]). An agent that another agent of the pane runs
+/// is never the pane's, so a codex that runs a claude is no Claude pane, and a wrapper named after
+/// no agent is passed over. Of agents side by side in one shell the pane's is the one in front
+/// ([`front_of`]), whatever the tree's order: the others are stopped with ^Z.
+fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
+    let (procs, agents) = match tree_agents(pane_pid, procs_t) {
+        Ok(t) => t,
+        Err(why) => return TreeClaude::CannotTell(why),
+    };
+    let claude = |i: usize| agentid::claude_cmd(&agents[i].0).then(|| agents[i].1[0].clone());
+    let one = |i: usize| {
+        let name = |c: &str| {
+            if agentid::claude_cmd(c) {
+                "another claude".into()
+            } else {
+                c.to_string()
+            }
+        };
+        let beside = agents.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, (c, _))| name(c));
+        claude(i).map(|pid| TreeClaude::One(pid, beside.collect()))
+    };
+    let found = match agents.len() {
+        0 => return TreeClaude::None,
+        1 => one(0),
+        _ => match front_of(pane_pid, &procs, &agents) {
+            Ok(Some(i)) => one(i),
+            Ok(None) => claude(0).map(TreeClaude::Guess),
+            Err(why) => return TreeClaude::CannotTell(why),
+        },
+    };
+    found.unwrap_or(TreeClaude::None)
+}
+
+/// #2976: whether an agent other than Claude Code is in front in the pane of FIELDS row `f`, and what
+/// the hooks left there is a claude's: one stopped behind that agent, or one that ended. The hooks
+/// name it in `@cockpit_claude_pid`. One that quit has no name and no state there, only its session,
+/// and then the pane's tree must hold no claude at all. The process tree says who is in front. A
+/// claude that holds the terminal keeps its own, also under a wrapper that the agent list names.
+/// False where nothing is in front but the shell, and where the tree cannot tell. For what is shown
+/// only.
+fn other_in_front(f: &[&str], procs_t: &mut Option<Procs>) -> bool {
+    let (named, pane_pid) = (f[Field::ClaudePid.i()], f[Field::Pid.i()]);
+    let empty = |x: Field| unsentinel(f[x.i()]).is_empty();
+    let quit = named.is_empty() && empty(Field::State) && !empty(Field::Sess);
+    if agentid::claude_cmd(f[Field::Cmd.i()]) || (named.is_empty() && !quit) {
+        return false;
+    }
+    let Ok((procs, agents)) = tree_agents(pane_pid, procs_t) else {
+        return false;
+    };
+    let front = |of: &[TreeAgent]| front_of(pane_pid, &procs, of);
+    if !matches!(front(&agents), Ok(Some(i)) if !agentid::claude_cmd(&agents[i].0)) {
+        return false;
+    }
+    if quit {
+        return !procs.iter().any(|(_, c)| agentid::claude_cmd(c));
+    }
+    let claude = agents::split_key(named).map_or("", |(pid, _)| pid);
+    if !procs.iter().any(|(p, _)| p == claude) || agents::mark_gone(&agents::proc_root(), named) {
+        return true;
+    }
+    let under = lineage(claude, procs_t).into_iter().map(|(p, _)| p).collect();
+    front(&[("claude".into(), under)]) == Ok(None)
+}
+
+/// #2969: why no act takes a [`TreeClaude::Guess`].
+const NONE_IN_FRONT: &str = "several agents run in it and none is in front";
+
+/// #2969: how many times [`front_of`] reads the foreground group before it cannot tell.
+const FRONT_READS: usize = 3;
+
+/// #2969: which of `agents` is in front in the pane whose process is `pane_pid` and whose tree is
+/// `procs`: the one with a process of the terminal's foreground group under it, itself or a
+/// program it runs in a group of its own, as an editor. `Ok(None)` when that group holds other
+/// processes of the pane alone, as its shell. `Err` when it cannot tell: no /proc, a stat that
+/// cannot be read for another cause than the process's end, no process of the pane in the group,
+/// or another group in front at each second look.
+fn front_of(pane_pid: &str, procs: &[(String, String)], agents: &[TreeAgent]) -> Result<Option<usize>, &'static str> {
+    const UNREAD: &str = "what is in front of its terminal cannot be read";
+    let root = agents::proc_root();
+    let stat = |pid: &str| std::fs::read_to_string(root.join(pid).join("stat"));
+    let group = || {
+        let s = stat(pane_pid).map_err(|_| UNREAD)?;
+        agents::stat_field(&s, 5)
+            .filter(|g| agents::all_digits(g))
+            .map(String::from)
+            .ok_or(UNREAD)
+    };
+    for _ in 0..FRONT_READS {
+        let front = group()?;
+        let mut members = vec![];
+        for (pid, _) in procs {
+            match stat(pid) {
+                Ok(s) if agents::stat_field(&s, 2).ok_or(UNREAD)? == front => members.push(pid),
+                Ok(_) => {}
+                Err(e) if agents::proc_ended(&e) => {}
+                Err(_) => return Err(UNREAD),
+            }
+        }
+        if group()? != front {
+            continue;
+        }
+        if members.is_empty() {
+            return Err("what is in front of its terminal is not in its process tree");
+        }
+        return Ok(agents.iter().position(|(_, under)| members.iter().any(|m| under.contains(m))));
+    }
+    Err("what is in front of its terminal changed while cockpit read it")
+}
+
+/// #2984: whether claude process `front` is only the launcher of claude process `pid`: `pid` is its
+/// direct child, in its process group. Volta links a command to such a launcher, a program of its
+/// own that waits for the one it starts, so both go by the name claude. `pid` must be one that Claude Code named,
+/// to the hooks or the account mod, as a `claude mcp serve` that a claude runs has the same place
+/// and is named to neither. A `claude -p` that a turn runs is in the group of the turn's shell, and
+/// its hooks write nothing on the pane (#2797).
+fn launched(front: &str, pid: &str) -> bool {
+    let stat = |p: &str| std::fs::read_to_string(agents::proc_root().join(p).join("stat")).ok();
+    let (Some(outer), Some(inner)) = (stat(front), stat(pid)) else {
+        return false;
+    };
+    let group = agents::stat_field(&outer, 2);
+    group.is_some() && agents::stat_field(&inner, 1) == Some(front) && agents::stat_field(&inner, 2) == group
+}
+
+/// The claude that runs as process `front` in a pane whose hooks last named `named`, as
+/// [`agents::proc_mark`] names one: `named` when `front` is its launcher ([`launched`], #2984).
+/// With none named yet a launcher stands for its claude. `None` when its start time cannot be read.
+fn front_mark(front: &str, named: &str) -> Option<String> {
+    let root = agents::proc_root();
+    let inner =
+        agents::split_key(named).is_some_and(|(pid, _)| agents::proc_mark(&root, pid).as_deref() == Some(named) && launched(front, pid));
+    if inner {
+        Some(named.to_string())
+    } else {
+        agents::proc_mark(&root, front)
+    }
+}
+
+/// #2290: the claude in the pane whose process is `pane_pid` ([`tree_claude`]) and whose
+/// `@cockpit_claude_pid` is `named`, named as that option names one ([`front_mark`]), `None` when the
+/// pane's tree holds no claude of its own. A wrapper that execs claude keeps its pid, and the claude
+/// it became is the tree's first process. `Err` with why when several agents run in it and none is
+/// known to be in front (#2969), or when the tree or the claude's start time cannot be read.
+fn claude_seen(pane_pid: &str, named: &str) -> Result<Option<String>, &'static str> {
+    match tree_claude(pane_pid, &mut None) {
+        TreeClaude::One(pid, _) => front_mark(&pid, named).map(Some).ok_or("its claude process cannot be read"),
+        TreeClaude::Guess(_) => Err(NONE_IN_FRONT),
+        TreeClaude::None => Ok(None),
+        TreeClaude::CannotTell(why) => Err(why),
+    }
+}
+
+/// #2290: [`claude_seen`], for a caller that needs a claude: `Err` when the tree holds none too.
+pub(crate) fn claude_proc(pane_pid: &str, named: &str) -> Result<String, &'static str> {
+    claude_seen(pane_pid, named)?.ok_or("no claude process of its own can be read in it")
+}
+
+/// #2975: `Err` with why no restart may end the claude in front in the pane whose process is
+/// `pane_pid`: another agent runs in the same shell, stopped or in the background, which
+/// `respawn-pane -k` ends with it, and nothing says what it holds. An agent that the claude runs
+/// itself is its own. When the tree holds no claude by name, as one started by `exec -a claude`,
+/// nothing says which claude runs an agent there, so each one refuses. `Err` too when the agent
+/// list, the tree or the agent in front cannot be told, as the write that follows cannot be undone.
+pub(crate) fn alone(pane_pid: &str) -> Result<(), String> {
+    agents_read()?;
+    let procs_t = &mut None;
+    let beside = match tree_claude(pane_pid, procs_t) {
+        TreeClaude::One(_, beside) => beside,
+        TreeClaude::None => {
+            let agent = lineage(pane_pid, procs_t).into_iter().map(|(_, c)| c).find(|c| agentish(c));
+            agent.into_iter().collect()
+        }
+        TreeClaude::Guess(_) => return Err(NONE_IN_FRONT.into()),
+        TreeClaude::CannotTell(why) => return Err(why.into()),
+    };
+    if beside.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "its shell also holds {}, stopped or in the background, which a restart would end too: bring it to the front with fg and close it, then try again",
+        beside.join(" and ")
+    ))
+}
+
+/// #2969: whether claude process `pid` may mark the pane whose process is `pane_pid` as its own:
+/// `Ok(None)` when it may, `Ok(Some(why))` when another agent is in front there, or none is, and
+/// `Err` when that cannot be read. One started under another process name (`exec -a claude`) may,
+/// while the tree holds no agent.
+pub(crate) fn owns_pane(pane_pid: &str, pid: &str) -> Result<Option<&'static str>, &'static str> {
+    agents_read()?;
+    let procs_t = &mut None;
+    let free = match tree_claude(pane_pid, procs_t) {
+        TreeClaude::One(front, _) => front == pid || launched(&front, pid),
+        TreeClaude::None => !lineage(pane_pid, procs_t).iter().any(|(_, c)| agentish(c)),
+        TreeClaude::Guess(_) => return Ok(Some(NONE_IN_FRONT)),
+        TreeClaude::CannotTell(why) => return Err(why),
+    };
+    Ok((!free).then_some("another agent is in front in its pane"))
 }
 
 /// #2838: what [`bg_tree`] finds among a pane's claude's children: no background command, `n` of
@@ -3336,23 +3694,23 @@ pub enum BgTree {
 /// servers and helpers stay in its session. Only its children count, as a process one of those
 /// starts in a session of its own (a browser an MCP server opens) is not Claude Code's background
 /// command. A child that ended, gone from /proc ([`agents::proc_ended`]) or not yet reaped (state Z),
-/// runs nothing. The claude is the one [`tree_claude`] finds in the pane's tree, read fresh, and
+/// runs nothing. The claude is the one [`claude_proc`] finds in the pane's tree, read fresh, and
 /// it must be the one `published` names, the pane's `@cockpit_claude_pid`
-/// ([`agents::proc_mark`]): two claudes in one tree, or one its hooks did not name, cannot be told
-/// about. The published pid is compared, never trusted on its own (AGENTS.md's rule), and nothing
+/// ([`agents::proc_mark`]): one its hooks did not name cannot be told about. The published pid is compared, never trusted on its own (AGENTS.md's rule), and nothing
 /// is signalled. Two walks of /proc, the pane's tree and the claude's children, under
 /// [`agents::proc_root`]: Linux's alone. A children list that cannot be read after a few tries,
 /// or a child's stat that cannot be read for another cause than its end, is
 /// [`BgTree::CannotTell`].
 pub fn bg_tree(pane_pid: &str, published: &str) -> BgTree {
-    let Some(claude) = tree_claude(pane_pid, &mut None) else {
-        return BgTree::CannotTell("no claude was found in its process tree".into());
+    let named = match claude_proc(pane_pid, published) {
+        Ok(named) => named,
+        Err(why) => return BgTree::CannotTell(why.into()),
     };
-    let root = agents::proc_root();
-    if agents::proc_mark(&root, &claude).as_deref() != Some(published) {
+    if named != published {
         return BgTree::CannotTell("the claude in its process tree is not the one its hooks named".into());
     }
-    bg_under(&root, &claude)
+    let claude = agents::split_key(&named).map_or("", |(pid, _)| pid);
+    bg_under(&agents::proc_root(), claude)
 }
 
 /// #2838: how many times [`bg_under`] reads a claude's children list before it cannot tell, as a
@@ -3838,11 +4196,11 @@ pub enum Draft {
     /// unset, as from a claude without the account mod, or a value that is neither `0` nor `1`
     /// and a claude: nobody can tell
     Unknown,
-    /// `0` for another claude than the one the pane runs, one its claude outlived
+    /// `0`, and the mark or the hooks name another claude than the one in front
     Other,
 }
 
-/// #2673: [`Draft`] of the draft mark `mark` on a pane whose `@cockpit_claude_pid` is `claude`.
+/// #2673: [`Draft`] of the draft mark `mark` on a pane whose claude in front is `claude`.
 /// The one reading of the mark in Rust. [`when_no_draft`] is the same rule as a tmux format, as
 /// it is read in the restart's own call: its test passes only for [`Draft::Empty`].
 pub fn draft_of(mark: &str, claude: &str) -> Draft {
@@ -3922,8 +4280,8 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
         .collect()
 }
 
-/// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for the claude
-/// the pane runs, its `@cockpit_claude_pid`, and its `@panestate` reads `state`, all read in the
+/// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for `claude`,
+/// the one the caller read as in front (#2983), its `@cockpit_claude_pid` names that one, and its `@panestate` reads `state`, all read in the
 /// same call. With `state` `None`, for auto mode and a hand restart without a yes to the
 /// background, the turn is over: `done` or `error`. A hand restart with a yes to the background
 /// passes the `@panestate` the switch read before its login check, as a person may restart a
@@ -3936,7 +4294,8 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// a mod since turned off, names a claude the pane no longer runs, and a prompt sent since the
 /// switch read the pane has made it `running`. The test is an `if-shell -F` that picks its `1`
 /// after every compare, so a test tmux's format time limit cuts reads "" and runs nothing, as an
-/// unset or `1` mark does, and one with no `@cockpit_claude_pid` does too. This test is the one
+/// unset or `1` mark does. A `claude` that is not `<pid>:<start>` in digits ([`agents::split_key`])
+/// never passes, and never goes into the format. This test is the one
 /// place that decides whether a pane with no mark restarts (#2673: the owner's call). Its other
 /// branch prints [`LEFT`], which the caller reads in tmux's answer. `args` stand as tmux would
 /// read them as its own arguments: a lone `;` ends a command, and one that ends in `\;`
@@ -3944,13 +4303,16 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// command string and expands no format in, a `;` stays bare and every other argument goes in
 /// single quotes, each `'` in it as `'\''`. A key pressed after this call's test and before its
 /// respawn is not seen: the mark's write is one call of the mod's after the key.
-pub(crate) fn when_no_draft(pane: &str, args: &[String], state: Option<&str>) -> Option<Vec<String>> {
+pub(crate) fn when_no_draft(pane: &str, args: &[String], claude: &str, state: Option<&str>) -> Option<Vec<String>> {
     let word = |a: &str| {
         let a = a.strip_suffix("\\;").map_or_else(|| a.to_string(), |s| format!("{s};"));
         format!("'{}'", a.replace('\'', "'\\''"))
     };
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
-    let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
+    let mine = match agents::split_key(claude) {
+        Some(_) => format!("#{{&&:#{{==:#{{@cockpit_claude_pid}},{claude}}},#{{==:#{{{DRAFT}}},0 {claude}}}}}"),
+        None => "0".to_string(),
+    };
     let over = match state {
         None => crate::panestate::TURN_OVER.to_string(),
         Some(s) if State::from(s).as_str() == s => format!("#{{==:#{{@panestate}},{s}}}"),
@@ -4043,19 +4405,41 @@ pub(crate) enum Seen {
     /// #2695: the account the board's tile showed when `m` was pressed (`accounts switch
     /// --seen`): the person's view, not the switch's, and its words say so.
     Pressed(String),
+    /// #2975: no other agent ran in its shell ([`alone`]), for a write that ends the shell.
+    Alone,
 }
 
-/// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
-/// `<pid>/<session>`. A restart (`respawn-pane -k`) gives the pane a new process and unsets the
-/// session, and the new claude's hooks write another. Not the claude's own pid and start time
-/// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
-/// claude cannot be found there would have no name to compare.
-pub(crate) fn claude_id(p: &Pane) -> String {
-    claude_id_of(&p.pid, &p.sess)
+/// #2696: the claude `p` runs, for [`Seen::Claude`], as `<pid>/<session>/<claude>`: the pane's
+/// process and its session id ([`claude_id_of`]), then the claude's own process and its start time
+/// ([`claude_seen`]), or its launcher's where one named claude started it (#2984). A restart (`respawn-pane -k`) gives the pane a new process. A claude quit and
+/// resumed in the same shell keeps the first two, and the third tells it apart (#2986). It is empty
+/// where the process tree names no claude, as for one that runs under another process name. `Err`
+/// with why when the claude cannot be told now, so a failed read is never taken for another claude.
+pub(crate) fn claude_id(p: &Pane) -> Result<String, &'static str> {
+    agents_read()?;
+    // #2984: with no name, so a launcher stands for its claude and a hook that names it changes no id
+    let claude = claude_seen(&p.pid, "")?.unwrap_or_default();
+    Ok(format!("{}/{claude}", claude_id_of(&p.pid, &p.sess)))
 }
 
-/// #2875: [`claude_id`] of pane process `pid` and session `sess`, as one read of the pane gives them
-/// without a whole row: the one place that spells the id.
+/// #2986: whether [`claude_id`]s `a` and `b` name one claude process in two sessions, as after
+/// `/clear` or `/resume`.
+fn session_moved(a: &str, b: &str) -> bool {
+    let cut = |id: &str| {
+        let (pid, rest) = id.split_once('/')?;
+        let (_, claude) = rest.split_once('/')?;
+        (!claude.is_empty()).then(|| (pid.to_string(), claude.to_string()))
+    };
+    cut(a).is_some() && cut(a) == cut(b)
+}
+
+/// #2969: the refusal of a caller that cannot tell which claude `pane` runs, and what it left.
+pub(crate) fn untold(pane: &str, why: &str, undone: &str) -> String {
+    format!("cockpit cannot tell which claude {pane} runs ({why}), so {undone}: nothing changed")
+}
+
+/// #2875: pane process `pid` and session `sess`, as one read of the pane gives them without a whole
+/// row: the start of [`claude_id`], and with the claude's name the panel's id of it.
 pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
     format!("{pid}/{sess}")
 }
@@ -4063,9 +4447,9 @@ pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
 /// #2875: whether the claude in the tree of pane process `pane_pid`, as [`claude_proc`] reads it
 /// from `/proc` (its pid and start time), is `named`, the claude its hooks named in
 /// `@cockpit_claude_pid`: the one test of a pane running the claude its hooks named, for
-/// `resume restart` and the panel's send. `None` when its claude process cannot be read.
-pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Option<bool> {
-    claude_proc(pane_pid).map(|now| now == named)
+/// `resume restart` and the panel's send. `Err` as [`claude_proc`].
+pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Result<bool, &'static str> {
+    claude_proc(pane_pid, named).map(|now| now == named)
 }
 
 /// #2875: whether claude process `pid` is in front of its terminal: its process group is the
@@ -4088,7 +4472,7 @@ pub(crate) enum Act {
 
 impl Act {
     /// What read the pane first, and what was not done.
-    fn words(self) -> (&'static str, &'static str) {
+    pub(crate) fn words(self) -> (&'static str, &'static str) {
         match self {
             Act::Switch => ("the switch", "its account was not switched"),
             Act::Restart => ("the restart", "it was not restarted"),
@@ -4104,13 +4488,47 @@ impl Act {
 /// it is on another account. An accounts list that cannot be read is its own reason. A pane on
 /// another account carries the pool's note ([`accounts::Found::with_pool_note`], #2714), as one
 /// billed to an account only the pool lets in reads as on no account when the pool cannot be read.
-/// #2671: `act` names who read it first, and what it did not do, in each refusal.
+/// #2671: `act` names who read it first, and what it did not do, in each refusal. #2969: another
+/// claude stopped with ^Z in the same shell may have written the session and the state the pane
+/// holds, so the claude in front ([`tree_claude`]) must be known. A restart, which resumes that
+/// session, goes only when the hooks named this claude ([`runs_named`]). A switch starts a claude
+/// with no session, so it stays only for a named claude that still runs behind the one in front:
+/// one that crashed leaves its name.
 pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), String> {
     let (reader, undone) = act.words();
     let found = accounts::read()?;
     let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
         return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
     };
+    let named = crate::layout::pane_read("claude read", pane, "#{@cockpit_claude_pid}")
+        .map_err(|said| format!("tmux did not say which claude {pane} runs ({said}), so {undone}: nothing changed"))?
+        .unwrap_or_default();
+    let ours = match act {
+        Act::Restart => runs_named(&p.pid, &named),
+        Act::Switch => match tree_claude(&p.pid, &mut None) {
+            TreeClaude::One(pid, _) => {
+                let root = agents::proc_root();
+                let runs = |(pid, _): (&str, &str)| agents::proc_mark(&root, pid).as_deref() == Some(named.as_str());
+                Ok(front_mark(&pid, &named).as_deref() == Some(named.as_str()) || !agents::split_key(&named).is_some_and(runs))
+            }
+            // a claude under another process name, that tmux names by its argv, as `exec -a claude`
+            // starts one
+            TreeClaude::None => Ok(true),
+            TreeClaude::Guess(_) => Err(NONE_IN_FRONT),
+            TreeClaude::CannotTell(why) => Err(why),
+        },
+    };
+    match ours {
+        Ok(true) => {}
+        Ok(false) => {
+            return Err(format!(
+                "the claude in front in {pane} is not the one its hooks last named, whose session and state the pane holds, so {undone}: nothing changed"
+            ));
+        }
+        Err(why) => {
+            return Err(untold(pane, why, undone));
+        }
+    }
     let unread = subagents::take_unread();
     for s in seen {
         match s {
@@ -4131,8 +4549,17 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                     ));
                 }
             }
-            Seen::Claude(id) if claude_id(&p) != *id => {
-                return Err(format!("{pane} runs another claude than when it was read: nothing changed"));
+            Seen::Claude(id) => {
+                let now = claude_id(&p).map_err(|why| untold(pane, why, undone))?;
+                if now != *id {
+                    return Err(if session_moved(&now, id) {
+                        format!(
+                            "{pane} is in another session than when it was read, as after /clear or /resume, so {undone}: nothing changed, try again"
+                        )
+                    } else {
+                        format!("{pane} runs another claude than when it was read: nothing changed")
+                    });
+                }
             }
             Seen::Account(a) if on != *a => {
                 let now = on.as_deref().unwrap_or("no account");
@@ -4143,7 +4570,8 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                 let now = on.as_deref().unwrap_or("no account");
                 return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed")));
             }
-            Seen::Claude(_) | Seen::Account(_) | Seen::Pressed(_) => {}
+            Seen::Alone => alone(&p.pid).map_err(|why| format!("{pane}: {why}: nothing changed"))?,
+            Seen::Account(_) | Seen::Pressed(_) => {}
         }
     }
     Ok(())
@@ -4529,12 +4957,12 @@ mod tests {
             "-F",
             "-t",
             "%5",
-            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
+            "#{?#{&&:#{&&:#{==:#{@cockpit_claude_pid},7:9},#{==:#{@cockpit_draft},0 7:9}},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
             "'respawn-pane' '-k' '-t' '%5' '-c' '/w/a##b'\\''c;' 'run it' ; 'set-option' '-pqu' '-t' '%5' '@cockpit_draft'",
             "display-message -p -l cockpit-draft-left",
         ]
         .map(String::from);
-        assert_eq!(when_no_draft("%5", &args, None), Some(want.to_vec()));
+        assert_eq!(when_no_draft("%5", &args, "7:9", None), Some(want.to_vec()));
         assert!(CLAUDE_RECORD.contains(&DRAFT) && MOD_RECORD.contains(&DRAFT) && !BILL.contains(&DRAFT));
     }
 }
