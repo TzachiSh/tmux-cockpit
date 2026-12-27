@@ -282,7 +282,7 @@ test('a hookEnv that rejects runs no loaded write, and the turn end says why onc
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane} until a model request writes it.`, to: 'transcript' },
     ])
   })
 
@@ -446,10 +446,15 @@ test('a loaded mark that was lost is written again at a model request, by the cl
     w.w.state = undefined
     await w.ask()
     await settle()
+    // the other one was closed: its SessionEnd left no mark and no name
+    w.w.loaded = ''
+    w.w.front = ''
+    await w.ask()
+    await settle()
     w.w.loaded = 'loaded 4242:1'
     await w.ask()
     await w.turn()
-    expect(w.told).toEqual(Array(3).fill(w.mark('loaded')))
+    expect(w.told).toEqual(Array(4).fill(w.mark('loaded')))
   })
 
 test('a session start forgets the engine requests before it', async ($, on) => {
@@ -489,7 +494,7 @@ test('a loaded write that fails is tried once more at the turn end, and that fai
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane} until a model request writes it.`, to: 'transcript' },
     ])
   })
 
@@ -521,7 +526,7 @@ test('a loaded mark that keeps failing is tried twice a session, said on the tra
     await session()
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
-    const retry = `${text}. So ${w.pane} restarts on its next switch.`
+    const retry = `${text}. So m restarts ${w.pane} until a model request writes it.`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
       { text: retry, to: 'transcript' },
@@ -557,7 +562,7 @@ test('a loaded write that hangs holds up no engine request, and the turn end wai
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane} until a model request writes it.`, to: 'transcript' },
     ])
   })
 
@@ -605,7 +610,7 @@ test('a mark whose line redact rejects is said with a fixed line, and no stderr'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: its why could not be masked`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane} until a model request writes it.`, to: 'transcript' },
     ])
   })
 
