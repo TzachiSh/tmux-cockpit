@@ -34,7 +34,7 @@ fn each_token_shape_is_hidden() {
         ("xoxp-1234567890-abc", "[hidden]"),
         ("xoxr-1234567890-abc", "[hidden]"),
         ("xoxs-1234567890-abc", "[hidden]"),
-        ("abcdefghij-abcdefghijklmnopqrstuv", "[hidden]"),
+        ("abcdefghij-abcdefghijklmnopqrstu1", "[hidden]"),
     ];
     for (input, want) in cases {
         assert_eq!(redact(input), (want.to_string(), 1), "{input}");

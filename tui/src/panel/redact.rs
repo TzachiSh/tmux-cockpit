@@ -147,8 +147,14 @@ fn sk_ant(s: &str, i: usize) -> Option<(usize, usize)> {
     prefixed(s, i, "sk-ant-", tok, 10)
 }
 
+/// `\bsk-[A-Za-z0-9_-]{20,}`, but for plain words such as `sk-learn-tutorial-notebooks` (#998):
+/// small letters alone, no word of 20 or more, and no value, which follows `=` or `:`. A random key
+/// has a digit or a capital in it; one made up by hand from plain words, with no `=` or `:` before
+/// it, is missed.
 fn sk(s: &str, i: usize) -> Option<(usize, usize)> {
-    prefixed(s, i, "sk-", tok, 20)
+    let word = |w: &str| w.len() < 20 && w.bytes().all(|b| b.is_ascii_lowercase());
+    let value = || s[..i].trim_end_matches([' ', '"', '\'']).ends_with(['=', ':']);
+    prefixed(s, i, "sk-", tok, 20).filter(|&(i, end)| !s[i..end].split(['-', '_']).all(word) || value())
 }
 
 fn github(s: &str, i: usize) -> Option<(usize, usize)> {
@@ -188,12 +194,15 @@ fn slack(s: &str, i: usize) -> Option<(usize, usize)> {
     prefixed(s, i, &s[i..i + 5], |b| b.is_ascii_alphanumeric() || b == b'-', 10)
 }
 
-/// A Coder session token: `\b[A-Za-z0-9]{10}-[A-Za-z0-9]{22}\b`.
+/// A Coder session token: `\b[A-Za-z0-9]{10}-[A-Za-z0-9]{22}\b`, but for two words such as
+/// `javascript-algorithmsandstructure` (#998): small letters alone, which 32 random letters and
+/// digits are about once in 10^12.
 fn coder(s: &str, i: usize) -> Option<(usize, usize)> {
     let b = s.as_bytes();
     let alnum = |from: usize, n: usize| b.get(from..from + n).is_some_and(|w| w.iter().all(u8::is_ascii_alphanumeric));
     let end = i + 33;
-    (boundary_before(s, i) && alnum(i, 10) && b.get(i + 10) == Some(&b'-') && alnum(i + 11, 22) && boundary_at(s, end)).then_some((i, end))
+    let shape = boundary_before(s, i) && alnum(i, 10) && b.get(i + 10) == Some(&b'-') && alnum(i + 11, 22) && boundary_at(s, end);
+    (shape && !b[i..end].iter().all(|c| c.is_ascii_lowercase() || *c == b'-')).then_some((i, end))
 }
 
 const KEYS: [&str; 9] = [
