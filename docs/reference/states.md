@@ -1260,7 +1260,8 @@ no such words, and the command refuses them. A subagent runs its commands in the
 the same environment, so cockpit cannot tell it apart, and the note asks it not to.
 
 `@cockpit_role_by` marks a name an agent set, with the claude that set it as `@cockpit_claude_pid`
-names it. A name with no mark is the user's, and no agent replaces it. The menu's Name this pane
+names it. A name with no mark is the user's, and no agent replaces it. The menu's Name this pane is the
+way to name a pane by hand, as a `set-option` over an agent's name leaves the mark. The menu's Name this pane
 takes the mark off with the write, and an empty name there clears both, so the agent may name the
 pane again. The name and its mark live as long as that claude:
 
