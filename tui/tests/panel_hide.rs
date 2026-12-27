@@ -585,6 +585,20 @@ fn a_template_is_filled_in_for_another_project() {
         *j.pointer_mut(at).unwrap() = odd;
         assert!(read(&j).is_err(), "{at}");
     }
+    // #3010: in Compose the typed answers are an unsent draft, so the next text's `c` asks first
+    std::fs::write(&file, t.to_string()).unwrap();
+    key(&mut a, KeyCode::Enter);
+    key(&mut a, KeyCode::Char('c'));
+    assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, filled));
+    key(&mut a, KeyCode::Esc);
+    open(&mut a, Tile::Templates);
+    key(&mut a, KeyCode::Enter);
+    key(&mut a, KeyCode::Char('c'));
+    assert!(
+        note(&a).unwrap().ends_with("c again goes on") && a.draft == filled,
+        "{:?}",
+        note(&a)
+    );
 }
 
 /// #3030: a template is for every project or for one. A global one saved in A, and one from before
