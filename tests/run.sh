@@ -3389,6 +3389,29 @@ kbs_stop
 is "a yes to a question that is no longer true asks again and kills nothing" "0 no" \
     "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*in its shell: *'; echo $?) \
 $([ -e "$KA/act" ] && echo yes || echo no)"
+# The menu's Kill pane, asked on a client, by a binary under a folder holding = and a quote.
+KBO="cockpit-kbo-$$"; SOCKS="$SOCKS $KBO"; mkdir "$KBD/p=q 'r'"
+ln -s "$COCKPIT_TUI_BIN" "$KBD/p=q 'r'/cockpit-tui"
+"$TMUX_REAL" -L "$KB" set -g @cockpit_tui_cmd "$(tq "$KBD/p=q 'r'/cockpit-tui")"
+KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec sleep 3600')
+"$TMUX_REAL" -L "$KBO" -f /dev/null new-session -d -s o -x 100 -y 30 \
+    "TERM=xterm-256color exec $TMUX_REAL -L $KB attach -t two" >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}'
+"$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
+'$("$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}')'"
+until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *(y/n)*' ||
+    bad "the menu's question names the stopped agents" "Kill pane 0, and 2 agents" \
+        "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o)"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBS" fg Enter
+until_out claude "$TMUX_REAL" -L "$KB" display -p -t "$KBS" '#{pane_current_command}'
+"$TMUX_REAL" -L "$KBO" send-keys -t o y
+is "the menu asks again when another agent is in front by its y" 0 \
+    "$(until_cap "$KBO" o '*This changed: Kill pane 0 · claude, and codex, stopped behind it? (y/n)*'; echo $?)"
+"$TMUX_REAL" -L "$KB" select-pane -t "$KBX"
+"$TMUX_REAL" -L "$KBO" send-keys -t o y
+is "and a second y kills the pane it was opened on, not the current one" "0 $KBX" \
+    "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}')"
+"$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
 echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="

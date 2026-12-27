@@ -3406,8 +3406,8 @@ pub const DEAD: &str = "dead";
 /// #2978: the agents a kill of a pane ends besides the program in front ([`behind`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Behind {
-    /// an agent is in front, not the shell or another program
-    pub front: bool,
+    /// the agent in front, by its name: none for the shell or another program
+    pub front: Option<String>,
     /// each other one: its name, and whether it is stopped, as with ^Z, or runs in the background
     pub others: Vec<(String, bool)>,
 }
@@ -3430,17 +3430,17 @@ pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Resul
         Err(_) if shown && agents.len() == 1 => Some(0),
         f => f?,
     };
+    let named = |name: &str| crate::pick::clean(if agentid::claude_cmd(name) { "claude" } else { name });
     let mut others = vec![];
     for (_, (name, under)) in agents.iter().enumerate().filter(|(i, _)| Some(*i) != front) {
-        let name = if agentid::claude_cmd(name) { "claude" } else { name };
         match std::fs::read_to_string(agents::proc_root().join(&under[0]).join("stat")) {
-            Ok(s) => others.push((crate::pick::clean(name), agents::stat_field(&s, 0) == Some("T"))),
+            Ok(s) => others.push((named(name), agents::stat_field(&s, 0) == Some("T"))),
             Err(e) if agents::proc_ended(&e) => {}
             Err(_) => return Err("the state of an agent in it cannot be read"),
         }
     }
     Ok(Behind {
-        front: front.is_some(),
+        front: front.map(|i| named(&agents[i].0)),
         others,
     })
 }
