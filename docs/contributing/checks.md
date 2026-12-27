@@ -145,7 +145,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 8 | The mod's turn hook does not wait for the push | `the hook does not wait for the push` | mods/cockpit-events/tests/register.test.ts |
 | 8 | A hook's read of the state folder under the env scrub ends while tmux is stopped | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` (its #2901 row) | tests/run.sh |
 | 8 | A hook run with the scrub off ends while tmux is stopped | none yet: it ends in 2 to 4 s when run by hand (#2901) |  |
-| 8 | A whole hook run has a bound, and the payload read of verbs other than notify and Stop is bounded | none yet: these go red today |  |
+| 8 | The payload read of verbs other than notify and Stop ends by its 2 s bound | none yet: each ends in 2 s when run by hand |  |
+| 8 | A whole hook run has no bound of its own: a server that answers some calls and stalls on others can hold it for some seconds, 12 at worst for a session's end (#2901) | none yet: the limit is stated, not tested |  |
 | 8 | How Claude Code treats a hook's exit code, output and timeout | none yet: outside cockpit |  |
 | 9 | A layout save comes back whole | `a_saved_layout_comes_back_into_a_fresh_server` | tui/tests/layout.rs |
 | 9 | A save never joins a claude to the session of another one in the same shell | `a_save_never_joins_a_claude_to_the_session_of_another` | tui/tests/layout.rs |
@@ -173,7 +174,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 12 | The plugin bar walks no panes on redraw | `cockpit never freezes the tmux server: the plugin's bar walks no panes on redraw` | tests/run.sh |
 | 12 | A Rust tmux call gives up after its bound (the stand-in is killed) | `cockpit-tui --json: a tmux call that does not answer in 2 s ends the read (#2364)` | tests/run.sh |
 | 12 | The shell's bounded reads end by their bounds | `workdir_ask and the poller's claude agents read end by their bounds (#746, #2255)` | tests/run.sh |
-| 12 | Shell tmux calls have a bound, and every key and menu returns while the server is stopped | none yet: these go red today |  |
+| 12 | A read that waits on a stopped tmux server goes on when the server does, and the server itself never waits on a cockpit script (#2905) | none yet |  |
 | git | `gitsafe::command` scrubs the env: an inherited GIT_CONFIG_* runs nothing | `a_filter_from_config_parameters_inherited_never_runs` | tui/tests/gitsafe_env.rs |
 | git | `gitsafe::git_write`: a write takes the write flag list | `a_write_takes_every_safe_flag_but_the_protocol_pins` | tui/src/data/gitsafe.rs (inline) |
 | git | `gitsafe::tree_stat` never rewrites the index | `a_stat_dirty_file_never_makes_tree_stat_rewrite_the_index` | tui/tests/gitsafe_sub.rs |
