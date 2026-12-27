@@ -149,24 +149,34 @@ runsh_blocks() {
     printf '%s\n' "$out"
 }
 
+# naming FILE...: the FILEs that name a lib, by the names on stdin, one per line, matched as text. A
+# comment line is no dependency (#2651), except shellcheck's source= line, which is one. Not only the
+# lines that source: tmux-review loads most of its libs by a variable (need). A line of
+# statusbar.conf that starts with a format, #{ or #(, is no comment.
+naming() {
+    awk 'FILENAME == "-" { if ($0 != "") N[$0]; next }
+         /^[ \t]*#[^{(]/ && !/shellcheck source=/ { next }
+         !(FILENAME in hit) { for (n in N) if (index($0, n)) { hit[FILENAME]; print FILENAME; break } }' - "$@"
+}
+
 # lib_users LIB: LIB and every lib that names it, directly or through another
 # lib: review-revdiff.sh sources review-store.sh, workdir.sh sources tui.sh,
-# which sources vnum.sh (#748). Names match as text, as in pick. The set only
-# grows and scripts/lib is finite, so it reaches a fixed point even on a cycle
-# (hook.sh sources fmt.sh, whose text names hook.sh).
+# which sources vnum.sh (#748). naming matches the names, as in pick. The set only
+# grows and scripts/lib is finite, so it reaches a fixed point even on a cycle.
 lib_users() {
     local set="$1" prev="" libs=(scripts/lib/*)
     while [ "$set" != "$prev" ]; do
         prev=$set
         set=$({ printf '%s\n' "$set"
-                grep -lF -f - -- "${libs[@]}" <<< "${set//scripts\/lib\//}"; } | sort -u)
+                naming "${libs[@]}" <<< "${set//scripts\/lib\//}"; } | sort -u)
     done
     printf '%s\n' "$set"
 }
 
 # pick FILE: the ordinals of the blocks FILE could break, one per line, or ALL.
 pick() {
-    local s l
+    local s l users=(cockpit.tmux install.sh)
+    for s in scripts/*; do [ ! -f "$s" ] || users+=("$s"); done
     case "$1" in
     tests/run.sh) runsh_blocks ;;
     # Not run by the suite, but a block may read one by path: the docs-options
@@ -179,9 +189,7 @@ pick() {
     # sources it, at any depth (#748).
     scripts/lib/*)
         while read -r l; do
-            for s in scripts/* cockpit.tmux install.sh; do
-                [ -f "$s" ] && grep -qF -- "${l##*/}" "$s" && blocks_for "$s"
-            done
+            while read -r s; do blocks_for "$s"; done < <(naming "${users[@]}" <<< "${l##*/}")
             blocks_for "$l"
         done < <(lib_users "$1") ;;
     examples/*)  blocks_for examples ;;
