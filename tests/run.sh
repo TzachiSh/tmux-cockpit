@@ -352,7 +352,7 @@ unset TMUX_COCKPIT_DIR
 unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME
 unset COCKPIT_LOG VISUAL EDITOR
 # Switches: each changes what a script does, and so a row's verdict.
-unset COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
+unset COCKPIT_READONLY COCKPIT_PANEL_NOTES COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
 unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR
 # The tmux the board runs. A board a block starts without its own value would send its
 # commands, set-option among them, to whatever the caller's names: "tmux -L work" is a
@@ -4492,7 +4492,7 @@ if [ "\$1" = label ]; then
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
 printf '%s\n' "\$*" >> "$KD/bargv"
-[ "\${5:-}" = "" ] || cat "\$5" >> "$KD/bargv"
+[ "\${5:-}" = "" ] || printf '%s %s\n' "\$4" "\$(cat "\$5")" >> "$KD/bargv"
 if [ -e "$KD/once" ]; then
     # a second trip in the same wrapper, with no .expect of its own
     [ -e "$KD/line2" ] && [ ! -e "$KD/twice" ] || exit 0
@@ -4526,12 +4526,12 @@ ${KV_TERM:+TMPDIR=$(tq "$KD/tmp") }COCKPIT_TUI_BIN=$(tq "$KD/bin") \
 XDG_STATE_HOME=$(tq "$KD/state") COCKPIT_LOG=$(tq "$KD/tui.log") \
 $(tq "$KD/p/scripts/cockpit-board"); echo x > $(tq "$KD/done")"
     until_file "$KD/done" 'x'
-    # the second run's argv is `board --select %N --note <file>` and then the note
+    # the second run's argv is `board --select %N --said|--failed <file>`: that flag and the note
     sed -n '3,$p' "$KD/bargv"
 }
 
 V=$(kv_win vic-one); VW=$(kv_id "$V")
-KVNOTE="✓ cockpit: killed lbl${V#%}"
+KVNOTE="--said ✓ cockpit: killed lbl${V#%}"
 is "kill %N with the shown pane and window ids kills the pane; the ✓ note names its label" \
     "$KVNOTE" "$(kv_run "kill $V" "$V $VW")"
 
@@ -4542,10 +4542,10 @@ A=$(kv_win claude); AW=$(kv_id "$A")
 B=$(kv_win claude)
 "$TMUX_REAL" -L "$KV" join-pane -d -s "$A" -t "$B"
 case "$(kv_run "kill $A" "$A $AW")" in
-    "✕ cockpit: not killed: lbl${A#%} is not in the window you confirmed") \
+    "--failed cockpit: not killed: lbl${A#%} is not in the window you confirmed") \
             ok "a pane moved into a window of the same name is refused, naming it by its label" ;;
     *) bad "a pane moved into a window of the same name is refused, naming it by its label" \
-            "✕ cockpit: not killed: lbl${A#%} is not in the window you confirmed" \
+            "--failed cockpit: not killed: lbl${A#%} is not in the window you confirmed" \
             "$(sed -n '3,$p' "$KD/bargv")" ;;
     esac
 
@@ -4583,7 +4583,7 @@ for kvc in none empty link; do
         link) kvn=$(KV_LINK=1 kv_run "kill $V" "$V $VW") ;;
     esac
     case "$kvn" in
-        '✕ cockpit: not killed: the board named no window to confirm') kvr="$kvr $kvc:$(kv_alive "$V")" ;;
+        '--failed cockpit: not killed: the board named no window to confirm') kvr="$kvr $kvc:$(kv_alive "$V")" ;;
         *) kvr="$kvr $kvc:[$kvn]:$(kv_alive "$V")" ;;
     esac
 done
