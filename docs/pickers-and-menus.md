@@ -44,6 +44,12 @@ To copy something no key already copies, hold **shift** and drag. A tmux popup
 has no copy mode, so in any of these popups the terminal's own selection is the
 one that works.
 
+In a floating pane a plain drag copies that pane's text and nothing behind it, as in any
+pane (#3013). Let go inside the pane: when the drag ends on its border or over another
+pane, tmux copies nothing and leaves the pane in copy mode, where `q` ends it. When the
+program in the pane takes the mouse itself, the drag goes to that program. **Shift** and
+drag is the terminal's own selection, which knows no panes and takes the text beside them too.
+
 **The folder keys browse the pane's folder.** The menu's `o` row (Browse folder),
 the cockpit table's `o` and a tap on the path on the pane border open `cockpit-tui files` in a
 popup on the pane's current folder (#363). Type to filter; `↵` on a folder goes

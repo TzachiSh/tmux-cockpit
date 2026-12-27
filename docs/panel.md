@@ -318,7 +318,8 @@ set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
 The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. PC
-mode never captures the mouse, so dragging over the popup still selects text.
+mode never captures the mouse, so hold **shift** and drag to select text with
+your terminal. A plain drag selects nothing in a popup (#3013).
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
@@ -1025,10 +1026,8 @@ Termux. `tablet` is the default on it. The Home tile `Tablet mode` (`PC mode`
 in tablet mode) flips it until the panel closes. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
-Why two modes and not one layout: mouse capture inside a popup takes the
-terminal's own text selection away (you can no longer drag over an answer to
-copy it), and tall tiles cost rows a keyboard user has no use for. A touch
-screen needs both.
+Why two modes and not one layout: a touch screen needs tall tiles and taps, and
+the tiles cost rows a keyboard user has no use for.
 
 In tablet mode:
 
