@@ -197,7 +197,9 @@ the last part of the pane's current path. A linked worktree shows its own folder
 name, not its main checkout's. The hook publishes it when the agent moves or a
 session starts, and `agent-state dir` when a folder is set by hand ([review.md](review.md)).
 The border, the board and the agents popup show the same name: the board reads the
-tab's own format, `@cockpit_agent_name`, which holds the order once. The tab counts a
+tab's own format, `@cockpit_agent_name`, which holds the order once. With another agent in
+front of the claude the name speaks of, the tab and the border show the folder's name instead
+(`@cockpit_front_name`). The tab counts a
 pane as an agent's by `@cockpit_is_agent`, its command against the agent list, and
 the board by its own test, which also counts `@panestate` and the process tree. So a
 crashed agent whose pane keeps its state, or one behind a wrapper the list misses,

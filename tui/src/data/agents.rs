@@ -208,6 +208,18 @@ pub fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
     super::proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
 }
 
+/// #2711: [`claude_ended`] of `row`, a pane's process, the tmux server's, its mark and its saved
+/// command, for a caller that then ends the claude's state: true only where [`under`] holds.
+pub fn left_behind([pane, server, mark, stored]: [&str; 4]) -> bool {
+    under(&proc_root(), pane, server) && claude_ended(mark, stored, pane)
+}
+
+/// Whether the /proc at `root` shows process `pane` as a child of `server`, so that it is the one
+/// tmux names them by. A container's own does not, also where it has a process by one of the pids.
+fn under(root: &Path, pane: &str, server: &str) -> bool {
+    std::fs::read_to_string(root.join(pane).join("stat")).is_ok_and(|s| stat_field(&s, 1) == Some(server))
+}
+
 /// The name tmux gives a pane by process `pid`: the first argument, without its folder and leading
 /// dashes, up to a space (tmux 3.8, osdep-linux.c and names.c, `parse_window_name`).
 fn tmux_name(root: &Path, pid: &str) -> Option<String> {
@@ -240,14 +252,13 @@ const SANDBOX: &str = "sandbox:";
 
 /// #3009: [`proc_mark`] of claude `pid` as its hook writes it. `pane` is its pane's process and
 /// `server` the tmux server's, by tmux's word, and where this /proc shows the one as the other's
-/// child, and this process by its own pid, the host can find the claude by its mark too. In a
+/// child ([`under`]), and this process by its own pid, the host can find the claude by its mark too. In a
 /// sandbox with pids of its own it cannot, also not where the host's /proc shows: the mark gets [`SANDBOX`] before it, so no reader takes its pid for a process of the host.
 pub fn hook_mark(root: &Path, pid: &str, pane: &str, server: &str) -> Option<String> {
     let mark = proc_mark(root, pid)?;
-    let stat = std::fs::read_to_string(root.join(pane).join("stat")).unwrap_or_default();
     let me = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
     let own = me.split(' ').next() == Some(std::process::id().to_string().as_str());
-    let seen = own && !pane.is_empty() && stat_field(&stat, 1) == Some(server);
+    let seen = own && under(root, pane, server);
     Some(if seen { mark } else { format!("{SANDBOX}{mark}") })
 }
 

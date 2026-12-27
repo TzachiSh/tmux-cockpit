@@ -54,6 +54,7 @@ fn pane_fmt(slot: &str) -> String {
         "#{@cockpit_claude_pid}",
         "#{@cockpit_agent_cmd}",
         "#{pane_pid}",
+        "#{pid}",
         clean_option!("@cockpit_bg_ids"),
         clean_option!("@cockpit_transcript"),
         "#{pane_title}",
@@ -264,8 +265,8 @@ impl Tick {
     /// read, or that it listed none, off [`pane_listing`], which reads a listing tmux cut again
     /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
-    /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
+    /// pane that runs no claude. A state whose claude is gone with no SessionEnd, whatever
+    /// runs in the pane, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
     /// tasks that were each killed, as its transcript says, leaves running, and a held task of
     /// another status is kept for the log ([`panestate::held_ended`], #1565), as is why auto mode did
     /// not start after such an end ([`panestate::end_held`]). The accounts'
@@ -276,7 +277,7 @@ impl Tick {
         let mut seen = false;
         let mut roots = None;
         for l in &rows {
-            let f: Vec<&str> = l.splitn(18, '\t').collect();
+            let f: Vec<&str> = l.splitn(19, '\t').collect();
             let [
                 id,
                 cmd,
@@ -293,6 +294,7 @@ impl Tick {
                 mark,
                 stored,
                 pane_pid,
+                server,
                 ids,
                 transcript,
                 title,
@@ -330,7 +332,7 @@ impl Tick {
                 r.fg.clear();
             }
             if !r.pstate.is_empty()
-                && let Some(c) = panestate::gone(id, mark, (pane_pid, stored))
+                && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
                 r.pstate.clear();
