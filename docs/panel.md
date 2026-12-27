@@ -139,8 +139,11 @@ all its worktrees. Where the pane or the entry has none, it is the folder.
   pane the panel was opened on, also for an entry of another project.
 - `c`, `i` and `s` on it would lose a draft you typed into Compose and did not
   send. The first press says so, and a second goes on.
+- `^K` pins the entry, or unpins it. The count never deletes a pinned one.
+- `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
+  keeps it.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
-  and says why beside the list and on `Enter`.
+  and says why beside the list and on `Enter`. It can be deleted, not pinned.
 
 **Secrets are kept as written.** A password or a token in your request, your
 answers or the text is in the file as it is. The panel redacts only what it sends
@@ -149,7 +152,7 @@ to the model, never the file. The screen is not in the file.
 The entries are in `$XDG_STATE_HOME/tmux-cockpit/panel/history`, or
 `~/.local/state/tmux-cockpit/panel/history` when that variable is unset. The
 folder is private to your user (mode 0700, each file 0600). To delete one entry,
-delete its file. To delete them all:
+use `^X` in the History or delete its file. To delete them all:
 
 ```sh
 rm -r "${XDG_STATE_HOME:-$HOME/.local/state}/tmux-cockpit/panel/history"

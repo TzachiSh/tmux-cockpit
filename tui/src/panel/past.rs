@@ -15,6 +15,8 @@ use unicode_width::UnicodeWidthStr;
 
 /// The most of the row the project's name takes.
 const PROJECT_MAX: usize = 20;
+/// The most of an entry's first line a question about it names.
+const TITLE_MAX: usize = 40;
 
 pub struct Past {
     /// Pins, then this project's entries, then the others, each newest first.
@@ -30,6 +32,8 @@ pub struct Past {
     here: (String, Option<String>),
     /// Unix seconds at the read.
     now: u64,
+    /// The entry the last key asked to delete, by its file's name.
+    pub asked: Option<String>,
     /// The last key was one that loses an unsent draft, and it was said.
     pub armed: bool,
 }
@@ -42,6 +46,12 @@ fn project(e: &Entry) -> String {
         Some(r) => own(r),
         None => own(Path::new(&e.dir)),
     }
+}
+
+/// The first line of `e`'s text that is not blank.
+fn first_line(e: &Entry) -> String {
+    let first = e.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    clean(first.trim())
 }
 
 /// An entry whole: the request, each question with its answer, then the text.
@@ -74,6 +84,7 @@ impl Past {
             area: Rect::new(0, 0, 80, 24),
             here: (dir.into(), repo.map(String::from)),
             now,
+            asked: None,
             armed: false,
         };
         p.pick.list_pct = 50;
@@ -119,6 +130,16 @@ impl Past {
         self.pick.set_rows(self.kept[..n].iter().map(row).collect(), self.area);
     }
 
+    /// The folder's entries read again, the one named `select` selected, else the row that was.
+    pub fn reload(&mut self, kept: Vec<Kept>, select: &str) {
+        self.kept = kept;
+        self.sort();
+        if let Some(i) = self.pick.shown.iter().position(|&r| self.pick.rows[r].key == select.as_bytes()) {
+            self.pick.sel = i;
+            self.pick.clamp(self.area);
+        }
+    }
+
     pub fn widen(&mut self) {
         self.all = !self.all;
         self.fill();
@@ -139,6 +160,14 @@ impl Past {
         Some((format!("{from}{} ago", self.age(k)), whole(k)))
     }
 
+    /// `k` in the words of its row, for a question about it.
+    pub fn title(k: &Kept) -> String {
+        match &k.entry {
+            Ok(e) => first_line(e).chars().take(TITLE_MAX).collect(),
+            Err(_) => k.name.clone(),
+        }
+    }
+
     fn age(&self, k: &Kept) -> String {
         crate::layout::age(self.now.saturating_sub(k.ms / 1000))
     }
@@ -148,10 +177,7 @@ impl Past {
         let (value, meta, accent) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.accent));
         let lead = format!("{:>4} ", self.age(k));
         let (what, from) = match &k.entry {
-            Ok(e) => {
-                let first = e.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-                (clean(first.trim()), th.g.trunc(&project(e), PROJECT_MAX.min(w / 3)))
-            }
+            Ok(e) => (first_line(e), th.g.trunc(&project(e), PROJECT_MAX.min(w / 3))),
             Err(_) => ("cannot be read".into(), String::new()),
         };
         let mark = if k.pinned { th.g.star } else { " " };
@@ -204,6 +230,34 @@ impl Past {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::app::{App, View};
+    use crate::panel::capture::Capture;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    /// `^X` deletes only on its second press, and only the entry it named: any other key keeps it
+    /// (#2921).
+    #[test]
+    fn a_delete_in_the_history_needs_its_second_key() {
+        let d = std::env::temp_dir().join(format!("cockpit-past-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        crate::store::own_leaf(&d, crate::store::euid()).unwrap();
+        let (new, old) = (d.join("1000000000002-7.json"), d.join("1000000000001-7.json"));
+        [&new, &old].iter().for_each(|f| std::fs::write(f, "").unwrap());
+        let mut a = App::new("%0", Capture::default());
+        (a.history, a.view, a.size) = (Some(Ok(d.clone())), View::Home { sel: 0 }, Some((80, 24)));
+        let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let tile = a.tiles().len() - 2;
+        a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
+        let there = || (new.exists(), old.exists());
+        let mut seen = vec![];
+        for k in [ctrl('x'), KeyEvent::from(KeyCode::Down), ctrl('x'), ctrl('x')] {
+            a.key(k);
+            seen.push(there());
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+        let both = (true, true);
+        assert_eq!(seen, [both, both, both, (false, true)]);
+    }
 
     /// Pins first, then this project's by its repo, newest first. An entry nobody can read is
     /// listed, and another project's only after the widen key (#2921).

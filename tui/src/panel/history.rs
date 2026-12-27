@@ -165,6 +165,28 @@ pub fn list(dir: &Path) -> Result<Vec<Kept>, String> {
     Ok(all)
 }
 
+/// Pins the entry named `name`, or unpins a pinned one, by its name alone, and gives the new name.
+/// link(2) never writes over a file that has it already.
+pub fn flip_pin(dir: &Path, name: &str) -> Result<String, String> {
+    let to = match name.strip_suffix(".pin.json") {
+        Some(n) => format!("{n}.json"),
+        None => format!("{}.pin.json", name.trim_end_matches(".json")),
+    };
+    let old = dir.join(name);
+    std::fs::hard_link(&old, dir.join(&to))
+        .and_then(|()| std::fs::remove_file(&old))
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => "it is gone".into(),
+            _ => format!("cannot rename {}: {e}", shown(&old)),
+        })?;
+    Ok(to)
+}
+
+/// Deletes the one entry named `name`. One already gone is no error.
+pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
+    remove_names(dir, &[name])
+}
+
 fn parse(body: &str) -> Result<Entry, String> {
     let v: Value = serde_json::from_str(body).map_err(|_| "not a whole JSON file")?;
     if v["schema_version"] != 1 {
