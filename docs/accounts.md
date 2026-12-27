@@ -410,12 +410,9 @@ under it again, where a pane with a bill files none.
 
 The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: the claude process
 the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its start time
-(#2646). The switch takes the mod's way only while the pane's claude, read from the pane's process
-tree, is that process. So a claude whose mod wrote the mark before its `SessionStart` hook ran
-still takes the mod's way. Only the claude in front writes it, as the process tree says: one stopped
-or in the background behind another agent gets no mark (#2969). A launcher that is itself named claude,
-as Volta's is, gives way to the claude it started and waits for, once a hook has named that one
-(#2984). Its mod may write the mark before that, and the mod's way is taken once a hook has named it. A bare `loaded`, as marks were written before #2290, names no claude,
+(#2646). The switch takes the mod's way only while `@cockpit_claude_pid` names that process and it
+runs in front in its pane (#3009), so once its hook has named it, as for one that a launcher started
+(#2984). Only a claude in front writes the mark: one stopped or in the background gets none (#2969). A bare `loaded`, as marks were written before #2290, names no claude,
 and its pane restarts at a switch by hand, and auto mode leaves it. With no `CLAUDE_PID`, as under a Claude Code that gives
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
 `CLAUDE_PID is not set, so loaded was not written`, and the mod says it as it says a write that
@@ -499,12 +496,10 @@ in the same tmux call as the restart. Anything else leaves the pane, and the log
 it holds unsent or queued text; auto mode
 restarts no pane that may hold unsent or queued text, and m restarts it by hand`. The other
 reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
-ended with no `SessionEnd` leaves, and a turn that started. The claude in front is the process
-tree's: one killed in the same shell leaves its mark and its `@cockpit_claude_pid` behind, which agree
-(#2983). The state is that one's too, so a claude back in front, which may be in a turn, is left until its
-own hooks name it. Where the tree names no claude, as for one that runs under another process name, it is the
-one in `@cockpit_claude_pid`. Its next turn end, or the next closing
-edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
+ended with no `SessionEnd` leaves, and a turn that started. One killed in the same shell leaves its
+mark and its `@cockpit_claude_pid` behind, which agree (#2983), so the mark counts only while the
+claude it names runs in front. The state is that one's too, so another claude back in front, which may be in
+a turn, is left until its own hooks name it. Its next turn end, or the next closing edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
 hand and `m` ask before such a restart instead (above), and with a yes to text restart whatever it
 reads.
 A claude -p that a turn's Bash runs inherits the pane's `TMUX_PANE` and
@@ -514,8 +509,7 @@ draft`, behind the launch gate the hooks ask (#2797).
 Auto mode restarts no pane whose claude may still run a background command (#2838). A turn that
 fails on its limit fires `StopFailure`, whose hook gets no list of the background tasks, so no hook
 state says whether one still runs. Right before the restart, after the switch's second read, auto
-mode reads the claude's processes in /proc: the claude is the pane's one in front, as for a layout
-save ([layouts.md](layouts.md), "Claude Code behind a wrapper"), and it must be the claude its `@cockpit_claude_pid` names. Each child of it that
+mode reads the processes in /proc of the claude its `@cockpit_claude_pid` names. Each child of it that
 leads its own session is a background command. A shell Claude Code backgrounds and a command monitor
 do. Its MCP servers and helpers stay in its session, a process one of them starts in a session of
 its own (a browser an MCP server opens) is not a child of the claude and does not count, and a child

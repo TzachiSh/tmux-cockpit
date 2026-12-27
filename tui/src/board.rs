@@ -3739,7 +3739,7 @@ pub static EXTRAS: &[Extra] = &[
         // pane that has moved off the account since, as after a switch tmux answered late (#2695),
         // or runs another claude, which the question was not about (#2986). No account, no value.
         expect: Some(|p| match &p.account {
-            Some(a) => Ok(format!("{a}:{}", claude_of(p)?)),
+            Some(a) => Ok(format!("{a}:{}", crate::data::claude_id(p))),
             None => Ok(String::new()),
         }),
         checks: "account",
@@ -3756,7 +3756,7 @@ pub static EXTRAS: &[Extra] = &[
         confirm: restart_ask,
         // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
         // --seen` leaves a pane that runs another claude since
-        expect: Some(claude_of),
+        expect: Some(|p| Ok(crate::data::claude_id(p))),
         checks: "claude",
         offered: restartable,
         not_here: "restart needs a claude with a session and no turn or background work running",
@@ -3971,10 +3971,8 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
                 p.id, p.pid
             )))
         } else {
-            // the claude first, so the yes is for the one the question is about (#2986)
-            claude_of(p)
-                .map_err(Refusal::Unreadable)
-                .and_then(|id| restart_read_ask(p).map(|(ask, draft)| (id, ask, draft)))
+            // with the claude, so the yes is for the one the question is about (#2986)
+            restart_read_ask(p).map(|(ask, draft)| (crate::data::claude_id(p), ask, draft))
         };
         let (id, ask, draft) = match read {
             Ok(read) => read,
@@ -4153,12 +4151,6 @@ pub fn extra(key: char) -> Option<&'static Extra> {
 pub fn is_window_id(s: &str) -> bool {
     s.strip_prefix('@')
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// #2986: the claude `p` runs ([`claude_id`](crate::data::claude_id)), for `m` and `R`, or why it
-/// cannot be told now.
-fn claude_of(p: &Pane) -> Result<String, String> {
-    crate::data::claude_id(p).map_err(|why| format!("cockpit cannot tell which claude it runs ({why})"))
 }
 
 /// The value `e`'s `.expect` carries for `p`, `None` for an action with none, or the failure note

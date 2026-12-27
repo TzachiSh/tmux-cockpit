@@ -131,9 +131,8 @@ fn ci(s: &str, i: usize, pat: &str) -> Option<usize> {
 
 /// #2875: `cockpit-tui panel-claude %N [<seen>]`, the panel's test of the claude it pastes into,
 /// off one read of the pane: its process, `@cockpit_claude_pid` and `@cockpit_session`, read again
-/// when tmux cut it. Without `seen`, as the panel opens: when the pane holds a session id and its
-/// tree's claude is the one its hooks named ([`runs_named`](crate::data::runs_named)) and in
-/// front of its terminal ([`in_front`](crate::data::in_front)), it prints `<that name> <claude id>`
+/// when tmux cut it. Without `seen`, as the panel opens: when the pane holds a session id and the
+/// claude its hooks named still runs ([`alive`](crate::data::agents::alive)) and is in front of its terminal ([`in_front`](crate::data::in_front)), it prints `<that name> <claude id>`
 /// ([`claude_id_of`](crate::data::claude_id_of)), else nothing, and the panel keeps its checks of
 /// the command and the folder. With `seen`, that line, at the send: exit 0
 /// when the pane runs the same claude in the same session and that claude is in front of its
@@ -169,12 +168,8 @@ pub fn claude_main(args: &[String]) -> i32 {
     let (Some(pid), Some(named), Some(sess), None) = (f.next(), f.next(), f.next(), f.next()) else {
         return unread("its answer does not hold three fields");
     };
-    let runs = if named.is_empty() {
-        Ok(false)
-    } else {
-        crate::data::runs_named(pid, named)
-    };
-    let now = (crate::board::is_session_id(sess) && runs == Ok(true)).then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)));
+    let now = (crate::board::is_session_id(sess) && crate::data::agents::alive(named))
+        .then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)));
     let claude = crate::data::agents::split_key(named).map_or("", |(p, _)| p);
     let Some(seen) = seen else {
         // a panel opened over a program in front of a stopped claude is for that program, so it
@@ -210,9 +205,7 @@ pub fn claude_main(args: &[String]) -> i32 {
         };
     }
     let was = seen.split_once(' ').map_or(seen, |(n, _)| n);
-    crate::out::line(if let Err(why) = runs {
-        why
-    } else if now.is_some() && was == named {
+    crate::out::line(if now.is_some() && was == named {
         "its claude started a new session since the panel opened, as /clear does"
     } else {
         "it no longer runs the claude its hooks named when the panel opened"

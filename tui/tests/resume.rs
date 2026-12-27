@@ -125,16 +125,6 @@ fn claude_opts(r: &Rig, pane: &str, id: &str) {
     }
 }
 
-/// #2671: the name `@cockpit_claude_pid` gives process `pid`, `<pid>:<start>`, its start the
-/// 22nd field of its `/proc` stat, counted after the comm's last `)`, as a claude's SessionStart
-/// writes it.
-fn proc_mark(pid: &str) -> String {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
-    let after = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
-    let start = after.split_whitespace().nth(19).unwrap_or_default();
-    format!("{pid}:{start}")
-}
-
 /// #2671: the claude a restart resumes, COCKPIT_CLAUDE: it writes its arguments to `resumed`, then
 /// by the file `mode`: `fail` says why and exits 1, as `claude --resume` of a conversation it
 /// cannot find does, `quiet` runs on with no SessionStart, `gone` exits 0 at once, which closes
@@ -208,7 +198,7 @@ impl Rig {
     /// SessionStart does, and sets the account mod's draft mark `<draft> <that name>`: `0` no
     /// unsent or queued text, `1` some.
     fn mark(&self, pane: &str, claude: &str, draft: &str) {
-        let m = proc_mark(claude);
+        let m = fake::proc_mark(claude);
         self.tmux(&["set-option", "-p", "-t", pane, "@cockpit_claude_pid", &m]);
         self.tmux(&["set-option", "-p", "-t", pane, "@cockpit_draft", &format!("{draft} {m}")]);
     }
@@ -260,7 +250,7 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
     };
     let p = claude_pane(&r, ID);
     let was = r.pid(&p);
-    let claude = proc_mark(&was);
+    let claude = fake::proc_mark(&was);
     let restarted = format!("{}/{ID}/{claude}", u32::MAX);
     let resumed = format!("{was}/{ID}/{}:1", u32::MAX);
     let why = format!("cockpit-tui: resume: {p} runs another claude than when it was read: nothing changed\n");

@@ -252,6 +252,12 @@ pub fn proc_mark(root: &Path, pid: &str) -> Option<String> {
     Some(mark_of(pid, &start_of(root, pid)?))
 }
 
+/// #3009: whether the process that `mark` names, `pid:start`, still runs. Not so for a mark that is
+/// none of that shape, a sandbox's included.
+pub fn alive(mark: &str) -> bool {
+    split_key(mark).is_some_and(|(pid, _)| proc_mark(&proc_root(), pid).as_deref() == Some(mark))
+}
+
 /// #3009: what stands before the mark of a claude whose hook could not see its pane's process.
 const SANDBOX: &str = "sandbox:";
 

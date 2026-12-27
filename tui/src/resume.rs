@@ -335,10 +335,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // the session the pane's hooks recorded is its claude's only while that claude is the one they
     // named: a claude started with its hooks off writes neither, and a restart would
     // end it to resume another conversation
-    let claude = crate::layout::pane_read("restart read", pane, "#{@cockpit_claude_pid}")
-        .map_err(|said| refused(&format!("tmux did not say which claude it runs: {said}")))?
-        .ok_or_else(|| format!("{pane} is gone or runs no claude, so there is nothing to restart"))?;
-    let same = data::runs_named(&p.pid, &claude).map_err(|why| {
+    let same = data::named_front(&p.claude).map_err(|why| {
         refused(&format!(
             "{why}, so cockpit cannot tell whether its claude holds session {}",
             short(&id)
@@ -403,7 +400,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // the board's claude at the key press, else this restart's own read
     let pressed = match seen {
         Some(id) => id.to_string(),
-        None => data::claude_id(p).map_err(|why| data::untold(pane, why, act.words().1))?,
+        None => data::claude_id(p),
     };
     data::unchanged(
         pane,
@@ -519,7 +516,7 @@ pub(crate) fn bill_why(bill: &str) -> String {
 
 /// #2671: whether `s`, `resume restart`'s `--seen`, is a claude as [`claude_id`](data::claude_id)
 /// names one: the pane's process id, `/`, a session id, `/`, and the claude's process, or
-/// nothing where the tree names none, which the restart then says ([`data::runs_named`]).
+/// nothing where the tree names none, which the restart then says ([`data::named_front`]).
 fn pressed_claude(s: &str) -> bool {
     let f: Vec<&str> = s.split('/').collect();
     matches!(f[..], [pid, id, claude]

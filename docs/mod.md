@@ -575,10 +575,10 @@ call that reads the bill at each model request reads `@cockpit_bill_mod` and
 or name none, and the mark is not that claude's, the mod writes `loaded` again, beside the request, one
 write at a time. A write that fails is tried again at the next model request, unless Claude Code never
 gave the mod its claude's process.
-agent-state writes it only for the claude in front, by the pane's process tree
+agent-state writes it only for a claude in front of its terminal
 (`accounts claude %N`). For any other it prints why, as `agent-state account-mod:
-another agent is in front in its pane, so loaded was not written`, and exits 5,
-which the mod says nowhere. When tmux or the process tree cannot be read it exits
+another program is in front in its pane, so loaded was not written`, and exits 5,
+which the mod says nowhere. When tmux or the pane's process cannot be read it exits
 1, and the mod treats that as any write that failed.
 
 `account-mod` writes on the named pane alone. For a pane that is not

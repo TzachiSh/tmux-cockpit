@@ -3976,13 +3976,21 @@ aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 
 # so (#2056).
 "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate done \; \
     set -p -t "$aswp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
-    set -p -t "$aswp" @cockpit_claude_pid 7:7 \; set -p -t "$aswp" @cockpit_draft '0 7:7' \; \
     set -p -t "$aswr" @panestate running \; set -g @cockpit_pool "main 2 3" \; \
     set -g @cockpit_agents_glob '|claude|' \; \
     set-environment -g ASWOUT "$aswd/out" \; set-environment -g ASWPID "$$" \; \
     set-environment -g ASWTMUX "$TMUX_REAL" \; \
     set-environment -g ANTHROPIC_CONFIG_DIR "$aswd/profile" \; \
     set-environment -g ANTHROPIC_API_KEY not-a-token >/dev/null 2>&1
+# <0|1>: the hooks and the draft mark name the done pane's own claude, as its hooks and the mod do
+asw_own() {
+    local p
+    p=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+    p=$p:$(cut -d' ' -f22 "/proc/$p/stat" 2>/dev/null)
+    "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_claude_pid "$p" \; \
+        set -p -t "$aswp" @cockpit_draft "$1 $p" >/dev/null 2>&1
+}
+asw_own 0
 asw_run() {
     HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
         TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
@@ -4008,20 +4016,19 @@ printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 
     set -p -t "$aswp" @cockpit_bill_mod loaded \; \
     set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' \; \
     set -p -t "$aswp" @cockpit_title 'a#[reverse]b' \; set -g @cockpit_switch auto \; \
-    set -p -t "$aswp" @cockpit_claude_pid 7:7 \; set -p -t "$aswp" @cockpit_draft '0 7:7' \; \
     set -g display-time 0 >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
     >/dev/null
 # #2673: auto mode restarts a pane only while its draft mark, which the account mod writes, reads
-# 0 for the claude the pane runs, its @cockpit_claude_pid 7:7, and its turn is over, all read in the
+# 0 for the claude the pane runs, its @cockpit_claude_pid, and its turn is over, all read in the
 # restart's own tmux call. The pane is the done claude on 3 as above, its mark 1 (a prompt being
 # typed), unset (a claude without the mod's mark), 0 for another claude (one the pane no longer
 # runs), or 0 with a tmux on COCKPIT_TMUX that writes ASW_FO as ASW_FV right before the call that
 # would restart it: a mark of 1, as a key pressed after a check made before that call, or a
 # @panestate running, as a prompt sent then. Each pane keeps its process, and the log's last line
 # says why.
-# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7, running ASW_CMD when
-# set, else aswpane. For `0 own` the hooks and the mark name the pane's own claude (#2983).
+# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7, which runs
+# nowhere, running ASW_CMD when set, else aswpane. For `<0|1> own` both name the pane's own claude.
 asw_mark() {
     "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; ${ASW_CMD:-$aswpane}" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
@@ -4032,12 +4039,7 @@ asw_mark() {
     else "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_draft "$1" >/dev/null 2>&1; fi
     until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
         >/dev/null
-    [ "$1" = '0 own' ] || return 0
-    local p
-    p=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
-    p=$p:$(cut -d' ' -f22 "/proc/$p/stat" 2>/dev/null)
-    "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_claude_pid "$p" \; \
-        set -p -t "$aswp" @cockpit_draft "0 $p" >/dev/null 2>&1
+    case $1 in *' own') asw_own "${1% own}" ;; esac
 }
 # kept| when the pane runs the process whose pid is $1, else restarted|
 asw_kept() {
@@ -4069,7 +4071,7 @@ aswrule="; auto mode restarts no pane that may hold unsent or queued text, and m
 aswleft="accounts auto $aswp: stays, 3 closed <d>: $aswp was not restarted under main:"
 is "#2673: auto mode restarts no pane whose draft mark reads 1, and logs that it holds text" \
     "kept|$aswleft it holds unsent or queued text$aswrule" \
-    "$(asw_draft '1 7:7')"
+    "$(asw_draft '1 own')"
 # The draft gate left auto mode's spent mark on the pane. The hand switch below starts from a pane
 # with none.
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_spent >/dev/null 2>&1
@@ -4103,10 +4105,10 @@ aswsid=3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5e
 aswcut="$aswh/.claude/projects/-w/s1.jsonl"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
-    "$(asw_hand '1 7:7')"
+    "$(asw_hand '1 own')"
 # #2986: m's question is open while the pane is restarted elsewhere, and then answered y: the board
 # hands over the claude of its question, whose pane process was 1
-asw_mark '1 7:7'
+asw_mark '1 own'
 aswn=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
 aswo=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
     TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$aswp" --seen '3:1//' --yes 2>&1 >/dev/null)
@@ -4161,7 +4163,7 @@ is "#2955: a turn's end whose first start of auto mode tmux loses still restarts
     "lost|restarted|1 start" \
     "$([ -e "$aswd/lost" ] && echo lost)|$(asw_kept "$aswwas")$(grep -c start "$aswd/starts" 2>/dev/null) start"
 end_block "$aswd" -L "$ASW"
-unset -f asw_run asw_draft asw_mark asw_kept asw_hand
+unset -f asw_run asw_own asw_draft asw_mark asw_kept asw_hand
 fi
 
 echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
@@ -4350,9 +4352,11 @@ acxp=$("$TMUX_REAL" -L "$ACX" display -p -t t: '#{pane_id}' 2>/dev/null)
 until_out claude "$TMUX_REAL" -L "$ACX" display-message -p -t "$acxp" '#{pane_current_command}' \
     >/dev/null
 acxpid=$("$TMUX_REAL" -L "$ACX" display -p -t "$acxp" '#{pane_pid}' 2>/dev/null)
+acxm=$acxpid:$(cut -d' ' -f22 "/proc/$acxpid/stat" 2>/dev/null)
 "$TMUX_REAL" -L "$ACX" set -p -t "$acxp" @panestate done \; \
     set -p -t "$acxp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
-    set -p -t "$acxp" @cockpit_bill_mod "loaded $acxpid:$(cut -d' ' -f22 "/proc/$acxpid/stat" 2>/dev/null)" \; \
+    set -p -t "$acxp" @cockpit_claude_pid "$acxm" \; \
+    set -p -t "$acxp" @cockpit_bill_mod "loaded $acxm" \; \
     set -g @cockpit_agents_glob '|claude|' \; new-window -d -t t: 'exec sleep 3600' >/dev/null 2>&1
 # The stand-in: ACX_MODE cut arms the clock at CUT_J for the first call matching CUT_ON alone.
 cat > "$acxd/tm" <<ACXEOF
