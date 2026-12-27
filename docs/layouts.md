@@ -455,6 +455,14 @@ on top.
     written over the argv leaves NULs after it, which read as empty words. A claude started
     with an empty first argument reads the same, so its pane fails too. An empty word later on
     is kept, as in `--tools ""`.
+    With two claudes in one shell and the older one back in front, the pane's session is the newer
+    one's until the older one's next prompt (#2974). The save tells it by `@cockpit_claude_pid`, which
+    names another claude than the one whose argv this is, or by no name there with no folder or no
+    state, as after `/exit` or a crash of the newer one. An argv that resumes that session is its own.
+    Then `session` is `null` and
+    `args_fault` is `the claude in it was not the one its hooks last named, whose session the pane
+    held, so its conversation is not known`. Save a layout again when a save from before #2974 had
+    two agents in one shell: it may join one claude's flags to the other one's session.
   - Claude Code behind a wrapper (#2169). tmux names a pane by its foreground job, so a script
     that runs claude names its pane by its interpreter, `sh`. When the board calls such a pane
     an agent's and the agent in its process tree (`data::tree_claude`) is Claude Code by its name
@@ -845,7 +853,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   character that reorders text is escaped the same way, with no quotes. The save holds all of
   them as they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
-  fails names why it is not made. Claude Code: `no session id saved`, then whether the
+  fails names why it is not made. Claude Code: `no session id saved`, or the
+  `args_fault` when it has one, then whether the
   conversation runs already, which needs only its id. A conversation to resume with no start
   folder saved is checked for its account first, as below, then `no start folder for <id8>:
   no transcript under <config dir>/projects`, `...: its projects folder cannot be read: <why>`,

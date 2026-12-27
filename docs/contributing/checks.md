@@ -146,6 +146,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 8 | A whole hook run has a bound, and the payload read of verbs other than notify and Stop is bounded | none yet: these go red today |  |
 | 8 | How Claude Code treats a hook's exit code, output and timeout | none yet: outside cockpit |  |
 | 9 | A layout save comes back whole | `a_saved_layout_comes_back_into_a_fresh_server` | tui/tests/layout.rs |
+| 9 | A save never joins a claude to the session of another one in the same shell | `a_save_never_joins_a_claude_to_the_session_of_another` | tui/tests/layout.rs |
 | 9 | A cut save writes nothing | `a_save_whose_pane_listing_was_cut_at_each_read_writes_none_and_records_a_cut` | tui/tests/layout.rs |
 | 9 | A server read cut three times fails the save and removes nothing | `a_server_read_cut_three_times_fails_the_save_and_removes_nothing` | tui/src/layout.rs (inline) |
 | 9 | Past the kept count the oldest saves go, but the last save before the server started stays | `past_the_kept_count_the_oldest_go_but_the_last_save_before_the_server_started_stays` | tui/src/layout.rs (inline) |
