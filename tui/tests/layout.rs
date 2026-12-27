@@ -166,8 +166,9 @@ fn transcript(account: &Path, cwd: &Path) -> PathBuf {
 /// a format) and role, and Claude Code resumed under its account, in the folder its session
 /// started in and not the pane's own, with the flags it was started with, a flag of many values
 /// written again before each value after the first (#1980). A second restore finds
-/// everything there; a folder gone since the save fails its pane alone. A floating pane of cockpit's
-/// own that was open at the save does not come back, and its window has the shape it had without it.
+/// everything there; a folder gone since the save fails its pane alone. Two panes of
+/// cockpit's own that were open at the save, one tiled and one floating, do not come back, and their
+/// window has the shape it had without them.
 #[test]
 fn a_saved_layout_comes_back_into_a_fresh_server() {
     let Some(mut r) = Rig::start("restore") else {
@@ -201,7 +202,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     r.names(&claude);
     r.tmux(&["new-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
     r.tmux(&["split-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
-    // #3062: an open floating pane of cockpit's own, the active one, is no part of the save.
+    // #3062: two panes of cockpit's own, one tiled, the other floating and active, are no part of the save.
     // Its cell is between the two others, so a cell left in would shift the lower pane's
     let shape = "#{pane_index} #{pane_width}x#{pane_height}+#{pane_left}+#{pane_top} #{pane_active}";
     r.tmux(&["select-pane", "-t", "w:1.1"]);
