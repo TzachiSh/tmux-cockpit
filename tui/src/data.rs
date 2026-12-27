@@ -2928,13 +2928,16 @@ fn row_options(f: &[&str]) -> Candidates {
 /// draw it, and [`account_bill_at`] for auto mode (#1603), each through [`account_of`], which puts
 /// the account mod's bill in its place (#1817).
 fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    has_login(f)
+        .then(|| accounts::name_of(listed, f[Field::Cfg.i()], cfg_unseen(f[Field::CfgUnseen.i()])))
+        .flatten()
+}
+
+/// Whether a FIELDS row's pane runs a claude whose config dir its options tell: [`login_of`]'s rule.
+fn has_login(f: &[&str]) -> bool {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
     let live = session_runs(f[Field::Cmd.i()], f[Field::State.i()], true, false, &unsentinel(f[Field::Sess.i()]));
-    if unsentinel(f[Field::State.i()]).is_empty() && !live {
-        None
-    } else {
-        accounts::name_of(listed, f[Field::Cfg.i()], cfg_unseen(f[Field::CfgUnseen.i()]))
-    }
+    live || !unsentinel(f[Field::State.i()]).is_empty()
 }
 
 /// #1817: the account that pays for a pane's model requests, off a FIELDS row: the bill
@@ -4102,6 +4105,22 @@ pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
     let (_, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
     Some((account_of(&f, &accounts::listed())?, unsentinel(f[Field::Bill.i()])))
+}
+
+/// #2924: the config folder the pane's claude reads, listed as an account or not, whichever
+/// account pays: a skill is found there. `None` for a pane [`login_of`] names no account for, and
+/// `Err` says that the folder is not known, as the pane's hooks saw none.
+pub fn config_dir_at(pane: &str) -> Option<Result<std::path::PathBuf, String>> {
+    let (_, f) = one_row(pane)?;
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    if !has_login(&f) {
+        return None;
+    }
+    if cfg_unseen(f[Field::CfgUnseen.i()]) {
+        return Some(Err("this pane's claude does not tell which config folder it reads".into()));
+    }
+    let dir = account_dir(f[Field::Cfg.i()], std::env::var("HOME").ok().as_deref())?;
+    Some(Ok(std::fs::canonicalize(&dir).unwrap_or(dir)))
 }
 
 /// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for

@@ -24,6 +24,8 @@ pub enum About {
     FormSecret,
     /// `^S` replaces the template of the same name, whose file held this.
     FormReplace(String),
+    /// Enter writes the skill where this stands, or beside another of its name (#2924).
+    Export(super::skill::There),
 }
 
 impl About {
@@ -36,6 +38,7 @@ impl About {
             About::SendToShell => is('y') && !ctrl,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
+            About::Export(_) => k.code == KeyCode::Enter,
             About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }
     }
@@ -89,11 +92,12 @@ impl Again {
 mod tests {
     use crate::panel::app::{App, Tap, Tile, View};
     use crate::panel::capture::Capture;
+    use crate::panel::skill::{Export, Skill, Target};
     use crate::panel::template::Form;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
-    const NAMES: [&str; 7] = ["draft", "discard", "shell", "delete", "leave", "secret", "replace"];
+    const NAMES: [&str; 8] = ["draft", "discard", "shell", "delete", "leave", "secret", "export", "replace"];
 
     fn ctrl(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
@@ -152,6 +156,17 @@ mod tests {
                 form("AKIAABCDEFGHIJKLMNOP", "other.json");
                 ctrl('s')
             }
+            "export" => {
+                // a skill of another folder that `/t` starts already, by its `name`
+                let other = d.join("skills/other");
+                std::fs::create_dir_all(&other).unwrap();
+                std::fs::write(other.join("SKILL.md"), "---\nname: t\n---\n").unwrap();
+                form("", "t.json");
+                let skill = Skill::new("t", &a.form.take().unwrap()).unwrap();
+                a.export = Some(Export::new(skill, vec![Target::account("main", d.into())], vec![]));
+                a.view = View::Export;
+                KeyEvent::from(KeyCode::Enter)
+            }
             _ => {
                 form("", "t.json");
                 ctrl('s')
@@ -168,6 +183,7 @@ mod tests {
             "delete" => !d.join("1000000000001-7.json").exists(),
             "leave" => a.form.is_none(),
             "secret" => d.join("t.json").exists(),
+            "export" => d.join("skills/t").exists(),
             _ => std::fs::read_to_string(d.join("t.json")).unwrap() != "old",
         }
     }

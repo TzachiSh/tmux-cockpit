@@ -591,7 +591,7 @@ fn view_out(v: &View) -> Option<Value> {
         View::Form => json!({"v": "form"}),
         View::Fill => json!({"v": "fill"}),
         // the lists are read again from their folders
-        View::History | View::Templates | View::Entry { .. } => json!({"v": "home", "sel": 0}),
+        View::History | View::Templates | View::Export | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {

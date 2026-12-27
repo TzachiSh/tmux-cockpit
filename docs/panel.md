@@ -263,13 +263,53 @@ model is called.
 - `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
   first `Enter` goes to it and names it, and the next one leaves it empty.
 - The text then opens as a written prompt does, so `i`, `s`, `x` and `c` insert,
-  send, copy and edit it. `Esc` goes back to the boxes.
+  send, copy and edit it. `c` is refused when the text is longer than the 8000
+  characters Compose holds. `Esc` goes back to the boxes.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
 - The filled text is not kept in the History. Answers you typed are kept when the
   panel closes, as an unsaved form is. `Esc` in the boxes asks before it drops them.
 - When the template was changed or deleted meanwhile, the boxes go on with the text
   it had when you opened it, and the panel says so.
+
+### A template as a Claude Code skill
+
+`^S` in the Templates list writes the selected template as a
+[skill](https://code.claude.com/docs/en/skills), so `/<name>` starts it in Claude Code.
+No model is called and no Claude is run. The panel asks each time where it goes and
+shows the whole path and the line that starts it, such as `/plan <folder> <check>`,
+with the values in their order.
+
+- **All projects** is one row for each account, the pane's own first. The skill goes
+  to `skills` in that account's config folder. cockpit makes no account's folder. When
+  the pane's claude reads a folder that is no listed account, that folder is the first
+  row. When the pane does not tell which folder it reads, the screen says so.
+- **This project** is `.claude/skills` at the root of the pane's repo. In a linked
+  worktree with no `.claude/skills` of its own it is the main checkout's: Claude Code
+  reads that one there, and a new folder in the worktree would hide it.
+
+`Enter` writes. It asks first, and names each reason, when a skill of that name is
+there, when `/<name>` starts another skill or a file in `commands` too, as only one of
+them runs, and when the text holds one of the shapes the panel redacts. The question says
+when the skill there was edited by hand, and which old prompt file goes away or stays. A link is never replaced. A subagent of the
+name is another thing: the panel names it, and it stays.
+
+**The skill is two files.** Claude Code runs and replaces parts of the text in a
+`SKILL.md`, such as a command in backticks after an exclamation mark, some with no
+way to prevent it. So `SKILL.md` holds only cockpit's own words, what the template is
+for and the values. `prompt-<hash>.md` beside it holds the prompt as it is, with each
+place as `<<its name>>`, and the questions and defaults. `SKILL.md` tells Claude to
+read it, to ask for each value you left out and to offer its default. For the folder
+that is the one the session works in. Claude does not start the skill by itself.
+
+The hash is of the file's text. A replace writes the new prompt first and then swaps
+`SKILL.md`, which names it, so a stop in between leaves the old skill whole. The old
+prompt then goes, unless you edited it. Other files in the folder stay.
+
+A template is refused, with the reason, when the name of one place starts another's,
+when a place is named `arguments`, when the line on what it is for holds an exclamation
+mark with a backtick, a code fence with an exclamation mark or `${CLAUDE_`, when the prompt holds `<<a place's name>>` as text
+of its own, or when Claude Code keeps the template's name for itself.
 
 ### What a template holds
 
@@ -1078,8 +1118,8 @@ In tablet mode:
     insert, Answer home, Compose insert as typed).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
     a question that a second press answers, asked or called off, `?` opened or
-    closed, or a change of the template form: a line opened or closed, its whole
-    text, a row more or less) is dropped. Keys are never dropped.
+    closed, a change of the template form: a line opened or closed, its whole
+    text, a row more or less, or the note that names an empty box) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the

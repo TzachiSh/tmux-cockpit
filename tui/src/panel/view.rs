@@ -888,6 +888,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = pills(&[
                 (g.key_enter, "fill in"),
                 ("^E", "edit"),
+                ("^S", "skill"),
                 (g.key_tab, "read"),
                 ("^X", "delete"),
                 ("F1", "keys"),
@@ -910,6 +911,44 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.scroll = *scroll;
             b.count = true;
             b.footer = pills(&[(open, "open"), (g.key_updown, "scroll"), help, ("esc", list)]);
+        }
+        View::Export => {
+            let Some(e) = &app.export else { return b };
+            b.head.push(styled(
+                th.g.trunc(&format!("a Claude Code skill of {}: where?", e.skill.name), w),
+                heading,
+            ));
+            b.head.extend(many(&e.skill.line, w, "", value));
+            b.head.extend(many(
+                "If Claude Code has a command of its own by this name, the skill takes its place.",
+                w,
+                "",
+                meta,
+            ));
+            b.head.push(plain(""));
+            for (i, (t, notes)) in e.targets.iter().zip(&e.notes).enumerate() {
+                let here = i == e.sel;
+                let mut rows = vec![Line::from(vec![
+                    Span::styled(if here { th.g.active } else { " " }, Style::new().fg(th.accent)),
+                    Span::styled(
+                        th.g.trunc(&t.label, w.saturating_sub(1)),
+                        if here { value.add_modifier(Modifier::BOLD) } else { value },
+                    ),
+                ])];
+                rows.extend(many(&crate::store::shown(&t.dir(&e.skill.name)), w, " ", value));
+                notes.iter().for_each(|n| rows.extend(many(n, w, " ", meta)));
+                rows.push(plain(""));
+                let r = push_tile(&mut b, rows);
+                b.taps.push((r, Tap::Select(i)));
+                if here {
+                    b.sel = Some(r);
+                }
+            }
+            for why in &e.without {
+                b.lines.extend(many(why, w, "", meta));
+            }
+            let ret = if e.targets.is_empty() { "" } else { g.key_enter };
+            b.footer = pills(&[(ret, "write"), (g.key_updown, "move"), help, ("esc", "templates")]);
         }
         View::Fill => {
             let Some(f) = &app.fill else { return b };
@@ -1372,6 +1411,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("PgUp PgDn", "move a page"),
             s(ret, "fill it in for this pane"),
             s("^E", "edit it: its places, their questions, its name"),
+            s("^S", "write it as a Claude Code skill"),
             s(g.key_tab, "read it whole, with its questions"),
             s("^X", "delete it, on a second ^X"),
             s("F1", "this help"),
@@ -1391,6 +1431,13 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             scroll,
             help,
             s(&format!("esc {}", g.key_tab), "back to the history"),
+            quit,
+        ],
+        View::Export => vec![
+            move_,
+            s(ret, "write the skill there; asks first when the name is taken"),
+            help,
+            s("esc", "back to the templates"),
             quit,
         ],
         View::Fill => vec![

@@ -18,6 +18,7 @@ pub mod redact;
 pub mod request;
 pub mod route;
 pub mod shelf;
+pub mod skill;
 pub mod stream;
 pub mod template;
 pub mod view;

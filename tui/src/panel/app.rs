@@ -13,6 +13,7 @@ use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::route::{Route, route};
 use super::shelf::{self, Shelf};
+use super::skill::{self, Export, Skill, There};
 use super::stream::Events;
 use super::template::{Act, Form};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
@@ -209,6 +210,8 @@ pub enum View {
     Templates,
     /// A template being filled in (#2923), drawn from [`App::fill`].
     Fill,
+    /// Where a template's skill goes (#2924), drawn from [`App::export`].
+    Export,
     /// The selected one, whole, to read.
     Entry {
         scroll: usize,
@@ -412,7 +415,7 @@ pub struct App {
     /// unsent text, which a panel leaving with no action keeps.
     draft_asked: String,
     /// The draft as `c` last filled it from a text on screen: until it is edited, losing it loses
-    /// nothing the person typed.
+    /// nothing the person typed. Empty for a template's text, which holds the person's answers.
     filled: String,
     /// What the next key answers, read through [`App::again`]. Only [`App::ask_first`] sets it.
     again: Option<Again>,
@@ -464,6 +467,8 @@ pub struct App {
     /// The template being filled in (#2923), from the list until the way back to it: its result goes
     /// back to it.
     pub fill: Option<Fill>,
+    /// The template being written as a skill, while [`View::Export`] is on screen (#2924).
+    pub export: Option<Export>,
     /// The entry of a text just written, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
     /// A panel on a real pane, set by main after [`App::new`] (#1354): it reads its
@@ -531,6 +536,7 @@ impl App {
             again: None,
             shelf: None,
             fill: None,
+            export: None,
             wrapped: RefCell::default(),
             asks: 0,
             templates: super::template::dir(),
@@ -844,6 +850,10 @@ impl App {
                 Some(s) => s.pick.sel = i,
                 None => return,
             },
+            View::Export => match self.export.as_mut() {
+                Some(e) => e.sel = i,
+                None => return,
+            },
             View::Fill => match self.fill.as_mut() {
                 Some(f) => f.sel = i,
                 None => return,
@@ -1060,6 +1070,7 @@ impl App {
             View::Entry { scroll } => self.entry_key(k, *scroll),
             View::Form => self.form_key(k, ctrl),
             View::Fill => self.fill_key(k, ctrl),
+            View::Export => self.export_key(k),
             View::Busy => {
                 if k.code == KeyCode::Esc {
                     self.cancel();
@@ -1118,6 +1129,7 @@ impl App {
                     Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
                 }
             }
+            About::Export(agreed) => self.export(Some(agreed)),
             About::FormLeave if self.view == View::Fill => self.leave_fill(),
             About::FormLeave => self.form_did(Act::Leave(None)),
             About::FormSecret | About::FormReplace(_) => {
@@ -1588,6 +1600,7 @@ impl App {
                 }
                 return;
             }
+            KeyCode::Char('s') if ctrl => return self.open_export(),
             KeyCode::Tab if s.selected().is_some() => return self.view = View::Entry { scroll: 0 },
             _ => {}
         }
@@ -1595,6 +1608,91 @@ impl App {
             pick::Outcome::Cancel => (self.shelf, self.view) = (None, View::Home { sel: 0 }),
             pick::Outcome::Choose(_) => self.open_fill(),
             _ => {}
+        }
+    }
+
+    /// The selected template as a skill, and the folders it can go to.
+    fn open_export(&mut self) {
+        let Some(t) = self.shelf.as_ref().and_then(Shelf::selected) else {
+            return;
+        };
+        let skill = match t
+            .form
+            .clone()
+            .map_err(|why| format!("cannot be read: {why}"))
+            .and_then(|f| Skill::new(&t.name, &f))
+        {
+            Ok(s) => s,
+            Err(why) => return self.say(Level::Warn, why),
+        };
+        let mut accounts = crate::data::accounts::listed();
+        let own = crate::data::config_dir_at(&self.pane);
+        let first = own.clone().and_then(Result::ok);
+        let more = [
+            ("of this pane's claude", first.clone()),
+            ("of CLAUDE_CONFIG_DIR", crate::data::claude_config_dir()),
+        ];
+        for (name, dir) in more {
+            if let Some(d) = dir.filter(|d| !accounts.iter().any(|(_, a)| a == d)) {
+                accounts.push((name.into(), d));
+            }
+        }
+        let common = self.cap.repo.common().map(PathBuf::from);
+        let top = |dir: &str| toplevel(dir, REPO_BUDGET).ok_or_else(|| "git gives no repo for this pane's folder".to_string());
+        let project = self.pane_folder().and_then(top).map(|t| (PathBuf::from(t), common));
+        let (targets, mut without) = skill::targets(accounts, first.as_deref(), project);
+        without.extend(own.and_then(Result::err));
+        (self.export, self.view) = (Some(Export::new(skill, targets, without)), View::Export);
+    }
+
+    fn export_key(&mut self, k: KeyEvent) {
+        let Some(e) = &mut self.export else {
+            return self.view = View::Home { sel: 0 };
+        };
+        self.note = None;
+        match k.code {
+            KeyCode::Up | KeyCode::Char('k') => e.sel = e.sel.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => e.sel = (e.sel + 1).min(e.targets.len().saturating_sub(1)),
+            KeyCode::Esc => (self.export, self.view) = (None, View::Templates),
+            KeyCode::Enter => self.export(None),
+            _ => {}
+        }
+    }
+
+    /// Writes the skill to the selected folder, or asks first. `agreed` is what the yes was to.
+    fn export(&mut self, agreed: Option<There>) {
+        let Some(e) = &self.export else { return };
+        let Some(t) = e.target() else { return };
+        let ask = |now: There| {
+            let how = if self.tablet { "tap write again, or Enter," } else { "Enter again" };
+            let why = e.asks(t, &now)?;
+            let does = if now == There::Nothing { "writes" } else { "replaces" };
+            Some((About::Export(now), format!("{why}. {how} {does} it, anything else does not")))
+        };
+        let now = skill::there(&t.dir(&e.skill.name));
+        if agreed.is_none()
+            && t.no().is_none()
+            && !matches!(now, There::Refused(_))
+            && let Some((about, words)) = ask(now)
+        {
+            return self.ask_first(about, words);
+        }
+        match skill::write(&e.skill, t, agreed.as_ref()) {
+            Ok(skill::Wrote::Done) => {
+                let said = format!(
+                    "wrote {}. Start it with {}",
+                    crate::store::shown(&t.dir(&e.skill.name)),
+                    e.skill.line
+                );
+                (self.export, self.view) = (None, View::Templates);
+                self.say(Level::Info, said);
+            }
+            Ok(skill::Wrote::Asks(now)) => {
+                if let Some((about, words)) = ask(now) {
+                    self.ask_first(about, format!("it changed meanwhile: {words}"));
+                }
+            }
+            Err(why) => self.say(Level::Warn, format!("not written: {why}")),
         }
     }
 
@@ -2887,10 +2985,11 @@ impl App {
                 self.view = View::Result { label, text, scroll };
             }
             KeyCode::Char('c') => {
+                let typed = self.fill.is_some();
                 (self.past, self.shelf, self.fill) = (None, None, None);
                 (self.draft, self.cur) = (String::new(), 0);
                 let n = put(&mut self.draft, &mut self.cur, &text);
-                self.filled = self.draft.clone();
+                self.filled = if typed { String::new() } else { self.draft.clone() };
                 self.cap_note(n);
                 self.run = None;
                 self.view = View::Compose;
