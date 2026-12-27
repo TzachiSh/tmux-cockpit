@@ -699,9 +699,9 @@ title reads `sessions · held`. If the target's pane goes, the confirm closes
 itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 `deliver` is meant to open the same confirm.
 
-**No mouse on the board.** Enabling SGR capture inside a popup takes the wheel
-and text selection away from you for as long as the board is open, and the board
-is a screen you hold for seconds. The panel captures the mouse only in tablet
+**No mouse on the board.** It is a screen you hold for seconds, and its keys do
+all of it. With tmux's `mouse off`, capture would also take your terminal's text
+selection away while the board is open. The panel captures the mouse only in tablet
 mode: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The return trip

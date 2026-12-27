@@ -121,7 +121,8 @@ variables are in [docs/reference/options.md](reference/options.md), and the acti
 
 `x` on a result, a step or an answer copies it to the clipboard with OSC 52
 and says `sent N chars to the clipboard`. Inside tmux that needs
-`set -g set-clipboard on`. The default, `external`, drops it.
+`set -g set-clipboard on`. The default, `external`, drops it. For any other text, see
+[Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## The history of written prompts
 
@@ -318,7 +319,9 @@ set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
 The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. PC
-mode never captures the mouse, so dragging over the popup still selects text.
+mode takes no clicks. To select text in the panel's popup, hold **shift** and
+drag: with `mouse on`, the default of tmux 3.8, tmux has the mouse, and a plain
+drag there selects nothing (#3013). With `mouse off` a plain drag selects.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
@@ -1025,10 +1028,8 @@ Termux. `tablet` is the default on it. The Home tile `Tablet mode` (`PC mode`
 in tablet mode) flips it until the panel closes. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
-Why two modes and not one layout: mouse capture inside a popup takes the
-terminal's own text selection away (you can no longer drag over an answer to
-copy it), and tall tiles cost rows a keyboard user has no use for. A touch
-screen needs both.
+Why two modes and not one layout: a touch screen needs tall tiles and taps, and
+the tiles cost rows a keyboard user has no use for.
 
 In tablet mode:
 
