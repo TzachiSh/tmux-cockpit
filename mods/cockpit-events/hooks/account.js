@@ -34,7 +34,7 @@ const BILL_READ = ['@cockpit_bill', '@cockpit_bill_file', '@cockpit_bill_mod', '
 const RUN_MS = 1500
 // agent-state account-mod's exit under a nested claude, which marks nothing (#2797).
 const NESTED = 3
-// Its exit when another agent is in front in the pane, or none is (#2969).
+// Its exit when another program is in front in the pane (#2969).
 const BEHIND = 5
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
@@ -147,7 +147,7 @@ async function tell($, pane, option, words, how = {}) {
         nested.add(pane)
         return null
       }
-      // #2969: another agent is in front in this shell, so the pane's mark is not this claude's to
+      // #2969: another program is in front in this shell, so the pane's mark is not this claude's to
       // write. It is tried again once the hooks name this claude (lost).
       if (r.exitCode === BEHIND) return null
       if (r.exitCode === 4) done = 'could not be checked'

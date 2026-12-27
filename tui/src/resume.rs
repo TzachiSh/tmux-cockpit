@@ -441,7 +441,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         4 => Unrestarted::Unsure(e.to_string()),
         _ => Unrestarted::Refused(e.to_string()),
     })?;
-    awaited(pane, &id, &claude)?;
+    awaited(pane, &id, &p.claude)?;
     let left = if left_out.is_empty() {
         String::new()
     } else {
