@@ -242,7 +242,7 @@ replaces fzf wherever cockpit asked a person to choose a row.
 
 ```
 printf 'main\tmain\nfeat/x\tfeat/x  Add x\n' |
-    cockpit-tui pick --prompt branch --header 'switch to' --preview notes.txt
+    "$TMUX_COCKPIT_DIR"/bin/cockpit-tui pick --prompt branch --header 'switch to' --preview notes.txt
 ```
 
 Rows come on stdin as `<key>TAB<display>`. A line with no tab is its own key and
