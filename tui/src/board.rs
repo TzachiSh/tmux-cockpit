@@ -3397,10 +3397,11 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
 
 /// A hook problem, `why`'s line, goes on the footer as a failure, `hooks:` and the line, until a key,
 /// once per run and never over another note; `why` is asked only while it may go. The board has two,
-/// each with its own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
-/// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or transcript
-/// (#2026) a fetch could not read, or `@cockpit_subs` that is not a count (#2029)
-/// ([`Snapshot::unread`]). `told`: whether it went. Whether it went now.
+/// each with its own `told`: the first hook folder the store refuses
+/// ([`crate::hook::refused_dir`], #1921) and the first hook log or `.live` (#1954), `subagents/`
+/// folder or meta file (#1984) or transcript (#2026) a fetch could not read, or `@cockpit_subs`
+/// that is not a count (#2029) ([`Snapshot::unread`]). `told`: whether it went. Whether it went
+/// now.
 pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -> Option<String>, now: Instant) -> bool {
     if *told || note.is_some() {
         return false;
