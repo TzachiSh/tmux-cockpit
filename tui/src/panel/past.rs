@@ -32,8 +32,6 @@ pub struct Past {
     here: (String, Option<String>),
     /// Unix seconds at the read.
     now: u64,
-    /// The entry the last key asked to delete, by its file's name.
-    pub asked: Option<String>,
 }
 
 /// The name of the project `e` was written in: its repo's folder, else its own.
@@ -91,7 +89,6 @@ impl Past {
             area: Rect::new(0, 0, 80, 24),
             here: (dir.into(), repo.map(String::from)),
             now,
-            asked: None,
         };
         p.pick.list_pct = 50;
         p.sort();

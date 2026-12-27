@@ -1,6 +1,7 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
 use super::action::{Hidden, hide_body, sanitize, state_body};
+use super::again::{About, Again, Press};
 use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
 use super::history::{self, Wrote};
@@ -178,8 +179,6 @@ pub enum View {
     },
     Answer {
         scroll: usize,
-        /// One Esc pressed: the next drops the conversation.
-        armed: bool,
     },
     Confirm {
         text: String,
@@ -197,7 +196,6 @@ pub enum View {
         lines: Vec<String>,
         verb: &'static str,
         shell: bool,
-        armed: bool,
         back: Box<View>,
     },
     /// The kept prompts (#2921), in [`App::past`].
@@ -323,15 +321,9 @@ impl Run {
     }
 }
 
-/// What a frame showed that a tap must not answer unread: the view, an armed answer or a delete that
-/// was asked, the form's shape, the key a draft's warning named, and the help.
-type Seen = (
-    std::mem::Discriminant<View>,
-    bool,
-    Option<super::template::Shape>,
-    Option<char>,
-    bool,
-);
+/// What a frame showed that a tap must not answer unread: the view, the question that is
+/// open by its number, the form's shape, and the help.
+type Seen = (std::mem::Discriminant<View>, Option<usize>, Option<super::template::Shape>, bool);
 
 pub struct App {
     pub pane: String,
@@ -407,8 +399,12 @@ pub struct App {
     /// The draft as `c` last filled it from a text on screen: until it is edited, losing it loses
     /// nothing the person typed.
     filled: String,
-    /// The last key, when it would have lost an unsent draft and only said so ([`App::loses_draft`]).
-    draft_armed: Option<char>,
+    /// What the next key answers, read through [`App::again`]. Only [`App::ask_first`] sets it.
+    again: Option<Again>,
+    /// How many were asked.
+    asks: usize,
+    /// The templates' folder (#2922).
+    pub templates: Option<PathBuf>,
     pub quit: bool,
     /// The step this run was resumed for, and its verb: the mark says what was done.
     pub last_step: Option<(usize, &'static str)>,
@@ -510,7 +506,9 @@ impl App {
             compose_back: None,
             draft_asked: String::new(),
             filled: String::new(),
-            draft_armed: None,
+            again: None,
+            asks: 0,
+            templates: super::template::dir(),
             reopened: false,
             quit: false,
             last_step: None,
@@ -607,37 +605,41 @@ impl App {
             lines,
             verb,
             shell,
-            armed: false,
             back: Box::new(under),
         };
     }
 
     /// #2875: a key on the refusal ([`View::Refused`]): y and c end the panel with their action
     /// line, `anyway` or `copy`, whose text cockpit-panel kept; Esc and Enter go back to the
-    /// view the send came from. Any other key leaves the box as it is. With a shell in front the
-    /// first y only arms the box. A send anyway from the steps keeps them, as any step's send does.
-    fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, verb: &'static str, shell: bool, armed: bool, back: Box<View>) {
-        let act = match k.code {
-            KeyCode::Char('y') if shell && !armed => "",
-            KeyCode::Char('y') => "anyway",
-            KeyCode::Char('c') => "copy",
+    /// view the send came from. Any other key leaves the box as it is. With a shell in front y
+    /// only asks, and the y that answers comes to [`App::send_anyway`].
+    fn refused_key(&mut self, k: KeyEvent, lines: Vec<String>, verb: &'static str, shell: bool, back: Box<View>) {
+        match k.code {
+            KeyCode::Char('y') if !shell => return self.send_anyway(verb, *back),
+            KeyCode::Char('c') => return self.refused_out("copy", *back),
             KeyCode::Esc | KeyCode::Enter => return self.view = *back,
-            _ => "",
-        };
-        if act.is_empty() {
-            let armed = armed || k.code == KeyCode::Char('y');
-            return self.view = View::Refused {
-                lines,
-                verb,
-                shell,
-                armed,
-                back,
+            _ => {}
+        }
+        self.view = View::Refused { lines, verb, shell, back };
+        if k.code == KeyCode::Char('y') {
+            let how = if self.tablet {
+                "tap send! to send it all the same, anything else does not"
+            } else {
+                "y again sends it all the same, any other key does not"
             };
+            self.ask_first(About::SendToShell, how.into());
         }
-        if act == "anyway" {
-            self.keep_steps(&back, verb);
-        }
-        self.view = *back;
+    }
+
+    /// The refused text goes out after all: cockpit-panel reads the pane again first. A send from
+    /// the steps keeps them, as any step's send does.
+    fn send_anyway(&mut self, verb: &'static str, back: View) {
+        self.keep_steps(&back, verb);
+        self.refused_out("anyway", back);
+    }
+
+    fn refused_out(&mut self, act: &'static str, back: View) {
+        self.view = back;
         self.action = Some(Action {
             verb: act,
             text: String::new(),
@@ -772,23 +774,18 @@ impl App {
         if self.help.is_some() {
             return;
         }
-        self.draft_armed = None;
+        if self.again.take().is_some_and(|q| q.about.spends()) {
+            return;
+        }
         match &mut self.view {
             View::Home { sel } | View::ExplainAsk { sel } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } => *sel = i,
             View::Question { sel, scroll } => (*sel, *scroll) = (i, None),
             View::History => match self.past.as_mut() {
-                Some(p) => {
-                    if p.asked.take().is_some() {
-                        self.note = None;
-                    }
-                    p.pick.sel = i;
-                }
+                Some(p) => p.pick.sel = i,
                 None => return,
             },
-            // a tap while the form asks is any other key: a no
             View::Form => match self.form.as_mut() {
-                Some(f) if f.asks() => return self.key(KeyEvent::from(KeyCode::Null)),
                 Some(f) => f.sel = i,
                 None => return,
             },
@@ -803,16 +800,9 @@ impl App {
     /// frame's starts the tap guard. The selection moving is not a new view.
     pub fn frame(&mut self, now: u64) {
         // a double tap never answers the question its first tap asked
-        let asked = self.past.as_ref().is_some_and(|p| p.asked.is_some());
+        let asked = self.again().map(|_| self.asks);
         let form = self.form.as_ref().map(Form::shape);
-        let armed = matches!(self.view, View::Answer { armed: true, .. }) || asked;
-        let seen = Some((
-            std::mem::discriminant(&self.view),
-            armed,
-            form,
-            self.draft_armed,
-            self.help.is_some(),
-        ));
+        let seen = Some((std::mem::discriminant(&self.view), asked, form, self.help.is_some()));
         if seen != self.seen {
             self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
             (self.seen, self.seen_at) = (seen, now);
@@ -901,6 +891,32 @@ impl App {
         self.said += 1;
     }
 
+    /// Asks before the next key goes on. It takes the note's place, so its words are on screen for
+    /// as long as it can be answered. Set the view it is asked in first. Under the "too small" card
+    /// nobody can read it, so none is asked but the one the card shows.
+    fn ask_first(&mut self, about: About, words: String) {
+        if self.tiny && !about.on_card() {
+            return;
+        }
+        self.note = None;
+        self.asks += 1;
+        self.again = Some(Again::new(about, words, &self.view));
+    }
+
+    /// Esc here only asks first: the "too small" card cannot say that it goes back.
+    pub fn esc_asks(&self) -> bool {
+        match self.view {
+            View::Answer { .. } => true,
+            View::Form => self.form.as_ref().is_some_and(Form::esc_asks),
+            _ => false,
+        }
+    }
+
+    /// The question on screen, which the next key answers.
+    pub fn again(&self) -> Option<&Again> {
+        self.again.as_ref().filter(|q| q.here(&self.view))
+    }
+
     /// The MAX_DRAFT cap's note, or none when nothing was turned away.
     fn cap_note(&mut self, dropped: usize) {
         if dropped > 0 {
@@ -911,32 +927,27 @@ impl App {
     }
 
     fn handle(&mut self, k: KeyEvent) {
-        let warned = std::mem::take(&mut self.draft_armed);
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        if ctrl && k.code == KeyCode::Char('c') {
-            // the one question that can be answered under the card, which shows it (#2962)
-            if self.view == View::Form
-                && let Some(ask) = self.form.as_mut().and_then(Form::close)
-            {
+        let close = ctrl && k.code == KeyCode::Char('c');
+        let asked = self.again.take().filter(|q| q.here(&self.view));
+        let yes = match asked.map_or(Press::Free, |q| q.answer(k)) {
+            Press::Yes(about) => Some(about),
+            Press::Spent if !close => return,
+            Press::Spent | Press::Free => None,
+        };
+        if close {
+            if yes.is_none() && self.view == View::Form && self.form.as_ref().is_some_and(Form::unsaved) {
                 self.help = None;
-                return self.say(Level::Warn, ask);
+                let how = "not saved: ^C again closes the panel and loses it, anything else stays";
+                return self.ask_first(About::FormClose, how.into());
             }
             return self.exit();
         }
-        // the form asks: it reads the next key itself, so F1 and ^Z are a no too. Under the card,
-        // which hides the question, every key is one
-        if self.view == View::Form && self.form.as_ref().is_some_and(Form::asks) {
-            return if self.tiny { self.form_no() } else { self.form_key(k, ctrl) };
-        }
-        // the history's delete was asked: any key but a second ^X keeps the entry and is spent, F1
-        // and ^Z too, and so is a ^X under the card, which hides the question
-        if let Some(name) = self.past.as_mut().and_then(|p| p.asked.take()) {
-            self.note = None;
-            if ctrl && k.code == KeyCode::Char('x') && !self.tiny {
-                self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted")));
-            }
-            return;
-        }
+        let warned = match yes {
+            Some(About::Draft(_)) => true,
+            Some(about) => return self.go_on(about),
+            None => false,
+        };
         // before the card and the overlay: hiding loses nothing, whatever is on screen
         if ctrl && k.code == KeyCode::Char('z') {
             return self.hide_key();
@@ -989,7 +1000,7 @@ impl App {
             }
             View::Question { sel, scroll } => self.question_key(k, *sel, *scroll),
             View::ExplainAsk { sel } => self.explain_ask_key(k, *sel),
-            View::Answer { scroll, armed } => self.answer_key(k, *scroll, *armed),
+            View::Answer { scroll } => self.answer_key(k, *scroll),
             View::Input { .. } | View::Result { .. } | View::Steps { .. } | View::Confirm { .. } | View::Refused { .. } => {
                 match std::mem::replace(&mut self.view, View::Busy) {
                     View::Input { kind, text, cur, back } => self.input_key(k, ctrl, kind, text, cur, *back),
@@ -1002,13 +1013,7 @@ impl App {
                         scroll,
                         warn,
                     } => self.confirm_key(k, text, send, warn, back, scroll),
-                    View::Refused {
-                        lines,
-                        verb,
-                        shell,
-                        armed,
-                        back,
-                    } => self.refused_key(k, lines, verb, shell, armed, back),
+                    View::Refused { lines, verb, shell, back } => self.refused_key(k, lines, verb, shell, back),
                     _ => unreachable!("matched above"),
                 }
             }
@@ -1023,13 +1028,38 @@ impl App {
         }
     }
 
+    /// A yes to what was asked, but for a draft's, whose key does what it always does.
+    fn go_on(&mut self, about: About) {
+        match about {
+            About::Draft(_) | About::FormClose => {}
+            About::Discard => {
+                self.run = None;
+                self.view = View::Home { sel: 0 };
+            }
+            About::SendToShell => {
+                if let View::Refused { verb, back, .. } = std::mem::replace(&mut self.view, View::Busy) {
+                    self.send_anyway(verb, *back);
+                }
+            }
+            About::Delete(name) => self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted"))),
+            About::FormLeave => self.form_did(Act::Leave(None)),
+            About::FormSecret | About::FormReplace(_) => {
+                let over = match &about {
+                    About::FormReplace(seen) => Some(seen.as_str()),
+                    _ => None,
+                };
+                if let Some(f) = &mut self.form {
+                    let act = f.save(self.templates.as_deref(), true, over);
+                    self.form_did(act);
+                }
+            }
+        }
+    }
+
     /// A bracketed paste: the Compose box takes it whole, a one-line box joins
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
-        self.form_no();
-        if self.past.as_mut().is_some_and(|p| p.asked.take().is_some()) {
-            self.note = None;
-        }
+        self.again = None;
         if self.tiny {
             return;
         }
@@ -1072,11 +1102,13 @@ impl App {
     }
 
     /// The last frame's size against the floor. The card hides the overlay, so it
-    /// closes: the card's esc must go back, not close what nobody can see.
+    /// closes: the card's esc must go back, not close what nobody can see. So does a question that
+    /// the card does not show, and it stays closed when the window grows back.
     pub fn shrunk(&mut self, tiny: bool) {
         self.tiny = tiny;
         if tiny {
             self.help = None;
+            self.again.take_if(|q| !q.about.on_card());
         }
     }
 
@@ -1352,8 +1384,7 @@ impl App {
                     "^X again deletes it, any other key keeps it"
                 };
                 let ask = format!("delete {pinned}\"{}\"? {how}", Past::title(e));
-                p.asked = Some(name);
-                return self.say(Level::Warn, ask);
+                return self.ask_first(About::Delete(name), ask);
             }
             KeyCode::Char('k') if ctrl => {
                 let Some(e) = p.selected() else { return };
@@ -1416,26 +1447,25 @@ impl App {
         self.say(Level::Warn, why);
     }
 
-    /// Calls off the question the form asks, if it asks one.
-    fn form_no(&mut self) {
-        if self.form.as_mut().is_some_and(Form::no) {
-            self.note = None;
-        }
-    }
-
     fn form_key(&mut self, k: KeyEvent, ctrl: bool) {
         let (bottom, room) = (self.bottom, self.room);
         let Some(f) = &mut self.form else {
             return self.view = View::History;
         };
         self.note = None;
-        if let Some(top) = f.whole.filter(|_| !f.asks()) {
+        if let Some(top) = f.whole {
             let shut = matches!(k.code, KeyCode::Esc | KeyCode::Tab);
             return f.whole = (!shut).then(|| crate::chrome::scroll(k.code, top, bottom, room).unwrap_or(top));
         }
-        match f.key(k, ctrl, super::template::dir().as_deref()) {
+        let act = f.key(k, ctrl, self.templates.as_deref());
+        self.form_did(act);
+    }
+
+    fn form_did(&mut self, act: Act) {
+        match act {
             Act::Stay => {}
             Act::Warn(why) => self.say(Level::Warn, why),
+            Act::Ask(about, words) => self.ask_first(about, words),
             Act::Leave(saved) => {
                 (self.form, self.view) = (None, View::History);
                 if let Some(said) = saved {
@@ -1459,10 +1489,10 @@ impl App {
 
     /// Whether the key `c` stops here (#2921): on a text the panel wrote, edit, insert and send each
     /// lose a draft typed into Compose and never sent, so the first press only says so and the
-    /// second goes on. `warned` is the key the last press said it for: another key asks anew. The one
-    /// rule for it, whatever brought the text on screen: a call, the history, or a panel that was
-    /// hidden or refused. A text written from the draft itself loses nothing: that draft was asked.
-    fn loses_draft(&mut self, c: KeyCode, warned: Option<char>) -> bool {
+    /// second, `warned`, goes on. The one rule for it, whatever brought the text on screen: a call,
+    /// the history, or a panel that was hidden or refused. A text written from the draft itself
+    /// loses nothing: that draft was asked.
+    fn loses_draft(&mut self, c: KeyCode, warned: bool) -> bool {
         let KeyCode::Char(c) = c else { return false };
         let sends = matches!(c, 'i' | 's');
         let drops = match &self.view {
@@ -1471,15 +1501,13 @@ impl App {
             View::Answer { .. } => (c == 'c' && self.answer_drafts()) || (sends && self.run.as_ref().is_some_and(|r| r.ready.is_some())),
             _ => false,
         };
-        if !drops || warned == Some(c) || !self.unsent_draft() || self.draft == self.filled {
+        if !drops || warned || !self.unsent_draft() || self.draft == self.filled {
             return false;
         }
-        // as any key but esc does, it calls off the discard an esc armed
-        if let View::Answer { armed, .. } = &mut self.view {
-            *armed = false;
-        }
-        self.draft_armed = Some(c);
-        self.say(Level::Warn, format!("the unsent draft in Compose would be lost: {c} again goes on"));
+        self.ask_first(
+            About::Draft(c),
+            format!("the unsent draft in Compose would be lost: {c} again goes on"),
+        );
         true
     }
 
@@ -1572,7 +1600,7 @@ impl App {
             }
         }
         self.out = OutType::Prompt;
-        self.compose_back = Some(View::Answer { scroll, armed: false });
+        self.compose_back = Some(View::Answer { scroll });
         self.view = View::Compose;
     }
 
@@ -2346,7 +2374,6 @@ impl App {
         let top = first && self.changes.as_ref().is_some_and(Looks::unseen);
         self.view = View::Answer {
             scroll: if top { 0 } else { usize::MAX },
-            armed: false,
         };
     }
 
@@ -2430,10 +2457,7 @@ impl App {
                     r.qstack.clear();
                     r.ahead.clear();
                 }
-                self.view = View::Answer {
-                    scroll: usize::MAX,
-                    armed: false,
-                };
+                self.view = View::Answer { scroll: usize::MAX };
             }
             "history" => self.view = View::History,
             "home" => {
@@ -2751,15 +2775,11 @@ impl App {
         }
     }
 
-    fn answer_key(&mut self, k: KeyEvent, scroll: usize, armed: bool) {
+    fn answer_key(&mut self, k: KeyEvent, scroll: usize) {
         let ready = self.run.as_ref().and_then(|r| r.ready.clone());
         let esc = matches!(k.code, KeyCode::Esc | KeyCode::Char('q'));
-        if armed && !esc {
-            self.note = None;
-            self.view = View::Answer { scroll, armed: false };
-        }
         if let Some(scroll) = self.scrolled(k.code, scroll) {
-            return self.view = View::Answer { scroll, armed: false };
+            return self.view = View::Answer { scroll };
         }
         match k.code {
             KeyCode::Char('x') => {
@@ -2772,10 +2792,7 @@ impl App {
                 self.copy_out(&ready.or(last).unwrap_or_default());
             }
             KeyCode::Char('f') => {
-                let back = Box::new(View::Answer {
-                    scroll: usize::MAX,
-                    armed: false,
-                });
+                let back = Box::new(View::Answer { scroll: usize::MAX });
                 self.view = View::Input {
                     kind: InputKind::FollowUp,
                     text: String::new(),
@@ -2788,24 +2805,19 @@ impl App {
                 let Some(text) = ready else {
                     return self.say(Level::Info, "no prompt for the agent in this answer");
                 };
-                self.confirm(text, c == 's', View::Answer { scroll, armed: false });
+                self.confirm(text, c == 's', View::Answer { scroll });
             }
-            // the transcript is paid-for calls with no way back: one esc or q only arms
-            _ if esc && !armed => {
+            // the transcript is paid-for calls with no way back: one esc or q only asks
+            _ if esc => {
                 let again = if self.tablet {
                     "tap discard it, or esc again, to drop this conversation"
                 } else {
                     "esc or q again to discard this conversation"
                 };
-                self.say(Level::Warn, again);
-                // the note takes a body row: a view on the last line stays on it
+                // the question takes a body row: a view on the last line stays on it
                 let scroll = if scroll >= self.bottom { usize::MAX } else { scroll };
-                self.view = View::Answer { scroll, armed: true };
-            }
-            _ if esc => {
-                self.note = None;
-                self.run = None;
-                self.view = View::Home { sel: 0 };
+                self.view = View::Answer { scroll };
+                self.ask_first(About::Discard, again.into());
             }
             _ => {}
         }

@@ -62,7 +62,13 @@ file and the answer to a private temp file for the paste.
   `^Z` goes back to the board. A hidden panel is dropped after 24 hours, or
   once its pane is gone.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
-  the screen underneath and `^C` quits. Other keys are dropped.
+  the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
+  first, on an Explain's answer and a changed template form, it does nothing. On
+  the answer the card says `^Z hides and keeps it, ^C closes`, and on the form
+  `only ^C closes here`. `^C` asks once there when a template form was changed.
+- Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
+  on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
+  a row or a window that got too small ends the question, and the key then asks anew.
 
 Secrets on the screen, in the window's name and in the pane's folder are
 blanked before anything is sent (#937). The window's command is a program's
@@ -920,8 +926,12 @@ starts in tablet mode (`auto` on Termux, or the option) under 28x12 shows the
 card like any other start, and `esc` closes it from Home. Below the floor the
 panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
-they do on the view under the card (an Answer still asks first, Compose keeps its
-draft, only Home closes), `^C` quits. Any other key, `q` typed into a box and a
+they do on the view under the card (Compose keeps its draft, only Home closes).
+No question can be read there, so none is asked or answered: on an Answer the card
+says `^Z hides and keeps it, ^C closes`, or `only ^C closes here` when a panel is already
+hidden on the pane, as it does on a changed template form. A question that was open ends
+when the window gets too small. `^C` quits, and a changed
+template form asks once first, on the card. Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
 At 40x12 (a phone in portrait), Steps:
@@ -995,10 +1005,10 @@ In tablet mode:
   the key the element stands for, through the same `App::key()`. A tile or an
   option is the selection plus Enter, a step is the selection only. With `?` open
   a tap anywhere is `esc`, which closes it. Under the floor a tap does nothing:
-  the card hides the view, and what `esc` does there differs by view (it arms
-  and then discards an Answer, cancels a paid call), so two taps on a card the
-  user cannot read must not lose anything. The `esc` key still goes back, and
-  the card's remedy, a larger window or a rotation, needs no tap.
+  the card hides the view, and what `esc` does there differs by view (it cancels
+  a paid call), so a tap on a card the user cannot read must not lose anything.
+  The `esc` key still goes back, but for an Answer and a changed template form, where
+  it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
 - **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
   a fixed height: Home on a Claude Code pane (6 tiles) needs 24 rows, so a
@@ -1020,9 +1030,9 @@ In tablet mode:
     from the tablet floor, 28x12, to 120x40 for each such button (Steps, Result and Answer send and
     insert, Answer home, Compose insert as typed).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
-    the Answer armed, the warning that an unsent draft would be lost, `?` opened
-    or closed, or a change of the template form: a question, a line opened or
-    closed, its whole text, a row more or less) is dropped. Keys are never dropped.
+    a question that a second press answers, asked or called off, `?` opened or
+    closed, or a change of the template form: a line opened or closed, its whole
+    text, a row more or less) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
@@ -1097,8 +1107,8 @@ every view (no box types a control character, and no view binds it), reads as
 Backspace.
 
 Every panel footer shows `^Z hide`, just before the help key (`?` or `F1`), so a
-narrow footer drops it first. Busy, Confirm, an armed Answer and the
-template form leave it out.
+narrow footer drops it first. Busy, Confirm, the template form and
+any view with a question open leave it out.
 
 - **Kept:** the view (Home, Compose, Question, a one-line box, Result, Steps,
   Explain's questions, Answer, Error) with its selection and scroll, the draft
@@ -1203,8 +1213,9 @@ most five lines. A longer one is cut with the view's usual sign. The text is not
   program in front, and for any other pane the same command and folder. Otherwise a new box
   replaces the old one. With a shell in front, a front tmux did not name, or a text of
   several lines for a program the confirm warns about (the same rule as a multi-line insert's
-  confirm), the first `y` only arms the box and a second `y` sends. A send anyway from the
-  steps comes back to the steps.
+  confirm), the first `y` only asks and a second `y` right after it sends. Any other key in
+  between calls it off, and the next `y` asks again. A send anyway from the steps comes
+  back to the steps.
 - `c` copies the text into a tmux buffer of its own name, and the box names it on its first
   line, for `prefix =`.
 - Esc and Enter go back to the view, the draft or the steps as they were.

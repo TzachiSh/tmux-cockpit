@@ -2,6 +2,7 @@
 //! named places, and a question and a default for each. The form picks the places, and [`save`]
 //! writes one 0600 JSON file. docs/panel.md, "Templates", holds the format.
 use super::action::read_small;
+use super::again::About;
 use super::app::{boundary, edit};
 use super::{boundary_at, boundary_before, is_word, redact};
 use crate::store::{create_file, euid, own_leaf, replace_if, shown, xdg_dir};
@@ -96,28 +97,19 @@ impl Field {
     }
 }
 
-/// What the last key asked. Only its own key goes on, and any other is spent on the no.
-#[derive(Clone, Debug, PartialEq)]
-enum Ask {
-    Leave,
-    /// ^C, which closes the panel.
-    Close,
-    Secret,
-    /// The file of this name, as it was when asked about.
-    Replace(String),
-}
-
 /// What a key did, for the panel to show.
 pub enum Act {
     Stay,
     Warn(String),
+    /// A question, in these words.
+    Ask(About, String),
     /// Back to the History, with what was saved.
     Leave(Option<String>),
 }
 
-/// What a tap on the form can meet, which each change of its buttons changes: how many questions were
-/// asked, the field being typed, whether the whole text is shown, and how many rows there are.
-pub type Shape = (usize, Option<Field>, bool, usize);
+/// What a tap on the form can meet, which each change of its buttons changes: the field being typed,
+/// whether the whole text is shown, and how many rows there are.
+pub type Shape = (Option<Field>, bool, usize);
 
 pub struct Form {
     text: String,
@@ -132,9 +124,6 @@ pub struct Form {
     /// The whole text is shown, from this line.
     pub whole: Option<usize>,
     changed: bool,
-    ask: Option<Ask>,
-    /// How many questions were asked.
-    asked: usize,
     /// The words of a question name the button to tap.
     pub tablet: bool,
 }
@@ -152,8 +141,6 @@ impl Form {
             typing: None,
             whole: None,
             changed: false,
-            ask: None,
-            asked: 0,
             tablet: false,
         };
         let row = Row {
@@ -174,38 +161,17 @@ impl Form {
         self.text.char_indices().any(|(i, _)| at(&self.text, i, value))
     }
 
-    /// A question is on screen that the next key answers.
-    pub fn asks(&self) -> bool {
-        self.ask.is_some()
-    }
-
     pub fn shape(&self) -> Shape {
-        (self.asked, self.typing.as_ref().map(|t| t.0), self.whole.is_some(), self.rows.len())
+        (self.typing.as_ref().map(|t| t.0), self.whole.is_some(), self.rows.len())
     }
 
-    /// ^C: the question to ask first, or none when it was asked already or there is nothing to lose.
-    pub fn close(&mut self) -> Option<&'static str> {
-        let typed = self.typing.as_ref().is_some_and(|(f, line, _)| *line != self.held(*f));
-        if self.closing() || !(self.changed || typed) {
-            return None;
-        }
-        self.ask(Ask::Close);
-        Some("not saved: ^C again closes the panel and loses it, anything else stays")
+    /// Whether leaving it would lose something, a line that is being typed too.
+    pub fn unsaved(&self) -> bool {
+        self.changed || self.typing.as_ref().is_some_and(|(f, line, _)| *line != self.held(*f))
     }
 
-    /// ^C was asked: the next one closes the panel.
-    pub fn closing(&self) -> bool {
-        self.ask == Some(Ask::Close)
-    }
-
-    /// Calls that question off, and says whether there was one.
-    pub fn no(&mut self) -> bool {
-        self.ask.take().is_some()
-    }
-
-    fn ask(&mut self, a: Ask) {
-        self.ask = Some(a);
-        self.asked += 1;
+    pub fn esc_asks(&self) -> bool {
+        self.changed && self.typing.is_none() && self.whole.is_none()
     }
 
     fn parts(&self) -> Vec<Part<'_>> {
@@ -387,28 +353,19 @@ impl Form {
 
     /// A key on the form. `templates` is the folder [`dir`] gave.
     pub fn key(&mut self, k: KeyEvent, ctrl: bool, templates: Option<&Path>) -> Act {
-        let save = ctrl && k.code == KeyCode::Char('s');
-        match self.ask.take() {
-            Some(Ask::Leave) if k.code == KeyCode::Esc => return Act::Leave(None),
-            Some(Ask::Secret) if save => return self.save(templates, true, None),
-            Some(Ask::Replace(seen)) if save => return self.save(templates, true, Some(&seen)),
-            Some(_) => return Act::Stay,
-            None => {}
-        }
         if let Some((f, line, cur)) = self.typing.take() {
             return self.typed(k, ctrl, f, line, cur);
         }
         let last = self.rows.len().saturating_sub(1);
         match k.code {
-            _ if save => return self.save(templates, false, None),
-            KeyCode::Esc if self.changed => {
-                self.ask(Ask::Leave);
+            KeyCode::Char('s') if ctrl => return self.save(templates, false, None),
+            KeyCode::Esc if self.esc_asks() => {
                 let how = if self.tablet {
                     "tap history again, or esc, to leave it, anything else stays"
                 } else {
                     "esc again leaves it, any other key stays"
                 };
-                return Act::Warn(format!("not saved: {how}"));
+                return Act::Ask(About::FormLeave, format!("not saved: {how}"));
             }
             KeyCode::Esc => return Act::Leave(None),
             _ if ctrl => {}
@@ -434,7 +391,7 @@ impl Form {
 
     /// Saves, or asks first: about a secret unless `secret_ok`, and about a template of the same
     /// name unless `over` is that file.
-    fn save(&mut self, templates: Option<&Path>, secret_ok: bool, over: Option<&str>) -> Act {
+    pub fn save(&mut self, templates: Option<&Path>, secret_ok: bool, over: Option<&str>) -> Act {
         let Some(dir) = templates else {
             return Act::Warn("not saved: HOME and XDG_CONFIG_HOME name no folder".into());
         };
@@ -445,13 +402,12 @@ impl Form {
         }
         let found = self.secrets();
         if !secret_ok && !found.is_empty() {
-            self.ask(Ask::Secret);
             let how = if self.tablet {
                 "tap save again, or ^S, to save it, anything else does not"
             } else {
                 "^S again saves it, any other key does not"
             };
-            return Act::Warn(format!("this would save {}. {how}", found.join(", ")));
+            return Act::Ask(About::FormSecret, format!("this would save {}. {how}", found.join(", ")));
         }
         let name = &self.name;
         match save(dir, name, &self.json(), over) {
@@ -468,8 +424,7 @@ impl Form {
                     "^S again replaces it, any other key keeps it"
                 };
                 let said = format!("a template named {name} {what}. {how}");
-                self.ask(Ask::Replace(there));
-                Act::Warn(said)
+                Act::Ask(About::FormReplace(there), said)
             }
             Err(why) => Act::Warn(format!("not saved: {why}")),
         }
@@ -502,6 +457,8 @@ fn save(dir: &Path, name: &str, t: &Value, over: Option<&str>) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panel::app::{App, Tap, View};
+    use crate::panel::capture::Capture;
     use crossterm::event::KeyModifiers;
 
     /// A value is cut only as a whole word, the longest one wins, and text that looks like a mark
@@ -532,18 +489,20 @@ mod tests {
         std::fs::write(&file, "old").unwrap();
         let mut f = Form::new("text".into(), "/w".into());
         f.name = "t".into();
-        let kept = |f: &mut Form, k: KeyEvent| {
-            f.key(k, k.modifiers.contains(KeyModifiers::CONTROL), Some(&d));
+        let mut a = App::new("%0", Capture::default());
+        (a.view, a.form, a.templates) = (View::Form, Some(f), Some(d.clone()));
+        let kept = |a: &mut App, k: KeyEvent| {
+            a.key(k);
             std::fs::read_to_string(&file).unwrap()
         };
         let (s, no) = (
             KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
             KeyEvent::from(KeyCode::Down),
         );
-        let mut seen: Vec<String> = [s, no, s].map(|k| kept(&mut f, k)).into();
+        let mut seen: Vec<String> = [s, no, s].map(|k| kept(&mut a, k)).into();
         std::fs::write(&file, "newer").unwrap();
-        seen.push(kept(&mut f, s));
-        let last = kept(&mut f, s);
+        seen.push(kept(&mut a, s));
+        let last = kept(&mut a, s);
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(seen, ["old", "old", "old", "newer"]);
         assert!(last.contains("schema_version"), "{last}");
@@ -553,8 +512,7 @@ mod tests {
     /// a changed form (#2922).
     #[test]
     fn a_changed_form_is_lost_only_on_a_second_ctrl_c() {
-        use crate::panel::app::{App, Tap, View};
-        let mut a = App::new("%0", crate::panel::capture::Capture::default());
+        let mut a = App::new("%0", Capture::default());
         (a.view, a.form) = (View::Form, Some(Form::new("v3 now".into(), "/w".into())));
         let rows = |a: &App| a.form.as_ref().map_or(0, |f| f.rows.len());
         for c in ['a', 'v', '3', '\n', '\n', '\n'] {
