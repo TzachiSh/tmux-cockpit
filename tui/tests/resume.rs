@@ -282,7 +282,9 @@ fn with_two_claudes_in_one_shell_a_restart_takes_only_the_one_in_front_that_the_
         return;
     };
     let bin = r.dir.join("claude");
-    fake::copy_exec(Path::new("/bin/sleep"), &bin);
+    fake::copy_exec(Path::new("/bin/bash"), &bin);
+    // two commands, as in claude_pane
+    std::fs::write(r.dir.join("hold.sh"), "sleep 300; :\n").unwrap();
     let (b, d) = (bin.display().to_string(), r.dir.display().to_string());
     let sh = "exec bash --norc --noprofile -i";
     let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", &d, sh]);
@@ -311,11 +313,11 @@ fn with_two_claudes_in_one_shell_a_restart_takes_only_the_one_in_front_that_the_
         panic!("the claudes never got there: {}", r.tmux(&["capture-pane", "-p", "-t", &pane]));
     };
     let front = |s: &str| s.contains('+');
-    r.tmux(&["send-keys", "-t", &pane, &format!("{b} 300"), "Enter"]);
+    r.tmux(&["send-keys", "-t", &pane, &format!("{b} hold.sh"), "Enter"]);
     let older = wait(&|l| l.len() == 1 && front(&l[0].1))[0].0.clone();
     r.tmux(&["send-keys", "-t", &pane, "C-z"]);
     wait(&|l| l.len() == 1 && l[0].1.starts_with('T'));
-    r.tmux(&["send-keys", "-t", &pane, &format!("{b} 301"), "Enter"]);
+    r.tmux(&["send-keys", "-t", &pane, &format!("{b} hold.sh"), "Enter"]);
     let newer = wait(&|l| l.iter().any(|(p, s)| *p != older && front(s)))
         .into_iter()
         .find(|(p, _)| *p != older)
