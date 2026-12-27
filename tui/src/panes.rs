@@ -29,7 +29,7 @@ const NAMES: [&str; 10] = [
 const FIELDS_N: usize = 12;
 
 /// One row per pane: its id, [`data::GLOB_FIELD`], `@panestate`, the one the bar shows of it
-/// (`@cockpit_pstate`, #3036), `@cockpit_review`,
+/// (`@cockpit_pstate`, #3036, `unset` with no such format), `@cockpit_review`,
 /// `@cockpit_session`, `@cockpit_made` (the token the board's resume sets on the pane it makes,
 /// #2746), the account mod's mark `@cockpit_bill_mod`, `@cockpit_bill`, `@cockpit_bill_file` and
 /// `@cockpit_bill_said` (#2774), then its command last, the glob flag and the command for the
@@ -40,7 +40,7 @@ fn listing() -> String {
         "#{pane_id}",
         data::GLOB_FIELD,
         data::clean_option!("@panestate"),
-        "#{E:@cockpit_pstate}",
+        "#{?#{@cockpit_pstate},#{E:@cockpit_pstate},unset}",
         data::clean_option!("@cockpit_review"),
         data::clean_option!("@cockpit_session"),
         data::clean_option!("@cockpit_made"),
@@ -138,6 +138,9 @@ fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
     else {
         return Err(format!("tmux gave a pane row of {} fields, not {FIELDS_N}", f.len()));
     };
+    if shown == "unset" && asked.iter().any(|&at| NAMES[at] == "state") {
+        return Err("@cockpit_pstate is not set, so no pane's state can be read: load the plugin again".into());
+    }
     let agent = data::runs_agent(glob, command);
     let field = |at: usize| match NAMES[at] {
         "id" => id,
