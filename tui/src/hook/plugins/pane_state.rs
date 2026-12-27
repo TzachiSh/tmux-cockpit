@@ -125,7 +125,11 @@ impl Plugin for PaneState {
                 _ => Req::Stopped,
             },
             Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "clear")) => Req::Off(queued()),
-            Body::SessionEnd(e) => Req::Ended(end(e.reason, record), queued()),
+            Body::SessionEnd(e) => {
+                use crate::data::agents::{proc_mark, proc_root};
+                let me = cx.claude_pid.and_then(|p| proc_mark(&proc_root(), p));
+                Req::Ended(end(e.reason, record), queued(), me)
+            }
             Body::Notification(e) => {
                 let Some(r) = notice(e, &rest) else {
                     return Ok(Effects::default());

@@ -425,7 +425,8 @@ on top.
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
   `rename-window` or `new-window -n`, with `automatic-rename` off, or when a program set the
   name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
-  pane's index, folder, `@cockpit_role` (cleaned as the board shows it) and what it runs,
+  pane's index, folder, `@cockpit_role` (cleaned as the board shows it), whether an agent set it (`role_agent`, #3064)
+  and what it runs,
   by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
@@ -1039,7 +1040,7 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   from the save, 2 of 3 panes`: tmux master fits a JSON layout to fewer panes, and a classic
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
   so on the window: `left at <index>: tmux: …`, `not rebalanced after pane <place>: tmux: …`
-  (the splits go on), `role "<name>" not set on %N: tmux: …`, and a new session whose saved
+  (the splits go on), `role "<name>" not set on %N: tmux: …`, or `: the name <name> is taken by <that pane>` for one taken since the restore looked (#3064), and a new session whose saved
   layout gives no size is `made at tmux's default size`. When tmux does not answer a step in
   2 s, its note is `tmux did not answer <command> in 2 s; it may still do it` in place of tmux's
   words, as tmux may still make it (#2695), and a pane's line says what may be there, as above.
