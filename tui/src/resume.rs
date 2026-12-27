@@ -283,7 +283,8 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// `seen` is the claude the board showed when the person pressed R (`--seen`, [`pressed_claude`]).
 ///
 /// Before any write it refuses a pane that is gone, runs no claude (as one whose claude ended) or a
-/// job's session, holds no session id, whose subagents cannot be read, whose claude is not the one
+/// job's session, holds no session id, whose subagents cannot be read, whose claude runs in a
+/// sandbox ([`data::agents::mark_apart`], #3037), whose claude is not the one
 /// its hooks named in `@cockpit_claude_pid` (one started with its hooks off may hold another
 /// conversation), whose shell holds another agent too ([`data::alone`], #2975), that the one idle rule holds, whose row a layout save cannot read, that the
 /// account mod bills, whose session runs in another pane too, and as the account ([`account`]), the

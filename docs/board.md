@@ -239,7 +239,7 @@ over 20 s is left to finish on its own: its agent keeps `✦…`, drawn by its
 own state, the other sessions go on, and the read is used when it lands.
 
 **Spent (#2673).** A pane that auto mode left on its closed account, as unsent or queued text may be
-lost or a background command its claude started may still run (#2838), reads `spent` after its
+lost, a background command its claude started may still run (#2838) or its claude runs in a sandbox (#3037), reads `spent` after its
 badge, in the error role, and its tile reads `spent · m switches` after the account's name, while
 `m` is offered on it. A narrow tile drops the model and the context first, then the allowance, then
 the account's name, and shows the context alone only where not even the notice fits. A row too
@@ -623,7 +623,7 @@ then `and N more`. Every other claude the row's R would ask more about is skippe
 in this order: `Skipped: 2 busy, 1 with typed text.`, the kinds `busy`, `without a session
 cockpit knows` (an idle claude with no session id, or bound to a job), `with typed text` (a
 draft mark of `1`), `that may run a background command`, `would lose part of its session`,
-`billed`, `with flags cockpit can't pass on` and `unreadable`. The first unreadable one is
+`billed`, `with flags cockpit can't pass on`, `in a sandbox` (#3037) and `unreadable`. The first unreadable one is
 named with its reason, as the row's `R` names it, `1 unreadable (api:3: <why>)`, and the log
 has a line for each pane skipped for a reason. Panes that run no claude are not counted. Under a
 filter `R` takes only the rows the filter keeps, as what is shown is what is acted on. A folded
