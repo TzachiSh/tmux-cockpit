@@ -106,10 +106,13 @@ turns the next press into a drag end and the click would select nothing (#21,
 
 A drag that selects text in a floating pane and ends outside it still copies
 (#3013). tmux hands a drag's end to what is under the mouse, so the root
-`MouseDragEnd1` keys of a pane, a border and the status bar run the floating
+`MouseDragEnd1` key of every place tmux 3.8 names, from `Pane` and `Border` to
+`Status`, `Scrollbar...`, `Empty` and `Control0` to `Control9`, runs the floating
 pane's own copy-mode `MouseDragEnd1Pane`, yours if you bound it. Root bindings
 of your own for them are replaced. Over a pane that is in copy mode itself, tmux
 runs that pane's binding instead and nothing is copied.
+A selection made with the keyboard is copied too, and copy mode ends, when you
+then move the floating pane by its border or drag its scrollbar.
 
 Only a plain left click is caught that way. The drag end and the release take
 the next press's own button and modifiers (tmux 3.8 server-client.c, lines 926
