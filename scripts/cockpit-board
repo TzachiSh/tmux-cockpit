@@ -449,8 +449,7 @@ while :; do
                 # set-options after the split mark the new pane with @cockpit_made, a token of the
                 # board's pid and a count of its splits, and the pane is the one that holds it in
                 # cockpit-tui panes. The listing is read whatever the split's exit: tmux exits
-                # non-zero for a failed after-split-window hook of the user's while the pane runs. A
-                # grouped or linked window lists its pane once per session, the same id each time.
+                # non-zero for a failed after-split-window hook of the user's while the pane runs.
                 # Each set stands twice on purpose: set-option expands its option name as a format,
                 # and a cut there gives an empty name, so that set lands nothing (cmd-set-option.c,
                 # format_check_time). Without -q its error would also end the rest of the sequence;
@@ -472,8 +471,8 @@ while :; do
                     printf 'cockpit: cannot tell whether the resume of %s started: %s\n' \
                         "${want:0:8}" "$REPLY" > "$failed_f"
                 else
-                    # A grouped window lists its pane once per session, all under one id. Two ids
-                    # with the token need a reused pid, the same count and a leftover mark: the last.
+                    # Two ids with the token need a reused pid, the same count and a leftover mark:
+                    # the last.
                     while IFS=$'\x1f' read -r id made; do
                         [ "$made" != "$tok" ] || new=$id
                     done <<< "$PANE_ROWS"

@@ -54,7 +54,8 @@ fn listing() -> String {
 }
 
 /// `cockpit-tui panes <names>`: one line per pane in tmux's order, the fields asked joined by
-/// `\x1f`, in the order asked. Exit 0, with no pane too; 1 with one line on stderr when there is
+/// `\x1f`, in the order asked. A pane whose window is in more than one session, by a session group
+/// or a link, is one line too (#3046). Exit 0, with no pane too; 1 with one line on stderr when there is
 /// no listing, when a field that needs the agent list is asked and that list is unread or empty, or
 /// when state is asked and `@cockpit_pstate`, the bar's format for it, is not set; 2 for usage: no
 /// names, a name the verb does not know, or one asked twice.

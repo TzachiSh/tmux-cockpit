@@ -9,7 +9,7 @@ mod tick;
 
 use crate::branch::{fesc, semi_esc};
 use crate::data::agents::{E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_JSON, all_digits};
-use crate::data::{global_option, listing_why, pane_listing, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{global_option, listing_why, slot_listing, tmux_said, tmux_set, tmux_write_said};
 use crate::msg::sh_quote;
 use crate::out;
 use crate::panestate::{CFG_BAD, CFG_BAD_MARK, Config, Own, SCRUB_MARK, SCRUB_MSG};
@@ -597,12 +597,12 @@ pub fn ensure() {
 /// dir option of a key no pane holds are taken back once its poller is gone: a compare-and-set on
 /// the pid read, never a signal, as the number may name another process by now (AGENTS.md). A
 /// read tmux fails is said on stderr, and the pass stops there. The dirs come off
-/// [`pane_listing`], which reads a list tmux's format time limit cut again (#2718): a row cut
+/// [`slot_listing`], which reads a list tmux's format time limit cut again (#2718): a row cut
 /// mid-dir read alone would start a poller for a dir no pane holds. A list cut at each read stops
 /// the pass too, so it starts nothing and takes nothing back, and a poller that runs goes on. The
 /// dir is raw: its one writer records no dir with a control character (`panestate::Own::from_env`).
 fn ensure_dirs() {
-    let listed = match pane_listing("poll dirs", "#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
+    let listed = match slot_listing("poll dirs", "#{@cockpit_cfg}", '\u{1f}').map_err(listing_why) {
         Ok(l) => l,
         Err(why) => {
             said(format_args!("cannot list the panes' config dirs: {why}"));
