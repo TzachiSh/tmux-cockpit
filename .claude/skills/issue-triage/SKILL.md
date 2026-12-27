@@ -63,9 +63,13 @@ claim says what was measured.
 ## Record it
 
 Read the issue, every comment, and the code it names at the head of
-`origin/master`. Then post one comment on the issue whose first line is
-`Triage: <grade>`, followed by the scenario and the harm in a sentence each,
-or by the open work it serves. A Not relevant issue is then closed as not
+`origin/master`. Look for the same cause in other issues, as AGENTS.md, "Fix
+the cause, not the place", defines it. Then post one comment on the issue
+whose first line is `Triage: <grade>`. If another issue has the same cause,
+the second line is `Same cause: #<n>`. The scenario and the harm follow in a
+sentence each, or the open work it serves. A Critical or Major bug keeps its
+own grade and stays open until the cause is fixed. The lead opens the cause's
+issue when there is none. A Not relevant issue is then closed as not
 planned, and a Duplicate is closed with a link to the issue that covers it.
 Change nothing else, and do not triage again while that comment is still
 true at the head.
