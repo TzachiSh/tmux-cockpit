@@ -28,10 +28,10 @@ pub struct Seen {
     /// `cwd` is the folder claude was started in, where `claude --resume` found the session.
     /// `compact` runs in a claude that started before it, whose folder may have moved since.
     pub launch: bool,
-    /// #2290: on a SessionStart, and at any event that gives the pane a new id (#2969), the claude
-    /// process the hook runs under ([`claude_of`]), which [`calls`] writes as `@cockpit_claude_pid`,
-    /// or `Some(None)` for none, which unsets it. `None` for any other event, which leaves the
-    /// option as it is.
+    /// #2290: on a SessionStart, and at any event that gives the pane a new id or finds no claude
+    /// named on it (#2969), the claude process the hook runs under ([`claude_of`]), which [`calls`]
+    /// writes as `@cockpit_claude_pid`, or `Some(None)` for none, which unsets it. `None` for any
+    /// other event, which leaves the option as it is.
     pub claude: Option<Option<String>>,
 }
 
@@ -176,7 +176,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
-/// - At any SessionStart or new id (`seen.claude` is set at those alone), the unset of
+/// - When the hook names its claude (`seen.claude`), the unset of
 ///   [`RESTARTED`] when it is set, whatever process it names (#2671): the session plugin's note has read it, and it is read
 ///   once. A mark a restart left whose claude never started goes at the pane's next start, and
 ///   with the pane when it closes.
