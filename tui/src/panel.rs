@@ -10,6 +10,7 @@ pub mod flow;
 pub mod history;
 pub mod look;
 pub mod parse;
+pub mod past;
 pub mod prompts;
 pub mod redact;
 pub mod request;

@@ -447,6 +447,7 @@ fn dim_row(u: &Files, th: &Theme, r: &Row, selected: bool, w: usize) -> Line<'st
 pub fn draw(f: &mut ratatui::Frame, area: Rect, u: &Files, th: &Theme) {
     let row = |r: &Row, sel: bool, w: usize| dim_row(u, th, r, sel, w);
     let look = pick::Look {
+        preview: None,
         title: Some("files"),
         row: Some(&row),
         hints: Some(hints(&th.g, area.width as usize, u.hidden, u.show_ignored)),

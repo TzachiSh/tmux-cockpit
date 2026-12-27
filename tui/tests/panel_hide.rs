@@ -121,6 +121,46 @@ fn a_failed_call_leaves_the_draft_unsent() {
     assert!(!b.unsent_draft(), "a write whose text came back has had it");
 }
 
+/// Each key that would lose a draft typed and never sent only says so at its first press, on an
+/// answer and on a text that came back after ^Z. A text written from the draft does not ask (#2921).
+#[test]
+fn a_draft_never_sent_is_lost_only_on_a_second_key() {
+    let mut a = app("bash");
+    key(&mut a, KeyCode::Char('2'));
+    typ(&mut a, "my words");
+    key(&mut a, KeyCode::Esc);
+    a.view = View::Result {
+        label: "Prompt".into(),
+        text: "theirs".into(),
+        scroll: 0,
+    };
+    let mut b = round(&mut a, "unsent");
+    let mut e = app("bash");
+    key(&mut e, KeyCode::Char('2'));
+    typ(&mut e, "my words");
+    key(&mut e, KeyCode::Esc);
+    key(&mut e, KeyCode::Char('3'));
+    key(&mut e, KeyCode::Char('1'));
+    e.reply(Ok("Fine.\n<prompt>theirs</prompt>".into()));
+    for a in [&mut b, &mut e] {
+        // each asks for itself: the warning for one key is no yes to the next
+        for c in ['c', 'i', 's', 'c'] {
+            key(a, KeyCode::Char(c));
+            assert_eq!((a.draft.as_str(), a.quit), ("my words", false), "{c}");
+            assert!(
+                note(a).is_some_and(|n| n.ends_with(&format!("{c} again goes on"))),
+                "{c}: {:?}",
+                a.note
+            );
+        }
+        key(a, KeyCode::Char('c'));
+        assert_eq!((a.draft.as_str(), &a.view), ("theirs", &View::Compose));
+    }
+    let mut w = replied("my words", "<text>theirs</text>");
+    key(&mut w, KeyCode::Char('c'));
+    assert_eq!(w.draft, "theirs");
+}
+
 #[test]
 fn compose_comes_back_with_its_draft_cursor_type_and_model() {
     let mut a = app("bash");

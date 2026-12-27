@@ -27,6 +27,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Each delivered batch stays in delivered.md until the next approve | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 1 | A delivery cut on the older review's queue mark is handed over once | `a review delivery cut on the older review's queue mark delivers once, never handed over twice (#2774)` | tests/run.sh |
 | 1 | A delivery that tmux gives no clear answer to says it cannot tell, exits 1 and keeps the queued review | `#2774: a check whose o: answer keeps its end but loses the mark at each read says it cannot tell, exits 1 and keeps the queued review` | tests/run.sh, the #2774 delivery cut block |
+| 1 | A review is delivered once, though tmux loses the delivery's first start | `#2954: a delivery whose first start tmux loses still comes, once` | tests/run.sh |
 | 1 | A cut in the test that picks paste or queue never pastes into a pane that waits for an answer | `#2948: a cut in the test never pastes into a pane that waits for an answer, nor queues for an idle one` | tests/run.sh, the #2774 delivery cut block |
 | 1 | A panel send to a pane with a shell in front of its claude asks twice, and the first y sends nothing | `#2875: a shell in front asks twice: the first y sends nothing, the second sends` | tests/run.sh, the cockpit-panel block |
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
@@ -115,6 +116,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A single pane's R restart from the board keeps the old session resumable and asks before typed text, seen from the outside | none yet: the R header block holds a header's R, and a single pane's R has only the Rust tests in tui/tests/resume.rs |  |
 | 6 | Which account Anthropic bills, and Claude Code's own guard against the account mod | none yet: outside cockpit |  |
 | 6 | A second restore does not resume a conversation that already runs | `a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag` | tui/tests/layout.rs |
+| 6 | Auto mode switches an idle pane once, though tmux loses the first start | `#2952: an account's closing switch whose first start tmux loses still restarts the idle pane, once` | tests/run.sh |
 | 6 | Auto mode restarts no claude while a background command of it still runs | none yet |  |
 | 6 | A folder with accents finds its session | none yet |  |
 | 7 | No state stays stuck when its claude is gone | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
@@ -201,6 +203,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A review over 2048 bytes arrives whole in a 0600 file the pane names | `tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it` | tests/run.sh, the concurrent deliveries block |
 | lost work | A draft is kept when the panel is killed from outside, and the next run brings it back | `cockpit-panel: ^Z hides the panel and the next run on the pane brings it back (#278)` | tests/run.sh |
 | lost work | A failed call leaves the draft unsent | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
+| lost work | A draft typed and never sent is lost only on a second key: on an answer, and on a result after ^Z | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
 | lost work | The panel history's count never removes a pinned entry, the newest ones or the one just written | `a_prune_keeps_the_pinned_the_newest_and_its_own` | tui/src/panel/history.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
@@ -215,6 +218,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
+| panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/past.rs |
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
