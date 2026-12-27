@@ -374,18 +374,14 @@ pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
 pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
 /// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane, off
-/// [`slot_listing`]. tmux lists a pane once per session its window is in, by a session group or a
-/// link. The first of those rows is kept, so a caller may take a pane's id as the name of one row
-/// (#3046).
+/// [`slot_listing`]. The first of `fields` is `#{pane_id}`. tmux lists a pane once per session its
+/// window is in, by a session group or a link. The first of those rows is kept, so a caller may take
+/// a pane's id as the name of one row (#3046).
 pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
-    let rows = slot_listing(label, &format!("#{{pane_id}}{sep}{fields}"), sep)?;
+    let mut rows = slot_listing(label, fields, sep)?;
     let mut seen = HashSet::new();
-    Ok(rows
-        .iter()
-        .filter_map(|row| row.split_once(sep))
-        .filter(|(id, _)| seen.insert(*id))
-        .map(|(_, row)| row.to_string())
-        .collect())
+    rows.retain(|row| seen.insert(row.split(sep).next().unwrap_or_default().to_string()));
+    Ok(rows)
 }
 
 /// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane and
