@@ -411,7 +411,7 @@ pub struct App {
     /// unsent text, which a panel leaving with no action keeps.
     draft_asked: String,
     /// The draft as `c` last filled it from a text on screen: until it is edited, losing it loses
-    /// nothing the person typed.
+    /// nothing the person typed. A template's text with typed answers is not kept here.
     filled: String,
     /// What the next key answers, read through [`App::again`]. Only [`App::ask_first`] sets it.
     again: Option<Again>,
@@ -2963,10 +2963,14 @@ impl App {
                 self.view = View::Result { label, text, scroll };
             }
             KeyCode::Char('c') => {
-                (self.past, self.shelf, self.fill) = (None, None, None);
+                // answers typed into a template are in no history: the draft made of them is unsent text
+                let typed = self.fill.take().is_some_and(|f| f.touched);
+                (self.past, self.shelf) = (None, None);
                 (self.draft, self.cur) = (String::new(), 0);
                 let n = put(&mut self.draft, &mut self.cur, &text);
-                self.filled = self.draft.clone();
+                if !typed {
+                    self.filled = self.draft.clone();
+                }
                 self.cap_note(n);
                 self.run = None;
                 self.view = View::Compose;
