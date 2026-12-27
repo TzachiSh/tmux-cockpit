@@ -290,6 +290,40 @@ fn hooked(id: &str, state: &str, sess: &str) -> String {
     ])
 }
 
+/// #2976: codex runs in front of a claude stopped with ^Z in the same shell, whose hooks' options
+/// the pane still holds. The claude's done, text and session are not codex's, so the row has none
+/// of them. Its wait for an answer stays, and names the claude, until that claude is gone.
+#[test]
+fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
+    use cockpit_tui::data::State;
+    let r = Rig::new("behindcodex");
+    r.transcript("s1", &usage_row("claude-opus-4-5", [10, 0, 0, 0]));
+    std::fs::write(r.dir.join("ps"), "100 1 bash\n101 100 claude\n102 100 codex\n").unwrap();
+    let proc = r.dir.join("proc/101");
+    std::fs::create_dir_all(&proc).unwrap();
+    std::fs::write(
+        proc.join("stat"),
+        "101 (claude) T 100 101 100 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0\n",
+    )
+    .unwrap();
+    let row = |cmd: &str, state: &str| {
+        let named = [(Field::Cmd.i(), cmd), (Field::ClaudePid.i(), "101:5")];
+        r.rows(&[set_fields(&hooked("%1", state, "s1"), &named)]);
+        get(&list_panes().unwrap(), "%1").clone()
+    };
+    let own = row("claude", "done");
+    assert_eq!((own.state, own.said.as_str(), own.sess.as_str()), (State::Done, "ok", "s1"));
+    let codex = row("codex", "done");
+    assert_eq!((codex.state, codex.said.as_str(), codex.sess.as_str()), (State::Unknown, "", ""));
+    let waits = row("codex", "needs-input");
+    assert_eq!(
+        (waits.state, waits.msg.as_str(), waits.said.as_str()),
+        (State::NeedsInput, "claude, stopped behind it: Claude needs your permission", "")
+    );
+    std::fs::remove_dir_all(&proc).unwrap();
+    assert_eq!(row("codex", "needs-input").state, State::Unknown, "that claude is gone");
+}
+
 // ------------------------------------------- model and context on the card (#1330 A2)
 
 /// A main-thread model call: `model`, its usage (input, cache_read, cache_creation,
