@@ -435,6 +435,9 @@ pub enum Req {
     /// `@cockpit_claude_pid` is still this mark and the pane runs no agent ([`no_agent`]), with
     /// the queued review's buffer deleted first under the same test.
     Gone(String),
+    /// #2976: [`Req::Gone`] when another agent in the pane sends a state of its own ([`request()`]):
+    /// guarded on the mark alone, as that agent runs and the ended claude may have left no state.
+    Left(String),
     Interrupted,
     InputEnded,
     /// TeammateIdle's wake: done, or no state, to running, with the review mark and an error kept.
@@ -614,6 +617,12 @@ pub fn ended_unset(pane: &str) -> String {
         .map(|o| format!(" ; set-option -pqu -t {pane} {o}"))
         .concat()
         + &held_unset(pane)
+}
+
+/// The clauses that end the state of a pane whose claude is gone ([`Req::Gone`], [`Req::Left`]):
+/// off's, an ended session's, and its name.
+fn named_unset(pane: &str) -> String {
+    off_unset(pane) + &ended_unset(pane) + &format!(" ; set-option -pqu -t {pane} @cockpit_claude_pid")
 }
 
 /// The clauses that unset [`HELD`] inside a guarded body: off's and gone's ([`ended_unset`]) and
@@ -1061,8 +1070,9 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
                 "#{{&&:#{{@panestate}},#{{&&:#{{==:#{{@cockpit_claude_pid}},{m}}},{}}}}}",
                 no_agent()
             ),
-            off_unset(pane) + &ended_unset(pane) + &format!(" ; set-option -pqu -t {pane} @cockpit_claude_pid"),
+            named_unset(pane),
         ),
+        Req::Left(m) => (format!("#{{==:#{{@cockpit_claude_pid}},{m}}}"), named_unset(pane)),
         Req::Idle => (
             "#{?#{||:#{m/r:^(done|needs-input|error)$,#{@panestate}},#{@cockpit_bg}},0,1}".into(),
             off_unset(pane),
@@ -1078,7 +1088,9 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         body += &ask_unset(pane);
     }
     body += more;
-    let mut body = format!("{}{}", quoted(&body), tail(pane));
+    // the call of the state sent after Left's ends in the tail, and two pass tmux's limit ([`alone`])
+    let sums = if matches!(r, Req::Left(_)) { String::new() } else { tail(pane) };
+    let mut body = quoted(&body) + &sums;
     if matches!(r, Req::Killed(_)) {
         // last, and inside the guard, as the done may be refused: [`end_held`] reads it
         body += &format!(" ; display-message -p -t {pane} ran");
@@ -1087,7 +1099,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         return resend(pane, &when, held, &body);
     }
     let call = match r {
-        Req::Gone(_) | Req::Killed(_) => guard_whole(pane, &when, &body),
+        Req::Gone(_) | Req::Left(_) | Req::Killed(_) => guard_whole(pane, &when, &body),
         _ => guard(pane, &when, &body),
     };
     match r {
@@ -1099,7 +1111,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
             call.into_iter().chain(ids_clear(pane)).collect()
         }
         Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
-        Req::Gone(_) => {
+        Req::Gone(_) | Req::Left(_) => {
             let b = crate::hook::queued(pane);
             let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
             buffer_drop(pane, &test, &b).into_iter().chain([";".into()]).chain(call).collect()
@@ -1238,24 +1250,32 @@ pub enum Sent {
 /// cannot read a process, and tmux's when it refuses the call or gives no answer.
 ///
 /// #2976: a state that the pane's own process sends with no claude above it is another agent's, as
-/// codex's hooks send it. The same call then unsets `@cockpit_claude_pid` where it names a claude
-/// that has ended, so the pane no longer says that its state is that one's. One stopped behind the
-/// agent keeps its name.
+/// codex's hooks send it. Where `@cockpit_claude_pid` names a claude that has ended, the same call
+/// ends that one's state first ([`Req::Left`]), so the pane shows no more of it as the agent's. One
+/// stopped behind the agent keeps its name. As for [`heal`], a `/proc` that does not name the pane's
+/// own process, as a container's, says nothing of its claude. A read that fails sends nothing.
 pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     let launch = own_launch(pane);
     let other = launch == Some(Launch::NoClaude) && sets(&r).is_some();
     if !gated(launch)? {
         return Ok(Sent::Nested);
     }
-    let ended = other.then(|| tmux_said(&["show-options", "-pqv", "-t", pane, "@cockpit_claude_pid"]).unwrap_or_default());
-    let ended = ended.filter(|mark| mark_gone(&proc_root(), mark.trim_end()));
-    let unset = ended.map(|mark| {
-        let same = format!("#{{==:#{{@cockpit_claude_pid}},{}}}", mark.trim_end());
-        let unset = format!("set-option -pqu -t {pane} @cockpit_claude_pid");
-        ["if-shell", "-F", "-t", pane, &same, &unset].map(String::from).to_vec()
-    });
+    let mut rs = Vec::new();
+    if other {
+        let row = tmux_said(&["display-message", "-p", "-t", pane, "#{pane_pid} #{@cockpit_claude_pid}"])
+            .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
+        let root = proc_root();
+        if let Some((_, mark)) = row
+            .trim_end()
+            .split_once(' ')
+            .filter(|(pid, mark)| root.join(pid).exists() && mark_gone(&root, mark))
+        {
+            rs.push(Req::Left(mark.into()));
+        }
+    }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
-    send_with(pane, unset.as_slice(), vec![r], now, None)?.map_or(Ok(Sent::Written), Err)
+    rs.push(r);
+    send_with(pane, &[], rs, now, None)?.map_or(Ok(Sent::Written), Err)
 }
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for each state of `rs` on
@@ -1281,7 +1301,9 @@ pub fn send_with(
     now: Option<u64>,
     own: Option<(&Own, u64)>,
 ) -> Result<Report, WriteError> {
-    let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(alone);
+    // Left's call has no tail, so the state after it goes in the same call, never seen half done
+    let after_left = matches!(rs[..], [Req::Left(_), _]);
+    let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(|r| !after_left && alone(r));
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
         if !argv.is_empty() {
@@ -1325,7 +1347,7 @@ pub fn send_with(
 
 /// The state word `r`'s guarded call sets on `@panestate`, which its mark is read against (#2719):
 /// running, error, done or needs-input. None for the states that unset it (off, a session's end,
-/// idle, interrupted, input-ended and gone, whose `-pu` with no `-q` fails the call on a cut) and
+/// idle, interrupted, input-ended, gone and left, whose `-pu` with no `-q` fails the call on a cut) and
 /// for those that set no state (a recount, a held Stop's counts, a relay with no text).
 fn sets(r: &Req) -> Option<&'static str> {
     match r {
