@@ -3408,9 +3408,7 @@ KBO="cockpit-kbo-$$"; SOCKS="$SOCKS $KBO"; mkdir "$KBD/p=q 'r'"
 ln -s "$COCKPIT_TUI_BIN" "$KBD/p=q 'r'/cockpit-tui"
 "$TMUX_REAL" -L "$KB" set -g @cockpit_tui_cmd "$(tq "$KBD/p=q 'r'/cockpit-tui")"
 KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec sleep 3600')
-"$TMUX_REAL" -L "$KBO" -f /dev/null new-session -d -s o -x 100 -y 30 \
-    "TERM=xterm-256color exec $TMUX_REAL -L $KB attach -t two" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}'
+attach_client "$KBO" 100 30 "$KB" two
 "$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
 '$("$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}')'"
 until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *(y/n)*' ||
