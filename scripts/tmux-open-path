@@ -192,37 +192,32 @@ md_view() {
             note "cockpit: $REPLY"
         return 0
     fi
-    # the viewer's ? (#365): the panel opens in this popup, then the viewer again
+    # the viewer's ? (#365): the panel opens over the pane, and the viewer ends (#3062)
     # digits spelled out: in a UTF-8 locale [1-9] and [0-9] also match ² and ١ (#842)
     local n='([123456789][0123456789]{0,8})'
     # the basket's pane (#365 child 5): this script's own, and only one is_pane takes (#2530)
     local bp=''
     is_pane "$pane" && bp=$pane
-    while :; do
-        tui_err
-        # on the viewer alone: this launcher routes its `ask` (#365), and its `a`
-        # adds to the basket of the pane the file came from (#365 child 5);
-        # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close
-        out=$(COCKPIT_VIEW_ASK=1 COCKPIT_BASKET_PANE="$bp" COCKPIT_VIEW_BACK=$BROWSE \
-            COCKPIT_CLIENT="$client" \
-            "$COCKPIT_TUI_BIN" view ${ln:+--line "$ln"} -- "$file" 2>"$err"); rc=$?
-        [ ! -s "$err" ] || cat "$err" >&2
-        if tui_stale "$rc" "$err"; then rc=stale; fi
-        case $rc in
-            0) ;;
-            stale) stale_fix; note "cockpit: $REPLY"; return 1 ;;
-            *) note "cockpit: the viewer exited $rc · opening the editor"; return 1 ;;
-        esac
-        # what the viewer printed is untrusted until it is `edit <digits>` or
-        # `ask <a> <b>`, two line numbers, a <= b; the file and the pane are this script's own
-        if ! [[ $out =~ ^ask\ $n\ $n$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
-            break
-        fi
-        ln=${BASH_REMATCH[1]}
-        "${d%/*}/cockpit-panel" -p "$pane" -c "$client" --ask "$file" "$ln" "${BASH_REMATCH[2]}"
-        # a file gone meanwhile ends it, as the gates above would
-        [ -f "$file" ] || return 0
-    done
+    tui_err
+    # on the viewer alone: this launcher routes its `ask` (#365), and its `a`
+    # adds to the basket of the pane the file came from (#365 child 5);
+    # COCKPIT_VIEW_BACK=1 from the browser, whose popup comes back on its close
+    out=$(COCKPIT_VIEW_ASK=1 COCKPIT_BASKET_PANE="$bp" COCKPIT_VIEW_BACK=$BROWSE \
+        COCKPIT_CLIENT="$client" \
+        "$COCKPIT_TUI_BIN" view ${ln:+--line "$ln"} -- "$file" 2>"$err"); rc=$?
+    [ ! -s "$err" ] || cat "$err" >&2
+    if tui_stale "$rc" "$err"; then rc=stale; fi
+    case $rc in
+        0) ;;
+        stale) stale_fix; note "cockpit: $REPLY"; return 1 ;;
+        *) note "cockpit: the viewer exited $rc · opening the editor"; return 1 ;;
+    esac
+    # what the viewer printed is untrusted until it is `edit <digits>` or
+    # `ask <a> <b>`, two line numbers, a <= b; the file and the pane are this script's own
+    if [[ $out =~ ^ask\ $n\ $n$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
+        "${d%/*}/cockpit-panel" --open -p "$pane" -c "$client" --ask "$file" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+        return 0
+    fi
     # nothing printed is a plain close (q, esc): the browser takes that as back
     # [0123456789], not [0-9]: in a UTF-8 locale [0-9] also matches ² and ١ (#842)
     [[ $out =~ ^edit\ ([0123456789]+)$ ]] || { [ -n "$out" ] || VIEW_CLOSED=1; return 0; }

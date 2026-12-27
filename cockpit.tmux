@@ -347,10 +347,10 @@ unset -f takes
 
 Q_BRANCH=$(shq "$DIR/scripts/tmux-branch")
 Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
-# The board, review, branch, info, panel and agents (t) keys run scripts/key-popup by run-shell
-# -b, which expands '#{client_name}' and '#{pane_id}' at the press. The launcher hands the
+# The board, review, branch, info and agents (t) keys run scripts/key-popup by run-shell
+# -b, which expands '#{client_name}' and '#{E:@cockpit_at}' at the press. The launcher hands the
 # popup's script its words: the pane to every script but cockpit-board and cockpit-agents, and
-# the client to cockpit-board, cockpit-panel and tmux-branch (#2566).
+# the client to cockpit-board and tmux-branch (#2566).
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
 
 if [ "$(tmux show-option -gqv mouse)" != on ]; then
@@ -362,13 +362,13 @@ PH=$(tmux show-option -gqv @cockpit_popup_height); PH=${PH:-70%}
 
 # Browse folder is the menu's o row. That row and the path tap both send o to
 # the cockpit table, and this binding opens the pane's folder in the cockpit-tui
-# file browser (#363). run-shell expands #{pane_id}; the script's path goes
+# file browser (#363). run-shell expands #{E:@cockpit_at}; the script's path goes
 # through fesc as pick_on's does. The client goes first, so the popup and its notes open on the
 # one that pressed, not the most recently active (#2630).
-tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_name}' #{pane_id}"
+tmux bind-key -T cockpit o run-shell -b "$(fesc "$Q_OPEN") --folder '#{client_name}' '#{E:@cockpit_at}'"
 # What is each agent doing: scripts/cockpit-agents lists the panes, in a popup key-popup opens
 # on the pressing client at a fixed 78% by 40% (#2627).
-tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
+tmux bind-key -T cockpit t run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
 '#{client_height}' 78% 40% - ' agents ' $(fesc "$(shq "$DIR/scripts/cockpit-agents")")"
 # tmux keeps its drag flag when a popup eats the release and turns the next press
 # into MouseDragEnd1<where>, losing a tab click (#21). Stock leaves this unbound.
@@ -398,8 +398,8 @@ tmux bind-key -n MouseUp1Border select-pane -t=
 # it, with the pane. The title names the folder the popup opens, the pane's work folder
 # (#1345): run-shell, without -b so the popup waits for it, keeps that folder's name on the
 # pane. Its ## is run-shell's, so display-popup's -T gets the format and expands it on the pane.
-tmux bind-key b run-shell "$(fesc "$Q_BRANCH") --title '#{pane_id}'" '\;' \
-    run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' '#{client_height}' \
+tmux bind-key b run-shell "$(fesc "$Q_BRANCH") --title '#{E:@cockpit_at}'" '\;' \
+    run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' '#{client_height}' \
 $(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' switch branch · ##{@cockpit_branch_title} ' $(fesc "$Q_BRANCH")"
 
 # Replaces stock choose-tree on s; tmux 3.8 took g for its floating-pane menu.
@@ -407,7 +407,7 @@ $(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' switch branch · ##{@cockpit_
 # which a display-popup size cannot express. The pane goes in for a new session's
 # folder: inside the popup the session's active pane may be the popup (#494).
 Q_TM=$(shq "$DIR/scripts/tm")
-Q_TM_POPUP="$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}'"
+Q_TM_POPUP="$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{E:@cockpit_at}'"
 [ -z "$sk" ] || ckey sessions "$sk" run-shell -b "$Q_TM_POPUP" || sk=""
 # The saves picker is the menu's COCKPIT_SAVES_LETTER row (#1691 task 5), in a popup tm opens as
 # it does the sessions'. The row replays the letter in the cockpit table, as the t and o rows do,
@@ -415,13 +415,13 @@ Q_TM_POPUP="$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_w
 tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --layouts"
 
 # run-shell sets no $TMUX_PANE, so the pane goes in as an argument (#45).
-[ -z "$jk" ] || ckey jump "$jk" run-shell "$(fesc "$(shq "$DIR/scripts/tmux-jump")") '#{pane_id}' '#{client_name}'" \
+[ -z "$jk" ] || ckey jump "$jk" run-shell "$(fesc "$(shq "$DIR/scripts/tmux-jump")") '#{E:@cockpit_at}' '#{client_name}'" \
     || jk=""
 
 # The info screen is cockpit-tui's own (#252); esc or q closes it, so no `read`.
 # scripts/cockpit-info passes @cockpit_glyphs on, read at open, so setting the option needs no
 # reload (#293, #2107).
-[ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' \
+[ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' \
 '#{client_width}' '#{client_height}' $(fesc "$(shq "$PW")") $(fesc "$(shq "$PH")") wh ' info ' \
 $(fesc "$(shq "$DIR/scripts/cockpit-info")")" \
         || ik=""
@@ -435,10 +435,13 @@ case "$pmode" in
        pmode=auto ;;
 esac
 if [ -n "$pk" ]; then
-    ckey panel "$pk" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
-'#{client_height}' 94% 90% - ' panel ' \
-$(fesc "$(shq "$DIR/scripts/cockpit-panel")") COCKPIT_PANEL_MODE=${pmode:-auto}" || pk=""
+    ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
+$(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
 fi
+
+# tmux shrinks a floating pane with its window, as when a phone looks at it, and never grows it back.
+tmux set-hook -g 'window-resized[9]' "run-shell -C '#{P:#{?#{@cockpit_for},\
+resize-pane -t #{pane_id} $PANEL_SIZE ; move-pane -t #{pane_id} $PANEL_PLACE ;,}}'"
 
 # The board is wider than $PW: a 70% popup on 120 columns fits one tile column.
 Q_BOARD=$(shq "$DIR/scripts/cockpit-board")   # a window's default-shell reads it (#1468)
@@ -453,7 +456,7 @@ bind_board() {                # <name> <key> <window option> -> 1 when tmux refu
         ckey "$1" "$2" run-shell "tmux new-window -n board -e COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(shq "$(fesc "$Q_BOARD") -c '#{client_name}'")"
     else
-        ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{pane_id}' '#{client_width}' \
+        ckey "$1" "$2" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
 '#{client_height}' 90% $(fesc "$(shq "$PH")") h ' board ' $(fesc "$Q_BOARD") COCKPIT_PANEL_MODE=${pmode:-auto}"
     fi
 }
@@ -555,7 +558,7 @@ if [ -n "$mk" ]; then
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: move')" "$(shq "$mk")"
         cat <<'EOF'
     set -gF @cockpit_move_src "#{window_id}"
-    set -gF @cockpit_move_pane "#{pane_id}"
+    set -gF @cockpit_move_pane "#{E:@cockpit_at}"
     set -gu @cockpit_move_cwd
     run-shell -C "display-menu -T '#[align=centre] move ##{window_index}:##{window_name} to ' -x W -y W #{S/n:#{s|(#)|\\1\\1|:#{qa:session_name}} '' 'switch-client -t #{session_id} ; move-window -s #{@cockpit_move_src} -t #{session_id}: ; select-window -t #{@cockpit_move_src}' ,} '' 'new session...' n \"command-prompt -p 'new session:' 'set -g @cockpit_move_dst \\\"%%%\\\" ; if-shell -F \\\"####{@cockpit_move_dst}\\\" { run-shell \\\"####{@cockpit_move_cmd} ####{@cockpit_move_pane} #{client_name}\\\" ; if-shell -F \\\"####{@cockpit_move_cwd}\\\" { new-session -s \\\"####{@cockpit_move_dst}\\\" -c \\\"####{@cockpit_move_cwd}\\\" ; move-window -k -s #{@cockpit_move_src} -t :^ } }'\""
 }
@@ -618,8 +621,8 @@ rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit
 row '#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b b
 rows+=('')
 rows+=('New window' c "new-window -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -c '##{pane_current_path}'")
-rows+=('#{?#{E:@cockpit_is_touch},,Split down}' - "split-window -v -c '##{pane_current_path}'")
+rows+=('#{?#{E:@cockpit_is_touch},,Split right}' "\\" "split-window -h -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
+rows+=('#{?#{E:@cockpit_is_touch},,Split down}' - "split-window -v -t '#{E:@cockpit_at}' -c '##{pane_current_path}'")
 row 'Move window to a session...' M "$mk"
 # The typed name is staged with %%% (quotes kept) and renamed by tmux-rename,
 # which escapes it: rename-window and rename-session expand formats, and a bare
@@ -628,12 +631,12 @@ row 'Move window to a session...' M "$mk"
 # the item is a tmux "..." string, whose parser ate a \, a $ or a quote in it
 # (#1071). ##{ is the menu's expansion, the second # run-shell's. Name this pane sets the
 # pane's own @cockpit_role (#1408). Its id is never expanded here: tmux puts the typed text in
-# place of a %1 in a command-prompt template, so run-shell expands ##{pane_id} when Enter is
+# place of a %1 in a command-prompt template, so run-shell expands ##{E:@cockpit_at} when Enter is
 # pressed, and the client's current pane then is the one named.
 tmux set-option -g @cockpit_rename_cmd "$(shq "$DIR/scripts/tmux-rename")"
 Q_REN='##{@cockpit_rename_cmd}'
 rows+=('Rename window' ',' "command-prompt -p '(rename-window)' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
-Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{pane_id}' '#{client_name}'\\\""
+Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{E:@cockpit_at}' '#{client_name}'\\\""
 rows+=('Name this pane' n "command-prompt -p '(pane name)' -I '##{@cockpit_role}' \"$Q_NAME\"")
 # How many panes a window has but cockpit's own (#3062), read when the menu opens and by kill-menu. A
 # border or a tab must not read it: it walks the window's panes.
@@ -643,12 +646,12 @@ tmux set-option -g @cockpit_panes '#{n:#{P:#{?#{E:@cockpit_own},,x}}}'
 # that it cannot tell.
 if [ -n "$kill_ok" ]; then
     Q_KILL="run-shell -b \"##{@cockpit_tui_cmd} kill-menu"
-    kill_pane="$Q_KILL pane '#{pane_id}' '#{client_name}'\""
+    kill_pane="$Q_KILL pane '#{E:@cockpit_at}' '#{client_name}'\""
     kill_sess="$Q_KILL session '#{session_id}' '#{client_name}'\""
 else
     # the (y/n) comes first, as a phone's line cuts the end
     cannot='(y/n) it may hold other agents, cockpit cannot tell'
-    kill_pane="confirm-before -p '#{?#{e|>:#{E:@cockpit_panes},1},Kill pane #{pane_index}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{pane_id}'\""
+    kill_pane="confirm-before -p '#{?#{e|>:#{E:@cockpit_panes},1},Kill pane #{pane_index}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{E:@cockpit_at}'\""
     kill_sess="confirm-before -p 'kill session ##{=/20/…:session_name}? $cannot' \"kill-session -t '#{session_id}'\""
 fi
 rows+=('#{?#{e|>:#{E:@cockpit_panes},1},Kill pane…,Close window…}' x "$kill_pane")
