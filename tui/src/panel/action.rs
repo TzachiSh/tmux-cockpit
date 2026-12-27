@@ -3,6 +3,7 @@
 //! hidden panel (version 2, #278).
 use super::app::{Action, App, InputKind, MAX_DRAFT, MODELS, OUT_CYCLE, Resume, Run, Shown, View, assumed, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
+use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
 use super::template::Form;
 use serde_json::{Map, Value, json};
@@ -283,6 +284,8 @@ pub struct Hidden {
     pub run: Option<Run>,
     /// The template being made, which [`View::Form`] shows (#2970).
     pub form: Option<Form>,
+    /// The answers to a template, which [`View::Fill`] shows and its result goes back to (#2923).
+    pub fill: Option<Fill>,
     /// The answer a draft was made from (#2979).
     pub compose_back: Option<View>,
 }
@@ -327,6 +330,10 @@ fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> O
     if *view == View::Form {
         j["form"] = a.form.as_ref()?.state();
     }
+    // a draft kept from under the boxes opens on Compose, which has no answers
+    if let (View::Fill | View::Result { .. }, Some(f)) = (view, &a.fill) {
+        j["fill"] = f.state();
+    }
     Some(j)
 }
 
@@ -355,6 +362,8 @@ pub struct Work<'a> {
     typed: Option<&'a View>,
     /// The template not saved yet (#2970).
     form: Option<&'a Form>,
+    /// The answers typed for a template (#2923), and the form or the result they are shown on.
+    fill: Option<(&'a Fill, &'a View)>,
     /// A draft no write or fix has had back (#2900).
     draft: &'a str,
     /// A conversation with an answer in it, each a paid call, and the answer or the question to
@@ -372,6 +381,8 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     let from = from.filter(|v| !matches!(v, View::Busy | View::Error { .. }));
     let typed = from.filter(|v| matches!(v, View::Input { text, .. } if !text.trim().is_empty()));
     let form = app.form.as_ref().filter(|f| from == Some(&View::Form) && f.unsaved());
+    let fill = app.fill.as_ref().filter(|f| f.touched);
+    let fill = fill.zip(from.filter(|v| matches!(v, View::Fill | View::Result { .. })));
     let draft = if app.unsent_draft() { app.draft.as_str() } else { "" };
     let shown = match from {
         Some(View::Input { back, .. }) => Some(under(back)),
@@ -383,10 +394,11 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         app,
         typed,
         form,
+        fill,
         draft,
         talk: app.run.as_ref().zip(shown),
     };
-    let none = typed.is_none() && form.is_none() && draft.is_empty() && w.talk.is_none();
+    let none = typed.is_none() && form.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
     (!none).then_some(w)
 }
 
@@ -398,8 +410,9 @@ impl Work<'_> {
             _ => "",
         };
         let form = self.form.map(Form::plain).unwrap_or_default();
+        let fill = self.fill.map(|(f, _)| f.plain()).unwrap_or_default();
         let talk = self.talk.map(|(r, _)| conversation(r)).unwrap_or_default();
-        let all = [boxed, &form, self.draft, &talk];
+        let all = [boxed, &form, &fill, self.draft, &talk];
         all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
@@ -407,6 +420,9 @@ impl Work<'_> {
     /// conversation when none of them is on top. A box's cursor is at its end, so ^U empties it.
     fn view(&self) -> View {
         let drafting = under(&self.app.view) == &View::Compose && !self.app.draft.trim().is_empty();
+        if let Some((_, v)) = self.fill {
+            return v.clone();
+        }
         match (self.typed, self.form, self.talk) {
             (Some(View::Input { kind, text, back, .. }), ..) => View::Input {
                 kind: *kind,
@@ -430,6 +446,7 @@ impl Work<'_> {
         };
         let parts = [
             (self.form.is_some(), "template", "Esc to the list", "Esc to the list"),
+            (self.fill.is_some(), "filled template", "Esc to the list", "Esc to the list"),
             (self.typed.is_some(), "typed line", "^U Esc", "^U"),
             (!self.draft.is_empty(), "draft", alone, beside),
             (self.talk.is_some(), "conversation", "Esc until Home", "Esc until Home"),
@@ -572,6 +589,7 @@ fn view_out(v: &View) -> Option<Value> {
         View::Busy | View::Confirm { .. } | View::Refused { .. } | View::Basket { .. } => return None,
         View::Home { sel } => json!({"v": "home", "sel": sel}),
         View::Form => json!({"v": "form"}),
+        View::Fill => json!({"v": "fill"}),
         // the lists are read again from their folders
         View::History | View::Templates | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
@@ -829,6 +847,7 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
         "home" => View::Home { sel: o.num("sel")? },
         "compose" => View::Compose,
         "form" => View::Form,
+        "fill" => View::Fill,
         "question" => View::Question {
             sel: o.num("sel")?,
             scroll: None,
@@ -1011,9 +1030,18 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         View::Form => Some(Form::restore(o.take("form")?).map_err(|e| format!("its template: {e}"))?),
         _ => None,
     };
+    let fill = match o.0.remove("fill") {
+        None if view == View::Fill => return Err("a template to fill in, with no answers".into()),
+        None => None,
+        Some(v) if matches!(view, View::Fill | View::Result { .. }) && run.is_none() => {
+            Some(Fill::restore(v).map_err(|e| format!("its answers: {e}"))?)
+        }
+        Some(_) => return Err("answers under another view".into()),
+    };
     o.done()?;
     // the form is a view of its own, never under another
-    if busy_back == Some(View::Form) || matches!(&view, View::Input { back, .. } if **back == View::Form) {
+    let own = |v: &View| matches!(v, View::Form | View::Fill);
+    if busy_back.as_ref().is_some_and(own) || matches!(&view, View::Input { back, .. } if own(back)) {
         return Err("a template under another view".into());
     }
     // the question and the answer are drawn from the run
@@ -1045,6 +1073,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         asked,
         run,
         form,
+        fill,
         compose_back,
     })
 }

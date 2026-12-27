@@ -62,7 +62,12 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     } else {
         format!("  {} {}", g.dot, x.msg)
     };
-    r.push(("state", format!("{}{msg}", if x.state.is_empty() { dash } else { &x.state })));
+    let state = match x.state.as_str() {
+        "" if x.other => crate::board::NO_STATE,
+        "" => dash,
+        s => s,
+    };
+    r.push(("state", format!("{state}{msg}")));
     if let Some((name, id)) = &x.job {
         r.push(("job", format!("{name}  (@cockpit_job {id})")));
     }
@@ -77,7 +82,7 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     if let Some(why) = x.unlisted {
         r.push(("doing", format!("not known: {why}")));
     }
-    if x.agent {
+    if x.agent && !x.other {
         r.push(("ask it", "/btw <question> in the pane (answers while it works)".into()));
     }
     let queued = if x.queued.is_empty() {

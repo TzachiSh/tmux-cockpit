@@ -1751,7 +1751,7 @@ fn spent_claude(read: Option<&str>) -> Option<String> {
 /// the same shell leaves its mark and its name in the option behind, which agree (#2983). It is
 /// empty when the hooks last named another one, as `@panestate` is that one's: the claude in front
 /// may be in a turn it began before, whatever its own mark says. Where the tree names none, as for
-/// one that runs under another process name (`exec -a claude`), it is the option's.
+/// one that runs under another process name (`exec -a claude`), or cannot be read, it is the option's.
 fn draft_read(pane: &str) -> Option<String> {
     let read = format!(
         "#{{pane_pid}}\u{1f}#{{{}}}\u{1f}#{{@panestate}}\u{1f}#{{@cockpit_claude_pid}}",

@@ -223,6 +223,7 @@ the text holds it. You add the others.
 pane is in, with what it is for and its number of places. Letters filter by any
 text of a template.
 
+- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on.
 - `Tab` reads it whole: the text, then each place's question and default.
 - `^E` opens it in the same form, to change its places, its name and what it is
   for. The text around the places is not editable there. No model is called.
@@ -248,6 +249,29 @@ the list shows. It is [kept as a draft is](#hiding-the-panel), for a day.
 changed meanwhile. When
 another panel is already hidden on the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
+
+### Filling in a template
+
+`Enter` on a template shows all its questions on one screen, each with a box. No
+model is called.
+
+- The folder's box holds the folder this pane works in. When the pane may run on
+  another machine, or tmux gives no folder, the box is empty and says why.
+- Every other box holds the template's default. The line under a box says where its
+  answer comes from: `this pane's folder`, `the template's default` or `typed`. A
+  default can be a path or a name of the project the template was made in.
+- `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
+  first `Enter` goes to it and names it, and the next one leaves it empty.
+- The text then opens as a written prompt does, so `i`, `s`, `x` and `c` insert,
+  send, copy and edit it. `Esc` goes back to the boxes.
+- An answer goes into the text as it is typed: one that looks like `<<a name>>` or
+  a command stays text.
+- The filled text is not kept in the History. Answers you typed are kept when the
+  panel closes, as an unsaved form is. `Esc` in the boxes asks before it drops them.
+- When the template was changed or deleted meanwhile, the boxes go on with the text
+  it had when you opened it, and the panel says so.
+
+### What a template holds
 
 A template has at most 100 values.
 
@@ -1134,7 +1158,8 @@ narrow footer drops it first. Busy, Confirm and any view with a
 question open leave it out.
 
 - **Kept:** the view (Home, Compose, Question, a one-line box, Result, Steps,
-  Explain's questions, Answer, Error, the template form) with its selection and scroll, the draft
+  Explain's questions, Answer, Error, the template form, a template's boxes to fill in
+  and the text they made) with its selection and scroll, the draft
   and its cursor, the output type, the model, the explore toggle (dropped,
   with a note, if the pane is no longer local), and the run: the flow, the
   turns, the question rounds and their stack, a batch's questions still to
@@ -1166,7 +1191,8 @@ question open leave it out.
   out or was cancelled leaves its draft kept. The wrapper names what is kept and how each
   part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
-  `template kept` and `Esc to the list drops it`, for an answer `conversation kept` and
+  `template kept` and `Esc to the list drops it`, for a template with answers typed
+  `filled template kept` and the same, for an answer `conversation kept` and
   `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
   and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
   the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
@@ -1221,11 +1247,13 @@ cockpit-tui panel %N --resume <state> --last hidden
 
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Three more
+`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Four more
 keys are there only when they say something: `asked`, when a write or a fix has had
-the draft back; `form`, the template form, when the view is one; and `compose_back`,
-the answer a draft was made from. Version 1, the
-steps resume, is unchanged and still read by `--last ok|failed:<why>`. Each
+the draft back; `form`, the template form, when the view is one; `fill`, the
+template that is filled in, its file's text and the answers, when the view is its
+boxes or the text they made; and `compose_back`, the answer a draft was made from.
+Version 1, the steps resume, is unchanged and still read by
+`--last ok|failed:<why>`. Each
 reader refuses the other's version. The read has version 1's rules (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
@@ -1236,8 +1264,9 @@ only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
 requires (#936, #1886). A form is refused when the template's name or a place's name is not
 one that can be typed, when a place is not in the text, when a value is there twice, when it has more
-than 100 values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
-nothing. Any other failure opens a fresh panel with the reason in a warn
+than 100 values, or when it is under another view. Answers are refused when they do not fit their
+template, when there is a run beside them, or under any view but the two that `fill` names.
+A cursor that is off its text is moved onto it, and costs nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 
 ## A send the wrapper refuses

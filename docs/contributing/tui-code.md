@@ -124,7 +124,8 @@ id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
 root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
 subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
-role, allow: Option<Allowance>, account: Option<String>, bg: Count, ask: Option<Ask>
+role, allow: Option<Allowance>, account: Option<String>, bg: Count, ask: Option<Ask>,
+other: bool
 ```
 
 Derives `Default, Clone, PartialEq`. `Hash` is written by hand and skips the three ages
@@ -134,6 +135,13 @@ and the whole allowance, which change every tick and would defeat the redraw gat
 **`ask`:** the open main-thread AskUserQuestion, read whole by the transcript fold, the rule
 `data::transcript::open_ask` names (#1506). The board's ask popup opens from it, so the board
 reads no transcript at the key.
+
+**`other`:** an agent other than Claude Code is in front (`other_in_front`, #2976), by the process
+tree. It is false where the tree cannot tell, and while the claude the hooks named holds the terminal,
+also under a wrapper that the agent list names. The fields a claude's hooks and transcript fill
+are then empty, `state` is unknown, or needs-input while the claude the hooks named still runs, and
+`dir` is a `@cockpit_dir` set by hand, else the pane's cwd. Nothing is written to tmux for it. A
+shell in front is no other agent while a claude is stopped behind it.
 
 **`ended`:** the hooks marked the pane (`@panestate` is set) but no process in it
 is an agent. It is never ended while the agent list (`@cockpit_agents_glob`) is
@@ -348,7 +356,7 @@ module without a comment on https://github.com/TzachiSh/tmux-cockpit/issues/61.
 | `files` | the `cockpit-tui files <dir>` browser on `pick`'s list and screen: one folder, folders first, `↵` in or view, `alt-e` edit, `←` up, `.` hidden, `alt-i` ignored, `alt-c` copy, `alt-a` add. It prints `view <path>`, `open <path>`, `copy <path>` or `add <path>` |
 | `sessions` | the `cockpit-tui sessions` view on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
 | `layouts` | the `cockpit-tui layouts` saves picker on `pick`'s screen, with no filter: `layout::listed`, `layout::plan_text` and `layout::last_report` give it the saves, each one's plan and the last report ([The saves picker](../layouts.md#the-saves-picker)) |
-| `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files; `panel::history` the kept copy of each text it writes (#2920), `panel::past` the History view on them (#2921), `panel::shelf` the Templates view (#2922), `panel::again` the one question that a second press answers (#2962), `panel::template` the form that makes a template of one, and its file (#2922) |
+| `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files; `panel::history` the kept copy of each text it writes (#2920), `panel::past` the History view on them (#2921), `panel::shelf` the Templates view (#2922), `panel::fill` a template filled in for a pane (#2923), `panel::again` the one question that a second press answers (#2962), `panel::template` the form that makes a template of one, and its file (#2922) |
 | `highlight` | the code lexer and `split`, the one fence rule the panel's view and its reply parsing share |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state, unwired, nothing calls it. The file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder. `replace_file` and `create_file`. The private-folder rule, `own_dir`, `own_leaf` (its parents made first) and `present_dir`, whose refusal ends with what to do for its reason, with `euid` and `shown`. `hold`, a bounded `flock`. For files kept by a count, `stamped`, the time at the front of a name, `keep_count`, the option that sets the count, and `remove_names` |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/contributing/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript; `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it; `ask::popup` is the board's read-only ask popup (#1506) |

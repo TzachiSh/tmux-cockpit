@@ -32,7 +32,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | A panel send to a pane with a shell in front of its claude asks twice, and the first y sends nothing | `#2875: a shell in front asks twice: the first y sends nothing, the second sends` | tests/run.sh, the cockpit-panel block |
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
-| 2 | A kill's question, the board's, the sessions popup's and the menu's, names or counts every agent it ends, and a yes to an old question asks again; the menu's kill goes to the pane it was opened on | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
+| 2 | A kill's question, the board's, the sessions popup's and the menu's, names or counts every agent it ends, and a yes to an old question asks again; the menu's kill goes to the pane it was asked about | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A session kill re-checks the id and the name at that moment | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | tests/run.sh |
 | 2 | A window too small to show the question calls off a session kill, and a tap after a kill is called off selects the row drawn | `a_window_too_small_calls_off_an_armed_kill` | tui/src/sessions.rs |
 | 2 | A session kill stops when tmux cuts the read of the session tm runs in | `#2840: a cut read of the session tm runs in kills nothing, and tm says so` | tests/run.sh, the tm re-checks block |
@@ -132,6 +132,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
+| 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves needs-you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 7 | A pane is not held on running after its background shells were stopped in /tasks | none yet |  |
@@ -222,6 +223,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A double tap drops no row of a template form | `a_double_tap_drops_no_row_of_a_form` | tui/src/panel/template.rs |
 | lost work | A template is replaced only on a second key, and only while it is the file asked about | `a_template_is_replaced_only_on_a_second_key` | tui/src/panel/template.rs |
 | lost work | An edit or a delete of a saved template never touches a file that changed since it was read | `a_saved_template_is_edited_and_deleted_only_as_it_was_read` | tui/src/panel/template.rs |
+| lost work | A template is filled in for another project, its answers as text, and they come back after the panel ends | `a_template_is_filled_in_for_another_project` | tui/tests/panel_hide.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |

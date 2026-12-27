@@ -715,6 +715,8 @@ fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<
         // never the word "unknown": a pane with no transcript reads as a dash
         let doing = if p.ended {
             g.trunc(ENDED, text_w)
+        } else if p.other {
+            g.trunc(NO_STATE, text_w)
         } else if p.doing.is_empty() {
             g.trunc(g.dash, text_w)
         } else {
@@ -1701,13 +1703,26 @@ pub fn state_word(s: State) -> &'static str {
     }
 }
 
+/// #2976: what the board and the info screen say for another agent than Claude Code, whose state no
+/// hook tells.
+pub const NO_STATE: &str = "no known state";
+
+/// The state word of agent `p`: [`ENDED`], [`NO_STATE`] or [`state_word`]'s.
+fn pane_word(p: &Pane) -> &'static str {
+    match p.state {
+        _ if p.ended => ENDED,
+        State::Unknown if p.other => NO_STATE,
+        s => state_word(s),
+    }
+}
+
 /// D7: every space-separated term is a substring, ignoring case, of one of
 /// the session, the window index, the window name, the title, the bound job a
 /// viewer row draws in its place (#460), the pane's name (#1409), the state word,
 /// the message or doing line, or a subagent's type or description (#313). An empty
 /// filter matches everything.
 pub fn find_match(p: &Pane, filter: &str) -> bool {
-    let word = if p.ended { ENDED } else { state_word(p.state) };
+    let word = pane_word(p);
     // #313: and its subagents' types and descriptions
     let subs: Vec<&str> = p.subs.iter().flat_map(|s| [s.ty.as_str(), s.desc.as_str()]).collect();
     let subs = subs.join("\n");
@@ -2531,7 +2546,7 @@ fn agent_row(p: &Pane, num: Option<usize>, sel: bool, active: bool, ww: usize, w
     let msg_w = flex.saturating_sub(name_w);
     let msg = match p.state {
         _ if p.ended => ENDED.to_string(),
-        State::Unknown => "idle".to_string(),
+        State::Unknown => g.trunc(pane_word(p), msg_w),
         State::NeedsInput | State::Error if !p.msg.is_empty() => g.trunc(&p.msg, msg_w),
         // #454: a done row whose last tool came back with an error says what the
         // agent said of it, not the tool
@@ -3005,13 +3020,7 @@ fn side_pane(f: &mut Frame, area: Rect, v: &View, i: Option<usize>) {
     } else {
         None
     };
-    let word = if p.ended {
-        ENDED
-    } else if needs(p) {
-        "needs you"
-    } else {
-        state_word(p.state)
-    };
+    let word = if needs(p) { "needs you" } else { pane_word(p) };
     // the list row's age rule: idle has none worth reading
     let right = match (p.state, p.since) {
         (State::Unknown, _) | (_, None) => format!(" {word} "),
@@ -3104,6 +3113,7 @@ fn said_lines(p: &Pane, w: usize, th: &Theme) -> Vec<Line<'static>> {
     let urgent = !p.msg.is_empty() && urgent(p);
     let (label, text, c) = match p.state {
         _ if p.ended => ("doing", ENDED.to_string(), th.meta),
+        State::Unknown if p.other => ("doing", g.trunc(NO_STATE, tw), th.meta),
         State::NeedsInput if urgent => ("needs", g.trunc(&p.msg, tw), th.needs),
         State::Error if urgent => ("error", g.trunc(&p.msg, tw), th.error),
         _ if p.doing.is_empty() => ("doing", String::new(), th.value),
