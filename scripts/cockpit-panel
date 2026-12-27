@@ -56,7 +56,7 @@ PANE=${2:-}; shift; [ $# -eq 0 ] || shift
 # The client the key was pressed in, whose status line takes the outcome (say_to, #2619).
 # Required unless the board's note takes the outcome instead.
 if [ "${1:-}" = -c ]; then CLIENT=${2:-}; shift; [ $# -eq 0 ] || shift; fi
-[ -n "$CLIENT" ] || [ -n "${COCKPIT_PANEL_NOTE:-}" ] || usage
+[ -n "$CLIENT" ] || [ -n "${COCKPIT_PANEL_NOTES:-}" ] || usage
 # --ask (#365): the first run opens on the question; the binary checks the lines again
 if [ "${1:-}" = --ask ]; then
     # digits spelled out: in a UTF-8 locale [1-9] and [0-9] also match ² and ١ (#842)
@@ -69,16 +69,18 @@ elif [ "$#" -gt 0 ]; then
     usage
 fi
 # Opened from the board, the outcome is the board's note on its return rather
-# than a status-line message; the board keeps a line starting with ✕ until a key.
+# than a status-line message: a file in cockpit-board's folder COCKPIT_PANEL_NOTES, said or failed by
+# its kind (#2613). The last line said is the one kept.
 said() {                      # [-b <secs>] <ok|fail> <text>
     local b=''
     [ "$1" != -b ] || { b=$2; shift 2; }
     local how=$1 text=$2
-    if [ -n "${COCKPIT_PANEL_NOTE:-}" ]; then
-        [ "$how" = ok ] || text="✕ $text"
+    if [ -n "${COCKPIT_PANEL_NOTES:-}" ]; then
+        local to=failed other=said
+        [ "$how" != ok ] || { to=said other=failed; }
         # One line: a newline in, say, a pane's command would make the board refuse it.
         text=$(printf '%s' "$text" | LC_ALL=C tr '\000-\037\177' ' ')
-        printf '%s\n' "$text" > "$COCKPIT_PANEL_NOTE" 2>/dev/null
+        { : > "$COCKPIT_PANEL_NOTES/$other" && printf '%s\n' "$text" > "$COCKPIT_PANEL_NOTES/$to"; } 2>/dev/null
     else
         # The pane's command, a path or a pane id, shown as written (#1096).
         say_to ${b:+-b "$b"} "$CLIENT" "$text"
@@ -86,7 +88,7 @@ said() {                      # [-b <secs>] <ok|fail> <text>
 }
 # The messages outside a paste; under COCKPIT_READONLY they go to the log only.
 tell() {
-    if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+    if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
         log "readonly, not said: $1"
     else said fail "$1"; fi
 }
@@ -239,14 +241,14 @@ panel_rm() {
     fi
     if [ -n "$where" ] || [ -n "$copied_why" ]; then
         [ -z "$dline" ] || x="$x; ${dline#cockpit: }"
-        if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+        if [ -n "$silent" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
             log "not said, as tmux did not answer: $x"
         else
             said -b "$FAULT_BOUND" fail "$x"
         fi
     elif [ -n "$dline" ]; then
         dline="$dline${panel_exit:+; $panel_exit}"
-        if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+        if [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
             log "readonly, not said: $dline"
         else
             said -b "$FAULT_BOUND" ok "$dline"
@@ -312,7 +314,7 @@ act() {
         # Screenshots and probes: the whole panel runs, and the pane is never written.
         if [ -n "${COCKPIT_READONLY:-}" ]; then
             log "readonly, not sent: $verb $target"
-            [ -z "${COCKPIT_PANEL_NOTE:-}" ] || said fail "cockpit: COCKPIT_READONLY is set; nothing sent"
+            [ -z "${COCKPIT_PANEL_NOTES:-}" ] || said fail "cockpit: COCKPIT_READONLY is set; nothing sent"
             last="failed:COCKPIT_READONLY is set; nothing sent"
             return 0
         fi
@@ -611,7 +613,7 @@ while :; do
             if compgen -G "$d/unsent.*" > /dev/null; then
                 panel_exit=${msg#cockpit: }
                 log "$msg"
-            elif [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTE:-}" ]; then
+            elif [ -n "${COCKPIT_READONLY:-}" ] && [ -z "${COCKPIT_PANEL_NOTES:-}" ]; then
                 log "readonly, not said: $msg"
             else said ok "$msg"; fi
         else
