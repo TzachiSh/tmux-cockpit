@@ -2641,7 +2641,7 @@ RDSTORE="$STATE/deliver-store-$$"
 printf '## src.go:1 (+)\n> foo\nfix this\n\n' > "$RDSTORE"
 
 # Driven from NP, a plain shell pane already inside the session -- exactly the
-# way a real popup's `tmux run-shell -b` lands inside the session it targets,
+# way a real popup's `tmux run-shell` lands inside the session it targets,
 # so a bare `tmux` call in the script resolves $TMUX to this socket with no
 # -L threaded through by hand.
 rundeliver() {
@@ -2958,7 +2958,7 @@ echo "== tmux-review: a delivery into a busy pane still archives the comment sto
 # pane (needs-input, running): it queues the composed review in the pane's tmux
 # buffer and arms @cockpit_review_queued, and the review-gate plugin drains that buffer
 # at the agent's next Stop. Because deliver() now reports success (rc=0) even though
-# nothing was pasted, review_pane()'s chain still runs --done: the store is
+# nothing was pasted, start_deliver's job still runs --done: the store is
 # archived into delivered.md like any other successful delivery, and only the
 # buffer -- not the store -- carries the review onward from here.
 if need_tmux "tmux-review busy-delivery queue"; then :; else

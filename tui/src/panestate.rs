@@ -1159,9 +1159,9 @@ fn auto_request(pane: &str, when: &str) -> Result<Sent, String> {
     if !own_gate(pane)? {
         return Ok(Sent::Nested);
     }
-    let test = format!("#{{?{when},1,0}}");
+    let test = format!("#{{pane_id}}\u{1f}#{{?{when},1,0}}");
     let (o, on, _) = crate::data::options_and_reads("auto request", &AUTO_OPTS, Some(pane), &[test.as_str()]).map_err(|f| f.why)?;
-    if let Some(cmd) = auto_cmd(&o).filter(|_| on[0] == "1") {
+    if let Some(cmd) = auto_cmd(&o).filter(|_| crate::data::pane_answer(pane, &on[0]).as_deref() == Some("1")) {
         auto_start(cmd, pane, false)?;
     }
     Ok(Sent::Written)
