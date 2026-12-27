@@ -1019,21 +1019,24 @@ when the window gets too small. `^C` quits and
 keeps what was typed (#2900) and an Answer. Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
+The panel draws a line above and below its text and no bars beside it: tmux draws the pane's
+border, and a drag over several lines would copy the bars (#3062).
+
 At 40x12 (a phone in portrait), Steps:
 
 ```
-╭ panel · t:1 · work ──────────────────╮
-│ Steps (bash)                         │
-│                                      │
-│  1 Remove the old build              │
-│      $ rm -rf target                 │
-│ ▎2 Build again                       │
-│      $ cargo build --release         │
-│  3 Tap Allow in the app              │
-│                                      │
-│                                      │
-│                                      │
-╰ i insert  s send  ? keys  esc draft ─╯
+ panel · t:1 · work ────────────────────
+Steps (bash)
+
+ 1 Remove the old build
+     $ rm -rf target
+▎2 Build again
+     $ cargo build --release
+ 3 Tap Allow in the app
+
+
+
+ i insert  s send  ? keys  esc draft ───
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
@@ -1127,26 +1130,26 @@ In tablet mode:
 At 40x20, a phone in portrait, a send:
 
 ```
-╭ panel · t:1 · work ──────────────────╮
-│ ╭───────────────╮ ╭────────────────╮ │
-│ │   yes, send   │ │       no       │ │
-│ ╰───────────────╯ ╰────────────────╯ │
-│ send this to t:1 · work (bash) and   │
-│ press Enter?                         │
-│                                      │
-│   rm -rf target                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│                                      │
-│ [ keys ]                             │
-╰──────────────────────────────────────╯
+ panel · t:1 · work ────────────────────
+╭─────────────────╮ ╭──────────────────╮
+│    yes, send    │ │        no        │
+╰─────────────────╯ ╰──────────────────╯
+send this to t:1 · work (bash) and press
+Enter?
+
+  rm -rf target
+
+
+
+
+
+
+
+
+
+
+[ keys ]
+────────────────────────────────────────
 ```
 
 **Copy, in both modes.** `x` on a Result copies it, on Steps the selected
