@@ -2472,6 +2472,8 @@ fi
 echo "== tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329) =="
 # run-shell expands formats: without fesc a dir named x#S... reached --deliver
 # as x<session>..., and without its shq'd dir the "Paths are relative" line went.
+# #2954: the stub loses the first run-shell as tmux's format time limit can, with exit 0 and nothing
+# started. The review still comes, by the second.
 if need_tmux "tmux-review rc 20 run-shell"; then :; else
 RD9="cockpit-rd9-$$"; SOCKS="$SOCKS $RD9"; RD9D=$(mktmpd); RD9S=$(mktmpd)
 RD9R="$RD9D/x#S#(touch MARK)"
@@ -2486,7 +2488,8 @@ printf '## f:2 (+)\nRD9-MARKER\n' > "$RD9W/out.1"; echo 10 > "$RD9W/rc.1"
 RD9P=$("$TMUX_REAL" -L "$RD9" list-panes -t t: -F '#{pane_id}')
 until_out claude "$TMUX_REAL" -L "$RD9" display-message -p -t "$RD9P" '#{pane_current_command}'
 RD9SHIM=$(mktmpd)
-printf '#!/bin/sh\nexec "%s" -L "%s" "$@"\n' "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
+printf '#!/bin/sh\n[ "$1" != run-shell ] || { echo >> "%s"; [ -s "%s" ] || { echo > "%s"; exit 0; }; }\nexec "%s" -L "%s" "$@"\n' \
+    "$RD9SHIM/starts" "$RD9SHIM/lost" "$RD9SHIM/lost" "$TMUX_REAL" "$RD9" > "$RD9SHIM/tmux"
 chmod +x "$RD9SHIM/tmux"
 feed d env PATH="$RD9SHIM:$RD9B:$PATH" FAKE_RD_DIR="$RD9W" XDG_STATE_HOME=$RD9S \
     "$DIR/scripts/tmux-review" -p "$RD9P" -c rd9c >/dev/null 2>&1
@@ -2501,6 +2504,8 @@ case "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P")" in
     *) bad "and --deliver got the repo path literally" "Paths are relative to $RD9ROOT." \
          "$("$TMUX_REAL" -L "$RD9" capture-pane -p -J -t "$RD9P" | grep -a 'relative')" ;;
 esac
+is "#2954: a delivery whose first start tmux loses still comes, once" "2 starts, 1 review" \
+    "$(grep -c '' "$RD9SHIM/starts") starts, $("$TMUX_REAL" -L "$RD9" capture-pane -p -J -S - -t "$RD9P" | grep -c RD9-MARKER) review"
 is "and nothing ran" "no" \
     "$([ -e "$RD9D/MARK" ] || [ -e "$DIR/MARK" ] || [ -e MARK ] && echo yes || echo no)"
 "$TMUX_REAL" -L "$RD9" kill-server >/dev/null 2>&1
@@ -2947,8 +2952,8 @@ fi
 
 
 echo "== tmux-review: a delivery into a busy pane still archives the comment store =="
-# The mirror of the block above, now for a busy target. review_pane() chains
-# the store cleanup after --deliver inside `tmux run-shell -b`, and --deliver
+# The mirror of the block above, now for a busy target. start_deliver chains
+# the store cleanup after --deliver in one `tmux run-shell` job, and --deliver
 # runs AFTER the popup is torn down -- but deliver() no longer refuses a busy
 # pane (needs-input, running): it queues the composed review in the pane's tmux
 # buffer and arms @cockpit_review_queued, and the review-gate plugin drains that buffer
@@ -3022,13 +3027,13 @@ for i in $(seq 1 20); do
     sleep 0.1
 done
 
-# d: the loop exits 20, review_pane fires --deliver through run-shell -b, and
+# d: the loop exits 20, start_deliver runs --deliver through run-shell, and
 # deliver() queues instead of pasting. Wait for the picker's own process to go
 # away first, so the run-shell chain has actually been reached.
 "$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" d
 # Bounded poll, not a fixed wait: unlike a real refusal, a queued delivery
-# still reports success (rc=0), so review_pane()'s chain still archives the
-# store -- its removal rides the same backgrounded run-shell -b as the
+# still reports success (rc=0), so start_deliver's job still archives the
+# store -- its removal runs in the background of the same job as the
 # delivery itself.
 for i in $(seq 1 40); do [ -n "$rkstore" ] && [ -e "$rkstore" ] || break; sleep 0.1; done
 if [ -n "$rkstore" ] && [ -e "$rkstore" ]; then
