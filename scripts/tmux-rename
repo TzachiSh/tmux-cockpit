@@ -2,7 +2,7 @@
 # tmux-rename — the menu's Rename session, Rename window and Name this pane rows (#289, #1408).
 #   tmux-rename session <$id> <client>   rename to @cockpit_rename_to, taken literally
 #   tmux-rename window <@id> <client>
-#   tmux-rename pane <%id> <client>      set the pane's own @cockpit_role to it; empty clears it
+#   tmux-rename pane <%id> <client>      name the pane; empty clears it
 # <client> is the one the menu was opened on, and a refusal goes to it by name (#2953): typing in a
 # prompt is no activity to tmux, so any input on another client meanwhile makes that one the most
 # recent. A run by hand with none says a refusal on stderr.
@@ -38,39 +38,22 @@ esac || {
     printf 'usage: tmux-rename session <$id> [client] | window <@id> [client] | pane <%%id> [client]\n' >&2; exit 2
 }
 
-# A pane's name (#1408), set on purpose and found again by cockpit-tui pane <name>. It goes on
-# the pane alone (-p): a window's value would show on every pane of it in a format. tmux reads
-# : and . in a target as session:window.pane, so they get their own message. The rest is 1 to
-# 32 ASCII letters, digits, - _ or /, from a letter or digit: nothing a format, a style or a
-# shell reads. The letters are spelled out, since a range can match more than ASCII (#842). A
-# refusal exits 0: run-shell would show a non-zero exit over the message.
-# pane_fail: the one message for a pane that could not be named, with the pane's label. A
-# board tui_state refuses gives no label, and the message says tui_refusal's line (#2146).
-pane_fail() {                 # <words before the pane> <words after it>
-    if tui_state; then say_to "$client" "cockpit: $1 $(label_ask "$id")$2"
+# A pane's name (#1408): cockpit-tui name checks and sets it (#3064), and its line on stdout says why
+# not. A refusal exits 0: run-shell would show a non-zero exit over the message. A call that did not
+# run or end is a board tui_state refuses, one with no name verb (stale_fix), or one past the bound.
+if [ "$kind" = pane ]; then
+    if tui_state; then
+        said=$(bound 3 "$COCKPIT_TUI_BIN" name "$id" "$name" </dev/null 2>&1)
+        case $? in
+            0) exit 0 ;;
+            1) say_to "$client" "cockpit: $said"; exit 0 ;;
+            124) REPLY="cockpit-tui gave no answer within 3 s" ;;
+            *) stale_fix ;;
+        esac
     else
         tui_refusal "$TUI_RC" "$TUI_VER"
-        say_to "$client" "cockpit: $1 the pane$2 · $REPLY"
     fi
-}
-if [ "$kind" = pane ]; then
-    if [ -z "$name" ]; then
-        tmux set-option -pu -t "$id" @cockpit_role 2>/dev/null ||
-            pane_fail "could not clear the name of" ""
-        exit 0
-    fi
-    an=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
-    rule='is up to 32 letters, digits, - _ or /, from a letter or digit'
-    case $name in
-        *:*|*.*) why='has no : or . in it' ;;
-        [!$an]*) why=$rule ;;
-        *[!$an/_-]*) why=$rule ;;
-        *) why='' ;;
-    esac
-    [ -n "$why" ] || [ "${#name}" -le 32 ] || why=$rule
-    [ -z "$why" ] || { say_to "$client" "cockpit: a pane name $why: $name"; exit 0; }
-    tmux set-option -p -t "$id" @cockpit_role "$name" 2>/dev/null ||
-        pane_fail "could not name" " $name"
+    say_to "$client" "cockpit: could not name the pane · $REPLY"
     exit 0
 fi
 

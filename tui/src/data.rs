@@ -2365,15 +2365,16 @@ fn no_counts(c: &GitCache, d: &str) -> &'static str {
     }
 }
 
-/// A pane's name, set on purpose by `scripts/tmux-rename pane` and only with `-p` (#1408).
-const ROLE: &str = "@cockpit_role";
+/// A pane's name, set on purpose by [`crate::name`] and only with `-p` (#1408).
+pub(crate) const ROLE: &str = "@cockpit_role";
 
-/// #1408: the panes whose own `@cockpit_role` is `name`, in tmux's order. Each pane's value is
-/// read with `show-options -p`, all in one tmux call: a format reads the window's value for a
-/// pane with none, and a server's ahead of the pane's own. Each answer is one line, the pane's
-/// [`option_record`]. A pane gone since the list prints nothing. The ids are [`pane_listing`]'s,
-/// so a pane in more than one session is named once (#3046). `Err` says why there is no answer.
-pub fn panes_named(name: &str) -> Result<Vec<String>, String> {
+/// #1408: each pane that has a name of its own, its `@cockpit_role`, with it, in tmux's order. Each
+/// pane's value is read with `show-options -p`, all in one tmux call: a format reads the window's
+/// value for a pane with none, and a server's ahead of the pane's own. Each answer is one line, the
+/// pane's [`option_record`]. A pane with no name, or gone since the list, prints nothing. The ids are
+/// [`pane_listing`]'s, so a pane in more than one session is named once (#3046). `Err` says why
+/// there is no answer.
+pub(crate) fn pane_names() -> Result<Vec<(String, String)>, String> {
     let ids = pane_listing("named panes", "#{pane_id}", SEP).map_err(listing_why)?;
     let mut argv: Vec<String> = vec![];
     for id in &ids {
@@ -2390,8 +2391,8 @@ pub fn panes_named(name: &str) -> Result<Vec<String>, String> {
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let out = tmux(&argv).ok_or(UNREACHABLE)?;
     // split, not lines: lines would take a value's trailing \r off with the newline
-    let named = out.split('\n').filter_map(|l| l.split_once('\u{1f}')).filter(|(_, v)| *v == name);
-    Ok(named.map(|(id, _)| id.to_string()).collect())
+    let named = out.split('\n').filter_map(|l| l.split_once('\u{1f}'));
+    Ok(named.map(|(id, v)| (id.to_string(), v.to_string())).collect())
 }
 
 thread_local! {
@@ -2497,7 +2498,7 @@ const FIELDS: &str = concat!(
     // #1343: Cwd the cwd the hooks saw last, which agent-state writes with @cockpit_dir. Last,
     // so no reader of Subs to JobSess moves.
     concat!("\u{1f}", clean_option!("@cockpit_cwd")),
-    // #1409: Role the pane's name, which tmux-rename pane sets with -p. A format reads a
+    // #1409: Role the pane's name, which cockpit-tui name sets with -p. A format reads a
     // window's or the server's @cockpit_role too (format_find); cockpit sets neither, and a
     // name only shows, as on the tabs and borders. `cockpit-tui pane` reads -p. Last, so
     // no reader of Subs to Cwd moves.
