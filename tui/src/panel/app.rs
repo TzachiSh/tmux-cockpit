@@ -387,6 +387,8 @@ pub struct App {
     /// Opened again by the wrapper after an action: keys typed during the
     /// handover were meant for a screen not yet drawn.
     pub reopened: bool,
+    /// The pane has closed ([`App::pane_closed`]), which the title goes on saying.
+    pub closed: bool,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
     unhid: Option<std::path::PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
@@ -546,6 +548,7 @@ impl App {
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
+            closed: false,
             unhid: None,
             quit: false,
             last_step: None,
@@ -1270,6 +1273,17 @@ impl App {
         self.help = None;
         self.hide = true;
         self.exit();
+    }
+
+    /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
+    /// window can close. Else it stays, and cockpit-panel sends nothing to a pane that is gone.
+    pub fn pane_closed(&mut self) {
+        let empty = matches!(self.view, View::Home { .. } | View::Compose) && super::action::work(self).is_none();
+        if empty && self.req.is_none() {
+            return self.exit();
+        }
+        self.closed = true;
+        self.say(Level::Warn, "this pane has closed: nothing can be sent, x copies an answer");
     }
 
     fn exit(&mut self) {

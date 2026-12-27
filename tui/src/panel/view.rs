@@ -1596,6 +1596,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         .label
         .as_ref()
         .map_or_else(|| "panel".to_string(), |l| format!("panel {d} {}", l.spelled(d)));
+    let name = if app.closed { format!("{name} {d} closed") } else { name };
     let (title, ind) = titles(th, &name, ind, (area.width as usize).saturating_sub(2));
     let mut block = Block::new()
         .borders(Borders::ALL)
@@ -1802,6 +1803,9 @@ pub fn run(app: &mut App) {
         }
         app.launch(&call);
         app.poll();
+        if crate::push::pane_closed() {
+            app.pane_closed();
+        }
         // held in memory as it is after each event, written only by a hangup or the exit
         let work = super::action::work(app);
         super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));

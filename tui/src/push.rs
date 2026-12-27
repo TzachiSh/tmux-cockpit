@@ -128,33 +128,68 @@ pub fn register_args(listed: &str, chan: &str) -> Vec<String> {
     a
 }
 
+/// `tmux wait-for <chan>`, which ends with this process.
+fn wait_cmd(argv: &[String], chan: &str) -> Command {
+    use std::os::unix::process::CommandExt;
+    let me = std::process::id();
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..])
+        .args(["wait-for", chan])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // SAFETY: prctl, getppid and _exit are async-signal-safe. A SIGKILLed
+    // board takes its waiter along; checked after the prctl, because the
+    // board may be gone already by the time the child runs it.
+    unsafe {
+        cmd.pre_exec(move || {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            if libc::getppid() as u32 != me {
+                libc::_exit(0);
+            }
+            Ok(())
+        });
+    }
+    cmd
+}
+
+static CLOSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the pane [`watch_pane`] watches is gone, once.
+pub fn pane_closed() -> bool {
+    CLOSED.swap(false, Ordering::SeqCst)
+}
+
+/// #3062: tells the panel for `pane`, in the pane `own`, when that pane is gone. cockpit.tmux wakes the
+/// channel of each open panel as any pane closes, and a wake with nobody waiting is kept for the
+/// next wait, so the pane is looked for before each wait. Only a listing read whole says it is gone.
+pub fn watch_pane(pane: String, own: &str) {
+    let (argv, chan) = (tmux_argv(), format!("cockpit-for-{own}"));
+    if readonly() || argv.is_empty() || crate::data::refuses(&argv) {
+        return;
+    }
+    std::thread::spawn(move || {
+        loop {
+            let rows = crate::data::slot_listing("the panel's pane", "#{pane_id}", '\u{1f}');
+            if rows.is_ok_and(|rows| !rows.contains(&pane)) {
+                CLOSED.store(true, Ordering::SeqCst);
+                // wakes the loop's read, as in `wait_loop`
+                unsafe { libc::raise(libc::SIGWINCH) };
+                return;
+            }
+            // the server is gone, and the panel's pane with it
+            if !wait_cmd(&argv, &chan).status().is_ok_and(|s| s.success()) {
+                return;
+            }
+        }
+    });
+}
+
 /// Blocks in `tmux wait-for` until a hook signals the channel, sets the flag,
 /// and waits again. Returns once `stop_waiter()` has run.
 fn wait_loop(argv: Vec<String>, chan: String) {
-    let me = std::process::id();
     loop {
-        let mut cmd = Command::new(&argv[0]);
-        cmd.args(&argv[1..])
-            .args(["wait-for", &chan])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        {
-            use std::os::unix::process::CommandExt;
-            // SAFETY: prctl, getppid and _exit are async-signal-safe. A SIGKILLed
-            // board takes its waiter along; checked after the prctl, because the
-            // board may be gone already by the time the child runs it.
-            unsafe {
-                cmd.pre_exec(move || {
-                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                    if libc::getppid() as u32 != me {
-                        libc::_exit(0);
-                    }
-                    Ok(())
-                });
-            }
-        }
-        let Ok(mut child) = cmd.spawn() else {
+        let Ok(mut child) = wait_cmd(&argv, &chan).spawn() else {
             return log("push: cannot run tmux wait-for; the 1 s tick only");
         };
         let pid = child.id() as i32;
