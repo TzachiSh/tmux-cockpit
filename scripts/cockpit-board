@@ -97,12 +97,19 @@ unread_why() {                # <1 or 2>
     esac
 }
 
-# #2671: whether $1 names a claude as the board writes one: its pane's process id, /, and a
-# session id in lowercase hex, 8-4-4-4-12.
+# The most bytes read of a restart's .expect and .yes: EXPECT_MAX in tui/src/panel/action.rs, the most
+# the board writes, to change with this.
+EXPECT_MAX=2048
+
+# #2671: whether $1 names a claude as the board writes one: its pane's process id, /, a session id
+# in lowercase hex, 8-4-4-4-12, /, and the claude's process id, : and its start time,
+# or nothing where the process tree names no claude (#2986).
 claude_named() {
-    case $1 in [0-9]*/????????-????-????-????-????????????) ;; *) return 1 ;; esac
+    case $1 in [0-9]*/????????-????-????-????-????????????/ | [0-9]*/????????-????-????-????-????????????/[0-9]*:[0-9]*) ;; *) return 1 ;; esac
+    local s=${1#*/}
     case ${1%%/*} in *[!0-9]*) return 1 ;; esac
-    case ${1#*/} in *[!0-9a-f-]*) return 1 ;; esac
+    case ${s%/*} in *[!0-9a-f-]*) return 1 ;; esac
+    case ${s#*/} in *[!0-9:]*) return 1 ;; esac
 }
 
 # <text> <pane> <label>: the text with each whole <pane> id as <label>, never one inside a longer
@@ -498,18 +505,20 @@ while :; do
         # whether an account is logged in, which can take a while, it says so there (#2696). Its
         # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
         # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
-        # the account the tile showed, passed as --seen: a pane that has moved off it since, as
+        # the account the tile showed and the claude that ran, <account>:<claude> (data::claude_id),
+        # passed as --seen: a pane that runs another claude since (#2986) or has moved off it, as
         # after a switch tmux answered late, is left alone. $f.yes is what the person said yes to
         # on the board's question before a restart (#2671, #2673): text (unsent or queued
         # text), background (a background command claude would lose track of) or both, passed as
         # --yes=text, --yes=background or --yes. A .yes that is there but holds none of those, or is
         # a link, is refused, never taken for a yes to both.
-        # An account name is letters, digits, - and _; any other value, or none, is refused.
+        # An account name is letters, digits, - and _, and the claude adds : and /; any other value,
+        # or none, is refused.
         switch)
             lbl=$(label_ask "$target")
             want=
-            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
-            case $want in *[!A-Za-z0-9_-]*) want= ;; esac
+            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 256 -- "$f.expect" 2>/dev/null | head -n 1)
+            case $want in *[!A-Za-z0-9_:/-]*) want= ;; esac
             yes=() yesbad=
             if [ -e "$f.yes" ] || [ -L "$f.yes" ]; then
                 ywords=
@@ -524,7 +533,7 @@ while :; do
             if [ -n "$yesbad" ]; then
                 printf 'cockpit: not switched: the board wrote a yes the switch does not know\n' > "$failed_f"
             elif [ -z "$want" ]; then
-                printf 'cockpit: not switched: the board named no account to check\n' > "$failed_f"
+                printf 'cockpit: not switched: the board named no account and claude to check\n' > "$failed_f"
             elif { why=$("$BIN" accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
@@ -552,7 +561,7 @@ while :; do
             ;;
         # #2671: the board's `R`. `cockpit-tui resume restart` restarts the pane's claude in the
         # same pane and resumes its session there. $f.expect is the claude the row showed, its pane's
-        # process and session id, passed as --seen: a pane that runs another claude since is left
+        # process, session id and own process, passed as --seen: a pane that runs another claude since is left
         # alone. $f.yes holds what the person said yes to on the board's question, each word one of
         # dropped (what the resume starts it without), text (unsent or queued text) and background
         # (a background command claude would lose track of), each passed as --yes=<word>, in the
@@ -572,7 +581,7 @@ while :; do
             for t in "${tgs[@]}"; do lbls+=("$(label_ask "$t")"); done
             wants=()
             if [ -f "$f.expect" ] && [ ! -L "$f.expect" ]; then
-                read -ra wants <<< "$(head -c 1024 -- "$f.expect" 2>/dev/null | head -n 1)"
+                read -ra wants <<< "$(head -c "$EXPECT_MAX" -- "$f.expect" 2>/dev/null | head -n 1)"
             fi
             wantbad=
             [ "${#wants[@]}" = "$n" ] || wantbad=1
@@ -580,7 +589,7 @@ while :; do
             ywd=() yesbad=
             if [ -e "$f.yes" ] || [ -L "$f.yes" ]; then
                 ywords=
-                [ -L "$f.yes" ] || ywords=$(head -c 1024 -- "$f.yes" 2>/dev/null | head -n 1)
+                [ -L "$f.yes" ] || ywords=$(head -c "$EXPECT_MAX" -- "$f.yes" 2>/dev/null | head -n 1)
                 # a .yes is written only when some target has a yes
                 [ -n "${ywords//[; ]/}" ] || yesbad=1
                 semis=${ywords//[!;]/}
