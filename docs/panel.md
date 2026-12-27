@@ -63,8 +63,9 @@ file and the answer to a private temp file for the paste.
   once its pane is gone.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
-  first, on an Explain's answer and a changed template form, it does nothing and the card
-  says `only ^C closes here`.
+  first, on an Explain's answer and a changed template form, it does nothing. On
+  the answer the card says `^Z hides and keeps it, ^C closes`, and on the form
+  `only ^C closes here`.
 - Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
   on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
@@ -930,8 +931,10 @@ card like any other start, and `esc` closes it from Home. Below the floor the
 panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
 they do on the view under the card (Compose keeps its draft, only Home closes).
-No question can be read there, so none is asked or answered: on an Answer and a
-changed template form the card says `only ^C closes here`. `^C` quits and
+No question can be read there, so none is asked or answered: on an Answer the card
+says `^Z hides and keeps it, ^C closes`, or `only ^C closes here` when a panel is already
+hidden on the pane, as it does on a changed template form. A question that was open ends
+when the window gets too small. `^C` quits and
 keeps what was typed (#2900). Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
@@ -1006,10 +1009,10 @@ In tablet mode:
   the key the element stands for, through the same `App::key()`. A tile or an
   option is the selection plus Enter, a step is the selection only. With `?` open
   a tap anywhere is `esc`, which closes it. Under the floor a tap does nothing:
-  the card hides the view, and what `esc` does there differs by view (it arms
-  and then discards an Answer, cancels a paid call), so two taps on a card the
-  user cannot read must not lose anything. The `esc` key still goes back, and
-  the card's remedy, a larger window or a rotation, needs no tap.
+  the card hides the view, and what `esc` does there differs by view (it cancels
+  a paid call), so a tap on a card the user cannot read must not lose anything.
+  The `esc` key still goes back, but for an Answer and a changed template form, where
+  it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
 - **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
   a fixed height: Home on a Claude Code pane (6 tiles) needs 24 rows, so a

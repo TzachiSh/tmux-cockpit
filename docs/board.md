@@ -689,20 +689,20 @@ mode: see [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 `scripts/cockpit-board` is a loop. After `review`, `panel`, `kill`, `switch`, `restart`, a refused
 `resume` and a cancelled `layouts` it runs the board again in the same popup, as
-`cockpit-tui board --select %N --note <file>`: the selection is back on the pane
-just acted on, and the footer row shows the note, when the action left one. `jump`, `q`,
-`deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
+`cockpit-tui board --select %N`, with `--said <file>` or `--failed <file>` when the action left a
+note: the selection is back on the pane just acted on, and the footer row shows the note. `jump`,
+`q`, `deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
 board that exits non-zero, and
-`@cockpit_board_return off` end the loop. With the option off, an action whose note is a `✕`
-line still runs the board once more to show it, and the next action is one-way again.
+`@cockpit_board_return off` end the loop. With the option off, an action that left a failure
+still runs the board once more to show it, and the next action is one-way again.
 
 The note is the action's last line. For `panel` it is what `cockpit-panel`
 would have put in the status line (`cockpit: sent to api:0 · server`, the pane by its
 label, #1407); `review` writes
 none, except when the board was opened with no client, where it runs no review and its `✕`
 note says so, as `jump` does. The review's own lines go to the board's client
-(#2630). `i` never leaves the board: it draws the info card in-process. A line that starts with
-`✕` reports a failure or a refusal and stays until the next key, which also
+(#2630). `i` never leaves the board: it draws the info card in-process. `--failed` marks a
+failure or a refusal (#2613): the board draws its `✕` and keeps it until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
 `· esc dismiss`. Any other note fades after 5 s. A kill that succeeds leaves
 `✓ cockpit: killed <label>`, the label read before the kill. When cockpit-tui's pane listing
@@ -1105,14 +1105,14 @@ two reads. So does a folder whose `rev-parse` answer is not the three lines the
 board can read, as when a printed path holds a newline (#2328), and one whose
 HEAD file cannot be read or holds neither a ref nor a sha (#2467).
 So does a folder where git fails while it or a folder above it holds a `.git`: a repo git refuses
-(`safe.directory`) or cannot read. A folder that is gone reads so too (#2662). `no repo` is a folder
-with no `.git` on the way up, the rule the info screen, the branch popup and `msg who` share.
-In a bare repo git finds no work tree, so its folder reads `unresolved` when a `.git` is on the way
-up, as where `.git` itself is the bare repo, and `no repo` when none is.
+(`safe.directory`) or cannot read. A folder that is gone reads so too (#2662).
 Which repo it is in, and whether it is a linked worktree, are then not known, so
 the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
 diff scan runs for it. The next read of the folder, within 10 s, or later for a
-slow repo (below), looks again.
+slow repo (below), looks again. `no repo` is a folder
+with no `.git` on the way up, the rule the info screen, the branch popup and `msg who` share.
+In a bare repo git finds no work tree, so its folder reads `unresolved` when a `.git` is on the way
+up, as where `.git` itself is the bare repo, and `no repo` when none is.
 
 One slow repo holds up no read (#2363). A folder's scan has two steps: one
 `git rev-parse`, which finds its repo, with a read of its HEAD for the branch,

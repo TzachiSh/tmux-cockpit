@@ -940,7 +940,7 @@ impl App {
             return self.exit();
         }
         let asked = self.again.take().filter(|q| q.here(&self.view));
-        let yes = match asked.map_or(Press::Free, |q| q.answer(k, self.tiny)) {
+        let yes = match asked.map_or(Press::Free, |q| q.answer(k)) {
             Press::Yes(about) => Some(about),
             Press::Spent => return,
             Press::Free => None,
@@ -1104,11 +1104,13 @@ impl App {
     }
 
     /// The last frame's size against the floor. The card hides the overlay, so it
-    /// closes: the card's esc must go back, not close what nobody can see.
+    /// closes: the card's esc must go back, not close what nobody can see. So does a question:
+    /// nobody can read it there, and it stays closed when the window grows back.
     pub fn shrunk(&mut self, tiny: bool) {
         self.tiny = tiny;
         if tiny {
             self.help = None;
+            self.again = None;
         }
     }
 

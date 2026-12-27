@@ -41,7 +41,7 @@ pub struct View<'a> {
     pub top: usize,
     /// tmux's active pane id
     pub active: &'a str,
-    pub note: Option<&'a str>,
+    pub note: Option<&'a Note>,
     /// the help's scroll offset while it is open
     pub help: Option<usize>,
     /// seconds since the last good read, while reads fail or hang
@@ -200,7 +200,7 @@ pub fn render(f: &mut Frame, area: Rect, v: &View) {
         return;
     }
     if v.panes.is_empty() {
-        // no key bar here, but a note still has to be seen: a ✕ one takes the next esc
+        // no key bar here, but a note still has to be seen: a failure takes the next esc
         let foot = u16::from(v.note.is_some());
         let [head, body, row] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(foot)]).areas(area);
         header(f, head, v, &grid(area, 0), 0, None);
@@ -336,18 +336,18 @@ fn footer(f: &mut Frame, area: Rect, v: &View, focus: Focus, p: Option<&Pane>) {
 }
 
 /// A failure note ends with its way out, `esc dismiss`, which the cut never
-/// takes (D20). The ascii tier gets its own `✕`.
-fn note_line(th: &Theme, n: &str, w: usize) -> Line<'static> {
+/// takes (D20). It starts with the glyph tier's cross.
+fn note_line(th: &Theme, n: &Note, w: usize) -> Line<'static> {
     let g = &th.g;
-    let Some(rest) = n.strip_prefix('✕') else {
+    if !n.failed {
         return Line::from(Span::styled(
-            format!(" {}", g.trunc(n, w.saturating_sub(1))),
+            format!(" {}", g.trunc(&n.text, w.saturating_sub(1))),
             Style::new().fg(th.value),
         ));
-    };
+    }
     let tail = format!(" {} ", g.dot);
     let text = g.trunc(
-        &format!("{}{rest}", g.error),
+        &format!("{} {}", g.error, n.text),
         w.saturating_sub(1 + tail.width() + "esc dismiss".width()),
     );
     Line::from(vec![
@@ -3337,17 +3337,14 @@ pub const NOTE_TTL: Duration = Duration::from_secs(5);
 /// D8's note on `a`, unchanged by D20.
 const SHORT_NOTE: Duration = Duration::from_secs(2);
 
-/// A footer note. `ttl: None` stays until a key.
+/// A footer note. `ttl: None` stays until a key. `failed`: a failure or a refusal, which
+/// [`note_line`] draws as one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub text: String,
     pub at: Instant,
     pub ttl: Option<Duration>,
-}
-
-/// The wrapper starts a failure or a refusal with `✕`; the board keys on that (D20).
-pub fn failure(s: &str) -> bool {
-    s.starts_with('✕')
+    pub failed: bool,
 }
 
 impl Note {
@@ -3356,13 +3353,18 @@ impl Note {
             text,
             at: now,
             ttl: Some(ttl),
+            failed: false,
         }
     }
 
-    /// A line `--note` handed over: 5 s, or until a key when it is a failure.
-    pub fn returned(text: String, now: Instant) -> Self {
-        let ttl = (!failure(&text)).then_some(NOTE_TTL);
-        Self { text, at: now, ttl }
+    /// A failure or a refusal, which stays until a key (D20).
+    pub fn failed(text: String, now: Instant) -> Self {
+        Self {
+            text,
+            at: now,
+            ttl: None,
+            failed: true,
+        }
     }
 
     pub fn gone(&self, now: Instant) -> bool {
@@ -3378,11 +3380,12 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
         text: t.to_string(),
         at: now,
         ttl: None,
+        failed: false,
     });
     true
 }
 
-/// A hook problem, `why`'s line, goes on the footer as `✕ hooks:` until a key, once per run and
+/// A hook problem, `why`'s line, goes on the footer as a failure, `hooks:` and the line, until a key, once per run and
 /// never over another note; `why` is asked only while it may go. The board has two, each with its
 /// own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
 /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or transcript
@@ -3396,11 +3399,7 @@ pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -
         return false;
     };
     *told = true;
-    *note = Some(Note {
-        text: format!("✕ hooks: {why}"),
-        at: now,
-        ttl: None,
-    });
+    *note = Some(Note::failed(format!("hooks: {why}"), now));
     true
 }
 
@@ -3413,11 +3412,20 @@ pub fn note_key(n: &Note, code: KeyCode) -> (bool, bool) {
     (true, code != KeyCode::Esc)
 }
 
-/// `cockpit-tui board [--select %N] [--note <file>]`, each at most once.
+/// `cockpit-tui board [--select %N] [--said <file> | --failed <file>]`, each at most once. The
+/// flag says which kind the note is (#2613), so a wrapper from another build, whose flag this
+/// board does not have, is refused and never misread.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Opts {
     pub select: Option<String>,
-    pub note: Option<std::path::PathBuf>,
+    pub note: Option<Handed>,
+}
+
+/// The note file the wrapper hands over, by its flag.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Handed {
+    Said(PathBuf),
+    Failed(PathBuf),
 }
 
 /// A tmux pane id as `#{pane_id}` prints it: `%` and digits.
@@ -3443,9 +3451,10 @@ pub fn opts(args: &[String]) -> Result<Opts, String> {
         match a.as_str() {
             "--select" if o.select.is_none() && is_pane_id(v) => o.select = Some(v.clone()),
             "--select" => return Err(format!("--select takes one pane id like %3, not [{v}]")),
-            "--note" if o.note.is_none() && !v.is_empty() => o.note = Some(v.into()),
-            "--note" => return Err("--note takes one file".into()),
-            _ => return Err(format!("board takes only --select %N and --note <file>, not [{a}]")),
+            "--said" if o.note.is_none() && !v.is_empty() => o.note = Some(Handed::Said(v.into())),
+            "--failed" if o.note.is_none() && !v.is_empty() => o.note = Some(Handed::Failed(v.into())),
+            "--said" | "--failed" => return Err("board takes one file, with --said or --failed".into()),
+            _ => return Err(format!("board takes only --select %N and --said or --failed <file>, not [{a}]")),
         }
     }
     Ok(o)
@@ -3780,9 +3789,9 @@ pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     if p.subs_unread.is_none() {
         return Ok(ask_before_restart(p, restarts, draft));
     }
-    let found = crate::data::accounts::read().map_err(|why| format!("✕ not switched: {}: {why}", p.wher))?;
+    let found = crate::data::accounts::read().map_err(|why| format!("not switched: {}: {why}", p.wher))?;
     let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)
-        .ok_or_else(|| format!("✕ not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
+        .ok_or_else(|| format!("not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
     Ok(ask_before_restart(&own, restarts, draft))
 }
 
@@ -3835,7 +3844,7 @@ pub fn restartable(p: &Pane) -> bool {
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
 pub fn restart_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let (ask, _) = restart_read_ask(p).map_err(|r| format!("✕ not restarted: {}: {}", p.wher, r.why()))?;
+    let (ask, _) = restart_read_ask(p).map_err(|r| format!("not restarted: {}: {}", p.wher, r.why()))?;
     Ok(Some(ask))
 }
 
@@ -3974,7 +3983,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
     let n = targets.len();
     if n == 0 {
         let why = if skip.is_empty() { "it runs no claude".to_string() } else { skip };
-        return Err(format!("✕ nothing to restart in {session}: {why}"));
+        return Err(format!("nothing to restart in {session}: {why}"));
     }
     let mut text = if n == 1 {
         format!("Restart 1 idle claude in {session}? It resumes its session.")
@@ -3996,7 +4005,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
     let exit = exit_for("restart", &targets);
     let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > EXPECT_MAX);
     if over(&exit.expect) || over(&exit.yes) {
-        return Err(format!("✕ too many to restart at once in {session}: {n}"));
+        return Err(format!("too many to restart at once in {session}: {n}"));
     }
     Ok(Some(ConfirmAsk {
         text,
@@ -4092,13 +4101,13 @@ pub fn is_window_id(s: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The `✕` note when `e` cannot be offered on `p`: its `.expect` would be
+/// The failure note when `e` cannot be offered on `p`: its `.expect` would be
 /// empty, and an empty value checks nothing. `None` when it can go ahead.
 pub fn refused(e: &Extra, p: &Pane) -> Option<String> {
     let f = e.expect?;
     f(p).trim()
         .is_empty()
-        .then(|| format!("✕ nothing done: {} has no {} to check, {} not sent", p.wher, e.checks, e.verb))
+        .then(|| format!("nothing done: {} has no {} to check, {} not sent", p.wher, e.checks, e.verb))
 }
 
 /// What the board exits with: the action line and, when the action names one,
@@ -4299,7 +4308,7 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Asked, under: Option<&str>) 
         }
         Ok(None) if under.is_some() && under == o.targets.first().map(|t| t.pane.as_str()) => Landed::Exit(o.exit()),
         Ok(None) => Landed::Note(format!(
-            "✕ nothing done: the selected row moved while it was read, {} not sent",
+            "nothing done: the selected row moved while it was read, {} not sent",
             o.verb
         )),
         Err(why) => Landed::Note(why),
@@ -4363,7 +4372,7 @@ pub fn confirm_help_rows() -> Vec<(String, String)> {
 pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String> {
     if let Some(t) = c.targets.iter().find(|t| !new.iter().any(|p| p.id == t.pane)) {
         let who = old.iter().find(|p| p.id == t.pane).map_or(t.pane.as_str(), |p| p.wher.as_str());
-        return Err(format!("✕ nothing done: {who} is gone, {} not sent", c.verb));
+        return Err(format!("nothing done: {who} is gone, {} not sent", c.verb));
     }
     Ok(old
         .iter()
@@ -5197,11 +5206,17 @@ pub fn run(o: &Opts) -> Option<Exit> {
         .to_string();
     // read before the terminal is taken, so a refusal can still reach stderr
     let t0 = Instant::now();
-    let mut note = o.note.as_deref().and_then(|f| match read_note(f) {
-        Ok(n) => n.map(|n| Note::returned(n, t0)),
-        Err(e) => {
-            crate::out::err_line(format_args!("cockpit-tui: cannot read the note {}: {e}", f.display()));
-            None
+    let mut note = o.note.as_ref().and_then(|h| {
+        let (Handed::Said(f) | Handed::Failed(f)) = h;
+        match read_note(f) {
+            Ok(n) => n.map(|n| match h {
+                Handed::Said(_) => Note::timed(n, NOTE_TTL, t0),
+                Handed::Failed(_) => Note::failed(n, t0),
+            }),
+            Err(e) => {
+                crate::out::err_line(format_args!("cockpit-tui: cannot read the note {}: {e}", f.display()));
+                None
+            }
         }
     });
     let path = state_path();
@@ -5309,7 +5324,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                     break;
                 }
-                Landed::Note(msg) => note = Some(Note::returned(msg, Instant::now())),
+                Landed::Note(msg) => note = Some(Note::failed(msg, Instant::now())),
                 Landed::Asks | Landed::Dropped => {}
             }
         }
@@ -5344,7 +5359,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     Some(Ok(ps)) => panes = ps,
                     Some(Err(msg)) => {
                         confirm = None;
-                        note = Some(Note::returned(msg, Instant::now()));
+                        note = Some(Note::failed(msg, Instant::now()));
                         panes = s.panes;
                         dirty = true;
                     }
@@ -5456,7 +5471,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 sel,
                 top,
                 active: &active,
-                note: note.as_ref().map(|n| n.text.as_str()),
+                note: note.as_ref(),
                 help,
                 stale,
                 lost: reads.lost(now),
@@ -5705,7 +5720,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     continue;
                 }
                 if let Some(msg) = refused(e, p) {
-                    note = Some(Note::returned(msg, Instant::now()));
+                    note = Some(Note::failed(msg, Instant::now()));
                     continue;
                 }
                 if e.reads {
@@ -5732,7 +5747,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                         (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                         break;
                     }
-                    Err(msg) => note = Some(Note::returned(msg, Instant::now())),
+                    Err(msg) => note = Some(Note::failed(msg, Instant::now())),
                 }
             }
             (Act::Jump, Some(_)) => {

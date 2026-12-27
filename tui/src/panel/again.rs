@@ -71,9 +71,9 @@ impl Again {
         self.view == std::mem::discriminant(view)
     }
 
-    /// What `k` is to it. Under the "too small" card, `tiny`, nobody can read it, so it has no yes.
-    pub fn answer(self, k: KeyEvent, tiny: bool) -> Press {
-        if self.about.yes(k) && !tiny {
+    /// What `k` is to it.
+    pub fn answer(self, k: KeyEvent) -> Press {
+        if self.about.yes(k) {
             Press::Yes(self.about)
         } else if self.about.spends() {
             Press::Spent
@@ -184,9 +184,8 @@ mod tests {
             }),
             ("paste", |a, _| a.paste("hi")),
             ("another key", |a, _| a.key(KeyEvent::from(KeyCode::Down))),
-            ("too small", |a, k| {
+            ("too small", |a, _| {
                 a.shrunk(true);
-                a.key(k);
                 a.shrunk(false);
             }),
             ("another view", |a, _| {
