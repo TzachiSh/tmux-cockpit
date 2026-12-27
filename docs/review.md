@@ -331,6 +331,10 @@ and the line names `delivered.md`, as tmux may still run it and delete the copy.
 or a session's end took the copy first, the Stop says so and hands nothing over.
 [Troubleshooting](troubleshooting.md) lists each line.
 
+With another agent in front than the claude whose state the pane holds, as a codex started after
+^Z, a delivery pastes for the agent in front whatever that state is (#2976). A review queued for the
+claude stays queued, for its own next Stop.
+
 That drain is the hook's job and nothing else does it. An observed or `off` review-gate plugin,
 or `COCKPIT_READONLY`, drains nothing. Without `agent-state sub-reconcile` installed
 (`install.sh --hooks`), a delivery into a busy pane still archives

@@ -332,7 +332,7 @@ impl Tick {
                 r.fg.clear();
             }
             if !r.pstate.is_empty()
-                && let Some(c) = panestate::gone(id, mark, glob, cmd, (pane_pid, stored))
+                && let Some(c) = panestate::gone(id, mark, (pane_pid, stored))
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
                 r.pstate.clear();

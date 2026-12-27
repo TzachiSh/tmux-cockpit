@@ -7,5 +7,5 @@
 # padding (p16), so a label with spaces stays whole. It waits for a key, so the list stays up
 # until one is pressed (#1456).
 set -u
-tmux list-panes -a -F '#{p16:#{session_name}:#{window_index}} #{p12:#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{@panestate},-}} #{E:@cockpit_label}'
+tmux list-panes -a -F '#{p16:#{session_name}:#{window_index}} #{p12:#{?#{E:@cockpit_is_agent},#{E:@cockpit_pstate},-}} #{E:@cockpit_label}'
 read -r _

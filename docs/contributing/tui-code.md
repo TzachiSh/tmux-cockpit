@@ -463,8 +463,7 @@ state, and writes nothing of the pane's own, which the hook verbs write. It exit
 the call, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with tmux's words on
 stderr. sweep first ends the state of each pane whose claude is gone with no SessionEnd
 (`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
-`@cockpit_claude_pid`, a pane that runs no agent (`runs_agent` in data.rs, the test the poller's
-scan makes too) and whose mark names a pid that is gone or another start time, or for a `sandbox:`
+`@cockpit_claude_pid`, a pane whose mark names a pid that is gone or another start time, or for a `sandbox:`
 mark whose pane runs its `@cockpit_agent_cmd` no more, gets off's call,
 the mark unset and its queued review's buffer deleted, under a guard that tmux tests again and
 that clears only on a test that reads 1 whole. The poller's tick sends the same call for a pane
