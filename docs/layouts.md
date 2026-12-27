@@ -1173,7 +1173,7 @@ refuses a session that runs in another pane too. See the
   `--resume <id>` or `--resume=<id>`, as a claude a layout restore just started does before its
   SessionStart hook marks the pane (#2860). A claude whose argv cannot be read runs none.
   When tmux or the agent list cannot be read, or the list is empty (#2066), it refuses, exit 1
-  with one line on stderr: no answer is no "not running". The listing is `data::pane_listing`'s,
+  with one line on stderr: no answer is no "not running". The listing is `data::slot_listing`'s,
   which reads a listing tmux's format time limit cut again, up to three times (#2718). Cut at each
   read, it refuses with `tmux cut the pane listing three times: run it again`. A listing that
   left out a pane whose row did not parse, one a `\037` in a field shifted, refuses too, as that

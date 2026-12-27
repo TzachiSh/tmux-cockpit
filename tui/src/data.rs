@@ -2365,12 +2365,12 @@ const ROLE: &str = "@cockpit_role";
 /// #1408: the panes whose own `@cockpit_role` is `name`, in tmux's order. Each pane's value is
 /// read with `show-options -p`, all in one tmux call: a format reads the window's value for a
 /// pane with none, and a server's ahead of the pane's own. Each answer is one line, the pane's
-/// [`option_record`]. A pane gone since the list prints nothing. `None` when tmux is not
-/// reachable.
-pub fn panes_named(name: &str) -> Option<Vec<String>> {
-    let ids = tmux(&["list-panes", "-a", "-F", "#{pane_id}"])?;
+/// [`option_record`]. A pane gone since the list prints nothing. The ids are [`pane_listing`]'s,
+/// so a pane in more than one session is named once (#3046). `Err` says why there is no answer.
+pub fn panes_named(name: &str) -> Result<Vec<String>, String> {
+    let ids = pane_listing("named panes", "#{pane_id}", SEP).map_err(listing_why)?;
     let mut argv: Vec<String> = vec![];
-    for id in ids.split('\n').filter(|id| !id.is_empty()) {
+    for id in &ids {
         if !argv.is_empty() {
             argv.push(";".into());
         }
@@ -2379,13 +2379,13 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
     }
     // no pane, no call: tmux with no command at all is new-session
     if argv.is_empty() {
-        return Some(vec![]);
+        return Ok(vec![]);
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = tmux(&argv)?;
+    let out = tmux(&argv).ok_or(UNREACHABLE)?;
     // split, not lines: lines would take a value's trailing \r off with the newline
     let named = out.split('\n').filter_map(|l| l.split_once('\u{1f}')).filter(|(_, v)| *v == name);
-    Some(named.map(|(id, _)| id.to_string()).collect())
+    Ok(named.map(|(id, _)| id.to_string()).collect())
 }
 
 thread_local! {

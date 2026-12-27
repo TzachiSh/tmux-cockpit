@@ -234,8 +234,8 @@ fn pane_usage() -> i32 {
 }
 
 /// `cockpit-tui pane <name>` (#1408): the one pane whose own `@cockpit_role` is `<name>`, its
-/// id alone on one line. Exit 1 and nothing on stdout when no pane holds the name or tmux is
-/// not reachable; exit 3 when more than one does, each named on stderr and none printed, so a
+/// id alone on one line. Exit 1 and nothing on stdout when no pane holds the name or tmux gives
+/// no list; exit 3 when more than one does, each named on stderr and none printed, so a
 /// script never takes the first; exit 2 for no name, an empty one, two, or one holding a
 /// newline or a `\x1f`, which a pane's answer cannot carry whole.
 pub fn pane_main(args: &[String]) -> i32 {
@@ -243,9 +243,12 @@ pub fn pane_main(args: &[String]) -> i32 {
     if name.is_empty() || name.contains(['\n', '\u{1f}']) {
         return pane_usage();
     }
-    let Some(ids) = crate::data::panes_named(name) else {
-        crate::out::err_line("cockpit-tui: tmux is not reachable");
-        return 1;
+    let ids = match crate::data::panes_named(name) {
+        Ok(ids) => ids,
+        Err(why) => {
+            crate::out::err_line(format_args!("cockpit-tui: {why}"));
+            return 1;
+        }
     };
     match ids.as_slice() {
         [id] => {
