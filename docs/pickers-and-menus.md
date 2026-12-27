@@ -1,6 +1,20 @@
 # Pickers and menus
 
-This page is how to use the path picker, the list picker, the branch popup and the menus.
+This page is how to copy with the mouse, and how to use the path picker, the list picker, the branch
+popup and the menus.
+
+## Copying with the mouse
+
+To copy something no key already copies from a popup, hold **shift** and drag. With `mouse on`,
+the default of tmux 3.8, tmux has the mouse, and a popup has no copy mode, so your terminal's own
+selection is the one that works. With `mouse off` a plain drag does it, unless the screen in the
+popup takes the mouse itself.
+
+In a floating pane a plain drag copies that pane's text and nothing behind it, as in any
+pane (#3013). Let go inside the pane: when the drag ends on its border or over another
+pane, tmux copies nothing and leaves the pane in copy mode, where `q` ends it. When the
+program in the pane takes the mouse itself, the drag goes to that program. **Shift** and
+drag is the terminal's own selection, which knows no panes and takes the text beside them too.
 
 ## The path picker
 
@@ -39,10 +53,6 @@ such as a dead one, opens only absolute and `~` paths.
 absolute path goes to the tmux buffer and, as OSC 52, to the clipboard, for
 pasting into an agent's prompt. It reaches the system clipboard only if your
 terminal accepts clipboard writes. The footer names the key.
-
-To copy something no key already copies, hold **shift** and drag. A tmux popup
-has no copy mode, so in any of these popups the terminal's own selection is the
-one that works.
 
 **The folder keys browse the pane's folder.** The menu's `o` row (Browse folder),
 the cockpit table's `o` and a tap on the path on the pane border open `cockpit-tui files` in a
