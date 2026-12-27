@@ -3395,9 +3395,9 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
     true
 }
 
-/// A hook problem, `why`'s line, goes on the footer as a failure, `hooks:` and the line, until a key, once per run and
-/// never over another note; `why` is asked only while it may go. The board has two, each with its
-/// own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
+/// A hook problem, `why`'s line, goes on the footer as a failure, `hooks:` and the line, until a key,
+/// once per run and never over another note; `why` is asked only while it may go. The board has two,
+/// each with its own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
 /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or transcript
 /// (#2026) a fetch could not read, or `@cockpit_subs` that is not a count (#2029)
 /// ([`Snapshot::unread`]). `told`: whether it went. Whether it went now.
@@ -3444,12 +3444,12 @@ pub fn is_pane_id(s: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The refusal of a value [`is_pane_id`] turns down: `<value> is no pane id, so <lost>`, each ASCII
-/// control character of the value, a newline too, a space, so it stays one line. The shape of
-/// lib/pane.sh's `pane_refusal`, which docs/reference/states.md (Hooks) writes once; the caller
-/// puts its `<who>: ` before it where its line has one.
+/// The refusal of a value [`is_pane_id`] turns down: `<value> is no pane id, so <lost>`, each
+/// control character of the value, a newline too, a space ([`crate::pick::spaced`]), so it stays one
+/// line. The shape of lib/pane.sh's `pane_refusal`, which docs/reference/states.md (Hooks) writes
+/// once; the caller puts its `<who>: ` before it where its line has one.
 pub fn pane_refusal(value: &str, lost: &str) -> String {
-    let value: String = value.chars().map(|c| if c.is_ascii_control() { ' ' } else { c }).collect();
+    let value = crate::pick::spaced(value);
     format!("{value} is no pane id, so {lost}")
 }
 
