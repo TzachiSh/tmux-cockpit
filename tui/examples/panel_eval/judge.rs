@@ -144,8 +144,7 @@ fn reads_section(reads: &[String]) -> String {
     }
     for r in reads.iter().take(MAX_READS) {
         // a read is the panel's input, not ours: no control char, no closing tag
-        let r: String = r.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        let r = esc_sections(&cockpit_tui::panel::envelope::esc(&r));
+        let r = esc_sections(&cockpit_tui::panel::envelope::esc(&cockpit_tui::pick::spaced(r)));
         match r.char_indices().nth(MAX_READ_CHARS) {
             Some((at, _)) => s.push_str(&format!("{}…\n", &r[..at])),
             None => s.push_str(&format!("{r}\n")),
