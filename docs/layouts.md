@@ -936,7 +936,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   refused, and the line names the pane and its claude first: `<session>:<window>.<pane>, claude
   <id>: whether it runs cannot be told: <why>` (#2718).
 - **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
-  pane <name>` keeps one owner.
+  pane <name>` keeps one owner. The two are compared as Name this pane does, without regard to
+  case, spaces, `-` and `_`.
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from
   tmux's `no server running on` or `error connecting to … (No such file or directory)`):
   starting one loads the user's tmux.conf first, which can make sessions of its own.
