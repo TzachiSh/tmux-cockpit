@@ -35,6 +35,8 @@ const STALE = 'agent-state token-kept: cockpit-tui is older than the plugin: run
 type Answer = { status: number }
 type World = {
   bill?: string // the pane's @cockpit_bill
+  loaded?: string // its @cockpit_bill_mod, this claude's own when absent
+  front?: string // its @cockpit_claude_pid, the claude the hooks last named, this one when absent
   // #2774: the pane's @cockpit_bill at each read in turn, null for a read tmux fails, then bill's
   bills?: (string | null)[]
   quiet?: boolean // CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set
@@ -96,7 +98,8 @@ function world($: Engine, on: On, w: World = {}) {
       if (w.tmux === 'fail') return { ...RUN, exitCode: 1, stderr: `can't find pane: ${pane}\n` }
       const b = w.bills?.shift()
       if (b === null) return { ...RUN, exitCode: 1, stderr: `can't find pane: ${pane}\n` }
-      return { ...RUN, stdout: `${b ?? w.bill ?? '2'}${US}${FILE}\n` }
+      const marks = [w.loaded ?? 'loaded 4242:1', w.front ?? '4242:1']
+      return { ...RUN, stdout: [b ?? w.bill ?? '2', FILE, ...marks].join(US) + '\n' }
     }
     if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'token-kept') {
       kept.push(args)
@@ -423,6 +426,30 @@ test('a held pane is loaded again at its next engine request, and its turn end m
     await w.ask(COUNT)
     await w.turn()
     expect(w.told).toEqual([w.mark('held'), w.mark('loaded')])
+  })
+
+// #2969: two claudes in one shell share the pane's one mark, and a prompt in the other one drops it.
+test('a loaded mark that was lost is written again at a model request, by the claude the hooks named alone',
+  async ($, on) => {
+    const w = world($, on, { bill: '' })
+    await w.ask()
+    await settle()
+    w.w.loaded = 'loaded 99:1'
+    w.w.front = '99:1'
+    await w.ask()
+    await settle()
+    expect(w.told).toEqual([w.mark('loaded')])
+    w.w.front = '4242:1'
+    w.w.state = 'fail'
+    expect(await w.ask()).toEqual({ status: 200 })
+    await settle()
+    w.w.state = undefined
+    await w.ask()
+    await settle()
+    w.w.loaded = 'loaded 4242:1'
+    await w.ask()
+    await w.turn()
+    expect(w.told).toEqual(Array(3).fill(w.mark('loaded')))
   })
 
 test('a session start forgets the engine requests before it', async ($, on) => {

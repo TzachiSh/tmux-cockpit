@@ -272,6 +272,87 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
     );
 }
 
+/// #2969: two claudes in one shell, the older one in front and the newer stopped with ^Z. While
+/// the hooks' marks name the one behind, whose session the pane holds, a restart leaves the pane as
+/// it is, with a yes to all too. Once they name the one in front, as at its next prompt, it still
+/// leaves the pane, as the one behind would end too (#2975), and goes once that one is closed.
+#[test]
+fn with_two_claudes_in_one_shell_a_restart_waits_until_the_one_in_front_is_named_and_alone() {
+    let Some(r) = Rig::start("restarttwo") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let bin = r.dir.join("claude");
+    fake::copy_exec(Path::new("/bin/bash"), &bin);
+    // bash, which goes by its own name only when that is sh, and not sleep: a coreutils that is one
+    // program for all its commands (uutils) refuses a name it does not know. The sleep in the script
+    // runs under its own name. Two commands, as in claude_pane
+    std::fs::write(r.dir.join("hold.sh"), "sleep 300; :\n").unwrap();
+    let (b, d) = (bin.display().to_string(), r.dir.display().to_string());
+    let sh = "exec bash --norc --noprofile -i";
+    let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "t:", "-c", &d, sh]);
+    fake::settle(&r.sock, &pane, "bash", &["bash", "--norc", "--noprofile", "-i"]);
+    let shell = r.pid(&pane);
+    // the claudes under the shell, `<pid> <state>` each, oldest first, once `want` holds of them
+    type Claudes = Vec<(String, String)>;
+    let wait = |want: &dyn Fn(&Claudes) -> bool| -> Claudes {
+        for _ in 0..500 {
+            let out = Command::new("ps")
+                .args(["-o", "pid=,stat=,comm=", "--ppid", &shell])
+                .output()
+                .unwrap();
+            let mut l: Claudes = text(&out.stdout)
+                .lines()
+                .map(|l| l.split_whitespace().collect::<Vec<_>>())
+                .filter(|w| w.get(2) == Some(&"claude"))
+                .map(|w| (w[0].to_string(), w[1].to_string()))
+                .collect();
+            l.sort_by_key(|(p, _)| p.parse::<u64>().unwrap_or(0));
+            if want(&l) {
+                return l;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the claudes never got there: {}", r.tmux(&["capture-pane", "-p", "-t", &pane]));
+    };
+    let front = |s: &str| s.contains('+');
+    r.tmux(&["send-keys", "-t", &pane, &format!("{b} hold.sh"), "Enter"]);
+    let older = wait(&|l| l.len() == 1 && front(&l[0].1))[0].0.clone();
+    r.tmux(&["send-keys", "-t", &pane, "C-z"]);
+    wait(&|l| l.len() == 1 && l[0].1.starts_with('T'));
+    r.tmux(&["send-keys", "-t", &pane, &format!("{b} hold.sh"), "Enter"]);
+    let newer = wait(&|l| l.iter().any(|(p, s)| *p != older && front(s)))
+        .into_iter()
+        .find(|(p, _)| *p != older)
+        .unwrap()
+        .0;
+    r.tmux(&["send-keys", "-t", &pane, "C-z"]);
+    wait(&|l| l.len() == 2 && l.iter().all(|(_, s)| s.starts_with('T')));
+    r.tmux(&["send-keys", "-t", &pane, "fg %1", "Enter"]);
+    wait(&|l| l.iter().any(|(p, s)| *p == older && front(s)));
+
+    claude_opts(&r, &pane, ID);
+    r.mark(&pane, &newer, "0");
+    let (code, _, err) = r.restart(&[&pane, "--yes"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(err.contains("the claude in front is not the one its hooks last named"), "{err}");
+    assert_eq!(r.pid(&pane), shell, "nothing restarted");
+    r.mark(&pane, &older, "0");
+    let (code, _, err) = r.restart(&[&pane, "--yes"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("its shell also holds another claude, stopped or in the background"),
+        "{err}"
+    );
+    assert_eq!(r.pid(&pane), shell, "nothing restarted");
+    // the one behind closed
+    assert!(Command::new("kill").args(["-KILL", &newer]).status().unwrap().success());
+    wait(&|l| l.len() == 1);
+    let (code, _, err) = r.restart(&[&pane, "--yes"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_ne!(r.pid(&pane), shell, "restarted");
+}
+
 /// #2671: a yes to what the resume drops is no yes to unsent or queued text: a pane that holds such
 /// text and a flag the resume leaves out is refused with `--yes=dropped` alone, and left as it is.
 /// The refusal names both words, as `--yes=text` alone would drop the yes it was given.
