@@ -293,7 +293,7 @@ while :; do
             need_client review && "$DIR/scripts/tmux-review" -p "$target" -c "$CLIENT"
             ;;
         panel)
-            COCKPIT_PANEL_NOTES="$d" "$DIR/scripts/cockpit-panel" -p "$target"
+            COCKPIT_PANEL_NOTES="$d" "$DIR/scripts/cockpit-panel" -p "$target" -c "$CLIENT"
             ;;
         # The saves picker (#1691 task 5): tm -r, in the board's popup. tm exits 0 only once a
         # restore has switched this client to the save's session, which ends the board. A
