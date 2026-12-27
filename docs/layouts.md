@@ -276,7 +276,7 @@ preview.
 | `1`-`9` | switch to that row, only while the filter is empty |
 | `↵` | switch to the selected session. With nothing matching, create the typed name |
 | `alt-↵` | create the typed name even when a row matches |
-| `^X` | arm a kill: the header names what dies (`kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). A second `^X` confirms. Any other key, `esc` and a click keep the session and are spent. A window too small to show the question keeps it too. Your own session refuses |
+| `^X` | arm a kill: the header names what dies (`kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). It counts the agents stopped or in the background behind another program too: `2 agents, 1 stopped`. When a pane's processes cannot be read it says `maybe others, cockpit cannot tell`. A second `^X` reads them again and asks once more if they changed. Otherwise it confirms. While it reads, the header says `checking what runs in api ...`, and a `^X` pressed then does nothing. Any other key, `esc` and a click keep the session and are spent. The question takes as many rows as it needs. Where it does not fit the header says so, and `^X` does nothing. A window too small for the list keeps the session too. Your own session refuses |
 | `F2` | rename: the prompt becomes `rename>` with the old name; `↵` confirms, `esc` goes back |
 | click | select. Click the selected row again to switch (two taps, so a stray one never switches) |
 | `F1`, `esc` `^C` | the keys, cancel |
