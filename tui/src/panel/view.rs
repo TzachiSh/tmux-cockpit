@@ -1805,6 +1805,7 @@ pub fn run(app: &mut App) {
         // held in memory as it is after each event, written only by a hangup or the exit
         let work = super::action::work(app);
         super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
+        app.unhid_held();
         if app.quit {
             break;
         }

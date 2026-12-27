@@ -27,6 +27,7 @@ pub mod hook;
 pub mod info;
 pub mod killmenu;
 pub mod mdview;
+pub mod name;
 pub mod panel;
 pub mod pick;
 pub mod push;
