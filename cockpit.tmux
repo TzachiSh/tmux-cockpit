@@ -645,10 +645,10 @@ if [ -n "$kill_ok" ]; then
 else
     # the (y/n) comes first, as a phone's line cuts the end
     cannot='(y/n) it may hold other agents, cockpit cannot tell'
-    kill_pane="confirm-before -p '#{?#{e|>:#{window_panes},1},Kill pane #{pane_index}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{pane_id}'\""
+    kill_pane="confirm-before -p '#{?#{e|>:#{E:@cockpit_panes},1},Kill pane #{pane_index}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{pane_id}'\""
     kill_sess="confirm-before -p 'kill session ##{=/20/…:session_name}? $cannot' \"kill-session -t '#{session_id}'\""
 fi
-rows+=('#{?#{e|>:#{window_panes},1},Kill pane…,Close window…}' x "$kill_pane")
+rows+=('#{?#{e|>:#{E:@cockpit_panes},1},Kill pane…,Close window…}' x "$kill_pane")
 rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"

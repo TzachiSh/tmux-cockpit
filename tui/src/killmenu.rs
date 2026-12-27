@@ -53,7 +53,7 @@ fn literal(s: &str) -> String {
 fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
     if pane {
         let f = format!(
-            "#{{window_panes}} #{{pane_index}} #{{window_index}} #{{pane_floating_flag}} {} #{{pane_tty}} #{{pane_current_command}}",
+            "#{{E:@cockpit_panes}} #{{pane_index}} #{{window_index}} #{{pane_floating_flag}} {} #{{pane_tty}} #{{pane_current_command}}",
             data::PANE_PID
         );
         let l = data::tmux_said(&["display-message", "-p", "-t", id, &f]).map_err(|e| e.to_string())?;

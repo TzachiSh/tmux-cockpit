@@ -513,7 +513,7 @@ on top.
   - anything else `null`, a shell to a restore.
 
   No pane contents, and of the environment only the names in a wrapper's note. Cockpit's own
-  popups are left out, by the first field of the listing's rows, not a `-f` filter (#1248,
+  panes, such as its popups, are left out, by the first field of the listing's rows, not a `-f` filter (#1248,
   #2718).
 - **One rule for every flag.** A resume by id restores the conversation, the model and the
   permission mode, but not every launch flag. Two of the cases where it does not restore the
