@@ -5939,7 +5939,7 @@ is "a click opens a window named for the file, literally, and nothing in the nam
 # says whether its #() ran.
 oxm='y#(touch${IFS}$OXM).md'
 : > "$OXD/$oxm"; mkdir -p "$OXD/bin"
-{ printf '#!/bin/sh\ncase "$1" in\n    list-clients) echo x; exit 0 ;;\n'
+{ printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in\n    list-clients) printf "x\\0371\\n"; exit 0 ;;\n'
   printf '    display-popup) t=; while [ $# -gt 0 ]; do [ "$1" = -T ] && t=$2; shift; done\n'
   printf '        printf "%%s\\n" "$t" > %s; exit 0 ;;\nesac\n' "$(tq "$OXD/title")"
   printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")"; } > "$OXD/bin/tmux"
