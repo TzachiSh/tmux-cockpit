@@ -316,9 +316,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     use data::{Asker, Seen, Verdict};
     let found = data::accounts::read()?;
     // an ended claude's pane is no agent's: restart_read gives none for it (row_pane)
-    let read = data::restart_read(pane, &found.accounts)
-        .filter(|r| data::agentid::is_claude(&r.pane.cmd, true))
-        .ok_or_else(|| format!("{pane} is gone or runs no claude, so there is nothing to restart"))?;
+    let read = data::claude_of_read(pane, data::restart_read(pane, &found.accounts), |r| &r.pane)?;
     let p = &read.pane;
     if !p.job.is_empty() {
         return Err(format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to restart").into());

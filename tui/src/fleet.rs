@@ -696,9 +696,7 @@ fn accounts_switch(
     let found = accounts::read()?;
     let listed = &found.accounts;
     let root = kept_root(listed)?;
-    let (p, on, login) = crate::data::agent_at(pane, listed)
-        .filter(|(p, _, _)| crate::data::agentid::is_claude(&p.cmd, true))
-        .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
+    let (p, on, login) = crate::data::claude_of_read(pane, crate::data::agent_at(pane, listed), |g| &g.0)?;
     // #1984: a subagent file the read could not read leaves whether one runs unknown, and so does
     // a `@cockpit_subs` that is not a count (#2029). Nothing in this process reads subagents
     // before `agent_at`, so the reason is that read's first.

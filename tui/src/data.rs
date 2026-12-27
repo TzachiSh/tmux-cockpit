@@ -4514,8 +4514,22 @@ pub(crate) fn named_front(named: &str) -> Result<(), &'static str> {
     }
     match in_front(pid) {
         Some(true) => Ok(()),
-        Some(false) => Err("another program is in front of its claude: close it first, or send it a prompt if it is a claude"),
+        Some(false) => Err(BEHIND),
         None => Err("what is in front of its claude cannot be read: close the claude and start it again by hand"),
+    }
+}
+
+/// #3009: a claude that runs in its pane, but not in front.
+const BEHIND: &str =
+    "another program is in front of its claude: close it or bring the claude back with fg, or send it a prompt if it is a claude";
+
+/// #3009: `got`, a read of `pane` whose agent `p` takes out, when a claude is in front there, else
+/// why not. A live one that the hooks named is told from none, as behind an editor it opened.
+pub(crate) fn claude_of_read<T>(pane: &str, got: Option<T>, p: impl Fn(&T) -> &Pane) -> Result<T, String> {
+    match got {
+        Some(g) if agentid::is_claude(&p(&g).cmd, true) => Ok(g),
+        Some(g) if agents::alive(&p(&g).claude) => Err(format!("{pane}: {BEHIND}")),
+        _ => Err(format!("{pane} is gone or runs no claude")),
     }
 }
 
@@ -4563,9 +4577,8 @@ impl Act {
 pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), String> {
     let (reader, undone) = act.words();
     let found = accounts::read()?;
-    let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
-        return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
-    };
+    let (p, on, _) =
+        claude_of_read(pane, agent_at(pane, &found.accounts), |g| &g.0).map_err(|why| format!("{why}; {undone}: nothing changed"))?;
     // a switch of one in a sandbox goes, until the owner decides (#3043)
     if act == Act::Restart || !agents::sandboxed(&p.claude) {
         named_front(&p.claude).map_err(|why| format!("{pane}: {why}; {undone}: nothing changed"))?;
