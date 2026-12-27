@@ -285,7 +285,7 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// Before any write it refuses a pane that is gone, runs no claude (as one whose claude ended) or a
 /// job's session, holds no session id, whose subagents cannot be read, whose claude is not the one
 /// its hooks named in `@cockpit_claude_pid` (one started with its hooks off may hold another
-/// conversation), that the one idle rule holds, whose row a layout save cannot read, that the
+/// conversation), whose shell holds another agent too ([`data::alone`], #2975), that the one idle rule holds, whose row a layout save cannot read, that the
 /// account mod bills, whose session runs in another pane too, and as the account ([`account`]), the
 /// start folder ([`folder_reason`](crate::layout::restore::folder_reason)), the transcript and the
 /// flags ([`check_flags`](crate::layout::restore::check_flags)) refuse, in that order. Then, after
@@ -351,6 +351,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         ))
         .into());
     }
+    data::alone(&p.pid).map_err(|why| refused(&why))?;
     let by = Asker::Person { yes };
     let doubt = match p.busy(by) {
         Verdict::Busy(busy) => return Err(crate::fleet::busy_line(pane, busy, "restart").into()),
@@ -406,6 +407,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
             Seen::Claude(seen.map_or_else(|| data::claude_id(p), str::to_string)),
             Seen::Idle { by, free: doubt.is_none() },
             Seen::Account(read.on.clone()),
+            Seen::Alone,
         ],
     )?;
     let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]

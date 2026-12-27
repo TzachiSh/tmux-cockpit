@@ -718,6 +718,15 @@ fn accounts_switch(
             Way::Clear => break (next, Go::Clear),
             Way::Restart(why) => why,
         };
+        // #2975: the restart ends the pane's shell, so it leaves one that holds another agent. Auto
+        // mode's leaves the pane on its closed account, as for the draft gate, with the spent mark
+        crate::data::alone(&p.pid).map_err(|why| {
+            let why = format!("{pane} was not restarted under {next}: {why}");
+            match by {
+                Asker::Auto => Unswitched::Left(why, claude_named(pane).filter(|c| crate::data::agents::split_key(c).is_some())),
+                Asker::Person { .. } => Unswitched::Not(why),
+            }
+        })?;
         state_seen = hand_yes(pane, by, doubt, &[], "switch")?;
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
@@ -741,6 +750,9 @@ fn accounts_switch(
     // look, so nothing but the look stands between it and the write
     if let Go::Restart { dir, set: Some(_), .. } = &go {
         trust_said(&next, dir, note);
+    }
+    if matches!(go, Go::Restart { .. }) {
+        seen.push(crate::data::Seen::Alone);
     }
     crate::data::unchanged(pane, crate::data::Act::Switch, &seen)?;
     match go {
@@ -1243,7 +1255,7 @@ pub(crate) enum Unswitched {
     /// for a write tmux did not answer: exit 4, and no caller words it as nothing moved.
     Unsure(String),
     /// #2673: auto mode's restart the draft gate left, or #2838's hold for a background command its
-    /// claude may still run, why, and the claude of the spent mark, which [`auto_move`] writes: the
+    /// claude may still run, or a pane whose shell holds another agent (#2975), why, and the claude of the spent mark, which [`auto_move`] writes: the
     /// draft gate's [`spent_claude`], or the claude the hold read from [`claude_named`].
     Left(String, Option<String>),
 }

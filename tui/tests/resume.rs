@@ -274,9 +274,10 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
 
 /// #2969: two claudes in one shell, the older one in front and the newer stopped with ^Z. While
 /// the hooks' marks name the one behind, whose session the pane holds, a restart leaves the pane as
-/// it is, with a yes to all too. Once they name the one in front, as at its next prompt, it goes.
+/// it is, with a yes to all too. Once they name the one in front, as at its next prompt, it still
+/// leaves the pane, as the one behind would end too (#2975), and goes once that one is closed.
 #[test]
-fn with_two_claudes_in_one_shell_a_restart_takes_only_the_one_in_front_that_the_hooks_named() {
+fn with_two_claudes_in_one_shell_a_restart_waits_until_the_one_in_front_is_named_and_alone() {
     let Some(r) = Rig::start("restarttwo") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
@@ -337,6 +338,16 @@ fn with_two_claudes_in_one_shell_a_restart_takes_only_the_one_in_front_that_the_
     assert!(err.contains("the claude in front is not the one its hooks last named"), "{err}");
     assert_eq!(r.pid(&pane), shell, "nothing restarted");
     r.mark(&pane, &older, "0");
+    let (code, _, err) = r.restart(&[&pane, "--yes"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("its shell also holds another claude, stopped or in the background"),
+        "{err}"
+    );
+    assert_eq!(r.pid(&pane), shell, "nothing restarted");
+    // the one behind closed
+    assert!(Command::new("kill").args(["-KILL", &newer]).status().unwrap().success());
+    wait(&|l| l.len() == 1);
     let (code, _, err) = r.restart(&[&pane, "--yes"]);
     assert_eq!(code, Some(0), "{err}");
     assert_ne!(r.pid(&pane), shell, "restarted");

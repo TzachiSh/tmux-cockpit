@@ -528,7 +528,14 @@ runs auto mode again, with nothing left to hold the pane. A command the person s
 wakes nothing (#1565), so then the pane waits for its claude's next turn end, the account's next
 closing edge, or `m`.
 
-A pane auto mode leaves on its closed account by its draft mark, as unsent or queued text may be
+A restart ends the pane's shell, so no switch restarts a claude whose shell also holds another agent,
+stopped with ^Z or in the background (#2975). `m` and `accounts switch` refuse and name it, with no
+question, as cockpit cannot read what was typed in it. Auto mode leaves the pane, logs the same words
+and looks again at the pane's next turn end or the account's next closing edge. Close the other agent,
+then switch. A move through the account mod ends nothing, so it goes on, and an agent that the claude
+runs itself does not count.
+
+A pane auto mode leaves on its closed account by another agent in its shell, by its draft mark, as unsent or queued text may be
 lost, or by a background command its claude may still run (#2838, above), says so: its tile reads
 `spent · m switches` after the account's name, and its list row `spent` (#2673). The tab gets no
 word. Auto mode writes `@cockpit_spent` on the pane: the closed window's end as a unix second and

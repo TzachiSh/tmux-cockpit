@@ -96,7 +96,7 @@ pub fn file(pane: &str, cwd: &str) -> Result<Option<PathBuf>, &'static str> {
             return Ok(None);
         };
         let top = match super::tree_claude(pid, &mut None) {
-            TreeClaude::One(claude) | TreeClaude::Guess(claude) => claude.parse().unwrap_or(pp),
+            TreeClaude::One(claude, _) | TreeClaude::Guess(claude) => claude.parse().unwrap_or(pp),
             TreeClaude::CannotTell(why) => return Err(why),
             // a claude whose process has no agent's name, as tmux may read it just before
             TreeClaude::None if super::agentid::claude_cmd(cmd) => pp,
