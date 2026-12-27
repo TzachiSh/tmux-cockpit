@@ -774,9 +774,10 @@ the turn. The Stop's auto run found the mark at `1` and left the pane, and
 nothing runs auto mode again until the next turn ends. So once the wait's `0`
 is written, and only when the mark reads `0`, the mod runs
 `agent-state request auto %N`: the Stop's own account-auto
-(`panestate::auto_part`), started by tmux's `run-shell -b` outside this
-claude, which a restart ends, while the switch is set and the pane reads
-`done` or `error` in that same tmux call, as a turn may have started since. A
+(`panestate::auto_start`), started by tmux's `run-shell` outside this
+claude, which a restart ends, when the switch is set and the pane reads
+`done` or `error`, as a turn may have started since. account-auto tests the
+pane once more in the restart's own tmux call. A
 request that fails is tried once more at once. A second failure, or a
 `TMUX_PANE` read that rejects, is said through `$.ui.log`: on the transcript
 the first time while `@cockpit_switch` reads `auto`, and again after a request
@@ -791,7 +792,7 @@ empties the box over a `1` writes the `0`. 10 s after that write, with no
 edit, change, unload or change of the count since and the mark still `0`,
 the mod runs `agent-state request retry %N`: the same run, which also runs
 only while the pane's spent mark names its own claude
-(`panestate::Req::Retry`), tried and said as the auto request is. The wait
+(`panestate::auto_when`), tried and said as the auto request is. The wait
 runs outside the write queue, so a `1` typed meanwhile is written at once and
 a person who empties the box to type anew gets no restart. It also lets a
 spent mark auto mode writes after it read the `1` land before the retry. A `0`

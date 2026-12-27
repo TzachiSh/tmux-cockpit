@@ -267,7 +267,8 @@ impl Tick {
     /// pane that runs no claude. A state whose claude is gone with no SessionEnd, on a pane that
     /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
     /// tasks that were each killed, as its transcript says, leaves running, and a held task of
-    /// another status is kept for the log ([`panestate::held_ended`], #1565). The accounts'
+    /// another status is kept for the log ([`panestate::held_ended`], #1565), as is why auto mode did
+    /// not start after such an end ([`panestate::end_held`]). The accounts'
     /// roots are read once per scan, and only for a pane with held ids.
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
@@ -337,10 +338,8 @@ impl Tick {
                 let roots = roots.get_or_insert_with(|| crate::data::transcript::roots(&crate::data::accounts::listed()));
                 if let Some(n) = crate::data::transcript::task_notes(roots, transcript, self.notes.get(transcript)) {
                     let (call, odd) = panestate::held_ended(id, ids, &n.tasks);
-                    if let Some(c) = call {
-                        tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
-                    }
                     s.odd.extend(odd);
+                    s.odd.extend(call.and_then(|c| panestate::end_held(id, &c).err()));
                     s.notes.insert(transcript.to_string(), n);
                 }
             }
