@@ -154,7 +154,7 @@ runsh_blocks() {
 # lines that source: tmux-review loads most of its libs by a variable (need). A line of
 # statusbar.conf that starts with a format, #{ or #(, is no comment.
 naming() {
-    awk 'FILENAME == "-" { if ($0 != "") N[$0]; next }
+    awk 'NR == FNR { if ($0 != "") N[$0]; next }
          /^[ \t]*#[^{(]/ && !/shellcheck source=/ { next }
          !(FILENAME in hit) { for (n in N) if (index($0, n)) { hit[FILENAME]; print FILENAME; break } }' - "$@"
 }
