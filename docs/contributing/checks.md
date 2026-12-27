@@ -34,6 +34,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A kill's question, the board's, the sessions popup's and the menu's, names or counts every agent it ends, and a yes to an old question asks again; the menu's kill goes to the pane it was asked about, and a click on a floating pane's `[x]` to that pane, at once for an idle shell | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
+| 2 | A close of the pane in front ends the open panel, not the pane it is for | `#3062: a close of the pane in front ends the panel, not the pane it is for` | tests/run.sh, the cockpit-panel hide block |
 | 2 | A session kill re-checks the id and the name at that moment | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | tests/run.sh |
 | 2 | A window too small to show the question calls off a session kill, and a tap after a kill is called off selects the row drawn | `a_window_too_small_calls_off_an_armed_kill` | tui/src/sessions.rs |
 | 2 | A session kill stops when tmux cuts the read of the session tm runs in | `#2840: a cut read of the session tm runs in kills nothing, and tm says so` | tests/run.sh, the tm re-checks block |
@@ -243,6 +244,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
+| panel | `#3062: two presses open one panel, floating over its pane, and keys act on that pane` | tests/run.sh, the cockpit-panel hide block |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/past.rs |
 | panel | `a_prompt_of_another_project_shows_its_window_under_see_all` | tui/tests/panel_hide.rs |
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |

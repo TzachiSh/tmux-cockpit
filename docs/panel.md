@@ -53,8 +53,7 @@ file and the answer to a private temp file for the paste.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where
   `?` is text). `esc` steps back one screen, and the footer names where to:
   Home, the draft, the answer. On Home it closes the panel.
-- `^Z` hides the panel, so you can switch windows while it is open: the
-  popup closes and keeps where you were (the draft and its cursor, the
+- `^Z` hides the panel: its pane closes and keeps where you were (the draft and its cursor, the
   question, the result, the steps, the answer). The next `prefix + f` on the
   same pane brings it back as it was. Nothing is inserted or sent until you
   press the key. Another pane's panel starts fresh and the hidden one stays.
@@ -93,7 +92,17 @@ word before it and split inside is missed. Only a closing tag such as
 written, since it cannot end a section.
 
 `prefix + f` opens the panel on the pane you are in, and `f` on a board tile
-opens it on that tile's pane. The key replaces stock `find-window`:
+goes to that tile's pane and opens it there. It is a floating pane of its own (#3062), so tmux's
+keys and clicks work while it is open:
+
+- Go to another window and come back: the panel is as you left it, and a call goes on meanwhile.
+- A click on the pane behind it puts the keys there. The panel stays on top.
+- Each pane has one panel. `prefix + f` on a pane whose panel is open goes to that panel.
+- With the panel in front, cockpit's keys and menu rows act on the pane it is for. `[x]` on the
+  panel's border and tmux's `prefix + x` close the panel alone. An unsent draft is kept.
+- When the window's size changes, the panel takes its own size and place in it again.
+
+The key replaces stock `find-window`:
 
 ```sh
 set -g @cockpit_panel_key f    # the default; off restores stock find-window
@@ -347,11 +356,8 @@ keep working.
 set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
-The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. PC
-mode takes one click, on `x copy` in the footer, and only in a popup with tmux's
-`mouse on`. To select text in the panel's popup, hold **shift** and drag: with
-`mouse on`, the default of tmux 3.8, tmux has the mouse, and a plain drag there
-selects nothing (#3013). With `mouse off` a plain drag selects.
+The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. In PC
+mode a plain drag selects the panel's text, as in any pane.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
@@ -1183,8 +1189,7 @@ sends `prefix + f`.
 
 ## Hiding the panel
 
-The panel is a modal popup: while it is open tmux gives it every key, so no
-other window can be reached. `^Z` hides it instead of closing it. The popup
+`^Z` hides the panel instead of closing it. Its pane
 closes and its whole working state is kept for that pane. The next `prefix f`
 on the same pane opens it again where it was. Picked because it is free in
 every view (no box types a control character, and no view binds it), reads as
@@ -1251,8 +1256,7 @@ question open leave it out.
   note `cockpit: panel`, read from
   the binding, as the review notice reads the jump key; `@cockpit_panel_bound`
   only picks between two noted keys, and with none the message says
-  `the panel key` (#1112). Opened from the board, that is the board's note and the board
-  comes back, as after `esc`.
+  `the panel key` (#1112).
 - **The help names the same key.** The `?` list's `^Z` row says
   `hide; prefix <key> on this pane brings it back`, the key the wrapper passes as
   `COCKPIT_PANEL_KEY` (#1121). The binary draws only 1 to 16 bytes of printable
@@ -1452,9 +1456,10 @@ offered: without it `?` leaves a note and the viewer stays, so a launcher that
 reads only `edit` never loses the screen to it. `tmux-open-path` sets it on the
 viewer's command alone, checks the line (`ask`, then two numbers from 1 with no
 leading zero, the first not past the second, and nothing else), and runs
-`cockpit-panel -p <pane> -c <client> --ask <file> <a> <b>` by its own path in
-the same popup, with the file, the pane and the client its own, never the
-viewer's. When the panel closes, the viewer opens again at line `a`. See
+`cockpit-panel --open -p <pane> -c <client> --ask <file> <a> <b>` by its own path,
+with the file, the pane and the client its own, never the
+viewer's. The viewer ends and the panel opens over the pane. With a panel open there already, it
+goes to that one and says so. See
 [Asking about code](#asking-about-code).
 `esc` clears the selection before the matches, and the help moved from `?` to
 `h` and `F1`. A tap and a release, then a press, a drag and a release, select

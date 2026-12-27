@@ -384,14 +384,12 @@ the captured one, so the wrapper's pane guard still compares against what the st
 for. The binary still executes nothing: every paste and Enter is the wrapper's.
 
 The wrapper ends every action in one line, a `display-message` on the client that pressed the
-key, or, when the board opened the panel, the file `said` or `failed` in the folder
-`COCKPIT_PANEL_NOTES`, by its kind (#2613):
+key:
 `cockpit: inserted N chars into <label>` for `paste`, `cockpit: sent to <label>` for `send`, and for a
 send not done `cockpit: not sent, text in tmux buffer <name>: <reason>`, with the reasons above, or
 `could not load the paste buffer for <label>` or `could not paste into <label>` when tmux refuses
 (tmux's error goes to the log). Under `COCKPIT_READONLY` it sends nothing to the pane and writes nothing to tmux. It
-only logs what it would have sent, and a panel opened from the board notes
-`cockpit: COCKPIT_READONLY is set; nothing sent` as a failure.
+only logs what it would have sent.
 
 A text not sent is kept (#2875). Before its checks the wrapper moves each action's text aside
 in its private folder, and a send that goes through removes it and every copy of the same text.

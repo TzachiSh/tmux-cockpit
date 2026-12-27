@@ -352,7 +352,7 @@ unset TMUX_COCKPIT_DIR
 unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME
 unset COCKPIT_LOG VISUAL EDITOR
 # Switches: each changes what a script does, and so a row's verdict.
-unset COCKPIT_READONLY COCKPIT_PANEL_NOTES COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
+unset COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
 unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR
 # The tmux the board runs. A board a block starts without its own value would send its
 # commands, set-option among them, to whatever the caller's names: "tmux -L work" is a
@@ -3968,6 +3968,23 @@ else
     bad "#2900: a panel killed from outside keeps its draft, and the next run brings it back" \
         "back where you left it ... keep this draft" "$(ph_cap)"
 fi
+"$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
+ph_gone "$PHB"
+# #3062: what prefix f runs. The panel is a floating pane in its pane's window, one per pane, keys
+# act on the pane it is for, and closing it leaves that pane.
+"$TMUX_REAL" -L "$PH" set-environment -g XDG_STATE_HOME "$PHD/state" \; \
+    set-environment -g COCKPIT_LOG "$PHD/tui.log"
+for i in 1 2; do
+    "$TMUX_REAL" -L "$PH" run-shell \
+        "$PHENV $(tq "$DIR/scripts/cockpit-panel") --open -p $PHA -c ph-client >/dev/null 2>&1"
+done
+is "#3062: two presses open one panel, floating over its pane, and keys act on that pane" "$PHA 1 $PHA" \
+    "$("$TMUX_REAL" -L "$PH" list-panes -a -f '#{@cockpit_for}' \
+        -F '#{@cockpit_for} #{pane_floating_flag} #{E:@cockpit_at}')"
+PHB=$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -f '#{pane_active}' -F '#{pane_id}')
+"$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
+is "#3062: a close of the pane in front ends the panel, not the pane it is for" "$PHA" \
+    "$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -F '#{pane_id}')"
 unset -f ph_open ph_gone ph_cap
 "$TMUX_REAL" -L "$PH" kill-server >/dev/null 2>&1
 fi
