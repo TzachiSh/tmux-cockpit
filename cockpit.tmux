@@ -635,6 +635,9 @@ Q_REN='##{@cockpit_rename_cmd}'
 rows+=('Rename window' ',' "command-prompt -p '(rename-window)' -I '##W' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN window '#{window_id}' '#{client_name}'\\\"\"")
 Q_NAME="set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN pane '##{pane_id}' '#{client_name}'\\\""
 rows+=('Name this pane' n "command-prompt -p '(pane name)' -I '##{@cockpit_role}' \"$Q_NAME\"")
+# How many panes a window has but cockpit's own (#3062), read when the menu opens and by kill-menu. A
+# border or a tab must not read it: it walks the window's panes.
+tmux set-option -g @cockpit_panes '#{n:#{P:#{?#{E:@cockpit_own},,x}}}'
 # #2978: a kill ends the agents stopped behind the one in front too, so kill-menu asks, and names
 # each. The ids are the ones the menu was opened on. With no board to run it tmux asks, and says
 # that it cannot tell.
