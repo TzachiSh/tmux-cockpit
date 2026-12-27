@@ -619,6 +619,8 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
         Mode::Armed { .. } => "make the window larger to read it; ^X is off".into(),
         _ => v.header(),
     };
+    // after the header, whose rows the list gives up: a tap counts from the rows drawn here
+    v.pick.clamp(area);
     let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
     v.pick.preview = Some(v.preview(th, pw));
     let row = |r: &pick::Row, sel: bool, w: usize| v.line(r, sel, w, th);
@@ -709,7 +711,6 @@ pub fn main(args: &[String]) -> i32 {
     let mut dirty = true;
     let step = loop {
         let area = pick::screen(&term);
-        v.pick.clamp(area);
         if dirty && term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
             break Step::Cancel;
         }
@@ -776,11 +777,11 @@ mod tests {
     #[test]
     fn a_window_too_small_calls_off_an_armed_kill() {
         let th = Theme::load();
-        let run = |sizes: &[(u16, u16)]| {
-            let one = Sess {
-                id: "$1".into(),
-                name: "victim".into(),
-                attached: 0,
+        let view = |names: &[&str]| {
+            let one = |(i, name): (usize, &&str)| Sess {
+                id: format!("${i}"),
+                name: name.to_string(),
+                attached: 1,
                 last: 0,
                 wins: vec![],
                 panes: vec![],
@@ -789,8 +790,11 @@ mod tests {
                 needs: false,
                 current: None,
             };
-            let mut v = View::new(vec![one], &a, true, 0, th.g);
-            let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+            View::new(names.iter().enumerate().map(one).collect(), &a, true, 0, th.g)
+        };
+        let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
+        let run = |sizes: &[(u16, u16)]| {
+            let mut v = view(&["victim"]);
             let big = Rect::new(0, 0, 100, 25);
             assert!(matches!(v.key(x, big), Step::Look(..)));
             v.looked(1, Ends::default());
@@ -801,5 +805,30 @@ mod tests {
             matches!(v.key(x, big), Step::Look(..)) && matches!(v.looked(2, Ends::default()), Step::Act(_))
         };
         assert_eq!([run(&[(100, 25)]), run(&[(20, 6), (100, 25)])], [true, false]);
+
+        // a question of two rows takes one from the list: a tap after esc is still the row drawn
+        let mut v = view(&["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8-a-name-of-some-length"]);
+        let area = Rect::new(0, 0, 50, 12);
+        let mut t = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        let mut rows = |v: &mut View| -> Vec<String> {
+            t.draw(|f| draw(f, area, v, &th)).unwrap();
+            let line = |y| (0..area.width).map(|c| t.backend().buffer()[(c, y)].symbol()).collect();
+            (0..area.height).map(line).collect()
+        };
+        v.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), area);
+        rows(&mut v);
+        v.key(x, area);
+        v.looked(1, Ends::default());
+        assert!(v.wrapped(area).len() == 2 && rows(&mut v).iter().skip(3).any(|r| r.contains("s8-a")));
+        v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), area);
+        let at = rows(&mut v).iter().position(|r| r.contains(" s4 ")).unwrap();
+        let tap = MouseEvent {
+            kind: MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: 5,
+            row: at as u16,
+            modifiers: KeyModifiers::NONE,
+        };
+        v.mouse(tap, area);
+        assert_eq!(v.selected().unwrap().name, "s4");
     }
 }

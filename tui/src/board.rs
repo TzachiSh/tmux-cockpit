@@ -3758,10 +3758,9 @@ pub static EXTRAS: &[Extra] = &[
 /// and a yes still kills: the person chose the pane.
 fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let shown = crate::data::agentish(&p.cmd);
-    // the pane's process now: a dead pane that tmux keeps open has none, and ends no agent
-    let pid = crate::data::tmux(&["display-message", "-p", "-t", &p.id, "#{?pane_dead,dead,#{pane_pid}}"]);
+    // the pane's process now
+    let pid = crate::data::tmux(&["display-message", "-p", "-t", &p.id, crate::data::PANE_PID]);
     let found = match pid.as_deref().map(str::trim) {
-        Some("dead") => Ok(Behind::default()),
         Some(pid) if !pid.is_empty() => crate::data::behind(pid, shown, &mut None),
         _ => Err("tmux did not answer the read of the pane"),
     };

@@ -3347,6 +3347,11 @@ fn tree_agents(pane_pid: &str, procs_t: &mut Option<Procs>) -> Result<AgentTree,
     Ok((procs, agents))
 }
 
+/// #2978: the format of a pane's process for [`behind`], and what it gives for a dead pane that
+/// tmux keeps open, which has no process, so it is told from a read that failed.
+pub const PANE_PID: &str = "#{?pane_dead,dead,#{pane_pid}}";
+pub const DEAD: &str = "dead";
+
 /// #2978: the agents a kill of a pane ends besides the program in front ([`behind`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Behind {
@@ -3356,11 +3361,14 @@ pub struct Behind {
     pub others: Vec<(String, bool)>,
 }
 
-/// #2978: the agents that end with the pane whose process is `pane_pid` and that are not in front
+/// #2978: the agents that end with the pane whose process is `pane_pid`, as [`PANE_PID`] gives it, and that are not in front
 /// there. One that another agent runs is that one's own and not listed. `shown` says that tmux
 /// names the pane by an agent, which tells the front one where /proc cannot. `Err` when the agent
 /// list, the tree or the one in front cannot be told.
 pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Result<Behind, &'static str> {
+    if pane_pid == DEAD {
+        return Ok(Behind::default());
+    }
     agents_read()?;
     agents_named()?;
     let (procs, agents) = tree_agents(pane_pid, procs_t)?;
