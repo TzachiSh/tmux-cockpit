@@ -69,6 +69,14 @@ fn whole(s: &Saved) -> String {
     }
 }
 
+fn rows(saved: &[Saved]) -> Vec<pick::Row> {
+    let row = |s: &Saved| pick::Row {
+        key: s.name.clone().into_bytes(),
+        text: format!("{}\n{}", s.name, whole(s)),
+    };
+    saved.iter().map(row).collect()
+}
+
 pub struct Shelf {
     saved: Vec<Saved>,
     pub pick: Pick,
@@ -85,16 +93,18 @@ impl Shelf {
             preview: None,
             copy: false,
         };
-        let row = |s: &Saved| pick::Row {
-            key: s.name.clone().into_bytes(),
-            text: format!("{}\n{}", s.name, whole(s)),
-        };
-        let mut pick = Pick::new(saved.iter().map(row).collect(), &o, Some(String::new()));
+        let mut pick = Pick::new(rows(&saved), &o, Some(String::new()));
         pick.list_pct = 50;
         pick.sel = saved.iter().position(|s| Some(s.name.as_str()) == select).unwrap_or(0);
         let area = Rect::new(0, 0, 80, 24);
         pick.clamp(area);
         Self { saved, pick, area }
+    }
+
+    /// The folder's templates read again under the filter that is typed.
+    pub fn reload(&mut self, saved: Vec<Saved>) {
+        self.pick.set_rows(rows(&saved), self.area);
+        self.saved = saved;
     }
 
     fn of(&self, r: &pick::Row) -> Option<&Saved> {
@@ -107,7 +117,14 @@ impl Shelf {
 
     /// The selected template for the whole view: its heading and its text.
     pub fn reading(&self) -> Option<(String, String)> {
-        self.selected().map(|s| (format!("template: {}", clean(&s.name)), whole(s)))
+        self.selected()
+            .map(|s| (format!("template: {}", clean(&s.name)), self.text().to_string()))
+    }
+
+    /// The selected template whole, as its row holds it: under its name, for the filter.
+    fn text(&self) -> &str {
+        let row = self.pick.shown.get(self.pick.sel).map(|&i| &self.pick.rows[i]);
+        row.and_then(|r| r.text.get(r.key.len() + 1..)).unwrap_or_default()
     }
 
     fn line(&self, r: &pick::Row, sel: bool, w: usize, th: &Theme) -> Line<'static> {
@@ -122,12 +139,15 @@ impl Shelf {
         };
         let left = w.saturating_sub(2 + places.width());
         let name = th.g.trunc(&clean(&s.name), left);
-        let about = th.g.trunc(&clean(&about), left.saturating_sub(name.width() + 2));
-        let pad = " ".repeat(left.saturating_sub(name.width() + 2 + about.width()) + 1);
+        let about = match left.saturating_sub(name.width() + 2) {
+            0 => String::new(),
+            n => format!("  {}", th.g.trunc(&clean(&about), n)),
+        };
+        let pad = " ".repeat(left.saturating_sub(name.width() + about.width()) + 1);
         Line::from(vec![
             Span::styled(if sel { th.g.active } else { " " }, Style::new().fg(th.accent)),
             Span::styled(name, if sel { value.add_modifier(Modifier::BOLD) } else { value }),
-            Span::styled(format!("  {about}"), meta),
+            Span::styled(about, meta),
             Span::raw(pad),
             Span::styled(places, meta),
         ])
@@ -139,8 +159,7 @@ impl Shelf {
         } else {
             format!("no match for \"{}\"", self.pick.query)
         };
-        let text = self.selected().map(whole).unwrap_or_default();
-        draw_list(f, area, th, (&self.pick, "templates"), &text, empty, &|r, sel, w| {
+        draw_list(f, area, th, (&self.pick, "templates"), self.text(), empty, &|r, sel, w| {
             self.line(r, sel, w, th)
         });
     }

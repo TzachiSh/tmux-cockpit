@@ -129,6 +129,11 @@ fn panel(args: &[String]) {
             out::err_line(format_args!("cockpit-tui: cannot keep the hidden panel: {e}"));
             std::process::exit(1);
         }
+        if let Some(w) = action::work(&a)
+            && let Err(e) = action::write_text(std::path::Path::new(&f), &w.text())
+        {
+            out::err_line(format_args!("cockpit-tui: the hidden panel is kept with no text beside it: {e}"));
+        }
         return;
     }
     // borrowed, as the view's body is read below for the .back file

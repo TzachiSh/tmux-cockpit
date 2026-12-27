@@ -238,7 +238,8 @@ text of a template.
   listed is kept, and the list is read again.
 - A file that cannot be read is listed as `cannot be read` and says why: broken
   JSON, a field the panel does not know, or more than 100 places. `^X` can delete
-  it too, but never a link, a folder or a file over the size limit.
+  it too, but never a link, a folder, a file over the size limit, one that is not
+  UTF-8 text or one you may not read.
 
 **A form that is not saved is kept (#2970)** when the panel closes: on `^C`, a popup
 closed from outside, a terminal that hangs up, or `^Z`. The next panel on that pane
@@ -1057,8 +1058,8 @@ In tablet mode:
   it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
 - **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
-  a fixed height: Home on a Claude Code pane (6 tiles) needs 24 rows, so a
-  80x24 popup gets tall tiles and a 40x20 phone in portrait does not.
+  a fixed height: Home on a Claude Code pane (7 tiles) needs 27 rows, so an
+  80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
   typed, type, model, explore, hide, keys, home), wrapped to more rows when narrow. Ranges and
@@ -1221,7 +1222,8 @@ question open leave it out.
   than 24 h`), and the wrapper also deletes any older than a day. A hidden
   panel whose pane is gone is deleted the next time the panel opens on any
   pane of that server, which says `dropped a hidden panel whose pane is gone`
-  or counts them. A corrupt file is refused whole, with the reason in the same note.
+  or counts them. A corrupt file is refused whole, with the reason in the same note. What it
+  held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
 - **Too much to keep** (over 1 MiB): `^Z` says so and the panel stays open.
 
 **The state file.** The binary writes `$COCKPIT_ACTION.state` and no action
@@ -1258,8 +1260,8 @@ known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
 requires (#936, #1886). A form is refused when the template's name or a place's name is not
-one that can be typed, when a value is not in the text or is there twice, when it has more than 100
-values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
+one that can be typed, when a place is not in the text, when a value is there twice, when it has more
+than 100 values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
 nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 
