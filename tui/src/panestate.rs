@@ -19,7 +19,7 @@
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::{all_digits, left_behind};
-use crate::data::{HELD, Launch, NOT_POPUP, PANE_PID, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{HELD, Launch, NOT_OWN, PANE_PID, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -51,8 +51,8 @@ impl State {
 /// The most characters of an ask `@panestate_msg` keeps.
 const ASK_MAX: usize = 120;
 
-/// Whether a pane is an agent, for each walk below: not cockpit's own popup (#1248), and its
-/// command in `@cockpit_agents_glob`. `%NP%` is [`NOT_POPUP`].
+/// Whether a pane is an agent, for each walk below: not cockpit's own (#1248), and its
+/// command in `@cockpit_agents_glob`. `%NP%` is [`NOT_OWN`].
 const AGENT: &str = "#{?%NP%,#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},0}";
 /// Whether a pane's needs-input counts: an agent's, or a claude's its hooks named behind any other
 /// program (#3036), as the bar's `@cockpit_pstate` shows it.
@@ -81,8 +81,8 @@ const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
 
 /// The eight formats by name, in the order the stamp reads them.
 fn formats() -> [(&'static str, String); 8] {
-    let agent = AGENT.replace("%NP%", NOT_POPUP);
-    let asks = ASKS.replace("%NP%", NOT_POPUP);
+    let agent = AGENT.replace("%NP%", NOT_OWN);
+    let asks = ASKS.replace("%NP%", NOT_OWN);
     let own = format!("#{{?{agent},#{{!:#{{E:@cockpit_lent}}}},0}}");
     let a = |t: &str| t.replace("%A%", &agent).replace("%Q%", &asks).replace("%O%", &own);
     let fleet = FLEET.replace("%NR%", &a(NR)).replace("%NS%", &a(NS));
@@ -155,7 +155,7 @@ fn put(t: &str, scope: &str, opt: &str, name: &str, num: bool) -> String {
 
 /// Text escaped for tmux's double quotes, which hold the guarded call's body: a backslash, a
 /// double quote and a dollar sign each get a backslash. A format holds a double quote
-/// ([`NOT_POPUP`]).
+/// ([`NOT_OWN`]).
 fn quoted(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$")
 }

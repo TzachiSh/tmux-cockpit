@@ -1,5 +1,5 @@
 //! `cockpit-tui panes <name>[,<name>...]` (#2718): the one pane listing, [`data::pane_listing`],
-//! for the scripts. Cockpit's own popups are left out, and a listing tmux's format time limit cut
+//! for the scripts. Cockpit's own panes are left out, and a listing tmux's format time limit cut
 //! is read again, so a script never takes a cut listing for fewer panes. Each name is a field the verb
 //! knows, never a tmux format. tmux-jump asks `id,state,review`, lib/writes.sh's writes_elsewhere
 //! `id,session,runs`, the board's kill `id`, the board's resume `id,made` and agent-state's

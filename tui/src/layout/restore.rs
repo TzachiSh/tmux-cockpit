@@ -1213,7 +1213,7 @@ fn late_line(e: WriteError, find: Find) -> String {
     format!("{e}, so {what} may be there: look before you restore again")
 }
 
-/// Each pane of `session` but cockpit's popups, for [`make`]: [`crate::data::pane_listing_by`]
+/// Each pane of `session` but cockpit's own, for [`make`]: [`crate::data::pane_listing_by`]
 /// of `list-panes -s`, through the world, read again while tmux cuts it, each cut a line in the
 /// log labelled `restore panes` (#2699); a row in no known shape
 /// is [`Reread::Bad`]. `-s` lists each pane of the session once, where `-a` lists a

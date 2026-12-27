@@ -206,13 +206,11 @@ cockpit_saves_key() {
 
 # Cockpit's own popups (#1248). tmux next-3.9 makes display-popup a modal floating pane, so a
 # list-panes or a #{P:} walk sees it. Every cockpit popup's command starts with the mark, a
-# shell assignment its program never reads, and the scans skip a modal pane started so: a
-# user's own modal pane still counts. tmux keeps the command whole as the pane's argv, and
+# shell assignment its program never reads, and the scans skip a pane started so: a
+# user's own modal or floating pane still counts. tmux keeps the command whole as the pane's argv, and
 # #{pane_start_command} prints it through args_escape, which double-quotes any string with a
 # space: so the mark reads back as `"COCKPIT_POPUP=1 ` at the start, whatever follows. The
-# flag is read as true or false, never as empty: tmux 3.8 already prints 0 or 1 for it. The
-# test is the board's alone (tui/src/data.rs NOT_POPUP), and a script takes the panes through
-# cockpit-tui panes (#2718). popup_cmd writes the mark.
+# test is @cockpit_own (lib/statusbar.conf). popup_cmd writes the mark.
 COCKPIT_POPUP_MARK='COCKPIT_POPUP=1 '
 
 # Words for a shell (#1467): each through shq, joined by blanks. tmux runs a window's and a
