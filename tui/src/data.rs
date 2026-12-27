@@ -1175,8 +1175,8 @@ pub struct Pane {
     /// [`transcript::open_ask`] names); `None` when none is open or the transcript is not read.
     /// The ask popup opens from it and closes when it goes or another takes its place
     pub ask: Option<crate::ask::model::Ask>,
-    /// #2976: an agent other than Claude Code is in front ([`other_in_front`]), so what a claude's
-    /// hooks left on the pane is not shown as this agent's
+    /// #2976: a program other than a shell and the claude is in front ([`other_in_front`]), so what
+    /// that claude's hooks left on the pane is not shown as this one's
     pub other: bool,
 }
 
@@ -2830,7 +2830,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     let listed = agents_listed();
     // The name is a fast path that skips the `ps` fork; the tree decides.
     let by_cmd = agentish(f[Field::Cmd.i()]);
-    let ended_now = || claude_ended(f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]);
+    let ended_now = || agents::claude_ended(f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]);
     // #3009: docker's claude is no process of the pane's tree, so its command there stands for it
     let mut in_tree = || {
         lineage(f[Field::Pid.i()], procs_t).iter().any(|(_, c)| agentish(c)) || agents::sandboxed(f[Field::ClaudePid.i()]) && !ended_now()
@@ -3644,35 +3644,13 @@ fn other_in_front(f: &[&str]) -> bool {
     }
     // a claude may change its name to its version
     let same = stored == cmd || agentid::claude_cmd(stored) && agentid::claude_cmd(cmd);
-    let behind =
-        || agents::split_key(named).is_some_and(|(pid, _)| !agents::mark_gone(&agents::proc_root(), named) && in_front(pid) == Some(false));
-    !stored.is_empty() && !same || !agentid::claude_cmd(cmd) && behind()
-}
-
-/// #3009: whether the claude that `mark`, a pane's `@cockpit_claude_pid`, names has ended:
-/// [`agents::mark_gone`]. One in a sandbox has no process here to ask for, so it has ended when
-/// nothing in the tree of the pane's process `pane_pid` but a shell someone types in goes by
-/// `stored`, its `@cockpit_agent_cmd`. False when the tree cannot be read.
-pub(crate) fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
-    let root = agents::proc_root();
-    if !agents::sandboxed(mark) {
-        return agents::mark_gone(&root, mark);
-    }
-    let runs = |p: &String| tmux_name(&root, p).is_some_and(|n| n == stored && !(p == pane_pid && is_shell(&n) && takes_lines(p)));
-    !stored.is_empty() && proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
-}
-
-/// The name tmux gives a pane by process `pid`: the first argument, without its folder and leading
-/// dashes, up to a space (tmux 3.8, osdep-linux.c and names.c, `parse_window_name`).
-fn tmux_name(root: &std::path::Path, pid: &str) -> Option<String> {
-    let c = std::fs::read(root.join(pid).join("cmdline")).ok()?;
-    let first = String::from_utf8_lossy(c.split(|b| *b == 0).next()?).into_owned();
-    let word = first.trim_start_matches([' ', '-']).split(' ').next()?;
-    Some(if word.starts_with('/') {
-        word.rsplit('/').next()?.into()
-    } else {
-        word.into()
-    })
+    let behind = || {
+        let ended = agents::claude_ended(named, stored, f[Field::Pid.i()]);
+        agents::split_key(named).is_some_and(|(pid, _)| !ended && in_front(pid) == Some(false))
+    };
+    // a sandbox's claude with none saved is run by an agent the hook knew by name
+    let saved = !stored.is_empty() || agents::sandboxed(named);
+    saved && !same || !agentid::claude_cmd(cmd) && behind()
 }
 
 /// The agents cockpit knows by name, `a|b|c`, which cockpit.tmux reads from the same file. The
@@ -4053,41 +4031,27 @@ fn launch_by(me: &str, read: impl Fn(&str, &str) -> Option<Vec<u8>>) -> Launch {
             .ok_or_else(|| format!("cannot read the parent of process {pid}"))?;
         Ok((p != "0" && p != "1").then(|| p.to_string()))
     };
-    let claude = |pid: &str| -> Result<bool, String> {
-        let c = read(pid, "comm").ok_or_else(|| format!("cannot read the name of process {pid}"))?;
-        Ok(agentid::claude_cmd(String::from_utf8_lossy(&c).trim_end_matches('\n')))
-    };
-    let above = |from: &str| -> Result<Option<String>, String> {
+    let above = |from: &str, is: fn(&str) -> bool| -> Result<Option<String>, String> {
         let mut pid = from.to_string();
         for _ in 0..64 {
             let Some(p) = parent(&pid)? else {
                 return Ok(None);
             };
-            if claude(&p)? {
+            let c = read(&p, "comm").ok_or_else(|| format!("cannot read the name of process {p}"))?;
+            if is(String::from_utf8_lossy(&c).trim_end_matches('\n')) {
                 return Ok(Some(p));
             }
             pid = p;
         }
         Ok(None)
     };
-    // #3009: a process that cannot be read here is no agent, as a sudo's under hidepid=2: the
-    // claude below it is the pane's all the same
-    let run_by_agent = |from: &str| {
-        let mut pid = from.to_string();
-        for _ in 0..64 {
-            let Ok(Some(p)) = parent(&pid) else { return false };
-            if read(&p, "comm").is_some_and(|c| other_agent(String::from_utf8_lossy(&c).trim_end_matches('\n'))) {
-                return true;
-            }
-            pid = p;
-        }
-        false
-    };
     let walk = || -> Result<Launch, String> {
-        let Some(c) = above(me)? else {
+        let Some(c) = above(me, agentid::claude_cmd)? else {
             return Ok(Launch::NoClaude);
         };
-        if run_by_agent(&c) {
+        // #3009: past a process that cannot be read here no agent is seen, as a sudo's under
+        // hidepid=2: the claude below it is the pane's all the same
+        if matches!(above(&c, other_agent), Ok(Some(_))) {
             return Ok(Launch::Nested);
         }
         let env = read(&c, "environ")
@@ -4096,7 +4060,11 @@ fn launch_by(me: &str, read: impl Fn(&str, &str) -> Option<Vec<u8>>) -> Launch {
         if !env.split(|&b| b == 0).any(|v| v == CHILD_SESSION.as_bytes()) {
             return Ok(Launch::Top);
         }
-        Ok(if above(&c)?.is_some() { Launch::Nested } else { Launch::Top })
+        Ok(if above(&c, agentid::claude_cmd)?.is_some() {
+            Launch::Nested
+        } else {
+            Launch::Top
+        })
     };
     walk().unwrap_or_else(Launch::Unread)
 }
@@ -4152,8 +4120,8 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     // #3009: the session a claude left to another agent. One only stopped behind it reads its
     // messages when it is back.
     let named = f[Field::ClaudePid.i()];
-    let lent =
-        pane.as_ref().is_some_and(|p| p.other) && (named.is_empty() || claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
+    let lent = pane.as_ref().is_some_and(|p| p.other)
+        && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
     let label = row_label(f, pane.as_ref(), agents_read()).ok();
     let dir = pane
         .and_then(|p| agent_work(p, f, roots))
@@ -4624,10 +4592,12 @@ pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Result<bool, &'static s
 /// terminal's foreground group, read off its stat as [`fg_job`] reads a pane's. Not so for a
 /// claude stopped with ^Z or put in the background with a shell in front, nor for one that opened
 /// a program of its own there, as an editor: text pasted then would go to that program.
-/// `None` when its stat cannot be read.
+/// `None` when its stat cannot be read, and for a claude with no terminal of its own, as under
+/// setsid or `bwrap --new-session`, whose foreground group reads -1 (#3009).
 pub(crate) fn in_front(pid: &str) -> Option<bool> {
     let stat = std::fs::read_to_string(agents::proc_root().join(pid).join("stat")).ok()?;
-    Some(agents::stat_field(&stat, 2)? == agents::stat_field(&stat, 5)?)
+    let front = agents::stat_field(&stat, 5).filter(|g| *g != "-1")?;
+    Some(agents::stat_field(&stat, 2)? == front)
 }
 
 /// #2671: what reads a pane again right before it writes ([`unchanged`]), for the words of its

@@ -18,10 +18,9 @@
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
-use crate::data::agents::{all_digits, mark_gone, proc_root};
+use crate::data::agents::{all_digits, claude_ended, proc_root};
 use crate::data::{
-    GLOB_FIELD, HELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, claude_ended, no_agent, runs_agent, tmux_said, tmux_set,
-    tmux_write_said,
+    GLOB_FIELD, HELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said,
 };
 use crate::out;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -1263,13 +1262,17 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     }
     let mut rs = Vec::new();
     if other {
-        let row = tmux_said(&["display-message", "-p", "-t", pane, "#{pane_pid} #{@cockpit_claude_pid}"])
-            .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
-        let root = proc_root();
-        if let Some((_, mark)) = row
-            .trim_end()
-            .split_once(' ')
-            .filter(|(pid, mark)| root.join(pid).exists() && mark_gone(&root, mark))
+        let row = tmux_said(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_pid} #{@cockpit_claude_pid} #{@cockpit_agent_cmd}",
+        ])
+        .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
+        if let [pid, mark, stored] = row.trim_end_matches('\n').splitn(3, ' ').collect::<Vec<_>>()[..]
+            && proc_root().join(pid).exists()
+            && claude_ended(mark, stored, pid)
         {
             rs.push(Req::Left(mark.into()));
         }

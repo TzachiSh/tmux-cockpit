@@ -32,11 +32,9 @@ const US: &str = "\x1f";
 /// [`GLOB_FIELD`] prints 1 or 0, the view mark is 1 (`panestate::view_part`), the foreground mark a
 /// time (`panestate::own_part`), the job's id [`spaced`](crate::pick::spaced) and its state a
 /// word (`Tick::apply`), @panestate a state word (`panestate::poll_call`), the slot a pid (`claim`
-/// in tui/src/poll.rs), and the claude's mark `<digits>:<digits>`: its one writer,
-/// tui/src/hook/session.rs:206, sets what `claude_of` (:43) gives, `agents::proc_mark`
-/// (tui/src/data/agents.rs:231), which `start_of` makes only from a pid of digits (:195) and a
-/// start time of digits (:205). `agents::mark_gone` (tui/src/data/agents.rs:218-220) already reads
-/// a mark that is not `pid:start` as no news.
+/// in tui/src/poll.rs), and the claude's mark `<digits>:<digits>`, with
+/// `sandbox:` before it for one in a sandbox: its one writer, tui/src/hook/session.rs, sets what
+/// `agents::hook_mark` gives. `agents::claude_ended` reads any other mark as no news.
 fn pane_fmt(slot: &str) -> String {
     let owner = format!("#{{{slot}}}");
     [

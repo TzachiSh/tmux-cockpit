@@ -177,11 +177,10 @@ fn read_start(root: &Path, pid: &str) -> std::io::Result<Option<String>> {
 /// under `root` is not there (NotFound, or ESRCH from a process that exits during the read), or
 /// it reads another start time, as for a pid the kernel handed on. Any other read error, as from
 /// a proc mounted with hidepid=1 (another user's stat refused) or out of file descriptors, a stat
-/// with no start time, and a mark that is not `pid:start` say nothing of it: false. A claude in
-/// a sandbox has a mark this reads no pid from ([`hook_mark`]), so [`crate::data::claude_ended`]
-/// asks its pane's tree. One read is wrong for a claude that still runs: with hidepid=2 another
+/// with no start time, and a mark that is not `pid:start` say nothing of it: false. Only
+/// [`claude_ended`] asks it. One read is wrong for a claude that still runs: with hidepid=2 another
 /// user's pid is not there, so it reads as gone.
-pub fn mark_gone(root: &Path, mark: &str) -> bool {
+fn mark_gone(root: &Path, mark: &str) -> bool {
     let Some((pid, start)) = split_key(mark) else {
         return false;
     };
@@ -189,6 +188,36 @@ pub fn mark_gone(root: &Path, mark: &str) -> bool {
         Ok(read) => read.is_some_and(|s| s != start),
         Err(e) => proc_ended(&e),
     }
+}
+
+/// #3009: whether the claude that `mark`, a pane's `@cockpit_claude_pid`, names has ended: the one
+/// test every reader asks. One the host can see has when its process is gone ([`mark_gone`]). One in
+/// a sandbox has no process here to ask for, so it has when nothing in the tree of the pane's
+/// process `pane_pid` but a shell someone types in goes by `stored`, its `@cockpit_agent_cmd`, or,
+/// with none saved, when nothing but that shell runs there. False when the tree cannot be read.
+pub fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
+    let root = proc_root();
+    if !sandboxed(mark) {
+        return mark_gone(&root, mark);
+    }
+    let its = |n: &str| if stored.is_empty() { !n.is_empty() } else { n == stored };
+    let runs = |p: &String| {
+        tmux_name(&root, p).is_some_and(|n| its(&n) && !(p == pane_pid && crate::panel::capture::is_shell(&n) && super::takes_lines(p)))
+    };
+    super::proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
+}
+
+/// The name tmux gives a pane by process `pid`: the first argument, without its folder and leading
+/// dashes, up to a space (tmux 3.8, osdep-linux.c and names.c, `parse_window_name`).
+fn tmux_name(root: &Path, pid: &str) -> Option<String> {
+    let c = std::fs::read(root.join(pid).join("cmdline")).ok()?;
+    let first = String::from_utf8_lossy(c.split(|b| *b == 0).next()?).into_owned();
+    let word = first.trim_start_matches([' ', '-']).split(' ').next()?;
+    Some(if word.starts_with('/') {
+        word.rsplit('/').next()?.into()
+    } else {
+        word.into()
+    })
 }
 
 /// #2711, #2838: a read under a process's /proc folder failed because the process is not there:
