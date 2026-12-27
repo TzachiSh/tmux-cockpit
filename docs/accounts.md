@@ -420,16 +420,15 @@ failed.
 
 ### A claude that `m`, `R` and a save leave
 
-`m` without the account mod, auto mode and `R` end a claude and start another, so they act only on the one that its hooks
-named in `@cockpit_claude_pid`, while it runs and is in front of its terminal (#3009). Each refusal says
-what to do.
+`m` and `R` act only on the claude that its hooks named in `@cockpit_claude_pid`, while it runs and is
+in front of its terminal (#3009). Each refusal says what to do.
 
 | the claude | `m` and `R` | a layout save |
 |---|---|---|
 | no hook named it: its hooks are off, or it is a Claude Code before 2.1.214, which gives them no `CLAUDE_PID` | refuse: send it a prompt first, or close it and start it again by hand | keeps no session |
 | the named one ended, and an older one in the same shell is back in front | refuse: send the one in front a prompt first, which names it | keeps no session |
 | another program is in front of it, as an editor it opened, or another claude after `^Z` | refuse: close that program first, as a restart would end it too | keeps the session |
-| it runs in a sandbox | `R` and auto mode refuse: close it and start it again by hand. `m` restarts it outside the sandbox | keeps the session, and the restore says `without its sandbox` |
+| it runs in a sandbox | `R` and auto mode refuse: close it and start it again by hand. `m` without the account mod restarts it outside the sandbox | keeps the session, and the restore says `without its sandbox` |
 
 A Claude Code before 2.1.214 has no name after a prompt either, so there only the start by hand helps.
 
