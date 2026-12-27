@@ -351,6 +351,9 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         ))
         .into());
     }
+    if data::agents::split_key(&claude).is_none_or(|(pid, _)| data::agents::apart(pid, &p.pid)) {
+        return Err(refused(data::agents::APART).into());
+    }
     data::alone(&p.pid).map_err(|why| refused(&why))?;
     let by = Asker::Person { yes };
     let doubt = match p.busy(by) {

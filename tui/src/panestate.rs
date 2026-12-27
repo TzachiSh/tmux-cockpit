@@ -19,7 +19,7 @@
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::{all_digits, left_behind};
-use crate::data::{HELD, Launch, NOT_POPUP, PANE_PID, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{HELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -1262,7 +1262,7 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     }
     let mut rs = Vec::new();
     if other {
-        let row = tmux_said(&["display-message", "-p", "-t", pane, &format!("{PANE_PID} {NAMED}")])
+        let row = tmux_said(&["display-message", "-p", "-t", pane, NAMED])
             .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
         if let Some(r) = named(row.trim_end_matches('\n')).filter(|r| left_behind(*r)) {
             rs.push(Req::Left(r[2].into()));
@@ -1514,11 +1514,11 @@ fn window_format(seq: Option<&str>) -> String {
     }
 }
 
-/// What [`left_behind`] asks of a pane, for one tmux read after its [`PANE_PID`]. The server's pid ends it, so a row that
+/// What [`left_behind`] asks of a pane, for one tmux read. The server's pid ends it, so a row that
 /// tmux's format time limit cut has none, and [`named`] gives nothing that [`left_behind`] takes.
-const NAMED: &str = "#{@cockpit_claude_pid} #{@cockpit_agent_cmd} #{pid}";
+const NAMED: &str = "#{pane_pid} #{@cockpit_claude_pid} #{@cockpit_agent_cmd} #{pid}";
 
-/// [`PANE_PID`] and [`NAMED`]'s answer in [`left_behind`]'s order.
+/// [`NAMED`]'s answer in [`left_behind`]'s order.
 fn named(row: &str) -> Option<[&str; 4]> {
     let (row, server) = row.rsplit_once(' ')?;
     let mut f = row.splitn(3, ' ');
@@ -1575,7 +1575,7 @@ pub fn heal() -> Vec<String> {
     // out of this list and the next heal sends its call. A row cut short sends nothing ([`NAMED`]), and the call's
     // guard clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
     let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
-    let row = format!("#{{pane_id}} {PANE_PID} {NAMED}");
+    let row = format!("#{{pane_id}} {NAMED}");
     let l = match tmux_said(&["list-panes", "-a", "-f", marked, "-F", &row]) {
         Ok(l) => l,
         Err(e) => return vec![format!("tmux refused a call: list-panes: {e}")],

@@ -418,7 +418,7 @@ as Volta's is, gives way to the claude it started and waits for, once a hook has
 (#2984). Its mod may write the mark before that, and the mod's way is taken once a hook has named it. A bare `loaded`, as marks were written before #2290, names no claude,
 and its pane restarts at a switch by hand, and auto mode leaves it. With no `CLAUDE_PID`, as under a Claude Code that gives
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
-`CLAUDE_PID is not set, so loaded was not written`, and the mod says it as it says a write that
+`CLAUDE_PID is not set, or names no claude that /proc shows above this process, so loaded was not written`, and the mod says it as it says a write that
 failed.
 
 ### An account's setup-token
@@ -544,6 +544,13 @@ and looks again at the pane's next turn end or the account's next closing edge. 
 tile reads `spent · m switches` there too, though `m` refuses until you close the other agent. A move
 through the account mod ends nothing, so it goes on, and an agent that the claude runs itself does not
 count.
+
+Auto mode restarts no claude in a sandbox, as the new one would start outside it (#3037). A claude is in
+one when its pid, mount, user or network namespace is not the tmux server's, or cannot be read. The log
+says `its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it
+outside`. A claude that an FHS wrapper, distrobox or a package's own bwrap starts counts too, and so does
+each one under a tmux installed setgid. Close such a claude and start it again by hand. `m` without the
+account mod restarts it outside the sandbox.
 
 Auto mode also leaves a claude whose account mod runs but whose `loaded` mark is not on the pane, as
 when its write failed or is late (#2975). The mod writes the mark again at that claude's next model
