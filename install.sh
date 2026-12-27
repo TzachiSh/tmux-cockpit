@@ -91,6 +91,21 @@ row() {                       # row <ok|skip|warn|fail> <what> <found> [fix]
     printf '[%s] %-14s %-24s %s\n' "$m" "$2" "$3" "${4:-}"
 }
 
+# ask_tmux <tmux args...>: the doctor's one way to read the running server, REPLY the answer. A
+# server that hangs holds it RUNNING_BOUND seconds and is not asked again. On a failure NO_SRV is
+# what the row says.
+NO_SRV='no tmux server'
+ask_tmux() {
+    [ "$NO_SRV" = 'no tmux server' ] || return 1
+    bound_tmux "$RUNNING_BOUND" "$@"
+    case $? in
+        0) return 0 ;;
+        124) NO_SRV="the tmux server gave no answer in $RUNNING_BOUND s" ;;
+        125) NO_SRV="the tmux server was not asked: $BOUND_MISS" ;;
+    esac
+    return 1
+}
+
 # hooks_row <row> <fix's prefix>: the row for the settings.json claude_hooks_read (lib/claudedir.sh)
 # has just read, from its ch_ globals: <row> is hooks for Claude Code's config dir and
 # hooks/<name> for an account's folder (#2062), whose fix starts with <prefix>,
@@ -166,15 +181,18 @@ if [ "$check" -eq 1 ]; then
 
     # Graded as cockpit.tmux grades it, the server that runs: next-3.9 is 3.9, a bare word
     # (master) is ok. With a good tmux installed, an old server needs only the restart.
-    running_tmux; v=$REPLY
+    w=$(tmux -V 2>/dev/null); w=${w#tmux }
+    running_tmux; tmux_rc=$?
+    v=$REPLY; [ "$tmux_rc" != 2 ] || v=$w
     tmux_old=0
     vnum_ge "$v" 3.8 || tmux_old=1
-    w=$(tmux -V 2>/dev/null); w=${w#tmux }
     fix='bootstrap.sh builds tmux 3.8a'
     if [ "$v" != "$w" ] && vnum_ge "$w" 3.8a; then
-        fix="the running server is $v and the installed tmux is $w: save the layout, then restart tmux, which ends its sessions"
+        fix="the running server is $v and the installed tmux is $w: save the layout with tm --save, then restart tmux, which ends its sessions"
     fi
     if [ -z "$w" ]; then row fail tmux 'not found' "$fix"
+    elif [ "$tmux_rc" = 1 ]; then
+        row warn tmux "$RUNNING_WHY" 'its version is not known: run install.sh --check again once it answers'
     elif [ "$tmux_old" = 1 ]; then row fail tmux "$v" "$fix"
     elif ! vnum_ge "$v" 3.8a; then
         row warn tmux "$v" "a pane that ends while its menu is open can crash tmux 3.8, with every session; $fix"
@@ -205,7 +223,7 @@ if [ "$check" -eq 1 ]; then
 
     # revdiff runs under the server's PATH, not this shell's: a distro copy can
     # answer there while a fetched one wins here.
-    fp=$(tmux show-environment -g PATH 2>/dev/null); fp=${fp#PATH=}
+    fp=''; ask_tmux show-environment -g PATH && fp=${REPLY#PATH=}
 
     # Required: `r` on a board row spawns it. Same server-PATH rule. A go install
     # build prints "unknown": present, version unverifiable, so a warn.
@@ -506,9 +524,9 @@ set*\ @catppuccin_window_current_text\ *)
     fi
 
     if [ -z "${TMUX:-}" ]; then row skip truecolor 'run inside tmux to check'
+    elif ! ask_tmux display-message -p '#{client_termfeatures}'; then row skip truecolor "$NO_SRV"
     else
-        tf=$(tmux display-message -p '#{client_termfeatures}' 2>/dev/null)
-        case ",$tf," in
+        case ",$REPLY," in
             *,RGB,*) row ok truecolor 'RGB advertised' ;;
             *) row warn truecolor 'no RGB' \
                    'set terminal-features ...:RGB, see examples/full.tmux.conf' ;;
@@ -517,20 +535,19 @@ set*\ @catppuccin_window_current_text\ *)
 
     # -q: a server without the option, tmux master since 34cd5da4 (#1248), prints nothing and
     # exits 0; only a failed connection fails the call.
-    if ! pb=$(tmux show -gqv popup-border-lines 2>/dev/null); then
-        row skip popup-border 'no tmux server'
-    elif [ -z "$pb" ]; then row skip popup-border 'no popup-border-lines in this tmux'
-    elif [ "$pb" = single ]; then
+    if ! ask_tmux show -gqv popup-border-lines; then row skip popup-border "$NO_SRV"
+    elif [ -z "$REPLY" ]; then row skip popup-border 'no popup-border-lines in this tmux'
+    elif [ "$REPLY" = single ]; then
         row warn popup-border single 'set -g popup-border-lines rounded'
-    else row ok popup-border "$pb"
+    else row ok popup-border "$REPLY"
     fi
 
     # Continuum restores resurrect's save as a server starts, before `tm -r` can restore
     # cockpit's own, which then finds those windows already there. Resurrect's own restore would
     # make the same windows. Cockpit saves and restores the layout itself, so the fix for both
     # drops the two plugins (#1691).
-    if ! rstate=$(resurrect_state); then row skip resurrect 'no tmux server'
-    elif [ "$rstate" = continuum ]; then row warn resurrect '@continuum-restore on' "$RESURRECT_FIX"
+    if ! ask_tmux show-options -g; then row skip resurrect "$NO_SRV"
+    elif rstate=$(resurrect_state "$REPLY"); [ "$rstate" = continuum ]; then row warn resurrect '@continuum-restore on' "$RESURRECT_FIX"
     elif [ "$rstate" = resurrect ]; then row warn resurrect 'tmux-resurrect loaded' "$RESURRECT_FIX"
     else row ok resurrect 'not loaded'
     fi
@@ -543,8 +560,8 @@ set*\ @catppuccin_window_current_text\ *)
     # popup-border's: only a failed connection fails.
     pfix='docs/reference/states.md, "Agent view and background jobs", says what it means'
     pfix="$pfix and what clears it"
-    if ! perr=$(tmux show -gqv @cockpit_poll_err 2>/dev/null); then row skip poller 'no tmux server'
-    elif [ -n "$perr" ]; then row warn poller "$perr" "$pfix"
+    if ! ask_tmux show -gqv @cockpit_poll_err; then row skip poller "$NO_SRV"
+    elif [ -n "$REPLY" ]; then row warn poller "$REPLY" "$pfix"
     else row ok poller 'no error'
     fi
 
@@ -571,8 +588,9 @@ set*\ @catppuccin_window_current_text\ *)
             *) row warn layout-save "${lsave#cockpit-tui: layout: }" 'tm --save writes a new record or says why' ;;
         esac
     else
-        lrow=ok lfix='' lival=$(tmux show -gqv @cockpit_layout_interval 2>/dev/null)
-        if [ "$(tmux show -gqv @cockpit_bg_poll 2>/dev/null)" = off ]; then
+        ask_tmux show -gqv @cockpit_layout_interval
+        lrow=ok lfix='' lival=$REPLY
+        if ask_tmux show -gqv @cockpit_bg_poll && [ "$REPLY" = off ]; then
             lfix='only event and exit saves run: @cockpit_bg_poll is off'
         else
             lival=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" layout every "$lival" 2>&1)

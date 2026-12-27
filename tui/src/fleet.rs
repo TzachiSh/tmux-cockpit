@@ -2217,7 +2217,7 @@ fn setup_token(name: &str, dir: &str, email: Option<&str>) {
     use std::sync::atomic::Ordering::SeqCst;
     let later = || {
         crate::out::line(format_args!(
-            "no setup-token kept; run cockpit-tui accounts token {name} later to keep one"
+            "no setup-token kept; run \"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts token {name} later to keep one"
         ))
     };
     crate::out::print(format_args!(

@@ -67,6 +67,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 # shellcheck source=scripts/lib/vnum.sh
 . "$DIR/scripts/lib/vnum.sh" || exit 1
+# shellcheck source=scripts/lib/bound.sh
+. "$DIR/scripts/lib/bound.sh" || exit 1
 # shellcheck source=scripts/lib/confline.sh
 . "$DIR/scripts/lib/confline.sh" || exit 1
 # shellcheck source=scripts/lib/tmpdir.sh
@@ -491,14 +493,26 @@ if [ "${#failed[@]}" -gt 0 ] && [ -n "${failed[0]:-}" ]; then
     exit 1
 fi
 
-running_tmux; v=$(tmux -V 2>/dev/null)
-if ! vnum_ge "$REPLY" "$TMUX_BUILD" && vnum_ge "${v#tmux }" "$TMUX_BUILD"; then
-    printf '\nNext: the tmux server that runs is still %s. A restart ends all its sessions, so save\n' "$REPLY"
-    printf 'the layout first: tm --save. Go on only when it printed the name of a save and no error.\n'
-    printf 'Then run tmux kill-server and start tmux.\n'
-    printf 'Then press prefix + I to let tpm fetch anything new.\n'
-else
-    printf '\nNext: start tmux, then press prefix + I to let tpm fetch anything new.\n'
+# The tmux just built is not the one this shell runs while another folder comes first on PATH.
+v=$(tmux -V 2>/dev/null); v=${v#tmux }
+new=$("$HOME/.local/bin/tmux" -V 2>/dev/null); new=${new#tmux }
+printf '\nNext:\n'
+if [ -n "$new" ] && vnum_ge "$new" "$TMUX_BUILD" && { [ -z "$v" ] || ! vnum_ge "$v" "$TMUX_BUILD"; }; then
+    printf '  - tmux %s is in ~/.local/bin, but this shell finds %s. Put ~/.local/bin first on PATH, with\n' \
+        "$new" "${v:-no tmux}"
+    # shellcheck disable=SC2016  # the line to copy
+    printf '    export PATH="$HOME/.local/bin:$PATH" in your shell startup file, and open a new shell.\n'
+    v=$new
 fi
+running_tmux; rc=$?
+if [ "$rc" = 1 ]; then
+    printf '  - The version of the tmux server that runs is not known: %s.\n' "$RUNNING_WHY"
+    printf '    Run ./bootstrap.sh --check once it answers.\n'
+elif [ "$rc" = 0 ] && ! vnum_ge "$REPLY" "$TMUX_BUILD" && [ -n "$v" ] && vnum_ge "$v" "$TMUX_BUILD"; then
+    printf '  - The tmux server that runs is still %s. A restart ends all its sessions, so save the\n' "$REPLY"
+    printf '    layout first: tm --save. Go on only when it printed the name of a save and no error.\n'
+    printf '    Then run tmux kill-server.\n'
+fi
+printf '  - Start tmux, then press prefix + I to let tpm fetch anything new.\n'
 printf 'Icons are drawn by YOUR terminal font -- if you see boxes, install a\n'
 printf 'Nerd Font and select it in the terminal, not on this machine.\n'
