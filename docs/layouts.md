@@ -726,8 +726,8 @@ on top.
   ([tm and layout saves](#tm-and-layout-saves)).
   `layout list` and the saves picker list every save, the `exit` ones too.
 - **One tmux per save.** tmux 3.8 writes `#{window_layout}` as JSON (`{"V":2,...}`): a save is for
-  the tmux that wrote it. A floating pane of cockpit's own is taken out of that text, as it is out of
-  the pane list. When it was the active pane, the pane active before it is saved as the active one
+  the tmux that wrote it. A pane of cockpit's own, such as the open panel, is taken out of that text, as it is
+  out of the pane list, and its space goes to the pane beside it. When it was the active pane, the pane active before it is saved as the active one
   (#3062).
 - **One schema.** A save holds `schema_version` 4 (1 had no `auto_name`, 2 no `dir`, 3 no
   `args`, `args_fault` or `left_out` in a Claude pane's `run`). A save of another schema
