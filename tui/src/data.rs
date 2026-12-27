@@ -3348,6 +3348,9 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
     found.unwrap_or(TreeClaude::None)
 }
 
+/// #2969: why no act takes a [`TreeClaude::Guess`].
+const NONE_IN_FRONT: &str = "several agents run in it and none is in front";
+
 /// #2969: how many times [`front_of`] reads the foreground group before it cannot tell.
 const FRONT_READS: usize = 3;
 
@@ -3398,7 +3401,7 @@ fn front_of(pane_pid: &str, procs: &[(String, String)], agents: &[(&str, Vec<Str
 pub(crate) fn claude_proc(pane_pid: &str) -> Result<String, &'static str> {
     match tree_claude(pane_pid, &mut None) {
         TreeClaude::One(pid) => agents::proc_mark(&agents::proc_root(), &pid).ok_or("its claude process cannot be read"),
-        TreeClaude::Guess(_) => Err("several agents run in it and none is in front"),
+        TreeClaude::Guess(_) => Err(NONE_IN_FRONT),
         TreeClaude::None => Err("no claude process of its own can be read in it"),
         TreeClaude::CannotTell(why) => Err(why),
     }
@@ -4149,7 +4152,7 @@ pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
 /// #2875: whether the claude in the tree of pane process `pane_pid`, as [`claude_proc`] reads it
 /// from `/proc` (its pid and start time), is `named`, the claude its hooks named in
 /// `@cockpit_claude_pid`: the one test of a pane running the claude its hooks named, for
-/// `resume restart`, `accounts switch` and the panel's send. `Err` as [`claude_proc`].
+/// `resume restart` and the panel's send. `Err` as [`claude_proc`].
 pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Result<bool, &'static str> {
     claude_proc(pane_pid).map(|now| now == named)
 }
@@ -4190,11 +4193,12 @@ impl Act {
 /// it is on another account. An accounts list that cannot be read is its own reason. A pane on
 /// another account carries the pool's note ([`accounts::Found::with_pool_note`], #2714), as one
 /// billed to an account only the pool lets in reads as on no account when the pool cannot be read.
-/// #2671: `act` names who read it first, and what it did not do, in each refusal. #2969: the claude
-/// in front must also be the one whose session and state the hooks wrote on the pane
-/// ([`runs_named`]), as another one stopped with ^Z in the same shell may have written them. A pane
-/// whose hooks named none, with no /proc or a Claude Code that gives no `CLAUDE_PID`, goes only
-/// when [`tree_claude`] can tell its claude.
+/// #2671: `act` names who read it first, and what it did not do, in each refusal. #2969: another
+/// claude stopped with ^Z in the same shell may have written the session and the state the pane
+/// holds, so the claude in front ([`tree_claude`]) must be known. A restart, which resumes that
+/// session, goes only when the hooks named this claude ([`runs_named`]). A switch starts a claude
+/// with no session, so it stays only for a named claude that still runs behind the one in front:
+/// one that crashed leaves its name.
 pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), String> {
     let (reader, undone) = act.words();
     let found = accounts::read()?;
@@ -4204,14 +4208,18 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
     let named = crate::layout::pane_read("claude read", pane, "#{@cockpit_claude_pid}")
         .map_err(|said| format!("tmux did not say which claude {pane} runs ({said}), so {undone}: nothing changed"))?
         .unwrap_or_default();
-    let ours = if named.is_empty() {
-        match tree_claude(&p.pid, &mut None) {
+    let ours = match act {
+        Act::Restart => runs_named(&p.pid, &named),
+        Act::Switch => match tree_claude(&p.pid, &mut None) {
+            TreeClaude::One(pid) => {
+                let root = agents::proc_root();
+                let runs = |(pid, _): (&str, &str)| agents::proc_mark(&root, pid).as_deref() == Some(named.as_str());
+                Ok(agents::proc_mark(&root, &pid).as_deref() == Some(named.as_str()) || !agents::split_key(&named).is_some_and(runs))
+            }
+            TreeClaude::None => Ok(true),
+            TreeClaude::Guess(_) => Err(NONE_IN_FRONT),
             TreeClaude::CannotTell(why) => Err(why),
-            TreeClaude::Guess(_) => Err("several agents run in it and none is in front"),
-            TreeClaude::One(_) | TreeClaude::None => Ok(true),
-        }
-    } else {
-        runs_named(&p.pid, &named)
+        },
     };
     match ours {
         Ok(true) => {}
