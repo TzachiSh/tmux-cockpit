@@ -964,8 +964,8 @@ the one rule (`pane_work`, #2467): an agent's off the board's own row and
 candidates, never a
 `claude agents` lookup (#1355), and a pane the board does not count, or an agent's
 whose folder is not on disk, its `@cockpit_dir` when that is a folder, else its cwd.
-The `doing`, `said` and `asked` rows may still ask `claude agents` for the transcript, by the
-board's own call and its 2.5 s limit. When that call gives no list, one row says why, such as
+For a pane that runs Claude Code and holds no session id, the `doing`, `said` and `asked` rows
+still ask `claude agents` for the transcript, by the board's own call and its 2.5 s limit. When that call gives no list, one row says why, such as
 `doing  not known: claude agents failed` (#2323).
 The path is decoded as lossy UTF-8, as
 every tmux read is: a byte that is not UTF-8 becomes U+FFFD. Exit 0 with the
@@ -1104,6 +1104,11 @@ not resolve reads `unresolved` (#2094), as after a worktree removed between the
 two reads. So does a folder whose `rev-parse` answer is not the three lines the
 board can read, as when a printed path holds a newline (#2328), and one whose
 HEAD file cannot be read or holds neither a ref nor a sha (#2467).
+So does a folder where git fails while it or a folder above it holds a `.git`: a repo git refuses
+(`safe.directory`) or cannot read. A folder that is gone reads so too (#2662). `no repo` is a folder
+with no `.git` on the way up, the rule the info screen, the branch popup and `msg who` share.
+In a bare repo git finds no work tree, so its folder reads `unresolved` when a `.git` is on the way
+up, as where `.git` itself is the bare repo, and `no repo` when none is.
 Which repo it is in, and whether it is a linked worktree, are then not known, so
 the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
 diff scan runs for it. The next read of the folder, within 10 s, or later for a
