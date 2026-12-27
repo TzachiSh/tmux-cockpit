@@ -1269,7 +1269,7 @@ pane again. The name and its mark live as long as that claude:
   resumes writes its own. A layout save keeps whether an agent set the name (`role_agent`), and a
   restore sets `kept` too. A save from before #3064 does not say, so its names are the user's.
 - The `SessionEnd` of the claude the mark names takes both off. So do the poller, for a claude that
-  is gone with no `SessionEnd`, and the start of another claude in the pane.
+  is gone with no `SessionEnd`, one that was idle too, and the start of another claude in the pane.
 
 After a restart whose claude never starts, the name stays until another claude starts there.
 

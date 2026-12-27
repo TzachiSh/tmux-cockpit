@@ -9,8 +9,8 @@
 //! only in a tmux pane, with TMUX set too ([`super::env::Env::tmux_pane`], #2069). A nested
 //! claude's hook never gets here: the hook's gate stops it first (#1750, #1992).
 use super::event::{Body, HookEvent};
-use crate::data::{RESTARTED, ROLE, SANDBOXED};
-use crate::name::{BY, KEPT, Named};
+use crate::data::{RESTARTED, SANDBOXED};
+use crate::name::{BY, KEPT, Named, OFF, if_agents};
 use std::path::Path;
 
 /// What the hook takes from a payload, each value checked.
@@ -312,9 +312,14 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
         c.push(if t.is_empty() { unset(SANDBOXED) } else { set(SANDBOXED, t.into()) });
     }
     if !had.role_by.is_empty() {
+        // the mark is tested again in the write's own call: the user can have named the pane since the read
+        let mut own = |sets: &[(&str, Option<&str>)]| {
+            let (when, body) = if_agents(pane, std::slice::from_ref(&had.role_by), sets);
+            c.push(["if-shell", "-F", "-t", pane, &when, &body].map(String::from).to_vec());
+        };
         match (named(seen, had), &seen.claude) {
-            (Named::No, _) => c.extend([unset(ROLE), unset(BY)]),
-            (_, Some(Some(me))) if *me != had.role_by => c.push(set(BY, me.clone())),
+            (Named::No, _) => own(&OFF),
+            (_, Some(Some(me))) if *me != had.role_by => own(&[(BY, Some(me))]),
             _ => {}
         }
     }

@@ -4,8 +4,12 @@
 //! command with which a Claude names its own pane, `cockpit-msg name`.
 //!
 //! A name an agent set has a mark, [`BY`]. A name with no mark is the user's, and no agent replaces
-//! it: so is one from before the mark, or set by hand with `set-option`.
-use crate::data::{self, ROLE, agents};
+//! it: so is one from before the mark, or set by hand with `set-option` on a pane with no name. A
+//! `set-option` over an agent's name leaves its mark, so that name still counts as the agent's.
+//!
+//! Every write that depends on whose name a pane holds tests it in its own tmux call ([`if_agents`],
+//! [`own`], [`restored`]), as a name can be typed between any read and the write.
+use crate::data::{self, ROLE, WriteError, agents};
 use crate::store::{Held, hold};
 use std::time::Duration;
 
@@ -17,6 +21,12 @@ pub(crate) const BY: &str = "@cockpit_role_by";
 /// (`hook::session::calls`), and the end of the one before does not match it.
 pub(crate) const KEPT: &str = "kept";
 
+/// 1 for a pane whose name was set by the claude its hooks named, as a tmux format, else 0.
+pub(crate) const ITS: &str = "#{?#{@cockpit_role_by},#{==:#{@cockpit_role_by},#{@cockpit_claude_pid}},0}";
+
+/// The writes that take a name off with its mark.
+pub(crate) const OFF: [(&str, Option<&str>); 2] = [(ROLE, None), (BY, None)];
+
 /// The longest name a user can type, and the longest an agent can give.
 const MAX: usize = 32;
 const OWN_MAX: usize = 16;
@@ -24,12 +34,12 @@ const OWN_MAX: usize = 16;
 /// How long a call waits for the names' lock: another call holds it for a few tmux calls.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 
-/// The one lock of every name's read and write, so two calls at once cannot both take a name: a
+/// The one lock under which a pane gets a new name, so two calls at once cannot both take one: a
 /// `flock` on the folder of the tmux server's socket, which each caller reaches.
 fn lock() -> Result<Held, String> {
-    let tmux = std::env::var("TMUX").unwrap_or_default();
-    let dir = tmux.split(',').next().and_then(|s| std::path::Path::new(s).parent());
-    let dir = dir.filter(|d| d.is_absolute()).ok_or("TMUX names no tmux server")?;
+    let socket = data::tmux_said(&["display-message", "-p", "#{socket_path}"]).map_err(|e| e.to_string())?;
+    let dir = std::path::Path::new(socket.trim_end_matches('\n')).parent();
+    let dir = dir.filter(|d| d.is_absolute()).ok_or("tmux did not say where its socket is")?;
     let f = std::fs::File::open(dir).map_err(|e| format!("cannot open the tmux server's folder: {e}"))?;
     hold(f, libc::LOCK_EX, LOCK_WAIT).map_err(|e| match e.kind() {
         std::io::ErrorKind::WouldBlock => format!("another call held the names for {} s", LOCK_WAIT.as_secs()),
@@ -63,6 +73,46 @@ pub(crate) fn same(name: &str) -> String {
 /// scripts/lib/label.sh.
 fn label(pane: &str) -> String {
     data::label_of(pane).map_or_else(|_| "the pane".into(), |l| l.spelled("·"))
+}
+
+/// The test and the body, for `if-shell -F`, of the writes `sets` on `pane` that are only for an
+/// agent's name: they are made while its mark ([`BY`]) is one of `who`, read in the same call, so a name
+/// the user typed meanwhile stays.
+pub(crate) fn if_agents(pane: &str, who: &[String], sets: &[(&str, Option<&str>)]) -> (String, String) {
+    // a mark is a pid and a start time, or a word: one a format would read otherwise matches none
+    let plain = |m: &&String| m.bytes().all(|b| b.is_ascii_alphanumeric() || b == b':') || *m == CLAUDE_NOW;
+    let is = who
+        .iter()
+        .filter(plain)
+        .fold("0".to_string(), |t, m| format!("#{{||:{t},#{{==:#{{{BY}}},{m}}}}}"));
+    (format!("#{{&&:#{{{BY}}},{is}}}"), data::twice_q(pane, sets).join(" "))
+}
+
+/// The claude the pane's hooks named, as one of [`if_agents`]' marks: tmux reads it at the write.
+pub(crate) const CLAUDE_NOW: &str = "#{@cockpit_claude_pid}";
+
+/// Gives `pane`, which a layout restore just made, its saved `name`, an agent's or the user's, and
+/// says why not. The names are read again here, under the lock, as a claude can have taken this one
+/// since the restore looked. A pane named meanwhile keeps that name.
+pub(crate) fn restored(pane: &str, name: &str, agents: bool) -> Result<(), WriteError> {
+    let _held = lock().map_err(WriteError::Refused)?;
+    let names = data::pane_names().map_err(WriteError::Refused)?;
+    if let Some((id, held)) = names.iter().find(|(id, n)| id != pane && same(n) == same(name)) {
+        return Err(WriteError::Refused(format!("the name {held} is taken by {}", label(id))));
+    }
+    // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
+    let name = crate::branch::semi_esc(name.to_string());
+    let (free, keep) = (format!("#{{==:#{{{ROLE}}},}}"), format!("set-option -pq -t {pane} {BY} {KEPT}"));
+    let mut args = Vec::new();
+    if agents {
+        // first, as a name with no mark is the user's
+        args.extend(["if-shell", "-F", "-t", pane, &free, &keep, ";"]);
+    }
+    // -o: refused on a pane that has a name
+    args.extend(["set-option", "-po", "-t", pane, ROLE, &name]);
+    data::tmux_write_said(&args)
+        .map(drop)
+        .map_err(|e| e.map_refused(|s| format!("tmux: {s}")))
 }
 
 /// Gives `pane` the name the user typed, or takes its name away for an empty one. `Err` is the

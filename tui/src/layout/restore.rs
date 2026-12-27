@@ -1050,21 +1050,11 @@ fn name_pane(w: &dyn super::World, p: &PanePlan, id: &str) -> Option<String> {
     if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None, .. }) {
         return None;
     }
-    // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
-    let role = crate::branch::semi_esc(p.role.clone());
-    let mut args = Vec::new();
-    if p.role_agent {
-        // first, as a name with no mark is the user's
-        args.extend(["set", "-pq", "-t", id, crate::name::BY, crate::name::KEPT, ";"].map(String::from));
-    }
-    args.extend(["set", "-p", "-t", id, "@cockpit_role", &role].map(String::from));
     // the late line names the role and the pane too, as the refused one does
     let role = quoted(&p.role);
-    write(w, &args).err().map(|e| {
-        e.named_as(&format!("role {role} on {id}"), |s| {
-            format!("role {role} not set on {id}: tmux: {s}")
-        })
-    })
+    w.name_pane(id, &p.role, p.role_agent)
+        .err()
+        .map(|e| e.named_as(&format!("role {role} on {id}"), |s| format!("role {role} not set on {id}: {s}")))
 }
 
 /// One tmux write, and why it failed ([`WriteError`]).

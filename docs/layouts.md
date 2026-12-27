@@ -1038,7 +1038,7 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   from the save, 2 of 3 panes`: tmux master fits a JSON layout to fewer panes, and a classic
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
   so on the window: `left at <index>: tmux: …`, `not rebalanced after pane <place>: tmux: …`
-  (the splits go on), `role "<name>" not set on %N: tmux: …`, and a new session whose saved
+  (the splits go on), `role "<name>" not set on %N: tmux: …`, or `: the name <name> is taken by <that pane>` for one taken since the restore looked (#3064), and a new session whose saved
   layout gives no size is `made at tmux's default size`. When tmux does not answer a step in
   2 s, its note is `tmux did not answer <command> in 2 s; it may still do it` in place of tmux's
   words, as tmux may still make it (#2695), and a pane's line says what may be there, as above.

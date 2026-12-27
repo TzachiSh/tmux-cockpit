@@ -95,6 +95,8 @@ trait World {
     /// A tmux write ([`crate::data::tmux_write_said`]): its output, or why it failed, which for
     /// a write tmux did not answer is that it may still land (#2695).
     fn write(&self, args: &[&str]) -> Result<String, WriteError>;
+    /// The saved name of a pane just made ([`crate::name::restored`]).
+    fn name_pane(&self, pane: &str, name: &str, agents: bool) -> Result<(), WriteError>;
     /// `COCKPIT_READONLY` ([`crate::data::readonly`]).
     fn readonly(&self) -> bool;
     /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
@@ -145,6 +147,10 @@ impl World for Os {
 
     fn write(&self, args: &[&str]) -> Result<String, WriteError> {
         crate::data::tmux_write_said(args)
+    }
+
+    fn name_pane(&self, pane: &str, name: &str, agents: bool) -> Result<(), WriteError> {
+        crate::name::restored(pane, name, agents)
     }
 
     fn readonly(&self) -> bool {
@@ -255,6 +261,10 @@ impl World for Serverless<'_> {
     }
     fn write(&self, args: &[&str]) -> Result<String, WriteError> {
         self.0.write(args)
+    }
+
+    fn name_pane(&self, pane: &str, name: &str, agents: bool) -> Result<(), WriteError> {
+        self.0.name_pane(pane, name, agents)
     }
     fn readonly(&self) -> bool {
         self.0.readonly()
@@ -1738,6 +1748,9 @@ mod tests {
         }
         fn server_up(&self) -> Result<bool, String> {
             self.up.borrow().clone()
+        }
+        fn name_pane(&self, _: &str, _: &str, _: bool) -> Result<(), WriteError> {
+            Ok(())
         }
         /// New windows and panes get ids `@n` and `%n`, n counting the writes.
         fn write(&self, args: &[&str]) -> Result<String, WriteError> {
