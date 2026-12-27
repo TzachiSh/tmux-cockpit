@@ -1158,7 +1158,8 @@ narrow footer drops it first. Busy, Confirm and any view with a
 question open leave it out.
 
 - **Kept:** the view (Home, Compose, Question, a one-line box, Result, Steps,
-  Explain's questions, Answer, Error, the template form) with its selection and scroll, the draft
+  Explain's questions, Answer, Error, the template form, a template's boxes to fill in
+  and the text they made) with its selection and scroll, the draft
   and its cursor, the output type, the model, the explore toggle (dropped,
   with a note, if the pane is no longer local), and the run: the flow, the
   turns, the question rounds and their stack, a batch's questions still to
@@ -1246,11 +1247,13 @@ cockpit-tui panel %N --resume <state> --last hidden
 
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Three more
+`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Four more
 keys are there only when they say something: `asked`, when a write or a fix has had
-the draft back; `form`, the template form, when the view is one; and `compose_back`,
-the answer a draft was made from. Version 1, the
-steps resume, is unchanged and still read by `--last ok|failed:<why>`. Each
+the draft back; `form`, the template form, when the view is one; `fill`, the
+template that is filled in, its file's text and the answers, when the view is its
+boxes or the text they made; and `compose_back`, the answer a draft was made from.
+Version 1, the steps resume, is unchanged and still read by
+`--last ok|failed:<why>`. Each
 reader refuses the other's version. The read has version 1's rules (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
@@ -1261,8 +1264,9 @@ only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
 requires (#936, #1886). A form is refused when the template's name or a place's name is not
 one that can be typed, when a place is not in the text, when a value is there twice, when it has more
-than 100 values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
-nothing. Any other failure opens a fresh panel with the reason in a warn
+than 100 values, or when it is under another view. Answers are refused when they do not fit their
+template, when there is a run beside them, or under any view but the two that `fill` names.
+A cursor that is off its text is moved onto it, and costs nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 
 ## A send the wrapper refuses

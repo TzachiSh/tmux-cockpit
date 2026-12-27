@@ -330,7 +330,8 @@ fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> O
     if *view == View::Form {
         j["form"] = a.form.as_ref()?.state();
     }
-    if let Some(f) = &a.fill {
+    // a draft kept from under the boxes opens on Compose, which has no answers
+    if let (View::Fill | View::Result { .. }, Some(f)) = (view, &a.fill) {
         j["fill"] = f.state();
     }
     Some(j)

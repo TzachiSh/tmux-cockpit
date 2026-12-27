@@ -153,6 +153,8 @@ struct Body {
     scroll: usize,
     /// The selected entry's lines, kept on screen over `scroll`.
     sel: Option<(usize, usize)>,
+    /// The text cursor's line in an entry that can be taller than the body, kept on screen over `sel`.
+    cursor: Option<usize>,
     /// Footer hints, `(key, verb)`, the most wanted first.
     footer: Vec<(String, String)>,
     /// Shows "N-M of T" when the lines do not fit.
@@ -508,6 +510,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         lines: vec![],
         scroll: 0,
         sel: None,
+        cursor: None,
         footer: vec![],
         count: false,
         more: false,
@@ -919,10 +922,13 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             for (i, (r, a)) in f.rows().iter().zip(&f.answers).enumerate() {
                 let here = i == f.sel;
                 let mut rows = many(&r.question, w, "", label);
-                rows.extend(match here {
-                    true => typed(g, &a.text, a.cur, w, value, cursor_style(th)).0,
-                    false => many(&a.text, w, "", value),
-                });
+                if here {
+                    let (lines, at) = typed(g, &a.text, a.cur, w, value, cursor_style(th));
+                    b.cursor = Some(b.lines.len() + rows.len() + at);
+                    rows.extend(lines);
+                } else {
+                    rows.extend(many(&a.text, w, "", value));
+                }
                 rows.push(styled(th.g.trunc(&format!("{}: {}", r.name, f.source(i, &folder)), w), meta));
                 rows.push(plain(""));
                 let t = push_tile(&mut b, rows);
@@ -1550,6 +1556,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         let n = rest.len();
         b.lines.splice(0..0, rest);
         b.sel = b.sel.map(|(s, e)| (s + n, e + n));
+        b.cursor = b.cursor.map(|c| c + n);
         for ((s, e), _) in &mut b.taps {
             (*s, *e) = (*s + n, *e + n);
         }
@@ -1559,6 +1566,9 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let mut top = b.scroll.min(total.saturating_sub(room));
     if let Some((s, e)) = b.sel {
         top = top.min(s).max(e.saturating_sub(room).min(s));
+    }
+    if let Some(c) = b.cursor {
+        top = top.max((c + 1).saturating_sub(room));
     }
     let cut = b.more && room > 1 && top + room < total;
     let last = top + if cut { room - 1 } else { room.min(total - top) };
