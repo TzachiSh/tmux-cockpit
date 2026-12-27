@@ -112,8 +112,8 @@ pub fn write_expect(path: &Path, value: &str) -> std::io::Result<()> {
 
 /// #2671: `<path>.yes`, what the person said yes to on the action's confirm, `words` on one line
 /// (#2673: `text`, `background` or `text background` for the switch, and `dropped` too for the
-/// restart), which `cockpit-board` turns into `accounts switch`'s or `resume restart`'s `--yes`
-/// flags. Written before the action line and under `.expect`'s rules.
+/// restart; #3043: `sandbox` for the resume), which `cockpit-board` turns into the `--yes` flags of
+/// `accounts switch`, `resume restart` or `resume command`. Written before the action line and under `.expect`'s rules.
 pub fn write_yes(path: &Path, words: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.yes", path.display())), &format!("{words}\n"))
 }
