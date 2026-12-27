@@ -187,7 +187,10 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// hand-over's running, in a call of its own after it ([`crate::panestate::send_with`], #2398, #2112), then
 /// at SessionEnd the folder the session
 /// found comes back ([`put_back`]), and after the agent view's relay that marks the pane the
-/// poller for the hook's config dir starts ([`crate::poll::ensure_one`], #174), and a call tmux
+/// poller for the hook's config dir starts ([`crate::poll::ensure_one`], #174). At the end of the
+/// main thread's turn, with auto mode's options set, its start comes after the states, in a call of
+/// its own, a state write that tmux did not answer in time too
+/// ([`crate::panestate::auto_start`], #2955). A call tmux
 /// refuses or does not answer, or a start that cannot run, is the verb's error, after
 /// the files and the line are written. A plugin's fault is in the trace line alone,
 /// and the verb is done (ruling 5 on #2119): with `off`, or a line that cannot be written, the
@@ -213,7 +216,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// [`Ctx`] carries (#1992, #2112). The one read also gives `@cockpit_rewake_cap`'s global value
 /// to each plugin's [`Ctx`] ([`super::review::REWAKE_CAP`]). The line's `tmux_calls` counts each
 /// try of the read, made again when tmux cut its answer ([`crate::data::reread`], #2699), the one
-/// call of the pane writes and the states, each state sent alone, a put back's read and write, the
+/// call of the pane writes and the states, each state sent alone, a put back's read and write, auto
+/// mode's start, once however often it is asked again, the
 /// start's read of its slot, which it is written before, and the calls a plugin made itself
 /// ([`Run::calls`]), review-gate's drain. The calls of a start that runs a poller are not counted,
 /// nor the heal's, made after the line,
