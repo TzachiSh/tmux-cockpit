@@ -189,7 +189,7 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// found comes back ([`put_back`]), and after the agent view's relay that marks the pane the
 /// poller for the hook's config dir starts ([`crate::poll::ensure_one`], #174). At the end of the
 /// main thread's turn, with auto mode's options set, its start comes after the states, in a call of
-/// its own, a state write that tmux did not answer in time too
+/// its own, also after a state write that tmux did not answer in time
 /// ([`crate::panestate::auto_start`], #2955). A call tmux
 /// refuses or does not answer, or a start that cannot run, is the verb's error, after
 /// the files and the line are written. A plugin's fault is in the trace line alone,
