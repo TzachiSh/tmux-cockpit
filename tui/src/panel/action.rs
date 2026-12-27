@@ -513,8 +513,8 @@ fn conversation(r: &Run, v: &View) -> String {
     sanitize(&strip_escapes(&all))
 }
 
-/// The draft to keep beside the action file `path`: set by the loop when [`Work`] changes
-/// and by the exit with no action, written once by [`keep_once`].
+/// The draft to keep beside the action file `path`: set by the loop before each
+/// frame and by the exit with no action, written once by [`keep_once`].
 pub struct Keep {
     pub path: std::path::PathBuf,
     pub body: Option<Value>,
