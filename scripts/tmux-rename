@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # tmux-rename — the menu's Rename session, Rename window and Name this pane rows (#289, #1408).
-#   tmux-rename session <$id>   rename to @cockpit_rename_to, taken literally
-#   tmux-rename window <@id>
-#   tmux-rename pane <%id>      set the pane's own @cockpit_role to it; empty clears it
+#   tmux-rename session <$id> <client>   rename to @cockpit_rename_to, taken literally
+#   tmux-rename window <@id> <client>
+#   tmux-rename pane <%id> <client>      set the pane's own @cockpit_role to it; empty clears it
+# <client> is the one the menu was opened on, and a refusal goes to it by name (#2953): typing in a
+# prompt is no activity to tmux, so any input on another client meanwhile makes that one the most
+# recent. A run by hand with none says a refusal on stderr.
 # The prompt stages the typed text with %%% (quotes kept, nothing run) into
 # @cockpit_rename_to; rename-session and rename-window expand formats in the
 # new name, so it goes through fesc here: a " ; # or #(...) is just a name.
@@ -25,14 +28,14 @@ case $d in */*) d=${d%/*} ;; *) d=. ;; esac
 # Take the staged name first, so a rejected id leaves nothing behind.
 name=$(tmux show-option -gqv @cockpit_rename_to 2>/dev/null)
 tmux set-option -gu @cockpit_rename_to 2>/dev/null
-kind=${1:-} id=${2:-}
+kind=${1:-} id=${2:-} client=${3:-}
 case $kind in
     session) is_session "$id" ;;
     window) is_window "$id" ;;
     pane) is_pane "$id" ;;
     *) false ;;
 esac || {
-    printf 'usage: tmux-rename session <$id> | window <@id> | pane <%%id>\n' >&2; exit 2
+    printf 'usage: tmux-rename session <$id> [client] | window <@id> [client] | pane <%%id> [client]\n' >&2; exit 2
 }
 
 # A pane's name (#1408), set on purpose and found again by cockpit-tui pane <name>. It goes on
@@ -44,10 +47,10 @@ esac || {
 # pane_fail: the one message for a pane that could not be named, with the pane's label. A
 # board tui_state refuses gives no label, and the message says tui_refusal's line (#2146).
 pane_fail() {                 # <words before the pane> <words after it>
-    if tui_state; then dmsg "cockpit: $1 $(label_ask "$id")$2" 2>/dev/null
+    if tui_state; then say_to "$client" "cockpit: $1 $(label_ask "$id")$2"
     else
         tui_refusal "$TUI_RC" "$TUI_VER"
-        dmsg "cockpit: $1 the pane$2 · $REPLY" 2>/dev/null
+        say_to "$client" "cockpit: $1 the pane$2 · $REPLY"
     fi
 }
 if [ "$kind" = pane ]; then
@@ -65,7 +68,7 @@ if [ "$kind" = pane ]; then
         *) why='' ;;
     esac
     [ -n "$why" ] || [ "${#name}" -le 32 ] || why=$rule
-    [ -z "$why" ] || { dmsg "cockpit: a pane name $why: $name" 2>/dev/null; exit 0; }
+    [ -z "$why" ] || { say_to "$client" "cockpit: a pane name $why: $name"; exit 0; }
     tmux set-option -p -t "$id" @cockpit_role "$name" 2>/dev/null ||
         pane_fail "could not name" " $name"
     exit 0
@@ -73,4 +76,4 @@ fi
 
 [ -n "$name" ] || exit 0          # an empty prompt renames nothing
 tmux "rename-$kind" -t "$id" -- "$(fesc "$name")" 2>/dev/null ||
-    dmsg "cockpit: could not rename $kind $id to $name" 2>/dev/null
+    say_to "$client" "cockpit: could not rename $kind $id to $name"
