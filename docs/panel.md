@@ -1139,7 +1139,9 @@ program that can reach your tmux server can read it. `tmux delete-buffer` drops
 the newest.
 
 **Size.** The copy has no limit of its own: 4,800,000 bytes reached the outer
-terminal whole. Your terminal may have one. Termux's emulator is said to cut OSC
+terminal whole. When a terminal falls behind, tmux drops what it had for it, a
+copy of any size too (tmux 3.8, `tty_add` in tty.c). The buffer still has the
+text. Your terminal may have a limit. Termux's emulator is said to cut OSC
 strings near 8 KB. That is unconfirmed, so under Termux a copy over 6,000 bytes
 is still sent, with a warn note that it may be cut.
 
