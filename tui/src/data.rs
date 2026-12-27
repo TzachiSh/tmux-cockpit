@@ -4020,7 +4020,7 @@ pub enum Draft {
     Other,
 }
 
-/// #2673: [`Draft`] of the draft mark `mark` on a pane whose `@cockpit_claude_pid` is `claude`.
+/// #2673: [`Draft`] of the draft mark `mark` on a pane whose claude in front is `claude`.
 /// The one reading of the mark in Rust. [`when_no_draft`] is the same rule as a tmux format, as
 /// it is read in the restart's own call: its test passes only for [`Draft::Empty`].
 pub fn draft_of(mark: &str, claude: &str) -> Draft {
@@ -4100,8 +4100,8 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
         .collect()
 }
 
-/// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for the claude
-/// the pane runs, its `@cockpit_claude_pid`, and its `@panestate` reads `state`, all read in the
+/// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for `claude`,
+/// the one the caller read as in front (#2983), and its `@panestate` reads `state`, all read in the
 /// same call. With `state` `None`, for auto mode and a hand restart without a yes to the
 /// background, the turn is over: `done` or `error`. A hand restart with a yes to the background
 /// passes the `@panestate` the switch read before its login check, as a person may restart a
@@ -4114,7 +4114,8 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// a mod since turned off, names a claude the pane no longer runs, and a prompt sent since the
 /// switch read the pane has made it `running`. The test is an `if-shell -F` that picks its `1`
 /// after every compare, so a test tmux's format time limit cuts reads "" and runs nothing, as an
-/// unset or `1` mark does, and one with no `@cockpit_claude_pid` does too. This test is the one
+/// unset or `1` mark does. A `claude` that is not `<pid>:<start>` in digits ([`agents::split_key`])
+/// never passes, and never goes into the format. This test is the one
 /// place that decides whether a pane with no mark restarts (#2673: the owner's call). Its other
 /// branch prints [`LEFT`], which the caller reads in tmux's answer. `args` stand as tmux would
 /// read them as its own arguments: a lone `;` ends a command, and one that ends in `\;`
@@ -4122,13 +4123,16 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// command string and expands no format in, a `;` stays bare and every other argument goes in
 /// single quotes, each `'` in it as `'\''`. A key pressed after this call's test and before its
 /// respawn is not seen: the mark's write is one call of the mod's after the key.
-pub(crate) fn when_no_draft(pane: &str, args: &[String], state: Option<&str>) -> Option<Vec<String>> {
+pub(crate) fn when_no_draft(pane: &str, args: &[String], claude: &str, state: Option<&str>) -> Option<Vec<String>> {
     let word = |a: &str| {
         let a = a.strip_suffix("\\;").map_or_else(|| a.to_string(), |s| format!("{s};"));
         format!("'{}'", a.replace('\'', "'\\''"))
     };
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
-    let mine = format!("#{{&&:#{{@cockpit_claude_pid}},#{{==:#{{{DRAFT}}},0 #{{@cockpit_claude_pid}}}}}}");
+    let mine = match agents::split_key(claude) {
+        Some(_) => format!("#{{==:#{{{DRAFT}}},0 {claude}}}"),
+        None => "0".to_string(),
+    };
     let over = match state {
         None => crate::panestate::TURN_OVER.to_string(),
         Some(s) if State::from(s).as_str() == s => format!("#{{==:#{{@panestate}},{s}}}"),
@@ -4746,12 +4750,12 @@ mod tests {
             "-F",
             "-t",
             "%5",
-            "#{?#{&&:#{&&:#{@cockpit_claude_pid},#{==:#{@cockpit_draft},0 #{@cockpit_claude_pid}}},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
+            "#{?#{&&:#{==:#{@cockpit_draft},0 7:9},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
             "'respawn-pane' '-k' '-t' '%5' '-c' '/w/a##b'\\''c;' 'run it' ; 'set-option' '-pqu' '-t' '%5' '@cockpit_draft'",
             "display-message -p -l cockpit-draft-left",
         ]
         .map(String::from);
-        assert_eq!(when_no_draft("%5", &args, None), Some(want.to_vec()));
+        assert_eq!(when_no_draft("%5", &args, "7:9", None), Some(want.to_vec()));
         assert!(CLAUDE_RECORD.contains(&DRAFT) && MOD_RECORD.contains(&DRAFT) && !BILL.contains(&DRAFT));
     }
 }

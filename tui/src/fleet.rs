@@ -748,14 +748,9 @@ fn accounts_switch(
                 Asker::Person { .. } => Unswitched::Not(why),
             }
         })?;
-        // #2983: the draft gate in the restart's own call sees no process, so a mark of another
-        // claude than the one in front is told here
-        if by == Asker::Auto {
-            let read = draft_read(pane);
-            if !marked || draft_in(read.as_deref()) != crate::data::Draft::Empty {
-                let (why, claude) = unmarked_left(read.as_deref());
-                return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
-            }
+        if !marked && by == Asker::Auto {
+            let (why, claude) = unmarked_left(draft_read(pane).as_deref());
+            return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
         }
         state_seen = hand_yes(pane, by, doubt, &[], "switch")?;
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
@@ -914,7 +909,10 @@ pub(crate) fn gated_launch(
         _ => None,
     };
     if gate {
-        args = crate::data::when_no_draft(pane, &args, want).ok_or_else(|| {
+        // the claude in front, as the format in the gate sees no process (#2983)
+        let read = draft_read(pane);
+        let (_, claude, _) = draft_fields(read.as_deref()).ok_or_else(|| refused(NO_DRAFT_WORD.to_string()))?;
+        args = crate::data::when_no_draft(pane, &args, claude, want).ok_or_else(|| {
             refused(format!(
                 "its @panestate reads {:?}, which the draft gate cannot test",
                 want.unwrap_or_default()
@@ -1718,8 +1716,8 @@ fn unmarked_left(read: Option<&str>) -> (String, Option<String>) {
         return (draft_left(read), spent_claude(read));
     }
     let why = "its account mod runs, but the pane has no loaded mark of it yet; auto mode restarts no claude whose account mod runs, and m restarts it by hand";
-    let claude = draft_fields(read).map(|(_, claude, _)| claude.to_string());
-    (why.to_string(), claude.filter(|c| crate::data::agents::split_key(c).is_some()))
+    let claude = named_in(read).filter(|c| crate::data::agents::split_key(c).is_some());
+    (why.to_string(), claude.map(str::to_string))
 }
 
 /// #2673: the claude for the spent mark of a pane auto mode's draft gate left, from `read`
@@ -1730,42 +1728,45 @@ fn unmarked_left(read: Option<&str>) -> (String, Option<String>) {
 /// ([`split_key`](crate::data::agents::split_key)), as the board shows a mark only for the claude
 /// it names.
 fn spent_claude(read: Option<&str>) -> Option<String> {
-    let (mark, claude, _) = draft_fields(read)?;
-    (crate::data::draft_of(mark, claude) != crate::data::Draft::Empty && crate::data::agents::split_key(claude).is_some())
-        .then(|| claude.to_string())
+    let named = named_in(read)?;
+    (draft_in(read) != crate::data::Draft::Empty && crate::data::agents::split_key(named).is_some()).then(|| named.to_string())
 }
 
-/// #2673: `pane`'s draft mark ([`DRAFT`](crate::data::DRAFT)), its `@cockpit_claude_pid` and its
-/// `@panestate`, joined by `\x1f` in one read, as [`draft_why`] and [`restart_asks`] take them.
-/// #2983: a `0` that names another claude than the one in front, by the process tree
-/// ([`claude_proc`](crate::data::claude_proc)), says nothing of that one's box, so it reads as no
-/// mark. A claude killed in the same shell leaves its mark and its name behind, which agree. The
-/// mark stands where the tree names no claude: a restart refuses such a pane
-/// ([`alone`](crate::data::alone)), or it runs one under another process name (`exec -a claude`).
+/// #2673: `pane`'s draft mark ([`DRAFT`](crate::data::DRAFT)), the claude it is held against, its
+/// `@panestate` and its `@cockpit_claude_pid`, joined by `\x1f`, for [`draft_fields`]. The claude is
+/// the one in front, by the process tree ([`claude_proc`](crate::data::claude_proc)): one killed in
+/// the same shell leaves its mark and its name in the option behind, which agree (#2983). Where the
+/// tree names none, as for one that runs under another process name (`exec -a claude`), it is the
+/// option's.
 fn draft_read(pane: &str) -> Option<String> {
     let read = format!(
-        "#{{pane_pid}}\u{1f}#{{{}}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{@panestate}}",
+        "#{{pane_pid}}\u{1f}#{{{}}}\u{1f}#{{@panestate}}\u{1f}#{{@cockpit_claude_pid}}",
         crate::data::DRAFT
     );
     let said = crate::data::tmux(&["display-message", "-p", "-t", pane, read.as_str()])?;
-    let (pid, said) = said.split_once('\u{1f}')?;
-    let (mark, rest) = said.split_once('\u{1f}')?;
-    let others = mark
-        .strip_prefix("0 ")
-        .is_some_and(|of| crate::data::claude_proc(pid, of).is_ok_and(|front| front != of));
-    Some(format!("{}\u{1f}{rest}", if others { "" } else { mark }))
+    let [pid, mark, state, named] = said.trim_end_matches('\n').split('\u{1f}').collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let front = crate::data::claude_proc(pid, named).unwrap_or_else(|_| named.to_string());
+    Some(format!("{mark}\u{1f}{front}\u{1f}{state}\u{1f}{named}"))
 }
 
 /// #2838: the claude `pane`'s `@cockpit_claude_pid` names, from one [`draft_read`], or `None` when
 /// tmux gave no answer, which auto mode's hold reads as cannot tell.
 fn claude_named(pane: &str) -> Option<String> {
-    draft_fields(draft_read(pane).as_deref()).map(|(_, claude, _)| claude.to_string())
+    named_in(draft_read(pane).as_deref()).map(str::to_string)
 }
 
-/// #2673: the three fields of `read` ([`draft_read`]), or `None` for no answer or fewer fields.
+/// #2673: the mark, the claude it is held against and the state of `read` ([`draft_read`]), or
+/// `None` for no answer or fewer fields.
 fn draft_fields(read: Option<&str>) -> Option<(&str, &str, &str)> {
-    let mut f = read?.trim_end_matches('\n').split('\u{1f}');
+    let mut f = read?.split('\u{1f}');
     Some((f.next()?, f.next()?, f.next()?))
+}
+
+/// The claude the hooks named, `@cockpit_claude_pid`, in `read` ([`draft_read`]).
+fn named_in(read: Option<&str>) -> Option<&str> {
+    read?.split('\u{1f}').nth(3)
 }
 
 /// #2673: what the switch says when tmux gave no draft mark to read.
