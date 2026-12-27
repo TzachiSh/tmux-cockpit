@@ -3733,9 +3733,14 @@ pub static EXTRAS: &[Extra] = &[
         help: "move its claude to the next open account, through the account mod or a restart",
         verb: "switch",
         confirm: switch_ask,
-        // the account the tile showed: `accounts switch --seen` leaves a pane that has moved off it
-        // since, as after a switch tmux answered late (#2695), and reads its state and pool again
-        expect: Some(|p| p.account.clone().unwrap_or_default()),
+        // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
+        // pane that has moved off the account since, as after a switch tmux answered late (#2695),
+        // or runs another claude, which the question was not about (#2986). No account, no value.
+        expect: Some(|p| {
+            p.account
+                .as_ref()
+                .map_or_else(String::new, |a| format!("{a}:{}", crate::data::claude_id(p)))
+        }),
         checks: "account",
         offered: switchable,
         not_here: "switch needs a claude with no turn or background work running",

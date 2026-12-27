@@ -498,18 +498,20 @@ while :; do
         # whether an account is logged in, which can take a while, it says so there (#2696). Its
         # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
         # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
-        # the account the tile showed, passed as --seen: a pane that has moved off it since, as
+        # the account the tile showed and the claude that ran, <account>:<pane process>/<session>,
+        # passed as --seen: a pane that runs another claude since (#2986) or has moved off it, as
         # after a switch tmux answered late, is left alone. $f.yes is what the person said yes to
         # on the board's question before a restart (#2671, #2673): text (unsent or queued
         # text), background (a background command claude would lose track of) or both, passed as
         # --yes=text, --yes=background or --yes. A .yes that is there but holds none of those, or is
         # a link, is refused, never taken for a yes to both.
-        # An account name is letters, digits, - and _; any other value, or none, is refused.
+        # An account name is letters, digits, - and _, and the claude adds : and /; any other value,
+        # or none, is refused.
         switch)
             lbl=$(label_ask "$target")
             want=
-            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 64 -- "$f.expect" 2>/dev/null | head -n 1)
-            case $want in *[!A-Za-z0-9_-]*) want= ;; esac
+            [ -f "$f.expect" ] && [ ! -L "$f.expect" ] && want=$(head -c 256 -- "$f.expect" 2>/dev/null | head -n 1)
+            case $want in *[!A-Za-z0-9_:/-]*) want= ;; esac
             yes=() yesbad=
             if [ -e "$f.yes" ] || [ -L "$f.yes" ]; then
                 ywords=
@@ -524,7 +526,7 @@ while :; do
             if [ -n "$yesbad" ]; then
                 printf 'cockpit: not switched: the board wrote a yes the switch does not know\n' > "$failed_f"
             elif [ -z "$want" ]; then
-                printf 'cockpit: not switched: the board named no account to check\n' > "$failed_f"
+                printf 'cockpit: not switched: the board named no account and claude to check\n' > "$failed_f"
             elif { why=$("$BIN" accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1 >&3); } 3>&1; then
                 did=${why##*$'\n'}
                 did=${did#cockpit-tui: accounts: }

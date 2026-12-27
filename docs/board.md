@@ -582,8 +582,9 @@ Each entry is in the footer on an agent it is offered on, and on a header where 
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill` has a confirm and
 `%N @W` (the pane and its window's id) as `.expect`, and is scoped to the pane.
 `o` → `resume` has no confirm and the session id as `.expect`. `m` → `switch`
-has the account the tile showed as `.expect`, which `cockpit-board` passes as
-`accounts switch --seen` (#2695), and asks first only before a restart of a
+has the account the tile showed and the claude that ran there as `.expect`, which
+`cockpit-board` passes as `accounts switch --seen` (#2695, #2986), so a yes never reaches
+a claude that came after the question, and asks first only before a restart of a
 claude `Pane::busy` doubts (`board::switch_ask`, #2671) or whose draft mark does
 not read `0` for its claude (`fleet::draft_now`, #2673). A yes to `m`'s question
 writes `$COCKPIT_ACTION.yes` with what it covers, `text`, `background` or
