@@ -282,6 +282,22 @@ pub fn claude_pid() -> Option<String> {
     None
 }
 
+/// #3037: why no `R` and no auto mode ends a claude that [`apart`] finds.
+pub const APART: &str = "its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it outside";
+
+/// #3037: whether claude process `pid` runs in other namespaces than the tmux server, where a restart
+/// or a restore starts the next one. The server is the parent of `pane_pid`, its pane's process, which
+/// may itself be the claude in its sandbox. A link that cannot be read counts as another one.
+pub fn apart(pid: &str, pane_pid: &str) -> bool {
+    let root = proc_root();
+    let ns = |p: &str, n: &str| std::fs::read_link(root.join(p).join("ns").join(n)).ok();
+    let stat = std::fs::read_to_string(root.join(pane_pid).join("stat")).unwrap_or_default();
+    let server = stat_field(&stat, 1).unwrap_or_default();
+    ["pid", "mnt", "user", "net"]
+        .iter()
+        .any(|n| ns(server, n).is_none_or(|s| ns(pid, n) != Some(s)))
+}
+
 /// #3009: whether `mark` names a claude in a sandbox ([`hook_mark`]).
 pub fn sandboxed(mark: &str) -> bool {
     mark.strip_prefix(SANDBOX).is_some_and(|m| split_key(m).is_some())
