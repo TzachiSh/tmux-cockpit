@@ -539,12 +539,13 @@ fn read_save(path: &Path) -> Result<Value, String> {
     }
 }
 
-/// #3062: `layout`, a `#{window_layout}`, without the panes `listed` does not hold: cockpit's own, which
-/// no save keeps ([`crate::data::NOT_OWN`]) and a restore would make an empty shell of. The space of a
-/// tiled one goes to the pane beside it, as when tmux closes it: a key such as `prefix @` tiles the
-/// panel. When one of them was the active pane, the pane that was active before it is. `Err` for a
-/// text that cannot be taken apart: a save of it could hold such a pane.
-fn without_own(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
+/// #3062: `layout`, a `#{window_layout}`, with only the panes the save lists. One tmux command gives
+/// the list and the layout, so a pane is missing from `listed` for one of two reasons: it is
+/// cockpit's own ([`crate::data::NOT_OWN`]), or its row did not parse, which the save's line says
+/// ([`left_out_rows`]). A restore has no pane for its cell. The space of a tiled one goes to the pane
+/// beside it, as when tmux closes it. When it was the active pane, the pane that was active before
+/// it is. `Err` for a text that cannot be taken apart: a save of it could hold such a pane.
+fn only_listed(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
     /// a floating pane is a leaf with a `z`, and takes no space
     fn tiled(node: &Value) -> bool {
         let cells = node.get("c").and_then(Value::as_array);
@@ -570,9 +571,9 @@ fn without_own(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
         }
     }
     /// `node` without those panes, `None` when nothing is left of it
-    fn kept(mut node: Value, own: &impl Fn(&Value) -> bool) -> Option<Value> {
+    fn kept(mut node: Value, unlisted: &impl Fn(&Value) -> bool) -> Option<Value> {
         let Some(cells) = node.get_mut("c").and_then(Value::as_array_mut).map(std::mem::take) else {
-            return (!own(&node)).then_some(node);
+            return (!unlisted(&node)).then_some(node);
         };
         let along = axis(&node["t"]);
         // the space of cells that went before the first tiled one that stays
@@ -580,7 +581,7 @@ fn without_own(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
         for cell in cells {
             // with the border between it and its neighbour
             let space = if tiled(&cell) { cell[along.0].as_u64().unwrap_or(0) + 1 } else { 0 };
-            let mut cell = kept(cell, own);
+            let mut cell = kept(cell, unlisted);
             if let Some(c) = cell.as_mut().filter(|c| tiled(c)) {
                 if before > 0 {
                     grow(c, along, std::mem::take(&mut before), true);
@@ -607,14 +608,14 @@ fn without_own(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
         let cells = node.get_mut("c").and_then(Value::as_array_mut);
         cells.into_iter().flatten().for_each(|c| leaves(c, out));
     }
-    let own = |p: &Value| p["I"].as_str().is_some_and(|id| !listed.contains(id));
+    let unlisted = |p: &Value| p["I"].as_str().is_some_and(|id| !listed.contains(id));
     let mut all: Value = serde_json::from_str(layout).map_err(|e| format!("tmux's window layout is not the JSON of tmux 3.8: {e}"))?;
     let mut panes = Vec::new();
     leaves(&mut all["L"], &mut panes);
-    if !panes.iter().any(|p| own(p)) {
+    if !panes.iter().any(|p| unlisted(p)) {
         return Ok(layout.into());
     }
-    let mut root = kept(all["L"].take(), &own).ok_or("tmux's window layout holds none of the window's panes")?;
+    let mut root = kept(all["L"].take(), &unlisted).ok_or("tmux's window layout holds none of the window's panes")?;
     let mut panes = Vec::new();
     leaves(&mut root, &mut panes);
     if !panes.iter().any(|p| p["a"] == true)
@@ -640,7 +641,7 @@ fn sessions(panes: &[LayoutPane]) -> Result<Value, String> {
         };
         if windows.last().is_none_or(|w| w["index"] != p.window) {
             windows.push(json!({
-                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": without_own(&p.layout, &listed)?, "panes": []
+                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": only_listed(&p.layout, &listed)?, "panes": []
             }));
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
