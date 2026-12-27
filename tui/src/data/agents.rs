@@ -208,15 +208,10 @@ pub fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
     super::proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
 }
 
-/// #2711: [`claude_ended`] of a pane's process ([`super::PANE_PID`]), the tmux server's, its mark and its
-/// saved command, for a caller that then ends the claude's state: true only where [`under`] holds.
-/// A dead pane that tmux keeps open has no process to ask of, so its claude has ended by the mark alone.
+/// #2711: [`claude_ended`] of `row`, a pane's process, the tmux server's, its mark and its saved
+/// command, for a caller that then ends the claude's state: true only where [`under`] holds.
 pub fn left_behind([pane, server, mark, stored]: [&str; 4]) -> bool {
-    let root = proc_root();
-    if pane == super::DEAD {
-        return sandboxed(mark) || mark_gone(&root, mark);
-    }
-    under(&root, pane, server) && claude_ended(mark, stored, pane)
+    under(&proc_root(), pane, server) && claude_ended(mark, stored, pane)
 }
 
 /// Whether the /proc at `root` shows process `pane` as a child of `server`, so that it is the one
@@ -291,6 +286,29 @@ pub fn claude_pid() -> Option<String> {
         }
     }
     None
+}
+
+/// #3037: why no `R` and no auto mode ends a claude that [`apart`] finds.
+pub const APART: &str = "its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it outside";
+
+/// #3037: whether the claude that `mark` names runs in a sandbox: one the host cannot find by it
+/// ([`sandboxed`]), or one that runs [`apart`]. Not so for one that ended.
+pub fn mark_apart(mark: &str, pane_pid: &str) -> bool {
+    sandboxed(mark) || alive(mark) && split_key(mark).is_some_and(|(pid, _)| apart(pid, pane_pid))
+}
+
+/// #3037: whether claude process `pid` runs in other namespaces than the tmux server, where a restart
+/// or a restore starts the next one. The server is the parent of `pane_pid`, its pane's process. It is
+/// not compared with that process: in a pane whose own command starts the sandbox, that is the claude
+/// itself, and no difference would show. A link that cannot be read counts as another one.
+pub fn apart(pid: &str, pane_pid: &str) -> bool {
+    let root = proc_root();
+    let ns = |p: &str, n: &str| std::fs::read_link(root.join(p).join("ns").join(n)).ok();
+    let stat = std::fs::read_to_string(root.join(pane_pid).join("stat")).unwrap_or_default();
+    let server = stat_field(&stat, 1).unwrap_or_default();
+    ["pid", "mnt", "user", "net"]
+        .iter()
+        .any(|n| ns(server, n).is_none_or(|s| ns(pid, n) != Some(s)))
 }
 
 /// #3009: whether `mark` names a claude in a sandbox ([`hook_mark`]).

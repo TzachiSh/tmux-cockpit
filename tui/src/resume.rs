@@ -332,6 +332,9 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         return Err(format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}").into());
     }
     let refused = |why: &str| format!("{pane} was not restarted: {why}");
+    if data::agents::mark_apart(&p.claude, &p.pid) {
+        return Err(refused(data::agents::APART).into());
+    }
     // the session the pane's hooks recorded is its claude's only while that claude is the one they
     // named: a claude started with its hooks off writes neither, and a restart would
     // end it to resume another conversation

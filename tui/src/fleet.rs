@@ -428,7 +428,9 @@ fn claude_main(pane: Option<&str>) -> i32 {
 /// ([`proc_mark`](crate::data::agents::proc_mark)), the shape of `@cockpit_claude_pid`. Err says
 /// why not: no `pid`, or an empty one, or one that names no process whose start can be read.
 fn claude_mark(pid: Option<&str>, root: &std::path::Path) -> Result<String, String> {
-    let pid = pid.filter(|p| !p.is_empty()).ok_or("CLAUDE_PID is not set")?;
+    let pid = pid
+        .filter(|p| !p.is_empty())
+        .ok_or("CLAUDE_PID is not set, or names no claude that /proc shows above this process")?;
     crate::data::agents::proc_mark(root, pid).ok_or_else(|| format!("CLAUDE_PID {pid:?} names no process whose start time can be read"))
 }
 
@@ -742,7 +744,13 @@ fn accounts_switch(
         };
         // #2975: the restart ends the pane's shell, so it leaves one that holds another agent. Auto
         // mode's leaves the pane on its closed account, as for the draft gate, with the spent mark
-        crate::data::alone(&p.pid).map_err(|why| {
+        // #3037: nor one in a sandbox. By hand it goes, until the owner decides (#3009)
+        let held = if by == Asker::Auto && crate::data::agents::mark_apart(&read.named, &p.pid) {
+            Err(crate::data::agents::APART.into())
+        } else {
+            crate::data::alone(&p.pid)
+        };
+        held.map_err(|why| {
             let why = format!("{pane} was not restarted under {next}: {why}");
             match by {
                 Asker::Auto => Unswitched::Left(why, claude_named(pane).filter(|c| crate::data::agents::split_key(c).is_some())),

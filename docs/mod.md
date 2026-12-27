@@ -559,7 +559,7 @@ even when the mod's first engine request comes before that claude's
 drops the rest of the bill. agent-state has `cockpit-tui accounts claude` read that
 process's start time. The mod sends the bare word, and its own record of the mark
 keeps it. With no `CLAUDE_PID`, or an empty one, `account-mod` prints
-`agent-state account-mod: CLAUDE_PID is not set, so loaded was not written` and
+`agent-state account-mod: CLAUDE_PID is not set, or names no claude that /proc shows above this process, so loaded was not written` and
 exits 1, and with one that names no process whose start time can be read,
 `agent-state account-mod: CLAUDE_PID "<pid>" names no process whose start time can be read, so loaded was not written`.
 A board that `lib/tui.sh` refuses, or one older than the plugin, writes no mark

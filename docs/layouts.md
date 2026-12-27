@@ -486,7 +486,9 @@ on top.
     the environment each process was started with, so a variable that either one changed later
     is not seen. A wrapper whose name or environment cannot be read gives the `args_fault`
     `its wrapper could not be read: <why>`. The note leaves out `CLAUDE_CONFIG_DIR` when the
-    save holds a `config`, as a restore sets it again from that.
+    save holds a `config`, as a restore sets it again from that. `left_out` says `its sandbox`, with or
+    without a wrapper, when the claude runs in other namespaces than the tmux server, where a restore
+    starts it (#3037).
   - Claude Code that tmux names claude, as one that an alias, a shell function or
     `env VAR=x claude` starts in the pane's shell (#2512), gets the same `the env <names>`
     note on the variables its environment holds and the shell's does not, or holds with another

@@ -3238,6 +3238,8 @@ pub struct LayoutPane {
     /// holds ([`others_session`]), as with two claudes in one shell and the older one back in front,
     /// until its next prompt. An argv that resumes that session is its own.
     pub other_named: bool,
+    /// #3037: its claude runs in a sandbox ([`agents::apart`]), which a resume starts it without
+    pub apart: bool,
     /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
     /// `None` when they recorded none for the pane's session: it holds no session id, or they
     /// marked the dir unseen, as they do for a dir with a control character
@@ -3353,6 +3355,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
     };
     let id = unsentinel(f[Field::Sess.i()]);
     let resumes = matches!(&runs, Runs::Claude(Some(argv)) if !id.is_empty() && argv.contains(&id));
+    let apart = read.as_ref().is_some_and(|pid| agents::apart(pid, f[Field::Pid.i()]));
     let other_named = !resumes && read.is_some_and(|pid| others_session(f, &pid));
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
     let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped, &id).then_some(id);
@@ -3377,6 +3380,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         shell_env,
         claude_session,
         other_named,
+        apart,
         cfg,
         role: role_of(f),
         resume_dir: (!f[Field::ResumeDir.i()].is_empty()).then(|| f[Field::ResumeDir.i()].to_string()),

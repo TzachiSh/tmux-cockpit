@@ -7,7 +7,7 @@ use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{E_FAIL, E_JSON, claude_agents, unrun};
 use crate::data::transcript::Notes;
-use crate::data::{GLOB_FIELD, PANE_PID, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
+use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -53,7 +53,7 @@ fn pane_fmt(slot: &str) -> String {
         clean_option!("@cockpit_cfg"),
         "#{@cockpit_claude_pid}",
         "#{@cockpit_agent_cmd}",
-        PANE_PID,
+        "#{pane_pid}",
         "#{pid}",
         clean_option!("@cockpit_bg_ids"),
         clean_option!("@cockpit_transcript"),
