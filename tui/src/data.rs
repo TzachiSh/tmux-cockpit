@@ -23,7 +23,7 @@ use std::fs::{File, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -99,16 +99,16 @@ pub fn tmux(args: &[&str]) -> Option<String> {
 /// COCKPIT_TMUX, a call [`refuses`] turns down); [`TmuxError::NoAnswer`] past [`TMUX_WAIT`].
 pub(crate) fn tmux_said(args: &[&str]) -> Result<String, TmuxError> {
     let argv = tmux_argv();
-    said_unless(refuses(&argv), &argv, args)
+    said_unless(refuses(&argv), &argv, args, Stdio::null())
 }
 
 /// [`tmux_on`] on `argv`, or [`TmuxError::Unreachable`] when [`refuses`] turned it down
 /// (`refused`), so no tmux runs.
-fn said_unless(refused: bool, argv: &[String], args: &[&str]) -> Result<String, TmuxError> {
+fn said_unless(refused: bool, argv: &[String], args: &[&str], input: Stdio) -> Result<String, TmuxError> {
     if refused {
         return Err(TmuxError::Unreachable);
     }
-    tmux_on(argv, args)
+    tmux_on(argv, args, input)
 }
 
 /// The global tmux option `name` as [`global_options`] reads it: its value, empty when unset.
@@ -734,12 +734,17 @@ impl From<WriteError> for String {
 /// Within the wait it hands back how tmux ended, whatever the exit: its status, its stdout and
 /// its stderr. The tile previews (board.rs, #2369) read the stdout of a failed exit too.
 pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
-    use crate::panel::capture::{ErrOut, Unended, bounded, ended, unwaited};
+    tmux_ran_in(c, args, Stdio::null())
+}
+
+/// [`tmux_ran`] with a stdin of its own.
+fn tmux_ran_in<S: AsRef<str>>(c: &[String], args: &[S], input: Stdio) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), TmuxError> {
+    use crate::panel::capture::{ErrOut, Unended, bounded_in, ended, unwaited};
     let no_tmux = || TmuxError::Unreachable;
     let Some(prog) = c.first() else { return Err(no_tmux()) };
     let mut cmd = Command::new(prog);
     cmd.args(&c[1..]).args(args.iter().map(<S as AsRef<str>>::as_ref));
-    let g = bounded(cmd, ErrOut::Piped).map_err(|_| no_tmux())?;
+    let g = bounded_in(cmd, input, ErrOut::Piped).map_err(|_| no_tmux())?;
     match ended(g, Instant::now() + TMUX_WAIT) {
         Ok(ran) => Ok(ran),
         Err(Unended::Late) => {
@@ -751,8 +756,8 @@ pub(crate) fn tmux_ran<S: AsRef<str>>(c: &[String], args: &[S]) -> Result<(ExitS
 }
 
 /// [`tmux_ran`] as text: its stdout when tmux exits 0, else tmux's own words, or its exit.
-fn tmux_on(c: &[String], args: &[&str]) -> Result<String, TmuxError> {
-    let (st, out, err) = tmux_ran(c, args)?;
+fn tmux_on(c: &[String], args: &[&str], input: Stdio) -> Result<String, TmuxError> {
+    let (st, out, err) = tmux_ran_in(c, args, input)?;
     if st.success() {
         return Ok(String::from_utf8_lossy(&out).into_owned());
     }
@@ -804,13 +809,47 @@ pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) ->
 /// [`TMUX_WAIT`], else [`WriteError::Refused`] with tmux's own words ([`tmux_said`]), or
 /// `COCKPIT_READONLY is set` under that guard.
 pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, WriteError> {
+    tmux_write_in(args, Stdio::null())
+}
+
+/// [`tmux_write_said`] with a stdin of its own.
+fn tmux_write_in(args: &[&str], input: Stdio) -> Result<String, WriteError> {
     if readonly() {
         return Err(WriteError::Refused("COCKPIT_READONLY is set".into()));
     }
-    tmux_said(args).map_err(|e| match e {
+    let argv = tmux_argv();
+    said_unless(refuses(&argv), &argv, args, input).map_err(|e| match e {
         TmuxError::NoAnswer => WriteError::Late(call_word(args).to_string()),
         e => WriteError::Refused(e.to_string()),
     })
+}
+
+/// #3012: `text` into a tmux buffer, and to the clipboard of `client`'s terminal, whatever
+/// `set-clipboard` is. With no client named, tmux picks the one this process runs in. `Ok(false)`:
+/// `client` is gone, so only the buffer has the text. tmux says nothing of it (load-buffer is
+/// CMD_CLIENT_CANFAIL), so the same call lists the clients. The text goes in by a file in memory,
+/// as an argument shows in `ps`.
+pub(crate) fn tmux_copy(text: &str, client: Option<&str>) -> Result<bool, WriteError> {
+    use std::io::{Seek, Write};
+    let file = || -> std::io::Result<std::fs::File> {
+        // SAFETY: a plain call with a C string; the fd is checked, and owned by the File alone.
+        let mut f = unsafe {
+            let fd = libc::memfd_create(c"copy".as_ptr(), libc::MFD_CLOEXEC);
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(fd)
+        };
+        f.write_all(text.as_bytes())?;
+        f.rewind()?;
+        Ok(f)
+    };
+    let input = file().map_err(|e| WriteError::Refused(e.to_string()))?;
+    let mut args = vec!["load-buffer", "-w"];
+    args.extend(client.into_iter().flat_map(|c| ["-t", c]));
+    args.extend(["-", ";", "list-clients", "-F", "#{client_name}"]);
+    let there = tmux_write_in(&args, input.into())?;
+    Ok(client.is_none_or(|c| there.lines().any(|l| l == c)))
 }
 
 /// Starts the sh command `cmd` in the background of a tmux job, outside this process's tree, so it
@@ -3480,7 +3519,8 @@ pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Resul
 /// nothing at all: a shell started with options alone, so by no script or command, that has no
 /// child and sleeps, as at its prompt. Its children come from the kernel's own list, which names
 /// another user's process too, as sudo's, where /proc hides it from the tree and from `ps`
-/// (`hidepid=2`). `Err` when the tree cannot be read. Without /proc no shell is known to be idle.
+/// (`hidepid=2`), and the tree, read before it, must show nothing under the shell either. `Err`
+/// when the tree cannot be read. Without a /proc that lists children no shell is known to be idle.
 pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
     if pane_pid == DEAD {
         return Ok((vec![], true));
@@ -3511,8 +3551,9 @@ pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
         let mut words = c.strip_suffix(b"\0").unwrap_or(&c).split(|b| *b == 0);
         words.next().is_some_and(|w| !w.is_empty()) && words.all(|w| matches!(w.first(), Some(b'-' | b'+')))
     });
-    let idle = shell && alone && waits && options;
-    if names.is_empty() && agents.is_empty() && !idle {
+    let nothing = names.is_empty() && agents.is_empty();
+    let idle = shell && nothing && alone && waits && options;
+    if nothing && !idle {
         names.push(crate::pick::clean(own));
     }
     Ok((names, idle))

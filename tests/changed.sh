@@ -151,11 +151,10 @@ runsh_blocks() {
 
 # naming FILE...: the FILEs that name a lib, by the names on stdin, one per line, matched as text. A
 # comment line is no dependency (#2651), except shellcheck's source= line, which is one. Not only the
-# lines that source: tmux-review loads most of its libs by a variable (need). A line of
-# statusbar.conf that starts with a format, #{ or #(, is no comment.
+# lines that source: tmux-review loads most of its libs by a variable (need).
 naming() {
     awk 'NR == FNR { if ($0 != "") N[$0]; next }
-         /^[ \t]*#[^{(]/ && !/shellcheck source=/ { next }
+         /^[ \t]*#/ && !/shellcheck source=/ { next }
          !(FILENAME in hit) { for (n in N) if (index($0, n)) { hit[FILENAME]; print FILENAME; break } }' - "$@"
 }
 

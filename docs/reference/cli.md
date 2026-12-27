@@ -19,8 +19,8 @@ the status bar reads ([Status bar](../status-bar.md)): the hooks run it, exit 0 
 it, and 2 with its usage for a missing or malformed id. `kill-menu` asks on `<client>`'s status
 line whether to kill a pane or a session, naming the agents in it, and kills it when the `y`
 calls it again with a `<seen>` that is still true ([The menu](../pickers-and-menus.md#prefix--a-the-menu)).
-`kill-menu close` is a click on a border's `[x]`: it kills a floating pane with an idle shell at once,
-and asks about any other.
+`kill-menu close` is a click on a border's `[x]`: it kills a floating pane with an idle shell, or
+whose program has ended, at once, and asks about any other.
 It exits 0 whatever came of it, and 2 for a bad argument. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
 `--json` as the lines themselves, or with `--otlp` ([Hook trace](options.md#hook-trace)).
