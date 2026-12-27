@@ -138,9 +138,9 @@ and the whole allowance, which change every tick and would defeat the redraw gat
 `data::transcript::open_ask` names (#1506). The board's ask popup opens from it, so the board
 reads no transcript at the key.
 
-**`other`:** an agent other than Claude Code is in front (`other_in_front`, #2976), by the process
-tree. It is false where the tree cannot tell, and while the claude the hooks named holds the terminal,
-also under a wrapper that the agent list names. The fields a claude's hooks and transcript fill
+**`other`:** what a claude's hooks left in the pane is not of the program in front (`other_in_front`,
+#2976, #3009): its command is neither a shell's nor the one in `@cockpit_agent_cmd`, or this `/proc`
+shows the claude the hooks named behind it. So a wrapper's or a sandbox's claude keeps its own. The fields a claude's hooks and transcript fill
 are then empty, `state` is unknown, or needs-input while the claude the hooks named still runs, and
 `dir` is a `@cockpit_dir` set by hand, else the pane's cwd. Nothing is written to tmux for it. A
 shell in front is no other agent while a claude is stopped behind it.
@@ -464,7 +464,8 @@ the call, and 1 when tmux refused it or gave no answer within `TMUX_WAIT`, with 
 stderr. sweep first ends the state of each pane whose claude is gone with no SessionEnd
 (`panestate::heal` and `panestate::gone`, #2711): from one `list-panes` of the panes with a state and a
 `@cockpit_claude_pid`, a pane that runs no agent (`runs_agent` in data.rs, the test the poller's
-scan makes too) and whose mark names a pid that is gone or another start time gets off's call,
+scan makes too) and whose mark names a pid that is gone or another start time, or for a `sandbox:`
+mark whose pane runs its `@cockpit_agent_cmd` no more, gets off's call,
 the mark unset and its queued review's buffer deleted, under a guard that tmux tests again and
 that clears only on a test that reads 1 whole. The poller's tick sends the same call for a pane
 of its dir. The hook's dispatcher runs the same heal after its writes at a turn's edge (a

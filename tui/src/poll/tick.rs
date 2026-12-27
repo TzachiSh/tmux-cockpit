@@ -5,7 +5,7 @@
 use super::{DEADLINE, E_ASK, E_CAP, E_IVAL, E_LATE, E_PANES, IVAL_RETRY, Jobs, interval_read, jobs, read_interval, said};
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
-use crate::data::agents::{E_FAIL, E_JSON, claude_agents, proc_root, unrun};
+use crate::data::agents::{E_FAIL, E_JSON, claude_agents, unrun};
 use crate::data::transcript::Notes;
 use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
@@ -32,11 +32,9 @@ const US: &str = "\x1f";
 /// [`GLOB_FIELD`] prints 1 or 0, the view mark is 1 (`panestate::view_part`), the foreground mark a
 /// time (`panestate::own_part`), the job's id [`spaced`](crate::pick::spaced) and its state a
 /// word (`Tick::apply`), @panestate a state word (`panestate::poll_call`), the slot a pid (`claim`
-/// in tui/src/poll.rs), and the claude's mark `<digits>:<digits>`: its one writer,
-/// tui/src/hook/session.rs:206, sets what `claude_of` (:43) gives, `agents::proc_mark`
-/// (tui/src/data/agents.rs:231), which `start_of` makes only from a pid of digits (:195) and a
-/// start time of digits (:205). `agents::mark_gone` (tui/src/data/agents.rs:218-220) already reads
-/// a mark that is not `pid:start` as no news.
+/// in tui/src/poll.rs), and the claude's mark `<digits>:<digits>`, with
+/// `sandbox:` before it for one in a sandbox: its one writer, tui/src/hook/session.rs, sets what
+/// `agents::hook_mark` gives. `agents::claude_ended` reads any other mark as no news.
 fn pane_fmt(slot: &str) -> String {
     let owner = format!("#{{{slot}}}");
     [
@@ -54,6 +52,8 @@ fn pane_fmt(slot: &str) -> String {
         &owner,
         clean_option!("@cockpit_cfg"),
         "#{@cockpit_claude_pid}",
+        "#{@cockpit_agent_cmd}",
+        "#{pane_pid}",
         clean_option!("@cockpit_bg_ids"),
         clean_option!("@cockpit_transcript"),
         "#{pane_title}",
@@ -274,10 +274,9 @@ impl Tick {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
         let mut s = Scan::default();
         let mut seen = false;
-        let root = proc_root();
         let mut roots = None;
         for l in &rows {
-            let f: Vec<&str> = l.splitn(16, '\t').collect();
+            let f: Vec<&str> = l.splitn(18, '\t').collect();
             let [
                 id,
                 cmd,
@@ -292,6 +291,8 @@ impl Tick {
                 owner,
                 cfg,
                 mark,
+                stored,
+                pane_pid,
                 ids,
                 transcript,
                 title,
@@ -329,7 +330,7 @@ impl Tick {
                 r.fg.clear();
             }
             if !r.pstate.is_empty()
-                && let Some(c) = panestate::gone(&root, id, mark, glob, cmd)
+                && let Some(c) = panestate::gone(id, mark, glob, cmd, (pane_pid, stored))
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
                 r.pstate.clear();

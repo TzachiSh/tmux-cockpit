@@ -905,7 +905,12 @@ pub const LOCAL_CMDS: [&str; 30] = [
 ];
 
 /// How many of [`LOCAL_CMDS`] come first and are shells: a paste into one may run each line (#2875).
-pub const SHELLS: usize = 13;
+const SHELLS: usize = 13;
+
+/// Whether `cmd` is a shell's name, one of [`LOCAL_CMDS`]' first.
+pub fn is_shell(cmd: &str) -> bool {
+    LOCAL_CMDS[..SHELLS].contains(&cmd)
+}
 
 /// A window whose folder is the one tmux reports: [`LOCAL_CMDS`] or an agent
 /// name. An ssh or container window's path is the local client's, not the

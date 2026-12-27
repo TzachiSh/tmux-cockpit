@@ -98,8 +98,8 @@ only `· stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, the title, what the agent asks (`▲`) or is doing, and its
-age. An idle agent says `idle`. With an agent other than Claude Code, such as codex, in
-front of a claude stopped with ^Z, or after one that ended there, the row says `no known state`: that
+age. An idle agent says `idle`. With another program than a shell, such as codex or `vim`, in
+front of a claude stopped with ^Z, or an agent after one that ended there, the row says `no known state`: that
 claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
 claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
 `COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
