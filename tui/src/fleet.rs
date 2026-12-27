@@ -1131,6 +1131,8 @@ struct Read {
     pool: Vec<String>,
     now: u64,
     pid: String,
+    /// `@cockpit_claude_pid`
+    named: String,
     mark: String,
     said: String,
 }
@@ -1163,15 +1165,13 @@ impl Read {
             "-p",
             "-t",
             pane,
-            "#{pane_pid}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
+            "#{pane_pid}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
         ])
         .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
-        let (pid, mark, said) = marks
-            .trim_end_matches('\n')
-            .split_once('\u{1f}')
-            .and_then(|(pid, rest)| Some((pid, rest.split_once('\u{1f}')?)))
-            .map(|(pid, (mark, said))| (pid.to_string(), mark.to_string(), said.to_string()))
-            .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
+        let f: Vec<&str> = marks.trim_end_matches('\n').splitn(4, '\u{1f}').collect();
+        let [pid, named, mark, said] = f[..] else {
+            return Err(format!("tmux did not say whether {pane}'s claude has the account mod").into());
+        };
         let now = crate::data::sessions::now();
         Ok(Read {
             found,
@@ -1180,9 +1180,10 @@ impl Read {
             login,
             pool,
             now,
-            pid,
-            mark,
-            said,
+            pid: pid.to_string(),
+            named: named.to_string(),
+            mark: mark.to_string(),
+            said: said.to_string(),
         })
     }
 
@@ -1202,7 +1203,7 @@ impl Read {
             }
         })?;
         let live = || {
-            crate::data::claude_proc(&self.pid)
+            crate::data::claude_proc(&self.pid, &self.named)
                 .map_err(|why| format!("claude cannot be told: {why}, so the switch cannot tell whether it loaded the account mod"))
         };
         let way = switch_way(&next, self.login.as_deref(), &self.mark, &self.said, live).map_err(|e| format!("{pane}'s {e}"))?;
@@ -1749,7 +1750,7 @@ fn draft_read(pane: &str) -> Option<String> {
     let (mark, rest) = said.split_once('\u{1f}')?;
     let others = mark
         .strip_prefix("0 ")
-        .is_some_and(|of| crate::data::claude_proc(pid).is_ok_and(|front| front != of));
+        .is_some_and(|of| crate::data::claude_proc(pid, of).is_ok_and(|front| front != of));
     Some(format!("{}\u{1f}{rest}", if others { "" } else { mark }))
 }
 

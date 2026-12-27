@@ -3410,14 +3410,43 @@ fn front_of(pane_pid: &str, procs: &[(String, String)], agents: &[(&str, Vec<Str
     Err("what is in front of its terminal changed while cockpit read it")
 }
 
-/// #2290: the claude in the pane whose process is `pane_pid` ([`tree_claude`]), named as
-/// `@cockpit_claude_pid` names one ([`agents::proc_mark`]). A wrapper that execs claude keeps
-/// its pid, and the claude it became is the tree's first process. `Err` with why when the pane's
-/// tree holds no claude of its own, when several agents run in it and none is known to be in front
-/// (#2969), or when the claude's start time cannot be read.
-pub(crate) fn claude_proc(pane_pid: &str) -> Result<String, &'static str> {
+/// #2984: whether claude process `front` is only the launcher of claude process `pid`: `pid` is its
+/// direct child, in its process group. Volta links a command to such a launcher, a program of its
+/// own that waits for the one it starts, so both go by the name claude. `pid` must be one that Claude Code named,
+/// to the hooks or the account mod, as a `claude mcp serve` that a claude runs has the same place
+/// and is named to neither. A `claude -p` that a turn runs is in the group of the turn's shell, and
+/// its hooks write nothing on the pane (#2797).
+fn launched(front: &str, pid: &str) -> bool {
+    let stat = |p: &str| std::fs::read_to_string(agents::proc_root().join(p).join("stat")).ok();
+    let (Some(outer), Some(inner)) = (stat(front), stat(pid)) else {
+        return false;
+    };
+    let group = agents::stat_field(&outer, 2);
+    group.is_some() && agents::stat_field(&inner, 1) == Some(front) && agents::stat_field(&inner, 2) == group
+}
+
+/// The claude that runs as process `front` in a pane whose hooks last named `named`, as
+/// [`agents::proc_mark`] names one: `named` when `front` is its launcher ([`launched`], #2984).
+/// With none named yet a launcher stands for its claude. `None` when its start time cannot be read.
+fn front_mark(front: &str, named: &str) -> Option<String> {
+    let root = agents::proc_root();
+    let inner =
+        agents::split_key(named).is_some_and(|(pid, _)| agents::proc_mark(&root, pid).as_deref() == Some(named) && launched(front, pid));
+    if inner {
+        Some(named.to_string())
+    } else {
+        agents::proc_mark(&root, front)
+    }
+}
+
+/// #2290: the claude in the pane whose process is `pane_pid` ([`tree_claude`]) and whose
+/// `@cockpit_claude_pid` is `named`, named as that option names one ([`front_mark`]). A wrapper that
+/// execs claude keeps its pid, and the claude it became is the tree's first process. `Err` with why
+/// when the pane's tree holds no claude of its own, when several agents run in it and none is known
+/// to be in front (#2969), or when the claude's start time cannot be read.
+pub(crate) fn claude_proc(pane_pid: &str, named: &str) -> Result<String, &'static str> {
     match tree_claude(pane_pid, &mut None) {
-        TreeClaude::One(pid, _) => agents::proc_mark(&agents::proc_root(), &pid).ok_or("its claude process cannot be read"),
+        TreeClaude::One(pid, _) => front_mark(&pid, named).ok_or("its claude process cannot be read"),
         TreeClaude::Guess(_) => Err(NONE_IN_FRONT),
         TreeClaude::None => Err("no claude process of its own can be read in it"),
         TreeClaude::CannotTell(why) => Err(why),
@@ -3459,7 +3488,7 @@ pub(crate) fn owns_pane(pane_pid: &str, pid: &str) -> Result<Option<&'static str
     agents_read()?;
     let procs_t = &mut None;
     let free = match tree_claude(pane_pid, procs_t) {
-        TreeClaude::One(front, _) => front == pid,
+        TreeClaude::One(front, _) => front == pid || launched(&front, pid),
         TreeClaude::None => !lineage(pane_pid, procs_t).iter().any(|(_, c)| agentish(c)),
         TreeClaude::Guess(_) => return Ok(Some(NONE_IN_FRONT)),
         TreeClaude::CannotTell(why) => return Err(why),
@@ -3493,7 +3522,7 @@ pub enum BgTree {
 /// or a child's stat that cannot be read for another cause than its end, is
 /// [`BgTree::CannotTell`].
 pub fn bg_tree(pane_pid: &str, published: &str) -> BgTree {
-    let named = match claude_proc(pane_pid) {
+    let named = match claude_proc(pane_pid, published) {
         Ok(named) => named,
         Err(why) => return BgTree::CannotTell(why.into()),
     };
@@ -4216,7 +4245,7 @@ pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
 /// `@cockpit_claude_pid`: the one test of a pane running the claude its hooks named, for
 /// `resume restart` and the panel's send. `Err` as [`claude_proc`].
 pub(crate) fn runs_named(pane_pid: &str, named: &str) -> Result<bool, &'static str> {
-    claude_proc(pane_pid).map(|now| now == named)
+    claude_proc(pane_pid, named).map(|now| now == named)
 }
 
 /// #2875: whether claude process `pid` is in front of its terminal: its process group is the
@@ -4276,7 +4305,7 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
             TreeClaude::One(pid, _) => {
                 let root = agents::proc_root();
                 let runs = |(pid, _): (&str, &str)| agents::proc_mark(&root, pid).as_deref() == Some(named.as_str());
-                Ok(agents::proc_mark(&root, &pid).as_deref() == Some(named.as_str()) || !agents::split_key(&named).is_some_and(runs))
+                Ok(front_mark(&pid, &named).as_deref() == Some(named.as_str()) || !agents::split_key(&named).is_some_and(runs))
             }
             // a claude under another process name, that tmux names by its argv, as `exec -a claude`
             // starts one
