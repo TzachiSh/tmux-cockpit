@@ -4,6 +4,7 @@ use super::action::{Hidden, hide_body, sanitize, state_body};
 use super::again::{About, Again, Press};
 use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
+use super::fill::Fill;
 use super::history::{self, Wrote};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
@@ -205,6 +206,8 @@ pub enum View {
     History,
     /// The saved templates (#2922), drawn from [`App::shelf`].
     Templates,
+    /// A template being filled in (#2923), drawn from [`App::fill`].
+    Fill,
     /// The selected one, whole, to read.
     Entry {
         scroll: usize,
@@ -449,6 +452,9 @@ pub struct App {
     pub shelf: Option<Shelf>,
     /// The template being made, while [`View::Form`] is on screen.
     pub form: Option<Form>,
+    /// The template being filled in (#2923), from the list until the way back to it: its result goes
+    /// back to it.
+    pub fill: Option<Fill>,
     /// The entry of a text just written, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
     /// A panel on a real pane, set by main after [`App::new`] (#1354): it reads its
@@ -515,6 +521,7 @@ impl App {
             filled: String::new(),
             again: None,
             shelf: None,
+            fill: None,
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -681,7 +688,7 @@ impl App {
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.busy_back, self.run) = (h.view, h.busy_back, h.run);
-        self.form = h.form;
+        (self.form, self.fill) = (h.form, h.fill);
         self.compose_back = h.compose_back;
         if let Some(f) = &mut self.form {
             f.tablet = self.tablet;
@@ -699,6 +706,15 @@ impl App {
         if let Some(f) = self.form.as_ref().filter(|f| f.unsaved()) {
             let list = if f.from.is_some() { "templates show" } else { "history shows" };
             back.push_str(&format!(": a template not saved yet; esc until the {list} drops it"));
+        }
+        let mut stale = None;
+        if let Some(f) = &mut self.fill {
+            f.tablet = self.tablet;
+            back.push_str(": a template filled in; esc until the templates show drops the answers");
+            stale = f.stale(self.templates.as_deref());
+        }
+        if let Some(why) = &stale {
+            back.push_str(&format!("; {why}"));
         }
         if matches!(self.view, View::Answer { .. }) || matches!(self.view, View::Question { .. }) && self.explain_answered() {
             back.push_str("; esc until Home drops this conversation");
@@ -718,7 +734,7 @@ impl App {
             let (now, w) = (shown_dir(self.work_dir()), shown_dir(w));
             back.push_str(&format!("; the folder is now {now}, not {w}"));
         }
-        let warn = moved || dropped || left.is_some();
+        let warn = moved || dropped || left.is_some() || stale.is_some();
         self.say(if warn { Level::Warn } else { Level::Info }, back);
     }
 
@@ -808,6 +824,10 @@ impl App {
             },
             View::Templates => match self.shelf.as_mut() {
                 Some(s) => s.pick.sel = i,
+                None => return,
+            },
+            View::Fill => match self.fill.as_mut() {
+                Some(f) => f.sel = i,
                 None => return,
             },
             View::Form => match self.form.as_mut() {
@@ -933,6 +953,7 @@ impl App {
         match self.view {
             View::Answer { .. } => true,
             View::Form => self.form.as_ref().is_some_and(Form::esc_asks),
+            View::Fill => self.fill.as_ref().is_some_and(|f| f.touched),
             _ => false,
         }
     }
@@ -979,7 +1000,10 @@ impl App {
         // esc and q act as on the view under the card, so nothing is lost unasked;
         // a key whose effect nobody can see is dropped, q typed into a box too
         let form_box = self.view == View::Form && self.form.as_ref().is_some_and(|f| f.typing.is_some());
-        let boxed = matches!(self.view, View::Compose | View::Input { .. } | View::History | View::Templates) || form_box;
+        let boxed = matches!(
+            self.view,
+            View::Compose | View::Input { .. } | View::History | View::Templates | View::Fill
+        ) || form_box;
         if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
             return;
         }
@@ -994,6 +1018,7 @@ impl App {
                 | View::History
                 | View::Templates
                 | View::Form
+                | View::Fill
         );
         if !typing && k.code == KeyCode::Char('q') {
             return self.exit();
@@ -1015,6 +1040,7 @@ impl App {
             View::Templates => self.shelf_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
             View::Form => self.form_key(k, ctrl),
+            View::Fill => self.fill_key(k, ctrl),
             View::Busy => {
                 if k.code == KeyCode::Esc {
                     self.cancel();
@@ -1073,6 +1099,7 @@ impl App {
                     Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
                 }
             }
+            About::FormLeave if self.view == View::Fill => self.leave_fill(),
             About::FormLeave => self.form_did(Act::Leave(None)),
             About::FormSecret | About::FormReplace(_) => {
                 let over = match &about {
@@ -1099,6 +1126,10 @@ impl App {
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
             View::Form => match self.form.as_mut().and_then(|f| f.typing.as_mut()) {
                 Some((_, text, cur)) => put(text, cur, &pasted(s, false)),
+                None => return,
+            },
+            View::Fill => match self.fill.as_mut() {
+                Some(f) => f.typed(|text, cur| put(text, cur, &pasted(s, false))),
                 None => return,
             },
             _ => return,
@@ -1534,9 +1565,55 @@ impl App {
         }
         match s.pick.key(k, s.area) {
             pick::Outcome::Cancel => (self.shelf, self.view) = (None, View::Home { sel: 0 }),
-            pick::Outcome::Choose(_) => self.say(Level::Info, "^E edits it, ^X deletes it"),
+            pick::Outcome::Choose(_) => self.open_fill(),
             _ => {}
         }
+    }
+
+    /// The selected template, to fill in for this pane.
+    fn open_fill(&mut self) {
+        let Some(t) = self.shelf.as_ref().and_then(Shelf::selected) else {
+            return;
+        };
+        let folder = self.pane_folder();
+        let made = t.seen.clone().and_then(|file| Fill::new(&t.name, file, folder.ok()));
+        match made {
+            Ok(mut f) => {
+                f.tablet = self.tablet;
+                (self.fill, self.view) = (Some(f), View::Fill);
+            }
+            Err(why) => self.say(Level::Warn, format!("cannot be read: {why}")),
+        }
+    }
+
+    fn fill_key(&mut self, k: KeyEvent, ctrl: bool) {
+        let Some(f) = &mut self.fill else {
+            return self.view = View::Home { sel: 0 };
+        };
+        self.note = None;
+        if k.code == KeyCode::Enter {
+            if let Some(empty) = f.enter() {
+                return self.say(Level::Warn, empty);
+            }
+            let (label, text) = (format!("from the template {}", f.name()), f.text());
+            let stale = f.stale(self.templates.as_deref());
+            (self.run, self.last_step) = (None, None);
+            self.view = View::Result { label, text, scroll: 0 };
+            if let Some(why) = stale {
+                self.say(Level::Warn, why);
+            }
+            return;
+        }
+        match f.key(k, ctrl) {
+            Ok(left_out) => self.cap_note(left_out),
+            Err(Act::Ask(about, words)) => self.ask_first(about, words),
+            Err(_) => self.leave_fill(),
+        }
+    }
+
+    fn leave_fill(&mut self) {
+        let name = self.fill.take().map(|f| f.name().to_string());
+        self.open_shelf(name.as_deref());
     }
 
     fn form_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -1774,6 +1851,17 @@ impl App {
     /// or that folder outside one, in a local window and one request.rs would start
     /// a call on; else why not, for the user.
     fn explore_dir(&self) -> Result<PathBuf, String> {
+        let work = self.pane_folder()?;
+        let root = self.explore_root.get_or_init(|| {
+            let dir = toplevel(work, REPO_BUDGET).unwrap_or_else(|| work.to_string());
+            let dir = PathBuf::from(dir);
+            read_dir_ok(&dir).map(|()| dir)
+        });
+        root.clone()
+    }
+
+    /// The pane's work folder when it is this machine's, else why it is not known, for the user.
+    pub fn pane_folder(&self) -> Result<&str, String> {
         if !self.local {
             return Err(format!(
                 "{} may run on another machine, so its folder is not the one shown",
@@ -1784,12 +1872,7 @@ impl App {
         if work.is_empty() {
             return Err("tmux gives no folder for this pane".into());
         }
-        let root = self.explore_root.get_or_init(|| {
-            let dir = toplevel(work, REPO_BUDGET).unwrap_or_else(|| work.to_string());
-            let dir = PathBuf::from(dir);
-            read_dir_ok(&dir).map(|()| dir)
-        });
-        root.clone()
+        Ok(work)
     }
 
     /// What a call for `flow` may spend reading the pane's folder, or None when it reads
@@ -2552,6 +2635,7 @@ impl App {
         match self.run.as_ref().map(|r| &r.flow) {
             Some(f) if f.is_qa() && answered => "answer",
             Some(f) if f.is_qa() => "home",
+            None if self.fill.is_some() => "form",
             None if self.past.is_some() => "history",
             None => "home",
             Some(_) => "draft",
@@ -2569,6 +2653,7 @@ impl App {
                 self.view = View::Answer { scroll: usize::MAX };
             }
             "history" => self.view = View::History,
+            "form" => self.view = View::Fill,
             "home" => {
                 self.run = None;
                 self.view = View::Home { sel: 0 };
@@ -2765,7 +2850,7 @@ impl App {
                 };
             }
             KeyCode::Char('c') => {
-                self.past = None;
+                (self.past, self.shelf, self.fill) = (None, None, None);
                 (self.draft, self.cur) = (String::new(), 0);
                 let n = put(&mut self.draft, &mut self.cur, &text);
                 self.filled = self.draft.clone();

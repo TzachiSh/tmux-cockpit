@@ -357,6 +357,11 @@ impl Form {
         }))
     }
 
+    /// The place that stands for the project's folder.
+    pub fn is_folder(&self, r: &Row) -> bool {
+        r.value == self.folder
+    }
+
     /// `^S` saves over this file, the one it was opened on.
     pub fn saves_over(&self) -> Option<&str> {
         self.from.as_ref().map(|(n, _)| n.as_str()).filter(|n| *n == self.name)
@@ -425,7 +430,7 @@ impl Form {
     }
 
     /// The text with each place filled by `f`.
-    fn filled(&self, f: impl Fn(&Row) -> String) -> String {
+    pub fn filled(&self, f: impl Fn(&Row) -> String) -> String {
         let one = |p: &Part| match p {
             Part::Text(t) => t.to_string(),
             Part::Place(r) => f(r),
@@ -438,7 +443,7 @@ impl Form {
     }
 
     /// The rows that have a place, which are the ones saved.
-    fn used(&self) -> Vec<&Row> {
+    pub fn used(&self) -> Vec<&Row> {
         let n = self.places();
         self.rows.iter().zip(n).filter(|(_, n)| *n > 0).map(|(r, _)| r).collect()
     }
@@ -448,7 +453,7 @@ impl Form {
             Part::Text(t) => json!(t),
             Part::Place(r) => json!({"var": r.name}),
         };
-        let var = |r: &&Row| json!({"name": r.name, "question": r.question, "default": r.default, "folder": r.value == self.folder});
+        let var = |r: &&Row| json!({"name": r.name, "question": r.question, "default": r.default, "folder": self.is_folder(r)});
         json!({
             "schema_version": 1,
             "name": self.name,

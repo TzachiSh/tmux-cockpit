@@ -193,6 +193,7 @@ panel_rm() {
         what=draft drops='^U Esc'
         # no text in the body reads so: JSON puts a backslash before a quote
         ! grep -qF '"view":{"v":"form"}' "$saved" || { what=template drops='Esc to the list'; }
+        ! grep -qF '"fill":{' "$saved" || { what=answers drops='Esc to the list'; }
         ! grep -qE '"view":\{"v":"(answer|question)"' "$saved" ||
             { what=conversation drops='Esc until Home'; }
         dline="cockpit: $what kept · ${hk:-the panel key} on $(label_ask "$PANE") · $drops drops"

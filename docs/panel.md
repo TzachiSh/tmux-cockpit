@@ -223,6 +223,7 @@ the text holds it. You add the others.
 pane is in, with what it is for and its number of places. Letters filter by any
 text of a template.
 
+- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on.
 - `Tab` reads it whole: the text, then each place's question and default.
 - `^E` opens it in the same form, to change its places, its name and what it is
   for. The text around the places is not editable there. No model is called.
@@ -247,6 +248,29 @@ the list shows. It is [kept as a draft is](#hiding-the-panel), for a day.
 changed meanwhile. When
 another panel is already hidden on the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
+
+### Filling in a template
+
+`Enter` on a template shows all its questions on one screen, each with a box. No
+model is called.
+
+- The folder's box holds the folder this pane works in. When the pane may run on
+  another machine, or tmux gives no folder, the box is empty and says why.
+- Every other box holds the template's default. The line under a box says where its
+  answer comes from: `this pane's folder`, `the template's default` or `typed`. A
+  default can be a path or a name of the project the template was made in.
+- `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
+  first `Enter` goes to it and names it, and the next one leaves it empty.
+- The text then opens as a written prompt does, so `i`, `s`, `x` and `c` insert,
+  send, copy and edit it. `Esc` goes back to the boxes.
+- An answer goes into the text as it is typed: one that looks like `<<a name>>` or
+  a command stays text.
+- The filled text is not kept in the History. Answers you typed are kept when the
+  panel closes, as an unsaved form is. `Esc` in the boxes asks before it drops them.
+- When the template was changed or deleted meanwhile, the boxes go on with the text
+  it had when you opened it, and the panel says so.
+
+### What a template holds
 
 A template has at most 100 values.
 

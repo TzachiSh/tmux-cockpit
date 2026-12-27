@@ -873,6 +873,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Templates => {
             b.footer = pills(&[
+                (g.key_enter, "fill in"),
                 ("^E", "edit"),
                 (g.key_tab, "read"),
                 ("^X", "delete"),
@@ -896,6 +897,35 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.scroll = *scroll;
             b.count = true;
             b.footer = pills(&[(open, "open"), (g.key_updown, "scroll"), help, ("esc", list)]);
+        }
+        View::Fill => {
+            let Some(f) = &app.fill else { return b };
+            b.head.push(styled(th.g.trunc(&format!("fill in: {}", f.name()), w), heading));
+            if !f.about().is_empty() {
+                b.head.push(styled(th.g.trunc(f.about(), w), meta));
+            }
+            b.head.push(plain(""));
+            let folder = app.pane_folder().map(str::to_string);
+            for (i, (r, a)) in f.rows().into_iter().zip(&f.answers).enumerate() {
+                let here = i == f.sel;
+                let mut rows = many(&r.question, w, "", label);
+                rows.extend(match here {
+                    true => typed(g, &a.text, a.cur, w, value, cursor_style(th)).0,
+                    false => many(&a.text, w, "", value),
+                });
+                rows.push(styled(th.g.trunc(&format!("{}: {}", r.name, f.source(i, &folder)), w), meta));
+                rows.push(plain(""));
+                let t = push_tile(&mut b, rows);
+                b.taps.push((t, Tap::Select(i)));
+                if here {
+                    b.sel = Some(t);
+                }
+            }
+            if f.answers.is_empty() {
+                b.lines = many("it has no places: Enter shows its text", w, "", meta);
+            }
+            let next = if f.answers.len() > 1 { g.key_tab } else { "" };
+            b.footer = pills(&[(g.key_enter, "fill"), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
         }
         View::Form => {
             let Some(f) = &app.form else { return b };
@@ -1324,6 +1354,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&format!("{bksp} ^U"), "delete a char, the whole filter"),
             s(&format!("{} ^N ^P", g.key_updown), "move"),
             s("PgUp PgDn", "move a page"),
+            s(ret, "fill it in for this pane"),
             s("^E", "edit it: its places, their questions, its name"),
             s(g.key_tab, "read it whole, with its questions"),
             s("^X", "delete it, on a second ^X"),
@@ -1345,6 +1376,15 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             help,
             s(&format!("esc {}", g.key_tab), "back to the history"),
             quit,
+        ],
+        View::Fill => vec![
+            s(ret, "take every answer and show the text"),
+            s(&format!("{} {}", g.key_tab, g.key_updown), "the next question, or the one before"),
+            s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
+            s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
+            s("F1", "this help"),
+            s("esc", "back to the templates, asks when you typed"),
+            s("^C", "close the panel; what you typed is kept"),
         ],
         View::Form if app.form.as_ref().is_some_and(|f| f.typing.is_some()) => vec![
             s(ret, "take it, and go on to the next field"),

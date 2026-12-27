@@ -5,7 +5,7 @@ mod fake;
 
 use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{draft_keep, read_hidden, write_hidden};
-use cockpit_tui::panel::app::{App, View};
+use cockpit_tui::panel::app::{App, Tile, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::envelope::OutType;
 use cockpit_tui::panel::template::Form;
@@ -286,5 +286,58 @@ fn an_answer_is_kept_when_the_panel_ends() {
         key(&mut b, KeyCode::Esc);
         assert_eq!(b.view, View::Home { sel: 0 });
         assert!(typed == "c" || draft_keep(&b).is_none());
+    }
+}
+
+/// #2923: a template made in one project is filled in for the pane of another: its folder, the
+/// defaults, and what was typed, each put in once and as text. The answers outlive the panel, on
+/// the text they were typed for, and a state no form could have written is refused.
+#[test]
+fn a_template_is_filled_in_for_another_project() {
+    let d = dir("fill");
+    std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let var = |n: &str, q: &str, v: &str| serde_json::json!({"name": n, "question": q, "default": v, "folder": n == "folder"});
+    let t = serde_json::json!({
+        "schema_version": 1, "name": "plan", "description": "",
+        "body": ["פרוס ", {"var": "what"}, " ב ", {"var": "folder"}, " עם ", {"var": "check"}, {"var": "what"}],
+        "vars": [var("folder", "Which folder?", "/old"), var("what", "מה?\u{200f}", "v1"), var("check", "Check?", "make")],
+    });
+    let file = d.join("plan.json");
+    std::fs::write(&file, t.to_string()).unwrap();
+    let mut a = app("bash");
+    (a.templates, a.cap.work.dir) = (Some(d.to_path_buf()), "/new".into());
+    let tile = a.tiles().iter().position(|t| t.0 == Tile::Templates).unwrap();
+    key(&mut a, KeyCode::Char((b'1' + tile as u8) as char));
+    key(&mut a, KeyCode::Enter);
+    key(&mut a, KeyCode::Tab);
+    ctrl(&mut a, 'u');
+    "<<check>>$(x) גרסה\u{200f}".chars().for_each(|c| key(&mut a, KeyCode::Char(c)));
+    let mut body = draft_keep(&a).unwrap().0.unwrap();
+    body["saved"] = serde_json::json!(NOW);
+    let read = |j: &serde_json::Value| {
+        let p = d.join("act.state");
+        let _ = std::fs::remove_file(&p);
+        write_hidden(&d.join("act"), &format!("cockpit-panel-state 2\n{j}\n")).unwrap();
+        read_hidden(&p, "%3", NOW)
+    };
+    std::fs::write(&file, "another").unwrap();
+    let mut b = app("bash");
+    b.templates = Some(d.to_path_buf());
+    b.unhide_in(read(&body).unwrap(), None);
+    assert!(note(&b).unwrap().contains("changed"), "{:?}", note(&b));
+    key(&mut b, KeyCode::Enter);
+    let filled = "פרוס <<check>>$(x) גרסה ב /new עם make<<check>>$(x) גרסה";
+    assert!(matches!(&b.view, View::Result { text, .. } if text == filled), "{:?}", b.view);
+    key(&mut b, KeyCode::Esc);
+    assert_eq!(b.view, View::Fill);
+    for (at, odd) in [
+        ("/fill/answers", serde_json::json!([])),
+        ("/fill/sel", serde_json::json!(3)),
+        ("/fill/template/0", serde_json::json!("../plan")),
+        ("/view", serde_json::json!({"v": "compose"})),
+    ] {
+        let mut j = body.clone();
+        *j.pointer_mut(at).unwrap() = odd;
+        assert!(read(&j).is_err(), "{at}");
     }
 }

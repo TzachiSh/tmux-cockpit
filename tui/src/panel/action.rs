@@ -3,6 +3,7 @@
 //! hidden panel (version 2, #278).
 use super::app::{Action, App, InputKind, MAX_DRAFT, MODELS, OUT_CYCLE, Resume, Run, Shown, View, assumed, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
+use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
 use super::template::Form;
 use serde_json::{Map, Value, json};
@@ -282,6 +283,8 @@ pub struct Hidden {
     pub run: Option<Run>,
     /// The template being made, which [`View::Form`] shows (#2970).
     pub form: Option<Form>,
+    /// The answers to a template, which [`View::Fill`] shows and its result goes back to (#2923).
+    pub fill: Option<Fill>,
     /// The answer a draft was made from (#2979).
     pub compose_back: Option<View>,
 }
@@ -325,6 +328,9 @@ fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> O
     if *view == View::Form {
         j["form"] = a.form.as_ref()?.state();
     }
+    if let Some(f) = &a.fill {
+        j["fill"] = f.state();
+    }
     Some(j)
 }
 
@@ -346,7 +352,8 @@ pub fn keep_text(a: &App) -> Option<String> {
     let draft = if a.unsent_draft() { a.draft.as_str() } else { "" };
     let form = unsaved_form(a).map(|f| f.plain()).unwrap_or_default();
     let talk = answered(a).and(a.run.as_ref()).map(conversation).unwrap_or_default();
-    let t = [boxed, &form, draft, &talk]
+    let fill = kept_fill(a).map(Fill::plain).unwrap_or_default();
+    let t = [boxed, &form, &fill, draft, &talk]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
@@ -379,6 +386,11 @@ fn conversation(r: &Run) -> String {
     r.log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n")
 }
 
+/// The answers typed for a template, on their form or on its result, where nothing was sent yet.
+fn kept_fill(a: &App) -> Option<&Fill> {
+    a.fill.as_ref().filter(|f| f.touched)
+}
+
 fn unsaved_form(a: &App) -> Option<&Form> {
     a.form.as_ref().filter(|f| a.view == View::Form && f.unsaved())
 }
@@ -407,6 +419,7 @@ pub fn draft_keep(a: &App) -> Option<(Option<Value>, String)> {
             back: back.clone(),
         },
         _ if unsaved_form(a).is_some() => View::Form,
+        _ if kept_fill(a).is_some() => a.view.clone(),
         _ if a.view == View::Compose => View::Compose,
         _ => answered(a).cloned().unwrap_or(View::Compose),
     };
@@ -493,6 +506,7 @@ fn view_out(v: &View) -> Option<Value> {
         View::Basket { .. } => json!({"v": "compose"}),
         View::Home { sel } => json!({"v": "home", "sel": sel}),
         View::Form => json!({"v": "form"}),
+        View::Fill => json!({"v": "fill"}),
         // the lists are read again from their folders
         View::History | View::Templates | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
@@ -750,6 +764,7 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
         "home" => View::Home { sel: o.num("sel")? },
         "compose" => View::Compose,
         "form" => View::Form,
+        "fill" => View::Fill,
         "question" => View::Question {
             sel: o.num("sel")?,
             scroll: None,
@@ -932,9 +947,18 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         View::Form => Some(Form::restore(o.take("form")?).map_err(|e| format!("its template: {e}"))?),
         _ => None,
     };
+    let fill = match o.0.remove("fill") {
+        None if view == View::Fill => return Err("a template to fill in, with no answers".into()),
+        None => None,
+        Some(v) if matches!(view, View::Fill | View::Result { .. }) && run.is_none() => {
+            Some(Fill::restore(v).map_err(|e| format!("its answers: {e}"))?)
+        }
+        Some(_) => return Err("answers under another view".into()),
+    };
     o.done()?;
     // the form is a view of its own, never under another
-    if busy_back == Some(View::Form) || matches!(&view, View::Input { back, .. } if **back == View::Form) {
+    let own = |v: &View| matches!(v, View::Form | View::Fill);
+    if busy_back.as_ref().is_some_and(own) || matches!(&view, View::Input { back, .. } if own(back)) {
         return Err("a template under another view".into());
     }
     // the question and the answer are drawn from the run
@@ -966,6 +990,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         asked,
         run,
         form,
+        fill,
         compose_back,
     })
 }
