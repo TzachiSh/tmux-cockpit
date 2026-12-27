@@ -270,6 +270,42 @@ model is called.
 - When the template was changed or deleted meanwhile, the boxes go on with the text
   it had when you opened it, and the panel says so.
 
+### A template as a Claude Code skill
+
+`^S` in the Templates list writes the selected template as a
+[skill](https://code.claude.com/docs/en/skills), so `/<name>` starts it in Claude Code.
+No model is called and no Claude is run. The panel asks each time where it goes and
+shows the whole path and the line that starts it, such as `/plan <folder> <check>`,
+with the values in their order.
+
+- **All projects** is one row for each account, the pane's own first. The skill goes
+  to `skills` in that account's config folder. cockpit makes no account's folder.
+- **This project** is `.claude/skills` at the root of the pane's repo. In a linked
+  worktree with no `.claude/skills` of its own it is the main checkout's: Claude Code
+  reads that one there, and a new folder in the worktree would hide it.
+
+`Enter` writes. It asks first, and names each reason, when a skill of that name is
+there, when another skill or a file in `commands` has the name, as only one of them
+runs, and when the text holds one of the shapes the panel redacts. The question says
+when the skill there was edited by hand. A link is never replaced. A subagent of the
+name is another thing: the panel names it, and it stays.
+
+**The skill is two files.** Claude Code runs and replaces parts of the text in a
+`SKILL.md`, such as a command in backticks after an exclamation mark, some with no
+way to prevent it. So `SKILL.md` holds only cockpit's own words, what the template is
+for and the values. `prompt-<hash>.md` beside it holds the prompt as it is, with each
+place as `<<its name>>`, and the questions and defaults. `SKILL.md` tells Claude to
+read it, to ask for each value you left out and to offer its default. For the folder
+that is the one the session works in. Claude does not start the skill by itself.
+
+The hash is of the file's text. A replace writes the new prompt first and then swaps
+`SKILL.md`, which names it, so a stop in between leaves the old skill whole. The old
+prompt then goes, unless you edited it. Other files in the folder stay.
+
+A template is refused, with the reason, when the name of one place starts another's,
+when a place is named `arguments`, when the prompt holds `<<a place's name>>` as text
+of its own, or when Claude Code keeps the template's name for itself.
+
 ### What a template holds
 
 A template has at most 100 values.

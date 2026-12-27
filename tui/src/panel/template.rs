@@ -357,6 +357,11 @@ impl Form {
         }))
     }
 
+    /// Whether the text around the places holds `s`.
+    pub fn says(&self, s: &str) -> bool {
+        self.parts().iter().any(|p| matches!(p, Part::Text(t) if t.contains(s)))
+    }
+
     /// The place that stands for the project's folder.
     pub fn is_folder(&self, r: &Row) -> bool {
         r.value == self.folder
@@ -464,7 +469,7 @@ impl Form {
     }
 
     /// Each secret in what would be saved, by its kind and where it is, never the secret.
-    fn secrets(&self) -> Vec<String> {
+    pub fn secrets(&self) -> Vec<String> {
         let mut said = vec![
             ("the prompt".to_string(), self.filled(|r| r.default.clone())),
             ("the template's name".into(), self.name.clone()),

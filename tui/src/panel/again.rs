@@ -24,6 +24,8 @@ pub enum About {
     FormSecret,
     /// `^S` replaces the template of the same name, whose file held this.
     FormReplace(String),
+    /// Enter writes the skill where this stands, or beside another of its name (#2924).
+    Export(super::skill::There),
 }
 
 impl About {
@@ -36,6 +38,7 @@ impl About {
             About::SendToShell => is('y') && !ctrl,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
+            About::Export(_) => k.code == KeyCode::Enter,
             About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }
     }

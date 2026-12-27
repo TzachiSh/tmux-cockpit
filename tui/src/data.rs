@@ -3745,6 +3745,14 @@ pub fn account_bill_at(pane: &str) -> Option<(String, String)> {
     Some((account_of(&f, &accounts::listed())?, unsentinel(f[Field::Bill.i()])))
 }
 
+/// #2924: the account whose config folder the pane's claude reads, whichever one pays: a skill is
+/// found there. `None` as for [`account_bill_at`].
+pub fn login_at(pane: &str) -> Option<String> {
+    let (_, f) = one_row(pane)?;
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    login_of(&f, &accounts::listed())
+}
+
 /// #1817: the pane's account off [`one_row`]'s read, as [`account_bill_at`] names it, for
 /// `acct-note`, which files the status line's reading under the pane's account, and `None` for a
 /// pane with a bill (@cockpit_bill, Field::Bill). No run has shown whose allowance the status line
