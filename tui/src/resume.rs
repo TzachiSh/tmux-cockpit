@@ -14,7 +14,7 @@ use crate::layout::conversation;
 use crate::layout::restore::short;
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume command <session-id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>] [--yes[=text|=background|=dropped]...]";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume command <session-id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>/<claude pid>:<start>] [--yes[=text|=background|=dropped]...]";
 
 /// `cockpit-tui resume running <id>` and `resume command <id> <folder> <pane>`:
 /// exit 0 done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is
@@ -249,7 +249,7 @@ impl From<String> for Unrestarted {
     }
 }
 
-/// #2671: `cockpit-tui resume restart %N`, after `--seen <pid>/<session-id>` if given
+/// #2671: `cockpit-tui resume restart %N`, after `--seen <pid>/<session-id>/<claude>` if given
 /// ([`pressed_claude`]), with a plain `--yes`, or any of `--yes=text`, `--yes=background` and
 /// `--yes=dropped`: exit 0 restarted, with [`restart`]'s line on stdout, 1 refused with nothing
 /// written, 3 did not resume (the old claude ended, and the new one ended before it showed), 4 not
@@ -513,10 +513,14 @@ pub(crate) fn bill_why(bill: &str) -> String {
 }
 
 /// #2671: whether `s`, `resume restart`'s `--seen`, is a claude as [`claude_id`](data::claude_id)
-/// names one: the pane's process id, `/`, and a session id.
+/// names one: the pane's process id, `/`, a session id, `/`, and the claude's process, or
+/// nothing where the tree names none, which the restart then says ([`data::runs_named`]).
 fn pressed_claude(s: &str) -> bool {
-    s.split_once('/')
-        .is_some_and(|(pid, id)| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) && crate::board::is_session_id(id))
+    let f: Vec<&str> = s.split('/').collect();
+    matches!(f[..], [pid, id, claude]
+        if !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())
+            && crate::board::is_session_id(id)
+            && (claude.is_empty() || data::agents::split_key(claude).is_some()))
 }
 
 /// #2671: a pane of [`panes`] other than `pane` whose conversation is `id` too ([`conversation`],

@@ -4194,17 +4194,17 @@ pub(crate) enum Seen {
     Alone,
 }
 
-/// #2696: the claude `p` runs, for [`Seen::Claude`]: the pane's process and its session id,
-/// `<pid>/<session>`. A restart (`respawn-pane -k`) gives the pane a new process and unsets the
-/// session, and the new claude's hooks write another. Not the claude's own pid and start time
-/// ([`claude_proc`]): that reads `/proc` for a claude in the pane's tree, and a pane whose
-/// claude cannot be found there would have no name to compare.
+/// #2696: the claude `p` runs, for [`Seen::Claude`], as `<pid>/<session>/<claude>`: the pane's
+/// process and its session id ([`claude_id_of`]), then the claude's own process and its start time
+/// ([`claude_proc`]). A restart (`respawn-pane -k`) gives the pane a new process. A claude quit and
+/// resumed in the same shell keeps the first two, and the third tells it apart (#2986). It is empty
+/// where the process tree names no claude, as for one that runs under another process name.
 pub(crate) fn claude_id(p: &Pane) -> String {
-    claude_id_of(&p.pid, &p.sess)
+    format!("{}/{}", claude_id_of(&p.pid, &p.sess), claude_proc(&p.pid).unwrap_or_default())
 }
 
-/// #2875: [`claude_id`] of pane process `pid` and session `sess`, as one read of the pane gives them
-/// without a whole row: the one place that spells the id.
+/// #2875: pane process `pid` and session `sess`, as one read of the pane gives them without a whole
+/// row: the start of [`claude_id`], and with the claude's name the panel's id of it.
 pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
     format!("{pid}/{sess}")
 }

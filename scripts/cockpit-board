@@ -97,12 +97,15 @@ unread_why() {                # <1 or 2>
     esac
 }
 
-# #2671: whether $1 names a claude as the board writes one: its pane's process id, /, and a
-# session id in lowercase hex, 8-4-4-4-12.
+# #2671: whether $1 names a claude as the board writes one: its pane's process id, /, a session id
+# in lowercase hex, 8-4-4-4-12, /, and the claude's process id, : and its start time,
+# or nothing where the process tree names no claude (#2986).
 claude_named() {
-    case $1 in [0-9]*/????????-????-????-????-????????????) ;; *) return 1 ;; esac
+    case $1 in [0-9]*/????????-????-????-????-????????????/ | [0-9]*/????????-????-????-????-????????????/[0-9]*:[0-9]*) ;; *) return 1 ;; esac
+    local s=${1#*/}
     case ${1%%/*} in *[!0-9]*) return 1 ;; esac
-    case ${1#*/} in *[!0-9a-f-]*) return 1 ;; esac
+    case ${s%/*} in *[!0-9a-f-]*) return 1 ;; esac
+    case ${s#*/} in *[!0-9:]*) return 1 ;; esac
 }
 
 # <text> <pane> <label>: the text with each whole <pane> id as <label>, never one inside a longer
@@ -498,7 +501,7 @@ while :; do
         # whether an account is logged in, which can take a while, it says so there (#2696). Its
         # exit 4 is a write tmux did not answer, or a bill it could not read back (#2774), either of
         # which may still move the pane: that note has no "not switched" (#2695). $f.expect is
-        # the account the tile showed and the claude that ran, <account>:<pane process>/<session>,
+        # the account the tile showed and the claude that ran, <account>:<claude> (data::claude_id),
         # passed as --seen: a pane that runs another claude since (#2986) or has moved off it, as
         # after a switch tmux answered late, is left alone. $f.yes is what the person said yes to
         # on the board's question before a restart (#2671, #2673): text (unsent or queued
@@ -554,7 +557,7 @@ while :; do
             ;;
         # #2671: the board's `R`. `cockpit-tui resume restart` restarts the pane's claude in the
         # same pane and resumes its session there. $f.expect is the claude the row showed, its pane's
-        # process and session id, passed as --seen: a pane that runs another claude since is left
+        # process, session id and own process, passed as --seen: a pane that runs another claude since is left
         # alone. $f.yes holds what the person said yes to on the board's question, each word one of
         # dropped (what the resume starts it without), text (unsent or queued text) and background
         # (a background command claude would lose track of), each passed as --yes=<word>, in the

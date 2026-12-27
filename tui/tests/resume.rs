@@ -248,9 +248,10 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
     assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_restarted"]), r.pid(&pane));
 }
 
-/// #2671: the board's R passes the claude its row showed, `--seen <pid>/<session>`: the same claude
+/// #2671: the board's R passes the claude its row showed, `--seen <pid>/<session>/<claude>`: the same claude
 /// restarts, and a pane that runs another claude by the last read before the write, as one
-/// restarted since the key press, is left as it is, in words that say so.
+/// restarted since the key press, or quit and resumed in the same shell (#2986), is left as it is, in
+/// words that say so.
 #[test]
 fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed() {
     let Some(r) = Rig::start("restartseen") else {
@@ -259,11 +260,15 @@ fn a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_presse
     };
     let p = claude_pane(&r, ID);
     let was = r.pid(&p);
-    let other = format!("{}/{ID}", u32::MAX);
+    let claude = proc_mark(&was);
+    let restarted = format!("{}/{ID}/{claude}", u32::MAX);
+    let resumed = format!("{was}/{ID}/{}:1", u32::MAX);
     let why = format!("cockpit-tui: resume: {p} runs another claude than when it was read: nothing changed\n");
-    assert_eq!(r.restart(&[&p, "--seen", &other]), (Some(1), String::new(), why));
+    for other in [&restarted, &resumed] {
+        assert_eq!(r.restart(&[&p, "--seen", other]), (Some(1), String::new(), why.clone()));
+    }
     assert_eq!(r.pid(&p), was, "nothing restarted");
-    let seen = format!("{was}/{ID}");
+    let seen = format!("{was}/{ID}/{claude}");
     let (code, out, err) = r.restart(&[&p, "--seen", &seen]);
     assert_eq!(
         (code, out.as_str()),

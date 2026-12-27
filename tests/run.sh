@@ -3978,7 +3978,7 @@ is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how 
 asw_mark '1 7:7'
 aswn=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
 aswo=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
-    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$aswp" --seen '3:1/' --yes 2>&1 >/dev/null)
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$aswp" --seen '3:1//' --yes 2>&1 >/dev/null)
 is "#2986: a yes to m's question leaves a claude that came after the question" \
     "kept|cockpit-tui: accounts: $aswp runs another claude than when it was read: nothing changed" \
     "$(asw_kept "$aswn")$aswo"

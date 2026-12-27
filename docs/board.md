@@ -593,7 +593,7 @@ writes `$COCKPIT_ACTION.yes` with what it covers, `text`, `background` or
 names no account for is refused with `✕ nothing done: <sess:idx> has no account
 to check, switch not sent`. `R` → `restart` (#2671) is offered where `m` is, on a claude
 with a session id and no job (`board::restartable`), and has the claude the row showed, its
-pane's process and session id (`data::claude_id`), as `.expect`, which `cockpit-board` passes
+pane's process, session id and own process (`data::claude_id`), as `.expect`, which `cockpit-board` passes
 as `resume restart --seen`. It always asks (`board::ask_before_resume`): `restart <label> and
 resume its conversation? Unsent text in its prompt is lost.`, then for a claude `Pane::busy`
 doubts `A background command may still be running. Claude would lose track of it.`, and `It

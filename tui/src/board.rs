@@ -3753,7 +3753,7 @@ pub static EXTRAS: &[Extra] = &[
         help: "restart and resume its claude, after a confirm; on a header, every idle claude there",
         verb: "restart",
         confirm: restart_ask,
-        // #2671: the claude the row showed, its pane's process and session: `resume restart
+        // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
         // --seen` leaves a pane that runs another claude since
         expect: Some(crate::data::claude_id),
         checks: "claude",
