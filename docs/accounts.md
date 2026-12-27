@@ -401,11 +401,12 @@ process's start time, and a `SessionStart` of another process, or one that names
 bill and the marks first. A `SessionStart` keeps a `loaded` mark that names the process starting
 (#2646), since that claude's mod may write it before the hook runs. A prompt in another claude of the
 same shell that `fg` brought back in front gives the pane its own session id, so it drops the bill and
-the marks too (#2969). A pane keeps one `loaded` mark, so the mod of the claude in front writes it
-again at its next model request, and that claude's switch goes through the mod. A `/clear`, `/resume`
-or compact keeps the process, and the bill holds. Once the bill is gone, the tile and auto mode go by
-the pane's login account, and `acct-note` files the status line's reading under it again, where a pane
-with a bill files none.
+the marks too (#2969). The other claude's `SessionEnd` drops them as well, with the pane's
+claude name. A pane keeps one `loaded` mark, so the mod of the claude in front writes it again at its
+next model request, with a prompt or in a turn that goes on, and that claude's switch goes through the
+mod. A `/clear`, `/resume` or compact keeps the process, and the bill holds. Once the bill is gone, the
+tile and auto mode go by the pane's login account, and `acct-note` files the status line's reading
+under it again, where a pane with a bill files none.
 
 The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: the claude process
 the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its start time
