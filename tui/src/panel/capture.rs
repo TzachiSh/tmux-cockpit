@@ -32,6 +32,9 @@ pub struct Capture {
     /// How the header and the confirm name the pane (#1407): read at open and kept by a
     /// refresh, as name and cmd are. `None` when tmux did not say.
     pub label: Option<crate::data::Label>,
+    /// `@cockpit_panel_history_keep` as the panel's open read it, `None` when tmux cut the read
+    /// (#2920).
+    pub history_keep: Option<String>,
 }
 
 /// What [`capture`] says when tmux cannot answer for the pane. Named with no id (#1407).
@@ -51,7 +54,10 @@ pub fn capture_within(pane: &str, budget: Duration) -> Result<Capture, String> {
         "-p",
         "-t",
         pane,
-        "#{window_name}\t#{pane_current_command}\t#{pane_current_path}\u{1f}#{@cockpit_dir}",
+        concat!(
+            "#{window_name}\t#{pane_current_command}\t#{pane_current_path}\u{1f}#{@cockpit_dir}",
+            "\u{1f}#{@cockpit_panel_history_keep}\u{1f}"
+        ),
     ])
     .ok_or(GONE)?;
     // Only the newline goes: a trim would eat the tab of an empty window name.
@@ -62,8 +68,13 @@ pub fn capture_within(pane: &str, budget: Duration) -> Result<Capture, String> {
         f.next().unwrap_or_default(),
     );
     // #2467: `@cockpit_dir` after the cwd, for the folder rule of a pane that is no agent's
-    let (path, at) = last.split_once('\u{1f}').unwrap_or((last.as_str(), ""));
-    let path = path.to_string();
+    let mut l = last.splitn(4, '\u{1f}');
+    let (path, at) = (l.next().unwrap_or_default().to_string(), l.next().unwrap_or_default());
+    // #2920: a count tmux cut would prune too much, so it counts only with the end mark after it
+    let history_keep = match (l.next(), l.next()) {
+        (Some(k), Some("")) => Some(k.to_string()),
+        _ => None,
+    };
     // #2518: one read pass for the rest: the board's facts, is_local and the label each test
     // the agent list, so a list tmux does not answer costs one call, not one at each. The
     // panel's open holds a pass around this one, which joins it; a refresh's is its own.
@@ -94,6 +105,7 @@ pub fn capture_within(pane: &str, budget: Duration) -> Result<Capture, String> {
         work,
         agent,
         label: crate::data::label_of(pane).ok(),
+        history_keep,
     })
 }
 
@@ -131,6 +143,9 @@ struct RepoCell {
     /// Held by [`Repo::get`] for its whole wait, so [`Repo::try_get`] finds it busy.
     pending: Mutex<Option<Pending>>,
     done: OnceLock<String>,
+    /// The repo's common git folder, resolved: one for the repo's own checkout and all its
+    /// worktrees (#2920). Set by the worker once git answers.
+    common: Arc<OnceLock<String>>,
 }
 
 /// The worker's channel, the time past which its sends are not waited for, and
@@ -167,7 +182,9 @@ impl Repo {
         let end = Instant::now() + budget;
         let (tx, rx) = channel();
         let (dir, screen) = (dir.to_string(), screen.to_string());
-        std::thread::spawn(move || repo_work(&dir, &screen, end, &|b| drop(tx.send(b))));
+        let common = Arc::new(OnceLock::new());
+        let found = common.clone();
+        std::thread::spawn(move || repo_work(&dir, &screen, end, &|b| drop(tx.send(b)), &found));
         let p = Pending {
             rx,
             end: end + REPO_SLACK,
@@ -176,8 +193,14 @@ impl Repo {
         let c = RepoCell {
             pending: Mutex::new(Some(p)),
             done: OnceLock::new(),
+            common,
         };
         Repo(Arc::new(c))
+    }
+
+    /// The repo's common git folder, when git gave it by now. Never waits.
+    pub fn common(&self) -> Option<&str> {
+        self.0.common.get().map(String::as_str)
     }
 
     /// The block, or the last part of it the worker sent before the deadline.
@@ -536,7 +559,7 @@ pub fn repo_state_within(dir: &str, screen: &str, budget: Duration) -> String {
 
 /// The block, sent once git is done and again with the screen's paths: a
 /// stat that hangs (NFS, an automount) costs the paths, not the git part.
-fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
+fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String), common: &OnceLock<String>) {
     if dir.is_empty() {
         return;
     }
@@ -575,7 +598,11 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String)) {
     // Compared resolved: the common dir may come relative to `dir`, where rev-parse
     // ran. No line unless git gave both and both resolve.
     let real = |p: &str| std::fs::canonicalize(Path::new(dir).join(p)).ok();
-    let checkout = match (revs.next().and_then(real), revs.next().and_then(real)) {
+    let (shared, own) = (revs.next().and_then(real), revs.next().and_then(real));
+    if let Some(c) = shared.as_ref().and_then(|c| c.to_str()) {
+        let _ = common.set(c.into());
+    }
+    let checkout = match (shared, own) {
         (Some(c), Some(g)) => format!("checkout: {}\n", if c == g { "main" } else { "linked worktree" }),
         _ => String::new(),
     };

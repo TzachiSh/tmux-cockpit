@@ -490,6 +490,7 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
         None => Line::default(),
     };
     let look = Look {
+        preview: None,
         title: Some("accounts"),
         hints: Some(hints(&v.g)),
         help: Some(help(&v.g)),
