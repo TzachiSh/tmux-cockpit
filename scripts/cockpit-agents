@@ -7,5 +7,16 @@
 # padding (p16), so a label with spaces stays whole. It waits for a key, so the list stays up
 # until one is pressed (#1456).
 set -u
-tmux list-panes -a -f '#{!:#{E:@cockpit_own}}' -F '#{p16:#{session_name}:#{window_index}} #{p12:#{?#{||:#{E:@cockpit_is_agent},#{E:@cockpit_pstate}},#{E:@cockpit_pstate},-}} #{E:@cockpit_label}'
+
+d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
+# shellcheck source=lib/pane.sh
+. "${d%/*}/lib/pane.sh" || exit 1   # marked_read
+# @cockpit_own is a field, not a -f filter: a cut would drop a pane there with no word, and
+# marked_read reads a cut row again.
+if rows=$(marked_read list-panes -a -F \
+    '#{E:@cockpit_own} #{p16:#{session_name}:#{window_index}} #{p12:#{?#{||:#{E:@cockpit_is_agent},#{E:@cockpit_pstate}},#{E:@cockpit_pstate},-}} #{E:@cockpit_label}'); then
+    printf '%s\n' "$rows" | sed '/^1 /d; s/^[^ ]* //'
+else
+    echo 'cockpit: tmux gave no whole answer, press the key again'
+fi
 read -r _

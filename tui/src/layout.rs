@@ -7,6 +7,7 @@
 use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, pane_answer};
 use crate::store::{Held, create_file, euid, hold, keep_count, own_leaf, present_dir, remove_names, shown, stamped, state_root};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -538,8 +539,53 @@ fn read_save(path: &Path) -> Result<Value, String> {
     }
 }
 
+/// #3062: `layout`, a `#{window_layout}`, without the floating panes `listed` does not hold: cockpit's
+/// own, which no save keeps ([`crate::data::NOT_OWN`]) and a restore would make an empty shell of. When
+/// one of them was the active pane, the pane that was active before it is. `Err` for a text that cannot
+/// be taken apart: a save of it could hold such a pane.
+fn without_own(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
+    /// `node` without those panes, `None` when nothing is left of it
+    fn kept(mut node: Value, own: &impl Fn(&Value) -> bool) -> Option<Value> {
+        let Some(cells) = node.get_mut("c").and_then(Value::as_array_mut).map(std::mem::take) else {
+            return (!own(&node)).then_some(node);
+        };
+        let mut cells: Vec<Value> = cells.into_iter().filter_map(|c| kept(c, own)).collect();
+        // tmux takes no split of one pane
+        if cells.len() < 2 {
+            return cells.pop();
+        }
+        node["c"] = cells.into();
+        Some(node)
+    }
+    fn leaves<'a>(node: &'a mut Value, out: &mut Vec<&'a mut Value>) {
+        if node.get("c").is_none() {
+            return out.push(node);
+        }
+        let cells = node.get_mut("c").and_then(Value::as_array_mut);
+        cells.into_iter().flatten().for_each(|c| leaves(c, out));
+    }
+    let own = |p: &Value| p["z"].is_u64() && p["I"].as_str().is_some_and(|id| !listed.contains(id));
+    let mut all: Value = serde_json::from_str(layout).map_err(|e| format!("tmux's window layout is not the JSON of tmux 3.8: {e}"))?;
+    let mut panes = Vec::new();
+    leaves(&mut all["L"], &mut panes);
+    if !panes.iter().any(|p| own(p)) {
+        return Ok(layout.into());
+    }
+    let mut root = kept(all["L"].take(), &own).ok_or("tmux's window layout holds none of the window's panes")?;
+    let mut panes = Vec::new();
+    leaves(&mut root, &mut panes);
+    if !panes.iter().any(|p| p["a"] == true)
+        && let Some(last) = panes.into_iter().filter(|p| p["l"].is_u64()).min_by_key(|p| p["l"].as_u64())
+    {
+        last["a"] = true.into();
+    }
+    all["L"] = root;
+    Ok(all.to_string())
+}
+
 /// The panes in tmux's order, grouped by session and window.
-fn sessions(panes: &[LayoutPane]) -> Value {
+fn sessions(panes: &[LayoutPane]) -> Result<Value, String> {
+    let listed: HashSet<&str> = panes.iter().map(|p| p.id.as_str()).collect();
     let mut out: Vec<Value> = Vec::new();
     for p in panes {
         let new_session = out.last().is_none_or(|s| s["name"] != p.session.as_str());
@@ -551,14 +597,14 @@ fn sessions(panes: &[LayoutPane]) -> Value {
         };
         if windows.last().is_none_or(|w| w["index"] != p.window) {
             windows.push(json!({
-                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": p.layout, "panes": []
+                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": without_own(&p.layout, &listed)?, "panes": []
             }));
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
             panes.push(json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "run": run_of(p) }));
         }
     }
-    Value::Array(out)
+    Ok(Value::Array(out))
 }
 
 /// What a restore starts in the pane: Claude Code by its session id and account, ssh by its
@@ -1230,7 +1276,7 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
     if panes.is_empty() {
         return Err(format!("tmux has no pane to save{left}").into());
     }
-    let sessions = sessions(&panes);
+    let sessions = sessions(&panes)?;
     let mut note = String::new();
     if let Some(newest) = saves(&dir)?.last() {
         match read_save(&dir.join(newest)) {
@@ -1903,7 +1949,7 @@ mod tests {
             window,
             window_name: format!("w{window}"),
             id: format!("%{}", u64::from(window) * 10 + u64::from(pane)),
-            layout: format!("lay{window}"),
+            layout: format!(r#"{{"L":{{"I":"%{pane}"}},"V":{window}}}"#),
             auto_name: true,
             pane,
             cwd: Some(cwd.into()),
