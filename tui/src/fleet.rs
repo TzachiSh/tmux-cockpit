@@ -390,17 +390,24 @@ fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: crate::data::Yes, m
 /// it for the account mod, which hands it the `CLAUDE_PID` of the claude it runs in, so the
 /// loaded mark names that claude whether or not its `SessionStart` hook has run yet. With `pane`,
 /// as that verb gives it, exit 5 and why when that claude is not the one in front there
-/// ([`owns_pane`](crate::data::owns_pane), #2969), as a pane holds one mark.
+/// ([`owns_pane`](crate::data::owns_pane), #2969), as a pane holds one mark, and exit 1 when that
+/// cannot be read.
 fn claude_main(pane: Option<&str>) -> i32 {
     let pid = std::env::var("CLAUDE_PID").ok();
     if let (Some(pane), Some(pid)) = (pane, pid.as_deref().filter(|p| !p.is_empty())) {
         let front = match crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_pid}"]) {
-            Ok(shell) => crate::data::owns_pane(shell.trim_end(), pid).map_err(String::from),
+            Ok(shell) => crate::data::owns_pane(shell.trim_end(), pid)
+                .map_err(|why| format!("cockpit cannot tell what is in front in its pane: {why}")),
             Err(e) => Err(format!("tmux did not name the pane's process: {e}")),
         };
-        if let Err(why) = front {
+        let (why, code) = match front {
+            Ok(None) => (String::new(), 0),
+            Ok(Some(why)) => (why.to_string(), 5),
+            Err(why) => (why, 1),
+        };
+        if code != 0 {
             crate::out::err_line(why);
-            return 5;
+            return code;
         }
     }
     match claude_mark(pid.as_deref(), &crate::data::agents::proc_root()) {
