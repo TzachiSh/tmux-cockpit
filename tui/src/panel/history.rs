@@ -2,10 +2,11 @@
 //! kept as one 0600 JSON file in [`dir`], its text as written, secrets included, by the owner's
 //! decision. docs/panel.md, "The history of written prompts", holds the format. Nothing here
 //! prints or logs an entry's text.
-use super::action::{read_small, sanitize};
+use super::action::sanitize;
 use super::app::{Run, WRITE_NOW};
 use super::envelope::{Flow, Role};
 use super::parse::Step;
+use crate::board::read_small;
 use crate::store::{create_file, euid, keep_count, own_leaf, present_dir, remove_names, shown, stamped, state_root};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};

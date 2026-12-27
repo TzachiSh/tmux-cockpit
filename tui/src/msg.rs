@@ -564,18 +564,14 @@ enum Bad {
 }
 
 /// A file of the store, at most `cap` bytes of it. The writer makes no link, so a link is
-/// none of its files (O_NOFOLLOW), and O_NONBLOCK opens a FIFO at once, to be refused.
+/// none of its files.
 fn read_stored(path: &Path, cap: u64) -> Result<Vec<u8>, Bad> {
-    let f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| match e.kind() {
-            io::ErrorKind::NotFound => Bad::Missing,
-            _ if e.raw_os_error() == Some(libc::ELOOP) => Bad::Link,
-            _ => Bad::Io(e),
-        })?;
-    if !f.metadata().map_err(Bad::Io)?.is_file() {
+    let (f, m) = crate::store::open_unfollowed(path).map_err(|e| match e.kind() {
+        io::ErrorKind::NotFound => Bad::Missing,
+        _ if e.raw_os_error() == Some(libc::ELOOP) => Bad::Link,
+        _ => Bad::Io(e),
+    })?;
+    if !m.is_file() {
         return Err(Bad::NotFile);
     }
     let mut b = Vec::new();

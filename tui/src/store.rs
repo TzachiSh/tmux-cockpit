@@ -3,7 +3,7 @@
 //! without changing callers. Nothing calls it yet. contracts/README.md maps
 //! each method to NATS KV and says what [`Store::watch`] promises.
 use serde_json::Value;
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{DirBuilder, File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -526,16 +526,22 @@ fn render(value: &Value, rev: Revision) -> String {
     format!("{HEAD}\nrev {}\n{value}\n", rev.0)
 }
 
-/// A small regular file only. O_NOFOLLOW refuses a symlink and O_NONBLOCK
-/// opens a FIFO without waiting for a writer; the open file is then checked.
-fn read_entry(path: &Path) -> Option<(Value, Revision)> {
-    let small = |m: std::fs::Metadata| m.is_file() && m.len() <= FILE_MAX;
+/// `path` open for reading, and what it is, for a reader that takes no link (#1669).
+/// O_NOFOLLOW refuses a symlink with ELOOP, and O_NONBLOCK opens a FIFO without waiting for a
+/// writer. So the caller checks that it is a regular file, and caps what it reads.
+pub(crate) fn open_unfollowed(path: &Path) -> io::Result<(File, Metadata)> {
     let f = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    if !f.metadata().is_ok_and(small) {
+        .open(path)?;
+    let m = f.metadata()?;
+    Ok((f, m))
+}
+
+/// A small regular file only.
+fn read_entry(path: &Path) -> Option<(Value, Revision)> {
+    let (f, m) = open_unfollowed(path).ok()?;
+    if !m.is_file() || m.len() > FILE_MAX {
         return None;
     }
     let mut body = String::new();
