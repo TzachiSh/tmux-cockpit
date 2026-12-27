@@ -213,12 +213,18 @@ the text holds it. You add the others.
   digits and dashes.
 - `^S` saves it. When a template of that name is there, it asks, and only a second
   `^S` replaces it. If that file changed in between, it asks again.
-- `Esc` goes back to the History, and asks first when you changed something. `^Z`
-  does not hide the form, as that would lose it.
+- `Esc` goes back to the History, and asks first when you changed something. `^C`
+  closes the panel and asks then too, also in a window that is too small, where
+  the card says so. `^Z` does not hide the form, as that would lose it.
+
+**A form that is not saved is lost when the popup is closed or the terminal hangs
+up.** Its names, questions and defaults go. The entry it was made from stays in
+the History.
 
 A value is found only as a whole word: `3` is not found in `13` or `3.5`, nor
-`app` in `app-2`. Where two values overlap, the longer one wins. A value left with
-no place is not saved. An entry of steps cannot become a template.
+`app` in `app-2`. Where two values overlap, the one that starts first in the text
+wins, and the longer one when both start at the same place. A value left with no
+place is not saved. An entry of steps cannot become a template.
 
 **A secret is saved only after a yes.** When the prompt, the description, a
 question or a default holds one of the shapes the panel redacts, `^S` says which
@@ -1015,7 +1021,8 @@ In tablet mode:
     insert, Answer home, Compose insert as typed).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
     the Answer armed, the warning that an unsent draft would be lost, `?` opened
-    or closed) is dropped. Keys are never dropped.
+    or closed, or a change of the template form: a question, a line opened or
+    closed, its whole text, a row more or less) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
@@ -1090,7 +1097,8 @@ every view (no box types a control character, and no view binds it), reads as
 Backspace.
 
 Every panel footer shows `^Z hide`, just before the help key (`?` or `F1`), so a
-narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
+narrow footer drops it first. Busy, Confirm, an armed Answer and the
+template form leave it out.
 
 - **Kept:** the view (Home, Compose, Question, a one-line box, Result, Steps,
   Explain's questions, Answer, Error) with its selection and scroll, the draft

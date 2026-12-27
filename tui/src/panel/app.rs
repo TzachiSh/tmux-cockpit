@@ -324,8 +324,14 @@ impl Run {
 }
 
 /// What a frame showed that a tap must not answer unread: the view, an armed answer or a delete that
-/// was asked, how many questions the form asked, the key a draft's warning named, and the help.
-type Seen = (std::mem::Discriminant<View>, bool, usize, Option<char>, bool);
+/// was asked, the form's shape, the key a draft's warning named, and the help.
+type Seen = (
+    std::mem::Discriminant<View>,
+    bool,
+    Option<super::template::Shape>,
+    Option<char>,
+    bool,
+);
 
 pub struct App {
     pub pane: String,
@@ -798,8 +804,7 @@ impl App {
     pub fn frame(&mut self, now: u64) {
         // a double tap never answers the question its first tap asked
         let asked = self.past.as_ref().is_some_and(|p| p.asked.is_some());
-        // each question of the form is a new one, also right after another
-        let form = self.form.as_ref().map_or(0, |f| f.asked);
+        let form = self.form.as_ref().map(Form::shape);
         let armed = matches!(self.view, View::Answer { armed: true, .. }) || asked;
         let seen = Some((
             std::mem::discriminant(&self.view),
@@ -909,6 +914,13 @@ impl App {
         let warned = std::mem::take(&mut self.draft_armed);
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && k.code == KeyCode::Char('c') {
+            // the one question that can be answered under the card, which shows it (#2962)
+            if self.view == View::Form
+                && let Some(ask) = self.form.as_mut().and_then(Form::close)
+            {
+                self.help = None;
+                return self.say(Level::Warn, ask);
+            }
             return self.exit();
         }
         // the form asks: it reads the next key itself, so F1 and ^Z are a no too. Under the card,
@@ -1393,7 +1405,9 @@ impl App {
         };
         let why = match &k.entry {
             Ok(e) if e.steps.is_empty() => {
-                self.form = Some(Form::new(e.text.clone(), e.dir.clone()));
+                let mut f = Form::new(e.text.clone(), e.dir.clone());
+                f.tablet = self.tablet;
+                self.form = Some(f);
                 return self.view = View::Form;
             }
             Ok(_) => "steps cannot become a template: only an entry of one text can",
@@ -1415,7 +1429,7 @@ impl App {
             return self.view = View::History;
         };
         self.note = None;
-        if let Some(top) = f.whole {
+        if let Some(top) = f.whole.filter(|_| !f.asks()) {
             let shut = matches!(k.code, KeyCode::Esc | KeyCode::Tab);
             return f.whole = (!shut).then(|| crate::chrome::scroll(k.code, top, bottom, room).unwrap_or(top));
         }

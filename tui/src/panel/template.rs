@@ -100,6 +100,8 @@ impl Field {
 #[derive(Clone, Debug, PartialEq)]
 enum Ask {
     Leave,
+    /// ^C, which closes the panel.
+    Close,
     Secret,
     /// The file of this name, as it was when asked about.
     Replace(String),
@@ -112,6 +114,10 @@ pub enum Act {
     /// Back to the History, with what was saved.
     Leave(Option<String>),
 }
+
+/// What a tap on the form can meet, which each change of its buttons changes: how many questions were
+/// asked, the field being typed, whether the whole text is shown, and how many rows there are.
+pub type Shape = (usize, Option<Field>, bool, usize);
 
 pub struct Form {
     text: String,
@@ -127,8 +133,10 @@ pub struct Form {
     pub whole: Option<usize>,
     changed: bool,
     ask: Option<Ask>,
-    /// How many questions were asked. A tap waits a moment after each new one.
-    pub asked: usize,
+    /// How many questions were asked.
+    asked: usize,
+    /// The words of a question name the button to tap.
+    pub tablet: bool,
 }
 
 impl Form {
@@ -146,6 +154,7 @@ impl Form {
             changed: false,
             ask: None,
             asked: 0,
+            tablet: false,
         };
         let row = Row {
             on: true,
@@ -168,6 +177,25 @@ impl Form {
     /// A question is on screen that the next key answers.
     pub fn asks(&self) -> bool {
         self.ask.is_some()
+    }
+
+    pub fn shape(&self) -> Shape {
+        (self.asked, self.typing.as_ref().map(|t| t.0), self.whole.is_some(), self.rows.len())
+    }
+
+    /// ^C: the question to ask first, or none when it was asked already or there is nothing to lose.
+    pub fn close(&mut self) -> Option<&'static str> {
+        let typed = self.typing.as_ref().is_some_and(|(f, line, _)| *line != self.held(*f));
+        if self.closing() || !(self.changed || typed) {
+            return None;
+        }
+        self.ask(Ask::Close);
+        Some("not saved: ^C again closes the panel and loses it, anything else stays")
+    }
+
+    /// ^C was asked: the next one closes the panel.
+    pub fn closing(&self) -> bool {
+        self.ask == Some(Ask::Close)
     }
 
     /// Calls that question off, and says whether there was one.
@@ -240,16 +268,21 @@ impl Form {
         said.iter().flat_map(one).collect()
     }
 
-    fn type_in(&mut self, f: Field) {
+    /// What the field `f` holds now.
+    fn held(&self, f: Field) -> String {
         let r = self.rows.get(self.sel);
-        let line = match f {
+        match f {
             Field::Template => self.name.clone(),
             Field::About => self.about.clone(),
             Field::Value => String::new(),
             Field::Name => r.map(|r| r.name.clone()).unwrap_or_default(),
             Field::Question => r.map(|r| r.question.clone()).unwrap_or_default(),
             Field::Default => r.map(|r| r.default.clone()).unwrap_or_default(),
-        };
+        }
+    }
+
+    fn type_in(&mut self, f: Field) {
+        let line = self.held(f);
         let cur = line.len();
         self.typing = Some((f, line, cur));
     }
@@ -354,9 +387,6 @@ impl Form {
 
     /// A key on the form. `templates` is the folder [`dir`] gave.
     pub fn key(&mut self, k: KeyEvent, ctrl: bool, templates: Option<&Path>) -> Act {
-        if let Some((f, line, cur)) = self.typing.take() {
-            return self.typed(k, ctrl, f, line, cur);
-        }
         let save = ctrl && k.code == KeyCode::Char('s');
         match self.ask.take() {
             Some(Ask::Leave) if k.code == KeyCode::Esc => return Act::Leave(None),
@@ -365,12 +395,20 @@ impl Form {
             Some(_) => return Act::Stay,
             None => {}
         }
+        if let Some((f, line, cur)) = self.typing.take() {
+            return self.typed(k, ctrl, f, line, cur);
+        }
         let last = self.rows.len().saturating_sub(1);
         match k.code {
             _ if save => return self.save(templates, false, None),
             KeyCode::Esc if self.changed => {
                 self.ask(Ask::Leave);
-                return Act::Warn("not saved: esc again leaves it, any other key stays".into());
+                let how = if self.tablet {
+                    "tap history again, or esc, to leave it, anything else stays"
+                } else {
+                    "esc again leaves it, any other key stays"
+                };
+                return Act::Warn(format!("not saved: {how}"));
             }
             KeyCode::Esc => return Act::Leave(None),
             _ if ctrl => {}
@@ -402,15 +440,18 @@ impl Form {
         };
         if self.name.is_empty() {
             self.type_in(Field::Template);
-            return Act::Warn("name the template first, then ^S".into());
+            let save = if self.tablet { "save" } else { "^S" };
+            return Act::Warn(format!("name the template first, then {save}"));
         }
         let found = self.secrets();
         if !secret_ok && !found.is_empty() {
             self.ask(Ask::Secret);
-            return Act::Warn(format!(
-                "this would save {}. ^S again saves it, any other key does not",
-                found.join(", ")
-            ));
+            let how = if self.tablet {
+                "tap save again, or ^S, to save it, anything else does not"
+            } else {
+                "^S again saves it, any other key does not"
+            };
+            return Act::Warn(format!("this would save {}. {how}", found.join(", ")));
         }
         let name = &self.name;
         match save(dir, name, &self.json(), over) {
@@ -421,7 +462,12 @@ impl Form {
                 } else {
                     "is there already"
                 };
-                let said = format!("a template named {name} {what}. ^S again replaces it, any other key keeps it");
+                let how = if self.tablet {
+                    "tap save again, or ^S, to replace it, anything else keeps it"
+                } else {
+                    "^S again replaces it, any other key keeps it"
+                };
+                let said = format!("a template named {name} {what}. {how}");
                 self.ask(Ask::Replace(there));
                 Act::Warn(said)
             }
@@ -501,5 +547,30 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(seen, ["old", "old", "old", "newer"]);
         assert!(last.contains("schema_version"), "{last}");
+    }
+
+    /// A double tap on the last `[ next ]` never drops the row it made, and ^C asks before it loses
+    /// a changed form (#2922).
+    #[test]
+    fn a_changed_form_is_lost_only_on_a_second_ctrl_c() {
+        use crate::panel::app::{App, Tap, View};
+        let mut a = App::new("%0", crate::panel::capture::Capture::default());
+        (a.view, a.form) = (View::Form, Some(Form::new("v3 now".into(), "/w".into())));
+        let rows = |a: &App| a.form.as_ref().map_or(0, |f| f.rows.len());
+        for c in ['a', 'v', '3', '\n', '\n', '\n'] {
+            a.key(KeyEvent::from(if c == '\n' { KeyCode::Enter } else { KeyCode::Char(c) }));
+        }
+        a.frame(0);
+        for (k, now) in [(KeyCode::Enter, 5000), (KeyCode::Char('d'), 5100)] {
+            a.tap(Tap::Key(KeyEvent::from(k)), now);
+            a.frame(now);
+        }
+        assert_eq!(rows(&a), 1);
+        let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        let quit = [c, KeyEvent::from(KeyCode::Down), c, c].map(|k| {
+            a.key(k);
+            a.quit
+        });
+        assert_eq!(quit, [false, false, false, true]);
     }
 }

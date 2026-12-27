@@ -3,6 +3,7 @@
 use super::app::{App, DRAFT_COUNT, InputKind, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y};
 use super::envelope::Flow;
 use super::request::Call;
+use super::template::Form;
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -1156,7 +1157,10 @@ fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (
 }
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
-fn small(f: &mut Frame, area: Rect, th: &Theme) {
+fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
+    if app.form.as_ref().is_some_and(Form::closing) {
+        return crate::chrome::floor(f, area, th, "panel", "^C again closes and loses the template", "");
+    }
     crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", "esc goes back");
 }
 
@@ -1330,7 +1334,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^S", "save it; asks before it replaces one"),
             help,
             s("esc", "back to the history, asks when changed"),
-            s("^C", "close the panel"),
+            s("^C", "close the panel, asks when changed"),
         ],
         View::ExplainAsk { .. } => vec![
             move_,
@@ -1420,7 +1424,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let anywhere = |on: bool| if on { vec![Hit { at: area, tap: esc }] } else { vec![] };
     // no hits under the floor: the card hides what esc would do (arm, discard, cancel a call)
     if too_small(area, app.tablet) {
-        small(f, area, th);
+        small(f, area, app, th);
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
