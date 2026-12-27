@@ -71,9 +71,6 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
             "1" => format!("Close window {win}"),
             _ => format!("Kill pane {pane}"),
         };
-        // the agents, and whether any other program runs: a loop in the shell changes its name
-        // between the question and the yes
-        let seen = format!("{head} {front:?}{words} {}", programs.is_empty());
         if front.is_some() || !programs.is_empty() {
             head += &format!(" {} ", crate::theme::Theme::load().g.dot);
         }
@@ -84,6 +81,7 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
             }
         }
         let name = programs.join(", ");
+        let seen = format!("{head}{name}{words}");
         return Ok(Some(Ask {
             head,
             name,

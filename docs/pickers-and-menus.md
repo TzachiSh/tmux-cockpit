@@ -376,11 +376,10 @@ The question names every agent the kill ends, the one in front and the ones stop
 running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or
 `kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A read that takes longer than a moment
 says `checking what runs in the pane ...` first. At the `y` cockpit reads again, and asks again,
-as `This changed: ...`, when other agents would end by then, or when the pane runs a program and ran
-none before, or the other way round. Another program in place of the one it named does not ask
-again, as a loop in a shell changes that all the time. The kill goes to the pane or the session the
-menu was opened on. On a narrow client a long session name is cut first, then the end of the
-question. Where cockpit cannot read what runs there, or its binary is missing or older
+as `This changed: ...`, when the kill would end something else by then. So over a loop in a shell,
+whose program changes all the time, it can ask more than once. The kill goes to the pane or the
+session the menu was opened on. On a narrow client a long session name is cut first, then the end of
+the question. Where cockpit cannot read what runs there, or its binary is missing or older
 than the plugin, the question says `it may hold other agents, cockpit cannot tell`, and a `y`
 still kills. When tmux itself does not answer, nothing is asked or killed, and a line says so.
 
