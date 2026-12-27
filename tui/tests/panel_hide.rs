@@ -52,7 +52,8 @@ fn typ(a: &mut App, s: &str) {
 }
 
 fn note(a: &App) -> Option<&str> {
-    a.note.as_ref().map(|n| n.text.as_str())
+    let said = a.note.as_ref().map(|n| n.text.as_str());
+    a.again().map(|q| q.words.as_str()).or(said)
 }
 
 /// A test's directory in the shared guard: removed on return and on a failed
@@ -150,7 +151,7 @@ fn a_draft_never_sent_is_lost_only_on_a_second_key() {
             assert!(
                 note(a).is_some_and(|n| n.ends_with(&format!("{c} again goes on"))),
                 "{c}: {:?}",
-                a.note
+                a.again()
             );
         }
         key(a, KeyCode::Char('c'));

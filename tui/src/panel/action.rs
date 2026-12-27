@@ -752,10 +752,7 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
             View::Steps { label, items, sel, done }
         }
         "explainask" => View::ExplainAsk { sel: o.num("sel")? },
-        "answer" => View::Answer {
-            scroll: o.num("scroll")?,
-            armed: false,
-        },
+        "answer" => View::Answer { scroll: o.num("scroll")? },
         "error" => View::Error {
             line: o.text("line")?,
             hint: o.opt_text("hint")?,
