@@ -887,6 +887,15 @@ impl App {
         if ctrl && k.code == KeyCode::Char('c') {
             return self.exit();
         }
+        // the history's delete was asked: any key but a second ^X keeps the entry and is spent, F1
+        // and ^Z too, and so is a ^X under the card, which hides the question
+        if let Some(name) = self.past.as_mut().and_then(|p| p.asked.take()) {
+            self.note = None;
+            if ctrl && k.code == KeyCode::Char('x') && !self.tiny {
+                self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted")));
+            }
+            return;
+        }
         // before the card and the overlay: hiding loses nothing, whatever is on screen
         if ctrl && k.code == KeyCode::Char('z') {
             return self.hide_key();
@@ -968,6 +977,9 @@ impl App {
     /// A bracketed paste: the Compose box takes it whole, a one-line box joins
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
+        if self.past.as_mut().is_some_and(|p| p.asked.take().is_some()) {
+            self.note = None;
+        }
         if self.tiny {
             return;
         }
@@ -1270,13 +1282,6 @@ impl App {
             return self.view = View::Home { sel: 0 };
         };
         self.note = None;
-        // any key but the second ^X keeps the entry, and is spent
-        if let Some(name) = p.asked.take() {
-            if ctrl && k.code == KeyCode::Char('x') {
-                self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted")));
-            }
-            return;
-        }
         match k.code {
             KeyCode::Char('x') if ctrl => {
                 let Some(e) = p.selected() else { return };

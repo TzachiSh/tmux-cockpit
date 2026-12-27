@@ -263,13 +263,14 @@ mod tests {
         a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
         let there = || (new.exists(), old.exists());
         let mut seen = vec![];
-        for k in [ctrl('x'), KeyEvent::from(KeyCode::Down), ctrl('x'), ctrl('x')] {
+        let no = [KeyCode::F(1), KeyCode::Down].map(KeyEvent::from);
+        for k in [ctrl('x'), no[0], ctrl('x'), no[1], ctrl('x'), ctrl('x')] {
             a.key(k);
             seen.push(there());
         }
         std::fs::remove_dir_all(&d).unwrap();
         let both = (true, true);
-        assert_eq!(seen, [both, both, both, (false, true)]);
+        assert_eq!(seen, [both, both, both, both, both, (false, true)]);
     }
 
     /// Pins first, then this project's by its repo, newest first. An entry nobody can read is
