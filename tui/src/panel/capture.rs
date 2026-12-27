@@ -314,12 +314,17 @@ pub(crate) enum ErrOut {
 /// `c` started with no stdin, in its own process group so a timeout kills
 /// what it forked, its stdout read on a thread of its own, its stderr where
 /// `err` says.
-pub(crate) fn bounded(mut c: Command, err: ErrOut) -> std::io::Result<Git> {
+pub(crate) fn bounded(c: Command, err: ErrOut) -> std::io::Result<Git> {
+    bounded_in(c, Stdio::null(), err)
+}
+
+/// [`bounded`] with a stdin of its own.
+pub(crate) fn bounded_in(mut c: Command, input: Stdio, err: ErrOut) -> std::io::Result<Git> {
     let to = match err {
         ErrOut::Piped => Stdio::piped(),
         ErrOut::Null => Stdio::null(),
     };
-    c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(to).process_group(0);
+    c.stdin(input).stdout(Stdio::piped()).stderr(to).process_group(0);
     // The panel quitting mid-block takes its git calls with it.
     {
         let parent = std::process::id() as libc::pid_t;
