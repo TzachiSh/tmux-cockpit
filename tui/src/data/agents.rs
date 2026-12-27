@@ -18,6 +18,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A reader ignores a file older than this many seconds.
 pub const FILE_TTL_S: u64 = 90;
+/// The most of the file that is read, in bytes.
+const FILE_MAX: u64 = 1 << 20;
 /// A negative expires after this, and the file is rewritten this often.
 const NEG_TTL: Duration = Duration::from_secs(60);
 /// #294: under the board's 3 s stale threshold; then the group is killed.
@@ -234,31 +236,12 @@ fn ok_session(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-/// The file's text when it is a regular file under 1 MiB. Not a FIFO or a
-/// symlink, and opened non-blocking, so a planted node cannot hang the fetch.
-fn read_capped(path: &Path) -> Option<String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    const CAP: u64 = 1 << 20;
-    let m = std::fs::symlink_metadata(path).ok()?;
-    if !m.is_file() || m.len() > CAP {
-        return None;
-    }
-    let mut f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    let mut text = String::new();
-    Read::take(&mut f, CAP).read_to_string(&mut text).ok()?;
-    Some(text)
-}
-
 /// The file at `path`, or `None` when it is absent, unparseable, `v` is not 1
 /// or `at` is more than [`FILE_TTL_S`] before `now`. A key whose pid's start
 /// time in `root` differs, or cannot be read, is dropped: a reused pid never
 /// matches.
 pub fn read_file(path: &Path, root: &Path, now: u64) -> Option<Snapshot> {
-    let text = read_capped(path)?;
+    let text = crate::board::read_small(path, FILE_MAX).ok()?;
     let v: Value = serde_json::from_str(&text).ok()?;
     let at = v["at"].as_u64()?;
     if v["v"].as_u64() != Some(1) || now.saturating_sub(at) > FILE_TTL_S {
