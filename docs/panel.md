@@ -1218,14 +1218,20 @@ question open leave it out.
   does, a draft no write or fix has had back, the text of a one-line box
   (an ask's question, an other answer, a correction), and a changed template form.
   A conversation with an answer in it is kept too (#2979), as each answer was a paid
-  call: the next panel opens on the answer, or on the question that came after it, and
-  `Esc` until Home drops it. A draft that `c` made from an answer comes back with that
-  answer behind it, where `Esc` goes. A call that failed, timed
-  out or was cancelled leaves its draft kept. The wrapper says
-  `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next
+  call. What lies on top does not matter: a confirm, the basket list, a refused send, the
+  help or a window too small. The next panel opens on the typed line, the form or the draft,
+  and else on the answer or the question that came after it. Behind a draft that `c` made
+  from an answer is that answer, where `Esc` goes. A call that failed, timed
+  out or was cancelled leaves its draft kept. The wrapper names what is kept and how each
+  part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
-  `template kept` and `Esc to the list drops`, and for an answer `conversation kept` and `Esc until Home drops`. To drop a draft, ^U
-  empties it, and the panel then closes with nothing kept. The file holds the
+  `template kept` and `Esc to the list drops it`, for a template with answers typed
+  `filled template kept` and the same, for an answer `conversation kept` and
+  `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
+  and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
+  the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
+  adds `, the call that was out dropped`. A panel that holds none of these closes with
+  nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
   it was written, as a ^Z state does.
 - **The captured command is kept**, as in a steps resume, so the wrapper's
@@ -1274,18 +1280,23 @@ cockpit-tui panel %N --resume <state> --last hidden
 
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `view`, `busy_back` and `run`. Version 1, the
+`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Three more
+keys are there only when they say something: `asked`, when a write or a fix has had
+the draft back; `form`, the template form, when the view is one; and `compose_back`,
+the answer a draft was made from. Version 1, the
 steps resume, is unchanged and still read by `--last ok|failed:<why>`. Each
 reader refuses the other's version. The read has version 1's rules (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
 strict: one body line, the pane must be the one opened on, at most 24 h old
-and not more than a minute in the future, every key present and none unknown,
-every cursor on a character boundary of its text, the model and the type
+and not more than a minute in the future, every key present and none unknown, the model and the type
 known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
-requires (#936, #1886). Any failure opens a fresh panel with the reason in a warn
+requires (#936, #1886). A form is refused when the template's name or a place's name is not
+one that can be typed, when a value is not in the text or is there twice, when it has more than 100
+values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
+nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 
 ## A send the wrapper refuses

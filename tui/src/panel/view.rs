@@ -1805,7 +1805,7 @@ pub fn run(app: &mut App) {
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
-    let mut held: Option<String> = None;
+    let mut held: Option<(String, String)> = None;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -1813,15 +1813,11 @@ pub fn run(app: &mut App) {
         app.launch(&call);
         app.poll();
         // held in memory when it changes, written only by a hangup or the exit
-        let typed = super::action::keep_text(app);
-        if typed != held {
-            held = typed;
-            let k = super::action::draft_keep(app);
-            let k = keep_to
-                .clone()
-                .zip(k)
-                .map(|(path, (body, text))| super::action::Keep { path, body, text });
-            super::action::keep_set(k);
+        let work = super::action::work(app);
+        let now = work.as_ref().map(|w| (w.text(), w.line()));
+        if now != held {
+            held = now;
+            super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
         }
         if app.quit {
             break;

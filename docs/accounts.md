@@ -398,18 +398,23 @@ is not `clear` or `resume` unsets them, and so does a switch's restart. A claude
 fires no `SessionEnd`, so the next claude's `SessionStart` unsets them (#2290). The session hook
 writes `@cockpit_claude_pid` at a `SessionStart` from Claude Code's `CLAUDE_PID` and that
 process's start time, and a `SessionStart` of another process, or one that names none, drops the
-bill and the marks first. It keeps a `loaded` mark that names the process starting (#2646), since
-that claude's mod may write it before the hook runs. A `/clear`, `/resume` or compact keeps the
-process, and the bill holds. Once the bill is gone, the tile and auto mode go by the pane's login
-account, and `acct-note` files the status line's reading under it again, where a pane with a bill
-files none.
+bill and the marks first. A `SessionStart` keeps a `loaded` mark that names the process starting
+(#2646), since that claude's mod may write it before the hook runs. A prompt in another claude of the
+same shell that `fg` brought back in front gives the pane its own session id, so it drops the bill and
+the marks too (#2969). The other claude's `SessionEnd` drops them as well, with the pane's
+claude name. A pane keeps one `loaded` mark, so the mod of the claude in front writes it again at its
+next model request, with a prompt or in a turn that goes on, and that claude's switch goes through the
+mod. A `/clear`, `/resume` or compact keeps the process, and the bill holds. Once the bill is gone, the
+tile and auto mode go by the pane's login account, and `acct-note` files the status line's reading
+under it again, where a pane with a bill files none.
 
 The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: the claude process
 the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its start time
 (#2646). The switch takes the mod's way only while the pane's claude, read from the pane's process
 tree, is that process. So a claude whose mod wrote the mark before its `SessionStart` hook ran
-still takes the mod's way. A bare `loaded`, as marks were written before #2290, names no claude,
-and its pane restarts at its next switch. With no `CLAUDE_PID`, as under a Claude Code that gives
+still takes the mod's way. Only the claude in front writes it, as the process tree says: one stopped
+or in the background behind another agent gets no mark (#2969). A bare `loaded`, as marks were written before #2290, names no claude,
+and its pane restarts at a switch by hand, and auto mode leaves it. With no `CLAUDE_PID`, as under a Claude Code that gives
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
 `CLAUDE_PID is not set, so loaded was not written`, and the mod says it as it says a write that
 failed.
@@ -492,7 +497,9 @@ the restart. Anything else leaves the pane, and the log says why: `... was not r
 it holds unsent or queued text; auto mode
 restarts no pane that may hold unsent or queued text, and m restarts it by hand`. The other
 reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
-ended with no `SessionEnd` leaves, and a turn that started. Its next turn end, or the next closing
+ended with no `SessionEnd` leaves, and a turn that started. A `0` counts only for the claude in front
+by the process tree: one killed in the same shell leaves its mark and its `@cockpit_claude_pid`
+behind, which agree (#2983). Its next turn end, or the next closing
 edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
 hand and `m` ask before such a restart instead (above), and with a yes to text restart whatever it
 reads.
@@ -503,8 +510,8 @@ draft`, behind the launch gate the hooks ask (#2797).
 Auto mode restarts no pane whose claude may still run a background command (#2838). A turn that
 fails on its limit fires `StopFailure`, whose hook gets no list of the background tasks, so no hook
 state says whether one still runs. Right before the restart, after the switch's second read, auto
-mode reads the claude's processes in /proc: the claude is the first one in the pane's process tree,
-as for a resume, and it must be the claude its `@cockpit_claude_pid` names. Each child of it that
+mode reads the claude's processes in /proc: the claude is the pane's one in front, as for a layout
+save ([layouts.md](layouts.md), "Claude Code behind a wrapper"), and it must be the claude its `@cockpit_claude_pid` names. Each child of it that
 leads its own session is a background command. A shell Claude Code backgrounds and a command monitor
 do. Its MCP servers and helpers stay in its session, a process one of them starts in a session of
 its own (a browser an MCP server opens) is not a child of the claude and does not count, and a child
@@ -526,7 +533,20 @@ runs auto mode again, with nothing left to hold the pane. A command the person s
 wakes nothing (#1565), so then the pane waits for its claude's next turn end, the account's next
 closing edge, or `m`.
 
-A pane auto mode leaves on its closed account by its draft mark, as unsent or queued text may be
+A restart ends the pane's shell, so no switch restarts a claude whose shell also holds another agent,
+stopped with ^Z or in the background (#2975). `m` and `accounts switch` refuse and name it, with no
+question, as cockpit cannot read what was typed in it. Auto mode leaves the pane, logs the same words
+and looks again at the pane's next turn end or the account's next closing edge. The
+tile reads `spent · m switches` there too, though `m` refuses until you close the other agent. A move
+through the account mod ends nothing, so it goes on, and an agent that the claude runs itself does not
+count.
+
+Auto mode also leaves a claude whose account mod runs but whose `loaded` mark is not on the pane, as
+when its write failed or is late (#2975). The mod writes the mark again at that claude's next model
+request, and the switch then keeps the conversation. The log says `its account mod runs, but the pane
+has no loaded mark of it yet`. `m` restarts such a claude.
+
+A pane auto mode leaves on its closed account by another agent in its shell, by its draft mark, as unsent or queued text may be
 lost, or by a background command its claude may still run (#2838, above), says so: its tile reads
 `spent · m switches` after the account's name, and its list row `spent` (#2673). The tab gets no
 word. Auto mode writes `@cockpit_spent` on the pane: the closed window's end as a unix second and
