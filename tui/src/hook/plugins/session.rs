@@ -52,7 +52,9 @@ impl Plugin for Session {
         let mut seen = session::seen(ev, cx.config);
         // #2290: a SessionStart names the claude its hook runs under, the CLAUDE_PID the verb's
         // one read of its environment took, for the account mod's loaded mark to copy
-        if matches!(ev.body, Body::SessionStart(_)) {
+        // #2969: a new id at any other event is another claude's of the same shell, back in front with
+        // fg, so it names its claude too, and the two options never tell of two claudes
+        if matches!(ev.body, Body::SessionStart(_)) || seen.sid.as_ref().is_some_and(|s| *s != had.cur) {
             seen.claude = Some(session::claude_of(cx.claude_pid, &crate::data::agents::proc_root()));
         }
         let folder = |d: &str| crate::data::folder_name(d, seen.tp.as_deref());

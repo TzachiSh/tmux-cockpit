@@ -457,10 +457,15 @@ on top.
     is kept, as in `--tools ""`.
   - Claude Code behind a wrapper (#2169). tmux names a pane by its foreground job, so a script
     that runs claude names its pane by its interpreter, `sh`. When the board calls such a pane
-    an agent's and the first agent in its process tree (`data::tree_claude`, in the order of the
-    board's agent test) is Claude Code by its name in `/proc/<pid>/comm`, the save keeps the
-    pane as Claude Code's, with that process's argv as above and the pane's session. When the
-    first agent is another, as for a codex that runs a claude, the pane is saved as a shell. A
+    an agent's and the agent in its process tree (`data::tree_claude`) is Claude Code by its name
+    in `/proc/<pid>/comm`, the save keeps the pane as Claude Code's, with that process's argv as
+    above and the pane's session. An agent that another one runs is not the pane's, so a codex that
+    runs a claude is saved as a shell. Of agents side by side in one shell, the others stopped with
+    ^Z, the pane's is the one with the terminal's foreground process group in its tree (#2969), so a
+    codex in front of a stopped claude is saved as a shell too. With none in front, as with a
+    shell in front of two, it is the first in the order of the board's agent test. When cockpit cannot
+    tell which is in front, the pane is kept as Claude Code's with the `args_fault`
+    `its wrapper could not be read: <why>`, so a restore says it. A
     restore resumes the claude with `claude --resume` and does not run the wrapper again. So
     `left_out` also says `its wrapper <name>`, the foreground job's own name in
     `/proc/<pid>/comm`, which for a script is its file name. When the wrapper gave the claude

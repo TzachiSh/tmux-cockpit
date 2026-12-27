@@ -295,8 +295,8 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// or a login, provider or base URL variable named by its name
 /// ([`Resumed::changes`](crate::layout::Resumed)). Every other variable it goes without is named
 /// in its line alone. Right before the write it reads the pane again ([`data::unchanged`]), that
-/// it runs the claude `seen` names, or with none the claude its first read saw, its
-/// account too.
+/// it runs the claude `seen` names, or with none the claude its first read saw, that this claude
+/// is in front and the one the hooks named (#2969), its account too.
 ///
 /// The write is one tmux call: `remain-on-exit failed`, so a resume that claude ends in an error
 /// keeps its pane and its words, then [`respawn_args`], whose line prints one empty line before
@@ -338,16 +338,15 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     let claude = crate::layout::pane_read("restart read", pane, "#{@cockpit_claude_pid}")
         .map_err(|said| refused(&format!("tmux did not say which claude it runs: {said}")))?
         .ok_or_else(|| format!("{pane} is gone or runs no claude, so there is nothing to restart"))?;
-    let Some(same) = data::runs_named(&p.pid, &claude) else {
-        return Err(refused(&format!(
-            "its claude process cannot be read, so cockpit cannot tell whether it holds session {}",
+    let same = data::runs_named(&p.pid, &claude).map_err(|why| {
+        refused(&format!(
+            "{why}, so cockpit cannot tell whether its claude holds session {}",
             short(&id)
         ))
-        .into());
-    };
+    })?;
     if !same {
         return Err(refused(&format!(
-            "its claude is not the claude its hooks last named, as with a claude started with its hooks off, so session {} may not be its conversation",
+            "the claude in front is not the one its hooks last named, as with a claude started with its hooks off or two in one shell, so session {} may not be its conversation",
             short(&id)
         ))
         .into());

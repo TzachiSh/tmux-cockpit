@@ -165,12 +165,11 @@ pub fn claude_main(args: &[String]) -> i32 {
         return unread("its answer does not hold three fields");
     };
     let runs = if named.is_empty() {
-        Some(false)
+        Ok(false)
     } else {
         crate::data::runs_named(pid, named)
     };
-    let now =
-        (crate::board::is_session_id(sess) && runs == Some(true)).then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)));
+    let now = (crate::board::is_session_id(sess) && runs == Ok(true)).then(|| format!("{named} {}", crate::data::claude_id_of(pid, sess)));
     let claude = crate::data::agents::split_key(named).map_or("", |(p, _)| p);
     let Some(seen) = seen else {
         // a panel opened over a program in front of a stopped claude is for that program, so it
@@ -204,8 +203,8 @@ pub fn claude_main(args: &[String]) -> i32 {
         };
     }
     let was = seen.split_once(' ').map_or(seen, |(n, _)| n);
-    crate::out::line(if runs.is_none() {
-        "no claude process can be read in it"
+    crate::out::line(if let Err(why) = runs {
+        why
     } else if now.is_some() && was == named {
         "its claude started a new session since the panel opened, as /clear does"
     } else {

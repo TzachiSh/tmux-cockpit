@@ -28,13 +28,14 @@ pub struct Seen {
     /// `cwd` is the folder claude was started in, where `claude --resume` found the session.
     /// `compact` runs in a claude that started before it, whose folder may have moved since.
     pub launch: bool,
-    /// #2290: on a SessionStart, the claude process the hook runs under ([`claude_of`]), which
-    /// [`calls`] writes as `@cockpit_claude_pid`, or `Some(None)` for none, which unsets it. `None`
-    /// for any other event, which leaves the option as it is.
+    /// #2290: on a SessionStart, and at any event that gives the pane a new id (#2969), the claude
+    /// process the hook runs under ([`claude_of`]), which [`calls`] writes as `@cockpit_claude_pid`,
+    /// or `Some(None)` for none, which unsets it. `None` for any other event, which leaves the
+    /// option as it is.
     pub claude: Option<Option<String>>,
 }
 
-/// #2290: the claude process a SessionStart's hook runs under, named by
+/// #2290: the claude process a hook runs under, named by
 /// [`crate::data::agents::proc_mark`] under the proc root `root`: `pid` is the hook's
 /// `CLAUDE_PID`, which Claude Code sets "to its own process ID in the subprocesses it spawns:
 /// Bash and PowerShell tool commands and hook commands" (<https://code.claude.com/docs/en/env-vars>).
@@ -91,7 +92,7 @@ pub const READ: &str = "#{pane_id}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Had {
-    /// #2290: `@cockpit_claude_pid`, the claude process the last SessionStart named.
+    /// #2290: `@cockpit_claude_pid`, the claude process the hooks last named.
     pub pid: String,
     /// #2646: `@cockpit_bill_mod`, the account mod's mark.
     pub mark: String,
@@ -166,14 +167,15 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   move makes no more calls than before.
 /// - @cockpit_transcript.
 /// - At a SessionStart of a claude process other than the one @cockpit_claude_pid names
-///   ([`Seen::claude`], #2290), as after a crash with no SessionEnd: the account mod's bill, its
+///   ([`Seen::claude`], #2290), as after a crash with no SessionEnd, or at a prompt or a Stop of
+///   one that `fg` brought back in front of another, whose id is new to the pane (#2969): the account mod's bill, its
 ///   file, its mark and what it said ([`crate::data::BILL`]) dropped, as they were written for the
 ///   claude before, but for a loaded mark that names the claude starting (#2646): its mod may
 ///   write that mark before this SessionStart runs, and it is that claude's own. Then
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
-/// - At any SessionStart (`seen.claude` is set at a SessionStart alone), the unset of
+/// - At any SessionStart or new id (`seen.claude` is set at those alone), the unset of
 ///   [`RESTARTED`] when it is set, whatever process it names (#2671): the session plugin's note has read it, and it is read
 ///   once. A mark a restart left whose claude never started goes at the pane's next start, and
 ///   with the pane when it closes.

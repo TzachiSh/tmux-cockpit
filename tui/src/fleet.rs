@@ -1161,7 +1161,7 @@ impl Read {
         })?;
         let live = || {
             crate::data::claude_proc(&self.pid)
-                .ok_or_else(|| "claude process cannot be read, so the switch cannot tell whether it loaded the account mod".to_string())
+                .map_err(|why| format!("claude cannot be told: {why}, so the switch cannot tell whether it loaded the account mod"))
         };
         let way = switch_way(&next, self.login.as_deref(), &self.mark, &self.said, live).map_err(|e| format!("{pane}'s {e}"))?;
         let way = token_kept(way, &next)?;

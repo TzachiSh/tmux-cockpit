@@ -398,7 +398,8 @@ is not `clear` or `resume` unsets them, and so does a switch's restart. A claude
 fires no `SessionEnd`, so the next claude's `SessionStart` unsets them (#2290). The session hook
 writes `@cockpit_claude_pid` at a `SessionStart` from Claude Code's `CLAUDE_PID` and that
 process's start time, and a `SessionStart` of another process, or one that names none, drops the
-bill and the marks first. It keeps a `loaded` mark that names the process starting (#2646), since
+bill and the marks first. So does a prompt in another claude of the same shell that `fg` brought back
+in front, as it gives the pane its own session id (#2969). It keeps a `loaded` mark that names the process starting (#2646), since
 that claude's mod may write it before the hook runs. A `/clear`, `/resume` or compact keeps the
 process, and the bill holds. Once the bill is gone, the tile and auto mode go by the pane's login
 account, and `acct-note` files the status line's reading under it again, where a pane with a bill
@@ -503,8 +504,8 @@ draft`, behind the launch gate the hooks ask (#2797).
 Auto mode restarts no pane whose claude may still run a background command (#2838). A turn that
 fails on its limit fires `StopFailure`, whose hook gets no list of the background tasks, so no hook
 state says whether one still runs. Right before the restart, after the switch's second read, auto
-mode reads the claude's processes in /proc: the claude is the first one in the pane's process tree,
-as for a resume, and it must be the claude its `@cockpit_claude_pid` names. Each child of it that
+mode reads the claude's processes in /proc: the claude is the pane's one in front, as for a layout
+save ([layouts.md](layouts.md), "Claude Code behind a wrapper"), and it must be the claude its `@cockpit_claude_pid` names. Each child of it that
 leads its own session is a background command. A shell Claude Code backgrounds and a command monitor
 do. Its MCP servers and helpers stay in its session, a process one of them starts in a session of
 its own (a browser an MCP server opens) is not a child of the claude and does not count, and a child
