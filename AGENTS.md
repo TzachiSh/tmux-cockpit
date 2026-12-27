@@ -63,15 +63,19 @@ later. `alive` in `tui/src/poll.rs` does this for the poller: call it rather
 than writing a copy.
 `.claude/rules/signal-pids.md` has the check's shape and the publisher's side.
 
-## When you are stuck, change direction instead of patching more
+## Fix the cause, not the place
 
-You are stuck when a bug survives two fixes, or a fix needs a patch on top.
-Stop and write on the issue or PR what you tried and why each try failed.
-Research primary sources (docs, issue trackers, tmux's source, this repo's
-history), cite one for each claim, and come back with the options, a
-recommendation and the cost of switching. Wait for the owner's OK before a
-switch that changes the design, a user-facing option or format, or the PR's
-purpose. Say plainly what is uncertain.
+A fix's PR says in one sentence why the fault could happen at all. Change that, and delete the
+guards it makes needless. A delay, a special case or one more guard in one place means that the
+cause is still there. A limit of tmux, git or Claude Code is handled in one place that every caller
+goes through.
+
+Two faults have the same cause when one change in the code would have prevented both. The second
+time, or when a merged fix needs another, stop: one issue takes the cause. A new agent that wrote
+none of the fixes gets the faults, how to see them, the checks that must hold and the facts with
+their sources. It plans the smallest design that ends the kind, and taking a feature out is one of
+the options. Wait for the owner's OK on that design before you build it. If the kind still comes
+back, tell the owner.
 
 ## What must always hold
 

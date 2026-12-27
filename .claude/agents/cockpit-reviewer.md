@@ -64,8 +64,17 @@ Run every command from the tmux-cockpit checkout. `gh api` fills in
 
 Apply the seven checks as AGENTS.md words them, and every other AGENTS.md
 rule the diff touches. Judge only what the diff adds or changes. An older
-problem goes under "Belongs elsewhere". For the checks that are easy to
-miss by reading the diff alone:
+problem goes under "Belongs elsewhere".
+
+A fix is the exception. AGENTS.md, "Fix the cause, not the place", asks for
+its cause, so look for the same cause in other places, also outside the diff.
+Findings with one cause are one finding, with its places under it. In round 1
+it is a BLOCKER when the fix only hides its cause, or when the same cause does
+Critical or Major harm in other places. The PR then ends it for all of them,
+or waits for the cause's issue. In round 2 a new place outside the lines this
+PR adds is a MINOR, and the lead opens the cause's issue with it.
+
+For the checks that are easy to miss by reading the diff alone:
 
 - Check 2: for each renamed or replaced name, option or format,
   `git grep` the old spelling at `H`. Then follow each holder of it: a
@@ -132,8 +141,8 @@ Each behaviour finding carries its scenario, harm and grade. Drop one
 whose steps you cannot write; a Not relevant case is at most one line.
 
 - BLOCKER: a Critical or Major finding (the issue-triage skill)
-  in the lines this PR adds, a broken AGENTS.md rule, a red or missing
-  CI gate, or compatibility code left behind.
+  in the lines this PR adds, a fix's cause as "How to check" says, a broken
+  AGENTS.md rule, a red or missing CI gate, or compatibility code left behind.
 - MAJOR: a plausible Critical or Major finding not yet confirmed.
 - MINOR: correct but unclear, misleading text, a small case users reach.
 - NIT: wording or layout. Never more than three.
