@@ -147,7 +147,8 @@ d=''
 # after its TERM, as the trap's children ignore TERM; after a load tmux left unanswered the note
 # is not sent to tmux at all. A text tmux does not take goes to $HDIR, which the one-day sweep
 # clears. The note leads with where the text went, as the status line cuts a long one:
-# "cockpit: not sent, text in tmux buffer <name>: <why>". unsent_why holds each text's why, the default until a check answers.
+# "cockpit: not sent, text in tmux buffer <name>: <why>". unsent_why holds each text's why, the
+# default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
 # the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
 unsent_k=0 unsent_why=("the hidden panel could not be brought back") panel_exit='' textkeep=''
