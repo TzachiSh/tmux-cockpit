@@ -1,9 +1,10 @@
 //! A saved template filled in for this pane (#2923): every question on one screen, each with its
 //! default, the folder's with the pane's own. No model is called, and nothing here writes a file.
-use super::action::{Obj, num, read_small, sanitize, text, tuple};
+use super::action::{Obj, num, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
 use super::template::{Act, FILE_MAX, Form, Row};
+use crate::board::read_small;
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 use std::path::Path;
