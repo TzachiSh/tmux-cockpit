@@ -421,14 +421,24 @@ impl Work<'_> {
 
     /// What it is, and how each part of it is dropped in the next panel.
     pub fn words(&self) -> (String, String) {
-        let draft = self.typed.is_some() || !self.draft.is_empty();
+        // ^U empties the text on screen, so a draft under another view goes only from Compose
+        let (alone, beside) = if self.view() == View::Compose {
+            ("^U Esc", "^U")
+        } else {
+            ("^U in Compose", "^U in Compose")
+        };
         let parts = [
             (self.form.is_some(), "template", "Esc to the list", "Esc to the list"),
-            (draft, "draft", "^U Esc", "^U"),
+            (self.typed.is_some(), "typed line", "^U Esc", "^U"),
+            (!self.draft.is_empty(), "draft", alone, beside),
             (self.talk.is_some(), "conversation", "Esc until Home", "Esc until Home"),
         ];
         let held: Vec<_> = parts.into_iter().filter(|p| p.0).collect();
-        let what = held.iter().map(|p| p.1).collect::<Vec<_>>().join(" and ");
+        let names: Vec<_> = held.iter().map(|p| p.1).collect();
+        let what = match &names[..] {
+            [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+            _ => names.concat(),
+        };
         let how = match held[..] {
             [(_, _, alone, _)] => format!("{alone} drops it"),
             _ => held
@@ -474,11 +484,13 @@ impl Work<'_> {
     }
 }
 
-/// The conversation to read, for a tmux buffer.
+/// The conversation to read, for a tmux buffer: cleaned as any text a pane gets, since a control
+/// character in it would act as a key when it is pasted.
 fn conversation(r: &Run) -> String {
     let said = |(you, t): &(bool, String)| format!("{}:\n{t}", if *you { "You" } else { "Claude" });
     let ready = r.ready.iter().map(|t| format!("The prompt for the agent:\n{t}"));
-    r.log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n")
+    let all = r.log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n");
+    sanitize(&strip_escapes(&all))
 }
 
 /// The draft to keep beside the action file `path`: set by the loop when [`Work`] changes

@@ -696,8 +696,11 @@ impl App {
         }
         self.first_guard = RESUME_GUARD_MS;
         let mut back = "back where you left it".to_string();
-        // a draft alone is on screen with its keys; the rest says what it is and what drops it
-        if let Some((what, how)) = work(self).map(|w| w.words()).filter(|(what, _)| what != "draft") {
+        // a draft or a typed line alone is on screen with its keys; the rest says what it is and what drops it
+        if let Some((what, how)) = work(self)
+            .map(|w| w.words())
+            .filter(|(what, _)| what != "draft" && what != "typed line")
+        {
             back.push_str(&format!(", with the {what}; {how}"));
         }
         let moved = now != self.cap.cmd;

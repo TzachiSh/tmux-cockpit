@@ -1167,7 +1167,8 @@ question open leave it out.
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
   `template kept` and `Esc to the list drops it`, for an answer `conversation kept` and
   `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
-  and `^U drops the draft, Esc until Home drops the conversation`. When a call was out it
+  and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
+  the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
   adds `, the call that was out dropped`. A panel that holds none of these closes with
   nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after

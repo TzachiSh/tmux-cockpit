@@ -260,7 +260,9 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
 /// next panel, and a slot that is taken gives it as text. The words name each part.
 #[test]
 fn the_work_under_any_view_is_kept_each_way_out() {
-    let said = "הכל תקין\u{200f} (All fine).";
+    let said = "הכל תקין\u{200f} (All\u{1b}[31m fine\u{7}).";
+    // the text is for a paste: no control character in it, and no mark
+    let shown = "הכל תקין (All fine).";
     let boxed = |a: &mut App, top: &str| {
         let back = Box::new(a.view.clone());
         match top {
@@ -289,10 +291,11 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             _ => {}
         }
     };
-    let table: [(&str, &[&str]); 3] = [
+    let table: [(&str, &[&str]); 4] = [
         ("draft", &["", "confirm", "refused", "basket", "help", "small"]),
         ("answer", &["", "confirm", "refused", "help", "small", "typed", "empty"]),
         ("form", &["", "help", "small"]),
+        ("an answer, an older draft", &["", "typed"]),
     ];
     for (held, tops) in table {
         for top in tops {
@@ -304,6 +307,11 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     typ(&mut a, "n");
                     typ(&mut a, "mine");
                 } else {
+                    if held.ends_with("older draft") {
+                        key(&mut a, KeyCode::Char('2'));
+                        typ(&mut a, "older words");
+                        key(&mut a, KeyCode::Esc);
+                    }
                     key(&mut a, KeyCode::Char('3'));
                     key(&mut a, KeyCode::Char('1'));
                     a.reply(Ok(said.into()));
@@ -322,14 +330,23 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 assert_eq!((a.quit, a.hide), (out != "killed", out == "^Z"), "{at}");
                 let w = work(&a).unwrap_or_else(|| panic!("{at}: nothing kept"));
-                let (words, k) = (w.words().0, w.keep("x".into()));
+                let ((words, how), k) = (w.words(), w.keep("x".into()));
                 let want = match (held, *top) {
-                    ("draft", _) | (_, "typed") => "draft and conversation",
+                    ("draft", _) => "draft and conversation",
+                    ("answer", "typed") => "typed line and conversation",
                     ("answer", _) => "conversation",
-                    _ => "template",
+                    ("form", _) => "template",
+                    (_, "typed") => "typed line, draft and conversation",
+                    _ => "draft and conversation",
                 };
+                // ^U is named for a draft only where it is the text on screen
+                assert_eq!(
+                    how.contains("^U in Compose drops the draft"),
+                    held.ends_with("older draft"),
+                    "{at}: {how}"
+                );
                 assert_eq!(words, want, "{at}");
-                let whole = if held == "form" { "Deploy v3 now" } else { said };
+                let whole = if held == "form" { "Deploy v3 now" } else { shown };
                 assert!(k.text.contains(whole) && k.text.contains(&draft), "{at}: {}", k.text);
                 if out == "taken" {
                     assert!(k.body.is_none(), "{at}");
@@ -362,7 +379,11 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 key(&mut b, KeyCode::Esc);
                 key(&mut b, KeyCode::Esc);
                 assert_eq!(b.view, View::Home { sel: 0 }, "{at}");
-                assert_eq!(work(&b).map(|w| w.words().0), (held == "draft").then(|| "draft".into()), "{at}");
+                assert_eq!(
+                    work(&b).map(|w| w.words().0),
+                    held.ends_with("draft").then(|| "draft".into()),
+                    "{at}"
+                );
             }
         }
     }
