@@ -376,9 +376,11 @@ The question names every agent the kill ends, the one in front and the ones stop
 running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or
 `kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A read that takes longer than a moment
 says `checking what runs in the pane ...` first. At the `y` cockpit reads again, and asks again,
-as `This changed: ...`, when the kill would end something else by then. The kill goes to the pane or the
-session the menu was opened on. On a narrow client a long session name is cut first, then the
-end of the question. Where cockpit cannot read what runs there, or its binary is missing or older
+as `This changed: ...`, when other agents would end by then, or when the pane runs a program and ran
+none before, or the other way round. Another program in place of the one it named does not ask
+again, as a loop in a shell changes that all the time. The kill goes to the pane or the session the
+menu was opened on. On a narrow client a long session name is cut first, then the end of the
+question. Where cockpit cannot read what runs there, or its binary is missing or older
 than the plugin, the question says `it may hold other agents, cockpit cannot tell`, and a `y`
 still kills. When tmux itself does not answer, nothing is asked or killed, and a line says so.
 
@@ -386,9 +388,10 @@ A pane's question also names each other program in it, as `Kill pane 1 · top? (
 its shell, running or stopped, or the program that the pane was started with.
 
 The `[x]` on a pane's border asks the same question (#3011). It closes a floating pane at once when
-that holds an idle shell: one started with options alone, that runs no job and waits. Where there
-is no `/proc`, as on macOS, it always asks. A shell that waits in a builtin of its own, as `read`,
-looks idle, and so does one with a command typed and not sent.
+its program has ended, or when it holds an idle shell: one started with options alone, that runs no
+job and waits. Where there is no `/proc`, as on macOS, it always asks about a shell. A shell that
+waits in a builtin of its own, as `read`, looks idle, and so does one with a command typed and not
+sent.
 
 Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
 ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are

@@ -1953,8 +1953,8 @@ fn proc_tree(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
 
 /// #2838: the children of process `pid` under `root`, from each of its threads' `children` files,
 /// unsorted. `None` when its task folder or a children file cannot be read, as for a process that
-/// ended during the read. The one read of a process's children, which [`proc_tree`] and
-/// [`bg_under`] take.
+/// ended during the read. The one read of a process's children, which [`proc_tree`],
+/// [`bg_under`] and [`programs`] take.
 fn proc_children(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
     let mut kids = vec![];
     for t in std::fs::read_dir(root.join(pid).join("task")).ok()? {
@@ -3478,8 +3478,9 @@ pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Resul
 /// and that are no agent and run none ([`behind`] has those): each job of the pane's shell, running
 /// or stopped, else the pane's own process. And whether the pane is an idle shell, which runs
 /// nothing at all: a shell started with options alone, so by no script or command, that has no
-/// process under it and sleeps, as at its prompt. `Err` when the tree cannot be read. Without /proc
-/// no shell is known to be idle.
+/// child and sleeps, as at its prompt. Its children come from the kernel's own list, which names
+/// another user's process too, as sudo's, where /proc hides it from the tree and from `ps`
+/// (`hidepid=2`). `Err` when the tree cannot be read. Without /proc no shell is known to be idle.
 pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
     if pane_pid == DEAD {
         return Ok((vec![], true));
@@ -3502,13 +3503,15 @@ pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
         }
         seen.extend(under);
     }
-    let dir = agents::proc_root().join(pid);
+    let root = agents::proc_root();
+    let alone = proc_children(&root, pid).is_some_and(|kids| kids.is_empty());
+    let dir = root.join(pid);
     let waits = std::fs::read_to_string(dir.join("stat")).is_ok_and(|s| agents::stat_field(&s, 0) == Some("S"));
     let options = std::fs::read(dir.join("cmdline")).is_ok_and(|c| {
         let mut words = c.strip_suffix(b"\0").unwrap_or(&c).split(|b| *b == 0);
         words.next().is_some_and(|w| !w.is_empty()) && words.all(|w| matches!(w.first(), Some(b'-' | b'+')))
     });
-    let idle = shell && procs.len() == 1 && waits && options;
+    let idle = shell && alone && waits && options;
     if names.is_empty() && agents.is_empty() && !idle {
         names.push(crate::pick::clean(own));
     }
