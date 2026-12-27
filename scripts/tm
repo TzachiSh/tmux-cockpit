@@ -223,8 +223,9 @@ restore() {  # restore NAME
 # Says so when tmux-continuum's restore or tmux-resurrect is on the server the restore goes
 # into, what it does to this restore, and what to do about it (#1691).
 resurrect_warn() {
-  local state
-  state=$(resurrect_state) || return 0
+  local all state
+  all=$(tmux show-options -g 2>/dev/null) || return 0
+  state=$(resurrect_state "$all")
   case $state in
     continuum) printf '%s\n' "cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · $RESURRECT_FIX" >&2 ;;
     resurrect) printf '%s\n' "cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · $RESURRECT_FIX" >&2 ;;
@@ -236,7 +237,7 @@ resurrect_warn() {
 # `tm -r <save>` does, so a board older than TUI_MIN is refused first, as there. With no server
 # there is nothing to warn of yet: restore() says so once its placeholder has started one.
 layouts() {
-  local rc state='' sessions
+  local rc all state='' sessions
   [ -t 0 ] || die "cockpit: tm -r with no save opens the saves picker, which needs a terminal · tm -r latest, or a save from tm --saves"
   need_tui "tm -r"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
@@ -245,8 +246,9 @@ layouts() {
   sessions=$(list) || [ $? != 2 ] || die "cockpit: could not read the session list: tmux cut each" \
     "of three answers; the saves picker did not open"
   if [ -n "$sessions" ]; then
-    state=$(resurrect_state) ||
+    all=$(tmux show-options -g 2>/dev/null) ||
       die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
+    state=$(resurrect_state "$all")
   fi
   tui_glyphs
   # A subshell sets the variables and execs the binary by its path: as env's command, a path

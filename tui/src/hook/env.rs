@@ -40,7 +40,7 @@ pub fn read() -> Result<Env, String> {
             var("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB").as_deref(),
         ),
         tmux_review: var("COCKPIT_TMUX_REVIEW").filter(|v| !v.is_empty()).map(PathBuf::from),
-        claude_pid: std::env::var("CLAUDE_PID").ok(),
+        claude_pid: crate::data::agents::claude_pid(),
         msg: std::env::var("COCKPIT_MSG").ok().filter(|v| !v.is_empty()),
     })
 }
@@ -134,7 +134,7 @@ impl Env {
         self.tmux_review.as_deref()
     }
 
-    /// #2290: `CLAUDE_PID`, the Claude Code process the hook runs under, which the session plugin
+    /// #2290: the Claude Code process the hook runs under ([`crate::data::agents::claude_pid`]), which the session plugin
     /// names at a SessionStart. Unset is `None`.
     pub fn claude_pid(&self) -> Option<&str> {
         self.claude_pid.as_deref()
