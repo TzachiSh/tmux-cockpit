@@ -76,7 +76,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A clicked file name runs nothing as a tmux format, on a real server | `tmux-open-path: a clicked file name is never run as a tmux format (#289)` | tests/run.sh |
 | 4 | A .md file name holding #(...) runs nothing through the viewer's popup title or code's run-shell | `a clicked .md whose name holds #(...) runs nothing from the viewer's popup title or code's run-shell` | tests/run.sh, the clicked file name block |
 | 4 | The repo path of the review's d delivery runs nothing through run-shell | `tmux-review: the rc 20 --deliver run-shell passes a # in the repo path through literally (#329)` | tests/run.sh |
-| 4 | Text from a pane cannot pose as one of cockpit's own sections: a closing tag and a quote come out escaped | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
+| 4 | Text from a pane cannot pose as one of cockpit's own sections: a closing tag and a quote come out escaped, and a reply gets back only what was escaped | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | Redaction on the envelope road, both passes: a key glued to a word by a direction control, or with one inside it, in each redacted section | `a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section` | tui/tests/panel_envelope_sanitize.rs |
 | 5 | The redaction patterns: a token shape is the secret itself | `each_token_shape_is_hidden` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |

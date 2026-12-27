@@ -89,8 +89,10 @@ looked for both before and after this cleaning, so a key with a direction
 control inside it is hidden whole, and so is a key that a direction control
 joins to the word before it. A key that direction controls both join to the
 word before it and split inside is missed. Only a closing tag such as
-`</screen>` is escaped in what the panel sends: an opening tag stays as
-written, since it cannot end a section.
+`</screen>` is escaped in what the panel sends, with a `\` before its `/`: an
+opening tag stays as written, since it cannot end a section. A closing tag that Claude copies
+from there loses that `\` in the reply. Any other keeps what Claude wrote, so
+`sed 's/<\/b>//g'` stays whole, unless the text that was sent holds `</b>` too.
 
 `prefix + f` opens the panel on the pane you are in, and `f` on a board tile
 opens it on that tile's pane. The key replaces stock `find-window`:

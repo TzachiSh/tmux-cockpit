@@ -78,7 +78,7 @@ use cockpit_tui::highlight;
 use cockpit_tui::panel::app::{App, InputKind, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::changes::{Changes, Collector, Gh, Item, Kind, cited};
-use cockpit_tui::panel::envelope::{Flow, OutType, Role, Turn};
+use cockpit_tui::panel::envelope::{Escaped, Flow, OutType, Role, Turn, esc};
 use cockpit_tui::panel::flow;
 use cockpit_tui::panel::look::Looks;
 use cockpit_tui::panel::parse::{self, Reply};
@@ -939,12 +939,15 @@ fn negated(before: &str) -> bool {
 }
 
 /// The reply as the panel reads it for case `c`'s flow (`App::reply`): the write
-/// parser with its cut-off tag, or Explain's, which the panel never calls cut off.
+/// parser with its cut-off tag, or Explain's, which the panel never calls cut off. What the call
+/// escaped is taken from the case's own texts.
 fn parsed(c: &Case, raw: &str) -> parse::Parsed {
+    let texts = [&c.screen, &c.repo, &c.request].into_iter().chain(c.turns.iter().map(|t| &t.text));
+    let sent = Escaped::of(&texts.map(|t| esc(t)).collect::<Vec<_>>().join("\n"));
     match c.flow {
-        CaseFlow::Write => parse::write(raw, c.out),
+        CaseFlow::Write => parse::write(raw, c.out, &sent),
         CaseFlow::Explain => parse::Parsed {
-            reply: parse::explain(raw),
+            reply: parse::explain(raw, &sent),
             cut_off: None,
         },
     }

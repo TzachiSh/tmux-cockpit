@@ -3,7 +3,7 @@
 use super::action::{Hidden, hide_body, sanitize, state_body, work};
 use super::again::{About, Again, Press};
 use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
-use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
+use super::envelope::{ChangesPart, Envelope, Escaped, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
 use super::fill::Fill;
 use super::history::{self, Wrote};
 use super::look::Looks;
@@ -371,6 +371,8 @@ pub struct App {
     pub screen_hidden: usize,
     /// The last call's envelope's count, split by where each secret was (#964).
     sent: SentHidden,
+    /// The closing tags that envelope escaped, which its reply alone has undone (#731).
+    escaped: Escaped,
     /// The call's limit, from [`Call`] at launch; zero until a call goes out.
     pub timeout: Duration,
     pub busy_back: Option<View>,
@@ -511,6 +513,7 @@ impl App {
             started: None,
             screen_hidden,
             sent: SentHidden::default(),
+            escaped: Escaped::default(),
             timeout: Duration::ZERO,
             busy_back: None,
             note: None,
@@ -2068,8 +2071,10 @@ impl App {
         self.counted(None);
     }
 
-    /// What Busy says the call hid: an envelope's counts, or none until it is built.
+    /// What Busy says the call hid, and what the call escaped: an envelope's, or none until it is
+    /// built.
     fn counted(&mut self, e: Option<&Envelope>) {
+        self.escaped = e.map_or_else(Escaped::default, |e| Escaped::of(&e.text));
         self.sent = e.map_or_else(SentHidden::default, |e| SentHidden {
             screen: e.screen_hidden,
             repo: e.repo_hidden,
@@ -2441,13 +2446,12 @@ impl App {
         let mut cut = None;
         let reply = match &r.flow {
             Flow::Write { out: want, .. } => {
-                let p = parse::write(&out, *want);
+                let p = parse::write(&out, *want, &self.escaped);
                 cut = p.cut_off;
                 p.reply
             }
-            Flow::Fix { .. } => parse::fix(&out),
-            Flow::Explain => parse::explain(&out),
-            Flow::Ask(_) => parse::explain(&out),
+            Flow::Fix { .. } => parse::fix(&out, &self.escaped),
+            Flow::Explain | Flow::Ask(_) => parse::explain(&out, &self.escaped),
         };
         let explain = r.flow.is_qa();
         if let Some(t) = cut {

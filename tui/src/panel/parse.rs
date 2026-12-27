@@ -1,6 +1,6 @@
 //! Claude's reply, read back into what the panel shows. A hand-written tag
 //! scanner: the reply regexes it replaces need no lookaround.
-use super::envelope::{OutType, unesc};
+use super::envelope::{Escaped, OutType};
 use super::{boundary_at, skip_ws};
 use crate::highlight::{lang, wrapper};
 
@@ -127,7 +127,7 @@ fn block(b: &str) -> &str {
 }
 
 fn norm(s: &str) -> String {
-    unesc(&s.split_whitespace().collect::<Vec<_>>().join(" "))
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The fence a reply is wrapped in whole ([`wrapper`]): its tag and body.
@@ -227,29 +227,62 @@ fn question(o: &str) -> Option<Reply> {
     question_at(o).map(|(_, q)| q)
 }
 
-/// Fix: a question, or the corrected text to type.
-pub fn fix(out: &str) -> Reply {
-    let o = unfence(out.trim());
-    question(o).unwrap_or_else(|| Reply::Text(unesc(o)))
+impl Reply {
+    /// What the call escaped undone in every text a reply shows or types, once it is parsed: an
+    /// escaped closer in it could else end one of the reply's own tags.
+    fn undo(mut self, sent: &Escaped) -> Self {
+        let undo = |s: &mut String| *s = sent.undo(s);
+        let ask = |text: &mut String, options: &mut Vec<Opt>| {
+            undo(text);
+            options.iter_mut().for_each(|o| undo(&mut o.label));
+        };
+        match &mut self {
+            Reply::Question { text, options } => ask(text, options),
+            Reply::Batch(qs) => qs.iter_mut().for_each(|q| ask(&mut q.text, &mut q.options)),
+            Reply::Prompt(s) | Reply::Text(s) | Reply::Hint(s) | Reply::Untagged(s) => undo(s),
+            Reply::Format { body, .. } => undo(body),
+            Reply::Steps { steps, .. } => steps.iter_mut().for_each(|s| {
+                undo(&mut s.note);
+                undo(&mut s.cmd);
+            }),
+            Reply::Answer { text, ready } => {
+                undo(text);
+                ready.iter_mut().for_each(undo);
+            }
+            Reply::Unsupported(_) => {}
+        }
+        self
+    }
 }
 
-/// Explain: a question, or the answer with any `<prompt>` for the agent split out.
-pub fn explain(out: &str) -> Reply {
+/// Fix: a question, or the corrected text to type. `sent` is what the call escaped.
+pub fn fix(out: &str, sent: &Escaped) -> Reply {
+    let o = unfence(out.trim());
+    question(o).unwrap_or_else(|| Reply::Text(o.to_string())).undo(sent)
+}
+
+/// Explain: a question, or the answer with any `<prompt>` for the agent split out. `sent` is what
+/// the call escaped.
+pub fn explain(out: &str, sent: &Escaped) -> Reply {
+    explain_reply(out).undo(sent)
+}
+
+fn explain_reply(out: &str) -> Reply {
     let o = unfence(out.trim());
     if let Some(q) = question(o) {
         return q;
     }
     let Some(t) = find_open(o, 0, "prompt", "", false, false) else {
         return Reply::Answer {
-            text: unesc(if code_fence(out.trim()) { out.trim() } else { o }),
+            text: if code_fence(out.trim()) { out.trim() } else { o }.to_string(),
             ready: None,
         };
     };
     let (b, end) = body(o, &t, "prompt", true).unwrap_or_default();
     let text = format!("{}{}", &o[..t.start], &o[end..]);
-    let ready = Some(unesc(b.trim())).filter(|r| !r.is_empty());
+    let ready = Some(b.trim().to_string()).filter(|r| !r.is_empty());
     Reply::Answer {
-        text: unesc(text.trim()),
+        text: text.trim().to_string(),
         ready,
     }
 }
@@ -271,11 +304,12 @@ pub fn cut_off(out: &str) -> Option<&'static str> {
 
 const SHELL_LANGS: [&str; 7] = ["bash", "sh", "shell", "zsh", "fish", "console", "termux"];
 
-/// Write: the earliest tag wins. `want` is the output type the user picked.
-pub fn write(out: &str, want: OutType) -> Parsed {
+/// Write: the earliest tag wins. `want` is the output type the user picked, `sent` what the call
+/// escaped.
+pub fn write(out: &str, want: OutType, sent: &Escaped) -> Parsed {
     let raw = out.trim();
     let o = unfence(raw);
-    let reply = write_reply(o, raw, want);
+    let reply = write_reply(o, raw, want).undo(sent);
     Parsed {
         reply,
         cut_off: cut_off(out),
@@ -303,20 +337,20 @@ fn write_reply(o: &str, raw: &str, want: OutType) -> Reply {
         (Some((t, _)), Some((at, q))) if at < t.start => return q,
         (None, Some((_, q))) => return q,
         (Some(f), _) => f,
-        (None, None) if want == OutType::Hint && !o.is_empty() => return Reply::Hint(unesc(o)),
-        (None, None) => return Reply::Untagged(unesc(o)),
+        (None, None) if want == OutType::Hint && !o.is_empty() => return Reply::Hint(o.to_string()),
+        (None, None) => return Reply::Untagged(o.to_string()),
     };
     let (b, _) = body(o, &t, kind, true).unwrap_or_default();
     let lang = || t.attr.as_deref().unwrap_or("").to_lowercase();
     match kind {
         "edit" => Reply::Unsupported("edit"),
         "need_file" => Reply::Unsupported("need_file"),
-        "prompt" => Reply::Prompt(unesc(b.trim())),
-        "text" if want == OutType::Hint && !b.trim().is_empty() => Reply::Hint(unesc(b.trim())),
-        "text" => Reply::Text(unesc(b.trim())),
-        "hint" => Reply::Hint(unesc(b.trim())),
+        "prompt" => Reply::Prompt(b.trim().to_string()),
+        "text" if want == OutType::Hint && !b.trim().is_empty() => Reply::Hint(b.trim().to_string()),
+        "text" => Reply::Text(b.trim().to_string()),
+        "hint" => Reply::Hint(b.trim().to_string()),
         "format" => {
-            let (lang, body) = (lang(), unesc(block(b)));
+            let (lang, body) = (lang(), block(b).to_string());
             if SHELL_LANGS.contains(&lang.as_str()) && !body.trim().is_empty() {
                 return steps_or_raw(split_shell(&body, &lang), raw);
             }
@@ -324,7 +358,7 @@ fn write_reply(o: &str, raw: &str, want: OutType) -> Reply {
         }
         "command" => {
             let lang = Some(lang()).filter(|l| !l.is_empty()).unwrap_or_else(|| "bash".into());
-            let cmd = unesc(block(b)).trim_matches('\n').to_string();
+            let cmd = block(b).trim_matches('\n').to_string();
             Reply::Steps {
                 steps: vec![Step {
                     note: String::new(),
@@ -395,9 +429,9 @@ pub fn parse_steps(b: &str) -> Vec<Step> {
             .map(|(n, _)| n.trim());
         let cmd = find_open(inner, 0, "cmd", "lang", false, false).and_then(|t| body(inner, &t, "cmd", false).map(|(c, _)| (t, c)));
         let note = match (note, &cmd) {
-            (Some(n), _) => unesc(n),
+            (Some(n), _) => n.to_string(),
             (None, Some(_)) => String::new(),
-            (None, None) => unesc(&strip_tags(inner)).trim().to_string(),
+            (None, None) => strip_tags(inner).trim().to_string(),
         };
         if note.is_empty() && cmd.is_none() {
             continue;
@@ -405,7 +439,7 @@ pub fn parse_steps(b: &str) -> Vec<Step> {
         let (cmd, lang) = match cmd {
             Some((t, c)) => {
                 let lang = t.attr.filter(|l| !l.is_empty()).unwrap_or_else(|| "bash".into()).to_lowercase();
-                (unesc(block(c)).trim_matches('\n').to_string(), lang)
+                (block(c).trim_matches('\n').to_string(), lang)
             }
             None => (String::new(), String::new()),
         };

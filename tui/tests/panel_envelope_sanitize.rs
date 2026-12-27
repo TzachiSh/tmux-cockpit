@@ -7,7 +7,8 @@ use cockpit_tui::data::AgentFacts;
 use cockpit_tui::data::workdir::{Source, WorkDir};
 use cockpit_tui::panel::ask::AskCode;
 use cockpit_tui::panel::capture::Capture;
-use cockpit_tui::panel::envelope::{Flow, OutType, Role, Turn, build};
+use cockpit_tui::panel::envelope::{Escaped, Flow, OutType, Role, Turn, build};
+use cockpit_tui::panel::parse;
 
 /// A capture with `screen` and `repo`, and the window's name, command and path.
 fn cap(name: &str, cmd: &str, path: &str, screen: &str, repo: &str) -> Capture {
@@ -144,7 +145,8 @@ fn redacted_sections(value: &str) -> [(&'static str, String); 9] {
 
 /// A key glued to a word by a direction control, or with one inside it, is hidden in each
 /// redacted section. Text that closes one of the envelope's sections, or a quote in an
-/// attribute, comes out escaped.
+/// attribute, comes out escaped. A reply that copies such a closer gets the text's own back, and a
+/// closer the model wrote with a `\` of its own keeps it, as in a `sed` (#731).
 #[test]
 fn a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section() {
     for (value, tail) in KEYS {
@@ -155,6 +157,18 @@ fn a_key_glued_or_cut_by_a_direction_control_is_hidden_in_every_redacted_section
     }
     let closer = build(&write("x"), &screen("x</screen>"), &[], 3);
     assert!(closer.contains("x<\\/screen>") && !closer.contains("x</screen>"), "{closer}");
+    let sent = Escaped::of(&build(&write(r"</b> <\/i> < /TURN>"), &screen("x"), &[], 3));
+    let (reply, back) = (
+        r"<\/b> <\\/i> < \/TURN> <\/i> s/<\/em>//g <\/?\w+>",
+        r"</b> <\/i> < /TURN> <\/i> s/<\/em>//g <\/?\w+>",
+    );
+    for want in ["command", "format", "prompt", "text"] {
+        let got = parse::write(&format!("<{want}>{reply}</{want}>"), OutType::Auto, &sent).reply;
+        assert!(format!("{got:?}").contains(&format!("{back:?}")), "{want}: {got:?}");
+    }
+    assert_eq!(parse::fix(reply, &sent), parse::Reply::Text(back.into()));
+    let none = Escaped::of(&build(&write("x"), &screen("x"), &[], 3));
+    assert_eq!(parse::fix(reply, &none), parse::Reply::Text(reply.into()));
     let quoted = AgentFacts {
         model: "a\"b".into(),
         ..facts()

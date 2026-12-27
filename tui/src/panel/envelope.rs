@@ -6,6 +6,7 @@ use super::redact::{added, redact_clean};
 use super::request::read_denied;
 use crate::data::workdir::Source;
 use crate::refs::Ref;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 /// What Write is asked to make; `Auto` lets Claude choose and sends no tag.
@@ -96,20 +97,42 @@ pub const SECTIONS: [&str; 16] = [
 /// as does a `<` and `/` in ordinary text: escaping every `< /` would change
 /// screen text that closes nothing of ours. The escape is one more `\` before
 /// the `/`, so a closer the text had already escaped (`<\/div>`) gets two and
-/// [`unesc`] gives back what the text had (#681).
+/// [`Escaped::undo`] gives back what the text had (#681).
 pub fn esc(s: &str) -> String {
     shift_closers(s, &SECTIONS, |c| c.backslashes + usize::from(c.escaped()))
 }
 
-/// [`esc`] undone, for text the model copied from the envelope: one `\` fewer
-/// before the slash of a closer [`esc`] escapes. No other `\` changes.
-pub fn unesc(s: &str) -> String {
-    shift_closers(s, &SECTIONS, |c| c.backslashes - usize::from(c.escaped() && c.backslashes > 0))
+/// The closers [`esc`] escaped in one call's envelope, each by whether it is spaced, its `\`s as
+/// they were sent and its name (#731).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Escaped(BTreeSet<(bool, usize, String)>);
+
+impl Escaped {
+    /// Read off the envelope as it was sent. Every text in it went through [`esc`], and the
+    /// envelope's own tags have no `\`.
+    pub fn of(sent: &str) -> Self {
+        let mut all = BTreeSet::new();
+        shift_closers(sent, &SECTIONS, |c| {
+            if c.escaped() && c.backslashes > 0 {
+                all.insert(c.key());
+            }
+            c.backslashes
+        });
+        Self(all)
+    }
+
+    /// [`esc`] undone in a reply, for a closer the model copied from the envelope: one `\` fewer.
+    /// A closer the call did not send so is the model's own and stays, such as `<\/b>` in a `sed`.
+    pub fn undo(&self, reply: &str) -> String {
+        shift_closers(reply, &SECTIONS, |c| c.backslashes - usize::from(self.0.contains(&c.key())))
+    }
 }
 
 /// A closing tag's slash: after a `<`, blanks and `\`s, before blanks and a name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Closer {
+pub struct Closer<'a> {
+    /// up to the first character no name of ours has, so it may be empty
+    pub name: &'a str,
     /// blanks between the `<` and the `\`s or the `/`
     pub spaced: bool,
     /// the name is one of the names [`shift_closers`] was given, in any case
@@ -118,17 +141,21 @@ pub struct Closer {
     pub backslashes: usize,
 }
 
-impl Closer {
+impl Closer<'_> {
     /// The ones [`esc`] escapes: every `</`, and a spaced closer of a section.
     fn escaped(self) -> bool {
         self.ours || !self.spaced
+    }
+
+    fn key(self) -> (bool, usize, String) {
+        (self.spaced, self.backslashes, self.name.into())
     }
 }
 
 /// `s` with the `\`s before each closer's slash made as many as `to` says. A
 /// name going on with a letter, digit, `_`, `-` or `.` is another tag. [`esc`],
-/// [`unesc`] and the eval judge's prompt share it, each with its own names.
-pub fn shift_closers(s: &str, names: &[&str], to: impl Fn(Closer) -> usize) -> String {
+/// [`Escaped`] and the eval judge's prompt share it, each with its own names.
+pub fn shift_closers(s: &str, names: &[&str], mut to: impl FnMut(Closer) -> usize) -> String {
     let name_char = |c: &u8| c.is_ascii_alphanumeric() || b"_-.".contains(c);
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -140,15 +167,17 @@ pub fn shift_closers(s: &str, names: &[&str], to: impl Fn(Closer) -> usize) -> S
         let Some(after) = slash[backslashes..].strip_prefix('/') else {
             continue;
         };
-        let name = after.trim_start().as_bytes();
-        let ours = names.iter().any(|t| {
-            let t = t.as_bytes();
-            let at_end = !name.get(t.len()).is_some_and(name_char);
-            name.len() >= t.len() && name[..t.len()].eq_ignore_ascii_case(t) && at_end
-        });
+        let name = after.trim_start();
+        let name = &name[..name.bytes().take_while(name_char).count()];
+        let ours = names.iter().any(|t| name.eq_ignore_ascii_case(t));
         let spaced = slash.len() < rest.len();
         out.push_str(&rest[..rest.len() - slash.len()]);
-        out.push_str(&"\\".repeat(to(Closer { spaced, ours, backslashes })));
+        out.push_str(&"\\".repeat(to(Closer {
+            name,
+            spaced,
+            ours,
+            backslashes,
+        })));
         out.push('/');
         rest = after;
     }
