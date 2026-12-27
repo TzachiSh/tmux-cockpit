@@ -846,11 +846,8 @@ write of it lands, then in the debug log, and in the debug log alone while
 `@cockpit_switch` is not `auto`. A line that redact rejects is said without
 its reason.
 
-Auto mode trusts a `0` only for the claude `@cockpit_claude_pid` names, so
-a `0` that outlives its claude, one killed with no `SessionEnd`, leaves the
-pane. A restart and a `SessionEnd` unset the mark, but for a `/clear` or a
-resume, after which the same claude goes on. An unset mark is a pane auto
-mode leaves: nobody can tell whether it holds unsent or queued text.
+When auto mode trusts a `0` is in [accounts.md](accounts.md#auto-mode). A restart and a `SessionEnd`
+unset the mark, but for a `/clear` or a resume, after which the same claude goes on.
 
 ## How it runs
 
