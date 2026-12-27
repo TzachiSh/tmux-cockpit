@@ -1494,12 +1494,12 @@ case "$1" in
   show-options)
       case " $* " in
           *@cockpit_click_line*)  printf '%s\n' "${CLICK_LINE:-}" ;;
-          *@cockpit_editor*)      printf '%s\n' "${OPEN_EDITOR:-}" ;;
       esac ;;
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
           *window_id*)         printf '@0\0371\n' ;;
+          *@cockpit_editor*)   printf '%s\0371\n' "${OPEN_EDITOR:-}" ;;
           *)                   printf 'MSG %s\n' "$*" >> "$TMUX_LOG" ;;
       esac ;;
   new-window)    printf 'NEWWIN %s\n' "${!#}" >> "$TMUX_LOG" ;;
@@ -3850,8 +3850,6 @@ cat > "$PND/rec/tmux" <<PNREC
 #!/bin/sh
 . "\$TMUX_STUB_FLAGS"
 [ "\$1" = display ] && { cat "$PND/now"; exit 0; }
-# the read of the server's pid (#3008) is not an action either
-case "\$*" in 'display-message -p #{pid}'*) exit 0 ;; esac
 # #365 child 5: the basket option's value, as the case set it in bopt
 [ "\$1" = show-options ] && { cat "$PND/bopt" 2>/dev/null; exit 0; }
 # the @cockpit_glyphs read (#293) is not an action: unset, unrecorded

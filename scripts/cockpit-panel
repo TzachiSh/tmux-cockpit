@@ -109,7 +109,7 @@ is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exi
 # server hands out %0 again, and other -L servers share this directory. One the
 # binary would refuse as over a day old (its HIDE_AGE) goes here, any server's.
 HDIR=$STATE/tmux-cockpit/panel
-spid=$(marked_read display-message -p '#{pid}') saved='' dropped=''
+spid=$(tmux display -p '#{pid}' 2>/dev/null) saved='' dropped=''
 case "$spid" in ''|*[!0-9]*) ;; *) saved="$HDIR/$spid-${PANE#%}.state" ;; esac
 if [ -n "$saved" ] && [ -d "$HDIR" ]; then
     # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it, as does the
