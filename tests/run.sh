@@ -3423,6 +3423,26 @@ is "the menu asks again when another agent is in front by its y" 0 \
 "$TMUX_REAL" -L "$KBO" send-keys -t o y
 is "and a second y kills the pane it was opened on, not the current one" "0 $KBX" \
     "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}')"
+# #3011: a click on the [x] of a floating pane, sent as the terminal's own mouse bytes. The active
+# pane is KBX, and codex is stopped in the upper pane's shell.
+"$TMUX_REAL" -L "$KB" set -g mouse on \; set -g @cockpit_statusbar on \; \
+    run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+kb_float() {                  # <row> -> the id of a floating shell, 60 columns wide
+    "$TMUX_REAL" -L "$KB" new-pane -d -P -F '#{pane_id}' -t "$KBX" -x 60 -y 6 -X 5 -Y "$1" -c "$KBD" \
+        "PS1='P> ' exec bash --norc -i"
+}
+kb_close() {                  # <row>: clicks the [x] of the pane that kb_float made there
+    "$TMUX_REAL" -L "$KBO" send-keys -t o -l "$(printf '\033[<0;62;%sM\033[<0;62;%sm' $(($1 + 1)) $(($1 + 1)))"
+}
+KBF=$(kb_float 3); KBS=$(kb_float 14)
+until_cap "$KB" "$KBS" '*P>*'
+until_cap "$KBO" o '*[[]x]*[[]x]*'; kb_close 14
+is "the [x] of a floating pane closes that idle shell at once, and no other pane" "0 $KBX $KBF" \
+    "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
+KBS=$KBF; until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kb_close 3
+is "and asks first about a shell with a stopped agent in it, which it names" "0 $KBX $KBF" \
+    "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell? (y/n)*'; echo $?) \
+$("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi

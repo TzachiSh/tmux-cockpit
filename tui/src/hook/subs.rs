@@ -30,7 +30,7 @@ pub const DIR: &str = "subs";
 
 /// ASCII letters, digits, `-` and `_`, one at least: a name that can only be itself in a path.
 /// [`plain_id`] takes an id by it, and the board finds a session's files by it
-/// ([`crate::data::subagents`]).
+/// ([`crate::data::subagents`]). An account's name is one too ([`crate::data::accounts::find`]).
 pub fn plain(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }

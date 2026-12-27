@@ -3513,6 +3513,47 @@ pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Resul
     })
 }
 
+/// #3011: the programs that end with the pane whose process is `pane_pid`, as [`PANE_PID`] gives it,
+/// and that are no agent and run none ([`behind`] has those): each job of the pane's shell, running
+/// or stopped, else the pane's own process. And whether the pane is an idle shell, which runs
+/// nothing at all: a shell started with options alone, so by no script or command, that has no
+/// process under it and sleeps, as at its prompt. `Err` when the tree cannot be read. Without /proc
+/// no shell is known to be idle.
+pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
+    if pane_pid == DEAD {
+        return Ok((vec![], true));
+    }
+    let mut procs_t = None;
+    let (procs, agents) = tree_agents(pane_pid, &mut procs_t)?;
+    let Some((pid, own)) = procs.first() else {
+        return Err("its process tree cannot be read");
+    };
+    use crate::panel::capture::{LOCAL_CMDS, SHELLS};
+    let shell = LOCAL_CMDS[..SHELLS].contains(&own.as_str());
+    let (mut names, mut seen): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    for (p, name) in procs[1..].iter().filter(|_| shell) {
+        if seen.contains(p) {
+            continue;
+        }
+        let under: Vec<String> = lineage(p, &mut procs_t).into_iter().map(|(p, _)| p).collect();
+        if !name.is_empty() && !agents.iter().any(|(_, a)| a.iter().any(|a| under.contains(a))) {
+            names.push(crate::pick::clean(name));
+        }
+        seen.extend(under);
+    }
+    let dir = agents::proc_root().join(pid);
+    let waits = std::fs::read_to_string(dir.join("stat")).is_ok_and(|s| agents::stat_field(&s, 0) == Some("S"));
+    let options = std::fs::read(dir.join("cmdline")).is_ok_and(|c| {
+        let mut words = c.strip_suffix(b"\0").unwrap_or(&c).split(|b| *b == 0);
+        words.next().is_some_and(|w| !w.is_empty()) && words.all(|w| matches!(w.first(), Some(b'-' | b'+')))
+    });
+    let idle = shell && procs.len() == 1 && waits && options;
+    if names.is_empty() && agents.is_empty() && !idle {
+        names.push(crate::pick::clean(own));
+    }
+    Ok((names, idle))
+}
+
 /// #2169, #2969: the claude of the pane whose process is `pane_pid`: its agent, when that is
 /// Claude Code's by name ([`agentid::claude_cmd`]). An agent that another agent of the pane runs
 /// is never the pane's, so a codex that runs a claude is no Claude pane, and a wrapper named after

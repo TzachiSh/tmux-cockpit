@@ -34,6 +34,10 @@ happening.
   - the path;
   - the branch;
   - on a split window, `[z]` (`[u]` while zoomed).
+- **A floating pane's border ends in `[x]`,** active or not, and a click on it closes that pane
+  (#3011). An idle shell closes at once. Anything else asks first, as the menu's
+  [Kill pane](pickers-and-menus.md#prefix--a-the-menu) does. On a narrow pane the `[z]`, then the
+  words and then the state's mark make room for it. A pane under 6 columns has none.
 - **A pane that waits shows `▲ <question>`.** The question comes first: the
   branch, and then the path, get only the room it leaves.
 - **Other panes show their state glyph and title, dimmed,** after the pane's
@@ -128,7 +132,8 @@ Some ranges you can mark with `#[range=control|N]…#[norange]`:
 - `control|1` opens the menu;
 - `control|0` opens the sessions screen.
 
-`4` to `6` are free for you. tmux uses `7` to `9`.
+`4` to `6` are free for you. tmux uses `7` and `8`. `9` is `[x]`: cockpit takes it from tmux on any
+pane's border, and asks as above. Only a floating pane with an idle shell closes with no question.
 
 ```tmux
 set -g @cockpit_statusbar off

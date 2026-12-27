@@ -458,22 +458,22 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 # with the version, and the folder the fix runs in (#1739, #2102). With no timeout on PATH (4) it
 # is tui_refusal's line, as its fix runs in no folder (#2154).
 tv=$(tui_check); tui_rc=$?
-# kill_ok: the board answers kill-menu, which the menu's kill rows run (#2978)
+# kill_ok: the board answers kill-menu, which the menu's kill rows (#2978) and the border's [x]
+# (#3011) run
 kill_ok=''
 case $tui_rc in
     0) hook_abi_ok
        case $? in
            # The menu's kill rows need kill-menu (#2978), and the hooks run bar-branch with its
            # output dropped (#2467), so a board that meets TUI_MIN but was built before either is
-           # said here, once a load. kill-menu is the newer, so it alone is asked: a bare call
-           # gives its usage, and an older board's is tui_stale's "unknown screen". The hint can
-           # go once TUI_MIN names a release that has kill-menu.
+           # said here, once a load. kill-menu's close (#3011) is the newest, so it alone is asked: a
+           # bare call gives the usage, which names close, and an older board's answer does not. The
+           # hint can go once TUI_MIN names a release that has it.
            0) km=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" kill-menu 2>&1 >/dev/null); km_rc=$?
-              if tui_stale "$km_rc" /dev/stdin <<< "$km"; then
-                  lhint "tmux-cockpit: $TUI_BUILD_MSG"
-              elif [ "$km_rc" = 2 ]; then
-                  kill_ok=1
-              fi ;;
+              case $km_rc:$km in
+                  2:*'close %N'*) kill_ok=1 ;;
+                  2:*) lhint "tmux-cockpit: $TUI_BUILD_MSG" ;;
+              esac ;;
            3) tui_silent "hook --abi"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
            4) tui_refusal 4; lhint "tmux-cockpit: $REPLY" ;;
            *) lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
@@ -845,8 +845,19 @@ done
 
 # Taps act on release: a menu opened on the press is closed by its own release.
 # The border's corner, path and branch are control ranges 0-3 (4-6 stay yours);
-# stock binds 7 ([f]), 8 ([z]) and 9 ([x]). The window line's ‹ › are user ranges.
-tmux unbind-key -q -n MouseDown1Control1 \; unbind-key -q -n MouseDown1Control2
+# stock binds 7 ([f]) and 8 ([z]). The window line's ‹ › are user ranges.
+# 9 is [x] (#3011). Stock asks in a menu that names nothing of what the kill ends, so kill-menu takes
+# it, for the pane under the mouse, whichever is active. run-shell's -t = gives that pane's id, and an
+# id that tmux cut to "" is a bad argument to kill-menu, which then kills nothing.
+tmux unbind-key -q -n MouseDown1Control1 \; unbind-key -q -n MouseDown1Control2 \; \
+    unbind-key -q -n MouseDown1Control9
+if [ -n "$kill_ok" ]; then
+    tmux bind-key -n MouseUp1Control9 run-shell -b -t = \
+        "#{@cockpit_tui_cmd} kill-menu close '#{pane_id}' '#{client_name}'"
+else
+    tmux bind-key -n MouseUp1Control9 display-message -d 4000 \
+        "tmux-cockpit: [x] closes nothing: it needs a cockpit-tui of this version, then a reload"
+fi
 # From argv a bare ; would end bind-key itself, so a two-command binding passes '\;'.
 # The key is parsed twice, once here and once as bind-key's command, so a key ending in ;
 # is escaped twice: a bare send-keys -K resends the key that ran it (#1152, #1203).
