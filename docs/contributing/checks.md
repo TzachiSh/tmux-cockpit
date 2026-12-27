@@ -146,7 +146,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 8 | A hook's read of the state folder under the env scrub ends while tmux is stopped | `hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621)` (its #2901 row) | tests/run.sh |
 | 8 | A hook run with the scrub off ends while tmux is stopped | none yet: it ends in 2 to 4 s when run by hand (#2901) |  |
 | 8 | The payload read of verbs other than notify and Stop ends by its 2 s bound | none yet: each ends in 2 s when run by hand |  |
-| 8 | A whole hook run has no bound of its own: a server that answers some calls and stalls on others can hold it for some seconds, 12 at worst for a session's end (#2901) | none yet: the limit is stated, not tested |  |
+| 8 | A whole hook run has no bound of its own: a server that answers some calls and stalls on others can hold it for some seconds, and a session's end until its hook's 15 s timeout (#2901) | none yet: the limit is stated, not tested |  |
 | 8 | How Claude Code treats a hook's exit code, output and timeout | none yet: outside cockpit |  |
 | 9 | A layout save comes back whole | `a_saved_layout_comes_back_into_a_fresh_server` | tui/tests/layout.rs |
 | 9 | A save never joins a claude to the session of another one in the same shell | `a_save_never_joins_a_claude_to_the_session_of_another` | tui/tests/layout.rs |
