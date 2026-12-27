@@ -727,3 +727,29 @@ fn a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag() 
     assert_eq!(third.status.code(), Some(0), "{}{report}", text(&third.stderr));
     assert!(report.contains(&restored), "{report}");
 }
+
+/// #2974: a claude that its hooks did not name last, as the older of two in one shell with `fg`
+/// after the newer, is in front. The session on the pane is the other one's, so the save keeps no
+/// session, and the plan says why.
+#[test]
+fn a_save_never_joins_a_claude_to_the_session_of_another() {
+    let Some(r) = Rig::start("other") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "api"], "claude", "c", &[]);
+    for (opt, val) in [("@panestate", "done"), ("@cockpit_session", ID), ("@cockpit_claude_pid", "1:1")] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    assert!(!std::fs::read_to_string(&r.saves()[0]).unwrap().contains(ID));
+    r.tmux(&["kill-session", "-t", "=w"]);
+    let plan = r.layout(&["plan", "latest"]);
+    let line = text(&plan.stdout);
+    assert!(
+        line.contains("the claude in it was not the one its hooks last named, whose session the pane held"),
+        "{line}{}",
+        text(&plan.stderr)
+    );
+}

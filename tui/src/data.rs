@@ -3124,6 +3124,10 @@ pub struct LayoutPane {
     /// Claude Code or holds no session id: the option outlives its claude. [`session_runs`] decides
     /// it (#2048).
     pub claude_session: Option<String>,
+    /// #2974: the claude whose argv `runs` holds is not the one the hooks last named
+    /// ([`Field::ClaudePid`]), so `claude_session`, `cfg` and `resume_dir` are another claude's. As
+    /// with two claudes in one shell and the older one back in front, until its next prompt.
+    pub other_named: bool,
     /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
     /// `None` when they recorded none for the pane's session: it holds no session id, or they
     /// marked the dir unseen, as they do for a dir with a control character
@@ -3217,8 +3221,10 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         TreeClaude::None
     };
     let wrapped = tree != TreeClaude::None;
+    let mut read = None;
     let (runs, wrapper, shell_env) = match (&tree, crate::panel::capture::window_kind(f[Field::Cmd.i()], agent)) {
         (TreeClaude::One(pid, _) | TreeClaude::Guess(pid), _) => {
+            read = Some(pid.clone());
             (Runs::Claude(claude_argv_at(pid)), wrapper_of(f[Field::Pid.i()], pid), None)
         }
         // #2969: saved with why, so a plan and a restore say it, and never as a shell
@@ -3228,11 +3234,15 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         (TreeClaude::None, "claude") => {
             let job = fg_job(f[Field::Pid.i()]);
             let env = shell_env_of(f[Field::Pid.i()], job.as_deref());
-            (Runs::Claude(job.as_deref().and_then(claude_argv_at)), None, Some(env))
+            let argv = job.as_deref().and_then(claude_argv_at);
+            read = job;
+            (Runs::Claude(argv), None, Some(env))
         }
         (TreeClaude::None, "ssh") if is_ssh(f[Field::Cmd.i()]) => (Runs::Ssh(ssh_argv(f[Field::Pid.i()])), None, None),
         _ => (Runs::Other, None, None),
     };
+    let named = f[Field::ClaudePid.i()];
+    let other_named = !named.is_empty() && read.and_then(|pid| front_mark(&pid, named)).is_some_and(|front| front != named);
     let id = unsentinel(f[Field::Sess.i()]);
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
     let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped, &id).then_some(id);
@@ -3256,6 +3266,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         wrapper,
         shell_env,
         claude_session,
+        other_named,
         cfg,
         role: role_of(f),
         resume_dir: (!f[Field::ResumeDir.i()].is_empty()).then(|| f[Field::ResumeDir.i()].to_string()),
