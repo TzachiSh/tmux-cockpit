@@ -11,10 +11,11 @@ selection is the one that works. With `mouse off` a plain drag does it, unless t
 popup takes the mouse itself.
 
 With `mouse on`, a plain drag in a floating pane copies that pane's text and nothing behind it, as
-in any pane (#3013). Let go inside the pane: when the drag ends on its border or over another
-pane, tmux copies nothing and leaves the pane in copy mode, where `q` ends it. When the
-program in the pane takes the mouse itself, the drag goes to that program. **Shift** and
-drag is the terminal's own selection, which knows no panes and takes the text beside them too.
+in any pane (#3013). You may let go outside it, on its border, another pane or the status bar. One
+end is lost: over a pane that is in copy mode itself, nothing is copied and the floating pane stays
+in copy mode, where `q` ends it. When the program in the pane takes the mouse itself, the drag goes
+to that program. **Shift** and drag is the terminal's own selection, which knows no panes and takes
+the text beside them too.
 
 ## The path picker
 

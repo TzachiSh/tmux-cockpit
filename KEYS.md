@@ -98,8 +98,12 @@ then the matches, and `h` or `F1` lists the rest. See
 [docs/panel.md](docs/panel.md#the-markdown-viewer) and [a code
 file](docs/panel.md#a-code-file).
 
-Wheel and drag are never touched, and neither is a single `Ctrl`+click: tmux
-3.8 binds nothing to it. A plain click's release on a pane or a border selects
+The wheel is never touched, and neither is a single `Ctrl`+click: tmux 3.8
+binds nothing to it. A drag that selects text in a floating pane and ends
+outside it still copies (#3013): tmux hands the drag's end to what is under the
+mouse, so root `MouseDragEnd1Pane`, `MouseDragEnd1Border` and the status bar's
+drag ends run the floating pane's own copy-mode `MouseDragEnd1Pane`, yours if
+you bound it. Root bindings of your own for them are replaced. A plain click's release on a pane or a border selects
 that pane and is handed on to it: when a popup ate an earlier release, tmux
 turns the next press into a drag end and the click would select nothing (#21,
 #53). A root `MouseUp1Pane` or `MouseUp1Border` of your own is replaced.
@@ -126,8 +130,7 @@ a copy of tmux's pane menu kept in step with tmux, and it would open that menu
 for you if you unbound `MouseDown3Pane`.
 
 A press you then drag gets no release key. Its release is a drag end, as any
-drag's is (server-client.c, lines 1158 to 1180), and the plugin never touches
-a drag. In copy mode the press runs copy mode's own `MouseDragEnd1Pane`,
+drag's is (server-client.c, lines 1158 to 1180). In copy mode the press runs copy mode's own `MouseDragEnd1Pane`,
 `copy-pipe-and-cancel`, which always leaves copy mode (window-copy.c, lines
 2697 to 2704). Only rebinding that key in the copy-mode tables kept copy mode,
 and the same key ends a real drag-to-select, so those tables stay stock. A
