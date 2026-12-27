@@ -283,7 +283,8 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// `seen` is the claude the board showed when the person pressed R (`--seen`, [`pressed_claude`]).
 ///
 /// Before any write it refuses a pane that is gone, runs no claude (as one whose claude ended) or a
-/// job's session, holds no session id, whose subagents cannot be read, whose claude is not the one
+/// job's session, holds no session id, whose subagents cannot be read, whose claude runs in a
+/// sandbox ([`data::agents::mark_apart`], #3037), whose claude is not the one
 /// its hooks named in `@cockpit_claude_pid` (one started with its hooks off may hold another
 /// conversation), whose shell holds another agent too ([`data::alone`], #2975), that the one idle rule holds, whose row a layout save cannot read, that the
 /// account mod bills, whose session runs in another pane too, and as the account ([`account`]), the
@@ -315,9 +316,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     use data::{Asker, Seen, Verdict};
     let found = data::accounts::read()?;
     // an ended claude's pane is no agent's: restart_read gives none for it (row_pane)
-    let read = data::restart_read(pane, &found.accounts)
-        .filter(|r| data::agentid::is_claude(&r.pane.cmd, true))
-        .ok_or_else(|| format!("{pane} is gone or runs no claude, so there is nothing to restart"))?;
+    let read = data::claude_of_read(pane, data::restart_read(pane, &found.accounts), |r| &r.pane)?;
     let p = &read.pane;
     if !p.job.is_empty() {
         return Err(format!("{pane} shows a background job's session, not a claude of its own, so there is nothing to restart").into());
@@ -332,28 +331,13 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         return Err(format!("{pane} was not restarted, as cockpit cannot tell whether its background subagents still run: {why}").into());
     }
     let refused = |why: &str| format!("{pane} was not restarted: {why}");
+    if data::agents::mark_apart(&p.claude, &p.pid) {
+        return Err(refused(data::agents::APART).into());
+    }
     // the session the pane's hooks recorded is its claude's only while that claude is the one they
     // named: a claude started with its hooks off writes neither, and a restart would
     // end it to resume another conversation
-    let claude = crate::layout::pane_read("restart read", pane, "#{@cockpit_claude_pid}")
-        .map_err(|said| refused(&format!("tmux did not say which claude it runs: {said}")))?
-        .ok_or_else(|| format!("{pane} is gone or runs no claude, so there is nothing to restart"))?;
-    let same = data::runs_named(&p.pid, &claude).map_err(|why| {
-        refused(&format!(
-            "{why}, so cockpit cannot tell whether its claude holds session {}",
-            short(&id)
-        ))
-    })?;
-    if !same {
-        return Err(refused(&format!(
-            "the claude in front is not the one its hooks last named, as with a claude started with its hooks off or two in one shell, so session {} may not be its conversation",
-            short(&id)
-        ))
-        .into());
-    }
-    if data::agents::split_key(&claude).is_none_or(|(pid, _)| data::agents::apart(pid, &p.pid)) {
-        return Err(refused(data::agents::APART).into());
-    }
+    data::named_front(&p.claude).map_err(refused)?;
     data::alone(&p.pid).map_err(|why| refused(&why))?;
     let by = Asker::Person { yes };
     let doubt = match p.busy(by) {
@@ -406,7 +390,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // the board's claude at the key press, else this restart's own read
     let pressed = match seen {
         Some(id) => id.to_string(),
-        None => data::claude_id(p).map_err(|why| data::untold(pane, why, act.words().1))?,
+        None => data::claude_id(p),
     };
     data::unchanged(
         pane,
@@ -447,7 +431,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         4 => Unrestarted::Unsure(e.to_string()),
         _ => Unrestarted::Refused(e.to_string()),
     })?;
-    awaited(pane, &id, &claude)?;
+    awaited(pane, &id, &p.claude)?;
     let left = if left_out.is_empty() {
         String::new()
     } else {
@@ -522,7 +506,7 @@ pub(crate) fn bill_why(bill: &str) -> String {
 
 /// #2671: whether `s`, `resume restart`'s `--seen`, is a claude as [`claude_id`](data::claude_id)
 /// names one: the pane's process id, `/`, a session id, `/`, and the claude's process, or
-/// nothing where the tree names none, which the restart then says ([`data::runs_named`]).
+/// nothing where no hook named one, which the restart then says ([`data::named_front`]).
 fn pressed_claude(s: &str) -> bool {
     let f: Vec<&str> = s.split('/').collect();
     matches!(f[..], [pid, id, claude]

@@ -73,6 +73,12 @@ impl Rig {
         (pane, argv)
     }
 
+    /// Names the process of `pane` as its claude in `@cockpit_claude_pid`, as its hooks do.
+    fn names(&self, pane: &str) {
+        let pid = self.tmux(&["display-message", "-p", "-t", pane, "#{pane_pid}"]);
+        self.tmux(&["set-option", "-p", "-t", pane, "@cockpit_claude_pid", &fake::proc_mark(&pid)]);
+    }
+
     fn layout(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
             .arg("layout")
@@ -191,6 +197,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     ] {
         r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
     }
+    r.names(&claude);
     r.tmux(&["new-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
     r.tmux(&["split-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
     fake::folders(&r.sock, "=w");
@@ -424,6 +431,7 @@ fn a_json_value_comes_back_as_typed_and_no_output_shows_it() {
     for (opt, val) in hooks {
         r.tmux(&["set-option", "-p", "-t", &pane, opt, val]);
     }
+    r.names(&pane);
     // the restore's stand-in claude writes its words, each ended by a NUL, and marks its pane as
     // the SessionStart hook does
     let (bin, real, ran) = (r.dir.join("bin"), r.dir.join("real"), r.dir.join("claude.ran"));
@@ -643,6 +651,7 @@ fn save_claude_beside_a_shell(r: &Rig, flags: &[&str]) {
     ] {
         r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
     }
+    r.names(&claude);
     r.tmux(&["split-window", "-d", "-t", "w:0", "-c", &a_s, "sleep 300"]);
     fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);
@@ -757,11 +766,10 @@ fn a_save_never_joins_a_claude_to_the_session_of_another() {
         assert!(saved.status.success(), "{}", text(&saved.stderr));
         std::fs::read_to_string(r.saves().last().unwrap()).unwrap().contains(ID)
     };
-    r.tmux(&["set-option", "-p", "-t", &claude, "@cockpit_cwd", "/"]);
     assert!(!kept(), "the hooks name another claude");
+    r.names(&claude);
+    assert!(kept(), "the hooks name it");
     r.tmux(&["set-option", "-pu", "-t", &claude, "@cockpit_claude_pid"]);
-    assert!(kept(), "one the hooks could not name");
-    r.tmux(&["set-option", "-pu", "-t", &claude, "@cockpit_cwd"]);
     assert!(!kept(), "the newer one ended with /exit");
     r.tmux(&["kill-session", "-t", "=w"]);
     let plan = r.layout(&["plan", "latest"]);
