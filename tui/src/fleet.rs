@@ -243,8 +243,8 @@ pub fn pane_main(args: &[String]) -> i32 {
     if name.is_empty() || name.contains(['\n', '\u{1f}']) {
         return pane_usage();
     }
-    let ids = match crate::data::panes_named(name) {
-        Ok(ids) => ids,
+    let ids: Vec<String> = match crate::data::pane_names() {
+        Ok(names) => names.into_iter().filter(|(_, n)| n == name).map(|(id, _)| id).collect(),
         Err(why) => {
             crate::out::err_line(format_args!("cockpit-tui: {why}"));
             return 1;

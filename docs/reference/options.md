@@ -41,7 +41,7 @@ already makes, and each board pulls its next tick forward. See "Push wakeups" in
 
 Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@panestate_msg`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_title`,
-`@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
+`@cockpit_role` (a pane's own name, which `cockpit-tui name` writes),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
 could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),

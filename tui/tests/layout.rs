@@ -208,6 +208,8 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let split = r.tmux(&["list-panes", "-t", "=w:1", "-F", shape]);
     let conf = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/statusbar.conf");
     r.tmux(&["source-file", conf]);
+    // and one that a key such as `prefix @` tiled
+    r.tmux(&["split-window", "-d", "-h", "-t", "w:1.1", "COCKPIT_POPUP=1 sleep 300"]);
     r.tmux(&["new-pane", "-t", "w:1.0", "-x", "20", "-y", "6", "COCKPIT_POPUP=1 sleep 300"]);
     fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);

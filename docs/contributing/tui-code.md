@@ -234,7 +234,7 @@ grows by the mark's width, so even at its 6-column floor the job keeps a few
 characters. The kill confirm names the job too.
 
 **`role`:** the pane's own name, `@cockpit_role` (FIELDS' `Field::Role`), which
-`scripts/tmux-rename pane` sets with `set -p`, with control and bidi characters
+`cockpit-tui name` (`tui/src/name.rs`) sets with `set -p`, with control and bidi characters
 dropped; `""` for a pane with none. The board draws it before the title, `name ·
 title`, never in its place: on the row, the tile, the pane header and the confirm's
 title, before a bound row's `→ <job>` too. The pane header, the confirm's title, the

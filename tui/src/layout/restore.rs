@@ -235,7 +235,7 @@ fn pane_fate(
     let fail = |why: String| Ok(PaneFate::Fail(why));
     let role_held_by = live
         .iter()
-        .find(|l| !p.role.is_empty() && l.role == p.role)
+        .find(|l| !p.role.is_empty() && crate::name::same(&l.role) == crate::name::same(&p.role))
         .map(|l| place(&l.session, l.window, l.pane));
     let mut running = None;
     if let Run::Claude { id, flags, .. } = &p.run {

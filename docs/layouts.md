@@ -726,8 +726,8 @@ on top.
   ([tm and layout saves](#tm-and-layout-saves)).
   `layout list` and the saves picker list every save, the `exit` ones too.
 - **One tmux per save.** tmux 3.8 writes `#{window_layout}` as JSON (`{"V":2,...}`): a save is for
-  the tmux that wrote it. A floating pane of cockpit's own is taken out of that text, as it is out of
-  the pane list. When it was the active pane, the pane active before it is saved as the active one
+  the tmux that wrote it. The save keeps only the panes it lists in that text: a pane of cockpit's own is
+  taken out, floating or tiled, and a tiled one's space goes to the pane beside it. When it was the active pane, the pane active before it is saved as the active one
   (#3062).
 - **One schema.** A save holds `schema_version` 4 (1 had no `auto_name`, 2 no `dir`, 3 no
   `args`, `args_fault` or `left_out` in a Claude pane's `run`). A save of another schema
@@ -938,7 +938,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   refused, and the line names the pane and its claude first: `<session>:<window>.<pane>, claude
   <id>: whether it runs cannot be told: <why>` (#2718).
 - **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
-  pane <name>` keeps one owner.
+  pane <name>` keeps one owner. The two are compared as Name this pane does, without regard to
+  case, spaces, `-` and `_`.
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from
   tmux's `no server running on` or `error connecting to … (No such file or directory)`):
   starting one loads the user's tmux.conf first, which can make sessions of its own.
