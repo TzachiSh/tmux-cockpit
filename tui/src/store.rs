@@ -269,13 +269,23 @@ impl LocalStore {
 /// at. The caller keeps `tmp` to one writer: the store under the key's lock,
 /// `ask::rules::accept` by its own name (#1508).
 pub fn replace_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result<(), (PathBuf, io::Error)> {
+    replace_if(dir, tmp, path, bytes, || true).map(|_| ())
+}
+
+/// [`replace_file`] only when `same`, asked right before the rename, says yes. On its no, which
+/// is `Ok(false)`, `tmp` is removed and `path` is left as it is.
+pub fn replace_if(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8], same: impl FnOnce() -> bool) -> Result<bool, (PathBuf, io::Error)> {
     write_temp(tmp, bytes)?;
+    if !same() {
+        return std::fs::remove_file(tmp).map(|()| false).map_err(|e| (tmp.to_path_buf(), e));
+    }
     if let Err(e) = std::fs::rename(tmp, path) {
         let _ = std::fs::remove_file(tmp);
         return Err((path.to_path_buf(), e));
     }
     // The rename reaches the disk with the folder's own fsync.
-    File::open(dir).and_then(|d| d.sync_all()).map_err(|e| (dir.to_path_buf(), e))
+    let synced = File::open(dir).and_then(|d| d.sync_all());
+    synced.map(|()| true).map_err(|e| (dir.to_path_buf(), e))
 }
 
 /// A path as a refusal line shows it: [`crate::pick::clean`] drops a newline and any other

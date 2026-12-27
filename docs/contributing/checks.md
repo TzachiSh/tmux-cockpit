@@ -209,11 +209,14 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A draft typed and never sent is lost only on a second key: on an answer, and on a result after ^Z | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
 | lost work | The panel history's count never removes a pinned entry, the newest ones or the one just written | `a_prune_keeps_the_pinned_the_newest_and_its_own` | tui/src/panel/history.rs |
 | lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
+| lost work | A changed template form is lost only on a second ^C, and a double tap drops no row | `a_changed_form_is_lost_only_on_a_second_ctrl_c` | tui/src/panel/template.rs |
+| lost work | A template is replaced only on a second key, and only while it is the file asked about | `a_template_is_replaced_only_on_a_second_key` | tui/src/panel/template.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |
 | calculation | A diff git cannot read is said, never shown as no changes, in the popup and to --request | `a diff that cannot be read is said, not shown as a clean tree (#944)` | tests/run.sh |
 | calculation | `fmt_dur` (beyond the countdown above), `fmt_tokens`, `ctx_text` and `fold::context` | none yet |  |
+| calculation | A template's text with its values cut out | `a_template_holds_the_text_with_its_values_cut_out` | tui/src/panel/template.rs |
 | mod | The send tool (a stored message, a notice by session id) and the wake limit of 3 | none yet: its tests go |  |
 
 | Flow | Check | Where |

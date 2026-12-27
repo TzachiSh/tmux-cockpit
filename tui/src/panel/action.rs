@@ -447,7 +447,7 @@ fn view_out(v: &View) -> Option<Value> {
         View::Basket { .. } => json!({"v": "compose"}),
         View::Home { sel } => json!({"v": "home", "sel": sel}),
         // the history is read again from its folder
-        View::History | View::Entry { .. } => json!({"v": "home", "sel": 0}),
+        View::History | View::Entry { .. } | View::Form => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {
