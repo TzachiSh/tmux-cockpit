@@ -73,7 +73,7 @@ pub struct Ends {
     /// Of those, the ones stopped behind the program in front, and the ones in the background.
     pub stopped: usize,
     pub background: usize,
-    /// A pane's tree or the listing could not be read, so there may be more.
+    /// A pane's tree could not be read, so there may be more.
     pub unsure: bool,
     /// The windows that end, and the ones tmux keeps ([`Win::kept`], #3050).
     pub windows: usize,
@@ -87,16 +87,11 @@ impl Ends {
     }
 }
 
-/// [`Ends`] of session `id`, off a fresh listing. It forks tmux and reads each tree, so no key
-/// loop and no refresh calls it.
+/// [`Ends`] of session `id`, off a fresh listing: [`Ends::unlisted`] without one. It forks tmux
+/// and reads each tree, so no key loop and no refresh calls it.
 pub fn ends(id: &str) -> Ends {
-    match fetch().ok().and_then(|v| v.into_iter().find(|s| s.id == id)) {
-        Some(s) => ends_of(&s),
-        None => Ends {
-            unsure: true,
-            ..Ends::default()
-        },
-    }
+    let listed = fetch().ok().and_then(|v| v.into_iter().find(|s| s.id == id));
+    listed.map(|s| ends_of(&s)).unwrap_or_default()
 }
 
 /// [`Ends`] of a session just listed.
