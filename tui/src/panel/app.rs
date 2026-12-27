@@ -3,6 +3,7 @@
 use super::action::{Hidden, hide_body, sanitize, state_body};
 use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
+use super::history::{self, Wrote};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
 use super::prompts::{self, Ctx};
@@ -80,7 +81,7 @@ const ROUNDS_EXPLAIN: usize = 6;
 const BEST_GUESS: &str = "(no preference - use your best guess and state the assumption)";
 /// The one retry a write gets when it asks with no questions left: still no
 /// guess at what only the user knows (#503).
-const WRITE_NOW: &str = concat!(
+pub(super) const WRITE_NOW: &str = concat!(
     "(no questions left: write it now without guessing what only I know: have Claude Code ",
     "come back to me with the options for it first, or leave a placeholder for it)"
 );
@@ -408,6 +409,11 @@ pub struct App {
     /// from the collector the panel holds for its life. `None` collects nothing:
     /// [`App::new`] installs none, the panel's `main` does.
     pub changes: Option<Looks>,
+    /// The folder each written prompt is kept in (#2920), or why there is none. `None` keeps
+    /// nothing: [`App::new`] sets none, the panel's `main` does.
+    pub history: Option<Result<PathBuf, String>>,
+    /// The entry of a text just written, until [`App::keep_written`] writes it.
+    written: Option<serde_json::Value>,
     /// A panel on a real pane, set by main after [`App::new`] (#1354): it reads its
     /// pane again before each call, off the UI thread. A fixture's is false.
     pub live: bool,
@@ -485,6 +491,8 @@ impl App {
             first_guard: TAP_GUARD_MS,
             guard: TAP_GUARD_MS,
             changes: None,
+            history: None,
+            written: None,
             live: false,
             building: None,
             list_wait: false,
@@ -1768,10 +1776,39 @@ impl App {
             n if n <= 3 => format!("read {n} files: {}", names.join(", ")),
             n => format!("read {n} files: {} and {} more", names[..3].join(", "), n - 3),
         };
+        self.say_too(Level::Info, text);
+    }
+
+    /// `text` after the note on screen, never in its place. A warning or an error stays one.
+    fn say_too(&mut self, level: Level, text: String) {
         match self.note.take() {
-            Some(Note { level, text: was }) => self.say(level, format!("{was}; {text}")),
-            None => self.say(Level::Info, text),
+            Some(n) => self.say(if n.level == Level::Info { level } else { n.level }, format!("{}; {text}", n.text)),
+            None => self.say(level, text),
         }
+    }
+
+    /// Holds what the run wrote for [`App::keep_written`].
+    fn remember(&mut self, wrote: &Wrote) {
+        if let (Some(_), Some(r)) = (&self.history, &self.run) {
+            self.written = history::entry(r, wrote, self.work_dir(), self.cap.repo.common());
+        }
+    }
+
+    /// Writes what the run wrote into the history (#2920). The event loop calls it once the frame
+    /// with the text is drawn and before it reads a key, so a slow disk never holds the text back
+    /// and a quick `q` never loses the entry. True when it failed: the note that says so needs a
+    /// frame.
+    pub fn keep_written(&mut self) -> bool {
+        let (Some(dir), Some(e)) = (&self.history, self.written.take()) else {
+            return false;
+        };
+        let kept = match dir {
+            Ok(d) => history::keep(d, e, self.cap.history_keep.as_deref()),
+            Err(why) => Err(format!("not kept in the history: {why}")),
+        };
+        let Err(why) = kept else { return false };
+        self.say_too(Level::Warn, why);
+        true
     }
 
     fn cancel(&mut self) {
@@ -1917,6 +1954,11 @@ impl App {
             && let Some(Flow::Write { draft, .. } | Flow::Fix { draft }) = self.run.as_ref().map(|r| &r.flow)
         {
             self.draft_asked = draft.clone();
+            match self.view.clone() {
+                View::Result { label, text, .. } => self.remember(&Wrote::Text(&label, &text)),
+                View::Steps { label, items, .. } => self.remember(&Wrote::Steps(&label, &items)),
+                _ => {}
+            }
         }
     }
 
@@ -1964,8 +2006,13 @@ impl App {
             });
             let shown = if text.is_empty() { "(see the prompt below)".into() } else { text };
             r.log.push((false, shown));
-            if ready.is_some() {
-                r.ready = ready;
+        }
+        // a prompt a later answer offers again as it was is kept once
+        let offered = ready.filter(|t| self.run.as_ref().is_some_and(|r| r.ready.as_ref() != Some(t)));
+        if let Some(t) = offered {
+            self.remember(&Wrote::Text("Prompt for Claude Code", &t));
+            if let Some(r) = self.run.as_mut() {
+                r.ready = Some(t);
             }
         }
         // the first answer of an Explain whose list is not yet seen opens at its top,
