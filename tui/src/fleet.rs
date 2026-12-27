@@ -1212,7 +1212,10 @@ pub(crate) fn restarts(pane: &str) -> bool {
     };
     Read::new(pane, found, root, on, login)
         .and_then(|r| r.pick(pane, &[]))
-        .is_ok_and(|(_, way)| matches!(way, Way::Restart(_)))
+        .is_ok_and(|(_, way)| match way {
+            Way::Restart(_) | Way::Unmarked(_) => true,
+            Way::Mod | Way::Clear => false,
+        })
 }
 
 /// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s:
