@@ -1,10 +1,11 @@
 //! A template made from an entry of the panel's History (#2922, epic #2919): the entry's text with
 //! named places, and a question and a default for each. The form picks the places, and [`save`]
 //! writes one 0600 JSON file. docs/panel.md, "Templates", holds the format.
-use super::action::{Obj, num, read_small, sanitize, text, tuple};
+use super::action::{Obj, num, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
 use super::{boundary_at, boundary_before, is_word, redact};
+use crate::board::read_small;
 use crate::store::{create_file, euid, own_leaf, replace_if, shown, xdg_dir};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};

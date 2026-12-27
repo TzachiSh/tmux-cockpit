@@ -1,8 +1,8 @@
 //! The panel's Templates view (#2922): the saved templates on `pick`'s list and filter, by name.
 //! `^E` opens one in the form, `^X` deletes it, Tab reads it whole.
-use super::action::read_small;
 use super::past::draw_list;
 use super::template::{FILE_MAX, Form};
+use crate::board::read_small;
 use crate::pick::{self, Opts, Pick, clean};
 use crate::store::{euid, present_dir, remove_names, shown};
 use crate::theme::Theme;

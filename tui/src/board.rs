@@ -3547,22 +3547,16 @@ pub fn parse_state(body: &str) -> Result<Saved, String> {
     Ok(s)
 }
 
-/// The panel's state-file rules: no symlink, a small regular file, checked
-/// before the open (a FIFO would block it) and again on the open file. A layout save
-/// reads its saves so too (#1691).
+/// A small regular file's text, at most `max` bytes: no symlink, no FIFO, checked before the
+/// open and again on the open file. The panel's files and the layout saves (#1691) are read so too.
 pub(crate) fn read_small(path: &std::path::Path, max: u64) -> Result<String, String> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    let small = |m: std::fs::Metadata| m.is_file() && m.len() <= max;
-    if !std::fs::symlink_metadata(path).is_ok_and(small) {
+    let small = |m: &std::fs::Metadata| m.is_file() && m.len() <= max;
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| small(&m)) {
         return Err("not a small regular file".into());
     }
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    if !f.metadata().is_ok_and(small) {
+    let (f, m) = crate::store::open_unfollowed(path).map_err(|e| e.to_string())?;
+    if !small(&m) {
         return Err("not a small regular file".into());
     }
     let mut body = String::new();
