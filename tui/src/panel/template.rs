@@ -458,7 +458,7 @@ impl Form {
     }
 
     /// The rows that have a place, which are the ones saved.
-    pub fn used(&self) -> Vec<&Row> {
+    fn used(&self) -> Vec<&Row> {
         let n = self.places();
         self.rows.iter().zip(n).filter(|(_, n)| *n > 0).map(|(r, _)| r).collect()
     }

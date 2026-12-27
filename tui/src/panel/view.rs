@@ -916,7 +916,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             b.head.push(plain(""));
             let folder = app.pane_folder().map(str::to_string);
-            for (i, (r, a)) in f.rows().into_iter().zip(&f.answers).enumerate() {
+            for (i, (r, a)) in f.rows().iter().zip(&f.answers).enumerate() {
                 let here = i == f.sel;
                 let mut rows = many(&r.question, w, "", label);
                 rows.extend(match here {
