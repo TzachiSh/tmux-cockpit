@@ -339,19 +339,7 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // the session the pane's hooks recorded is its claude's only while that claude is the one they
     // named: a claude started with its hooks off writes neither, and a restart would
     // end it to resume another conversation
-    let same = data::named_front(&p.claude).map_err(|why| {
-        refused(&format!(
-            "{why}, so cockpit cannot tell whether its claude holds session {}",
-            short(&id)
-        ))
-    })?;
-    if !same {
-        return Err(refused(&format!(
-            "the claude in front is not the one its hooks last named, as with a claude started with its hooks off or two in one shell, so session {} may not be its conversation",
-            short(&id)
-        ))
-        .into());
-    }
+    data::named_front(&p.claude).map_err(&refused)?;
     data::alone(&p.pid).map_err(|why| refused(&why))?;
     let by = Asker::Person { yes };
     let doubt = match p.busy(by) {

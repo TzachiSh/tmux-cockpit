@@ -742,15 +742,9 @@ fn accounts_switch(
             Way::Unmarked(why) => (why.to_string(), false),
             Way::Restart(why) => (why, true),
         };
-        // #2975: the restart ends the pane's shell, so it leaves one that holds another agent. Auto
-        // mode's leaves the pane on its closed account, as for the draft gate, with the spent mark
-        // #3037: nor one in a sandbox. By hand it goes, until the owner decides (#3009)
-        let held = if by == Asker::Auto && crate::data::agents::mark_apart(&read.named, &p.pid) {
-            Err(crate::data::agents::APART.into())
-        } else {
-            crate::data::alone(&p.pid)
-        };
-        held.map_err(|why| {
+        // auto mode's refusal leaves the pane on its closed account, as for the draft gate, with the
+        // spent mark
+        read.free(by).map_err(|why| {
             let why = format!("{pane} was not restarted under {next}: {why}");
             match by {
                 Asker::Auto => Unswitched::Left(why, claude_named(pane).filter(|c| crate::data::agents::split_key(c).is_some())),
@@ -1212,25 +1206,33 @@ impl Read {
             }
         })?;
         let live = || {
-            let why = match crate::data::named_front(&self.named) {
-                Ok(true) => return Ok(self.named.clone()),
-                Ok(false) => "the one its hooks last named is not in front",
-                Err(why) => why,
-            };
-            Err(format!(
-                "claude cannot be told: {why}, so the switch cannot tell whether it loaded the account mod"
-            ))
+            crate::data::named_front(&self.named)
+                .map(|()| self.named.clone())
+                .map_err(|why| format!("account was not switched: {why}"))
         };
         let way = switch_way(&next, self.login.as_deref(), &self.mark, &self.said, live).map_err(|e| format!("{pane}'s {e}"))?;
         let way = token_kept(way, &next)?;
         Ok((next, way))
     }
+
+    /// `Ok` when a restart asked by `by` may end the pane's shell, else why not: by hand not while
+    /// the claude its hooks named is not in front ([`named_front`](crate::data::named_front)), which
+    /// the draft gate asks for auto mode, by auto mode not one in a sandbox (#3037; by hand it goes,
+    /// until the owner decides, #3043), and never a shell that holds another agent (#2975).
+    fn free(&self, by: Asker) -> Result<(), String> {
+        use crate::data::agents::{APART, mark_apart, sandboxed};
+        match by {
+            Asker::Auto if mark_apart(&self.named, &self.pid) => return Err(APART.into()),
+            Asker::Person { .. } if !sandboxed(&self.named) => crate::data::named_front(&self.named)?,
+            _ => {}
+        }
+        crate::data::alone(&self.pid)
+    }
 }
 
 /// #2671: whether the switch's first pick for `pane` restarts its claude, by the switch's own read
 /// and pick ([`Read::pick`]), so the board's `m` asks exactly where the switch wants a yes. A
-/// read or pick that fails is no restart, nor is a pane whose shell holds another agent
-/// ([`alone`](crate::data::alone), #2975): the switch then refuses with why, and a question would
+/// read or pick that fails is no restart, nor is a pane that a restart leaves ([`Read::free`]): the switch then refuses with why, and a question would
 /// ask about nothing. A restart onto a later account, after one claude says is not logged in, is a
 /// restart too, so the first pick decides.
 pub(crate) fn restarts(pane: &str) -> bool {
@@ -1243,7 +1245,7 @@ pub(crate) fn restarts(pane: &str) -> bool {
         return false;
     };
     read.pick(pane, &[]).is_ok_and(|(_, way)| match way {
-        Way::Restart(_) | Way::Unmarked(_) => crate::data::alone(&read.pid).is_ok(),
+        Way::Restart(_) | Way::Unmarked(_) => read.free(Asker::Person { yes: Default::default() }).is_ok(),
         Way::Mod | Way::Clear => false,
     })
 }
@@ -1766,14 +1768,14 @@ fn spent_claude(read: Option<&str>) -> Option<String> {
 /// the one the hooks named. It is empty when that one has ended or is not in front
 /// ([`named_front`](crate::data::named_front)): one killed in the same shell leaves its mark and its
 /// name behind, which agree (#2983), and `@panestate` is that one's, while the claude in front may
-/// be in a turn it began before. Where that cannot be read, it is the option's.
+/// be in a turn it began before.
 fn draft_read(pane: &str) -> Option<String> {
     let read = format!("#{{{}}}\u{1f}#{{@panestate}}\u{1f}#{{@cockpit_claude_pid}}", crate::data::DRAFT);
     let said = crate::data::tmux(&["display-message", "-p", "-t", pane, read.as_str()])?;
     let [mark, state, named] = said.trim_end_matches('\n').split('\u{1f}').collect::<Vec<_>>()[..] else {
         return None;
     };
-    let held = if crate::data::named_front(named) == Ok(false) { "" } else { named };
+    let held = if crate::data::named_front(named).is_err() { "" } else { named };
     Some(format!("{mark}\u{1f}{held}\u{1f}{state}\u{1f}{named}"))
 }
 

@@ -459,7 +459,7 @@ on top.
     one's until the older one's next prompt (#2974). The save tells it by `@cockpit_claude_pid`, which
     names no claude, or one that ended, or one in another process group than the one whose argv this
     is. A claude in a sandbox has no process there to compare, so its session is kept until it ends
-    or another agent is in front (#3009). An argv that resumes that session is its own.
+    or a claude outside any sandbox is in front (#3009). An argv that resumes that session is its own.
     Then `session` is `null` and
     `args_fault` is `the claude in it was not the one its hooks last named, whose session the pane
     held, so its conversation is not known`. Save a layout again when a save from before #2974 had

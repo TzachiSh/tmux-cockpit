@@ -336,7 +336,7 @@ fn with_two_claudes_in_one_shell_a_restart_waits_until_the_one_in_front_is_named
     r.mark(&pane, &newer, "0");
     let (code, _, err) = r.restart(&[&pane, "--yes"]);
     assert_eq!(code, Some(1), "{err}");
-    assert!(err.contains("the claude in front is not the one its hooks last named"), "{err}");
+    assert!(err.contains("another program is in front of its claude"), "{err}");
     assert_eq!(r.pid(&pane), shell, "nothing restarted");
     r.mark(&pane, &older, "0");
     let (code, _, err) = r.restart(&[&pane, "--yes"]);

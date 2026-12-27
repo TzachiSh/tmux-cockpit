@@ -3037,11 +3037,11 @@ pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, wrapped: bool
 /// #2974: whether the session that the pane of FIELDS row `f` holds is not that of the claude that
 /// runs there as process `front`: the hooks named none, or one that ended, or one in another process
 /// group, as a launcher and its claude share theirs (#2984). One in a sandbox has no process here to
-/// compare, so its session is the pane's until it ends or another agent is in front (#3009).
+/// compare, so its session is the pane's until it ends, or `front` runs in none (#3009).
 fn others_session(f: &[&str], front: &str) -> bool {
-    let (named, stored) = (f[Field::ClaudePid.i()], f[Field::AgentCmd.i()]);
+    let (named, stored, pane) = (f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]);
     if agents::sandboxed(named) {
-        return other_in_front(f) || agents::claude_ended(named, stored, f[Field::Pid.i()]);
+        return !agents::apart(front, pane) || agents::claude_ended(named, stored, pane);
     }
     let group = |pid: &str| {
         let stat = std::fs::read_to_string(agents::proc_root().join(pid).join("stat")).ok()?;
@@ -4495,27 +4495,28 @@ fn session_moved(a: &str, b: &str) -> bool {
     cut(a).is_some() && cut(a) == cut(b)
 }
 
-/// #2969: the refusal of a caller that cannot tell which claude `pane` runs, and what it left.
-pub(crate) fn untold(pane: &str, why: &str, undone: &str) -> String {
-    format!("cockpit cannot tell which claude {pane} runs ({why}), so {undone}: nothing changed")
-}
-
 /// #2875: pane process `pid` and session `sess`, as one read of the pane gives them without a whole
 /// row: the start of [`claude_id`], and with the claude's name the panel's id of it.
 pub(crate) fn claude_id_of(pid: &str, sess: &str) -> String {
     format!("{pid}/{sess}")
 }
 
-/// #3009: whether the claude `named`, a pane's `@cockpit_claude_pid`, still runs and is in front there
-/// ([`in_front`]): the one test before an act on the claude of a pane. A launcher that started it is
-/// in its process group, so it is no other program (#2984). `Err` with why when that cannot be told,
-/// as of a claude that no hook named or one in a sandbox.
-pub(crate) fn named_front(named: &str) -> Result<bool, &'static str> {
-    let (pid, _) = agents::split_key(named).ok_or("no hook of its claude named a process that can be checked")?;
+/// #3009: `Ok` when the claude `named`, a pane's `@cockpit_claude_pid`, still runs and is in front
+/// there ([`in_front`]): the one test before an act on the claude of a pane. A launcher that started it
+/// is in its process group, so it is no other program (#2984). `Err` with why not, and what the person
+/// can do.
+pub(crate) fn named_front(named: &str) -> Result<(), &'static str> {
+    let Some((pid, _)) = agents::split_key(named) else {
+        return Err("no hook named its claude to cockpit: send it a prompt first, or close it and start it again by hand");
+    };
     if !agents::alive(named) {
-        return Ok(false);
+        return Err("the claude its hooks last named has ended: send the one in front a prompt first");
     }
-    in_front(pid).ok_or("what is in front of its claude cannot be read")
+    match in_front(pid) {
+        Some(true) => Ok(()),
+        Some(false) => Err("another program is in front of its claude: close it first, or send it a prompt if it is a claude"),
+        None => Err("what is in front of its claude cannot be read: close the claude and start it again by hand"),
+    }
 }
 
 /// #2875: whether claude process `pid` is in front of its terminal: its process group is the
@@ -4565,21 +4566,9 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
     let Some((p, on, _)) = agent_at(pane, &found.accounts).filter(|(p, _, _)| agentid::is_claude(&p.cmd, true)) else {
         return Err(format!("{pane} is gone or runs no claude now: nothing changed"));
     };
-    let ours = match act {
-        // its loss waits for the owner's word (#3009)
-        Act::Switch if agents::sandboxed(&p.claude) => Ok(true),
-        _ => named_front(&p.claude),
-    };
-    match ours {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(format!(
-                "the claude in front in {pane} is not the one its hooks last named, whose session and state the pane holds, so {undone}: nothing changed"
-            ));
-        }
-        Err(why) => {
-            return Err(untold(pane, why, undone));
-        }
+    // a switch of one in a sandbox goes, until the owner decides (#3043)
+    if act == Act::Restart || !agents::sandboxed(&p.claude) {
+        named_front(&p.claude).map_err(|why| format!("{pane}: {why}; {undone}: nothing changed"))?;
     }
     let unread = subagents::take_unread();
     for s in seen {

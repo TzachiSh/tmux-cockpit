@@ -418,6 +418,21 @@ none, the pane gets no `loaded` mark: `agent-state account-mod` says
 `CLAUDE_PID is not set, or names no claude that /proc shows above this process, so loaded was not written`, and the mod says it as it says a write that
 failed.
 
+### A claude that `m`, `R` and a save leave
+
+`m` without the account mod, auto mode and `R` end a claude and start another, so they act only on the one that its hooks
+named in `@cockpit_claude_pid`, while it runs and is in front of its terminal (#3009). Each refusal says
+what to do.
+
+| the claude | `m` and `R` | a layout save |
+|---|---|---|
+| no hook named it: its hooks are off, or it is a Claude Code before 2.1.214, which gives them no `CLAUDE_PID` | refuse: send it a prompt first, or close it and start it again by hand | keeps no session |
+| the named one ended, and an older one in the same shell is back in front | refuse: send the one in front a prompt first, which names it | keeps no session |
+| another program is in front of it, as an editor it opened, or another claude after `^Z` | refuse: close that program first, as a restart would end it too | keeps the session |
+| it runs in a sandbox | `R` and auto mode refuse: close it and start it again by hand. `m` restarts it outside the sandbox | keeps the session, and the restore says `without its sandbox` |
+
+A Claude Code before 2.1.214 has no name after a prompt either, so there only the start by hand helps.
+
 ### An account's setup-token
 
 `cockpit-tui accounts token <name>` keeps the setup-token of account `<name>`, as
@@ -543,7 +558,7 @@ count.
 Auto mode restarts no claude in a sandbox, as the new one would start outside it (#3037). A claude is in
 one when its pid, mount, user or network namespace is not the tmux server's, or cannot be read. The log
 says `its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it
-outside`. A claude that an FHS wrapper, distrobox or a package's own bwrap starts counts too, and so does
+outside: close it and start it again by hand`. A claude that an FHS wrapper, distrobox or a package's own bwrap starts counts too, and so does
 each one under a tmux installed setgid. Close such a claude and start it again by hand. `m` without the
 account mod restarts it outside the sandbox.
 
