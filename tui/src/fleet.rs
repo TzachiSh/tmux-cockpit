@@ -746,9 +746,14 @@ fn accounts_switch(
                 Asker::Person { .. } => Unswitched::Not(why),
             }
         })?;
-        if !marked && by == Asker::Auto {
-            let (why, claude) = unmarked_left(draft_read(pane).as_deref());
-            return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
+        // #2983: the draft gate in the restart's own call sees no process, so a mark of another
+        // claude than the one in front is told here
+        if by == Asker::Auto {
+            let read = draft_read(pane);
+            if !marked || draft_in(read.as_deref()) != crate::data::Draft::Empty {
+                let (why, claude) = unmarked_left(read.as_deref());
+                return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
+            }
         }
         state_seen = hand_yes(pane, by, doubt, &[], "switch")?;
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
@@ -1744,9 +1749,23 @@ fn spent_claude(read: Option<&str>) -> Option<String> {
 
 /// #2673: `pane`'s draft mark ([`DRAFT`](crate::data::DRAFT)), its `@cockpit_claude_pid` and its
 /// `@panestate`, joined by `\x1f` in one read, as [`draft_why`] and [`restart_asks`] take them.
+/// #2983: a `0` that names another claude than the one in front, by the process tree
+/// ([`claude_proc`](crate::data::claude_proc)), says nothing of that one's box, so it reads as no
+/// mark. A claude killed in the same shell leaves its mark and its name behind, which agree. The
+/// mark stands where the tree names no claude: a restart refuses such a pane
+/// ([`alone`](crate::data::alone)), or it runs one under another process name (`exec -a claude`).
 fn draft_read(pane: &str) -> Option<String> {
-    let read = format!("#{{{}}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{@panestate}}", crate::data::DRAFT);
-    crate::data::tmux(&["display-message", "-p", "-t", pane, read.as_str()])
+    let read = format!(
+        "#{{pane_pid}}\u{1f}#{{{}}}\u{1f}#{{@cockpit_claude_pid}}\u{1f}#{{@panestate}}",
+        crate::data::DRAFT
+    );
+    let said = crate::data::tmux(&["display-message", "-p", "-t", pane, read.as_str()])?;
+    let (pid, said) = said.split_once('\u{1f}')?;
+    let (mark, rest) = said.split_once('\u{1f}')?;
+    let others = mark
+        .strip_prefix("0 ")
+        .is_some_and(|of| crate::data::claude_proc(pid).is_ok_and(|front| front != of));
+    Some(format!("{}\u{1f}{rest}", if others { "" } else { mark }))
 }
 
 /// #2838: the claude `pane`'s `@cockpit_claude_pid` names, from one [`draft_read`], or `None` when
