@@ -1835,7 +1835,8 @@ for wc_c in "exec $(tq "$WCD/wrap-env")" "exec $(tq "$WCD/codex")" "exec $wc_stu
 done
 wc_n=0
 for wc_p in $("$TMUX_REAL" -L "$WCS" list-panes -t s: -F '#{pane_id}'); do
-    "$TMUX_REAL" -L "$WCS" set-option -p -t "$wc_p" @cockpit_session "21690000-0000-4000-8000-00000000000$wc_n"
+    "$TMUX_REAL" -L "$WCS" set-option -p -t "$wc_p" @cockpit_session "21690000-0000-4000-8000-00000000000$wc_n" \; \
+        set-option -p -t "$wc_p" @cockpit_cwd "$WCD/w" \; set-option -p -t "$wc_p" @panestate done
     wc_n=$((wc_n + 1))
 done
 # Pane 6 runs claude by an alias, pane 7 by env with CLAUDE_CONFIG_DIR among its variables, pane 8
