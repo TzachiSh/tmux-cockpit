@@ -71,7 +71,7 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         return data::tmux_write_said(&["set-option", "-pu", "-t", pane, ROLE, ";", "set-option", "-pqu", "-t", pane, BY])
             .map(drop)
-            .map_err(|_| format!("could not clear the name of {}", label(pane)));
+            .map_err(|e| format!("could not clear the name of {}: {e}", label(pane)));
     }
     if let Some(why) = refused(name) {
         return Err(format!("a pane name {why}: {name}"));
@@ -82,23 +82,12 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
     if let Some((id, held)) = names.iter().find(|(id, n)| id != pane && same(n) == same(name)) {
         return Err(format!("the name {held} is taken by {}", label(id)));
     }
-    // the name first: an agent's mark on a typed name would let the agent replace it
-    data::tmux_write_said(&[
-        "set-option",
-        "-pqu",
-        "-t",
-        pane,
-        BY,
-        ";",
-        "set-option",
-        "-p",
-        "-t",
-        pane,
-        ROLE,
-        name,
-    ])
-    .map(drop)
-    .map_err(|_| format!("could not name {} {name}", label(pane)))
+    // the mark goes first: one left on a typed name would let the agent replace it
+    let mut args = data::twice_q(pane, &[(BY, None)]);
+    args.extend([";", "set-option", "-p", "-t", pane, ROLE, name]);
+    data::tmux_write_said(&args)
+        .map(drop)
+        .map_err(|e| format!("could not name {} {name}: {e}", label(pane)))
 }
 
 /// `want`, or with a number when one of `taken` is the same name: `Builder` gives `Builder2`, and
