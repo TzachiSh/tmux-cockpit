@@ -676,7 +676,7 @@ on top.
   it into a space, as a pane option keeps the value it was set to. A row split at a newline
   would read as cut at each read for as long as its pane lives (#2718). A row without its end,
   `\037` and the server's pid, was cut by tmux's 100 ms format time limit, and the listing is
-  read again, up to three times (`data::pane_listing`, #2718). A save whose
+  read again, up to three times (`data::slot_listing`, #2718). A save whose
   listing was cut at each read writes no save. It says `tmux cut the pane listing three times;
   no save written` and records it as `cut:`. An automatic save prints nothing. A timed save
   writes that line to the log too. An event save has no log ("The automatic saves" above).
@@ -1247,8 +1247,7 @@ command sequence sets the new pane's `@cockpit_made` to a token of the board's p
 of its splits, and the board takes the pane from `cockpit-tui panes id,made`: the pane that
 holds the token. That set and the one of `remain-on-exit` are each written twice with `-q`: tmux
 expands an option's name as a format, and a cut name lands nothing, so one cut takes one copy,
-`-q` keeps the sequence going and the other copy lands. A grouped or linked window lists that
-pane once per session, under one id.
+`-q` keeps the sequence going and the other copy lands.
 Before the split the board asks the same listing once, and when it fails the note is
 `✕ cockpit: not resumed: <why>` and nothing is split. After the split it lists whatever the
 split's exit: tmux exits non-zero when a user's `after-split-window` hook fails while the pane
