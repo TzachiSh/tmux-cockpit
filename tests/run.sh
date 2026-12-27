@@ -5305,6 +5305,47 @@ is "and no payload ran" "none" "$(fe_ran)"
 rm -rf "$FED"
 fi
 
+echo "== a claude names its own pane (#3064) =="
+# Two stand-ins, a script whose bash is a copy named claude, each in a pane of a private server. Each
+# sends its SessionStart, runs the lines of its fifo as a claude's Bash tool would, and sends its
+# SessionEnd at end, through the real agent-state and cockpit-msg.
+if need_tmux "a claude names its own pane"; then :; else
+OWN="cockpit-own-$$"; SOCKS="$SOCKS $OWN"; OWD=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$OWD/sh" "$OWD/state"
+cp /bin/bash "$OWD/sh/claude"
+cat > "$OWD/claude" <<OWEOF
+#!$OWD/sh/claude
+n=\${TMUX_PANE#%}; export HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")
+hk() { printf '{"hook_event_name":"%s","session_id":"0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6%s","cwd":"/"%s}' "\$2" "\$n" "\$3" |
+    CLAUDE_PID=\$\$ $(tq "$DIR/scripts/agent-state") "\$1"; }
+hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
+mkfifo "$OWD/in.\$n"
+while read -r c; do
+    [ "\$c" = end ] && { hk sub-end SessionEnd ',"reason":"prompt_input_exit"' >/dev/null 2>&1; echo ended > "$OWD/out.\$n"; }
+    [ "\$c" = end ] || { r=\$(CLAUDE_PID=\$\$ $(tq "$DIR/scripts/cockpit-msg") name "\$c" 2>/dev/null); echo "\$r:\$?" > "$OWD/out.\$n"; }
+done <> "$OWD/in.\$n"
+OWEOF
+chmod +x "$OWD/claude"
+"$TMUX_REAL" -L "$OWN" -f /dev/null new-session -d -s t -x 120 -y 40 -c "$OWD" "exec $OWD/claude" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OWN" split-window -d -t t: -c "$OWD" "exec $OWD/claude" >/dev/null 2>&1
+ow_say() {                    # <pane number> <line for its fifo> -> what it answered
+    rm -f "$OWD/out.$1"
+    until_out yes sh -c "[ -p '$OWD/in.$1' ] && echo yes"
+    printf '%s\n' "$2" > "$OWD/in.$1"
+    until_out '*?*' cat "$OWD/out.$1"
+    cat "$OWD/out.$1" 2>/dev/null
+}
+ow_names() { "$TMUX_REAL" -L "$OWN" list-panes -s -t t -F '#{@cockpit_role}' 2>/dev/null | tr '\n' ,; }
+ow_got="$(ow_say 0 Builder) $(ow_say 1 Builder)"
+TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
+ow_got="$ow_got $(ow_say 1 Work) $(ow_names)"
+ow_say 0 end >/dev/null; ow_say 1 end >/dev/null
+is "a claude names its own pane, the next one gets a number, a typed name stays, and an end takes only the agent's" \
+   "Builder:0 Builder2:0 :1 Builder,api, ,api,|1" \
+   "$ow_got $(ow_names)|$(grep -c 'This pane has no name' "$OWD/note.0")"
+end_block "$OWD" -L "$OWN"
+unset ow_got
+fi
+
 echo "== git.sh refusal is shown by tmux-review (#330) =="
 # Every tmux call goes through a shim onto a private socket: never the user's server.
 if need_tmux "git.sh refusal in tmux-review"; then :; else

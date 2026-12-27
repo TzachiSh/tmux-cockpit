@@ -241,6 +241,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 |---|---|---|
 | states | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
+| a claude names its pane | `a claude names its own pane, the next one gets a number, a typed name stays, and an end takes only the agent's` | tests/run.sh |
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
