@@ -13,6 +13,7 @@ use crate::data::{global_option, listing_why, pane_listing, tmux_said, tmux_set,
 use crate::msg::sh_quote;
 use crate::out;
 use crate::panestate::{CFG_BAD, CFG_BAD_MARK, Config, Own, SCRUB_MARK, SCRUB_MSG};
+use crate::pick::spaced;
 use serde_json::Value;
 use std::fs::{self, File, OpenOptions};
 use std::io::Read;
@@ -71,15 +72,9 @@ fn text(v: &Value) -> String {
     }
 }
 
-/// `s` with each control character (0x00 to 0x1f, 0x7f) a space: a field holds no tab and a
-/// line no newline.
-fn scrub(s: &str) -> String {
-    s.chars().map(|c| if c < ' ' || c == '\x7f' { ' ' } else { c }).collect()
-}
-
-/// [`text`], scrubbed.
+/// [`text`], [`spaced`]: a field holds no tab and a line no newline.
 fn clean(v: &Value) -> String {
-    scrub(&text(v))
+    spaced(&text(v))
 }
 
 /// [`clean`] with each run of white space one space, and none at either end.
@@ -121,7 +116,7 @@ fn jobs(json: &[u8], panes: &str) -> Option<Jobs> {
             let id = r["id"].as_str().filter(|s| !s.is_empty())?;
             let name = norm(alt(&r["name"]).unwrap_or(&empty));
             (!name.is_empty()).then(|| Job {
-                id: scrub(id),
+                id: spaced(id),
                 state: clean(alt(&r["state"]).unwrap_or(&none)),
                 name,
                 sid: text(alt(&r["sessionId"]).unwrap_or(&empty)),
