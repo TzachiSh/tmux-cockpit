@@ -110,6 +110,11 @@ impl Fill {
         Some(format!("{} is empty: type it, or {how} to leave it so", self.rows()[i].name))
     }
 
+    /// How many empty boxes Enter has named, each of which the next Enter leaves so.
+    pub fn gaps(&self) -> usize {
+        self.answers.iter().filter(|a| a.asked).count()
+    }
+
     /// Any key but Enter. Gives how many characters the box had no room for.
     pub fn key(&mut self, k: KeyEvent, ctrl: bool) -> Result<usize, Act> {
         let n = self.answers.len();

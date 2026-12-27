@@ -429,9 +429,17 @@ fn a_template_is_filled_in_for_another_project() {
     std::fs::write(&file, t.to_string()).unwrap();
     let mut a = app("bash");
     (a.templates, a.cap.work.dir) = (Some(d.to_path_buf()), "/new".into());
-    let tile = a.tiles().iter().position(|t| t.0 == Tile::Templates).unwrap();
-    key(&mut a, KeyCode::Char((b'1' + tile as u8) as char));
-    key(&mut a, KeyCode::Enter);
+    let open = |a: &mut App, tile: Tile| {
+        let i = a.tiles().iter().position(|t| t.0 == tile).unwrap();
+        key(a, KeyCode::Char((b'1' + i as u8) as char));
+        key(a, KeyCode::Enter);
+    };
+    // a cancelled call leaves its run at Home, and the answers come back all the same
+    open(&mut a, Tile::Explain);
+    assert_eq!(a.view, View::Busy);
+    key(&mut a, KeyCode::Esc);
+    key(&mut a, KeyCode::Esc);
+    open(&mut a, Tile::Templates);
     key(&mut a, KeyCode::Tab);
     ctrl(&mut a, 'u');
     "<<check>>$(x) גרסה\u{200f}".chars().for_each(|c| key(&mut a, KeyCode::Char(c)));

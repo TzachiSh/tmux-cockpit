@@ -334,8 +334,14 @@ impl Run {
 }
 
 /// What a frame showed that a tap must not answer unread: the view, the question that is
-/// open by its number, the form's shape, and the help.
-type Seen = (std::mem::Discriminant<View>, Option<usize>, Option<super::template::Shape>, bool);
+/// open by its number, the form's shape, the empty answers it was told of, and the help.
+type Seen = (
+    std::mem::Discriminant<View>,
+    Option<usize>,
+    Option<super::template::Shape>,
+    usize,
+    bool,
+);
 
 pub struct App {
     pub pane: String,
@@ -775,7 +781,7 @@ impl App {
         if self.history.is_some() {
             t.push((Tile::History, "History", "a prompt the panel wrote before"));
         }
-        t.push((Tile::Templates, "Templates", "prompts with named places: read, edit, delete"));
+        t.push((Tile::Templates, "Templates", "prompts with named places: fill in, edit, delete"));
         t.push((Tile::Close, "Close", ""));
         t
     }
@@ -869,7 +875,8 @@ impl App {
         // a double tap never answers the question its first tap asked
         let asked = self.again().map(|_| self.asks);
         let form = self.form.as_ref().map(Form::shape);
-        let seen = Some((std::mem::discriminant(&self.view), asked, form, self.help.is_some()));
+        let gaps = self.fill.as_ref().map_or(0, Fill::gaps);
+        let seen = Some((std::mem::discriminant(&self.view), asked, form, gaps, self.help.is_some()));
         if seen != self.seen {
             self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
             (self.seen, self.seen_at) = (seen, now);
@@ -1681,7 +1688,8 @@ impl App {
         }
     }
 
-    /// The selected template, to fill in for this pane.
+    /// The selected template, to fill in for this pane. A run left at Home by a cancelled or failed
+    /// call goes, as in [`App::open_entry`].
     fn open_fill(&mut self) {
         let Some(t) = self.shelf.as_ref().and_then(Shelf::selected) else {
             return;
@@ -1691,6 +1699,7 @@ impl App {
         match made {
             Ok(mut f) => {
                 f.tablet = self.tablet;
+                (self.run, self.last_step) = (None, None);
                 (self.fill, self.view) = (Some(f), View::Fill);
             }
             Err(why) => self.say(Level::Warn, format!("cannot be read: {why}")),
@@ -1708,7 +1717,6 @@ impl App {
             }
             let (label, text) = (format!("from the template {}", f.name()), f.text());
             let stale = f.stale(self.templates.as_deref());
-            (self.run, self.last_step) = (None, None);
             self.view = View::Result { label, text, scroll: 0 };
             if let Some(why) = stale {
                 self.say(Level::Warn, why);
@@ -2958,6 +2966,15 @@ impl App {
                     cur: 0,
                     back,
                 };
+            }
+            // a filled text is in no history, so a cut one would lose the answers
+            KeyCode::Char('c') if self.fill.is_some() && text.chars().count() > MAX_DRAFT => {
+                let n = text.chars().count();
+                self.say(
+                    Level::Warn,
+                    format!("not edited: Compose holds {MAX_DRAFT} characters and this text has {n}; esc goes back to its answers"),
+                );
+                self.view = View::Result { label, text, scroll };
             }
             KeyCode::Char('c') => {
                 (self.past, self.shelf, self.fill) = (None, None, None);
