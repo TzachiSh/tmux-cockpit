@@ -1118,6 +1118,8 @@ pub struct Pane {
     pub sess: String,
     /// `@cockpit_claude_pid`, the claude its hooks named ([`agents::named_now`])
     pub claude: String,
+    /// `@cockpit_agent_cmd`, the command tmux named the pane by when the hooks named that claude
+    pub claude_cmd: String,
     pub path: String,
     /// the dir the git facts came from, as `workdir::choose` picks it (#452, #1343)
     pub dir: String,
@@ -1205,7 +1207,7 @@ pub enum Count {
 }
 
 /// #2673: whether Field::Spent's value `raw`, the spent mark of the pane's own claude ([`SPENT`]),
-/// is one auto mode writes, `<end> <pid>:<start>`, and its window has not ended at `now`. Its
+/// is one auto mode writes, `<end> <claude>`, and its window has not ended at `now`. Its
 /// end is digits alone ([`agents::all_digits`]), and its claude a name the hooks write
 /// ([`agents::names_claude`]): any other value shows nothing.
 pub(crate) fn spent_live(raw: &str, now: u64) -> bool {
@@ -1478,6 +1480,7 @@ impl Hash for Pane {
             msg,
             sess,
             claude,
+            claude_cmd: _,
             path,
             dir,
             root,
@@ -2881,6 +2884,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             s => s,
         },
         claude: agents::named_now(f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]).into(),
+        claude_cmd: f[Field::AgentCmd.i()].into(),
         path: f[Field::Path.i()].into(),
         pid: f[Field::Pid.i()].into(),
         review: unsentinel(f[Field::Review.i()]),
@@ -3658,11 +3662,7 @@ fn other_in_front(f: &[&str]) -> bool {
     if named.is_empty() && stored.is_empty() {
         return empty(Field::State) && !empty(Field::Sess) && !agentid::claude_cmd(cmd);
     }
-    let behind = || {
-        let ended = agents::claude_ended(named, stored, f[Field::Pid.i()]);
-        agents::split_key(named).is_some_and(|(pid, _)| !ended && in_front(pid) == Some(false))
-    };
-    lent(named, stored, cmd) || !agentid::claude_cmd(cmd) && behind()
+    lent(named, stored, cmd) || !agentid::claude_cmd(cmd) && named_front(named) == Err(BEHIND)
 }
 
 /// The agents cockpit knows by name, `a|b|c`, which cockpit.tmux reads from the same file. The
@@ -4216,7 +4216,7 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD
 
 /// #2673: the spent mark auto mode leaves on a pane whose restart its draft gate left (`fleet`'s
 /// `auto_pane`), as unsent or queued text may be lost, or its hold for a background command its
-/// claude may still run (#2838), `<end> <pid>:<start>`: the end of the account's closed window as a
+/// claude may still run (#2838), `<end> <claude>`: the end of the account's closed window as a
 /// unix second, and the claude the draft mark was read for, or the one `@cockpit_claude_pid` names.
 /// The board shows it only for that claude and before that end (Field::Spent, [`spent_live`]), and
 /// only on a claude `m` is offered on (`board::switchable`).
@@ -4543,9 +4543,14 @@ pub(crate) fn claude_of_read<T>(pane: &str, got: Option<T>, p: impl Fn(&T) -> &P
         Some(g) if agentid::is_claude(&p(&g).cmd, true) => Ok(g),
         Some(g) if agents::alive(&p(&g).claude) || agents::sandboxed(&p(&g).claude) => {
             let p = p(&g);
-            Err(match named_front(&p.claude) {
-                Err(why) if !agents::sandboxed(&p.claude) => format!("{pane}: {why}"),
-                _ => format!(
+            let why = if agents::sandboxed(&p.claude) {
+                lent(&p.claude, &p.claude_cmd, &p.cmd).then_some(BEHIND)
+            } else {
+                named_front(&p.claude).err()
+            };
+            Err(match why {
+                Some(why) => format!("{pane}: {why}"),
+                None => format!(
                     "{pane}: {} runs its claude, and cockpit cannot start it again that way: close the claude and start it again by hand",
                     crate::pick::clean(&p.cmd)
                 ),

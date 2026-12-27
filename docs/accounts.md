@@ -277,13 +277,8 @@ is not read. A switch through the account mod is not refused: the mod sends the 
 place of the request's own key.
 
 In the tmux call that restarts the pane, right after `respawn-pane`, the switch unsets each pane
-option the hooks wrote about the old claude: `@panestate`, `@panestate_msg`, `@panestate_ask`,
-`@panestate_since`, `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`,
-`@cockpit_session`, `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
-`@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_queued`, `@cockpit_review_err`,
-`@cockpit_title`, `@cockpit_claude_pid`, `@cockpit_agent_cmd`, the held count `@cockpit_bg` and ids `@cockpit_bg_ids`
-(#1565), auto mode's spent mark `@cockpit_spent` (#2673), `@cockpit_bill`, `@cockpit_bill_file`,
-`@cockpit_bill_mod`, `@cockpit_bill_said` and the account mod's draft mark `@cockpit_draft`.
+option that the hooks, auto mode and the account mod wrote about the old claude (`CLAUDE_RECORD` in
+`tui/src/data.rs`).
 tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
 folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, stay,
 and the new claude starts in that folder. Until the new claude's hooks run, the tile shows no state
@@ -428,8 +423,8 @@ in front of its terminal (#3009). Each refusal says what to do.
 | no hook named it: its hooks are off, or it is a Claude Code before 2.1.214, which gives them no `CLAUDE_PID` | refuse: send it a prompt first, or close it and start it again by hand | keeps no session |
 | the named one ended, and an older one in the same shell is back in front | refuse: send the one in front a prompt first, which names it | keeps no session |
 | another program is in front of it, as an editor it opened, or another claude after `^Z` | refuse: close that program or bring the claude back with `fg`, as a restart would end the program too. If it is a claude, send it a prompt. The board offers neither key on a pane with no claude in front | keeps the session, but none behind another claude |
-| a script or docker runs it, and tmux names the pane by that program | refuse: close the claude and start it again by hand. The board offers neither key there | keeps the session, with a note that names the wrapper |
-| it runs in a sandbox | `R` and auto mode refuse: close it and start it again by hand. `m` without the account mod restarts it outside the sandbox | keeps the session, and the restore says `without its sandbox` |
+| a script or docker runs it, and tmux names the pane by that program | refuse: close the claude and start it again by hand. The board offers neither key there | a script: keeps the session, with a note that names the wrapper. Docker: keeps none, as its claude is not in the pane's process tree |
+| it runs in a sandbox | `R` and auto mode refuse: close it and start it again by hand. `m` without the account mod restarts it outside the sandbox | keeps the session, and the restore says `without its sandbox`. Docker's, see the row above |
 
 A Claude Code before 2.1.214 has no name after a prompt either, so there only the start by hand helps.
 
@@ -511,11 +506,8 @@ front, `@cockpit_claude_pid` names that claude too, and `@panestate` reads `done
 in the same tmux call as the restart. Anything else leaves the pane, and the log says why: `... was not restarted under <b>:
 it holds unsent or queued text; auto mode
 restarts no pane that may hold unsent or queued text, and m restarts it by hand`. The other
-reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
-ended with no `SessionEnd` leaves, and a turn that started. One killed in the same shell leaves its
-mark and its `@cockpit_claude_pid` behind, which agree (#2983), so the mark counts only while the
-claude it names runs in front. The state is that one's too, so another claude back in front, which may be in
-a turn, is left until its own hooks name it. Its next turn end, or the next closing edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
+reasons are a turn that started, and a mark that is not there or is not of the claude that runs in front.
+Its next turn end, or the next closing edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
 hand and `m` ask before such a restart instead (above), and with a yes to text restart whatever it
 reads.
 A claude -p that a turn's Bash runs inherits the pane's `TMUX_PANE` and
@@ -535,9 +527,7 @@ restart, but claude loses track of it, so the pane stays, and the log says why: 
 restarted under <b>: a background command it started is still running (1), and a restart would lose
 track of it; auto mode restarts no pane whose claude may still run a background command, and m
 restarts it by hand`. A pane whose processes cannot be read stays too, with `cannot tell whether a
-background command it started still runs: <why>`: no claude in its tree, a claude its hooks did not
-name or tmux that does not say which one they named, a children list that stays unreadable after a
-few reads, or a stat that cannot be read for another cause than its process's end. A background
+background command it started still runs: <why>`, and so does one whose claude cannot be read. A background
 subagent or a WebSocket monitor runs no process of its own, so this read does not see one. A
 subagent holds the pane already (above). A move through the account mod restarts nothing and reads
 no processes, and neither does the switch by hand. When such a command ends by itself, Claude Code
