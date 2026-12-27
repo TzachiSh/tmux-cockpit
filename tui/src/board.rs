@@ -3825,7 +3825,7 @@ fn resume_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let why = trace.as_deref().and_then(crate::data::ran_apart);
     Ok(why.map(|why| ConfirmAsk {
         text: format!("{why}. The new Claude would run outside one, with your full access. Resume anyway?"),
-        yes: Some("sandbox"),
+        yes: Some("sandbox".into()),
         targets: None,
     }))
 }
@@ -3845,50 +3845,69 @@ pub fn switchable(p: &Pane) -> bool {
 
 /// #2671: `m`'s confirm: [`ask_before_restart`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`], #2673) and the switch's own first pick for the pane
-/// ([`crate::fleet::restarts`]), read only for a claude it doubts or that may hold unsent or
-/// queued text. A pane whose subagents the board has not read yet (#2876) is asked of its own
+/// ([`crate::fleet::restarts`]). A pane whose subagents the board has not read yet (#2876) is asked of its own
 /// read ([`agent_at`](crate::data::agent_at)), whose subagents are read whole, and refused with a
 /// note that says why when the accounts cannot be read or that read finds no agent there.
 pub fn switch_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let (restarts, draft) = (|| crate::fleet::restarts(&p.id), || crate::fleet::draft_now(&p.id));
+    let loses = || crate::fleet::restarts(&p.id);
+    let draft = || crate::fleet::draft_now(&p.id);
     if p.subs_unread.is_none() {
-        return Ok(ask_before_restart(p, restarts, draft));
+        return Ok(ask_before_restart(p, loses, draft));
     }
     let found = crate::data::accounts::read().map_err(|why| format!("not switched: {}: {why}", p.wher))?;
     let (own, _, _) = crate::data::agent_at(&p.id, &found.accounts)
         .ok_or_else(|| format!("not switched: {}: {} is gone or runs no agent", p.wher, p.id))?;
-    Ok(ask_before_restart(&own, restarts, draft))
+    Ok(ask_before_restart(&own, loses, draft))
 }
 
 /// #2671: the owner's words for a background command a restart would lose track of, which `m`'s
 /// question and `R`'s both say (2026-12-24).
 const BG_LOST: &str = "A background command may still be running. Claude would lose track of it.";
 
-/// #2671: `m`'s question, when `restarts` says the switch would restart the pane, for a claude
-/// [`Pane::busy`] doubts, as a background command of it may still run (the owner's words,
+/// #2671: `m`'s question, when `loses` says the switch would restart the pane, for a restart that
+/// starts a new session without its conversation (#2902), or resumes it without something that
+/// changes it, for a claude [`Pane::busy`] doubts, as a background command of it may still run (the owner's words,
 /// 2026-12-24), or whose draft mark `draft` says holds unsent or queued text or may (#2673: the
 /// owner's rule that `m` asks when such text may be lost). It names what may be lost, and a yes
-/// covers just that: `text`, `background` or `text background` ([`Exit::yes`]), which
-/// `cockpit-board` passes to `accounts switch` as `--yes=text`, `--yes=background` or `--yes`. A
-/// switch through the account mod ends nothing and asks nothing.
-pub fn ask_before_restart(p: &Pane, restarts: impl FnOnce() -> bool, draft: impl FnOnce() -> Draft) -> Option<ConfirmAsk> {
+/// covers just that ([`Yes::words`], [`Exit::yes`]): `cockpit-board` passes each word to
+/// `accounts switch` as `--yes=<word>`. A switch through the account mod ends nothing and asks nothing.
+pub(crate) fn ask_before_restart(
+    p: &Pane,
+    loses: impl FnOnce() -> Option<crate::fleet::Loses>,
+    draft: impl FnOnce() -> Draft,
+) -> Option<ConfirmAsk> {
     let doubt = matches!(p.busy(Asker::Person { yes: Yes::default() }), Verdict::Ask(_));
     let draft = draft();
-    if (!doubt && draft == Draft::Empty) || !restarts() {
-        return None;
-    }
-    let (text, yes) = match (doubt, draft) {
-        (true, Draft::Empty) => (format!("{BG_LOST} Restart anyway?"), "background"),
-        (true, _) => (
-            "Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running. Restart anyway?".to_string(),
-            "text background",
-        ),
-        (false, Draft::Typed) => ("Unsent or queued text would be lost. Restart anyway?".to_string(), "text"),
-        (false, _) => ("It may have unsent or queued text. Restart anyway?".to_string(), "text"),
+    let loses = loses()?;
+    let yes = Yes {
+        text: draft != Draft::Empty,
+        background: doubt,
+        conversation: loses.conversation.is_some(),
+        dropped: !loses.dropped.is_empty(),
     };
+    let words = yes.words()?;
+    let mut text = Vec::new();
+    if let Some(why) = loses.conversation {
+        text.push(format!("The new Claude would start without this conversation: {why}."));
+    }
+    if yes.dropped {
+        text.push(format!("It resumes without {}.", loses.dropped.join(", ")));
+    }
+    let more = match (doubt, draft) {
+        (false, Draft::Empty) => None,
+        (true, Draft::Empty) => Some(BG_LOST),
+        (true, _) => {
+            Some("Unsent or queued text may be lost, and Claude would lose track of a background command that may still be running.")
+        }
+        (false, Draft::Typed) => Some("Unsent or queued text would be lost."),
+        (false, _) => Some("It may have unsent or queued text."),
+    };
+    text.extend(more.map(String::from));
+    text.push("Restart anyway?".into());
+    let text = text.join(" ");
     Some(ConfirmAsk {
         text,
-        yes: Some(yes),
+        yes: Some(words),
         targets: None,
     })
 }
@@ -4007,7 +4026,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
                 continue;
             }
         };
-        let words = ask.yes.unwrap_or_default();
+        let words = ask.yes.as_deref().unwrap_or_default();
         let kind = if draft == Draft::Typed {
             Some(2)
         } else if words.contains("background") {
@@ -4129,16 +4148,13 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
     if dropped {
         text.push_str(&format!(" It starts without {}.", changes.join(", ")));
     }
-    let yes = match (dropped, draft != Draft::Empty, doubt) {
-        (false, false, false) => None,
-        (true, false, false) => Some("dropped"),
-        (false, true, false) => Some("text"),
-        (false, false, true) => Some("background"),
-        (true, true, false) => Some("dropped text"),
-        (true, false, true) => Some("dropped background"),
-        (false, true, true) => Some("text background"),
-        (true, true, true) => Some("dropped text background"),
-    };
+    let yes = Yes {
+        dropped,
+        text: draft != Draft::Empty,
+        background: doubt,
+        conversation: false,
+    }
+    .words();
     ConfirmAsk { text, yes, targets: None }
 }
 
@@ -4147,7 +4163,7 @@ pub fn ask_before_resume(p: &Pane, draft: Draft, changes: Vec<String>) -> Confir
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConfirmAsk {
     pub text: String,
-    pub yes: Option<&'static str>,
+    pub yes: Option<String>,
     /// #2671: the panes a yes acts on when the read chose them, each with its own yes, as `R` on
     /// a header's ([`header_restart_ask`]); `None` for a row's key, whose pane the confirm holds
     pub targets: Option<Vec<Target>>,
@@ -4205,7 +4221,7 @@ pub struct Exit {
 pub struct Target {
     pub pane: String,
     pub expect: Option<String>,
-    pub yes: Option<&'static str>,
+    pub yes: Option<String>,
 }
 
 /// #2671: the board's exit for `verb` on `targets`, its three parts from that one list in its
@@ -4222,7 +4238,7 @@ pub fn exit_for(verb: &str, targets: &[Target]) -> Exit {
     let yes = targets
         .iter()
         .any(|t| t.yes.is_some())
-        .then(|| targets.iter().map(|t| t.yes.unwrap_or("")).collect::<Vec<_>>().join(";"));
+        .then(|| targets.iter().map(|t| t.yes.as_deref().unwrap_or("")).collect::<Vec<_>>().join(";"));
     Exit {
         line: format!("{verb} {}", panes.join(" ")),
         expect: values.map(|v| v.join(" ")),
@@ -4433,7 +4449,7 @@ pub fn land(c: &mut Option<Confirm>, seq: u64, got: Result<KeyRead, String>, und
             // #2671: a header's read chose its panes; a row's confirm holds its one pane
             match ask.targets {
                 Some(targets) => o.targets = targets,
-                None => o.targets.iter_mut().for_each(|t| t.yes = ask.yes),
+                None => o.targets.iter_mut().for_each(|t| t.yes.clone_from(&ask.yes)),
             }
             return Landed::Asks;
         }

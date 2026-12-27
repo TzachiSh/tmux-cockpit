@@ -146,6 +146,17 @@ restart_one() {
     return "$rc"
 }
 
+# <words> <known>: YWORDS is what a person said yes to, each a word of <known> and none twice, or fails
+yes_words() {
+    local w words
+    YWORDS=
+    read -ra words <<< "$1"
+    for w in ${words[@]+"${words[@]}"}; do
+        case " $YWORDS " in *" $w "*) return 1 ;; esac
+        case " $2 " in *" $w "*) YWORDS+=" $w" ;; *) return 1 ;; esac
+    done
+}
+
 # <sep> [<item>...]: the items with sep between them, nothing for none
 join_by() {
     local sep=$1 out=${2-}
@@ -511,10 +522,10 @@ while :; do
         # the account the tile showed and the claude that ran, <account>:<claude> (data::claude_id),
         # passed as --seen: a pane that runs another claude since (#2986) or has moved off it, as
         # after a switch tmux answered late, is left alone. $f.yes is what the person said yes to
-        # on the board's question before a restart (#2671, #2673): text (unsent or queued
-        # text), background (a background command claude would lose track of) or both, passed as
-        # --yes=text, --yes=background or --yes. A .yes that is there but holds none of those, or is
-        # a link, is refused, never taken for a yes to both.
+        # on the board's question before a restart (#2671, #2673): conversation (the new claude starts
+        # without it, #2902), dropped (what a resume starts it without), text (unsent or queued text)
+        # and background (a background command claude would lose track of), each passed as
+        # --yes=<word>. A .yes that is there but holds none of those, or is a link, is refused.
         # An account name is letters, digits, - and _, and the claude adds : and /; any other value,
         # or none, is refused.
         switch)
@@ -526,12 +537,9 @@ while :; do
             if [ -e "$f.yes" ] || [ -L "$f.yes" ]; then
                 ywords=
                 [ -L "$f.yes" ] || ywords=$(head -c 64 -- "$f.yes" 2>/dev/null | head -n 1)
-                case $ywords in
-                    'text background') yes=(--yes) ;;
-                    text) yes=(--yes=text) ;;
-                    background) yes=(--yes=background) ;;
-                    *) yesbad=1 ;;
-                esac
+                yes_words "$ywords" 'conversation dropped text background' || yesbad=1
+                [ -n "$YWORDS" ] || yesbad=1
+                for w in $YWORDS; do yes+=("--yes=$w"); done
             fi
             if [ -n "$yesbad" ]; then
                 printf 'cockpit: not switched: the board wrote a yes the switch does not know\n' > "$failed_f"
@@ -600,15 +608,8 @@ while :; do
                 for ((k = 0; k < n; k++)); do
                     g=${ywords%%;*}
                     ywords=${ywords#*;}
-                    gw=
-                    for w in $g; do
-                        case " $gw " in *" $w "*) yesbad=1 ;; esac
-                        case $w in
-                            dropped | text | background) gw="$gw $w" ;;
-                            *) yesbad=1 ;;
-                        esac
-                    done
-                    ywd+=("$gw")
+                    yes_words "$g" 'dropped text background' || yesbad=1
+                    ywd+=("$YWORDS")
                 done
             fi
             if [ -n "$yesbad" ]; then

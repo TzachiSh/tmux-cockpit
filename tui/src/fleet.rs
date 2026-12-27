@@ -2,6 +2,7 @@
 //! stay because `--rows` consumers size columns from them.
 use crate::branch::{FolderFault, folder_fault};
 use crate::data::{Asker, Busy, Doubt, Pane, State, Verdict, fmt_dur};
+use crate::resume::{Conversation, conversation_under};
 use crate::theme::Theme;
 use std::path::Path;
 
@@ -364,8 +365,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
 /// says how, 4 when tmux did not answer its write or the bill it wrote could not be read back,
 /// either of which may still move the pane, and 1 for the rest, each line on stderr as
 /// [`accounts_main`] says its error. `extra` is what the caller saw: `--seen`'s account and
-/// claude, the ones the board showed when `m` was pressed (#2695, #2986). `yes` is what `--yes`, `--yes=text` or
-/// `--yes=background` said yes to before a restart ([`Yes`](crate::data::Yes), #2673).
+/// claude, the ones the board showed when `m` was pressed (#2695, #2986). `yes` is what `--yes` or
+/// each `--yes=<word>` said yes to before a restart ([`Yes`](crate::data::Yes), #2673).
 fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: crate::data::Yes, managed: &Path) -> i32 {
     match accounts_switch(
         pane,
@@ -699,7 +700,8 @@ fn accounts_switch(
     let found = accounts::read()?;
     let listed = &found.accounts;
     let root = kept_root(listed)?;
-    let (p, on, login) = crate::data::claude_of_read(pane, crate::data::agent_at(pane, listed), |g| &g.0)?;
+    let restarting = crate::data::claude_of_read(pane, crate::data::restart_read(pane, listed), |r| &r.pane)?;
+    let (p, on, login) = (&restarting.pane, restarting.on.clone(), restarting.login.clone());
     // #1984: a subagent file the read could not read leaves whether one runs unknown, and so does
     // a `@cockpit_subs` that is not a count (#2029). Nothing in this process reads subagents
     // before `agent_at`, so the reason is that read's first.
@@ -719,7 +721,7 @@ fn accounts_switch(
     // Its claude first: a restart unsets the pane's hook state, so a pane another run restarted
     // would read as one that started working (#2695)
     let label = p.full_label().spelled("·");
-    let claude = crate::data::claude_id(&p);
+    let claude = crate::data::claude_id(p);
     let read = Read::new(pane, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
@@ -759,17 +761,43 @@ fn accounts_switch(
             let (why, claude) = unmarked_left(draft_read(pane).as_deref());
             return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
         }
-        state_seen = hand_yes(pane, by, doubt, &[], "switch")?;
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
         accounts::api_key_helper(managed, dir).map_err(|why| refused(&why))?;
-        let none = profiles_none().map_err(|why| refused(&why))?;
-        let path = crate::data::pane_work(pane, &cwd, &at).map_err(refused)?.0.dir;
-        if let Some(why) = folder_refused(&path) {
-            return Err(refused(&why).into());
+        // #2902: the conversation goes on, or a person says yes to its loss, and auto mode leaves
+        // the pane
+        let talk = conversation_under(pane, &restarting, &next, set.unwrap_or_default());
+        let loses = Loses::of(&talk);
+        if by == Asker::Auto
+            && let Some(why) = loses.words()
+        {
+            return Err(Unswitched::Left(refused(&why), named()));
         }
+        state_seen = hand_yes(pane, by, doubt, loses.conversation.as_deref(), &loses.dropped)?;
+        let none = profiles_none().map_err(|why| refused(&why))?;
+        let start = match talk {
+            Conversation::Resumes(r) => Start::Resume(r),
+            Conversation::None | Conversation::Lost(_) => {
+                let path = crate::data::pane_work(pane, &cwd, &at).map_err(refused)?.0.dir;
+                if let Some(why) = folder_refused(&path) {
+                    return Err(refused(&why).into());
+                }
+                Start::New(path)
+            }
+        };
         match logged_in(asked, &next, set, &none, checking) {
-            Ok(true) => break (next, Go::Restart { why, dir, set, none, path }),
+            Ok(true) => {
+                break (
+                    next,
+                    Go::Restart {
+                        why,
+                        dir,
+                        set,
+                        none,
+                        start,
+                    },
+                );
+            }
             Ok(false) => passed.push(next),
             Err(e) => return Err(refused(&format!("no word on whether {next} is logged in, as {e}")).into()),
         }
@@ -834,9 +862,15 @@ fn accounts_switch(
                 passed,
             })
         }
-        Go::Restart { why, set, none, path, .. } => {
-            let mut args = switch_args(pane, &next, &path, set, &crate::panel::request::claude_path(), &none)?;
-            args.extend(crate::data::forget_claude(pane));
+        Go::Restart { why, set, none, start, .. } => {
+            let args = match &start {
+                Start::New(path) => {
+                    let mut args = switch_args(pane, &next, path, set, &crate::panel::request::claude_path(), &none)?;
+                    args.extend(crate::data::forget_claude(pane));
+                    args
+                }
+                Start::Resume(r) => r.args(pane),
+            };
             // #2838: auto mode leaves a claude that may still run a background command, read from
             // /proc right before the restart, after a turn that ended in an error alone: after a
             // Stop its hooks' count of background shells holds it (Pane::busy). The claude is the one
@@ -848,6 +882,14 @@ fn accounts_switch(
                 return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), named()));
             }
             gated_launch(pane, by, args, state_seen.as_deref(), &format!(" under {next}"), "switch")?;
+            let why = match &start {
+                Start::New(_) => why,
+                Start::Resume(r) => {
+                    r.shown(pane, &p.claude)
+                        .map_err(|why| Unswitched::Unsure(format!("restarted under {next}, but {why}")))?;
+                    format!("{why}; it {}", r.did())
+                }
+            };
             Ok(Moved {
                 said: format!("{pane} restarts under {next}, not through the account mod: {why}{also}"),
                 to: next,
@@ -860,21 +902,28 @@ fn accounts_switch(
 }
 
 /// #2671, #2673: a hand restart goes only on a person's yes to each thing it may lose, a background
-/// command the rule doubts for `doubt`, unsent or queued text, and for `resume restart` what its
-/// resume starts the claude without that changes its session, `dropped`, and one refusal names
-/// each the yes does not cover ([`yes_line`]), `verb` naming the act. `Ok` with the @panestate
+/// command the rule doubts for `doubt`, unsent or queued text, the pane's conversation for the reason
+/// `conversation` gives (#2902), and what a resume starts the claude without that changes its
+/// session, `dropped`, and one refusal names each the yes does not cover ([`yes_line`]). `Ok` with the @panestate
 /// read beside the draft mark: when the person said yes to the background, [`gated_launch`]
 /// restarts the pane only while it still reads that. `Ok(None)` when there was no read: auto mode
 /// ([`Asker::Auto`]) asks no yes, and a yes to unsent or queued text needs no look at the mark.
-pub(crate) fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>, dropped: &[String], verb: &str) -> Result<Option<String>, String> {
+pub(crate) fn hand_yes(
+    pane: &str,
+    by: Asker,
+    doubt: Option<Doubt>,
+    conversation: Option<&str>,
+    dropped: &[String],
+) -> Result<Option<String>, String> {
     let Asker::Person { yes } = by else {
         return Ok(None);
     };
     let doubt = doubt.filter(|_| !yes.background);
+    let conversation = conversation.filter(|_| !yes.conversation);
     let dropped: &[String] = if yes.dropped { &[] } else { dropped };
     let look = if yes.text { None } else { Some(draft_read(pane)) };
     let unsent = look.as_ref().and_then(|r| restart_asks(r.as_deref()));
-    if let Some(line) = yes_line(pane, yes, doubt, unsent.as_deref(), dropped, verb) {
+    if let Some(line) = yes_line(pane, yes, doubt, unsent.as_deref(), conversation, dropped) {
         return Err(line);
     }
     Ok(look
@@ -980,7 +1029,7 @@ fn bill_held(pane: &str, want: &str, rest: Option<(&str, &[&str])>, next: &str, 
 
 /// #2696: how [`accounts_switch`] moves a pane to the account it picked, each refusal made: [`Way`]
 /// with what a restart runs under, the account's `dir`, the dir its claude runs under, `set`
-/// ([`account_run`]), the empty folder `none` ([`profiles_none`]) and the pane's folder `path`.
+/// ([`account_run`]), the empty folder `none` ([`profiles_none`]) and how its claude starts.
 enum Go<'a> {
     Mod,
     Clear,
@@ -989,8 +1038,50 @@ enum Go<'a> {
         dir: &'a Path,
         set: Option<&'a str>,
         none: std::path::PathBuf,
-        path: String,
+        start: Start,
     },
+}
+
+/// #2902: how a restart starts the pane's claude: a new session in the pane's folder, or its
+/// conversation resumed.
+enum Start {
+    New(String),
+    Resume(Box<crate::resume::Resuming>),
+}
+
+/// #2902: what a restart under another account loses of the pane's session, which a person says yes
+/// to and auto mode never does: the conversation, with why, or what its resume starts it without.
+#[derive(Default)]
+pub(crate) struct Loses {
+    pub(crate) conversation: Option<String>,
+    pub(crate) dropped: Vec<String>,
+}
+
+impl Loses {
+    fn of(talk: &Conversation) -> Loses {
+        let (conversation, dropped) = match talk {
+            Conversation::None => (None, Vec::new()),
+            Conversation::Resumes(r) => (None, r.changes.clone()),
+            Conversation::Lost(why) => (Some(why.clone()), Vec::new()),
+        };
+        Loses { conversation, dropped }
+    }
+
+    /// Why auto mode leaves the pane, or `None` when nothing is lost.
+    fn words(&self) -> Option<String> {
+        let gone = self.conversation.as_deref().map(conversation_why);
+        gone.or_else(|| (!self.dropped.is_empty()).then(|| dropped_why(&self.dropped)))
+    }
+}
+
+/// #2902: a restart that loses the conversation, as each refusal says it, `why` as
+/// [`Conversation::Lost`] holds it.
+fn conversation_why(why: &str) -> String {
+    format!("a restart would lose its conversation, as {why}")
+}
+
+fn dropped_why(dropped: &[String]) -> String {
+    format!("a resume starts it without {}", dropped.join(", "))
 }
 
 /// #2696: each account's login as `claude auth status` answered it in one run of the switch, by
@@ -1071,19 +1162,23 @@ fn doubt_why(doubt: Doubt) -> String {
 
 /// #2671, #2673: the refusal to restart `pane` by hand, for each thing the restart may lose that
 /// the person's yes does not cover: unsent or queued text for `unsent`'s reason
-/// ([`restart_asks`]), a background command [`Pane::busy`] doubts for `doubt` ([`doubt_why`]), and
-/// what the resume starts the claude without that changes its session, `dropped`, all in one line.
-/// It says why, then the flags of what `yes` covered and what it names ([`yes_flags`]), `verb`
-/// naming the act: the board's question, asked again. `None` when none is there: nothing to ask.
+/// ([`restart_asks`]), a background command [`Pane::busy`] doubts for `doubt` ([`doubt_why`]), the
+/// conversation for `conversation`'s reason, and what the resume starts the claude without that
+/// changes its session, `dropped`, all in one line. It says why, then the flags of what `yes`
+/// covered and what it names ([`yes_flags`]): the board's question, asked again. `None` when none is there: nothing to ask.
 fn yes_line(
     pane: &str,
     yes: crate::data::Yes,
     doubt: Option<Doubt>,
     unsent: Option<&str>,
+    conversation: Option<&str>,
     dropped: &[String],
-    verb: &str,
 ) -> Option<String> {
     let (mut why, mut need) = (Vec::new(), yes);
+    if let Some(c) = conversation {
+        why.push(conversation_why(c));
+        need.conversation = true;
+    }
     if let Some(u) = unsent {
         why.push(format!("{u}, and a restart loses any such text"));
         need.text = true;
@@ -1093,29 +1188,21 @@ fn yes_line(
         need.background = true;
     }
     if !dropped.is_empty() {
-        why.push(format!("a resume starts it without {}", dropped.join(", ")));
+        why.push(dropped_why(dropped));
         need.dropped = true;
     }
     if why.is_empty() {
         return None;
     }
-    let (why, flags) = (why.join(", and "), yes_flags(need, verb));
+    let (why, flags) = (why.join(", and "), yes_flags(need));
     Some(format!("{pane} was not restarted: {why}: pass {flags} to restart it anyway"))
 }
 
-/// #2671: `yes` as the flags that say it, for a refusal that names what to pass. `resume restart`
-/// (`verb` `restart`) names each word, as its plain `--yes` would also say yes to what the
-/// refusal did not name. The switch names `--yes` for text and background, its two words.
-fn yes_flags(yes: crate::data::Yes, verb: &str) -> String {
-    if verb != "restart" && yes.text && yes.background {
-        return "--yes".to_string();
-    }
-    let words = [
-        (yes.dropped, "--yes=dropped"),
-        (yes.text, "--yes=text"),
-        (yes.background, "--yes=background"),
-    ];
-    words.iter().filter(|(on, _)| *on).map(|(_, w)| *w).collect::<Vec<_>>().join(" ")
+/// #2671: `yes` as the flags that say it, for a refusal that names what to pass: each word, as a
+/// plain `--yes` would also say yes to what the refusal did not name.
+fn yes_flags(yes: crate::data::Yes) -> String {
+    let words = yes.words().unwrap_or_default();
+    words.split(' ').map(|w| format!("--yes={w}")).collect::<Vec<_>>().join(" ")
 }
 
 /// #2671: what [`accounts_switch`] reads of a pane, after its claude and its turn, for its pick:
@@ -1226,24 +1313,22 @@ impl Read {
     }
 }
 
-/// #2671: whether the switch's first pick for `pane` restarts its claude, by the switch's own read
+/// #2671: what the switch's first pick for `pane` loses when it restarts its claude ([`Loses`]), or `None` when it does not, by the switch's own read
 /// and pick ([`Read::pick`]), so the board's `m` asks exactly where the switch wants a yes. A
 /// read or pick that fails is no restart, nor is a pane that a restart leaves ([`Read::free`]): the switch then refuses with why, and a question would
 /// ask about nothing. A restart onto a later account, after one claude says is not logged in, is a
 /// restart too, so the first pick decides.
-pub(crate) fn restarts(pane: &str) -> bool {
-    let Ok(found) = crate::data::accounts::read() else { return false };
-    let Ok(root) = kept_root(&found.accounts) else { return false };
-    let Some((_, on, login)) = crate::data::agent_at(pane, &found.accounts) else {
-        return false;
-    };
-    let Ok(read) = Read::new(pane, found, root, on, login) else {
-        return false;
-    };
-    read.pick(pane, &[]).is_ok_and(|(_, way)| match way {
-        Way::Restart(_) | Way::Unmarked(_) => read.free(Asker::Person { yes: Default::default() }).is_ok(),
-        Way::Mod | Way::Clear => false,
-    })
+pub(crate) fn restarts(pane: &str) -> Option<Loses> {
+    let found = crate::data::accounts::read().ok()?;
+    let root = kept_root(&found.accounts).ok()?;
+    let restarting = crate::data::restart_read(pane, &found.accounts)?;
+    let read = Read::new(pane, found, root, restarting.on.clone(), restarting.login.clone()).ok()?;
+    let (next, way) = read.pick(pane, &[]).ok()?;
+    if matches!(way, Way::Mod | Way::Clear) || read.free(Asker::Person { yes: Default::default() }).is_err() {
+        return None;
+    }
+    let (_, set) = account_run(&read.found, &next).ok()?;
+    Some(Loses::of(&conversation_under(pane, &restarting, &next, set.unwrap_or_default())))
 }
 
 /// #2986: `accounts switch %N`'s words after the pane ([`switch_flags`]), its `--seen` value
@@ -1251,7 +1336,7 @@ pub(crate) fn restarts(pane: &str) -> bool {
 /// a claude with no session id yet has none between the two `/`. `None` for a value of another shape.
 fn switch_words(rest: &[&str]) -> Option<(Vec<crate::data::Seen>, crate::data::Yes)> {
     use crate::data::Seen;
-    let (seen, yes) = switch_flags(rest, false)?;
+    let (seen, yes) = switch_flags(rest, true)?;
     let Some(seen) = seen else { return Some((Vec::new(), yes)) };
     let (account, claude) = seen.split_once(':')?;
     let (pid, _) = claude.split_once('/')?;
@@ -1261,12 +1346,12 @@ fn switch_words(rest: &[&str]) -> Option<(Vec<crate::data::Seen>, crate::data::Y
 
 /// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s:
 /// `--seen <value>`, which its caller checks (an account and a claude for the switch, a claude for
-/// the restart), then a plain `--yes` for all of [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
-/// restart`'s) `--yes=dropped`, each at most once and in any order. `None` for any other words,
-/// another `--yes=` value included, and `--yes=dropped` without `dropped`.
+/// the restart), then a plain `--yes` for all of [`Yes`], or any of `--yes=text`, `--yes=background`
+/// (#2673) and `--yes=dropped`, and for the `switch` `--yes=conversation` (#2902), each at most once
+/// and in any order. `None` for any other words, another `--yes=` value included.
 ///
 /// [`Yes`]: crate::data::Yes
-pub(crate) fn switch_flags<'a>(rest: &[&'a str], dropped: bool) -> Option<(Option<&'a str>, crate::data::Yes)> {
+pub(crate) fn switch_flags<'a>(rest: &[&'a str], switch: bool) -> Option<(Option<&'a str>, crate::data::Yes)> {
     use crate::data::Yes;
     let (seen, words) = match rest {
         ["--seen", acct, words @ ..] => (Some(*acct), words),
@@ -1277,6 +1362,7 @@ pub(crate) fn switch_flags<'a>(rest: &[&'a str], dropped: bool) -> Option<(Optio
             text: true,
             background: true,
             dropped: true,
+            conversation: true,
         };
         return Some((seen, all));
     }
@@ -1285,7 +1371,8 @@ pub(crate) fn switch_flags<'a>(rest: &[&'a str], dropped: bool) -> Option<(Optio
         let said = match *w {
             "--yes=text" => &mut yes.text,
             "--yes=background" => &mut yes.background,
-            "--yes=dropped" if dropped => &mut yes.dropped,
+            "--yes=dropped" => &mut yes.dropped,
+            "--yes=conversation" if switch => &mut yes.conversation,
             _ => return None,
         };
         if std::mem::replace(said, true) {
@@ -1699,7 +1786,7 @@ fn hand_left(read: Option<&str>, want: Option<&str>, yes: crate::data::Yes, verb
         format!("{verb} it once it is done")
     } else {
         let need = crate::data::Yes { text: true, ..yes };
-        format!("pass {} to restart it anyway", yes_flags(need, verb))
+        format!("pass {} to restart it anyway", yes_flags(need))
     };
     format!("{why}: {then}")
 }

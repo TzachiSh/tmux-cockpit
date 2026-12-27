@@ -237,13 +237,26 @@ In its words:
 [Switch through the account mod](#switch-through-the-account-mod) refuses. The mod's other
 refusals listed there come at the pane's next prompt, after the bill.
 A claude that has sent no model request yet has no
-mark, as the mod writes `loaded` at its first one, so it restarts too. It restarts
-claude under that account, in the same pane and folder, as a new session. Onto an account other than
+mark, as the mod writes `loaded` at its first one, so it restarts too.
+
+The restart keeps the conversation when it can (#2902). When the new account's folder holds the same
+transcript of the session as the pane's own account, the new claude resumes it, in the folder the
+session started in and with the flags `R` keeps, and the line ends `; it resumed session <id>`. The
+switch then waits up to 30 s for the new claude to show. A resume that fails exits 4 and says so,
+and the pane stays with claude's words. A claude with no conversation yet, one with no turn and no
+transcript, restarts as a new session in the pane's folder. In every other case the conversation would be
+lost, or cockpit cannot tell: the new account has no copy, or one that differs, such as an older one,
+or the session, its folder or its flags cannot be read. The switch by hand then refuses with
+`%N was not restarted: a restart would lose its conversation, as <why>: pass --yes=conversation to
+restart it anyway`, the board's `m` asks, `The new Claude would start without this conversation:
+<why>. Restart anyway?`, and auto mode leaves the pane and logs why. When the resume would start
+claude without something that changes its session, as `R` names it, a person is asked for that too
+(`--yes=dropped`), and auto mode leaves the pane. Onto an account other than
 `main`, it first copies main's trust the same way a start from the picker does, and restarts the
 pane either way. It copies before its last look at the pane, so a switch that look refuses can
 leave that account trusting folders `main` already trusts. That is harmless: it grants nothing
 `main` has not, and the account's next start makes the same copy. The old conversation stays in
-the old account's folder, and the new claude does not resume it. The pane then runs claude
+the old account's folder. The pane then runs claude
 directly, as a window from the picker does, so a shell you had
 in that pane ends with the restart, and the pane closes when that claude exits. An account left out
 of the pool, such as a work login, never takes a pane.
@@ -276,13 +289,15 @@ does one for a file that cannot be read or is no JSON (#2606). A project's `.cla
 is not read. A switch through the account mod is not refused: the mod sends the bill's token in
 place of the request's own key.
 
-In the tmux call that restarts the pane, right after `respawn-pane`, the switch unsets each pane
+In the tmux call that starts a new session, right after `respawn-pane`, the switch unsets each pane
 option that the hooks, auto mode and the account mod wrote about the old claude (`CLAUDE_RECORD` in
 `tui/src/data.rs`).
 tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
 folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, stay,
 and the new claude starts in that folder. Until the new claude's hooks run, the tile shows no state
-and names no account, and a layout save records no config dir for the pane.
+and names no account, and a layout save records no config dir for the pane. A restart that resumes
+unsets only what the account mod wrote, as `R` does: the rest stays until the new claude's hooks
+write theirs, so after a resume that failed `o` can bring the session back under its old account.
 
 It moves only a claude between turns, and none of whose background subagents still runs, since
 a restart would lose a turn still running and end those subagents, and through the account mod
@@ -310,8 +325,8 @@ while the mark still reads `0`, tested in the restart's own tmux call. That call
 background what the switch read, a claude with no state from its hooks or a turn Esc cut included.
 With a yes to text nothing is tested in the restart's own call, so a turn that starts right then is
 cut off. A yes covers only what it names, as the board passes the one its question asked. With both
-reasons and neither covered the refusal names both and `--yes`. With one covered it names the other
-and `--yes` too, as the other's flag alone would drop the first, so `m` asks again. Another
+reasons and neither covered the refusal names both, with a flag for each. With one covered it names
+the other, and both flags, as the other's flag alone would drop the first, so `m` asks again. Another
 `--yes=` value is a usage error.
 The question goes by the draft mark alone, and the mark has limits. Its `1` lands one write of the
 mod's after the key, so a switch that reads the pane before that write sees the older `0`. A prompt
