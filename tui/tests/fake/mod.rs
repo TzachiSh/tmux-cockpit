@@ -854,3 +854,14 @@ pub fn tool_use(id: &str, name: &str, input: serde_json::Value) -> String {
     let call = serde_json::json!({"type": "tool_use", "id": id, "name": name, "input": input});
     serde_json::json!({"type": "assistant", "message": {"content": [call]}}).to_string()
 }
+
+/// #2671: the name `@cockpit_claude_pid` gives process `pid`, `<pid>:<start>`, its start the
+/// 22nd field of its `/proc` stat, counted after the comm's last `)`, as a claude's SessionStart
+/// writes it.
+#[allow(dead_code)]
+pub fn proc_mark(pid: &str) -> String {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let after = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
+    let start = after.split_whitespace().nth(19).unwrap_or_default();
+    format!("{pid}:{start}")
+}

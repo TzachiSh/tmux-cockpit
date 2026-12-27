@@ -3739,7 +3739,7 @@ pub static EXTRAS: &[Extra] = &[
         // pane that has moved off the account since, as after a switch tmux answered late (#2695),
         // or runs another claude, which the question was not about (#2986). No account, no value.
         expect: Some(|p| match &p.account {
-            Some(a) => Ok(format!("{a}:{}", claude_of(p)?)),
+            Some(a) => Ok(format!("{a}:{}", crate::data::claude_id(p))),
             None => Ok(String::new()),
         }),
         checks: "account",
@@ -3756,7 +3756,7 @@ pub static EXTRAS: &[Extra] = &[
         confirm: restart_ask,
         // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
         // --seen` leaves a pane that runs another claude since
-        expect: Some(claude_of),
+        expect: Some(|p| Ok(crate::data::claude_id(p))),
         checks: "claude",
         offered: restartable,
         not_here: "restart needs a claude with a session and no turn or background work running",
@@ -3889,8 +3889,8 @@ pub fn restartable(p: &Pane) -> bool {
 /// #2671: `R`'s confirm: [`ask_before_resume`] with the pane's draft mark
 /// ([`crate::fleet::draft_now`]) and what its resume starts it without that changes its session,
 /// read once after the key press, off the key loop ([`Extra::reads`], [`resume_changes`]). A pane
-/// that cannot be read, one the account mod bills and flags a save cannot pass again are refused
-/// there, with the reason as the note. It asks of that read's pane, whose subagents are read whole,
+/// that cannot be read, one in a sandbox, one the account mod bills and flags a save cannot pass again
+/// are refused there, with the reason as the note. It asks of that read's pane, whose subagents are read whole,
 /// never of the board's, whose may not be read yet (#2876).
 /// The rest `resume restart` refuses (its session in another pane, the account, the start folder,
 /// the transcript) comes back after `y` as its own line.
@@ -3916,19 +3916,21 @@ enum Refusal {
     Billed(String),
     /// flags a restart cannot pass again
     Flags(String),
+    /// its claude runs in a sandbox ([`APART`](crate::data::agents::APART), #3037)
+    Sandbox(String),
 }
 
 impl Refusal {
     fn why(&self) -> &str {
         match self {
-            Self::Unreadable(w) | Self::Billed(w) | Self::Flags(w) => w,
+            Self::Unreadable(w) | Self::Billed(w) | Self::Flags(w) | Self::Sandbox(w) => w,
         }
     }
 }
 
 /// #2671: the kinds `R` on a header skips, in the order its question counts them (the
 /// orchestrator's words, 2026-12-25). [`header_restart_ask`] counts by index.
-const SKIPS: [&str; 8] = [
+const SKIPS: [&str; 9] = [
     "busy",
     "without a session cockpit knows",
     "with typed text",
@@ -3936,6 +3938,7 @@ const SKIPS: [&str; 8] = [
     "would lose part of its session",
     "billed",
     "with flags cockpit can't pass on",
+    "in a sandbox",
     "unreadable",
 ];
 
@@ -3945,7 +3948,7 @@ const SKIPS: [&str; 8] = [
 /// the row's own check ([`restart_read_ask`]), and one whose row R would ask about more than
 /// unsent text is skipped and counted ([`SKIPS`]): busy, without a session cockpit knows (no
 /// session id, or bound to a job), with typed text (a draft mark of 1), that may run a background
-/// command, would lose part of its session, billed, with flags cockpit can't pass on, unreadable.
+/// command, would lose part of its session, billed, with flags cockpit can't pass on, in a sandbox, unreadable.
 /// The first unreadable one is named with its reason, and each skip with a reason is logged. A
 /// pane whose draft mark cannot tell goes in with a yes to that text, named in the question. Panes
 /// that run no claude are not counted. `Err` is the note when nothing is left to restart, or when
@@ -3971,10 +3974,8 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
                 p.id, p.pid
             )))
         } else {
-            // the claude first, so the yes is for the one the question is about (#2986)
-            claude_of(p)
-                .map_err(Refusal::Unreadable)
-                .and_then(|id| restart_read_ask(p).map(|(ask, draft)| (id, ask, draft)))
+            // with the claude, so the yes is for the one the question is about (#2986)
+            restart_read_ask(p).map(|(ask, draft)| (crate::data::claude_id(p), ask, draft))
         };
         let (id, ask, draft) = match read {
             Ok(read) => read,
@@ -3983,9 +3984,10 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
                 skipped[match r {
                     Refusal::Billed(_) => 5,
                     Refusal::Flags(_) => 6,
+                    Refusal::Sandbox(_) => 7,
                     Refusal::Unreadable(why) => {
                         unread.push(format!("{}: {why}", p.wher));
-                        7
+                        8
                     }
                 }] += 1;
                 continue;
@@ -4070,7 +4072,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
 
 /// #2671: what a resume of pane `pane`'s claude starts it without that changes its session, by the
 /// restart's own read of the pane ([`restart_read`](crate::data::restart_read)) and rules: its
-/// flags ([`resume_flags`](crate::layout::resume_flags)), the account mod's bill
+/// sandbox, its flags ([`resume_flags`](crate::layout::resume_flags)), the account mod's bill
 /// ([`bill_why`](crate::resume::bill_why)) and flags a save cannot pass again
 /// ([`check_flags`](crate::layout::restore::check_flags)), in `resume restart`'s order, with the
 /// pane as that read has it. `Err` with why for any of them, and when the pane cannot be read.
@@ -4082,6 +4084,9 @@ fn resume_changes(pane: &str) -> Result<(Pane, Vec<String>), Refusal> {
         .layout
         .as_ref()
         .ok_or_else(|| Refusal::Unreadable("tmux's row of it is not one a layout save reads".into()))?;
+    if crate::data::agents::mark_apart(&read.pane.claude, &read.pane.pid) {
+        return Err(Refusal::Sandbox(crate::data::agents::APART.into()));
+    }
     let resumed = crate::layout::resume_flags(layout).map_err(Refusal::Flags)?;
     if !read.bill.is_empty() {
         return Err(Refusal::Billed(crate::resume::bill_why(&read.bill)));
@@ -4153,12 +4158,6 @@ pub fn extra(key: char) -> Option<&'static Extra> {
 pub fn is_window_id(s: &str) -> bool {
     s.strip_prefix('@')
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// #2986: the claude `p` runs ([`claude_id`](crate::data::claude_id)), for `m` and `R`, or why it
-/// cannot be told now.
-fn claude_of(p: &Pane) -> Result<String, String> {
-    crate::data::claude_id(p).map_err(|why| format!("cockpit cannot tell which claude it runs ({why})"))
 }
 
 /// The value `e`'s `.expect` carries for `p`, `None` for an action with none, or the failure note

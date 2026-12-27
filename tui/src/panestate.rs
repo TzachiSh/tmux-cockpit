@@ -1514,8 +1514,9 @@ fn window_format(seq: Option<&str>) -> String {
     }
 }
 
-/// What [`left_behind`] asks of a pane, for one tmux read after its [`PANE_PID`]. The server's pid ends it, so a row that
-/// tmux's format time limit cut has none, and [`named`] gives nothing that [`left_behind`] takes.
+/// What [`left_behind`] asks of a pane, for one tmux read after its [`PANE_PID`]. The server's pid ends
+/// it, so a row that tmux's format time limit cut has none, and [`left_behind`] takes no live pane's
+/// then. A dead pane's goes by its mark alone, which a cut leaves out or whole.
 const NAMED: &str = "#{@cockpit_claude_pid} #{@cockpit_agent_cmd} #{pid}";
 
 /// [`PANE_PID`] and [`NAMED`]'s answer in [`left_behind`]'s order.
@@ -1533,9 +1534,10 @@ fn named(row: &str) -> Option<[&str; 4]> {
 /// sandbox's). What runs in
 /// the pane now is not asked (#3009): a clean exit takes the mark with it, and a new claude's
 /// SessionStart and each prompt write its own. Only a new claude that lost both would lose its state
-/// here. The call is off's ([`Req::Gone`]) with the sums, and its guard tests the mark again in the
+/// here. In a dead pane that tmux keeps open only the mark is asked. The call is off's ([`Req::Gone`]) with the sums, and its guard tests the mark again in the
 /// server, so a new claude that wrote its own meanwhile keeps its state. None for a live mark, a
-/// /proc that does not show the pane's process under the tmux server, as a container's, a stat that cannot be read for another reason, and a mark that is not two runs of digits.
+/// /proc that does not show a live pane's process under the tmux server, as a container's, a stat that
+/// cannot be read for another reason, and a mark that is neither a sandbox's nor two runs of digits.
 pub fn gone(pane: &str, row: [&str; 4]) -> Option<Vec<String>> {
     left_behind(row).then(|| call_with(pane, &Req::Gone(row[2].into()), None, "", None))
 }
@@ -1572,7 +1574,7 @@ pub fn held_ended(pane: &str, ids: &str, notes: &[(String, String)]) -> (Option<
 /// at a turn's edge that woke no poller (crate::hook::dispatch). The list or each call that tmux refused or gave no answer to, in its words.
 pub fn heal() -> Vec<String> {
     // tmux expands a -f filter apart from the row, and one its format time limit cut reads false: the pane is left
-    // out of this list and the next heal sends its call. A row cut short sends nothing ([`NAMED`]), and the call's
+    // out of this list and the next heal sends its call. A live pane's row cut short sends nothing ([`NAMED`]), and the call's
     // guard clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
     let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
     let row = format!("#{{pane_id}} {PANE_PID} {NAMED}");
