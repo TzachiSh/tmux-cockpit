@@ -14,8 +14,8 @@ use std::cmp::Reverse;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-/// The most of the row the project's name takes.
-const PROJECT_MAX: usize = 20;
+/// The columns of the row for one name. A project and its window share the room of two.
+const NAME_MAX: usize = 20;
 /// The most of an entry's first line a question about it names.
 const TITLE_MAX: usize = 40;
 
@@ -45,6 +45,20 @@ fn project(e: &Entry) -> String {
     project::name(of(&e.dir, &e.repo).path())
 }
 
+/// The project and the window `e` was written in, in at most `max` columns: each gets half, and
+/// what the other leaves. The project alone when `e` holds no window.
+fn origin(e: &Entry, g: &Glyphs, max: usize) -> String {
+    let (project, window) = (project(e), clean(&e.window));
+    if window.is_empty() {
+        return g.trunc(&project, max);
+    }
+    let dot = format!(" {} ", g.dot);
+    let room = max.saturating_sub(dot.width());
+    let project = g.trunc(&project, (room / 2).max(room.saturating_sub(window.width())));
+    let window = g.trunc(&window, room.saturating_sub(project.width()));
+    format!("{project}{dot}{window}")
+}
+
 /// The first line of `e`'s text that is not blank.
 fn first_line(e: &Entry) -> String {
     let first = e.text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
@@ -65,11 +79,12 @@ fn whole(k: &Kept) -> String {
     s
 }
 
-/// What the filter searches: the project's name and what the entry holds, none of the panel's own
-/// labels. One that cannot be read is found by the words its row and its preview show.
+/// What the filter searches: the names of the project and the window and what the entry holds, none
+/// of the panel's own labels. One that cannot be read is found by the words its row and its preview
+/// show.
 fn searched(k: &Kept) -> String {
     let Ok(e) = &k.entry else { return whole(k) };
-    let mut s = vec![project(e), e.request.clone(), e.text.clone()];
+    let mut s = vec![project(e), clean(&e.window), e.request.clone(), e.text.clone()];
     s.extend(e.answers.iter().flat_map(|(q, a)| [q.clone(), a.clone()]));
     s.join("\n")
 }
@@ -161,7 +176,8 @@ impl Past {
     /// The entry under the selection for the whole view: its heading and its text.
     pub fn reading(&self, g: &Glyphs) -> Option<(String, String)> {
         let k = self.selected()?;
-        let from = k.entry.as_ref().map(|e| format!("{} {} ", project(e), g.dot)).unwrap_or_default();
+        let from = k.entry.as_ref().map(|e| format!("{} {} ", origin(e, g, usize::MAX), g.dot));
+        let from = from.unwrap_or_default();
         Some((format!("{from}{} ago", self.age(k)), whole(k)))
     }
 
@@ -181,8 +197,13 @@ impl Past {
         let Some(k) = self.of(r) else { return Line::default() };
         let (value, meta, accent) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.accent));
         let lead = format!("{:>4} ", self.age(k));
+        // a list of one project names no window, also on a pin of another: the text gets the room
+        let from = |e: &Entry| match self.all {
+            true => origin(e, &th.g, (2 * NAME_MAX + 3).min(w * 2 / 5)),
+            false => th.g.trunc(&project(e), NAME_MAX.min(w / 3)),
+        };
         let (what, from) = match &k.entry {
-            Ok(e) => (first_line(e), th.g.trunc(&project(e), PROJECT_MAX.min(w / 3))),
+            Ok(e) => (first_line(e), from(e)),
             Err(_) => ("cannot be read".into(), String::new()),
         };
         let mark = if k.pinned { th.g.star } else { " " };

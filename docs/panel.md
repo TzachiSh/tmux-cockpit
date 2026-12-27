@@ -133,14 +133,20 @@ agent. It is kept once it is on screen, also when you only read it and close the
 panel. An Explain's or an ask's answer itself is not kept.
 
 **The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
-and `^E` adds the other projects' and takes them away. A project is a repo with
-all its worktrees. Where the pane or the entry has none, or git did not answer in
-time, it is the folder.
+and `^E` switches between `see all`, which adds the other projects', and
+`this project`. A project is a repo with all its worktrees. Where the pane or the
+entry has none, or git did not answer in time, it is the folder.
+
+A row ends with the entry's project. Under `see all` it ends with the project and
+the name the window had when the panel opened on it, as in `shop · api`. Both
+names together take at most two fifths of the row, and longer ones are cut. An
+entry written before the panel kept the window's name shows its project alone.
 
 - Letters filter: an entry stays when its request, a question, an answer, its
-  text or its project's name holds what you typed.
-- `Tab` reads the whole entry: the request, each question with your answer, and
-  the text. On a wide screen the list shows its first lines beside it.
+  text, its project's name or its window's name holds what you typed.
+- `Tab` reads the whole entry under its project and window: the request, each
+  question with your answer, and the text. On a wide screen the list shows its
+  first lines beside it.
 - `Enter` opens it as when it was written, so `i`, `s`, `x` and `c` insert, send,
   copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
   pane the panel was opened on, also for an entry of another project.
@@ -192,6 +198,7 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `at_ms` | when it was written, in ms since 1970 |
 | `dir` | the folder the pane works in |
 | `repo` | the git folder all the repo's worktrees share, or `null` when the panel read none |
+| `window` | the window's name when the panel opened. Entries from before this field have none |
 | `flow` | `write`, `fix`, `explain` or `ask` |
 | `out` | a write's type as picked in the box: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
 | `request` | what you typed, or the question of the Explain tile you picked |

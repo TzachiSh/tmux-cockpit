@@ -9,9 +9,13 @@ use cockpit_tui::panel::app::{App, Tile, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::OutType;
 use cockpit_tui::panel::template::{Form, Id, Owner};
+use cockpit_tui::panel::view::render;
+use cockpit_tui::theme::Theme;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fake::Scratch;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -600,4 +604,59 @@ fn a_template_is_for_every_project_or_for_one() {
     for (p, mode) in all.iter().flat_map(|p| [(p.clone(), 0o700), (p.join("plan.json"), 0o600)]) {
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, mode, "{p:?}");
     }
+}
+
+/// #3029: a prompt written in one project shows under see all in another, with its project and its
+/// window, and the filter finds it by the window. An entry from before the window was kept still
+/// lists, with its project alone, and opens.
+#[test]
+fn a_prompt_of_another_project_shows_its_window_under_see_all() {
+    let d = dir("window");
+    std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut a = app("bash");
+    (a.history, a.cap.history_keep) = (Some(Ok(d.to_path_buf())), Some(String::new()));
+    key(&mut a, KeyCode::Char('2'));
+    typ(&mut a, "x");
+    ctrl(&mut a, 's');
+    a.reply(Ok("<text>the new one</text>".into()));
+    assert!(!a.keep_written(), "{:?}", note(&a));
+    let new = std::fs::read_dir(&*d).unwrap().next().unwrap().unwrap().path();
+    let mut old: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(new).unwrap()).unwrap();
+    assert_eq!(old.as_object_mut().unwrap().remove("window"), Some("work".into()));
+    old["text"] = "the old one".into();
+    std::fs::write(d.join("1000000000001-7.json"), old.to_string()).unwrap();
+
+    let mut b = app("bash");
+    (b.history, b.cap.work.dir) = (Some(Ok(d.to_path_buf())), "/new".into());
+    let screen = |a: &App, w: u16| {
+        let mut t = Terminal::new(TestBackend::new(w, 24)).unwrap();
+        t.draw(|f| drop(render(f, f.area(), a, &Theme::fixed(), 0))).unwrap();
+        t.backend().to_string()
+    };
+    let row = |s: &str, text: &str| s.lines().find(|l| l.contains(text)).map(String::from).unwrap_or_default();
+    let tile = b.tiles().iter().position(|t| t.0 == Tile::History).unwrap();
+    key(&mut b, KeyCode::Char((b'1' + tile as u8) as char));
+    let own = screen(&b, 120);
+    assert!(own.contains("see all") && !own.contains("the new one"), "{own}");
+    ctrl(&mut b, 'e');
+    assert!(screen(&b, 120).contains("this project"));
+    for w in [120, 44] {
+        let all = screen(&b, w);
+        assert!(row(&all, "the new one").contains("proj · work"), "{all}");
+        let old = row(&all, "the old one");
+        assert!(old.contains("proj") && !old.contains("proj ·"), "{all}");
+    }
+    typ(&mut b, "work");
+    key(&mut b, KeyCode::Tab);
+    let whole = screen(&b, 120);
+    assert!(whole.contains("proj · work · ") && whole.contains("the new one"), "{whole}");
+    key(&mut b, KeyCode::Tab);
+    ctrl(&mut b, 'u');
+    key(&mut b, KeyCode::Down);
+    key(&mut b, KeyCode::Enter);
+    assert!(
+        matches!(&b.view, View::Result { text, .. } if text == "the old one"),
+        "{:?}",
+        b.view
+    );
 }

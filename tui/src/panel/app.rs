@@ -2431,7 +2431,7 @@ impl App {
     /// Holds what the run wrote for [`App::keep_written`].
     fn remember(&mut self, wrote: &Wrote) {
         if let (Some(_), Some(r)) = (&self.history, &self.run) {
-            self.written = history::entry(r, wrote, self.work_dir(), self.cap.repo.common());
+            self.written = history::entry(r, wrote, self.work_dir(), self.cap.repo.common(), &self.cap.name);
         }
     }
 
