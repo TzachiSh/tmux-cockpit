@@ -10,7 +10,7 @@ const US: char = '\u{1f}';
 /// pane whose command's basename is in `@cockpit_agents_glob`, the test agent-state
 /// uses (#840: `./claude` is `claude`):
 /// a stale `@panestate` on a shell is not believed, nor one of a claude behind the agent in front,
-/// but for its question (`@cockpit_pstate`, #3009). `@panestate_since` (#225) is
+/// but for a claude's question (`@cockpit_pstate`, #3009, #3036). `@panestate_since` (#225) is
 /// the epoch second a pane entered needs-input, written by agent-state alone.
 fn format() -> String {
     let agent = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}";
@@ -205,7 +205,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
                 s.wins.len() - 1
             }
         };
-        if agent != "1" {
+        if agent != "1" && st != "needs-input" {
             continue;
         }
         let w = &mut s.wins[wi];
