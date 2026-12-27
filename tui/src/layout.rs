@@ -563,7 +563,8 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 
 /// What a restore starts in the pane: Claude Code by its session id and account, ssh by its
 /// argv, `null` for a shell. The id is the session the pane's claude runs, `null` when it runs
-/// none ([`LayoutPane::claude_session`]). So an id that is no session id is not kept: it would
+/// none ([`LayoutPane::claude_session`]) or the id is another claude's
+/// ([`LayoutPane::other_named`], #2974). So an id that is no session id is not kept: it would
 /// end up in a command line. The account is its config dir, `""` for Claude Code's default and
 /// `null` when the hooks recorded none ([`LayoutPane::cfg`]). With them the folder the session
 /// started in, `null` when none was recorded, and either `args`, the flags to pass again, or
@@ -579,7 +580,7 @@ fn run_of(p: &LayoutPane) -> Value {
                 Err(why) => (None, Some(why), Vec::new()),
             };
             json!({ "claude": {
-                "session": p.claude_session,
+                "session": p.claude_session.as_ref().filter(|_| !p.other_named),
                 "config": p.cfg,
                 "dir": p.resume_dir,
                 "args": args,
@@ -592,11 +593,19 @@ fn run_of(p: &LayoutPane) -> Value {
     }
 }
 
+/// #2974: why a save keeps no conversation of a claude the hooks did not name.
+const OTHER_NAMED: &str =
+    "the claude in it was not the one its hooks last named, whose session the pane held, so its conversation is not known";
+
 /// #2671: what a resume of `p`'s claude, whose `argv` this is, would pass again and leave out:
 /// the flags a save keeps ([`flags_to_save`]), with the notes on the wrapper ([`with_wrapper`])
 /// and the shell's variables ([`with_shell_env`]) it goes without. A save's ([`run_of`]) and
-/// `cockpit-tui resume restart`'s ([`resume_flags`]).
+/// `cockpit-tui resume restart`'s ([`resume_flags`]). `Err` too for a claude the hooks did not name
+/// (#2974): its flags would go with another claude's session.
 fn kept_flags<'a>(p: &'a LayoutPane, argv: Option<&'a [String]>) -> Result<PassAgain<'a>, String> {
+    if p.other_named {
+        return Err(OTHER_NAMED.into());
+    }
     flags_to_save(argv)
         .and_then(|pass| with_wrapper(pass, p.wrapper.as_ref(), p.cfg.is_some()))
         .and_then(|pass| with_shell_env(pass, p.shell_env.as_ref(), p.cfg.is_some()))
@@ -1898,6 +1907,7 @@ mod tests {
             wrapper: None,
             shell_env: None,
             claude_session: None,
+            other_named: false,
             cfg: None,
             role: String::new(),
             resume_dir: None,

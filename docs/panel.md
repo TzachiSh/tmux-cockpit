@@ -62,7 +62,12 @@ file and the answer to a private temp file for the paste.
   `^Z` goes back to the board. A hidden panel is dropped after 24 hours, or
   once its pane is gone.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
-  the screen underneath and `^C` quits. Other keys are dropped.
+  the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
+  first, on an Explain's answer and a changed template form, it does nothing and the
+  card says `only ^C closes here`.
+- Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
+  on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
+  a row or a window that got too small ends the question, and the key then asks anew.
 
 Secrets on the screen, in the window's name and in the pane's folder are
 blanked before anything is sent (#937). The window's command is a program's
@@ -125,8 +130,7 @@ a message, a corrected text, and the prompt an Explain or an ask offers for the
 agent. It is kept once it is on screen, also when you only read it and close the
 panel. An Explain's or an ask's answer itself is not kept.
 
-**The History tile on Home** lists them. It sits before Close, whose number is
-one higher for it. Pins come first, then this project's entries, newest first,
+**The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
 and `^E` adds the other projects' and takes them away. A project is a repo with
 all its worktrees. Where the pane or the entry has none, or git did not answer in
 time, it is the folder.
@@ -147,6 +151,7 @@ time, it is the folder.
 - `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
   keeps it. If another panel deleted, pinned or unpinned it in between, nothing is
   deleted and the panel says so.
+- `^T` makes a [template](#templates) of the entry.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
   and says why beside the list and on `Enter`. It can be deleted, not pinned.
 
@@ -195,6 +200,102 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 
 A file named `<time in ms>-<process id>.pin.json` is a pinned entry: the count
 never deletes it and leaves it out.
+
+## Templates
+
+A template is a prompt with named places, for the values that differ between
+projects. `^T` on an entry of the History opens a form on its text. No model is
+called. The folder the entry was written in is proposed as the first place, when
+the text holds it. You add the others.
+
+- `a` adds a value, typed as the text has it. `Enter` then goes on to its name,
+  its question and its default.
+- `Space` makes a value a place, or leaves it as text. `Enter` edits it and `d`
+  drops it.
+- `Tab` shows the text, each place as `<<its name>>`.
+- `n` names the template, then takes a line on what it is for. A name is letters,
+  digits and dashes.
+- `^S` saves it. When a template of that name is there, it asks, and only a second
+  `^S` replaces it. If that file changed in between, it asks again.
+- `Esc` goes back to the History, and asks first when you changed something.
+
+**The Templates tile on Home** lists every template by name, whatever project the
+pane is in, with what it is for and its number of places. Letters filter by any
+text of a template.
+
+- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on.
+- `Tab` reads it whole: the text, then each place's question and default.
+- `^E` opens it in the same form, to change its places, its name and what it is
+  for. The text around the places is not editable there. No model is called.
+- `^S` in that form replaces the template's own file without asking, and the
+  button names the file. If the file changed or went since the form opened on it,
+  `^S` asks first. With a new name it saves a copy and says that the old one is
+  still there.
+- The file does not hold what a place stood for, only its default. So a place you
+  leave as text or drop becomes its default in the text, and the form says so.
+  One with no default needs a default first.
+- `^X` asks, and a second `^X` deletes the template. One that changed since it was
+  listed is kept, and the list is read again.
+- A file that cannot be read is listed as `cannot be read` and says why: broken
+  JSON, a field the panel does not know, or more than 100 places. `^X` can delete
+  it too, but never a link, a folder, a file over the size limit, one that is not
+  UTF-8 text or one you may not read.
+
+**A form that is not saved is kept (#2970)** when the panel closes: on `^C`, a popup
+closed from outside, a terminal that hangs up, or `^Z`. The next panel on that pane
+opens on it, with the line that was being typed, and says how to drop it: `Esc` until
+the list shows. It is [kept as a draft is](#hiding-the-panel), for a day.
+`^S` still asks before it replaces another template, and an edit's own file when that
+changed meanwhile. When
+another panel is already hidden on the pane, a tmux buffer gets it as text you can
+read: each place's name, value, question and default, then the prompt.
+
+### Filling in a template
+
+`Enter` on a template shows all its questions on one screen, each with a box. No
+model is called.
+
+- The folder's box holds the folder this pane works in. When the pane may run on
+  another machine, or tmux gives no folder, the box is empty and says why.
+- Every other box holds the template's default. The line under a box says where its
+  answer comes from: `this pane's folder`, `the template's default` or `typed`. A
+  default can be a path or a name of the project the template was made in.
+- `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
+  first `Enter` goes to it and names it, and the next one leaves it empty.
+- The text then opens as a written prompt does, so `i`, `s`, `x` and `c` insert,
+  send, copy and edit it. `Esc` goes back to the boxes.
+- An answer goes into the text as it is typed: one that looks like `<<a name>>` or
+  a command stays text.
+- The filled text is not kept in the History. Answers you typed are kept when the
+  panel closes, as an unsaved form is. `Esc` in the boxes asks before it drops them.
+- When the template was changed or deleted meanwhile, the boxes go on with the text
+  it had when you opened it, and the panel says so.
+
+### What a template holds
+
+A template has at most 100 values.
+
+A value is found only as a whole word: `3` is not found in `13` or `3.5`, nor
+`app` in `app-2`. Where two values overlap, the one that starts first in the text
+wins, and the longer one when both start at the same place. A value left with no
+place is not saved. An entry of steps cannot become a template.
+
+**A secret is saved only after a yes.** When the prompt, the description, a
+question or a default holds one of the shapes the panel redacts, `^S` says which
+kind and where, and a second `^S` saves it. A secret of another shape is not
+found.
+
+Each template is one JSON file, `<name>.json` in `$XDG_CONFIG_HOME/tmux-cockpit/templates`,
+or in `~/.config/tmux-cockpit/templates` when that variable is unset. The folder
+must be private to your user (mode 0700), and each file is 0600.
+
+| field | what it holds |
+|---|---|
+| `schema_version` | `1` |
+| `name` | the template's name |
+| `description` | what it is for, or an empty text |
+| `body` | the prompt as a list: a text as it is, or `{"var": "<name>"}` for a place |
+| `vars` | each place's `name`, `question` and `default`, and `folder`: `true` when it stands for the project's folder |
 
 The board, `prefix + w`, is in [docs/board.md](board.md). The panel's prompts and its eval
 rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker in
@@ -873,8 +974,11 @@ starts in tablet mode (`auto` on Termux, or the option) under 28x12 shows the
 card like any other start, and `esc` closes it from Home. Below the floor the
 panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
-they do on the view under the card (an Answer still asks first, Compose keeps its
-draft, only Home closes), `^C` quits. Any other key, `q` typed into a box and a
+they do on the view under the card (Compose keeps its draft, only Home closes).
+No question can be read there, so none is asked or answered: on an Answer and a
+changed template form the card says `only ^C closes here`. A question that was open ends
+when the window gets too small. `^C` quits and
+keeps what was typed (#2900) and an Answer. Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
 At 40x12 (a phone in portrait), Steps:
@@ -948,14 +1052,14 @@ In tablet mode:
   the key the element stands for, through the same `App::key()`. A tile or an
   option is the selection plus Enter, a step is the selection only. With `?` open
   a tap anywhere is `esc`, which closes it. Under the floor a tap does nothing:
-  the card hides the view, and what `esc` does there differs by view (it arms
-  and then discards an Answer, cancels a paid call), so two taps on a card the
-  user cannot read must not lose anything. The `esc` key still goes back, and
-  the card's remedy, a larger window or a rotation, needs no tap.
+  the card hides the view, and what `esc` does there differs by view (it cancels
+  a paid call), so a tap on a card the user cannot read must not lose anything.
+  The `esc` key still goes back, but for an Answer and a changed template form, where
+  it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
 - **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
-  a fixed height: Home on a Claude Code pane (6 tiles) needs 24 rows, so a
-  80x24 popup gets tall tiles and a 40x20 phone in portrait does not.
+  a fixed height: Home on a Claude Code pane (7 tiles) needs 27 rows, so an
+  80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
   typed, type, model, explore, hide, keys, home), wrapped to more rows when narrow. Ranges and
@@ -973,8 +1077,9 @@ In tablet mode:
     from the tablet floor, 28x12, to 120x40 for each such button (Steps, Result and Answer send and
     insert, Answer home, Compose insert as typed).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
-    the Answer armed, the warning that an unsent draft would be lost, `?` opened
-    or closed) is dropped. Keys are never dropped.
+    a question that a second press answers, asked or called off, `?` opened or
+    closed, or a change of the template form: a line opened or closed, its whole
+    text, a row more or less) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
@@ -1049,10 +1154,12 @@ every view (no box types a control character, and no view binds it), reads as
 Backspace.
 
 Every panel footer shows `^Z hide`, just before the help key (`?` or `F1`), so a
-narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
+narrow footer drops it first. Busy, Confirm and any view with a
+question open leave it out.
 
 - **Kept:** the view (Home, Compose, Question, a one-line box, Result, Steps,
-  Explain's questions, Answer, Error) with its selection and scroll, the draft
+  Explain's questions, Answer, Error, the template form, a template's boxes to fill in
+  and the text they made) with its selection and scroll, the draft
   and its cursor, the output type, the model, the explore toggle (dropped,
   with a note, if the pane is no longer local), and the run: the flow, the
   turns, the question rounds and their stack, a batch's questions still to
@@ -1074,12 +1181,23 @@ narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
   and the keys typed during the reopen are dropped, as there.
 - **Typed text is kept without ^Z (#2900).** Esc at Home, q, ^C, the popup
   closed or killed from outside, and a terminal that hangs up all keep, as ^Z
-  does, a draft no write or fix has had back, and the text of a one-line box
-  (an ask's question, an other answer, a correction). A call that failed, timed
-  out or was cancelled leaves its draft kept. The wrapper says
-  `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next
-  `prefix f` on the pane brings it back, the cursor at its end. To drop it, ^U
-  empties it, and the panel then closes with nothing kept. The file holds the
+  does, a draft no write or fix has had back, the text of a one-line box
+  (an ask's question, an other answer, a correction), and a changed template form.
+  A conversation with an answer in it is kept too (#2979), as each answer was a paid
+  call. What lies on top does not matter: a confirm, the basket list, a refused send, the
+  help or a window too small. The next panel opens on the typed line, the form or the draft,
+  and else on the answer or the question that came after it. Behind a draft that `c` made
+  from an answer is that answer, where `Esc` goes. A call that failed, timed
+  out or was cancelled leaves its draft kept. The wrapper names what is kept and how each
+  part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
+  `prefix f` on the pane brings it back, the cursor at its end. For a form it says
+  `template kept` and `Esc to the list drops it`, for a template with answers typed
+  `filled template kept` and the same, for an answer `conversation kept` and
+  `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
+  and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
+  the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
+  adds `, the call that was out dropped`. A panel that holds none of these closes with
+  nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
   it was written, as a ^Z state does.
 - **The captured command is kept**, as in a steps resume, so the wrapper's
@@ -1105,7 +1223,8 @@ narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
   than 24 h`), and the wrapper also deletes any older than a day. A hidden
   panel whose pane is gone is deleted the next time the panel opens on any
   pane of that server, which says `dropped a hidden panel whose pane is gone`
-  or counts them. A corrupt file is refused whole, with the reason in the same note.
+  or counts them. A corrupt file is refused whole, with the reason in the same note. What it
+  held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
 - **Too much to keep** (over 1 MiB): `^Z` says so and the panel stays open.
 
 **The state file.** The binary writes `$COCKPIT_ACTION.state` and no action
@@ -1128,18 +1247,26 @@ cockpit-tui panel %N --resume <state> --last hidden
 
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `view`, `busy_back` and `run`. Version 1, the
-steps resume, is unchanged and still read by `--last ok|failed:<why>`. Each
+`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Four more
+keys are there only when they say something: `asked`, when a write or a fix has had
+the draft back; `form`, the template form, when the view is one; `fill`, the
+template that is filled in, its file's text and the answers, when the view is its
+boxes or the text they made; and `compose_back`, the answer a draft was made from.
+Version 1, the steps resume, is unchanged and still read by
+`--last ok|failed:<why>`. Each
 reader refuses the other's version. The read has version 1's rules (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
 strict: one body line, the pane must be the one opened on, at most 24 h old
-and not more than a minute in the future, every key present and none unknown,
-every cursor on a character boundary of its text, the model and the type
+and not more than a minute in the future, every key present and none unknown, the model and the type
 known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
-requires (#936, #1886). Any failure opens a fresh panel with the reason in a warn
+requires (#936, #1886). A form is refused when the template's name or a place's name is not
+one that can be typed, when a place is not in the text, when a value is there twice, when it has more
+than 100 values, or when it is under another view. Answers are refused when they do not fit their
+template, when there is a run beside them, or under any view but the two that `fill` names.
+A cursor that is off its text is moved onto it, and costs nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 
 ## A send the wrapper refuses
@@ -1154,8 +1281,9 @@ most five lines. A longer one is cut with the view's usual sign. The text is not
   program in front, and for any other pane the same command and folder. Otherwise a new box
   replaces the old one. With a shell in front, a front tmux did not name, or a text of
   several lines for a program the confirm warns about (the same rule as a multi-line insert's
-  confirm), the first `y` only arms the box and a second `y` sends. A send anyway from the
-  steps comes back to the steps.
+  confirm), the first `y` only asks and a second `y` right after it sends. Any other key in
+  between calls it off, and the next `y` asks again. A send anyway from the steps comes
+  back to the steps.
 - `c` copies the text into a tmux buffer of its own name, and the box names it on its first
   line, for `prefix =`.
 - Esc and Enter go back to the view, the draft or the steps as they were.

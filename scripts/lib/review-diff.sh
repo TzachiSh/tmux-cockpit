@@ -471,7 +471,8 @@ next_base() {                 # <dir> <current-mode>
 # entry, as setup.c does, widens the walk, and so does a ceiling that matches nothing;
 # and GIT_DISCOVERY_ACROSS_FILESYSTEM's stop at a filesystem boundary is left out, so
 # the walk can find a .git git would not reach. tui/src/data/gitsafe.rs's git_entry_above
-# ports this walk for the info screen: change both together (#2660).
+# ports this walk for the info screen, the board, the branch popup and msg who: change both
+# together (#2660, #2662).
 git_entry_above() {           # <dir>
     local d up c raw lit=''
     local -a ceil=()
@@ -487,7 +488,7 @@ git_entry_above() {           # <dir>
         { [ -e "$d/.git" ] || [ -L "$d/.git" ]; } && return 0
         case $d in ''|/) return 1 ;; esac
         up=${d%/*}; up=${up:-/}
-        for c in "${ceil[@]}"; do
+        for c in ${ceil[@]+"${ceil[@]}"}; do
             [ -n "$c" ] && [ "${c%/}" = "${up%/}" ] && return 1
         done
         d=$up

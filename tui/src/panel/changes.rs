@@ -787,8 +787,7 @@ fn ci_branch(r: Ran) -> Result<Option<String>, Note> {
     match gitsafe::branch_said(said) {
         Ok(OnBranch::Named(b)) => Ok(Some(b)),
         Ok(OnBranch::Detached) => Ok(None),
-        // the top was read just before: a repo gone since is a read that failed
-        Ok(OnBranch::NoRepo) | Err(_) => Err(Note::BranchFailed),
+        Err(_) => Err(Note::BranchFailed),
     }
 }
 

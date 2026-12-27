@@ -2,7 +2,7 @@
 //! git root and the review base are ports of tmux-review's `git_root` and
 //! `review_base`, so the screen and `prefix r` name the same tree and base, and say a git
 //! read that failed where tmux-review does (#2572).
-use super::gitsafe::{Head, NotRun, PROBE_WAIT, SCAN_WAIT, git_entry_above, head, run_by, timed_out};
+use super::gitsafe::{Head, NotRun, PROBE_WAIT, SCAN_WAIT, head, in_no_repo, run_by, timed_out};
 use super::workdir::Source;
 use crate::pick::clean;
 use std::path::PathBuf;
@@ -63,6 +63,8 @@ pub struct Facts {
     pub msg: String,
     /// an agent pane: it has the `/btw` pointer, and a transcript to read
     pub agent: bool,
+    /// #2976: the agent is not Claude Code's ([`Pane::other`](super::Pane::other)): it has neither
+    pub other: bool,
     pub doing: Vec<Doing>,
     /// why `claude agents` could not say which transcript is the pane's (#2323)
     pub unlisted: Option<&'static str>,
@@ -88,7 +90,7 @@ pub enum GitRoot {
     /// the worktree's top, or the dir itself where git printed nothing, as the shell's
     /// `${root:-$dir}`
     Root(String),
-    /// git's 128 with no `.git` on the walk up (gitsafe's `git_entry_above`): in no repo
+    /// git's 128 with no `.git` on the walk up (gitsafe's `in_no_repo`)
     NotRepo,
     /// any other end: another exit, a signal, a git that never started, or a 128 with a `.git`
     /// above, a repo git refuses or cannot read
@@ -119,7 +121,7 @@ pub fn git_root(dir: &str) -> Result<GitRoot, NotRun> {
             let out = out.trim_end_matches('\n');
             GitRoot::Root(if out.is_empty() { dir.to_string() } else { out.to_string() })
         }
-        Some(128) if !git_entry_above(dir) => GitRoot::NotRepo,
+        code if in_no_repo(dir, code) => GitRoot::NotRepo,
         _ => GitRoot::CannotTell,
     })
 }
@@ -389,12 +391,20 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         label: super::label_of(f[0]).ok(),
         ..Default::default()
     };
+    // #2976: what a claude's hooks left is not the other agent's in front: the row has what is
+    if let Ok(Some((p, _))) = &row
+        && p.other
+    {
+        x.other = true;
+        (x.state, x.msg) = (p.state.as_str().into(), clean(&p.msg));
+        (x.sid, x.title) = (clean(&p.sess), String::new());
+    }
     if !f[4].is_empty() {
         x.dir = Some(clean(f[4]));
         x.dir_missing = !std::path::Path::new(f[4]).is_dir();
     }
     // `file` can ask `claude agents`: only an agent pane has a transcript to find
-    let tr = if x.agent {
+    let tr = if x.agent && !x.other {
         super::transcript::file(&x.id, f[3]).unwrap_or_else(|why| {
             x.unlisted = Some(why);
             None

@@ -352,7 +352,7 @@ unset TMUX_COCKPIT_DIR
 unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME
 unset COCKPIT_LOG VISUAL EDITOR
 # Switches: each changes what a script does, and so a row's verdict.
-unset COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
+unset COCKPIT_READONLY COCKPIT_PANEL_NOTES COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
 unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR
 # The tmux the board runs. A board a block starts without its own value would send its
 # commands, set-option among them, to whatever the caller's names: "tmux -L work" is a
@@ -1843,7 +1843,8 @@ for wc_c in "exec $(tq "$WCD/wrap-env")" "exec $(tq "$WCD/codex")" "exec $wc_stu
 done
 wc_n=0
 for wc_p in $("$TMUX_REAL" -L "$WCS" list-panes -t s: -F '#{pane_id}'); do
-    "$TMUX_REAL" -L "$WCS" set-option -p -t "$wc_p" @cockpit_session "21690000-0000-4000-8000-00000000000$wc_n"
+    "$TMUX_REAL" -L "$WCS" set-option -p -t "$wc_p" @cockpit_session "21690000-0000-4000-8000-00000000000$wc_n" \; \
+        set-option -p -t "$wc_p" @cockpit_cwd "$WCD/w" \; set-option -p -t "$wc_p" @panestate done
     wc_n=$((wc_n + 1))
 done
 # Pane 6 runs claude by an alias, pane 7 by env with CLAUDE_CONFIG_DIR among its variables, pane 8
@@ -1910,7 +1911,8 @@ echo "== a sweep ends the state of a pane whose claude is gone (#2711) =="
 # stat cannot be read for another reason than a gone pid, a pane with no mark, and a pane that
 # runs an agent under a dead mark, keep their state: the mark outlives a claude that exits clean.
 # The proc root is a fake one, where 4343's stat is a folder (EISDIR). Panes a to d run sleep, no
-# agent, and e a stand-in claude, a bash named claude by its argv[0].
+# agent, and e a stand-in claude, a bash named claude by its argv[0]. Then b's own process, no claude
+# above it, sends done over the needs-input of a gone claude, which ends with its question (#2976).
 if need_tmux "gone sweep"; then :; else
 GN="cockpit-gone-$$"; SOCKS="$SOCKS $GN"; GND=$(mktmpd)
 mkdir -p "$GND/proc/4242" "$GND/proc/4343/stat" "$GND/s" "$GND/t"
@@ -1936,10 +1938,16 @@ for s in a b c d e; do mkdir -p "$GND/proc/$(gn display -p -t "$s:" '#{pane_pid}
 gn set -p -t a: @cockpit_claude_pid 4242:9 \; set -p -t b: @cockpit_claude_pid 4242:777 \
     \; set -p -t d: @cockpit_claude_pid 4343:9 \; set -p -t e: @cockpit_claude_pid 4242:9 \
     \; set -p -t a: @cockpit_review_queued "$GNQ" \; set-buffer -b "$GNQ" review >/dev/null 2>&1
+gn_done() {
+    gn set -p -t b: @cockpit_claude_pid "$(gn display -p -t b: '#{pane_pid}'):1" \; \
+        set -p -t b: @panestate_msg 'may I?' >/dev/null 2>&1
+    gn run-shell -t b: "TMUX_PANE=#{pane_id} $(tq "$COCKPIT_TUI_BIN") state done #{pane_id}"
+    gn display -p -t b: '#{@panestate},#{@panestate_msg},#{@cockpit_claude_pid}'
+}
 is "#2711: a sweep ends the state of a pane that runs no agent and whose mark names another start" \
-    "rc=0||||0|1" "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
+    "rc=0||||0|1|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
         gn display -p -t a: '#{@cockpit_claude_pid}')|$(gn list-buffers -F '#{buffer_name}')|$(
-        gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)"
+        gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)|$(gn_done)"
 gn kill-server >/dev/null 2>&1
 fi
 
@@ -3341,7 +3349,7 @@ kb_open() {                   # <pane> <action-dir> -> KBW, a board on that pane
     KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
         "env COCKPIT_READONLY=1 XDG_STATE_HOME=$(tq "$KBD/state") COCKPIT_ACTION=$(tq "$2/act") \
 $(tq "$COCKPIT_TUI_BIN") board --select $1")
-    until_cap "$KB" "$KBW" '*board · 2 agents*'
+    until_cap "$KB" "$KBW" '*board · [23] agents*'
 }
 kb_cap() { "$TMUX_REAL" -L "$KB" capture-pane -p -J -t "$KBW" 2>/dev/null; }
 kb_gone() {                   # <pane>
@@ -3362,6 +3370,62 @@ is "y writes kill %N" "kill ${KBP[0]}" "$(cat "$KA/act" 2>/dev/null)"
 KBW0=$("$TMUX_REAL" -L "$KB" display -p -t "${KBP[0]}" '#{window_id}')
 is "and the pane and its window id, not the shared name, as .expect, 0600" "${KBP[0]} $KBW0 600" \
     "$(cat "$KA/act.expect" 2>/dev/null) $(stat -c %a "$KA/act.expect" 2>/dev/null)"
+# #2978: a kill ends the agents stopped behind the one in front too, so the question names them,
+# reads them again at the yes, and the sessions popup counts them. Each agent is a copy of bash.
+cp /bin/bash "$KBD/claude"; cp /bin/bash "$KBD/codex"; echo 'sleep 3600; :' > "$KBD/hold"
+"$TMUX_REAL" -L "$KB" set -g @cockpit_agents_glob '|claude|codex|'
+KBS=$("$TMUX_REAL" -L "$KB" new-session -d -P -F '#{pane_id}' -s two -x 100 -y 30 -c "$KBD" \
+    "PS1='P> ' exec bash --norc -i")
+kbs_run() {                   # <name>: starts it in KBS's shell and waits until it is in front
+    "$TMUX_REAL" -L "$KB" send-keys -t "$KBS" "./$1 hold" Enter
+    until_out "$1" "$TMUX_REAL" -L "$KB" display -p -t "$KBS" '#{pane_current_command}'
+}
+kbs_stop() {                  # ^Z, and waits for the shell
+    "$TMUX_REAL" -L "$KB" send-keys -t "$KBS" C-z
+    until_out bash "$TMUX_REAL" -L "$KB" display -p -t "$KBS" '#{pane_current_command}'
+}
+until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kbs_run claude
+"$TMUX_REAL" -L "$KB" set -p -t "$KBS" @panestate running \; \
+    set -p -t "$KBS" @cockpit_title w
+KA=$(mktmpd)
+KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
+    "COCKPIT_ACTION=$(tq "$KA/act") $(tq "$COCKPIT_TUI_BIN") sessions")
+until_cap "$KB" "$KBW" '*session>*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" -l two
+until_cap "$KB" "$KBW" '*session> two*'; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" C-x
+is "the sessions popup counts the agent stopped behind another one" 0 \
+    "$(until_cap "$KB" "$KBW" '*kill two? 2 agents, 1 stopped*'; echo $?)"
+"$TMUX_REAL" -L "$KB" kill-pane -t "$KBW"
+KA=$(mktmpd); kb_open "$KBS" "$KA"; "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" x
+is "x names the agent stopped behind the one in front" 0 \
+    "$(until_cap "$KB" "$KBW" '*, and codex, stopped behind it?*'; echo $?)"
+kbs_stop
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
+is "a yes to a question that is no longer true asks again and kills nothing" "0 no" \
+    "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*in its shell: *'; echo $?) \
+$([ -e "$KA/act" ] && echo yes || echo no)"
+# The menu's Kill pane, asked on a client, by a binary under a folder holding = and a quote.
+KBO="cockpit-kbo-$$"; SOCKS="$SOCKS $KBO"; mkdir "$KBD/p=q 'r'"
+ln -s "$COCKPIT_TUI_BIN" "$KBD/p=q 'r'/cockpit-tui"
+"$TMUX_REAL" -L "$KB" set -g @cockpit_tui_cmd "$(tq "$KBD/p=q 'r'/cockpit-tui")"
+KBX=$("$TMUX_REAL" -L "$KB" split-window -d -P -F '#{pane_id}' -t "$KBS" 'exec sleep 3600')
+"$TMUX_REAL" -L "$KBO" -f /dev/null new-session -d -s o -x 100 -y 30 \
+    "TERM=xterm-256color exec $TMUX_REAL -L $KB attach -t two" >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}'
+"$TMUX_REAL" -L "$KB" run-shell -b "#{@cockpit_tui_cmd} kill-menu pane '$KBS' \
+'$("$TMUX_REAL" -L "$KB" list-clients -F '#{client_name}')'"
+until_cap "$KBO" o '*Kill pane 0, and 2 agents in its shell: *(y/n)*' ||
+    bad "the menu's question names the stopped agents" "Kill pane 0, and 2 agents" \
+        "$("$TMUX_REAL" -L "$KBO" capture-pane -p -t o)"
+"$TMUX_REAL" -L "$KB" send-keys -t "$KBS" fg Enter
+until_out claude "$TMUX_REAL" -L "$KB" display -p -t "$KBS" '#{pane_current_command}'
+"$TMUX_REAL" -L "$KBO" send-keys -t o y
+is "the menu asks again when another agent is in front by its y" 0 \
+    "$(until_cap "$KBO" o '*This changed: Kill pane 0 · claude, and codex, stopped behind it? (y/n)*'; echo $?)"
+"$TMUX_REAL" -L "$KB" select-pane -t "$KBX"
+"$TMUX_REAL" -L "$KBO" send-keys -t o y
+is "and a second y kills the pane it was opened on, not the current one" "0 $KBX" \
+    "$(kb_gone "$KBS"; echo $?) $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}')"
+"$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
 echo "== R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671) =="
@@ -3901,8 +3965,8 @@ until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_cu
 # would restart it: a mark of 1, as a key pressed after a check made before that call, or a
 # @panestate running, as a prompt sent then. Each pane keeps its process, and the log's last line
 # says why.
-# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7,
-# running ASW_CMD when set, else aswpane
+# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7, running ASW_CMD when
+# set, else aswpane. For `0 own` the hooks and the mark name the pane's own claude (#2983).
 asw_mark() {
     "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; ${ASW_CMD:-$aswpane}" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
@@ -3913,6 +3977,12 @@ asw_mark() {
     else "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_draft "$1" >/dev/null 2>&1; fi
     until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
         >/dev/null
+    [ "$1" = '0 own' ] || return 0
+    local p
+    p=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+    p=$p:$(cut -d' ' -f22 "/proc/$p/stat" 2>/dev/null)
+    "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @cockpit_claude_pid "$p" \; \
+        set -p -t "$aswp" @cockpit_draft "0 $p" >/dev/null 2>&1
 }
 # kept| when the pane runs the process whose pid is $1, else restarted|
 asw_kept() {
@@ -3979,6 +4049,20 @@ aswcut="$aswh/.claude/projects/-w/s1.jsonl"
 is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how to restart it anyway" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
     "$(asw_hand '1 7:7')"
+# #2986: m's question is open while the pane is restarted elsewhere, and then answered y: the board
+# hands over the claude of its question, whose pane process was 1
+asw_mark '1 7:7'
+aswn=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswp" '#{pane_pid}' 2>/dev/null)
+aswo=$(HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$aswp" --seen '3:1//' --yes 2>&1 >/dev/null)
+is "#2986: a yes to m's question leaves a claude that came after the question" \
+    "kept|cockpit-tui: accounts: $aswp runs another claude than when it was read: nothing changed" \
+    "$(asw_kept "$aswn")$aswo"
+# #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
+# SessionEnd ran. 7:7 is no process of the pane, whose own claude never wrote a mark.
+is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: its draft mark or its state is from another claude than the one in front, so nobody can tell whether it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
+    "$(asw_hand '0 7:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
 # run-shell so: takes it, exits 0 and starts nothing. The pane idle on 3 is still restarted, by one
@@ -3990,7 +4074,7 @@ printf '%s\n' '#!/bin/sh' "echo start >> $(tq "$aswd/starts")" \
     "export COCKPIT_CLAUDE=$(tq "$aswd/zzclaude") COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")" \
     "exec $(tq "$DIR/scripts/agent-state") \"\$@\"" > "$aswd/state-cmd"
 chmod +x "$aswd/lose-tmux" "$aswd/state-cmd"
-asw_mark '0 7:7'
+asw_mark '0 own'
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
     set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
     set -g @cockpit_state_cmd "$(tq "$aswd/state-cmd")" >/dev/null 2>&1
@@ -4007,7 +4091,7 @@ is "#2952: an account's closing switch whose first start tmux loses still restar
         ls "$aswd/state/tmux-cockpit/accounts" | grep -F .due || echo none) kept"
 # #2955: the same at a turn's end. Account 3 stays closed, and a turn of the pane's claude on 3 ends
 # with the Stop hook, whose first run-shell the stub loses.
-asw_mark '0 7:7'
+asw_mark '0 own'
 "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_bill \; \
     set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
     set -p -t "$aswp" @panestate running >/dev/null 2>&1
@@ -4110,9 +4194,9 @@ is "it writes the next open account and its token file into the pane's bill opti
 "$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @panestate \; \
     set -p -t "$amsp" @cockpit_draft "1 $(ams_proc)" >/dev/null 2>&1
 # #2671: the real board asks before a restart from the switch's own first pick. The pane, on its
-# login main again with no state from its hooks, would go on to 2: with 2's setup-token file in
-# place the mod moves it, so m asks nothing and the board exits with switch %N; with the file moved
-# away the pick is a restart, so m shows the owner's question. The file comes back after.
+# login main again with no state from its hooks, would go on to 2: with its loaded mark the mod
+# moves it, so m asks nothing and the board exits with switch %N; where the pick is a restart, m
+# shows the owner's question.
 "$TMUX_REAL" -L "$AMS" set -pu -t "$amsp" @cockpit_bill \; set -pu -t "$amsp" @cockpit_bill_file \; \
     set -pu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
 ams_board() {                 # <action-dir> -> amsbw, a board on the pane
@@ -4135,25 +4219,47 @@ ams_board "$amsa" || bad "the board opens on the pane" "board · 1 agent" "$("$T
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "m on a claude with no state that the mod would move asks nothing and writes switch %N (#2671)" \
     "switch $amsp" "$(cat "$amsa/act" 2>/dev/null)"
-mv "$amstok" "$amstok.away"
-# #2673: the pick is a restart, and its draft mark still reads 1, so the question names both
+# #2673: the pick is a restart, for each of its causes: a guard that holds the mod off (held), then
+# no loaded mark (#2985). The draft mark still reads 1, so the question names both. The second board
+# stays open for the y below.
 amsb=$(mktmpd)
-ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
-"$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
-if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
-    ok "#2673: m on a restart whose draft mark reads 1 names the unsent or queued text and the background command"
-else
-    bad "#2673: m on a restart whose draft mark reads 1 names the unsent or queued text and the background command" \
-        "Unsent or queued text may be lost, and Claude would lose" \
-        "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
-fi
+for amsk in held none; do
+    if [ "$amsk" = held ]; then "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_mod held >/dev/null 2>&1
+    else "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" \; set -pu -t "$amsp" @cockpit_bill_mod >/dev/null 2>&1; fi
+    ams_board "$amsb" || bad "the board opens on the pane" "board · 1 agent" "$("$TMUX_REAL" -L "$AMS" capture-pane -p -t "$amsbw" 2>/dev/null)"
+    "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" m
+    if until_cap "$AMS" "$amsbw" '*Unsent or queued text may be lost, and Claude would lose*'; then
+        ok "#2673: m on a restart (mod mark: $amsk) whose draft mark reads 1 names the unsent or queued text and the background command"
+    else
+        bad "#2673: m on a restart (mod mark: $amsk) whose draft mark reads 1 names the unsent or queued text and the background command" \
+            "Unsent or queued text may be lost, and Claude would lose" \
+            "$("$TMUX_REAL" -L "$AMS" capture-pane -p -J -t "$amsbw" 2>/dev/null)"
+    fi
+done
 # y writes the switch and, as .yes, what the question covers (#2673), 0600 as .expect is
 "$TMUX_REAL" -L "$AMS" send-keys -t "$amsbw" y
 ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "#2673: y on that question writes the switch and .yes text background, 0600" \
     "switch $amsp|text background|600" \
     "$(cat "$amsb/act" 2>/dev/null)|$(cat "$amsb/act.yes" 2>/dev/null)|$(stat -c %a "$amsb/act.yes" 2>/dev/null)"
-mv "$amstok.away" "$amstok"
+# #2984: a launcher that is itself named claude, as Volta's is, waits for the claude it started. The
+# hooks and the mod name that inner one, so the switch goes through the mod and ends nothing.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" "exec -a claude $(tq "$amsd/bin/claude") -c \
+    'import subprocess, sys; subprocess.run([sys.argv[1], \"-c\", \"import time; time.sleep(14400)\"])' $(tq "$amsd/bin/claude")" \; \
+    set -pu -t "$amsp" @cockpit_bill \; set -pu -t "$amsp" @cockpit_bill_file \; \
+    set -pu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+amspid=$(ams_pid); amsi=
+for i in $(seq 1 "$POLLS"); do
+    amsi=$(pgrep -P "$amspid" -x claude) && break
+    sleep 0.1
+done
+ams_done "loaded $amsi:$(cut -d' ' -f22 "/proc/$amsi/stat" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_claude_pid "${amsm#loaded }" \; \
+    set -p -t "$amsp" @cockpit_draft "0 ${amsm#loaded }" >/dev/null 2>&1
+amso=$(ams_run "$amsp")
+is "#2984: a switch of a claude behind a launcher named claude goes through the mod" \
+    "$amspid|2|cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_pid)|$(ams_bill | cut -d'|' -f1)|$amso"
 rm -f "$amsd/auth.out"
 end_block "$amsd" -L "$AMS"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone
@@ -4498,7 +4604,7 @@ if [ "\$1" = label ]; then
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
 printf '%s\n' "\$*" >> "$KD/bargv"
-[ "\${5:-}" = "" ] || cat "\$5" >> "$KD/bargv"
+[ "\${5:-}" = "" ] || printf '%s %s\n' "\$4" "\$(cat "\$5")" >> "$KD/bargv"
 if [ -e "$KD/once" ]; then
     # a second trip in the same wrapper, with no .expect of its own
     [ -e "$KD/line2" ] && [ ! -e "$KD/twice" ] || exit 0
@@ -4532,12 +4638,12 @@ ${KV_TERM:+TMPDIR=$(tq "$KD/tmp") }COCKPIT_TUI_BIN=$(tq "$KD/bin") \
 XDG_STATE_HOME=$(tq "$KD/state") COCKPIT_LOG=$(tq "$KD/tui.log") \
 $(tq "$KD/p/scripts/cockpit-board"); echo x > $(tq "$KD/done")"
     until_file "$KD/done" 'x'
-    # the second run's argv is `board --select %N --note <file>` and then the note
+    # the second run's argv is `board --select %N --said|--failed <file>`: that flag and the note
     sed -n '3,$p' "$KD/bargv"
 }
 
 V=$(kv_win vic-one); VW=$(kv_id "$V")
-KVNOTE="✓ cockpit: killed lbl${V#%}"
+KVNOTE="--said ✓ cockpit: killed lbl${V#%}"
 is "kill %N with the shown pane and window ids kills the pane; the ✓ note names its label" \
     "$KVNOTE" "$(kv_run "kill $V" "$V $VW")"
 
@@ -4548,10 +4654,10 @@ A=$(kv_win claude); AW=$(kv_id "$A")
 B=$(kv_win claude)
 "$TMUX_REAL" -L "$KV" join-pane -d -s "$A" -t "$B"
 case "$(kv_run "kill $A" "$A $AW")" in
-    "✕ cockpit: not killed: lbl${A#%} is not in the window you confirmed") \
+    "--failed cockpit: not killed: lbl${A#%} is not in the window you confirmed") \
             ok "a pane moved into a window of the same name is refused, naming it by its label" ;;
     *) bad "a pane moved into a window of the same name is refused, naming it by its label" \
-            "✕ cockpit: not killed: lbl${A#%} is not in the window you confirmed" \
+            "--failed cockpit: not killed: lbl${A#%} is not in the window you confirmed" \
             "$(sed -n '3,$p' "$KD/bargv")" ;;
     esac
 
@@ -4589,7 +4695,7 @@ for kvc in none empty link; do
         link) kvn=$(KV_LINK=1 kv_run "kill $V" "$V $VW") ;;
     esac
     case "$kvn" in
-        '✕ cockpit: not killed: the board named no window to confirm') kvr="$kvr $kvc:$(kv_alive "$V")" ;;
+        '--failed cockpit: not killed: the board named no window to confirm') kvr="$kvr $kvc:$(kv_alive "$V")" ;;
         *) kvr="$kvr $kvc:[$kvn]:$(kv_alive "$V")" ;;
     esac
 done

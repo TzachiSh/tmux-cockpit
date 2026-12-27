@@ -38,7 +38,8 @@ happening.
   branch, and then the path, get only the room it leaves.
 - **Other panes show their state glyph and title, dimmed,** after the pane's
   name when it has one.
-- **Kill pane and Close window are menu rows,** each with a confirm.
+- **Kill pane and Close window are menu rows,** each with a confirm that names every
+  agent it ends ([The menu](pickers-and-menus.md#prefix--a-the-menu)).
 
 The layout is the same on every device. A touch client
 (`@cockpit_touch on`, or unset and under 100 columns) adds:

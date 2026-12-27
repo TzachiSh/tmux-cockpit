@@ -9,16 +9,41 @@ type Matcher = fn(&str, usize) -> Option<(usize, usize)>;
 
 /// One pass per pattern, in order, like successive `re.subn` calls: a later
 /// pattern sees the earlier markers, which is why `sk-ant-` goes before `sk-`.
-const PASSES: [Matcher; 9] = [pem, sk_ant, sk, github, akia, jwt, slack, coder, key_value];
+/// Each has its secret's kind in words, for a warning that must not show the secret.
+const PASSES: [(&str, Matcher); 9] = [
+    ("a private key", pem),
+    ("an Anthropic key", sk_ant),
+    ("an API key", sk),
+    ("a GitHub token", github),
+    ("an AWS key id", akia),
+    ("a JWT", jwt),
+    ("a Slack token", slack),
+    ("a Coder token", coder),
+    ("a value named as a password or token", key_value),
+];
 
 /// The text with every secret replaced, and how many were.
 pub fn redact(text: &str) -> (String, usize) {
     let mut n = 0;
     let mut s = text.to_string();
-    for m in PASSES {
+    for (_, m) in PASSES {
         s = pass(&s, &mut n, m);
     }
     (s, n)
+}
+
+/// The kind of each secret [`redact`] would hide in `text`, in words.
+pub fn kinds(text: &str) -> Vec<&'static str> {
+    let mut s = text.to_string();
+    let mut found = vec![];
+    for (kind, m) in PASSES {
+        let mut n = 0;
+        s = pass(&s, &mut n, m);
+        if n > 0 {
+            found.push(kind);
+        }
+    }
+    found
 }
 
 /// [`redact`] for text from outside the code (#936): the raw text, then the text

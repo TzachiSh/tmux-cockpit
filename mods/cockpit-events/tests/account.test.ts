@@ -35,6 +35,8 @@ const STALE = 'agent-state token-kept: cockpit-tui is older than the plugin: run
 type Answer = { status: number }
 type World = {
   bill?: string // the pane's @cockpit_bill
+  loaded?: string // its @cockpit_bill_mod, this claude's own when absent
+  front?: string // its @cockpit_claude_pid, the claude the hooks last named, this one when absent
   // #2774: the pane's @cockpit_bill at each read in turn, null for a read tmux fails, then bill's
   bills?: (string | null)[]
   quiet?: boolean // CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set
@@ -96,7 +98,8 @@ function world($: Engine, on: On, w: World = {}) {
       if (w.tmux === 'fail') return { ...RUN, exitCode: 1, stderr: `can't find pane: ${pane}\n` }
       const b = w.bills?.shift()
       if (b === null) return { ...RUN, exitCode: 1, stderr: `can't find pane: ${pane}\n` }
-      return { ...RUN, stdout: `${b ?? w.bill ?? '2'}${US}${FILE}\n` }
+      const marks = [w.loaded ?? 'loaded 4242:1', w.front ?? '4242:1']
+      return { ...RUN, stdout: [b ?? w.bill ?? '2', FILE, ...marks].join(US) + '\n' }
     }
     if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'token-kept') {
       kept.push(args)
@@ -279,7 +282,7 @@ test('a hookEnv that rejects runs no loaded write, and the turn end says why onc
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane}.`, to: 'transcript' },
     ])
   })
 
@@ -425,6 +428,35 @@ test('a held pane is loaded again at its next engine request, and its turn end m
     expect(w.told).toEqual([w.mark('held'), w.mark('loaded')])
   })
 
+// #2969: two claudes in one shell share the pane's one mark, and a prompt in the other one drops it.
+test('a loaded mark that was lost is written again at a model request, by the claude the hooks named alone',
+  async ($, on) => {
+    const w = world($, on, { bill: '' })
+    await w.ask()
+    await settle()
+    w.w.loaded = 'loaded 99:1'
+    w.w.front = '99:1'
+    await w.ask()
+    await settle()
+    expect(w.told).toEqual([w.mark('loaded')])
+    w.w.front = '4242:1'
+    w.w.state = 'fail'
+    expect(await w.ask()).toEqual({ status: 200 })
+    await settle()
+    w.w.state = undefined
+    await w.ask()
+    await settle()
+    // the other one was closed: its SessionEnd left no mark and no name
+    w.w.loaded = ''
+    w.w.front = ''
+    await w.ask()
+    await settle()
+    w.w.loaded = 'loaded 4242:1'
+    await w.ask()
+    await w.turn()
+    expect(w.told).toEqual(Array(4).fill(w.mark('loaded')))
+  })
+
 test('a session start forgets the engine requests before it', async ($, on) => {
   const w = world($, on, { bill: '' })
   await w.ask()
@@ -450,7 +482,7 @@ test('a session start with no TMUX_PANE writes no mark, and says so in the debug
   })
 
 // The request's own try is quiet: only a turn end's retry that fails too is said on the
-// transcript, with the restart the pane gets at its next switch (#2331).
+// transcript, with the restart the pane gets at a switch by hand (#2331).
 test('a loaded write that fails is tried once more at the turn end, and that failure is said once, naming the restart',
   async ($, on) => {
     const w = world($, on, { state: 'fail', bill: '' })
@@ -462,7 +494,7 @@ test('a loaded write that fails is tried once more at the turn end, and that fai
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane} until a model request writes it.`, to: 'transcript' },
     ])
   })
 
@@ -494,7 +526,7 @@ test('a loaded mark that keeps failing is tried twice a session, said on the tra
     await session()
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
-    const retry = `${text}. So ${w.pane} restarts on its next switch.`
+    const retry = `${text}. So m restarts ${w.pane} until a model request writes it.`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
       { text: retry, to: 'transcript' },
@@ -530,7 +562,7 @@ test('a loaded write that hangs holds up no engine request, and the turn end wai
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane} until a model request writes it.`, to: 'transcript' },
     ])
   })
 
@@ -578,7 +610,7 @@ test('a mark whose line redact rejects is said with a fixed line, and no stderr'
     const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: its why could not be masked`
     expect(w.logs).toEqual([
       { text, to: 'debug' },
-      { text: `${text}. So ${w.pane} restarts on its next switch.`, to: 'transcript' },
+      { text: `${text}. So m restarts ${w.pane} until a model request writes it.`, to: 'transcript' },
     ])
   })
 
