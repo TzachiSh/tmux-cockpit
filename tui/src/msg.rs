@@ -757,12 +757,15 @@ fn list(w: &dyn World, me: &str, launcher: &str, out: &mut dyn Write) -> Result<
 /// names no process are not, so their note says nothing of the process. The session plugin plans
 /// it (hook/plugins/session.rs), and the dispatcher makes it once the writes are in. #2671:
 /// `by_cockpit` when that new process runs in a pane `cockpit-tui resume restart` marked
-/// `@cockpit_restarted`.
+/// `@cockpit_restarted`. `mail` is whether it lists the unread mail, as a resume's and a /clear's
+/// does. #3064: `named` is the pane's name, none for a `claude -p`, which names no pane.
 #[derive(Debug, PartialEq)]
 pub struct Note {
     pub me: String,
     pub new_process: bool,
     pub by_cockpit: bool,
+    pub mail: bool,
+    pub named: Option<crate::name::Named>,
 }
 
 /// What the start note of a new claude process says of it (#2672).
@@ -783,15 +786,19 @@ const SENDERS_MAX: usize = 3;
 /// SessionStart's `additionalContext`. A new claude process's gives the time, that a new process runs
 /// the session and that the earlier one's background shells and sub-agents are not running in it,
 /// then for one `resume restart` started that cockpit restarted it ([`RESTARTED_BY`], #2671),
-/// then the unread mail ([`waiting`]). Any other note is the time and the mail, and there is none with
-/// nothing unread. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
+/// then the unread mail ([`waiting`]). Any other note is the time and the mail. Last comes the
+/// pane's name and how to set one ([`Named::words`](crate::name::Named::words), #3064). A note with
+/// none of these is not made. The mail is [`unread_mail`]'s, list's walk and read rule, so the note counts what
 /// list shows. `launcher` is COCKPIT_MSG, the cockpit-msg agent-state exports. With none, or on any
 /// refusal of the mail's, the second part is the refusal, and the note says the process sentences
 /// alone, when it has them, as they need no mail.
 pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Option<Value>, Result<(), String>) {
-    let mail = launcher
-        .ok_or_else(|| "COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg".to_string())
-        .and_then(|l| unread_mail(&Os, &note.me, l).map_err(|why| format!("the session's start note cannot list the mail: {why}")));
+    let launcher = launcher.ok_or_else(|| "COCKPIT_MSG is not set, so the session's start note cannot name cockpit-msg".to_string());
+    let mail = match &launcher {
+        Err(why) => Err(why.clone()),
+        Ok(_) if !note.mail => Ok(Default::default()),
+        Ok(l) => unread_mail(&Os, &note.me, l).map_err(|why| format!("the session's start note cannot list the mail: {why}")),
+    };
     let mut text = format!("Cockpit, {}:", crate::panel::changes::utc(now));
     let mut said = false;
     if note.new_process {
@@ -810,6 +817,13 @@ pub(crate) fn start_note(note: &Note, now: u64, launcher: Option<&str>) -> (Opti
             said = true;
         }
     });
+    if let Some(named) = &note.named
+        && let Ok(cmd) = launcher.and_then(|l| launcher_word(&Os, l))
+    {
+        text.push(' ');
+        text.push_str(&named.words(&cmd));
+        said = true;
+    }
     let line = said.then(|| json!({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}));
     (line, listed)
 }

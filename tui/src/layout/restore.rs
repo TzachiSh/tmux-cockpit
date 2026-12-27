@@ -32,6 +32,8 @@ pub(super) struct PanePlan {
     /// `folder`.
     pub cwd: Option<String>,
     pub role: String,
+    /// An agent set `role`. A save from before #3064 does not say, and its name is the user's.
+    pub role_agent: bool,
     pub run: Run,
     pub fate: PaneFate,
     /// True once [`pane_fate`] chose your home folder for it, no folder being saved (#2689).
@@ -235,7 +237,7 @@ fn pane_fate(
     let fail = |why: String| Ok(PaneFate::Fail(why));
     let role_held_by = live
         .iter()
-        .find(|l| !p.role.is_empty() && l.role == p.role)
+        .find(|l| !p.role.is_empty() && crate::name::same(&l.role) == crate::name::same(&p.role))
         .map(|l| place(&l.session, l.window, l.pane));
     let mut running = None;
     if let Run::Claude { id, flags, .. } = &p.run {
@@ -1042,7 +1044,13 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         }
         // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
         let role = crate::branch::semi_esc(p.role.clone());
-        if let Err(e) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
+        let mut args = ["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from).to_vec();
+        if p.role_agent {
+            // #3064: first, as a name with no mark is the user's
+            let by = ["set", "-pq", "-t", &id, crate::name::BY, crate::name::KEPT, ";"].map(String::from);
+            args.splice(0..0, by);
+        }
+        if let Err(e) = write(w, &args) {
             // the late line names the role and the pane too, as the refused one does
             let role = quoted(&p.role);
             win.notes.push(e.named_as(&format!("role {role} on {id}"), |s| {
@@ -1583,6 +1591,7 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
         // #2689: "" names no folder, so it is none saved, as `null` is
         cwd: text(&p["cwd"]).filter(|c| !c.is_empty()),
         role: text(&p["role"])?,
+        role_agent: p["role_agent"] == true,
         run,
         fate: PaneFate::There { missing: None },
         home: false,

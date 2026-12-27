@@ -622,11 +622,24 @@ pub fn ended_unset(pane: &str) -> String {
         + &held_unset(pane)
 }
 
+/// #3064: the test and the body that take an agent's name off `pane` with the claude that ends: only
+/// while the mark ([`BY`](crate::name::BY)) names the pane's claude, so a name the user typed stays, and
+/// so does one a restart kept for the claude it resumes. It goes ahead of `@cockpit_claude_pid`'s unset.
+fn role_drop(pane: &str) -> (String, String) {
+    let by = crate::name::BY;
+    (
+        format!("#{{&&:#{{{by}}},#{{==:#{{{by}}},#{{@cockpit_claude_pid}}}}}}"),
+        crate::data::twice_q(pane, &[(crate::data::ROLE, None), (by, None)]).join(" "),
+    )
+}
+
 /// The clauses that end the state of a pane whose claude is gone ([`Req::Gone`], [`Req::Left`]):
-/// off's, an ended session's, and its name.
+/// off's, an ended session's, its name, and the claude's.
 fn named_unset(pane: &str) -> String {
+    let (when, drop) = role_drop(pane);
+    let role = format!(" ; if -F -t {pane} '{when}' {{ {drop} }}");
     let named = ["@cockpit_claude_pid", "@cockpit_agent_cmd"].map(|o| format!(" ; set-option -pqu -t {pane} {o}"));
-    off_unset(pane) + &ended_unset(pane) + &named.concat()
+    off_unset(pane) + &ended_unset(pane) + &role + &named.concat()
 }
 
 /// The clauses that unset [`HELD`] inside a guarded body: off's and gone's ([`ended_unset`]) and
@@ -671,6 +684,8 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
             .to_vec()
         }
     };
+    let (when, drop) = role_drop(pane);
+    c.extend(["if-shell", "-F", "-t", pane, &when, &drop, ";"].map(String::from));
     for o in ["@cockpit_cwd", "@cockpit_dir_before", "@cockpit_claude_pid", "@cockpit_agent_cmd"]
         .into_iter()
         .chain(crate::data::MOD_RECORD)

@@ -2547,6 +2547,9 @@ const FIELDS: &str = concat!(
     // #3009: AgentCmd the command tmux named the pane by when a claude's hooks wrote what it holds.
     // Last, so no reader of Subs to ClaudePid moves.
     concat!("\u{1f}", clean_option!("@cockpit_agent_cmd")),
+    // #3064: RoleBy, 1 when an agent set Role ([`crate::name::BY`]), for a layout save. Last, so no
+    // reader of Subs to AgentCmd moves.
+    "\u{1f}#{?#{@cockpit_role_by},1,}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2603,6 +2606,7 @@ pub enum Field {
     Spent,
     ClaudePid,
     AgentCmd,
+    RoleBy,
 }
 
 impl Field {
@@ -2612,7 +2616,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::AgentCmd.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::RoleBy.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
@@ -3264,6 +3268,8 @@ pub struct LayoutPane {
     pub cfg: Option<String>,
     /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
     pub role: String,
+    /// #3064: an agent set `role`, not the user
+    pub role_agent: bool,
     /// `@cockpit_resume_dir`, the folder the session started in (Field::ResumeDir); `None` when
     /// unset
     pub resume_dir: Option<String>,
@@ -3400,6 +3406,7 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         apart,
         cfg,
         role: role_of(f),
+        role_agent: !f[Field::RoleBy.i()].is_empty(),
         resume_dir: (!f[Field::ResumeDir.i()].is_empty()).then(|| f[Field::ResumeDir.i()].to_string()),
     })
 }
@@ -3447,7 +3454,7 @@ fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
 }
 
 /// The argv of process `pid` when it is Claude Code ([`claude_argv_by`]).
-fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
+pub(crate) fn claude_argv_at(pid: &str) -> Option<Vec<String>> {
     claude_argv_by(|name, max| proc_file(pid, name, max))
 }
 
