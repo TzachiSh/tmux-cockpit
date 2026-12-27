@@ -568,15 +568,17 @@ The mod says each as it says any write that failed (below). The switch takes the
 process the mark names (docs/accounts.md).
 
 A pane holds one mark, and two claudes can share a shell, one stopped with ^Z
-(#2969). A prompt in the one that `fg` brought back drops the other's mark. So the
+(#2969). A prompt in the one that `fg` brought back drops the other's mark, and
+the other's end drops the mark and the name too. So the
 call that reads the bill at each model request reads `@cockpit_bill_mod` and
-`@cockpit_claude_pid` too. When the hooks last named the mod's own claude there
-and the mark does not, the mod writes `loaded` again, beside the request, one
+`@cockpit_claude_pid` too. When the hooks last named the mod's own claude there,
+or name none, and the mark is not that claude's, the mod writes `loaded` again, beside the request, one
 write at a time. A write that fails is tried again at the next model request.
 agent-state writes it only for the claude in front, by the pane's process tree
 (`accounts claude %N`). For any other it prints why, as `agent-state account-mod:
 another agent is in front in its pane, so loaded was not written`, and exits 5,
-which the mod says nowhere.
+which the mod says nowhere. When tmux or the process tree cannot be read it exits
+1, and the mod treats that as any write that failed.
 
 `account-mod` writes on the named pane alone. For a pane that is not
 `%<digits>`, an account with a character other than letters, digits, `_` and
@@ -591,12 +593,13 @@ it. Auto mode's Stop hook reads the mark at that end too, and nothing orders it
 against the mod's `turn.complete`: the mark is in place for it when the write,
 bounded at 1500 ms, ends while the model answers that first request. Every
 engine request counts, `count_tokens` and a pane with no bill too: a pane on its
-login needs the mark, or its first switch restarts it. An agent-state that fails or hangs holds up no
+login needs the mark, or its first switch by hand restarts it. An agent-state that fails or hangs holds up no
 request. Its failure
 goes to the debug log alone, and the main turn's end, after it awaits the write,
 tries it once more, never in a request path. A retry that fails too is said on
-the transcript, once per pane, with `So %N restarts on its next switch.` after
-its why, as a pane with no `loaded` mark restarts. A retry that writes the mark
+the transcript, once per pane, with `So m restarts %N until a model request writes
+it.` after its why, as a switch by hand restarts a pane with no `loaded` mark. Auto
+mode leaves such a pane (#2975). A retry that writes the mark
 says nothing. A `held` comes only before that first request, which then writes
 `loaded`. The mod also keeps, per pane, whether its hook has got an engine
 request since the session's start. At a main turn's end (`turn.complete` with no

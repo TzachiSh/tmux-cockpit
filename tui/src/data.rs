@@ -3506,18 +3506,20 @@ pub(crate) fn alone(pane_pid: &str) -> Result<(), String> {
     ))
 }
 
-/// #2969: `Err` with why claude process `pid` may not mark the pane whose process is `pane_pid` as
-/// its own: another agent is in front there, or none can be told to be. One started under another
-/// process name (`exec -a claude`) may, while the tree holds no agent.
-pub(crate) fn owns_pane(pane_pid: &str, pid: &str) -> Result<(), &'static str> {
-    const OTHER: &str = "another agent is in front in its pane";
-    match tree_claude(pane_pid, &mut None) {
-        TreeClaude::One(front, _) if front == pid => Ok(()),
-        TreeClaude::None if alone(pane_pid).is_ok() => Ok(()),
-        TreeClaude::One(..) | TreeClaude::None => Err(OTHER),
-        TreeClaude::Guess(_) => Err(NONE_IN_FRONT),
-        TreeClaude::CannotTell(why) => Err(why),
-    }
+/// #2969: whether claude process `pid` may mark the pane whose process is `pane_pid` as its own:
+/// `Ok(None)` when it may, `Ok(Some(why))` when another agent is in front there, or none is, and
+/// `Err` when that cannot be read. One started under another process name (`exec -a claude`) may,
+/// while the tree holds no agent.
+pub(crate) fn owns_pane(pane_pid: &str, pid: &str) -> Result<Option<&'static str>, &'static str> {
+    agents_read()?;
+    let procs_t = &mut None;
+    let free = match tree_claude(pane_pid, procs_t) {
+        TreeClaude::One(front, _) => front == pid,
+        TreeClaude::None => !lineage(pane_pid, procs_t).iter().any(|(_, c)| agentish(c)),
+        TreeClaude::Guess(_) => return Ok(Some(NONE_IN_FRONT)),
+        TreeClaude::CannotTell(why) => return Err(why),
+    };
+    Ok((!free).then_some("another agent is in front in its pane"))
 }
 
 /// #2838: what [`bg_tree`] finds among a pane's claude's children: no background command, `n` of
