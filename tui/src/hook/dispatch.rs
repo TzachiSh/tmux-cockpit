@@ -217,8 +217,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// to each plugin's [`Ctx`] ([`super::review::REWAKE_CAP`]). The line's `tmux_calls` counts each
 /// try of the read, made again when tmux cut its answer ([`crate::data::reread`], #2699), the one
 /// call of the pane writes and the states, each state sent alone, a put back's read and write, auto
-/// mode's start, once however often it is asked again, the
-/// start's read of its slot, which it is written before, and the calls a plugin made itself
+/// mode's start, once however often it is asked again, the poller start's read of its slot, which
+/// it is written before, and the calls a plugin made itself
 /// ([`Run::calls`]), review-gate's drain. The calls of a start that runs a poller are not counted,
 /// nor the heal's, made after the line,
 /// and neither are a plugin's own reads, as review-gate's label for a line it says
