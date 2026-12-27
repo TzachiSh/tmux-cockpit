@@ -494,7 +494,8 @@ fi
 running_tmux; v=$(tmux -V 2>/dev/null)
 if ! vnum_ge "$REPLY" "$TMUX_BUILD" && vnum_ge "${v#tmux }" "$TMUX_BUILD"; then
     printf '\nNext: the tmux server that runs is still %s. A restart ends all its sessions, so save\n' "$REPLY"
-    printf 'the layout first (cockpit-tui layout save), then run tmux kill-server and start tmux.\n'
+    printf 'the layout first: tm --save. Go on only when it printed the name of a save and no error.\n'
+    printf 'Then run tmux kill-server and start tmux.\n'
     printf 'Then press prefix + I to let tpm fetch anything new.\n'
 else
     printf '\nNext: start tmux, then press prefix + I to let tpm fetch anything new.\n'

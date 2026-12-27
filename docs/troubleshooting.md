@@ -170,9 +170,9 @@ the pane that is gone, so whether it crashes is chance. 3.8a has tmux's fix: its
 
 To fix it, run `bootstrap.sh`, which builds 3.8a, and then restart the tmux server: a running
 one stays on its old version until it ends. A restart ends every session, with the agents and
-shells in them. So save the layout first, with `cockpit-tui layout save` or the `Layouts…` row of
-the menu, then run `tmux kill-server`, and `tm -r latest` brings back the windows and the agents
-that can resume. Until then, close a menu before the program in its pane ends.
+shells in them. So save the layout first with `tm --save`. Go on only when it printed the name of a
+save, alone or after `same as`, and no error. Then run `tmux kill-server`, and `tm -r latest`
+brings back the windows and the agents that can resume. Until then, close a menu before the program in its pane ends.
 
 On 3.8 cockpit loads and warns on the status line, once in a server's life: 15 seconds after an
 attach, or after a reload with a client attached. It stays 10 seconds or until a key. It is not
