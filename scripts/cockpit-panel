@@ -107,36 +107,31 @@ is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exi
 
 # A hidden panel is one file per pane, keyed on the server's pid too: a new
 # server hands out %0 again, and other -L servers share this directory. One the
-# binary would refuse as over a day old (its HIDE_AGE) goes here, any server's.
-HDIR=$STATE/tmux-cockpit/panel
-spid=$(tmux display -p '#{pid}' 2>/dev/null) saved='' dropped=''
-case "$spid" in ''|*[!0-9]*) ;; *) saved="$HDIR/$spid-${PANE#%}.state" ;; esac
-if [ -n "$saved" ] && [ -d "$HDIR" ]; then
+# binary would refuse as over a day old (its HIDE_AGE) goes here, any server's. With no pid
+# nothing opens (#3008): a new panel would take a hidden one's place, and ^Z could not keep it.
+HDIR=$STATE/tmux-cockpit/panel dropped=''
+spid=$(marked_read display-message -p '#{pid}') || {
+    tell "cockpit: could not read tmux, so no panel opened; try again"; exit 0; }
+saved="$HDIR/$spid-${PANE#%}.state"
+if [ -d "$HDIR" ]; then
     # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it, as does the
     # text of what it holds, <same>.text (#2922),
     # and a text tmux did not take as <same>-<time>-<pid>-<k>.unsent (#2875)
     find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.text' -o -name '*.unsent' \) \
         -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
-    # This server's other panes: one that is gone can never be brought back.
-    for s in "$HDIR/$spid-"*.state; do
-        n=${s##*/"$spid"-}; n=${n%.state}
-        case "$n" in ''|*[!0-9]*) continue ;; esac
-        [ "%$n" = "$PANE" ] && continue
-        # The binary tells whether the pane is there: label_run exits 0 for a pane that
-        # answered for itself (data::pane_answer, #1769), so its hide stays. 3, the agent list
-        # unread (#2116), and 124, no answer within the bound, say nothing about the pane: the
-        # hide stays and the log says so (#2136). Anything else drops it.
-        label_run "%$n" >/dev/null
-        case $? in
-            0) continue ;;
-            3) log "label %$n could not read the agent list; its hidden panel stays"
-               continue ;;
-            124) log "label %$n gave no answer within its bound; its hidden panel stays"
-                 continue ;;
-        esac
-        rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" "${s%.state}.text" && dropped="$dropped %$n"
-    done
+    # This server's other panes: one that is gone can never be brought back. A listing tmux did not
+    # give whole says nothing about a pane, so each hide stays (#3008).
+    if panes=$(marked_read list-panes -a -F '#{pane_id}'); then
+        for s in "$HDIR/$spid-"*.state; do
+            n=${s##*/"$spid"-}; n=${n%.state}
+            case "$n" in ''|*[!0-9]*) continue ;; esac
+            ! printf '%s\n' "$panes" "$PANE" | grep -qxF -- "%$n" || continue
+            rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" "${s%.state}.text" && dropped="$dropped %$n"
+        done
+    else
+        log "tmux did not list its panes; each hidden panel stays"
+    fi
 fi
 # A private 0700 directory: a name beside a mktemp file in a shared /tmp is
 # one another user can create first, and its text would be pasted. Taken only when it is a
@@ -151,9 +146,8 @@ d=''
 # BUFFERS), so it lasts until the server ends. Each tmux call here is bounded, with a KILL 1 s
 # after its TERM, as the trap's children ignore TERM; after a load tmux left unanswered the note
 # is not sent to tmux at all. A text tmux does not take goes to $HDIR, which the one-day sweep
-# clears, or stays where it is when the server's pid is unknown. The note leads with where the
-# text went, as the status line cuts a long one: "cockpit: not sent, text in tmux buffer <name>:
-# <why>". unsent_why holds each text's why, the default until a check answers.
+# clears. The note leads with where the text went, as the status line cuts a long one:
+# "cockpit: not sent, text in tmux buffer <name>: <why>". unsent_why holds each text's why, the default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
 # the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
 unsent_k=0 unsent_why=("the hidden panel could not be brought back") panel_exit='' textkeep=''
@@ -189,7 +183,7 @@ panel_rm() {
     # the text beside it goes. When the slot cannot take the body, or there is none, as another
     # panel holds the slot, or the pane is gone, as its next panel would drop the slot, the text
     # is kept as an unsent text below.
-    if [ -n "${f:-}" ] && [ -s "$f.keep" ] && [ -n "$saved" ] && ! pane_gone "$PANE" &&
+    if [ -n "${f:-}" ] && [ -s "$f.keep" ] && ! pane_gone "$PANE" &&
         ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
         chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
         hidden_beside
@@ -223,7 +217,7 @@ panel_rm() {
         # 124 for timeout's TERM, 137 for its KILL
         case $rc in 124 | 137) silent=1 ;; esac
         dest="$HDIR/$spid-${PANE#%}-$(date +%s)-$$-$k.unsent"
-        if [ -z "$saved" ] || ! mkdir -p "$HDIR" 2>/dev/null || ! chmod 700 "$HDIR" 2>/dev/null ||
+        if ! mkdir -p "$HDIR" 2>/dev/null || ! chmod 700 "$HDIR" 2>/dev/null ||
             ! mv -f -- "$x" "$dest"; then
             dest=$x
         fi
@@ -531,11 +525,11 @@ resume=() last=
 # Moved, not read in place: the run that takes it owns it, and a second client's
 # prefix f on the same pane finds nothing.
 # an ask opens on its own question: a panel hidden on this pane stays hidden for later
-kept=''; [ -n "$saved" ] && { [ -e "$saved" ] || [ -L "$saved" ]; } && kept=1
+kept=''; { [ -e "$saved" ] || [ -L "$saved" ]; } && kept=1
 if [ "${#ask[@]}" -eq 0 ] && [ -n "$kept" ] && mv -f "$saved" "$d/resume" 2>/dev/null; then
     resume=(--resume "$d/resume" --last hidden)
 fi
-textf=${saved:+${saved%.state}.text}
+textf=${saved%.state}.text
 [ "${#resume[@]}" -eq 0 ] || [ ! -f "$textf" ] || mv -f "$textf" "$d/resume.text" 2>/dev/null ||
     log "could not take the text of the hidden panel of $PANE from [$textf]"
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
@@ -543,7 +537,7 @@ textf=${saved:+${saved%.state}.text}
 # work folder, the board's (pane_workdir, #2247). The refusal above ends the run before a
 # board tui_state refuses could give status 3 here. A cockpit-tui workdir that timed out or
 # failed (4, 5) is told, as a gone pane is (#2640).
-wd='' wdf=${saved:+${saved%.state}.wd}
+wd='' wdf=${saved%.state}.wd
 if [ "${#resume[@]}" -gt 0 ] && [ -f "$wdf" ] && mv -f "$wdf" "$d/resume.wd" 2>/dev/null; then
     IFS= read -r -d '' wd < "$d/resume.wd"
 else
@@ -555,7 +549,7 @@ fi
 # the one it was opened on, kept beside its state as its folder is. A hide from before #2875
 # keeps none, so its send takes the checks of the command and the folder, as a pane does whose
 # claude its hooks did not name.
-cid='' cidf=${saved:+${saved%.state}.claude}
+cid='' cidf=${saved%.state}.claude
 if [ "${#resume[@]}" -gt 0 ]; then
     if [ -f "$cidf" ] && mv -f "$cidf" "$d/resume.claude" 2>/dev/null; then
         IFS= read -r cid < "$d/resume.claude"
@@ -610,12 +604,12 @@ while :; do
     # is the board's, and the board loop goes on as after esc.
     if [ ! -s "$f" ] && [ -s "$f.state" ]; then
         # never over a panel already hidden here (a binary that missed the env)
-        if [ -n "$saved" ] && { [ -e "$saved" ] || [ -L "$saved" ]; }; then
+        if [ -e "$saved" ] || [ -L "$saved" ]; then
             log "not hiding over the panel already hidden on $PANE"
             tell "cockpit: a panel is already hidden on $(label_ask "$PANE"); this one is closed"
             exit 0
         fi
-        if [ -n "$saved" ] && mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && mv -f "$f.state" "$saved"; then
+        if mkdir -p "$HDIR" 2>/dev/null && chmod 700 "$HDIR" 2>/dev/null && mv -f "$f.state" "$saved"; then
             hidden_beside
             # The key bound with the note "cockpit: panel", read from the binding as the
             # jump notice reads its key (#1109): the record alone named a key moved by hand,
@@ -634,7 +628,7 @@ while :; do
                 log "readonly, not said: $msg"
             else said ok "$msg"; fi
         else
-            log "could not keep the hidden panel of $PANE at [${saved:-no server pid}]"
+            log "could not keep the hidden panel of $PANE at [$saved]"
             tell "cockpit: could not keep the hidden panel; it is lost"
         fi
         exit 0

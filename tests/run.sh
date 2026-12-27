@@ -3850,6 +3850,8 @@ cat > "$PND/rec/tmux" <<PNREC
 #!/bin/sh
 . "\$TMUX_STUB_FLAGS"
 [ "\$1" = display ] && { cat "$PND/now"; exit 0; }
+# the read of the server's pid (#3008) is not an action either
+case "\$*" in 'display-message -p #{pid}'*) printf '5\037005\n'; exit 0 ;; esac
 # #365 child 5: the basket option's value, as the case set it in bopt
 [ "\$1" = show-options ] && { cat "$PND/bopt" 2>/dev/null; exit 0; }
 # the @cockpit_glyphs read (#293) is not an action: unset, unrecorded

@@ -412,8 +412,7 @@ out has a bound of 2 s and a KILL 1 s later. After a load tmux did not answer, t
 tmux for no more loads, and the note goes to the log only. A text tmux does not take goes to the
 hidden panels' folder as
 `<server pid>-<pane>-<time>-<pid>-<n>.unsent` (0600), which the one-day sweep clears, and the
-note says `text kept in <path>` instead. With the server's pid unknown it stays in the private
-folder. A text the wrapper cannot move aside is not sent, and is kept the same way. A binary
+note says `text kept in <path>` instead. A text the wrapper cannot move aside is not sent, and is kept the same way. A binary
 that cannot write its action keeps its text as a draft, as below, unless the same folder refuses
 that too, and then says the text is lost.
 
