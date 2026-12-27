@@ -455,9 +455,11 @@ on top.
     written over the argv leaves NULs after it, which read as empty words. A claude started
     with an empty first argument reads the same, so its pane fails too. An empty word later on
     is kept, as in `--tools ""`.
-    When the claude whose argv this is is not the one its hooks last named in
-    `@cockpit_claude_pid`, the pane's session is another claude's (#2974). It is so with two claudes
-    in one shell and the older one back in front, until its next prompt. Then `session` is `null` and
+    With two claudes in one shell and the older one back in front, the pane's session is the newer
+    one's until the older one's next prompt (#2974). The save tells it by `@cockpit_claude_pid`, which
+    names another claude than the one whose argv this is, or by no name there with no folder or no
+    state, as after `/exit` or a crash of the newer one. An argv that resumes that session is its own.
+    Then `session` is `null` and
     `args_fault` is `the claude in it was not the one its hooks last named, whose session the pane
     held, so its conversation is not known`. Save a layout again when a save from before #2974 had
     two agents in one shell: it may join one claude's flags to the other one's session.
