@@ -208,15 +208,10 @@ pub fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
     super::proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
 }
 
-/// #2711: [`claude_ended`] of a pane's process ([`super::PANE_PID`]), the tmux server's, its mark and its
-/// saved command, for a caller that then ends the claude's state: true only where [`under`] holds.
-/// A dead pane that tmux keeps open has no process to ask of, so its claude has ended by the mark alone.
+/// #2711: [`claude_ended`] of `row`, a pane's process, the tmux server's, its mark and its saved
+/// command, for a caller that then ends the claude's state: true only where [`under`] holds.
 pub fn left_behind([pane, server, mark, stored]: [&str; 4]) -> bool {
-    let root = proc_root();
-    if pane == super::DEAD {
-        return sandboxed(mark) || mark_gone(&root, mark);
-    }
-    under(&root, pane, server) && claude_ended(mark, stored, pane)
+    under(&proc_root(), pane, server) && claude_ended(mark, stored, pane)
 }
 
 /// Whether the /proc at `root` shows process `pane` as a child of `server`, so that it is the one
