@@ -20,9 +20,9 @@ DIR="$(cd -P "$(dirname "$me")" && pwd)" || exit 1
 . "$DIR/scripts/lib/tui.sh" || exit 1
 # tpm hides plugin output, so an old tmux only hears this message. vnum_ge
 # grades a master build (next-3.9) by its number and lets a bare word through.
-tmux_version=$(tmux -V 2>/dev/null); tmux_version=${tmux_version#tmux }
+running_tmux; tmux_version=$REPLY
 if ! vnum_ge "$tmux_version" 3.8; then
-    tmux display-message "tmux-cockpit needs tmux 3.8 or newer (found $tmux_version); bootstrap.sh builds it"
+    tmux display-message "tmux-cockpit needs tmux 3.8 or newer, and this server is $tmux_version: run bootstrap.sh, then restart tmux"
     exit 0
 fi
 
@@ -53,7 +53,8 @@ declare -F own_tmpdir >/dev/null ||
 # not expand the value again. A fixed problem leaves nothing behind: each load starts clean.
 tmux set-option -gu @cockpit_load_hint
 # [8] and [9] are cockpit's other hooks. [10] is also the layout save's, on window-linked,
-# window-unlinked, after-split-window, pane-exited and after-kill-pane.
+# window-unlinked, after-split-window, pane-exited and after-kill-pane. [11] is the tmux 3.8
+# warning's (tw_hook).
 lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
@@ -801,6 +802,34 @@ if [ -n "$load_hint" ]; then
     tmux set-option -g @cockpit_load_hint "$load_hint"
     if [ -z "$lh_clients" ]; then
         tmux set-hook -g "$lh_hook" "$lh_show ; set-hook -gu $lh_hook"
+    fi
+fi
+
+# tmux 3.8 reads freed memory when a pane ends while a menu is open on it, and can crash (#2995).
+# cockpit loads on it all the same, and says so once in a server's life. It is not a load hint:
+# one load shows one of those, and the reload key shows it again each time. It waits 15 s, so
+# "config reloaded" is read first, and stays 10 s or until a key, with -C, so the panes go on
+# drawing. It covers the status line, so it is not shown while a window needs you, nor after an
+# attach that puts up a line which stays until a key: the load hint's one-shot, or tm's attach line.
+# Whoever puts up such a line sets @cockpit_line_up, and the hook takes it back. Each time the hook
+# stays, and the next session change or reload tries again. A cut test (docs/troubleshooting.md)
+# reads "" and shows nothing either. The mark is set twice with -q, so a cut on its name ends one
+# copy, and the hook goes last.
+tw_hook='client-session-changed[11]'
+tmux set-hook -gu "$tw_hook"
+tmux set-option -gu @cockpit_tmux_warn
+if ! vnum_ge "$tmux_version" 3.8a && [ -z "$(tmux show-option -gqv @cockpit_tmux_warned)" ]; then
+    tw_ok='#{?#{@cockpit_tmux_warned},,#{?#{S:#{W:#{?#{==:#{@cockpit_win_state},needs-input},x,}}},,1}}'
+    tw_text='tmux 3.8 can crash, and end every session, when a pane ends while its menu is open.'
+    tmux set-option -g @cockpit_tmux_warn "if-shell -F '$tw_ok' { \
+display-message -C -d 10000 '$tw_text 3.8a fixes it: run bootstrap.sh, then restart tmux' ; \
+set-option -gq @cockpit_tmux_warned 1 ; set-option -gq @cockpit_tmux_warned 1 ; \
+set-hook -gu '$tw_hook' }"
+    tw_wait="run-shell -b -d 15 -C '#{@cockpit_tmux_warn}'"
+    tmux set-hook -g "$tw_hook" "if-shell -F '#{?#{@cockpit_line_up},,1}' { $tw_wait } ; \
+set-option -gqu @cockpit_line_up"
+    if [ -n "$lh_clients" ]; then tmux run-shell -b -d 15 -C '#{@cockpit_tmux_warn}'
+    elif [ -n "$load_hint" ]; then tmux set-option -g @cockpit_line_up 1
     fi
 fi
 
