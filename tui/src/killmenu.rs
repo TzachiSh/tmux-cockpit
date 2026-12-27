@@ -53,12 +53,12 @@ fn literal(s: &str) -> String {
 fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
     if pane {
         let f = format!(
-            "#{{window_panes}} #{{pane_index}} #{{window_index}} #{{pane_floating_flag}} {} #{{pane_current_command}}",
+            "#{{window_panes}} #{{pane_index}} #{{window_index}} #{{pane_floating_flag}} {} #{{pane_tty}} #{{pane_current_command}}",
             data::PANE_PID
         );
         let l = data::tmux_said(&["display-message", "-p", "-t", id, &f]).map_err(|e| e.to_string())?;
-        let f: Vec<&str> = l.trim_end_matches('\n').splitn(6, ' ').collect();
-        let &[panes, pane, win, floating, pid, cmd] = &f[..] else {
+        let f: Vec<&str> = l.trim_end_matches('\n').splitn(7, ' ').collect();
+        let &[panes, pane, win, floating, pid, tty, cmd] = &f[..] else {
             return Err("tmux gave no whole answer about the pane".into());
         };
         // a pane that is gone gives a line whose fields are empty
@@ -67,7 +67,7 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
         }
         let (front, words) = crate::board::kill_words(id, cmd);
         // a tree that cannot be read names no program and is never idle, so the question comes
-        let (programs, idle) = data::programs(pid).unwrap_or_default();
+        let (programs, idle) = data::programs(pid, tty).unwrap_or_default();
         let idle = idle && floating == "1" && front.is_none() && words == "?";
         let mut head = match panes {
             "1" => format!("Close window {win}"),

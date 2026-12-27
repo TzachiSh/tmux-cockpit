@@ -397,10 +397,13 @@ A pane's question also names each other program in it, as `Kill pane 1 · top? (
 its shell, running or stopped, or the program that the pane was started with.
 
 The `[x]` on a pane's border asks the same question (#3011). It closes a floating pane at once when
-its program has ended, or when it holds an idle shell: one started with options alone, that runs no
-job and waits. Where no `/proc` lists a process's children, as on macOS, it always asks about a
-shell. A shell that waits in a builtin of its own, as `read`, looks idle, and so does one with a
-command typed and not sent.
+its program has ended, or when it holds an idle shell: one that waits at its prompt, with no job
+running or stopped. Cockpit tells the prompt by the terminal's line mode, which bash, zsh and fish
+switch off there. dash and `bash --noediting` do not, so it always asks about them, and so it does
+where no `/proc` lists a process's children, as on macOS. A shell that was started to run a script
+or a command always asks. At a shell you type in, these look like a prompt, so the pane closes at
+once: a command typed and not sent, `read` in fish, and a builtin that reads single keys or edits a
+line, as `read -n 1` and `read -e` in bash and `read -k` and `vared` in zsh.
 
 Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
 ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are
