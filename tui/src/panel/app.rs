@@ -2,7 +2,7 @@
 //! terminal here, so every transition is a unit test away.
 use super::action::{Hidden, hide_body, sanitize, state_body, work};
 use super::again::{About, Again, Press};
-use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
+use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, is_shell, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
 use super::fill::Fill;
 use super::history::{self, Wrote};
@@ -620,7 +620,7 @@ impl App {
         let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
         let n: usize = head.next().and_then(|n| n.parse().ok()).unwrap_or(1);
         let verb = if verb == "send" { "send" } else { "paste" };
-        let runs = LOCAL_CMDS[..SHELLS].contains(&front) || line_hazard(n, front);
+        let runs = is_shell(front) || line_hazard(n, front);
         let shell = front.is_empty() || runs;
         let mut lines: Vec<String> = why.lines().take(5).map(|l| sanitize(l).chars().take(200).collect()).collect();
         if runs {

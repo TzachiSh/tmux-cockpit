@@ -132,7 +132,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
-| 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |
+| 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |
 | 7 | A Stop's state lands when its write is cut | `agent-state (#1450): a Stop's done write, cut on @panestate's own name, is sent again (#2719)` | tests/run.sh |
 | 7 | An Esc on a permission prompt leaves needs-you until the next prompt | none yet: Claude Code fires no hook on that Esc |  |
 | 7 | A pane is not held on running after its background shells were stopped in /tasks | none yet |  |
