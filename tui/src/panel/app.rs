@@ -2587,6 +2587,10 @@ impl App {
             Reply::Untagged(t) => self.result("Result (unlabelled)", t),
             Reply::Unsupported(tag) => {
                 crate::out::err_line(format_args!("cockpit-tui: claude answered with <{tag}>"));
+                // no answer: the line is back in its box, so leaving drops its turn
+                if let Some(r) = self.run.as_mut() {
+                    (r.pending_turn, r.guessed_from) = (carried.pending, carried.from);
+                }
                 self.view = View::Error {
                     line: "file edits are not supported in the panel".into(),
                     hint: Some("ask for a command or a prompt for Claude Code instead, or r retries".into()),
@@ -2700,11 +2704,12 @@ impl App {
         self.view = View::Question { sel: 0, scroll: None };
     }
 
-    /// An answer: the batch's next question, or after its last, every answer in one call.
-    fn pick(&mut self, answer: String) {
+    /// An answer given in the view `from`: the batch's next question, or after its last, every
+    /// answer in one call.
+    fn pick(&mut self, answer: String, from: View) {
         let Some(r) = self.run.as_mut() else { return };
         if r.ahead.is_empty() {
-            return self.send(answer);
+            return self.send(answer, from);
         }
         if r.flow.is_qa() {
             r.log.push((true, answer.clone()));
@@ -2717,7 +2722,7 @@ impl App {
         self.show(next, at);
     }
 
-    fn send(&mut self, answer: String) {
+    fn send(&mut self, answer: String, from: View) {
         let Some(r) = self.run.as_mut() else { return };
         if r.flow.is_qa() {
             r.log.push((true, answer.clone()));
@@ -2727,7 +2732,7 @@ impl App {
             text: answer,
         });
         r.pending_turn = true;
-        self.busy(View::Question { sel: 0, scroll: None });
+        self.busy(from);
     }
 
     /// Where [`App::leave`] goes, named for the footer and the `?` overlay.
@@ -2819,7 +2824,7 @@ impl App {
                         });
                     }
                 }
-                self.send(BEST_GUESS.into());
+                self.send(BEST_GUESS.into(), View::Question { sel: 0, scroll: None });
             }
             KeyCode::Backspace | KeyCode::Left => self.back(),
             KeyCode::Esc => self.leave(),
@@ -2829,7 +2834,7 @@ impl App {
 
     fn pick_option(&mut self, i: usize) {
         if let Some(label) = self.run.as_ref().and_then(|r| r.options.get(i)).map(|o| o.label.clone()) {
-            self.pick(label);
+            self.pick(label, View::Question { sel: 0, scroll: None });
         }
     }
 
@@ -2871,20 +2876,19 @@ impl App {
                 // an answer or a follow-up with no conversation to join: the box stays
                 let joins = kind == InputKind::Explain || self.run.is_some();
                 if !t.is_empty() && joins {
+                    // the call goes out from the box, so a call with no answer comes back to the
+                    // line it was sent from (#3010)
+                    let from = View::Input {
+                        kind,
+                        text: t.clone(),
+                        cur: t.len(),
+                        back: Box::new(back),
+                    };
                     return match kind {
-                        InputKind::Other => self.pick(t),
-                        InputKind::Explain => self.explain(&t, &t, back),
-                        InputKind::Correct(i) => self.correct(i, t, back),
+                        InputKind::Other => self.pick(t, from),
+                        InputKind::Explain => self.explain(&t, &t, from),
+                        InputKind::Correct(i) => self.correct(i, t, from),
                         InputKind::FollowUp => {
-                            // an ask's first question: esc on its call comes back to it
-                            let first_ask = self.run.as_ref().is_some_and(first_ask);
-                            let back = if first_ask {
-                                let (text, cur) = (t.clone(), t.len());
-                                let back = Box::new(back);
-                                View::Input { kind, text, cur, back }
-                            } else {
-                                back
-                            };
                             if let Some(r) = self.run.as_mut() {
                                 r.log.push((true, t.clone()));
                                 r.turns.push(Turn { role: Role::User, text: t });
@@ -2893,7 +2897,7 @@ impl App {
                                 r.ahead.clear();
                                 r.pending_turn = true;
                             }
-                            self.busy(back);
+                            self.busy(from);
                         }
                     };
                 }
@@ -2978,11 +2982,11 @@ impl App {
         write && !assumed(text).is_empty()
     }
 
-    /// One more round with the owner's correction as a turn. It takes a
+    /// One more round with the owner's correction as a turn, `from` its box over the result. It takes a
     /// question from the budget, but never past it: the owner's own word is
     /// not refused at zero.
-    fn correct(&mut self, i: usize, fix: String, back: View) {
-        let turn = match &back {
+    fn correct(&mut self, i: usize, fix: String, from: View) {
+        let turn = match super::action::under_box(&from) {
             View::Result { text, .. } => assumed(text).get(i).map(|line| {
                 let redo = "Write it again with this in place of that assumption. It was:";
                 format!("Correction to \"{line}\": {fix}\n{redo}\n{text}")
@@ -2990,7 +2994,7 @@ impl App {
             _ => None,
         };
         let (Some(turn), Some(r)) = (turn, self.run.as_mut()) else {
-            return self.view = back;
+            return self.view = from;
         };
         r.turns.push(Turn {
             role: Role::User,
@@ -2999,7 +3003,7 @@ impl App {
         r.guessed_from = Some(r.rounds);
         r.rounds = (r.rounds + 1).min(r.max);
         r.pending_turn = true;
-        self.busy(back);
+        self.busy(from);
     }
 
     fn retry_from(&mut self, here: View) {
@@ -3296,11 +3300,6 @@ pub fn hint(f: &Fail) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-/// An ask not answered yet: esc on its call goes back to the question.
-fn first_ask(r: &Run) -> bool {
-    matches!(r.flow, Flow::Ask(_)) && r.log.iter().all(|(you, _)| *you)
 }
 
 /// A send of more than one line wants a `y`: a pasted block runs line by line

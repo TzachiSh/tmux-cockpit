@@ -1221,12 +1221,14 @@ question open leave it out.
   closed or killed from outside, and a terminal that hangs up all keep, as ^Z
   does, a draft no write or fix has had back, the text of a one-line box
   (an ask's question, an other answer, a correction), and a changed template form.
-  A conversation with an answer in it is kept too (#2979), as each answer was a paid
-  call. What lies on top does not matter: a confirm, the basket list, a refused send, the
+  A conversation is kept too once it has an answer (#2979) or a question of Claude's
+  (#3010), as each was a paid call, and a write's questions keep the answers given.
+  What lies on top does not matter: a confirm, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the form or the draft,
   and else on the answer or the question that came after it. Behind a draft that `c` made
   from an answer is that answer, where `Esc` goes. A call that failed, timed
-  out or was cancelled leaves its draft kept. The wrapper names what is kept and how each
+  out or was cancelled leaves its draft kept, and a line sent from a one-line box is back in its
+  box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and how each
   part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
   `template kept` and `Esc to the list drops it`, for a template with answers typed
