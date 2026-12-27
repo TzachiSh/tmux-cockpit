@@ -263,7 +263,8 @@ model is called.
 - `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
   first `Enter` goes to it and names it, and the next one leaves it empty.
 - The text then opens as a written prompt does, so `i`, `s`, `x` and `c` insert,
-  send, copy and edit it. `Esc` goes back to the boxes.
+  send, copy and edit it. `c` is refused when the text is longer than the 8000
+  characters Compose holds. `Esc` goes back to the boxes.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
 - The filled text is not kept in the History. Answers you typed are kept when the
@@ -1114,8 +1115,8 @@ In tablet mode:
     insert, Answer home, Compose insert as typed).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
     a question that a second press answers, asked or called off, `?` opened or
-    closed, or a change of the template form: a line opened or closed, its whole
-    text, a row more or less) is dropped. Keys are never dropped.
+    closed, a change of the template form: a line opened or closed, its whole
+    text, a row more or less, or the note that names an empty box) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
