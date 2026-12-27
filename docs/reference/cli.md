@@ -437,7 +437,7 @@ held in memory, so no key press writes anything. A write that fails removes what
 the binary exits 1, so the wrapper says the panel failed. The wrapper moves `.keep` to the
 pane's hidden slot, drops `.draft` and says
 `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, or for a form `template kept` and
-`Esc Esc drops`, and the next panel key brings it
+`Esc to the list drops`, and the next panel key brings it
 back. When the slot cannot take it, `.draft` goes to a tmux buffer as an unsent text does. The
 body records whether a write or a fix has had the draft back, so a resumed panel keeps only an
 unsent one.

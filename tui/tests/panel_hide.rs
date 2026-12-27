@@ -203,7 +203,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let mut a = app("bash");
     (a.view, a.form) = (View::Form, Some(Form::new("Deploy v3 now".into(), "/w".into())));
     // `~` is ^U: a place's name and question come filled in
-    for c in "nmine\nabout it\nav3\n~version\n~Which \"one\"?".chars() {
+    for c in "nmine\nabout it\nav3\n~version\n~איזו גרסה\u{200f} \"one\"?\u{200f}".chars() {
         match c {
             '\n' => key(&mut a, KeyCode::Enter),
             '~' => ctrl(&mut a, 'u'),
@@ -213,7 +213,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     ctrl(&mut a, 'c');
     assert!(a.quit, "^C asks nothing");
     let (body, text) = draft_keep(&a).unwrap();
-    for part in ["name: mine", "place: version", "  value: v3", "Which \"one\"?", "Deploy v3 now"] {
+    for part in ["name: mine", "place: version", "  value: v3", "איזו גרסה \"one\"?", "Deploy v3 now"] {
         assert!(text.contains(part), "{part} in {text}");
     }
     let mut body = body.unwrap();
@@ -233,12 +233,18 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     key(&mut b, KeyCode::Esc);
     ctrl(&mut b, 's');
     assert_eq!(std::fs::read_to_string(d.join("mine.json")).unwrap(), "old");
+    // a cursor that is off costs nothing, also beside a mark that is dropped on the way in
+    for (at, typed) in [("/form/typing/1", "/form/typing/2"), ("/draft", "/cur")] {
+        let mut j = body.clone();
+        *j.pointer_mut(at).unwrap() = serde_json::json!("איזו\u{200f}");
+        *j.pointer_mut(typed).unwrap() = serde_json::json!(999);
+        assert!(read(&j).is_ok(), "{at}");
+    }
     for (at, odd) in [
         ("/form/name", serde_json::json!("../mine")),
         ("/form/rows/0/1", serde_json::json!("a b")),
         ("/form/rows/0/3", serde_json::json!("not in it")),
         ("/form/sel", serde_json::json!(7)),
-        ("/form/typing/2", serde_json::json!(999)),
         ("/form", serde_json::json!(null)),
         ("/busy_back", serde_json::json!({"v": "form"})),
     ] {

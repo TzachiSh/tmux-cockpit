@@ -2870,7 +2870,8 @@ pub(super) fn edit(text: &mut String, cur: &mut usize, k: KeyEvent, ctrl: bool, 
         }
         KeyCode::Char(ch) if !ctrl => {
             *cur = c;
-            return put(text, cur, ch.encode_utf8(&mut [0; 4]));
+            // as a paste, with no direction mark: no insert sends one, and nothing shows it
+            return put(text, cur, &sanitize(ch.encode_utf8(&mut [0; 4])));
         }
         _ => at(c),
     };
