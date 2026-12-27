@@ -142,6 +142,7 @@ all its worktrees. Where the pane or the entry has none, it is the folder.
 - `^K` pins the entry, or unpins it. The count never deletes a pinned one.
 - `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
   keeps it.
+- `^T` makes a [template](#templates) of the entry.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
   and says why beside the list and on `Enter`. It can be deleted, not pinned.
 
@@ -190,6 +191,46 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 
 A file named `<time in ms>-<process id>.pin.json` is a pinned entry: the count
 never deletes it and leaves it out.
+
+## Templates
+
+A template is a prompt with named places, for the values that differ between
+projects. `^T` on an entry of the History opens a form on its text. No model is
+called. The folder the entry was written in is proposed as the first place, when
+the text holds it. You add the others.
+
+- `a` adds a value, typed as the text has it. `Enter` then goes on to its name,
+  its question and its default.
+- `Space` makes a value a place, or leaves it as text. `Enter` edits it and `d`
+  drops it.
+- `Tab` shows the text, each place as `<<its name>>`.
+- `n` names the template, then takes a line on what it is for. A name is letters,
+  digits and dashes.
+- `^S` saves it. When a template of that name is there, it asks, and only a second
+  `^S` replaces it. If that file changed in between, it asks again.
+- `Esc` goes back to the History, and asks first when you changed something. `^Z`
+  does not hide the form, as that would lose it.
+
+A value is found only as a whole word: `3` is not found in `13` or `3.5`, nor
+`app` in `app-2`. Where two values overlap, the longer one wins. A value left with
+no place is not saved. An entry of steps cannot become a template.
+
+**A secret is saved only after a yes.** When the prompt, the description, a
+question or a default holds one of the shapes the panel redacts, `^S` says which
+kind and where, and a second `^S` saves it. A secret of another shape is not
+found.
+
+Each template is one JSON file, `<name>.json` in `$XDG_CONFIG_HOME/tmux-cockpit/templates`,
+or in `~/.config/tmux-cockpit/templates` when that variable is unset. The folder
+must be private to your user (mode 0700), and each file is 0600.
+
+| field | what it holds |
+|---|---|
+| `schema_version` | `1` |
+| `name` | the template's name |
+| `description` | what it is for, or an empty text |
+| `body` | the prompt as a list: a text as it is, or `{"var": "<name>"}` for a place |
+| `vars` | each place's `name`, `question` and `default`, and `folder`: `true` when it stands for the project's folder |
 
 The board, `prefix + w`, is in [docs/board.md](board.md). The panel's prompts and its eval
 rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker in

@@ -11,6 +11,7 @@ use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::route::{Route, route};
 use super::stream::Events;
+use super::template::{Act, Form};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -205,6 +206,8 @@ pub enum View {
     Entry {
         scroll: usize,
     },
+    /// A template made from an entry (#2922), in [`App::form`].
+    Form,
     /// ^B from Compose (#365 child 5): the prompt basket's refs, one a row
     Basket {
         sel: usize,
@@ -426,6 +429,8 @@ pub struct App {
     /// The History view's list, from its tile until its way back to Home or on to Compose: an
     /// entry opened from it goes back to it.
     pub past: Option<Past>,
+    /// The template being made, while [`View::Form`] is on screen.
+    pub form: Option<Form>,
     /// The entry of a text just written, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
     /// A panel on a real pane, set by main after [`App::new`] (#1354): it reads its
@@ -507,6 +512,7 @@ impl App {
             changes: None,
             history: None,
             past: None,
+            form: None,
             written: None,
             live: false,
             building: None,
@@ -762,6 +768,12 @@ impl App {
                 }
                 None => return,
             },
+            // a tap while the form asks is any other key: a no
+            View::Form => match self.form.as_mut() {
+                Some(f) if f.asks() => return self.key(KeyEvent::from(KeyCode::Null)),
+                Some(f) => f.sel = i,
+                None => return,
+            },
             _ => return,
         }
         if matches!(t, Tap::Pick(_)) {
@@ -774,6 +786,7 @@ impl App {
     pub fn frame(&mut self, now: u64) {
         // a double tap never answers the question its first tap asked
         let asked = self.past.as_ref().is_some_and(|p| p.asked.is_some());
+        let asked = asked || self.form.as_ref().is_some_and(Form::asks);
         let armed = matches!(self.view, View::Answer { armed: true, .. }) || asked;
         let seen = Some((std::mem::discriminant(&self.view), armed, self.help.is_some()));
         if seen != self.seen {
@@ -885,14 +898,21 @@ impl App {
         }
         // esc and q act as on the view under the card, so nothing is lost unasked;
         // a key whose effect nobody can see is dropped, q typed into a box too
-        let boxed = matches!(self.view, View::Compose | View::Input { .. } | View::History);
+        let form_box = self.view == View::Form && self.form.as_ref().is_some_and(|f| f.typing.is_some());
+        let boxed = matches!(self.view, View::Compose | View::Input { .. } | View::History) || form_box;
         if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
             return;
         }
         // q in a confirm is "no" and on an answer is esc: a reflex q must not lose the answer
         let typing = matches!(
             self.view,
-            View::Compose | View::Input { .. } | View::Confirm { .. } | View::Answer { .. } | View::Refused { .. } | View::History
+            View::Compose
+                | View::Input { .. }
+                | View::Confirm { .. }
+                | View::Answer { .. }
+                | View::Refused { .. }
+                | View::History
+                | View::Form
         );
         if !typing && k.code == KeyCode::Char('q') {
             return self.exit();
@@ -912,6 +932,7 @@ impl App {
             View::Basket { sel } => self.basket_key(k, *sel),
             View::History => self.history_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
+            View::Form => self.form_key(k, ctrl),
             View::Busy => {
                 if k.code == KeyCode::Esc {
                     self.cancel();
@@ -962,6 +983,10 @@ impl App {
         let dropped = match &mut self.view {
             View::Compose => put(&mut self.draft, &mut self.cur, &pasted(s, true)),
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
+            View::Form => match self.form.as_mut().and_then(|f| f.typing.as_mut()) {
+                Some((_, text, cur)) => put(text, cur, &pasted(s, false)),
+                None => return,
+            },
             _ => return,
         };
         self.cap_note(dropped);
@@ -979,6 +1004,9 @@ impl App {
             &mut self.view
         {
             *scroll = (*scroll).min(self.bottom);
+        }
+        if let Some(top) = self.form.as_mut().and_then(|f| f.whole.as_mut()) {
+            *top = (*top).min(self.bottom);
         }
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
             p.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
@@ -1029,6 +1057,9 @@ impl App {
     fn hide_key(&mut self) {
         if self.view == View::Busy {
             return self.say(Level::Warn, "a call is out: esc cancels it, then ^Z hides");
+        }
+        if self.view == View::Form {
+            return self.say(Level::Warn, "save the template or leave it first: hiding would lose it");
         }
         if self.hide_taken {
             let why = "a panel is already hidden on this pane: q closes this one";
@@ -1286,6 +1317,7 @@ impl App {
                 }
                 return self.change_entry(&name, |d| Ok((history::flip_pin(d, &name)?, said)));
             }
+            KeyCode::Char('t') if ctrl => return self.open_form(),
             KeyCode::Char('e') if ctrl => return p.widen(),
             KeyCode::Tab if p.selected().is_some() => return self.view = View::Entry { scroll: 0 },
             _ => {}
@@ -1314,6 +1346,44 @@ impl App {
             (Err(why), _) => self.say(Level::Warn, format!("not done: {why}")),
             (Ok((_, said)), Ok(_)) => self.say(Level::Info, said),
             (Ok((_, said)), Err(why)) => self.say(Level::Warn, format!("{said}, but the history cannot be read again: {why}")),
+        }
+    }
+
+    /// The template form on the selected entry's text (#2922).
+    fn open_form(&mut self) {
+        let Some(k) = self.past.as_ref().and_then(Past::selected) else {
+            return;
+        };
+        let why = match &k.entry {
+            Ok(e) if e.steps.is_empty() => {
+                self.form = Some(Form::new(e.text.clone(), e.dir.clone()));
+                return self.view = View::Form;
+            }
+            Ok(_) => "steps cannot become a template: only an entry of one text can",
+            Err(_) => "an entry that cannot be read cannot become a template",
+        };
+        self.say(Level::Warn, why);
+    }
+
+    fn form_key(&mut self, k: KeyEvent, ctrl: bool) {
+        let (bottom, room) = (self.bottom, self.room);
+        let Some(f) = &mut self.form else {
+            return self.view = View::History;
+        };
+        self.note = None;
+        if let Some(top) = f.whole {
+            let shut = matches!(k.code, KeyCode::Esc | KeyCode::Tab);
+            return f.whole = (!shut).then(|| crate::chrome::scroll(k.code, top, bottom, room).unwrap_or(top));
+        }
+        match f.key(k, ctrl, super::template::dir().as_deref()) {
+            Act::Stay => {}
+            Act::Warn(why) => self.say(Level::Warn, why),
+            Act::Leave(saved) => {
+                (self.form, self.view) = (None, View::History);
+                if let Some(said) = saved {
+                    self.say(Level::Info, said);
+                }
+            }
         }
     }
 
@@ -2685,7 +2755,7 @@ pub fn assumed(text: &str) -> Vec<&str> {
 
 /// The shared text-box keys, at the cursor `cur`. `multi` makes Enter a
 /// newline. Returns how many characters the MAX_DRAFT cap turned away.
-fn edit(text: &mut String, cur: &mut usize, k: KeyEvent, ctrl: bool, multi: bool) -> usize {
+pub(super) fn edit(text: &mut String, cur: &mut usize, k: KeyEvent, ctrl: bool, multi: bool) -> usize {
     let c = boundary(text, *cur);
     let home = text[..c].rfind('\n').map_or(0, |i| i + 1);
     let end = text[c..].find('\n').map_or(text.len(), |i| c + i);
