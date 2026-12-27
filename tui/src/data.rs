@@ -3427,15 +3427,26 @@ pub(crate) fn claude_proc(pane_pid: &str) -> Result<String, &'static str> {
 /// #2975: `Err` with why no restart may end the claude in front in the pane whose process is
 /// `pane_pid`: another agent runs in the same shell, stopped or in the background, which
 /// `respawn-pane -k` ends with it, and nothing says what it holds. An agent that the claude runs
-/// itself is its own. A pane whose claude cannot be told is [`unchanged`]'s to refuse.
+/// itself is its own. When the tree holds no claude by name, as one started by `exec -a claude`,
+/// nothing says which claude runs an agent there, so each one refuses. A pane whose claude cannot
+/// be told is [`unchanged`]'s to refuse.
 pub(crate) fn alone(pane_pid: &str) -> Result<(), String> {
-    match tree_claude(pane_pid, &mut None) {
-        TreeClaude::One(_, beside) if !beside.is_empty() => Err(format!(
-            "its shell also holds {}, stopped or in the background, which a restart would end too: bring it to the front with fg and close it, then try again",
-            beside.join(" and ")
-        )),
-        _ => Ok(()),
+    let procs_t = &mut None;
+    let beside = match tree_claude(pane_pid, procs_t) {
+        TreeClaude::One(_, beside) => beside,
+        TreeClaude::None => {
+            let agent = lineage(pane_pid, procs_t).into_iter().map(|(_, c)| c).find(|c| agentish(c));
+            agent.into_iter().collect()
+        }
+        TreeClaude::Guess(_) | TreeClaude::CannotTell(_) => return Ok(()),
+    };
+    if beside.is_empty() {
+        return Ok(());
     }
+    Err(format!(
+        "its shell also holds {}, stopped or in the background, which a restart would end too: bring it to the front with fg and close it, then try again",
+        beside.join(" and ")
+    ))
 }
 
 /// #2838: what [`bg_tree`] finds among a pane's claude's children: no background command, `n` of
