@@ -1104,7 +1104,7 @@ pub struct Pane {
     pub title: String,
     pub msg: String,
     pub sess: String,
-    /// `@cockpit_claude_pid`, the claude its hooks named
+    /// `@cockpit_claude_pid`, the claude its hooks named ([`agents::named_now`])
     pub claude: String,
     pub path: String,
     /// the dir the git facts came from, as `workdir::choose` picks it (#452, #1343)
@@ -1194,13 +1194,13 @@ pub enum Count {
 
 /// #2673: whether Field::Spent's value `raw`, the spent mark of the pane's own claude ([`SPENT`]),
 /// is one auto mode writes, `<end> <pid>:<start>`, and its window has not ended at `now`. Its
-/// end is digits alone ([`agents::all_digits`]), and its claude a `pid:start` of digits
-/// ([`agents::split_key`], as auto mode writes it): any other value shows nothing.
+/// end is digits alone ([`agents::all_digits`]), and its claude a name the hooks write
+/// ([`agents::names_claude`]): any other value shows nothing.
 pub(crate) fn spent_live(raw: &str, now: u64) -> bool {
     let Some((end, claude)) = raw.split_once(' ') else {
         return false;
     };
-    agents::all_digits(end) && end.parse::<u64>().is_ok_and(|e| now < e) && agents::split_key(claude).is_some()
+    agents::all_digits(end) && end.parse::<u64>().is_ok_and(|e| now < e) && agents::names_claude(claude)
 }
 
 /// #2671: `@cockpit_bg`'s value `raw` as a [`Count`]: empty is unset, a count above 0 is held,
@@ -2868,7 +2868,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
             s if s.is_empty() => f[Field::JobSess.i()].to_string(),
             s => s,
         },
-        claude: f[Field::ClaudePid.i()].into(),
+        claude: agents::named_now(f[Field::ClaudePid.i()], f[Field::AgentCmd.i()], f[Field::Pid.i()]).into(),
         path: f[Field::Path.i()].into(),
         pid: f[Field::Pid.i()].into(),
         review: unsentinel(f[Field::Review.i()]),
@@ -4524,11 +4524,21 @@ const BEHIND: &str =
     "another program is in front of its claude: close it or bring the claude back with fg, or send it a prompt if it is a claude";
 
 /// #3009: `got`, a read of `pane` whose agent `p` takes out, when a claude is in front there, else
-/// why not. A live one that the hooks named is told from none, as behind an editor it opened.
+/// why not. A live one that the hooks named is told from none: behind an editor it opened, or in front
+/// but started by a program that tmux names the pane by, as a script or docker.
 pub(crate) fn claude_of_read<T>(pane: &str, got: Option<T>, p: impl Fn(&T) -> &Pane) -> Result<T, String> {
     match got {
         Some(g) if agentid::is_claude(&p(&g).cmd, true) => Ok(g),
-        Some(g) if agents::alive(&p(&g).claude) => Err(format!("{pane}: {BEHIND}")),
+        Some(g) if agents::alive(&p(&g).claude) || agents::sandboxed(&p(&g).claude) => {
+            let p = p(&g);
+            Err(match named_front(&p.claude) {
+                Err(why) if !agents::sandboxed(&p.claude) => format!("{pane}: {why}"),
+                _ => format!(
+                    "{pane}: {} runs its claude, and cockpit cannot start it again that way: close the claude and start it again by hand",
+                    crate::pick::clean(&p.cmd)
+                ),
+            })
+        }
         _ => Err(format!("{pane} is gone or runs no claude")),
     }
 }

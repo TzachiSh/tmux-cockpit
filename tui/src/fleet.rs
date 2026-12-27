@@ -745,7 +745,7 @@ fn accounts_switch(
         read.free(by).map_err(|why| {
             let why = format!("{pane} was not restarted under {next}: {why}");
             match by {
-                Asker::Auto => Unswitched::Left(why, claude_named(pane).filter(|c| crate::data::agents::split_key(c).is_some())),
+                Asker::Auto => Unswitched::Left(why, claude_named(pane).filter(|c| crate::data::agents::names_claude(c))),
                 Asker::Person { .. } => Unswitched::Not(why),
             }
         })?;
@@ -1132,7 +1132,7 @@ struct Read {
     pool: Vec<String>,
     now: u64,
     pid: String,
-    /// `@cockpit_claude_pid`
+    /// `@cockpit_claude_pid` ([`named_now`](crate::data::agents::named_now))
     named: String,
     mark: String,
     said: String,
@@ -1166,11 +1166,11 @@ impl Read {
             "-p",
             "-t",
             pane,
-            "#{pane_pid}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
+            "#{pane_pid}\u{1f}#{@cockpit_claude_pid}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
         ])
         .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
-        let f: Vec<&str> = marks.trim_end_matches('\n').splitn(4, '\u{1f}').collect();
-        let [pid, named, mark, said] = f[..] else {
+        let f: Vec<&str> = marks.trim_end_matches('\n').splitn(5, '\u{1f}').collect();
+        let [pid, named, stored, mark, said] = f[..] else {
             return Err(format!("tmux did not say whether {pane}'s claude has the account mod").into());
         };
         let now = crate::data::sessions::now();
@@ -1182,7 +1182,7 @@ impl Read {
             pool,
             now,
             pid: pid.to_string(),
-            named: named.to_string(),
+            named: crate::data::agents::named_now(named, stored, pid).to_string(),
             mark: mark.to_string(),
             said: said.to_string(),
         })

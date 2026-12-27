@@ -269,7 +269,7 @@ account-auto|account-auto-all)
 # accounts switch takes the mod's way only while the pane runs that claude. With no CLAUDE_PID, or
 # one that names no process, it writes no loaded mark: it says why and exits 1, and the switch
 # restarts the pane, whose mark names no claude. A claude that is not the one in front in the pane
-# writes no loaded mark either, and exits 5, or 1 when tmux or the process tree cannot say (#2969).
+# writes no loaded mark either, and exits 5, or 1 when tmux or /proc cannot say (#2969).
 # An answer of accounts claude that tui_stale reads as a board older than the plugin, and any other
 # exit of it, write no mark, say so and exit 2.
 # held also unsets the pane's bill, its file and what the mod said, as no request goes out on that

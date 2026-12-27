@@ -506,7 +506,7 @@ pub(crate) fn bill_why(bill: &str) -> String {
 
 /// #2671: whether `s`, `resume restart`'s `--seen`, is a claude as [`claude_id`](data::claude_id)
 /// names one: the pane's process id, `/`, a session id, `/`, and the claude's process, or
-/// nothing where the tree names none, which the restart then says ([`data::named_front`]).
+/// nothing where no hook named one, which the restart then says ([`data::named_front`]).
 fn pressed_claude(s: &str) -> bool {
     let f: Vec<&str> = s.split('/').collect();
     matches!(f[..], [pid, id, claude]

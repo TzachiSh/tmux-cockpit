@@ -296,8 +296,8 @@ pub fn claude_pid() -> Option<String> {
 /// #3037: why no `R` and no auto mode ends a claude that [`apart`] finds.
 pub const APART: &str = "its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it outside: close it and start it again by hand";
 
-/// #3037: whether the claude that `mark` names runs in a sandbox: one the host cannot find by it
-/// ([`sandboxed`]), or one that runs [`apart`]. Not so for one that ended.
+/// #3037: whether the claude that `mark`, read by [`named_now`], names runs in a sandbox: one the host
+/// cannot find by it ([`sandboxed`]), or one that runs [`apart`]. Not so for one that ended.
 pub fn mark_apart(mark: &str, pane_pid: &str) -> bool {
     sandboxed(mark) || alive(mark) && split_key(mark).is_some_and(|(pid, _)| apart(pid, pane_pid))
 }
@@ -319,6 +319,23 @@ pub fn apart(pid: &str, pane_pid: &str) -> bool {
 /// #3009: whether `mark` names a claude in a sandbox ([`hook_mark`]).
 pub fn sandboxed(mark: &str) -> bool {
     mark.strip_prefix(SANDBOX).is_some_and(|m| split_key(m).is_some())
+}
+
+/// #3009: `mark`, a pane's `@cockpit_claude_pid`, for an act on the claude there: empty for one of a
+/// sandbox that ended ([`claude_ended`], with its `stored` and `pane_pid`), as only its form says
+/// sandbox and a sweep may not have cleared it yet. The acts' two reads of a pane go through it, so
+/// [`sandboxed`] is true there only of a claude that still runs.
+pub fn named_now<'a>(mark: &'a str, stored: &str, pane_pid: &str) -> &'a str {
+    if sandboxed(mark) && claude_ended(mark, stored, pane_pid) {
+        ""
+    } else {
+        mark
+    }
+}
+
+/// #2673: whether `mark` names a claude, on the host or in a sandbox, so a spent mark may hold it.
+pub fn names_claude(mark: &str) -> bool {
+    split_key(mark).is_some() || sandboxed(mark)
 }
 
 /// The one shape that names a process, `pid:start`: the cache's keys on disk, which [`split_key`]
