@@ -4732,7 +4732,7 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
     let listed = &found.accounts;
     if !listed.iter().any(|(n, _)| n == name) {
         return Err(found.with_pool_note(format!(
-            "account {name} is not listed (cockpit-tui accounts says why), so no pane is named for it"
+            "account {name} is not listed (\"$TMUX_COCKPIT_DIR\"/bin/cockpit-tui accounts says why), so no pane is named for it"
         )));
     }
     let (mut procs_t, mut skipped) = (None, 0);
