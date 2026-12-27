@@ -30,7 +30,7 @@ if [ -z "$client" ]; then
     printf '%s\n' "cockpit: tmux-jump needs the client the key was pressed in, so nothing moved" >&2
     exit 1
 fi
-# The panes come from tui_panes, the one pane listing: cockpit's own popups left out, a listing
+# The panes come from tui_panes, the one pane listing: cockpit's own panes left out, a listing
 # tmux's format time limit cut read again, the state as the bar shows it, so a claude that waits
 # behind a shell too (#3036), and review only on a pane that runs an agent (#2718). When the board cannot give it, the client is told why and
 # nothing moves. Exit 0 after it: the key runs this by run-shell with no -b, which shows a job
