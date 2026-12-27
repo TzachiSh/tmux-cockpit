@@ -414,8 +414,8 @@ the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its 
 tree, is that process. So a claude whose mod wrote the mark before its `SessionStart` hook ran
 still takes the mod's way. Only the claude in front writes it, as the process tree says: one stopped
 or in the background behind another agent gets no mark (#2969). A launcher that is itself named claude,
-as Volta's is, gives way to the claude it started and waits for, once a hook or the mod has named
-that one (#2984). A bare `loaded`, as marks were written before #2290, names no claude,
+as Volta's is, gives way to the claude it started and waits for, once a hook has named that one
+(#2984). Its mod may write the mark before that, and the mod's way is taken once a hook has named it. A bare `loaded`, as marks were written before #2290, names no claude,
 and its pane restarts at a switch by hand, and auto mode leaves it. With no `CLAUDE_PID`, as under a Claude Code that gives
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
 `CLAUDE_PID is not set, so loaded was not written`, and the mod says it as it says a write that

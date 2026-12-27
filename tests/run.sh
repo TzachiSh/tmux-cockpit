@@ -1902,7 +1902,8 @@ echo "== a sweep ends the state of a pane whose claude is gone (#2711) =="
 # stat cannot be read for another reason than a gone pid, a pane with no mark, and a pane that
 # runs an agent under a dead mark, keep their state: the mark outlives a claude that exits clean.
 # The proc root is a fake one, where 4343's stat is a folder (EISDIR). Panes a to d run sleep, no
-# agent, and e a stand-in claude, a bash named claude by its argv[0].
+# agent, and e a stand-in claude, a bash named claude by its argv[0]. Then b's own process, no claude
+# above it, sends done over the needs-input of a gone claude, which ends with its question (#2976).
 if need_tmux "gone sweep"; then :; else
 GN="cockpit-gone-$$"; SOCKS="$SOCKS $GN"; GND=$(mktmpd)
 mkdir -p "$GND/proc/4242" "$GND/proc/4343/stat" "$GND/s" "$GND/t"
@@ -1928,10 +1929,16 @@ for s in a b c d e; do mkdir -p "$GND/proc/$(gn display -p -t "$s:" '#{pane_pid}
 gn set -p -t a: @cockpit_claude_pid 4242:9 \; set -p -t b: @cockpit_claude_pid 4242:777 \
     \; set -p -t d: @cockpit_claude_pid 4343:9 \; set -p -t e: @cockpit_claude_pid 4242:9 \
     \; set -p -t a: @cockpit_review_queued "$GNQ" \; set-buffer -b "$GNQ" review >/dev/null 2>&1
+gn_done() {
+    gn set -p -t b: @cockpit_claude_pid "$(gn display -p -t b: '#{pane_pid}'):1" \; \
+        set -p -t b: @panestate_msg 'may I?' >/dev/null 2>&1
+    gn run-shell -t b: "TMUX_PANE=#{pane_id} $(tq "$COCKPIT_TUI_BIN") state done #{pane_id}"
+    gn display -p -t b: '#{@panestate},#{@panestate_msg},#{@cockpit_claude_pid}'
+}
 is "#2711: a sweep ends the state of a pane that runs no agent and whose mark names another start" \
-    "rc=0||||0|1" "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
+    "rc=0||||0|1|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
         gn display -p -t a: '#{@cockpit_claude_pid}')|$(gn list-buffers -F '#{buffer_name}')|$(
-        gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)"
+        gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)|$(gn_done)"
 gn kill-server >/dev/null 2>&1
 fi
 

@@ -63,6 +63,8 @@ pub struct Facts {
     pub msg: String,
     /// an agent pane: it has the `/btw` pointer, and a transcript to read
     pub agent: bool,
+    /// #2976: the agent is not Claude Code's ([`Pane::other`](super::Pane::other)): it has neither
+    pub other: bool,
     pub doing: Vec<Doing>,
     /// why `claude agents` could not say which transcript is the pane's (#2323)
     pub unlisted: Option<&'static str>,
@@ -389,12 +391,20 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         label: super::label_of(f[0]).ok(),
         ..Default::default()
     };
+    // #2976: what a claude's hooks left is not the other agent's in front: the row has what is
+    if let Ok(Some((p, _))) = &row
+        && p.other
+    {
+        x.other = true;
+        (x.state, x.msg) = (p.state.as_str().into(), clean(&p.msg));
+        (x.sid, x.title) = (clean(&p.sess), String::new());
+    }
     if !f[4].is_empty() {
         x.dir = Some(clean(f[4]));
         x.dir_missing = !std::path::Path::new(f[4]).is_dir();
     }
     // `file` can ask `claude agents`: only an agent pane has a transcript to find
-    let tr = if x.agent {
+    let tr = if x.agent && !x.other {
         super::transcript::file(&x.id, f[3]).unwrap_or_else(|why| {
             x.unlisted = Some(why);
             None

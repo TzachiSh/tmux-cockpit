@@ -124,7 +124,8 @@ id, wher, name, cmd, state, state_from_transcript, title, msg, sess, path, dir,
 root, queued, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
 subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>,
-role, allow: Option<Allowance>, account: Option<String>, bg: Count, ask: Option<Ask>
+role, allow: Option<Allowance>, account: Option<String>, bg: Count, ask: Option<Ask>,
+other: bool
 ```
 
 Derives `Default, Clone, PartialEq`. `Hash` is written by hand and skips the three ages
@@ -134,6 +135,13 @@ and the whole allowance, which change every tick and would defeat the redraw gat
 **`ask`:** the open main-thread AskUserQuestion, read whole by the transcript fold, the rule
 `data::transcript::open_ask` names (#1506). The board's ask popup opens from it, so the board
 reads no transcript at the key.
+
+**`other`:** an agent other than Claude Code is in front (`other_in_front`, #2976), by the process
+tree. It is false where the tree cannot tell, and while the claude the hooks named holds the terminal,
+also under a wrapper that the agent list names. The fields a claude's hooks and transcript fill
+are then empty, `state` is unknown, or needs-input while the claude the hooks named still runs, and
+`dir` is a `@cockpit_dir` set by hand, else the pane's cwd. Nothing is written to tmux for it. A
+shell in front is no other agent while a claude is stopped behind it.
 
 **`ended`:** the hooks marked the pane (`@panestate` is set) but no process in it
 is an agent. It is never ended while the agent list (`@cockpit_agents_glob`) is
