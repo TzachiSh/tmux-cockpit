@@ -412,8 +412,11 @@ fn auto_start(root: &std::path::Path, name: &str) -> Result<(), String> {
         due::take(root, name);
         return Ok(());
     }
-    crate::data::start_job(&format!("{} account-auto-all {name}", o[1]))
-        .map_err(|e| format!("account {name} closed, but its switch did not start: {e}; a later reading tries again"))
+    crate::data::start_job(&format!("{} account-auto-all {name}", o[1])).map_err(|e| {
+        e.named_as(&format!("the switch of closed account {name}"), |e| {
+            format!("account {name} closed, but its switch did not start: {e}; a later reading tries again")
+        })
+    })
 }
 
 /// The writes `ops` plans from the state folder and `clock`, made in the hook's folders. No

@@ -1143,7 +1143,10 @@ tmux gives up on a format after 100 ms and can then run an empty command with no
 start could be lost and nothing said (#2955). So the text it gets holds no format, and the job
 puts `agent-state` in its background and answers `started`. With no answer the board asks again, three
 times in all, and then says `auto mode did not start for <pane>: tmux ran none of it, 3 times`. A
-tmux that fails is not asked again, and its words follow the colon. A hook says either through
+tmux that fails is not asked again, and its words follow the colon. One that does not answer in
+2 s may still start it: `auto mode's start for <pane>: tmux did not answer run-shell in 2 s; it may
+still do it`. A state write that gets no answer in 2 s may still land, so the start is made after
+that too, and a tmux that answers neither holds the Stop hook for 4 s. A hook says either through
 `hook_fault`, and the poller, which starts it after a killed background task, logs it in `tui.log`.
 `start_job` in tui/src/data.rs does this for each start of auto mode.
 
@@ -1226,8 +1229,10 @@ The limits are in docs/accounts.md, "Auto mode".
 
 `acct-note` reads `@cockpit_switch` only at a try, after the reading is kept. A value
 other than unset, `key` or `auto`, a read of it that tmux does not answer
-(`tmux gave no @cockpit_switch: <why>`), or a start that was cut three times, or that tmux refused or did not answer in 2 s
-(`account <name> closed, but its switch did not start: <why>; a later reading tries again`), ends the
+(`tmux gave no @cockpit_switch: <why>`), a start that was cut three times or that tmux refused
+(`account <name> closed, but its switch did not start: <why>; a later reading tries again`), or one
+it did not answer (`the switch of closed account <name>: tmux did not answer run-shell in 2 s; it may
+still do it`), ends the
 hook with exit 1 and that reason, once for each edge,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
 reading is kept (#2358), and a clock before 1970, with

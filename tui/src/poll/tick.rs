@@ -7,7 +7,7 @@ use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
 use crate::data::agents::{E_FAIL, E_JSON, claude_agents, proc_root, unrun};
 use crate::data::transcript::Notes;
-use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set, tmux_write};
+use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -268,7 +268,7 @@ impl Tick {
     /// runs no agent, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
     /// tasks that were each killed, as its transcript says, leaves running, and a held task of
     /// another status is kept for the log ([`panestate::held_ended`], #1565), as is why auto mode did
-    /// not start after such an end ([`panestate::auto_after`]). The accounts'
+    /// not start after such an end ([`panestate::end_held`]). The accounts'
     /// roots are read once per scan, and only for a pane with held ids.
     fn scan(&self) -> Result<Scan, Reread> {
         let rows = pane_listing("poll scan", &self.fmt, '\t')?;
@@ -339,11 +339,7 @@ impl Tick {
                 if let Some(n) = crate::data::transcript::task_notes(roots, transcript, self.notes.get(transcript)) {
                     let (call, odd) = panestate::held_ended(id, ids, &n.tasks);
                     s.odd.extend(odd);
-                    if let Some(c) = call
-                        && let Some(said) = tmux_write(&c.iter().map(String::as_str).collect::<Vec<_>>())
-                    {
-                        s.odd.extend(panestate::auto_after(id, &said).err());
-                    }
+                    s.odd.extend(call.and_then(|c| panestate::end_held(id, &c).err()));
                     s.notes.insert(transcript.to_string(), n);
                 }
             }

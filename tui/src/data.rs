@@ -824,15 +824,15 @@ pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, WriteError> {
 /// stalls over 10 s with status 0 and its output unsent (3.8 server-client.c:2373), so the job ran
 /// and a second one starts. Each `cmd` must bear that. A tmux that fails tells nothing, so it is not
 /// asked again. `start_deliver` in scripts/lib/review-fleet.sh is the scripts' copy of this.
-pub(crate) fn start_job(cmd: &str) -> Result<(), String> {
+pub(crate) fn start_job(cmd: &str) -> Result<(), WriteError> {
     let job = crate::branch::fesc(&format!("{{ {cmd}; }} >/dev/null 2>&1 & echo started"));
     for _ in 0..READ_TRIES {
-        let said = tmux_write_said(&["run-shell", &job]).map_err(|e| e.to_string())?;
+        let said = tmux_write_said(&["run-shell", &job])?;
         if said.trim_end() == "started" {
             return Ok(());
         }
     }
-    Err(format!("tmux ran none of it, {READ_TRIES} times"))
+    Err(WriteError::Refused(format!("tmux ran none of it, {READ_TRIES} times")))
 }
 
 /// [`tmux_write`], its answer dropped.

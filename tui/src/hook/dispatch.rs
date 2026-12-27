@@ -320,15 +320,19 @@ pub fn sub(
     }
     // a state write that may not have landed (#2719) is said after the put back and the start
     let sent = cx.pane.map_or(Ok(()), |pane| {
-        crate::panestate::send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now))).and_then(|report| {
-            back.as_deref()
+        use crate::data::WriteError;
+        use crate::panestate::{auto_start, both, send_with};
+        let start = || ended.map_or(Ok(()), |(cmd, limit)| auto_start(&cmd, pane, limit));
+        match send_with(pane, &r.tmux, r.state, Some(now), Some((env.own(), now))) {
+            Ok(report) => back
+                .as_deref()
                 .map_or(Ok(()), |d| put_back(pane, d))
                 .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
-                .and_then(|()| {
-                    let started = ended.map_or(Ok(()), |(cmd, limit)| crate::panestate::auto_start(&cmd, pane, limit));
-                    report.map_or(Ok(()), Err).and(started)
-                })
-        })
+                .and_then(|()| both(report, start())),
+            // the write may still land, and then the turn is over
+            Err(e @ WriteError::Late(_)) => both(Some(e.to_string()), start()),
+            Err(e) => Err(e.to_string()),
+        }
     });
     let poked = wake.map(|dir| crate::push::poke(&dir));
     // a woken poller's tick heals its dir's panes; with none woken, or a poke that failed, the hook heals them

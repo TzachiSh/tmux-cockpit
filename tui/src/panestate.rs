@@ -19,7 +19,9 @@
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::{all_digits, mark_gone, proc_root};
-use crate::data::{GLOB_FIELD, HELD, Launch, NOT_POPUP, TmuxError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said};
+use crate::data::{
+    GLOB_FIELD, HELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said,
+};
 use crate::out;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -472,7 +474,7 @@ pub enum Req {
     /// ([`held_ended`]): [`Req::Stopped`]'s writes, the held count and ids unset and done, in
     /// one body that runs only while `@cockpit_bg_ids` still holds these ids and done's own guard
     /// passes, both read whole ([`guard_whole`]). The body prints a line last, on which the poller
-    /// starts auto mode's account-auto ([`auto_after`]). A prompt, a turn
+    /// starts auto mode's account-auto ([`end_held`]). A prompt, a turn
     /// under way ([`ids_clear`]) or a Stop that came since unset or rewrote the ids, so the poller
     /// never writes done twice or over a newer turn's running.
     Killed(String),
@@ -1078,7 +1080,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
     body += more;
     let mut body = format!("{}{}", quoted(&body), tail(pane));
     if matches!(r, Req::Killed(_)) {
-        // last, and inside the guard, as the done may be refused: [`auto_after`] reads it
+        // last, and inside the guard, as the done may be refused: [`end_held`] reads it
         body += &format!(" ; display-message -p -t {pane} ran");
     }
     if let Some(held) = mark.and_then(|m| m.held) {
@@ -1119,23 +1121,43 @@ pub(crate) fn auto_cmd(o: &[String]) -> Option<&str> {
 /// Auto mode at the end of a turn of the pane's own claude (#1604): tmux runs `account-auto` for
 /// `pane` by agent-state's command `cmd` ([`auto_cmd`]), with `limit` when the turn failed on its
 /// rate limit ([`crate::data::start_job`], #2955). It comes in a call after the state's write, as
-/// cockpit-tui's `accounts auto` reads that state, and whether the pane's account is closed. That
+/// cockpit-tui's `accounts auto` reads that state, and whether the pane's account is closed. A write
+/// tmux did not answer in time may still land, so it comes after that too. That
 /// verb tests the pane again in the restart's own call ([`crate::data::when_no_draft`]), so a turn
 /// begun since keeps its claude, and a second start moves nothing more.
 pub(crate) fn auto_start(cmd: &str, pane: &str, limit: bool) -> Result<(), String> {
-    crate::data::start_job(&format!("{cmd} account-auto {pane}{}", if limit { " limit" } else { "" }))
-        .map_err(|e| format!("auto mode did not start for {pane}: {e}"))
+    crate::data::start_job(&format!("{cmd} account-auto {pane}{}", if limit { " limit" } else { "" })).map_err(|e| {
+        e.named_as(&format!("auto mode's start for {pane}"), |e| {
+            format!("auto mode did not start for {pane}: {e}")
+        })
+    })
 }
 
-/// Auto mode after the poller's [`Req::Killed`] call, whose answer is `said`: any line says that
-/// its guarded body ran, as an empty one is that line cut by tmux's format time limit. No line is
-/// a guard that refused, and starts nothing.
-pub fn auto_after(pane: &str, said: &str) -> Result<(), String> {
-    if said.lines().next().is_none() {
-        return Ok(());
-    }
+/// Sends the poller's [`Req::Killed`] call `call` for `pane`, then starts auto mode when its guarded
+/// body ran: any line of the answer says so, as an empty one is that line cut by tmux's format time
+/// limit. No line is a guard that refused, and starts nothing. A call tmux did not answer in time
+/// may still land and unset the ids, and no later tick would try again, so it starts auto mode too:
+/// `accounts auto` reads the pane itself. The options are read first, so a tmux that gives none
+/// leaves the ids for the next tick. Why any of it failed comes back, for the log.
+pub fn end_held(pane: &str, call: &[String]) -> Result<(), String> {
     let o = crate::data::global_options(&AUTO_OPTS)?;
-    auto_cmd(&o).map_or(Ok(()), |cmd| auto_start(cmd, pane, false))
+    let late = match tmux_write_said(&call.iter().map(String::as_str).collect::<Vec<_>>()) {
+        Ok(said) if said.lines().next().is_none() => return Ok(()),
+        Ok(_) => None,
+        Err(e @ WriteError::Late(_)) => Some(e.to_string()),
+        Err(e) => return Err(e.to_string()),
+    };
+    both(late, auto_cmd(&o).map_or(Ok(()), |cmd| auto_start(cmd, pane, false)))
+}
+
+/// Why a state write may not have landed, and why auto mode did not start after it: either, or the
+/// two in one line.
+pub(crate) fn both(wrote: Report, started: Result<(), String>) -> Result<(), String> {
+    match (wrote, started) {
+        (None, started) => started,
+        (Some(w), Ok(())) => Err(w),
+        (Some(w), Err(s)) => Err(format!("{w}; {s}")),
+    }
 }
 
 /// The test of a request that writes no state and only starts auto mode, the draft mark's two
@@ -1249,7 +1271,13 @@ pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
 /// `@panestate` ([`sets`]) carries a mark, its place in the call, which [`settle`] reads (#2719).
 /// A write the marks say may not have landed ends nothing: the states sent alone still go, and the
 /// first such [`Report`] comes back once they are sent.
-pub fn send_with(pane: &str, writes: &[Vec<String>], rs: Vec<Req>, now: Option<u64>, own: Option<(&Own, u64)>) -> Result<Report, String> {
+pub fn send_with(
+    pane: &str,
+    writes: &[Vec<String>],
+    rs: Vec<Req>,
+    now: Option<u64>,
+    own: Option<(&Own, u64)>,
+) -> Result<Report, WriteError> {
     let (lone, rs): (Vec<Req>, Vec<Req>) = rs.into_iter().partition(alone);
     let mut argv: Vec<String> = Vec::new();
     for w in writes {
@@ -1389,7 +1417,7 @@ fn settle(pane: &str, r: &Req, now: Option<u64>, said: &str, at: usize) -> Repor
         // the first call's body already refreshed the own part's @cockpit_fg, so the resend has no more
         match sent(&call_with(pane, r, now, "", mark)) {
             Ok(said) => seen = mark_of(&said, 0, pane),
-            Err(e) => return Some(e),
+            Err(e) => return Some(e.to_string()),
         }
     }
     None
@@ -1415,9 +1443,9 @@ pub fn alone(r: &Req) -> bool {
 /// One tmux call of [`send_with`]'s: what tmux printed, its state writes' marks among it
 /// ([`settle`], #2719), or tmux's words when it refuses the call, and when it does not answer
 /// that the write may still land ([`crate::data::WriteError`]).
-fn sent(argv: &[String]) -> Result<String, String> {
+fn sent(argv: &[String]) -> Result<String, WriteError> {
     tmux_write_said(&argv.iter().map(String::as_str).collect::<Vec<_>>())
-        .map_err(|e| e.refused_as(|said| format!("tmux refused the call: {said}")))
+        .map_err(|e| e.map_refused(|said| format!("tmux refused the call: {said}")))
 }
 
 /// A request's exit for what it did: 0 when tmux took its call, 4 when a nested claude asked and
