@@ -283,7 +283,9 @@ fn with_two_claudes_in_one_shell_a_restart_takes_only_the_one_in_front_that_the_
     };
     let bin = r.dir.join("claude");
     fake::copy_exec(Path::new("/bin/bash"), &bin);
-    // two commands, as in claude_pane
+    // bash, which goes by its own name only when that is sh, and not sleep: a coreutils that is one
+    // program for all its commands (uutils) refuses a name it does not know. The sleep in the script
+    // runs under its own name. Two commands, as in claude_pane
     std::fs::write(r.dir.join("hold.sh"), "sleep 300; :\n").unwrap();
     let (b, d) = (bin.display().to_string(), r.dir.display().to_string());
     let sh = "exec bash --norc --noprofile -i";
