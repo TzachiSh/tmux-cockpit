@@ -317,9 +317,10 @@ pub(crate) fn branch_said(said: Said) -> Result<OnBranch, (Option<i32>, String)>
     }
 }
 
-/// [`git_said`] of a built command: in C over any locale it carries, so git's
-/// words, which the callers show, are the same on each machine. It runs as [`run_by`] does, and a git past `wait` is killed with its group
-/// and said in [`timed_out`]'s words (#2367), and one whose wait failed in [`unwaited`]'s (#2459).
+/// [`git_said`] of a built command: in C over any locale it carries, so git's words, which the
+/// callers show, are the same on each machine. It runs as [`run_by`] does, and a git past `wait`
+/// is killed with its group and said in [`timed_out`]'s words (#2367), and one whose wait failed
+/// in [`unwaited`]'s (#2459).
 ///
 /// [`unwaited`]: crate::panel::capture::unwaited
 fn said(mut c: Command, wait: Duration) -> Said {
