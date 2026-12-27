@@ -103,6 +103,13 @@ pub const QUICK: [(&str, &str); 4] = [
     ),
 ];
 
+/// cockpit-panel puts back a state that is still there as it ends (#3008), so one that is done goes.
+fn drop_state(f: &Path) {
+    if let Err(e) = std::fs::remove_file(f) {
+        crate::out::err_line(format_args!("cockpit-tui: cannot delete {}: {e}", f.display()));
+    }
+}
+
 /// A folder as a note draws it: control characters out (a kept one is a file's text), on
 /// one line, cut at 200 characters, `?` for none, as cockpit-panel writes it.
 fn shown_dir(d: &str) -> String {
@@ -380,6 +387,8 @@ pub struct App {
     /// Opened again by the wrapper after an action: keys typed during the
     /// handover were meant for a screen not yet drawn.
     pub reopened: bool,
+    /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
+    unhid: Option<std::path::PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
     pub resume: Option<Resume>,
     /// ^Z: out with no action, and the whole state in `<action>.state` (#278).
@@ -537,6 +546,7 @@ impl App {
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
+            unhid: None,
             quit: false,
             last_step: None,
             room: 0,
@@ -684,7 +694,10 @@ impl App {
         let was = std::fs::read_to_string(&wd).ok();
         let pane = self.pane.clone();
         match super::action::read_hidden(state, &pane, now) {
-            Ok(h) => self.unhide_in(h, was.as_deref()),
+            Ok(h) => {
+                self.unhide_in(h, was.as_deref());
+                self.unhid = Some(state.into());
+            }
             Err(e) => {
                 let f = state.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the hidden panel back from {f}: {e}"));
@@ -698,11 +711,16 @@ impl App {
                     ""
                 };
                 self.say(Level::Warn, format!("the hidden panel was dropped: {e}{kept}"));
+                drop_state(state);
             }
         }
-        // cockpit-panel puts back a state that is still there as it ends (#3008)
-        if let Err(e) = std::fs::remove_file(state) {
-            crate::out::err_line(format_args!("cockpit-tui: cannot delete {}: {e}", state.display()));
+    }
+
+    /// #3008: the state [`App::unhide_file`] read goes, once [`keep_set`](super::action::keep_set)
+    /// holds what it brought back.
+    pub fn unhid_held(&mut self) {
+        if let Some(f) = self.unhid.take() {
+            drop_state(&f);
         }
     }
 
