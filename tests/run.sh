@@ -1916,7 +1916,8 @@ echo "== a sweep ends the state of a pane whose claude is gone (#2711) =="
 # whose process has another start time under the proc root, so the sweep deletes the queued
 # review's buffer and sends off's call with the sums and the mark unset. A live mark, a mark whose
 # stat cannot be read for another reason than a gone pid, and a pane with no mark, keep their
-# state. An agent in front under a dead mark, as a `claude agents`, does not keep it (#3009).
+# state. The fleet count takes b and d, whose claudes wait behind a program that is no agent, and
+# not c, which has no mark (#3036). An agent in front under a dead mark, as a `claude agents`, does not keep it (#3009).
 # The proc root is a fake one, where 4343's stat is a folder (EISDIR). Panes a to d run sleep, no
 # agent, and e a stand-in claude, a bash named claude by its argv[0]. Then b's own process, no claude
 # above it, sends done over the needs-input of a gone claude, which ends with its question (#2976).
@@ -1963,7 +1964,7 @@ is "#3009: a sweep whose /proc has another process by the pane's pid ends no sta
     "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}|#{@cockpit_claude_pid}')"
 gn_under "$(gn display -p '#{pid}')"
 is "#2711: a sweep ends the state of a pane whose mark names another start, and leaves a live one's" \
-    "rc=0||||0|0|needs-input|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
+    "rc=0||||0|2|needs-input|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
         gn display -p -t a: '#{@cockpit_claude_pid}')|$(gn list-buffers -F '#{buffer_name}')|$(
         gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)|$(gn display -p -t b: '#{@panestate}')|$(gn_done)"
 gn kill-server >/dev/null 2>&1

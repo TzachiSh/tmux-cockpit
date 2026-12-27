@@ -129,7 +129,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | The draft mark's `auto` and `retry` requests start auto mode only on a pane whose turn is over, and `retry` only on its own claude's spent mark | none yet |  |
 | 6 | Auto mode restarts no claude while a background command of it still runs | none yet |  |
 | 6 | A folder with accents finds its session | none yet |  |
-| 7 | No state stays stuck when its claude is gone | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
+| 7 | No state stays stuck when its claude is gone, and a claude that waits behind a shell counts | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |

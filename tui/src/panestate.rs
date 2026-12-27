@@ -54,18 +54,21 @@ const ASK_MAX: usize = 120;
 /// Whether a pane is an agent, for each walk below: not cockpit's own popup (#1248), and its
 /// command in `@cockpit_agents_glob`. `%NP%` is [`NOT_POPUP`].
 const AGENT: &str = "#{?%NP%,#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},0}";
+/// Whether a pane's needs-input counts: an agent's, or a claude's its hooks named behind any other
+/// program (#3036), as the bar's `@cockpit_pstate` shows it.
+const ASKS: &str = "#{?%NP%,#{||:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{@cockpit_claude_pid}},0}";
 
 // The formats, each written once per stamp into `@cockpit_fmt_<name>` (#713), with `%A%` for
-// [`AGENT`] and `%O%` for one whose set is its own, not lent by a claude behind it (`@cockpit_lent`,
-// #3009), whose needs-input counts all the same. Worst state in the window: needs-input, error, running, done, then idle for an
+// [`AGENT`], `%Q%` for [`ASKS`] and `%O%` for one whose set is its own, not lent by a claude behind it (`@cockpit_lent`,
+// #3009). Worst state in the window: needs-input, error, running, done, then idle for an
 // agent with no state.
-const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%A%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:#{?%O%,#{@panestate},} }},error,#{?#{m:*running*,#{P:#{?%O%,#{@panestate},} }},running,#{?#{m:*done*,#{P:#{?%O%,#{@panestate},} }},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}";
+const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%Q%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:#{?%O%,#{@panestate},} }},error,#{?#{m:*running*,#{P:#{?%O%,#{@panestate},} }},running,#{?#{m:*done*,#{P:#{?%O%,#{@panestate},} }},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}";
 /// An agent in the window holds an unread review: the tab's diamond.
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in the session, and in every session.
-const SNB: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%A%,x,},}}}}";
+const SNB: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}";
 const SNE: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},error},#{?%O%,x,},}}}}";
-const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%A%,x,},}}}}}";
+const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%Q%,x,},}}}}}";
 const NE: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},error},#{?%O%,x,},}}}}}";
 /// The panes with a pending review, and the background subagents running, in every session.
 const NR: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@cockpit_review},pending},#{?%A%,x,},}}}}}";
@@ -79,8 +82,9 @@ const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
 /// The eight formats by name, in the order the stamp reads them.
 fn formats() -> [(&'static str, String); 8] {
     let agent = AGENT.replace("%NP%", NOT_POPUP);
+    let asks = ASKS.replace("%NP%", NOT_POPUP);
     let own = format!("#{{?{agent},#{{!:#{{E:@cockpit_lent}}}},0}}");
-    let a = |t: &str| t.replace("%A%", &agent).replace("%O%", &own);
+    let a = |t: &str| t.replace("%A%", &agent).replace("%Q%", &asks).replace("%O%", &own);
     let fleet = FLEET.replace("%NR%", &a(NR)).replace("%NS%", &a(NS));
     [
         ("state", a(STATE)),

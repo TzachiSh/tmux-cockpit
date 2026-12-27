@@ -207,9 +207,9 @@ shows its window name on the tab and its agent name on the board.
 
 With another agent in front than the claude whose hooks wrote the pane's state, as a codex started
 after ^Z, the bar, the agents popup and the session picker show none of that state, its title or its
-gauge (`@cockpit_lent`, #3009). A claude that waits for an answer behind it still shows, as
-`▲ claude: <its ask>`. A tab's glyph and the counts follow at the next hook write or window event, as
-tmux tells no hook that a pane's command changed. Behind a shell the bar shows nothing of a claude.
+gauge (`@cockpit_lent`, #3009). A claude that waits for an answer still shows, as
+`▲ claude: <its ask>`, also behind a shell or a pager (#3036). A tab's glyph and the counts follow at the next hook write or window event, as
+tmux tells no hook that a pane's command changed. Behind a shell the bar shows nothing else of a claude.
 
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most
