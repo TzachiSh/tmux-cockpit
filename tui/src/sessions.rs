@@ -7,7 +7,7 @@
 //! `$COCKPIT_ACTION.expect` the session name the person was shown, for the caller
 //! to check against the live name before it kills or renames. Only `switch`
 //! needs no side file, so only `switch` works with `COCKPIT_ACTION` unset.
-use crate::data::sessions::{self, Sess};
+use crate::data::sessions::{self, Ends, Sess};
 use crate::data::{State, fmt_dur, plural};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
@@ -68,6 +68,9 @@ pub struct Act {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
     Continue,
+    /// Read what a kill of this session ends ([`sessions::ends`]) off the key loop, and give it to
+    /// [`View::looked`] with this number (#2978).
+    Look(u64, String),
     Act(Act),
     Cancel,
 }
@@ -82,6 +85,10 @@ enum Mode {
         name: String,
         /// as tmux has it: what `.expect` carries
         raw: String,
+        /// The agents that end with it, once read: a second ^X before that does nothing (#2978).
+        ends: Option<Ends>,
+        /// The second ^X came, and they are read again: more or other ones ask once more.
+        sure: bool,
     },
     Rename {
         id: String,
@@ -101,6 +108,8 @@ pub struct View {
     mode: Mode,
     pub note: Option<String>,
     carry: bool,
+    /// The last read's number.
+    look: u64,
     now: u64,
     g: Glyphs,
 }
@@ -139,6 +148,7 @@ impl View {
             mode: Mode::Normal,
             note: None,
             carry,
+            look: 0,
             now,
             g,
         }
@@ -213,7 +223,34 @@ impl View {
         if !self.carry {
             return self.refuse("killing needs COCKPIT_ACTION");
         }
-        self.mode = Mode::Armed { id, name, raw };
+        self.look += 1;
+        self.mode = Mode::Armed {
+            id: id.clone(),
+            name,
+            raw,
+            ends: None,
+            sure: false,
+        };
+        Step::Look(self.look, id)
+    }
+
+    /// The answer to read number `n`: the question, or the kill when the second ^X came and the
+    /// same agents end with the session as the question said. One for a kill called off is dropped.
+    pub fn looked(&mut self, n: u64, new: Ends) -> Step {
+        let Mode::Armed { id, raw, ends, sure, .. } = &mut self.mode else {
+            return Step::Continue;
+        };
+        if n != self.look {
+            return Step::Continue;
+        }
+        if *sure && ends.as_ref() == Some(&new) {
+            return Step::Act(Act {
+                line: format!("kill-session {id}"),
+                text: None,
+                expect: Some(raw.clone()),
+            });
+        }
+        (*ends, *sure) = (Some(new), false);
         Step::Continue
     }
 
@@ -282,16 +319,20 @@ impl View {
         self.note = None;
         match self.mode.clone() {
             // any key but the second ^X puts the session back; the key is spent
-            Mode::Armed { id, raw, .. } => {
-                self.mode = Mode::Normal;
-                if ctrl && k.code == KeyCode::Char('x') {
-                    return Step::Act(Act {
-                        line: format!("kill-session {id}"),
-                        text: None,
-                        expect: Some(raw),
-                    });
+            Mode::Armed { id, ends, sure, .. } => {
+                if !(ctrl && k.code == KeyCode::Char('x')) {
+                    self.mode = Mode::Normal;
+                    return Step::Continue;
                 }
-                return Step::Continue;
+                // nobody has read the question yet, or its yes is being checked
+                if ends.is_none() || sure {
+                    return Step::Continue;
+                }
+                if let Mode::Armed { sure, .. } = &mut self.mode {
+                    *sure = true;
+                }
+                self.look += 1;
+                return Step::Look(self.look, id);
             }
             Mode::Rename { .. } => return self.rename_key(k),
             Mode::Normal => {}
@@ -363,8 +404,16 @@ impl View {
         if let Some(n) = &self.note {
             return n.clone();
         }
-        if let Mode::Armed { id, name, .. } = &self.mode {
-            let what = self.sess.iter().find(|s| s.id == *id).map(|s| self.doomed(s)).unwrap_or_default();
+        if let Mode::Armed { id, name, ends, .. } = &self.mode {
+            let Some(ends) = ends else {
+                return format!("checking what runs in {name} ...");
+            };
+            let what = self
+                .sess
+                .iter()
+                .find(|s| s.id == *id)
+                .map(|s| self.doomed(s, ends))
+                .unwrap_or_default();
             return format!("kill {name}? {what}");
         }
         let n = plural(self.sess.len(), "session");
@@ -385,17 +434,32 @@ impl View {
         }
     }
 
+    /// Whether an armed kill waits on a read.
+    fn reading(&self) -> bool {
+        matches!(self.mode, Mode::Armed { ends: None, .. } | Mode::Armed { sure: true, .. })
+    }
+
     /// What a kill takes with it, the most surprising first.
-    fn doomed(&self, s: &Sess) -> String {
+    fn doomed(&self, s: &Sess, e: &Ends) -> String {
         let mut v = vec![];
         if s.attached > 0 {
             v.push("attached elsewhere".to_string());
         }
-        v.push(match (s.agents(), s.waiting()) {
+        let mut agents = match (e.agents, s.waiting()) {
+            (0, _) if e.unsure => "no agents seen".to_string(),
             (0, _) => "no agents".to_string(),
             (n, 0) => plural(n, "agent"),
             (n, w) => format!("{} ({w} waiting)", plural(n, "agent")),
-        });
+        };
+        for (n, how) in [(e.stopped, "stopped"), (e.background, "in the background")] {
+            if n > 0 {
+                agents.push_str(&format!(", {n} {how}"));
+            }
+        }
+        if e.unsure {
+            agents.push_str(", maybe others, cockpit cannot tell");
+        }
+        v.push(agents);
         v.push(plural(s.wins.len(), "window"));
         v.join(&format!(" {} ", self.g.dot))
     }
@@ -431,6 +495,7 @@ impl View {
         let h = |k: &str, v: &str| (k.to_string(), v.to_string());
         let e = self.g.key_enter;
         match &self.mode {
+            Mode::Armed { ends: None, .. } | Mode::Armed { sure: true, .. } => vec![h("esc", "keep it")],
             Mode::Armed { .. } => vec![h("^X", "kill it"), h("esc", "keep it")],
             Mode::Rename { .. } => vec![h(e, "rename"), h("esc", "cancel")],
             Mode::Normal if self.pick.shown.is_empty() && !self.pick.query.is_empty() => {
@@ -624,6 +689,8 @@ pub fn main(args: &[String]) -> i32 {
             }
         }
     });
+    // a read never holds the key thread either
+    let (ends_tx, ends_rx) = mpsc::channel();
     let mut dirty = true;
     let step = loop {
         let area = pick::screen(&term);
@@ -636,7 +703,16 @@ pub fn main(args: &[String]) -> i32 {
             v.refresh(s, sessions::now(), area);
             dirty = true;
         }
-        match event::poll(Duration::from_millis(200)) {
+        if let Ok((n, e)) = ends_rx.try_recv() {
+            dirty = true;
+            match v.looked(n, e) {
+                Step::Continue => continue,
+                s => break s,
+            }
+        }
+        // a kill waits on its read, so look for it sooner
+        let wait = if v.reading() { 20 } else { 200 };
+        match event::poll(Duration::from_millis(wait)) {
             Ok(false) => continue,
             Err(_) => break Step::Cancel,
             Ok(true) => {}
@@ -649,8 +725,15 @@ pub fn main(args: &[String]) -> i32 {
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Continue,
             Err(_) => Step::Cancel,
         };
-        if s != Step::Continue {
-            break s;
+        match s {
+            Step::Continue => {}
+            Step::Look(n, id) => {
+                let tx = ends_tx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send((n, sessions::ends(&id)));
+                });
+            }
+            s => break s,
         }
     };
     drop(stop);
@@ -685,6 +768,7 @@ mod tests {
                 attached: 0,
                 last: 0,
                 wins: vec![],
+                panes: vec![],
             };
             let a = Args {
                 needs: false,
@@ -693,12 +777,13 @@ mod tests {
             let mut v = View::new(vec![one], &a, true, 0, th.g);
             let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
             let big = Rect::new(0, 0, 100, 25);
-            assert_eq!(v.key(x, big), Step::Continue);
+            assert!(matches!(v.key(x, big), Step::Look(..)));
+            v.looked(1, Ends::default());
             for (w, h) in sizes {
                 let mut t = Terminal::new(TestBackend::new(*w, *h)).unwrap();
                 t.draw(|f| draw(f, f.area(), &mut v, &th)).unwrap();
             }
-            matches!(v.key(x, big), Step::Act(_))
+            matches!(v.key(x, big), Step::Look(..)) && matches!(v.looked(2, Ends::default()), Step::Act(_))
         };
         assert_eq!([run(&[(100, 25)]), run(&[(20, 6), (100, 25)])], [true, false]);
     }

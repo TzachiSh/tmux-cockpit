@@ -1859,7 +1859,7 @@ fn rfc3339(t: &str) -> Option<SystemTime> {
 /// One `ps` for the whole fleet, serving both the agent classifier and the
 /// session lookup.
 #[derive(Default)]
-struct Procs {
+pub struct Procs {
     kids: HashMap<String, Vec<String>>,
     /// pid to the lowercased basename of its command
     comm: HashMap<String, String>,
@@ -3325,21 +3325,78 @@ enum TreeClaude {
     CannotTell(&'static str),
 }
 
+/// An agent of a pane: its command's name, and its pid with every one under it.
+type TreeAgent = (String, Vec<String>);
+/// A pane's processes, each pid with its name, and its agents.
+type AgentTree = (Vec<(String, String)>, Vec<TreeAgent>);
+
+/// The tree of the pane whose process is `pane_pid`, and each agent in it that no other one runs,
+/// in the tree's order. `Err` when neither /proc nor ps could be read, so the pane's own process
+/// has no name.
+fn tree_agents(pane_pid: &str, procs_t: &mut Option<Procs>) -> Result<AgentTree, &'static str> {
+    let procs = lineage(pane_pid, procs_t);
+    let mut agents: Vec<TreeAgent> = vec![];
+    for (pid, comm) in procs.iter().filter(|(_, c)| agentish(c)) {
+        if !agents.iter().any(|(_, under)| under.contains(pid)) {
+            agents.push((comm.clone(), lineage(pid, procs_t).into_iter().map(|(p, _)| p).collect()));
+        }
+    }
+    if agents.is_empty() && procs.first().is_none_or(|(_, c)| c.is_empty()) {
+        return Err("its process tree cannot be read");
+    }
+    Ok((procs, agents))
+}
+
+/// #2978: the agents a kill of a pane ends besides the program in front ([`behind`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Behind {
+    /// an agent is in front, not the shell or another program
+    pub front: bool,
+    /// each other one: its name, and whether it is stopped, as with ^Z, or runs in the background
+    pub others: Vec<(String, bool)>,
+}
+
+/// #2978: the agents that end with the pane whose process is `pane_pid` and that are not in front
+/// there. One that another agent runs is that one's own and not listed. `shown` says that tmux
+/// names the pane by an agent, which tells the front one where /proc cannot. `Err` when the agent
+/// list, the tree or the one in front cannot be told.
+pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Result<Behind, &'static str> {
+    agents_read()?;
+    agents_named()?;
+    let (procs, agents) = tree_agents(pane_pid, procs_t)?;
+    if agents.is_empty() {
+        return Ok(Behind::default());
+    }
+    let front = match front_of(pane_pid, &procs, &agents) {
+        Err(_) if shown && agents.len() == 1 => Some(0),
+        f => f?,
+    };
+    let mut others = vec![];
+    for (_, (name, under)) in agents.iter().enumerate().filter(|(i, _)| Some(*i) != front) {
+        let name = if agentid::claude_cmd(name) { "claude" } else { name };
+        match std::fs::read_to_string(agents::proc_root().join(&under[0]).join("stat")) {
+            Ok(s) => others.push((crate::pick::clean(name), agents::stat_field(&s, 0) == Some("T"))),
+            Err(e) if agents::proc_ended(&e) => {}
+            Err(_) => return Err("the state of an agent in it cannot be read"),
+        }
+    }
+    Ok(Behind {
+        front: front.is_some(),
+        others,
+    })
+}
+
 /// #2169, #2969: the claude of the pane whose process is `pane_pid`: its agent, when that is
 /// Claude Code's by name ([`agentid::claude_cmd`]). An agent that another agent of the pane runs
 /// is never the pane's, so a codex that runs a claude is no Claude pane, and a wrapper named after
 /// no agent is passed over. Of agents side by side in one shell the pane's is the one in front
 /// ([`front_of`]), whatever the tree's order: the others are stopped with ^Z.
 fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
-    let procs = lineage(pane_pid, procs_t);
-    // each agent no other one runs, with every process under it
-    let mut agents: Vec<(&str, Vec<String>)> = vec![];
-    for (pid, comm) in procs.iter().filter(|(_, c)| agentish(c)) {
-        if !agents.iter().any(|(_, under)| under.contains(pid)) {
-            agents.push((comm, lineage(pid, procs_t).into_iter().map(|(p, _)| p).collect()));
-        }
-    }
-    let claude = |i: usize| agentid::claude_cmd(agents[i].0).then(|| agents[i].1[0].clone());
+    let (procs, agents) = match tree_agents(pane_pid, procs_t) {
+        Ok(t) => t,
+        Err(why) => return TreeClaude::CannotTell(why),
+    };
+    let claude = |i: usize| agentid::claude_cmd(&agents[i].0).then(|| agents[i].1[0].clone());
     let one = |i: usize| {
         let name = |c: &str| {
             if agentid::claude_cmd(c) {
@@ -3352,8 +3409,6 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
         claude(i).map(|pid| TreeClaude::One(pid, beside.collect()))
     };
     let found = match agents.len() {
-        // the pane's own process with no name: neither /proc nor ps could be read
-        0 if procs.first().is_none_or(|(_, c)| c.is_empty()) => return TreeClaude::CannotTell("its process tree cannot be read"),
         0 => return TreeClaude::None,
         1 => one(0),
         _ => match front_of(pane_pid, &procs, &agents) {
@@ -3377,7 +3432,7 @@ const FRONT_READS: usize = 3;
 /// processes of the pane alone, as its shell. `Err` when it cannot tell: no /proc, a stat that
 /// cannot be read for another cause than the process's end, no process of the pane in the group,
 /// or another group in front at each second look.
-fn front_of(pane_pid: &str, procs: &[(String, String)], agents: &[(&str, Vec<String>)]) -> Result<Option<usize>, &'static str> {
+fn front_of(pane_pid: &str, procs: &[(String, String)], agents: &[TreeAgent]) -> Result<Option<usize>, &'static str> {
     const UNREAD: &str = "what is in front of its terminal cannot be read";
     let root = agents::proc_root();
     let stat = |pid: &str| std::fs::read_to_string(root.join(pid).join("stat"));

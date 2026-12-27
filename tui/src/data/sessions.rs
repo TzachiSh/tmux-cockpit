@@ -21,6 +21,7 @@ fn format() -> String {
         "#{window_index}",
         "#{window_active}",
         "#{pane_id}",
+        "#{pane_pid}",
         agent,
         "#{@panestate}",
         msg,
@@ -56,6 +57,47 @@ pub struct Sess {
     /// Epoch seconds of the last attach, else of creation.
     pub last: u64,
     pub wins: Vec<Win>,
+    /// Each pane's process, and whether tmux names the pane by an agent.
+    pub panes: Vec<(String, bool)>,
+}
+
+/// #2978: the agents a kill of a session ends, off each pane's process tree.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ends {
+    pub agents: usize,
+    /// Of those, the ones stopped behind the program in front, and the ones in the background.
+    pub stopped: usize,
+    pub background: usize,
+    /// A pane's tree or the listing could not be read, so there may be more.
+    pub unsure: bool,
+}
+
+/// [`Ends`] of session `id`, off a fresh listing. It forks tmux and reads each tree, so no key
+/// loop and no refresh calls it.
+pub fn ends(id: &str) -> Ends {
+    let unsure = Ends {
+        unsure: true,
+        ..Ends::default()
+    };
+    let Some(s) = fetch().ok().and_then(|v| v.into_iter().find(|s| s.id == id)) else {
+        return unsure;
+    };
+    let (mut e, mut procs) = (Ends::default(), None);
+    for (pid, agent) in &s.panes {
+        match super::behind(pid, *agent, &mut procs) {
+            Ok(b) => {
+                let stopped = b.others.iter().filter(|(_, stopped)| *stopped).count();
+                e.agents += b.others.len() + usize::from(b.front || *agent);
+                e.stopped += stopped;
+                e.background += b.others.len() - stopped;
+            }
+            Err(_) => {
+                e.agents += usize::from(*agent);
+                e.unsure = true;
+            }
+        }
+    }
+    e
 }
 
 impl Sess {
@@ -114,8 +156,8 @@ pub fn is_sid(s: &str) -> bool {
 pub fn parse(out: &str) -> Vec<Sess> {
     let (mut v, mut skipped): (Vec<Sess>, usize) = (vec![], 0);
     for l in out.lines() {
-        let f: Vec<&str> = l.splitn(12, US).collect();
-        let [id, att, last, widx, wact, _pane, agent, st, msg, since, wname, name] = f[..] else {
+        let f: Vec<&str> = l.splitn(13, US).collect();
+        let [id, att, last, widx, wact, _pane, pid, agent, st, msg, since, wname, name] = f[..] else {
             continue;
         };
         let (Ok(att), Ok(last)) = (att.parse(), last.parse()) else {
@@ -134,11 +176,13 @@ pub fn parse(out: &str) -> Vec<Sess> {
                     attached: att,
                     last,
                     wins: vec![],
+                    panes: vec![],
                 });
                 v.len() - 1
             }
         };
         let s = &mut v[at];
+        s.panes.push((pid.into(), agent == "1"));
         let wi = match s.wins.iter().position(|w| w.idx == widx) {
             Some(i) => i,
             None => {
