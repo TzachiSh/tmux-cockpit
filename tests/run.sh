@@ -3387,7 +3387,7 @@ is "x names the agent stopped behind the one in front" 0 \
 kbs_stop
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y
 is "a yes to a question that is no longer true asks again and kills nothing" "0 no" \
-    "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*codex, claude?*'; echo $?) \
+    "$(until_cap "$KB" "$KBW" '*This changed meanwhile:*in its shell: *'; echo $?) \
 $([ -e "$KA/act" ] && echo yes || echo no)"
 "$TMUX_REAL" -L "$KB" send-keys -t "$KBW" y; kb_gone "$KBW"
 is "and the yes to that one kills" "kill $KBS" "$(cat "$KA/act" 2>/dev/null)"
