@@ -222,8 +222,9 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A draft, an answer with its conversation and a form are kept whatever view is on top, each way a panel ends | `the_work_under_any_view_is_kept_each_way_out` | tui/tests/panel_hide.rs |
 | lost work | A double tap drops no row of a template form | `a_double_tap_drops_no_row_of_a_form` | tui/src/panel/template.rs |
 | lost work | A template is replaced only on a second key, and only while it is the file asked about | `a_template_is_replaced_only_on_a_second_key` | tui/src/panel/template.rs |
-| lost work | An edit or a delete of a saved template never touches a file that changed since it was read | `a_saved_template_is_edited_and_deleted_only_as_it_was_read` | tui/src/panel/template.rs |
+| lost work | An edit or a delete of a saved template never touches a file that changed since it was read, nor the global or project one of the same name | `a_saved_template_is_edited_and_deleted_only_as_it_was_read` | tui/src/panel/template.rs |
 | lost work | A template is filled in for another project, its answers as text, and they come back after the panel ends | `a_template_is_filled_in_for_another_project` | tui/tests/panel_hide.rs |
+| lost work | A template for one project lists in all its worktrees and in no other project, a global one in each, and none is saved under a project that is not known | `a_template_is_for_every_project_or_for_one` | tui/tests/panel_hide.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |

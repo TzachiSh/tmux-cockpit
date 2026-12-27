@@ -217,13 +217,25 @@ the text holds it. You add the others.
 - `Tab` shows the text, each place as `<<its name>>`.
 - `n` names the template, then takes a line on what it is for. A name is letters,
   digits and dashes.
-- `^S` saves it. When a template of that name is there, it asks, and only a second
-  `^S` replaces it. If that file changed in between, it asks again.
+- The line `for: every project` says whom it is for. `g` makes it `for: only app`, the
+  project of the pane the panel is on, also when the entry is another project's, and `g`
+  again makes it for every project. A project is what it is in the
+  [History](#the-history-of-written-prompts). When it is not known, because git has not
+  answered yet or failed, or the pane may run on another machine, the line stays as it
+  was and the panel says why.
+- `^S` saves it. When the line's project, or every project, has a template of that name
+  already, it asks, and only a second `^S` replaces it. If that file changed in between,
+  it asks again.
 - `Esc` goes back to the History, and asks first when you changed something.
 
-**The Templates tile on Home** lists every template by name, whatever project the
-pane is in, with what it is for and its number of places. Letters filter by any
-text of a template.
+**The Templates tile on Home** lists the templates of the project the pane is in, then
+those for every project, each part by name. A row starts with its mark, `project` or
+`global`, and has what the template is for and its number of places. Letters filter by
+any text of a template and by its mark. When the project is not known, only the global
+ones are listed and the panel says so.
+
+A project's template and a global one may have the same name. Both are listed, and each
+key acts on the row you chose, never on the other one.
 
 - `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on.
 - `Tab` reads it whole: the text, then each place's question and default.
@@ -231,8 +243,8 @@ text of a template.
   for. The text around the places is not editable there. No model is called.
 - `^S` in that form replaces the template's own file without asking, and the
   button names the file. If the file changed or went since the form opened on it,
-  `^S` asks first. With a new name it saves a copy and says that the old one is
-  still there.
+  `^S` asks first. With a new name, or after `g`, it saves a copy and says that the
+  old one is still there.
 - The file does not hold what a place stood for, only its default. So a place you
   leave as text or drop becomes its default in the text, and the form says so.
   One with no default needs a default first.
@@ -290,6 +302,11 @@ found.
 Each template is one JSON file, `<name>.json` in `$XDG_CONFIG_HOME/tmux-cockpit/templates`,
 or in `~/.config/tmux-cockpit/templates` when that variable is unset. The folder
 must be private to your user (mode 0700), and each file is 0600.
+
+A template for one project is the same kind of file in `projects/<name>-<hash>` in that
+folder, never in the repo. The hash is of the path of the repo's common git folder, which
+all its worktrees share, or of the folder outside a repo. So a repo that moved is another
+project, and its templates stay in the old folder, from which you can copy them.
 
 | field | what it holds |
 |---|---|
@@ -1085,7 +1102,7 @@ In tablet mode:
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
     a question that a second press answers, asked or called off, `?` opened or
     closed, or a change of the template form: a line opened or closed, its whole
-    text, a row more or less) is dropped. Keys are never dropped.
+    text, a row more or less, whom it is for) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
@@ -1273,8 +1290,9 @@ and not more than a minute in the future, every key present and none unknown, th
 known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
-requires (#936, #1886). A form is refused when the template's name or a place's name is not
-one that can be typed, when a place is not in the text, when a value is there twice, when it has more
+requires (#936, #1886). The form holds whom it is for, and it and the answers hold which template
+they were opened on, a project's or a global one. A form is refused when the template's name or a
+place's name is not one that can be typed, when a place is not in the text, when a value is there twice, when it has more
 than 100 values, or when it is under another view. Answers are refused when they do not fit their
 template, when there is a run beside them, or under any view but the two that `fill` names.
 A cursor that is off its text is moved onto it, and costs nothing. Any other failure opens a fresh panel with the reason in a warn

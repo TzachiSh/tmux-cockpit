@@ -9,12 +9,13 @@ use super::history::{self, Wrote};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
 use super::past::Past;
+use super::project::{self, Project};
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::route::{Route, route};
 use super::shelf::{self, Shelf};
 use super::stream::Events;
-use super::template::{Act, Form};
+use super::template::{Act, Form, Id};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -894,7 +895,8 @@ impl App {
         // the history's list sorts by the repo, which git may still be reading
         let sorts = self.past.as_ref().filter(|_| self.view == View::History);
         let sorts = sorts.is_some_and(|p| self.cap.repo.try_get().is_none() || p.repo() != self.cap.repo.common());
-        out || sorts || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
+        let lists = self.view == View::Templates && self.shelf.as_ref().is_some_and(|s| s.waits);
+        out || sorts || lists || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
     }
 
     /// Starts collecting what changed for Explain in the pane's work folder (#1354),
@@ -1115,12 +1117,12 @@ impl App {
                 }
             }
             About::Delete(name) => self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted"))),
-            About::DeleteTemplate(name, seen) => {
+            About::DeleteTemplate(id, seen) => {
                 let Some(dir) = self.templates.clone() else { return };
-                let done = shelf::delete(&dir, &name, &seen);
+                let done = shelf::delete(&dir, &id, &seen);
                 self.reload_shelf(&dir);
                 match done {
-                    Ok(()) => self.say(Level::Info, format!("deleted the template {name}")),
+                    Ok(()) => self.say(Level::Info, format!("deleted the template {}", id.title())),
                     Err(why) => self.say(Level::Warn, format!("not deleted: {why}")),
                 }
             }
@@ -1537,14 +1539,46 @@ impl App {
         self.say(Level::Warn, why);
     }
 
-    /// The Templates list (#2922), read again, on the one named `select`.
-    fn open_shelf(&mut self, select: Option<&str>) {
+    /// The path of the project this pane is in, or why it is not known. It never guesses, as a
+    /// template is saved under it (#3030).
+    fn project(&self) -> Result<String, String> {
+        let dir = self.pane_folder()?;
+        // git's end is read first: the repo is there before it
+        let ended = self.git_ended();
+        let repo = self.cap.repo.common();
+        if repo.is_none() {
+            if !ended {
+                return Err("git has not said yet which project this pane is in, try again in a moment".into());
+            }
+            project::no_repo(dir)?;
+        }
+        Ok(Project { dir, repo }.path().into())
+    }
+
+    fn git_ended(&self) -> bool {
+        self.cap.repo.try_get().is_some()
+    }
+
+    /// [`App::project`], and whether git may still tell it.
+    fn project_yet(&self) -> (Result<String, String>, bool) {
+        let ended = self.git_ended();
+        let project = self.project();
+        let waits = project.is_err() && !ended;
+        (project, waits)
+    }
+
+    /// The Templates list (#2922), read again, on the one `select` names.
+    fn open_shelf(&mut self, select: Option<&Id>) {
+        let (project, waits) = self.project_yet();
         let read = match &self.templates {
-            Some(d) => shelf::list(d),
+            Some(d) => shelf::list(d, project.as_deref().ok()),
             None => Err("HOME and XDG_CONFIG_HOME name no folder".into()),
         };
         match read {
-            Ok(saved) => (self.shelf, self.view) = (Some(Shelf::new(saved, select)), View::Templates),
+            Ok(saved) => {
+                (self.shelf, self.view) = (Some(Shelf::new(saved, select, waits)), View::Templates);
+                self.say_unlisted(project, waits);
+            }
             Err(why) => {
                 (self.shelf, self.view) = (None, View::Home { sel: 0 });
                 self.say(Level::Warn, format!("the templates cannot be read: {why}"));
@@ -1554,9 +1588,22 @@ impl App {
 
     /// The list read again where it is: the filter stays, and the selection on its row or place.
     fn reload_shelf(&mut self, dir: &Path) {
-        match (shelf::list(dir), &mut self.shelf) {
-            (Ok(saved), Some(s)) => s.reload(saved),
+        let (project, waits) = self.project_yet();
+        match (shelf::list(dir, project.as_deref().ok()), &mut self.shelf) {
+            (Ok(saved), Some(s)) => {
+                s.reload(saved, waits);
+                self.say_unlisted(project, waits);
+            }
             _ => self.open_shelf(None),
+        }
+    }
+
+    /// Says that a project's own templates are not in the list, unless git may still tell it.
+    fn say_unlisted(&mut self, project: Result<String, String>, waits: bool) {
+        if let Err(why) = project
+            && !waits
+        {
+            self.say(Level::Warn, format!("only the global templates are listed: {why}"));
         }
     }
 
@@ -1568,8 +1615,8 @@ impl App {
         match k.code {
             KeyCode::Char('x') if ctrl => {
                 let Some(t) = s.selected() else { return };
-                let (name, seen) = match &t.seen {
-                    Ok(seen) => (t.name.clone(), seen.clone()),
+                let (id, seen) = match &t.seen {
+                    Ok(seen) => (t.id.clone(), seen.clone()),
                     Err(why) => {
                         let why = format!("not deleted: {why}");
                         return self.say(Level::Warn, why);
@@ -1580,8 +1627,8 @@ impl App {
                 } else {
                     "^X again deletes it, any other key keeps it"
                 };
-                let ask = format!("delete the template {}? {how}", pick::clean(&name));
-                return self.ask_first(About::DeleteTemplate(name, seen), ask);
+                let ask = format!("delete the template {}? {how}", id.title());
+                return self.ask_first(About::DeleteTemplate(id, seen), ask);
             }
             KeyCode::Char('e') if ctrl => {
                 let Some(t) = s.selected() else { return };
@@ -1611,7 +1658,7 @@ impl App {
             return;
         };
         let folder = self.pane_folder();
-        let made = t.seen.clone().and_then(|file| Fill::new(&t.name, file, folder.ok()));
+        let made = t.seen.clone().and_then(|file| Fill::new(&t.id, file, folder.ok()));
         match made {
             Ok(mut f) => {
                 f.tablet = self.tablet;
@@ -1631,7 +1678,7 @@ impl App {
             if let Some(empty) = f.enter() {
                 return self.say(Level::Warn, empty);
             }
-            let (label, text) = (format!("from the template {}", f.name()), f.text());
+            let (label, text) = (format!("from the template {}", f.id().name), f.text());
             let stale = f.stale(self.templates.as_deref());
             self.view = View::Result { label, text, scroll: 0 };
             if let Some(why) = stale {
@@ -1647,8 +1694,8 @@ impl App {
     }
 
     fn leave_fill(&mut self) {
-        let name = self.fill.take().map(|f| f.name().to_string());
-        self.open_shelf(name.as_deref());
+        let id = self.fill.take().map(|f| f.id().clone());
+        self.open_shelf(id.as_ref());
     }
 
     fn form_key(&mut self, k: KeyEvent, ctrl: bool) {
@@ -1671,12 +1718,19 @@ impl App {
             Act::Warn(why) => self.say(Level::Warn, why),
             Act::Said(what) => self.say(Level::Info, what),
             Act::Ask(about, words) => self.ask_first(about, words),
+            Act::Only => {
+                let project = self.project();
+                if let Some(f) = &mut self.form {
+                    let act = f.only(project);
+                    self.form_did(act);
+                }
+            }
             Act::Leave(saved) => {
-                let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.name);
+                let edited = self.form.take().filter(|f| f.from.is_some()).map(|f| f.id());
                 self.view = View::History;
                 if edited.is_some() {
                     self.view = View::Home { sel: 0 };
-                    self.open_shelf(edited.as_deref());
+                    self.open_shelf(edited.as_ref());
                 } else if self.past.is_none() {
                     // a panel that came back on the form has not read the history yet
                     self.view = View::Home { sel: 0 };
@@ -2293,6 +2347,14 @@ impl App {
             if let Some(p) = &mut self.past {
                 p.here(&dir, repo.as_deref());
             }
+        }
+        // the project's own templates join the list once git told the project
+        if self.view == View::Templates
+            && self.shelf.as_ref().is_some_and(|s| s.waits)
+            && (self.git_ended() || self.cap.repo.common().is_some())
+            && let Some(dir) = self.templates.clone()
+        {
+            self.reload_shelf(&dir);
         }
         // Explain's list, collected on its own thread (#1000): taken before the frame draws
         if let Some(l) = self.changes.as_mut() {

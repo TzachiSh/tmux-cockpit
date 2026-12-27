@@ -4,9 +4,11 @@
 use super::action::{Obj, num, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
-use super::{boundary_at, boundary_before, is_word, redact};
+use super::changes::repo_key;
+use super::{boundary_at, boundary_before, is_word, project, redact};
 use crate::board::read_small;
-use crate::store::{create_file, euid, own_leaf, replace_if, shown, xdg_dir};
+use crate::pick::clean;
+use crate::store::{create_file, euid, own_leaf, present_dir, replace_if, shown, xdg_dir};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -31,6 +33,117 @@ pub fn dir() -> Option<PathBuf> {
     let var = |k| std::env::var(k).ok();
     let root = xdg_dir(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), ".config")?;
     Some(root.join("tmux-cockpit/templates"))
+}
+
+/// Whom a template is for (#3030), which is the folder its file is in.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Owner {
+    #[default]
+    Every,
+    /// One project, by its [`project::Project::path`].
+    Only(String),
+}
+
+impl Owner {
+    /// Its folder under `templates`, the one [`dir`] gave, with each folder on the way that must be
+    /// private too. A project's is named by its path's hash, so no path leads out of `templates`,
+    /// after the project's name, for a person who looks there.
+    fn folders(&self, templates: &Path) -> (PathBuf, Vec<PathBuf>) {
+        let Owner::Only(path) = self else {
+            return (templates.into(), vec![]);
+        };
+        let all = templates.join("projects");
+        let plain = |c: char| if c.is_ascii_alphanumeric() { c } else { '-' };
+        let name: String = project::name(path).chars().take(NAME_MAX).map(plain).collect();
+        (all.join(format!("{name}-{}", repo_key(path))), vec![templates.into(), all])
+    }
+
+    pub fn dir(&self, templates: &Path) -> PathBuf {
+        self.folders(templates).0
+    }
+
+    /// Its folder, `None` when nothing was saved there yet.
+    pub fn present(&self, templates: &Path) -> Result<Option<PathBuf>, String> {
+        let (dir, mut all) = self.folders(templates);
+        all.push(dir.clone());
+        for d in &all {
+            if !present_dir(d, euid())? {
+                return Ok(None);
+            }
+        }
+        Ok(Some(dir))
+    }
+
+    /// Its folder, made when it is not there.
+    fn make(&self, templates: &Path) -> Result<PathBuf, String> {
+        let (dir, all) = self.folders(templates);
+        all.iter().chain([&dir]).try_for_each(|d| own_leaf(d, euid()))?;
+        Ok(dir)
+    }
+
+    /// The word that marks its templates in the list.
+    pub fn mark(&self) -> &'static str {
+        match self {
+            Owner::Every => "global",
+            Owner::Only(_) => "project",
+        }
+    }
+
+    /// Whom it is for, in words.
+    pub fn whom(&self) -> String {
+        match self {
+            Owner::Every => "every project".into(),
+            Owner::Only(path) => format!("only {}", project::name(path)),
+        }
+    }
+
+    /// For a hidden panel's state, which [`Owner::restore`] reads.
+    fn state(&self) -> Value {
+        match self {
+            Owner::Every => Value::Null,
+            Owner::Only(path) => json!(path),
+        }
+    }
+
+    fn restore(v: Value) -> Result<Self, String> {
+        match v {
+            Value::Null => Ok(Owner::Every),
+            v => match text(v)? {
+                path if path.starts_with('/') => Ok(Owner::Only(path)),
+                _ => Err("a project that is no whole path".into()),
+            },
+        }
+    }
+}
+
+/// Which saved template: a global one and a project's may have the same name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Id {
+    pub owner: Owner,
+    pub name: String,
+}
+
+impl Id {
+    pub fn file(&self, templates: &Path) -> PathBuf {
+        self.owner.dir(templates).join(format!("{}.json", self.name))
+    }
+
+    /// Its name and whom it is for.
+    pub fn title(&self) -> String {
+        format!("{} for {}", clean(&self.name), self.owner.whom())
+    }
+
+    pub fn state(&self) -> Value {
+        json!([self.name, self.owner.state()])
+    }
+
+    /// An [`Id::state`] read back. No name in it leads out of its folder.
+    pub fn restore(v: Value) -> Result<Self, String> {
+        let [name, owner] = tuple(v)?;
+        let (name, owner) = (text(name)?, Owner::restore(owner)?);
+        template_name(&name)?;
+        Ok(Self { owner, name })
+    }
 }
 
 /// A value of the text that may become a place.
@@ -155,13 +268,15 @@ pub enum Act {
     Said(String),
     /// A question, in these words.
     Ask(About, String),
+    /// `g`: from now on for this pane's project only, which the panel knows ([`Form::only`]).
+    Only,
     /// Back to the list it came from, with what was saved.
     Leave(Option<String>),
 }
 
 /// What a tap on the form can meet, which each change of its buttons changes: the field being typed,
-/// whether the whole text is shown, and how many rows there are.
-pub type Shape = (Option<Field>, bool, usize);
+/// whether the whole text is shown, how many rows there are, and whether it is for every project.
+pub type Shape = (Option<Field>, bool, usize, bool);
 
 #[derive(Clone)]
 pub struct Form {
@@ -170,6 +285,7 @@ pub struct Form {
     folder: String,
     pub name: String,
     pub about: String,
+    pub owner: Owner,
     pub rows: Vec<Row>,
     pub sel: usize,
     /// The field being typed, its line and the cursor.
@@ -177,8 +293,8 @@ pub struct Form {
     /// The whole text is shown, from this line.
     pub whole: Option<usize>,
     changed: bool,
-    /// The saved template it edits: its name, and its file as it was read.
-    pub from: Option<(String, String)>,
+    /// The saved template it edits, and its file as it was read.
+    pub from: Option<(Id, String)>,
     /// The words of a question name the button to tap.
     pub tablet: bool,
 }
@@ -192,6 +308,7 @@ impl Form {
             folder: sanitize(&folder),
             name: String::new(),
             about: String::new(),
+            owner: Owner::Every,
             rows: vec![],
             sel: 0,
             typing: None,
@@ -220,7 +337,12 @@ impl Form {
     }
 
     pub fn shape(&self) -> Shape {
-        (self.typing.as_ref().map(|t| t.0), self.whole.is_some(), self.rows.len())
+        (
+            self.typing.as_ref().map(|t| t.0),
+            self.whole.is_some(),
+            self.rows.len(),
+            self.owner == Owner::Every,
+        )
     }
 
     /// Whether leaving it would lose something, a line that is being typed too.
@@ -244,11 +366,12 @@ impl Form {
             "folder": self.folder,
             "name": self.name,
             "about": self.about,
+            "for": self.owner.state(),
             "rows": self.rows.iter().map(row).collect::<Vec<_>>(),
             "sel": self.sel,
             "typing": typing,
             "changed": self.changed,
-            "from": self.from.as_ref().map(|(name, file)| json!([name, file])),
+            "from": self.from.as_ref().map(|(id, file)| json!([id.state(), file])),
         })
     }
 
@@ -263,6 +386,7 @@ impl Form {
             folder: said(o.take("folder")?)?,
             name: o.text("name")?,
             about: said(o.take("about")?)?,
+            owner: Owner::restore(o.take("for")?)?,
             rows: vec![],
             sel: o.num("sel")?,
             typing: None,
@@ -271,15 +395,12 @@ impl Form {
             from: match o.take("from")? {
                 Value::Null => None,
                 v => {
-                    let [name, file] = tuple(v)?;
-                    Some((text(name)?, text(file)?))
+                    let [id, file] = tuple(v)?;
+                    Some((Id::restore(id)?, text(file)?))
                 }
             },
             tablet: false,
         };
-        if let Some((name, _)) = &f.from {
-            template_name(name)?;
-        }
         if !f.name.is_empty() {
             template_name(&f.name)?;
         }
@@ -326,14 +447,14 @@ impl Form {
         Ok(f)
     }
 
-    /// The form on the saved template `name`, whose file holds `file`. It is read whole or not at
+    /// The form on the saved template `id`, whose file holds `file`. It is read whole or not at
     /// all: through [`Form::restore`], so under the rules a typed field has.
-    pub fn edit(name: &str, file: String) -> Result<Self, String> {
+    pub fn edit(id: &Id, file: String) -> Result<Self, String> {
         let mut o = Obj::of(serde_json::from_str(&file).map_err(|_| "not a whole JSON file")?)?;
         if o.num("schema_version")? != 1 {
             return Err("not a version 1 template".into());
         }
-        if o.text("name")? != name {
+        if o.text("name")? != id.name {
             return Err("the name in it is not its file's".into());
         }
         let (about, body, vars) = (o.text("description")?, o.list("body")?, o.list("vars")?);
@@ -368,8 +489,8 @@ impl Form {
             whole.push(c);
         }
         Self::restore(json!({
-            "text": whole, "folder": folder, "name": name, "about": about, "rows": rows,
-            "sel": 0, "typing": null, "changed": false, "from": [name, file],
+            "text": whole, "folder": folder, "name": id.name, "about": about, "for": id.owner.state(),
+            "rows": rows, "sel": 0, "typing": null, "changed": false, "from": [id.state(), file],
         }))
     }
 
@@ -378,9 +499,26 @@ impl Form {
         r.value == self.folder
     }
 
-    /// `^S` saves over this file, the one it was opened on.
+    /// The template `^S` saves.
+    pub fn id(&self) -> Id {
+        Id {
+            owner: self.owner.clone(),
+            name: self.name.clone(),
+        }
+    }
+
+    /// `^S` saves over the file it was opened on: what that held.
     pub fn saves_over(&self) -> Option<&str> {
-        self.from.as_ref().map(|(n, _)| n.as_str()).filter(|n| *n == self.name)
+        self.from.as_ref().filter(|(id, _)| *id == self.id()).map(|(_, file)| file.as_str())
+    }
+
+    /// It is for `project` only from now on, when that is known.
+    pub fn only(&mut self, project: Result<String, String>) -> Act {
+        match project {
+            Ok(path) => (self.owner, self.changed) = (Owner::Only(path), true),
+            Err(why) => return Act::Warn(format!("still for {}: {why}", self.owner.whom())),
+        }
+        Act::Stay
     }
 
     /// Why the place `r` cannot be left off or dropped: with no default nothing would be there.
@@ -411,6 +549,7 @@ impl Form {
         };
         say("name", &self.name);
         say("what it is for", &self.about);
+        say("for", &self.owner.whom());
         if let Some((f, line, _)) = &self.typing {
             say(&format!("not entered yet, {}", f.label()), line);
         }
@@ -641,6 +780,8 @@ impl Form {
             KeyCode::Tab => self.whole = Some(0),
             KeyCode::Char('n') => self.type_in(Field::Template),
             KeyCode::Char('a') => self.type_in(Field::Value),
+            KeyCode::Char('g') if self.owner == Owner::Every => return Act::Only,
+            KeyCode::Char('g') => (self.owner, self.changed) = (Owner::Every, true),
             KeyCode::Enter if !self.rows.is_empty() => self.type_in(Field::Name),
             KeyCode::Char(' ' | 'd') | KeyCode::Delete if !self.rows.is_empty() => {
                 let (r, flip) = (&mut self.rows[self.sel], k.code == KeyCode::Char(' '));
@@ -668,7 +809,7 @@ impl Form {
     /// Saves, or asks first: about a secret unless `secret_ok`, and about a template of the same
     /// name unless `over` is that file.
     pub fn save(&mut self, templates: Option<&Path>, secret_ok: bool, over: Option<&str>) -> Act {
-        let Some(dir) = templates else {
+        let Some(templates) = templates else {
             return Act::Warn("not saved: HOME and XDG_CONFIG_HOME name no folder".into());
         };
         if self.name.is_empty() {
@@ -685,25 +826,26 @@ impl Form {
             };
             return Act::Ask(About::FormSecret, format!("this would save {}. {how}", found.join(", ")));
         }
-        let name = &self.name;
+        let (id, title) = (self.id(), self.id().title());
         // an edit replaces its own file unasked, while it is as it was when the form opened on it
-        let own = self.from.as_ref().filter(|(n, _)| n == name).map(|(_, file)| file.as_str());
-        let gone = || std::fs::symlink_metadata(dir.join(format!("{name}.json"))).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        let own = self.saves_over();
+        let gone = || std::fs::symlink_metadata(id.file(templates)).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
         if over.is_none() && own.is_some() && gone() {
             let how = if self.tablet {
                 "tap save again, or ^S, to save it anew, anything else does not"
             } else {
                 "^S again saves it anew, any other key does not"
             };
-            let said = format!("the template {name} was deleted meanwhile. {how}");
+            let said = format!("the template {title} was deleted meanwhile. {how}");
             return Act::Ask(About::FormReplace(String::new()), said);
         }
         let over = over.or(own);
-        match save(dir, name, &self.json(), over) {
+        match save(templates, &id, &self.json(), over) {
             Ok(None) => {
-                let other = self.from.as_ref().filter(|(n, _)| n != name);
-                let still = other.map_or(String::new(), |(old, _)| format!("; {old} is still there"));
-                Act::Leave(Some(format!("saved the template {name} in {}{still}", shown(dir))))
+                let other = self.from.as_ref().filter(|(old, _)| *old != id);
+                let still = other.map_or(String::new(), |(old, _)| format!("; {} is still there", old.title()));
+                let dir = id.owner.dir(templates);
+                Act::Leave(Some(format!("saved the template {title} in {}{still}", shown(&dir))))
             }
             Ok(Some(there)) => {
                 let what = if over.is_some() {
@@ -716,7 +858,7 @@ impl Form {
                 } else {
                     "^S again replaces it, any other key keeps it"
                 };
-                let said = format!("a template named {name} {what}. {how}");
+                let said = format!("a template named {title} {what}. {how}");
                 Act::Ask(About::FormReplace(there), said)
             }
             Err(why) => Act::Warn(format!("not saved: {why}")),
@@ -724,12 +866,12 @@ impl Form {
     }
 }
 
-/// Writes `t` as the template `name` in `dir`. A file of that name is replaced only while it still
-/// holds `over`. Else it is left as it is, and what it holds now comes back.
-fn save(dir: &Path, name: &str, t: &Value, over: Option<&str>) -> Result<Option<String>, String> {
-    own_leaf(dir, euid())?;
-    let path = dir.join(format!("{name}.json"));
-    let tmp = dir.join(format!(".{name}.json.{}", std::process::id()));
+/// Writes `t` as the template `id` under `templates`. A file of that name is replaced only while it
+/// still holds `over`. Else it is left as it is, and what it holds now comes back.
+fn save(templates: &Path, id: &Id, t: &Value, over: Option<&str>) -> Result<Option<String>, String> {
+    let dir = &id.owner.make(templates)?;
+    let path = id.file(templates);
+    let tmp = dir.join(format!(".{}.json.{}", id.name, std::process::id()));
     let bytes = format!("{t:#}\n");
     let cannot = |(p, e): (PathBuf, std::io::Error)| format!("cannot write {}: {e}", shown(&p));
     if let Some(seen) = over {
@@ -820,7 +962,8 @@ mod tests {
 
     /// A saved template opens with its places, an edit saves over its own file unasked only while
     /// nobody else changed it, a place that is dropped becomes its default, and `^X` leaves a file
-    /// that changed after it was listed (#2922).
+    /// that changed after it was listed (#2922). A project's template of the same name is another one:
+    /// each key takes the one that was chosen (#3030).
     #[test]
     fn a_saved_template_is_edited_and_deleted_only_as_it_was_read() {
         let d = std::env::temp_dir().join(format!("cockpit-shelf-{}", std::process::id()));
@@ -874,6 +1017,46 @@ mod tests {
         assert_eq!(read(), first);
         [ctrl('x'), ctrl('x')].iter().for_each(|k| a.key(*k));
         assert!(!file.exists());
+        // the same name for this project only: both list, its own first
+        let here = d.to_str().unwrap().to_string();
+        let own = Owner::Only(here.clone()).dir(&d).join("t.json");
+        let both = || [&own, &file].map(|p| std::fs::read_to_string(p).unwrap_or_default());
+        std::fs::write(&file, &first).unwrap();
+        (f.about, f.from) = ("ours".into(), None);
+        f.only(Ok(here.clone()));
+        assert!(matches!(f.save(Some(&d), false, None), Act::Leave(_)));
+        let ours = first.replace("\"description\": \"\"", "\"description\": \"ours\"");
+        assert_eq!(both(), [ours.clone(), first.clone()]);
+        (a.cap.cmd, a.cap.work.dir) = ("bash".into(), here);
+        a = App::new("%0", a.cap);
+        a.templates = Some(d.clone());
+        let keys = |a: &mut App, ks: &[KeyEvent]| ks.iter().for_each(|k| a.key(*k));
+        let (down, g) = (KeyEvent::from(KeyCode::Down), KeyEvent::from(KeyCode::Char('g')));
+        let drop = [down, KeyEvent::from(KeyCode::Char('d'))];
+        // an edit of the global one leaves the project's, and the list comes back on it
+        open(&mut a);
+        keys(&mut a, &[down, ctrl('e'), drop[0], drop[1], ctrl('s')]);
+        let edited = both();
+        assert!(
+            edited[0] == ours && edited[1] != first && edited[1].contains("Deploy v3 to "),
+            "{edited:?}"
+        );
+        assert_eq!(a.shelf.as_ref().unwrap().selected().unwrap().id.owner, Owner::Every);
+        // the project's one made global asks about the one there, and any other key keeps both
+        open(&mut a);
+        keys(&mut a, &[ctrl('e'), g, ctrl('s')]);
+        assert!(a.again().unwrap().words.contains("t for every project is there already"));
+        keys(&mut a, &[down]);
+        assert_eq!(both(), edited);
+        keys(&mut a, &[ctrl('s'), ctrl('s')]);
+        assert_eq!(both(), [ours.clone(), ours.clone()]);
+        assert!(a.note.as_ref().unwrap().text.ends_with("is still there"));
+        // each delete takes its own row's
+        open(&mut a);
+        keys(&mut a, &[ctrl('x'), ctrl('x')]);
+        assert_eq!(both(), [String::new(), ours]);
+        keys(&mut a, &[ctrl('x'), ctrl('x')]);
+        assert_eq!(both(), [String::new(), String::new()]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
