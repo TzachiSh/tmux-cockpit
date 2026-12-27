@@ -3629,7 +3629,8 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
 
 /// #2976, #3009: whether what a claude's hooks left in the pane of FIELDS row `f` is not of the
 /// program in front there. They store the command tmux named the pane by, and it is another's when
-/// the one in front is neither that nor a shell, or when the claude they named is seen behind it.
+/// the one in front is neither that nor a shell, or is no claude and the claude they named is
+/// seen behind it.
 /// After a claude that quit, only its session is left, which is no other agent's. For what is shown
 /// only.
 fn other_in_front(f: &[&str]) -> bool {
@@ -3645,7 +3646,7 @@ fn other_in_front(f: &[&str]) -> bool {
     let same = stored == cmd || agentid::claude_cmd(stored) && agentid::claude_cmd(cmd);
     let behind =
         || agents::split_key(named).is_some_and(|(pid, _)| !agents::mark_gone(&agents::proc_root(), named) && in_front(pid) == Some(false));
-    !stored.is_empty() && !same || behind()
+    !stored.is_empty() && !same || !agentid::claude_cmd(cmd) && behind()
 }
 
 /// #3009: whether the claude that `mark`, a pane's `@cockpit_claude_pid`, names has ended:
