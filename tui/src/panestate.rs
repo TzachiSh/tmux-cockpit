@@ -1567,7 +1567,8 @@ pub fn held_ended(pane: &str, ids: &str, notes: &[(String, String)]) -> (Option<
 }
 
 /// The heal (#2711): [`gone`]'s call for each pane with a state and a mark whose claude is gone
-/// and that runs no agent, or another one in front, from one pane list. The sweep runs it, and so does the hook's dispatcher
+/// and that runs no agent, or another one in front, from one pane list. The sweep runs it, and so
+/// does the hook's dispatcher
 /// at a turn's edge that woke no poller (crate::hook::dispatch). A pane whose own pid has no entry under the
 /// proc root is left alone: that proc, as a hook's in a container, cannot see the pane's processes. The list or
 /// each call that tmux refused or gave no answer to, in its words.

@@ -1062,9 +1062,9 @@ for a missing or malformed pane id. It is no hook verb, so the hook ABI stays 5.
 no `--set` answers with its old usage line and exit 2, which `tui_stale` reads as older than
 the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 
-**`cockpit-tui other %N`** (#2976) prints `1` when an agent other than Claude Code is in front of a claude
-that the hooks still name in that pane, by the process tree, else `0`. A review's delivery asks it. Exit 1 when the
-pane is gone or tmux is not reachable, 2 for anything but one pane id.
+**`cockpit-tui other %N`** (#2976) prints `1` when an agent other than Claude Code is in front of a
+claude that the hooks still name in that pane, by the process tree, else `0`. A review's delivery
+asks it. Exit 1 when the pane is gone or tmux is not reachable, 2 for anything but one pane id.
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
