@@ -183,6 +183,8 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     for (opt, val) in [
         ("@panestate", "idle"),
         ("@cockpit_session", ID),
+        ("@cockpit_cwd", "/"),
+        ("@panestate", "done"),
         ("@cockpit_cfg", &acct_s),
         ("@cockpit_role", "api"),
         ("@cockpit_resume_dir", &s_s),
@@ -412,7 +414,14 @@ fn a_json_value_comes_back_as_typed_and_no_output_shows_it() {
     new.extend(argv.iter().map(String::as_str));
     let pane = r.tmux(&new);
     fake::settle(&r.sock, &pane, "claude", &argv.iter().map(String::as_str).collect::<Vec<_>>());
-    for (opt, val) in [("@cockpit_session", ID), ("@cockpit_cfg", &acct_s), ("@cockpit_resume_dir", &c_s)] {
+    let hooks = [
+        ("@cockpit_session", ID),
+        ("@cockpit_cfg", &acct_s),
+        ("@cockpit_resume_dir", &c_s),
+        ("@cockpit_cwd", "/"),
+        ("@panestate", "done"),
+    ];
+    for (opt, val) in hooks {
         r.tmux(&["set-option", "-p", "-t", &pane, opt, val]);
     }
     // the restore's stand-in claude writes its words, each ended by a NUL, and marks its pane as
@@ -627,6 +636,8 @@ fn save_claude_beside_a_shell(r: &Rig, flags: &[&str]) {
     for (opt, val) in [
         ("@panestate", "idle"),
         ("@cockpit_session", ID),
+        ("@cockpit_cwd", "/"),
+        ("@panestate", "done"),
         ("@cockpit_cfg", &acct_s),
         ("@cockpit_resume_dir", &c_s),
     ] {
@@ -726,4 +737,38 @@ fn a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag() 
     let report = text(&third.stdout);
     assert_eq!(third.status.code(), Some(0), "{}{report}", text(&third.stderr));
     assert!(report.contains(&restored), "{report}");
+}
+
+/// #2974: the older of two claudes in one shell is in front, back with `fg`. The session on the pane
+/// is the newer one's, which still runs or was killed, so that the hooks name it, or which ended with
+/// `/exit`, so that they name none. The save keeps no session, and the plan says why.
+#[test]
+fn a_save_never_joins_a_claude_to_the_session_of_another() {
+    let Some(r) = Rig::start("other") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "api"], "claude", "c", &[]);
+    for (opt, val) in [("@panestate", "done"), ("@cockpit_session", ID), ("@cockpit_claude_pid", "1:1")] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    let kept = || {
+        let saved = r.layout(&["save"]);
+        assert!(saved.status.success(), "{}", text(&saved.stderr));
+        std::fs::read_to_string(r.saves().last().unwrap()).unwrap().contains(ID)
+    };
+    r.tmux(&["set-option", "-p", "-t", &claude, "@cockpit_cwd", "/"]);
+    assert!(!kept(), "the hooks name another claude");
+    r.tmux(&["set-option", "-pu", "-t", &claude, "@cockpit_claude_pid"]);
+    assert!(kept(), "one the hooks could not name");
+    r.tmux(&["set-option", "-pu", "-t", &claude, "@cockpit_cwd"]);
+    assert!(!kept(), "the newer one ended with /exit");
+    r.tmux(&["kill-session", "-t", "=w"]);
+    let plan = r.layout(&["plan", "latest"]);
+    let line = text(&plan.stdout);
+    assert!(
+        line.contains("the claude in it was not the one its hooks last named, whose session the pane held"),
+        "{line}{}",
+        text(&plan.stderr)
+    );
 }
