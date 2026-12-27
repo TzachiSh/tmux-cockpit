@@ -620,9 +620,7 @@ pub(crate) fn pool(raw: &str, listed: &[(String, PathBuf)]) -> Result<Vec<String
     }
     for (i, n) in names.iter().enumerate() {
         if !listed.iter().any(|(l, _)| l == n) {
-            return Err(format!(
-                "@cockpit_pool names {n:?}, which is not an account (tm --accounts lists them)"
-            ));
+            return Err(format!("@cockpit_pool names {n:?}, which is no account (see tm --accounts)"));
         }
         if names[..i].contains(n) {
             return Err(format!("@cockpit_pool names {n:?} twice"));
