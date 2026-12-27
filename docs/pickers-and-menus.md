@@ -11,10 +11,11 @@ selection is the one that works. With `mouse off` a plain drag does it, unless t
 popup takes the mouse itself.
 
 With `mouse on`, a plain drag in a floating pane copies that pane's text and nothing behind it, as
-in any pane (#3013). You may let go anywhere outside it, as on its border, another pane or the status bar. Two
-ends are lost: over a pane that is in copy mode itself, and over the unused area beside or below a
-window that a smaller second device keeps small. Nothing is copied there, and the floating pane stays
-in copy mode, where `q` ends it. When the program in the pane takes the mouse itself, the drag goes
+in any pane (#3013). You may let go anywhere outside it, as on its border, another pane or the status bar. One
+end is lost: over a pane that is in copy mode itself, nothing is copied and the floating pane stays
+in copy mode, where `q` ends it. Over the unused area beside or below a window that a smaller second
+device keeps small, as `window-size smallest` does, the text is copied once the mouse moves back over
+the window. When the program in the pane takes the mouse itself, the drag goes
 to that program. **Shift** and drag is the terminal's own selection, which knows no panes and takes
 the text beside them too.
 
@@ -223,7 +224,7 @@ vi, vim, gvim, view, rvim, nvim, nano, emacs, emacsclient, micro and kak, named
 past any leading `NAME=value` words and one `env`. Every other editor gets the
 file only, in every window the picker opens, so it never opens a file named
 `+12`. The file only, too, when the command holds `;`, `&`, `|`, `<`, `>`, `(`,
-`)` or a newline outside quotes, where sh may run another program: so
+`)` or, in `$VISUAL` or `$EDITOR`, a newline outside quotes, where sh may run another program: so
 `nvim 2>/dev/null` opens at the top of the file. And when a `--` follows the
 editor's name: vim, nvim and emacs read every argument after it as a file.
 
