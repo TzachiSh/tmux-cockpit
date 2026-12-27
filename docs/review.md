@@ -352,11 +352,10 @@ and it still lands at the agent's next `Stop`. A session that ends or starts in
 the pane deletes its queued review. `agent-state request off` unsets the option
 and leaves the buffer.
 
-tmux can also fail to start the delivery on a stalled machine. The popup then stays open for up to a
-second while cockpit asks tmux once more. If no start came, the client shows `the review was not
-sent: tmux did not start it`, with where the comments are and how to send them, and the next review
-of the pane picks them up too. A popup closed in that second shows no such line, and the comments
-stay (#2954).
+tmux can also fail to start the delivery on a stalled machine. Cockpit sees that and asks again, up
+to three times in all. After the third the client shows `the review was not sent: tmux did not start
+it`, with where the comments are and how to send them, and the next review of the pane picks them up
+too. When tmux itself fails, the message says to look in the pane before sending it again (#2954).
 
 Delivery can still be **refused**: the target is not an agent pane, or is not a
 pane id at all, or tmux neither pasted nor queued it, as when the queue stops

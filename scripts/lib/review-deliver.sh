@@ -29,7 +29,7 @@ clear_sess() {                # <sess dir>
     [ -d "$s" ] && [ ! -L "$s" ] || return 0
     rm -rf -- "$s/history"
     rm -f -- "$s/comments.md" "$s/comments.md.rdin" "$s/comments.md.rdout" \
-             "$s/comments.md.base" "$s/delivered.md" "$s/rc" "$s/deliver"
+             "$s/comments.md.base" "$s/delivered.md" "$s/rc"
     rmdir -- "$s" 2>/dev/null
     return 0
 }
@@ -112,7 +112,7 @@ deliver() {                   # <client> <pane> <store> [root]
         return 1; }
 
     # A board tui_state refuses is said to the client in a line that names the store, as each
-    # refusal here is: start_deliver runs this from run-shell -b inside an if, which reads only its
+    # refusal here is: start_deliver runs this from run-shell inside an if, which reads only its
     # status. 5, as in each mode of tmux-review that reads a pane (#2146).
     tui_state || {
         tui_refusal "$TUI_RC" "$TUI_VER"

@@ -292,8 +292,8 @@ tests of its `if-shell -F`, paste or queue, each end in the server's pid, so a c
 test runs no arm of its own, and the delivery asks up to three times. After a
 third cut it refuses with `tmux neither pasted nor queued the review`, and the store keeps the
 comments (#2948). A cut in the text of the `run-shell` that starts the delivery (`start_deliver` in
-`scripts/lib/review-fleet.sh`) starts nothing: `start_deliver` asks once more, then says the review
-was not sent (#2954). `deliver`
+`scripts/lib/review-fleet.sh`) starts nothing, and then the job's shell gives no answer:
+`start_deliver` asks up to three times, then says the review was not sent (#2954). `deliver`
 unsets a queued review's option twice with `-q` before it deletes that buffer in a paste, and its
 check after the paste ends each row and its option line in the server's pid and reads again while
 one comes cut, up to three reads. A third cut ends as a check that cannot tell: the message, on the
