@@ -3,6 +3,7 @@
 use super::app::{App, DRAFT_COUNT, InputKind, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y};
 use super::envelope::Flow;
 use super::request::Call;
+use super::template::Form;
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -387,6 +388,7 @@ fn tap_of(g: &Glyphs, k: &str) -> Option<Tap> {
     let code = match t {
         "esc" => KeyCode::Esc,
         "F1" => KeyCode::F(1),
+        "space" => KeyCode::Char(' '),
         _ if t == g.key_tab => KeyCode::Tab,
         _ if t == g.key_bksp => KeyCode::Backspace,
         _ if t == g.key_enter => KeyCode::Enter,
@@ -860,6 +862,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ("^E", scope),
                 ("^K", pin),
                 ("^X", "delete"),
+                ("^T", "template"),
                 ("F1", "keys"),
                 ("esc", "home"),
             ]);
@@ -874,6 +877,77 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.scroll = *scroll;
             b.count = true;
             b.footer = pills(&[(g.key_enter, "open"), (g.key_updown, "scroll"), help, ("esc", "history")]);
+        }
+        View::Form => {
+            let Some(f) = &app.form else { return b };
+            if let Some((field, text, cur)) = &f.typing {
+                b.head.extend(many(field.label(), w, "", label));
+                b.head.push(plain(""));
+                let at;
+                (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
+                (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
+                b.footer = pills(&[(g.key_enter, "next"), ("F1", "keys"), ("esc", "back")]);
+                return b;
+            }
+            if let Some(top) = f.whole {
+                b.head.push(styled("the text, each place as <<its name>>", heading));
+                b.head.push(plain(""));
+                b.lines = many(&f.marked(), w, "", value);
+                (b.scroll, b.count) = (top, true);
+                b.footer = pills(&[(g.key_updown, "scroll"), help, ("esc", "back")]);
+                return b;
+            }
+            let name = if f.name.is_empty() {
+                "template: no name yet"
+            } else {
+                &format!("template: {}", f.name)
+            };
+            b.head.push(styled(th.g.trunc(name, w), heading));
+            if !f.about.is_empty() {
+                b.head.push(styled(th.g.trunc(&f.about, w), meta));
+            }
+            b.head.push(plain(""));
+            if f.rows.is_empty() {
+                b.lines = many("no values yet: a adds one from the text", w, "", meta);
+            }
+            for (i, (r, n)) in f.rows.iter().zip(f.places()).enumerate() {
+                let here = i == f.sel;
+                let many_places = match n {
+                    _ if !r.on => "off".to_string(),
+                    1 => "1 place".into(),
+                    n => format!("{n} places"),
+                };
+                let lead = format!("[{}] {}", if r.on { "x" } else { " " }, r.name);
+                let left = w.saturating_sub(2 + many_places.width());
+                let row = th.g.trunc(&format!("{lead} = {}", r.default), left);
+                let pad = " ".repeat(left.saturating_sub(row.width()) + 1);
+                let mut rows = vec![Line::from(vec![
+                    Span::styled(if here { th.g.active } else { " " }, Style::new().fg(th.accent)),
+                    Span::styled(row, if here { value.add_modifier(Modifier::BOLD) } else { value }),
+                    Span::raw(pad),
+                    Span::styled(many_places, meta),
+                ])];
+                if here {
+                    rows.push(styled(th.g.trunc(&format!("     {}", r.question), w), meta));
+                }
+                let t = push_tile(&mut b, rows);
+                b.taps.push((t, if here { Tap::Pick(i) } else { Tap::Select(i) }));
+                if here {
+                    b.sel = Some(t);
+                }
+            }
+            let some = |k| if f.rows.is_empty() { "" } else { k };
+            b.footer = pills(&[
+                ("^S", "save"),
+                ("a", "add a value"),
+                (some("space"), "on or off"),
+                (some(g.key_enter), "edit"),
+                (some("d"), "drop"),
+                ("n", "name"),
+                (g.key_tab, "read"),
+                help,
+                ("esc", "history"),
+            ]);
         }
         View::ExplainAsk { sel } => {
             let what = match app.session {
@@ -1044,8 +1118,11 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         b.footer.insert(2.min(b.footer.len()), ("x".into(), "copy".into()));
     }
     // before the help key, so a narrow footer drops it first; not where the view is
-    // not kept as it is: a call out, a confirm, an armed answer
-    let hides = !matches!(app.view, View::Busy | View::Confirm { .. } | View::Answer { armed: true, .. });
+    // not kept as it is: a call out, a confirm, an armed answer, a template being made
+    let hides = !matches!(
+        app.view,
+        View::Busy | View::Confirm { .. } | View::Answer { armed: true, .. } | View::Form
+    );
     if hides && let Some(i) = b.footer.iter().position(|p| p.0 == "?" || p.0 == "F1") {
         b.footer.insert(i, ("^Z".into(), "hide".into()));
     }
@@ -1080,7 +1157,10 @@ fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (
 }
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
-fn small(f: &mut Frame, area: Rect, th: &Theme) {
+fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
+    if app.form.as_ref().is_some_and(Form::closing) {
+        return crate::chrome::floor(f, area, th, "panel", "^C again closes and loses the template", "");
+    }
     crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", "esc goes back");
 }
 
@@ -1215,6 +1295,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^E", "all projects, or only this one"),
             s("^K", "keep it: pin or unpin, a pin is never pruned"),
             s("^X", "delete it, on a second ^X"),
+            s("^T", "make a template of it"),
             s("F1", "this help"),
             s("esc", "back to home"),
             s("^C", "close the panel"),
@@ -1226,6 +1307,34 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             help,
             s(&format!("esc {}", g.key_tab), "back to the history"),
             quit,
+        ],
+        View::Form if app.form.as_ref().is_some_and(|f| f.typing.is_some()) => vec![
+            s(ret, "take it, and go on to the next field"),
+            s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
+            s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
+            s("F1", "this help"),
+            s("esc", "back to the form, this field as it was"),
+            s("^C", "close the panel"),
+        ],
+        View::Form if app.form.as_ref().is_some_and(|f| f.whole.is_some()) => vec![
+            s(&ud, "scroll"),
+            scroll,
+            help,
+            s(&format!("esc {}", g.key_tab), "back to the form"),
+            s("^C", "close the panel"),
+        ],
+        View::Form => vec![
+            s(g.key_updown, "move"),
+            s("space", "make it a place, or leave it as text"),
+            s(ret, "edit its name, question and default"),
+            s("a", "add a value from the text"),
+            s("d", "drop it from the list"),
+            s("n", "name the template, and say what it is for"),
+            s(g.key_tab, "read the text with its places"),
+            s("^S", "save it; asks before it replaces one"),
+            help,
+            s("esc", "back to the history, asks when changed"),
+            s("^C", "close the panel, asks when changed"),
         ],
         View::ExplainAsk { .. } => vec![
             move_,
@@ -1288,6 +1397,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let mut all: Vec<_> = all.into_iter().filter(|(k, _)| !k.is_empty()).collect();
     let hide = if app.view == View::Busy {
         s("^Z", "hide, once the call is back")
+    } else if app.view == View::Form {
+        s("^Z", "hide, once this is saved or left")
     } else if let Some(k) = app.panel_key() {
         // the key cockpit-panel read from the binding (#1121), never a fixed f
         s("^Z", &format!("hide; prefix {k} on this pane brings it back"))
@@ -1313,7 +1424,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     let anywhere = |on: bool| if on { vec![Hit { at: area, tap: esc }] } else { vec![] };
     // no hits under the floor: the card hides what esc would do (arm, discard, cancel a call)
     if too_small(area, app.tablet) {
-        small(f, area, th);
+        small(f, area, app, th);
         return (0, 0, vec![]);
     }
     let d = th.g.dot;
