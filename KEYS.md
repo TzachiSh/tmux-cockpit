@@ -99,14 +99,17 @@ then the matches, and `h` or `F1` lists the rest. See
 file](docs/panel.md#a-code-file).
 
 The wheel is never touched, and neither is a single `Ctrl`+click: tmux 3.8
-binds nothing to it. A drag that selects text in a floating pane and ends
-outside it still copies (#3013): tmux hands the drag's end to what is under the
-mouse, so root `MouseDragEnd1Pane`, `MouseDragEnd1Border` and the status bar's
-drag ends run the floating pane's own copy-mode `MouseDragEnd1Pane`, yours if
-you bound it. Root bindings of your own for them are replaced. A plain click's release on a pane or a border selects
+binds nothing to it. A plain click's release on a pane or a border selects
 that pane and is handed on to it: when a popup ate an earlier release, tmux
 turns the next press into a drag end and the click would select nothing (#21,
 #53). A root `MouseUp1Pane` or `MouseUp1Border` of your own is replaced.
+
+A drag that selects text in a floating pane and ends outside it still copies
+(#3013). tmux hands a drag's end to what is under the mouse, so the root
+`MouseDragEnd1` keys of a pane, a border and the status bar run the floating
+pane's own copy-mode `MouseDragEnd1Pane`, yours if you bound it. Root bindings
+of your own for them are replaced. Over a pane that is in copy mode itself, tmux
+runs that pane's binding instead and nothing is copied.
 
 Only a plain left click is caught that way. The drag end and the release take
 the next press's own button and modifiers (tmux 3.8 server-client.c, lines 926
