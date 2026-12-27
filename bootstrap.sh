@@ -145,7 +145,7 @@ in_own_tmpdir() {             # <what> <step> [args...]
 }
 
 # ------------------------------------------------------------------- tmux ----
-# tmux ships only a source tarball, so a distro below the floor builds it.
+# tmux ships only a source tarball, so a box whose tmux is older than TMUX_BUILD builds it.
 # Downloads <dir>.tar.gz into the temp dir and checks it against its pin.
 fetch_src() {                 # <dir> <sha256> <url>
     run "download $1" fetch_url 120 "$tmp/$1.tar.gz" "$3" || return 1
@@ -161,7 +161,8 @@ build_src() {                 # <what> <dir> <prefix> [configure args...]
         make -j"$(nproc 2>/dev/null || echo 2)" && make install' _ "$tmp" "$@"
 }
 # --no-sudo (#189): libevent and ncurses, static, in the temp dir, for tmux to link in, so no
-# -dev package is needed. ncurses reads the system's terminfo. configure splits its flags at
+# -dev package is needed. ncurses reads the system's terminfo, and --disable-db-install keeps its
+# make install from writing there, which fails without root where tic is installed. configure splits its flags at
 # a blank, so a temp dir holding one would lose them: refused before anything is fetched.
 build_tmux_libs() {
     local gh=${COCKPIT_GITHUB:-https://github.com}/libevent/libevent/releases/download
@@ -184,7 +185,7 @@ build_tmux_libs() {
         --disable-libevent-regress &&
     build_src "build ncurses $NCURSES_V" "ncurses-$NCURSES_V" "$tmp/deps" \
         --without-shared --without-cxx --without-cxx-binding --without-ada --without-progs \
-        --without-tests --without-manpages --enable-widec --disable-pc-files \
+        --without-tests --without-manpages --enable-widec --disable-pc-files --disable-db-install \
         --with-default-terminfo-dir=/usr/share/terminfo \
         --with-terminfo-dirs=/etc/terminfo:/lib/terminfo:/usr/share/terminfo
 }
@@ -199,7 +200,7 @@ build_tmux() {
     esac
     if [ "$nosudo" -eq 1 ]; then
         build_tmux_libs || return 1
-        # tmux's configure stops with no yacc, but the 3.8 tarball ships cmd-parse.c newer
+        # tmux's configure stops with no yacc, but the 3.8a tarball ships cmd-parse.c newer
         # than cmd-parse.y, so make runs none: YACC=true passes the check (probed with no
         # yacc on the box, #189). These names are the first configure tries, so a system
         # libevent or ncurses never wins over the two just built.
@@ -225,10 +226,15 @@ note "found  ${v:-no tmux}"
 if [ -n "$v" ] && vnum_ge "${v#tmux }" "$TMUX_BUILD"; then :
 elif [ "$PKG" = brew ]; then
     run "upgrade tmux" brew upgrade tmux
-elif ask "build tmux $TMUX_BUILD into ~/.local/bin?" y &&
-     in_own_tmpdir 'the tmux build' build_tmux; then
-    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) note "add ~/.local/bin to PATH, before /usr/bin" ;; esac
-    hash -r
+elif ask "build tmux $TMUX_BUILD into ~/.local/bin?" y; then
+    if in_own_tmpdir 'the tmux build' build_tmux; then
+        case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) note "add ~/.local/bin to PATH, before /usr/bin" ;; esac
+        hash -r
+    else
+        failed+=("tmux $TMUX_BUILD")
+    fi
+elif [ -n "$v" ] && vnum_ge "${v#tmux }" 3.8; then     # cockpit runs on it, and warns
+    skipped+=("tmux $TMUX_BUILD: a menu can crash tmux 3.8, see docs/troubleshooting.md")
 else
     failed+=("tmux $TMUX_BUILD")
 fi
@@ -485,6 +491,13 @@ if [ "${#failed[@]}" -gt 0 ] && [ -n "${failed[0]:-}" ]; then
     exit 1
 fi
 
-printf '\nNext: start tmux, then press prefix + I to let tpm fetch anything new.\n'
+running_tmux; v=$(tmux -V 2>/dev/null)
+if ! vnum_ge "$REPLY" "$TMUX_BUILD" && vnum_ge "${v#tmux }" "$TMUX_BUILD"; then
+    printf '\nNext: the tmux server that runs is still %s. A restart ends all its sessions, so save\n' "$REPLY"
+    printf 'the layout first (cockpit-tui layout save), then run tmux kill-server and start tmux.\n'
+    printf 'Then press prefix + I to let tpm fetch anything new.\n'
+else
+    printf '\nNext: start tmux, then press prefix + I to let tpm fetch anything new.\n'
+fi
 printf 'Icons are drawn by YOUR terminal font -- if you see boxes, install a\n'
 printf 'Nerd Font and select it in the terminal, not on this machine.\n'

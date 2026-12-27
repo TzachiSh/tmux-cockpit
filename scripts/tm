@@ -400,7 +400,8 @@ enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is t
   # waits in an option with each # doubled, as dmsg sends it, and a fixed format shows it:
   # no shell variable sits on a display-message line (#1096).
   if [ -n "${2:-}" ]; then
-    tmux set-option -g @cockpit_attach_line "${2//#/##}"
+    # The line stays until a key: @cockpit_line_up keeps the tmux 3.8 warning off it (cockpit.tmux).
+    tmux set-option -g @cockpit_attach_line "${2//#/##}" ';' set-option -gq @cockpit_line_up 1
     say=(';' display-message)
     [ -z "$SAY_TO" ] || say+=(-c "$SAY_TO")
     say+=(-d 0 '#{@cockpit_attach_line}' ';' set-option -gu @cockpit_attach_line)

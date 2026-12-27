@@ -168,15 +168,17 @@ cockpit's (`prefix a`, a tap on `≡`) or tmux's own right-click menu. The menu 
 the pane that is gone, so whether it crashes is chance. 3.8a has tmux's fix: its CHANGES names
 "a crash when redrawing a menu after its target pane or session has been destroyed".
 
-To fix it, run `bootstrap.sh`, which builds 3.8a, then save the layout and restart the tmux
-server. A running server stays on its old version until it ends:
-`tmux display-message -p '#{version}'` prints the one that runs. Until then, close a menu before
-the program in its pane ends.
+To fix it, run `bootstrap.sh`, which builds 3.8a, and then restart the tmux server: a running
+one stays on its old version until it ends. A restart ends every session, with the agents and
+shells in them. So save the layout first, with `cockpit-tui layout save` or the `Layouts…` row of
+the menu, then run `tmux kill-server`, and `tm -r latest` brings back the windows and the agents
+that can resume. Until then, close a menu before the program in its pane ends.
 
-On 3.8 cockpit loads and warns on the status line, once in a server's life: 15 seconds after the
-first attach, or after a reload with a client attached. It stays 10 seconds or until a key. While
-a window needs you it is not shown, and the next session change or reload tries again. The doctor
-has it on its `tmux` row each time.
+On 3.8 cockpit loads and warns on the status line, once in a server's life: 15 seconds after an
+attach, or after a reload with a client attached. It stays 10 seconds or until a key. It is not
+shown while a window needs you, nor after an attach that shows a line of its own, such as the save
+to restore: the next session change or reload tries again. The doctor's `tmux` row grades the
+server that runs, and says when only the restart is missing.
 
 ## A busy tmux server
 

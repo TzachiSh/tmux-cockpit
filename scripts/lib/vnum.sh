@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sourced, never run. A builtin only: install.sh's fail rows must still be
-# right on a PATH with nothing on it.
+# Sourced, never run. A builtin only, but for running_tmux's tmux: install.sh's fail rows must
+# still be right on a PATH with nothing on it.
 
 # 0.74.3 -> 0074003, 3.7c -> 3007000, "1.85.0 (abc)" -> 1085000.
 vnum() {
@@ -33,6 +33,19 @@ vnum_ge() {                   # vnum_ge <have> <floor>
     [[ $v =~ $re ]] && l=${BASH_REMATCH[1]}
     [[ $2 =~ $re ]] && m=${BASH_REMATCH[1]}
     [[ ! $l < $m ]]
+}
+
+# running_tmux: REPLY is the version of the tmux server that runs, or of the installed tmux when
+# none does, "" for no tmux. After an upgrade the old server runs on, and it is the one that has
+# the old faults (#2995). A busy server can cut the answer to "" (docs/troubleshooting.md), so it
+# is asked three times, and one that never says is "", which vnum_ge lets through.
+running_tmux() {
+    local i
+    for i in 1 2 3; do
+        REPLY=$(tmux display-message -p '#{version}' 2>/dev/null) || {
+            REPLY=$(tmux -V 2>/dev/null); REPLY=${REPLY#tmux }; return 0; }
+        [ -z "$REPLY" ] || return 0
+    done
 }
 
 # Does cockpit-tui version <have> meet <want>? SemVer's order (#1747), where vnum alone drops a

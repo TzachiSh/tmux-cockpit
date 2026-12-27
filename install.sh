@@ -164,14 +164,20 @@ changed() {                   # <hooks changed: 0|1> <statusLine changed: 0|1|w>
 if [ "$check" -eq 1 ]; then
     printf 'tmux-cockpit doctor\n\n'
 
-    v=$(tmux -V 2>/dev/null); v=${v#tmux }
-    # Graded as cockpit.tmux grades it: next-3.9 is 3.9, a bare word (master) is ok.
+    # Graded as cockpit.tmux grades it, the server that runs: next-3.9 is 3.9, a bare word
+    # (master) is ok. With a good tmux installed, an old server needs only the restart.
+    running_tmux; v=$REPLY
     tmux_old=0
     vnum_ge "$v" 3.8 || tmux_old=1
-    if [ -z "$v" ]; then row fail tmux 'not found' 'bootstrap.sh builds tmux 3.8a'
-    elif [ "$tmux_old" = 1 ]; then row fail tmux "$v" 'bootstrap.sh builds tmux 3.8a'
+    w=$(tmux -V 2>/dev/null); w=${w#tmux }
+    fix='bootstrap.sh builds tmux 3.8a'
+    if [ "$v" != "$w" ] && vnum_ge "$w" 3.8a; then
+        fix="the running server is $v and the installed tmux is $w: save the layout, then restart tmux, which ends its sessions"
+    fi
+    if [ -z "$w" ]; then row fail tmux 'not found' "$fix"
+    elif [ "$tmux_old" = 1 ]; then row fail tmux "$v" "$fix"
     elif ! vnum_ge "$v" 3.8a; then
-        row warn tmux "$v" 'a pane that ends while its menu is open can crash tmux 3.8, with every session; bootstrap.sh builds 3.8a, which fixes it'
+        row warn tmux "$v" "a pane that ends while its menu is open can crash tmux 3.8, with every session; $fix"
     else row ok tmux "$v"
     fi
 
