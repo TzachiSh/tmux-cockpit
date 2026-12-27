@@ -33,7 +33,7 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 # shellcheck source=lib/tmpdir.sh
 . "${d%/*}/lib/tmpdir.sh" || exit 1   # own_tmpfile (#1322)
 # shellcheck source=lib/pane.sh
-. "${d%/*}/lib/pane.sh" || exit 1   # is_pane (#2530)
+. "${d%/*}/lib/pane.sh" || exit 1   # is_pane (#2530), marked_read (#3008)
 
 # HOME can be unset (a systemd-launched tmux), and `set -u` would abort on it.
 H=${HOME:-/nonexistent}
@@ -71,6 +71,16 @@ PICK=0 DRY=0 FOLDER=0 BROWSE=0 VIEW=0
 # display-message expands formats: a clicked name like x#(cmd).txt must show, not run (#289)
 note() { [ "$DRY" -eq 1 ] || say_to "$client" "$*"; }
 
+# What a read that decides where a file opens says when marked_read gives no whole answer (#3008).
+# Its caller opens nothing: a cut answer is empty, which reads as "no client", "not touch" or "no
+# editor set", and each of those goes on to VS Code on the PC's screen.
+unread() { note "cockpit: $(pane_no_dir 2 "$pane"), so nothing opens: try again"; }
+
+# The editor @cockpit_editor names, or nothing. Not show-options: tmux expands the option's name as
+# a format (cmd-show-options.c:123 in 3.8 and 3.8a), and -q hides the empty name a cut leaves.
+# marked_read's 1 and 2.
+set_editor() { marked_read display-message -p -t "$pane" '#{@cockpit_editor}'; }
+
 # tui_ready: 0 when the board can run a verb. Else it says why and returns 1: tui_refusal's line
 # for a board that is missing, will not run, gives no --version within TUI_BOUND or is below
 # TUI_MIN, and for one not asked with no timeout on PATH (#2109, #2152, #2154). It loads nothing:
@@ -107,7 +117,7 @@ open_one() {
     local file=$1 ln=$2 col=$3 editor wn at
     md_view "$file" "$ln" && return
     vscode_lib
-    editor=$(tmux show-options -gqv @cockpit_editor)
+    editor=$(set_editor) || { unread; return; }
     # VS Code only where it is installed (code on PATH, or the Remote-SSH shim),
     # else the shell's editor.
     if [ -z "$editor" ] && ! command -v code >/dev/null 2>&1 && ! vscode_shim >/dev/null; then
@@ -160,7 +170,7 @@ $(shq "$file:${ln:-1}:${col:-1}") >/dev/null 2>&1")"
 # A third argument "any" lifts the markdown-extension gate: the browser's view
 # verb sends every regular file here (#406).
 md_view() {
-    local file=$1 ln=$2 any=${3:-} out rc size title
+    local file=$1 ln=$2 any=${3:-} out rc size title seen_by
     if [ "$any" != any ]; then
         case ${file,,} in *.md|*.markdown|*.mdown|*.mkd) ;; *) return 1 ;; esac
     fi
@@ -169,7 +179,8 @@ md_view() {
     if [ "$PICK" -eq 0 ] && [ "$VIEW" -eq 0 ] && [ "$BROWSE" -eq 0 ]; then
         # a popup needs a client; decided here, as the popup's status is its
         # command's (129 when the client detaches)
-        [ -n "$(tmux list-clients -t "$pane" -F x 2>/dev/null)" ] || return 1
+        seen_by=$(marked_read list-clients -t "$pane" -F x) || { unread; return 0; }
+        [ -n "$seen_by" ] || return 1
         size=$(tmux display-message -p -t "$pane" '#{pane_width} #{pane_height}')
         # the border draws the name: plain_name drops what can break or reorder it
         title=$(plain_name "${file##*/}")
@@ -216,8 +227,13 @@ md_view() {
     # [0123456789], not [0-9]: in a UTF-8 locale [0-9] also matches ² and ١ (#842)
     [[ $out =~ ^edit\ ([0123456789]+)$ ]] || { [ -n "$out" ] || VIEW_CLOSED=1; return 0; }
     # a touch client has no use for VS Code: a terminal editor, at the line
-    if touch_client; then term_edit "$file" "${BASH_REMATCH[1]}"; return 0; fi
-    MD_EDIT=1 open_one "$file" "${BASH_REMATCH[1]}" ""
+    ln=${BASH_REMATCH[1]}
+    touch_client
+    case $? in
+        0) term_edit "$file" "$ln" ;;
+        1) MD_EDIT=1 open_one "$file" "$ln" "" ;;
+        *) unread ;;
+    esac
     return 0
 }
 
@@ -225,10 +241,10 @@ md_view() {
 # A touch client has no use for VS Code: it opens on the PC's desktop. #{E:..}
 # expands the option as a format; unset or 0 is false. -c: it reads #{client_width}, of the
 # client given when that one is on the pane's session (cmd-display-message.c), and with no -c of
-# the most recently active client (#2630).
+# the most recently active client (#2630). 0 touch, 1 not, 2 when tmux gave no whole answer (#3008).
 touch_client() {
     local t
-    t=$(tmux display-message -p -c "$client" -t "$pane" '#{E:@cockpit_is_touch}' 2>/dev/null)
+    t=$(marked_read display-message -p -c "$client" -t "$pane" '#{E:@cockpit_is_touch}') || return 2
     case $t in ""|0) return 1 ;; esac
 }
 
@@ -299,7 +315,7 @@ at_line() {                   # at_line <editor command> <ln>
 # A terminal editor in a window of its own, in the file's folder; never VS Code.
 term_edit() {
     local file=$1 ln=${2:-} editor fd wn at
-    editor=$(tmux show-options -gqv @cockpit_editor)
+    editor=$(set_editor) || { unread; return 1; }
     [ -n "$editor" ] || editor=${VISUAL:-${EDITOR:-}}
     if [ -z "$editor" ]; then
         if command -v nvim >/dev/null 2>&1; then editor=nvim
@@ -349,7 +365,13 @@ browse_act() {
     if [ "$verb" = view ]; then md_view "$path" "" any && return 0; fi
     # open is the editor, markdown included (MD_EDIT skips open_one's viewer):
     # the viewer has its own verb now
-    if [ ! -d "$path" ] && touch_client; then term_edit "$path"; else MD_EDIT=1 open_one "$path" "" ""; fi
+    local touch=1
+    [ -d "$path" ] || { touch_client; touch=$?; }
+    case $touch in
+        0) term_edit "$path" ;;
+        1) MD_EDIT=1 open_one "$path" "" "" ;;
+        *) unread; return 1 ;;
+    esac
 }
 
 # The browser's second line, `state <h> <i> <filter>` (COCKPIT_FILES_STATE=1,
@@ -460,13 +482,12 @@ else
     # popup titles name the folder used through folder_title (#1887). -T is a format, so each
     # title goes through fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
     dirlast=$(folder_title "$dir")
-    # The window the editor opens beside. A %N pane gone by now, as one closed while its popup
-    # was starting, answers no id, and new-window -t "" would open the editor in the most
-    # recently active client's session and switch that device's screen: nothing opens then
-    # (#2632). 0, as above. A value that is no %N id reads no window (pane_read's 1) and goes
-    # on as before (#2530): the viewer gets no basket pane.
-    win=$(pane_read "$pane" '#{window_id}' 2>/dev/null)
-    case $? in 2) note "cockpit: $(pane_no_dir 1 "$pane")"; exit 0 ;; esac
+    # The window the editor opens beside. A pane gone by now, as one closed while its popup was
+    # starting, answers no id, and new-window -t "" would open the editor in the most recently
+    # active client's session and switch that device's screen: nothing opens then (#2632), nor
+    # when tmux failed or cut the read (#3008). 0, as above.
+    win=$(marked_read display-message -p -t "$pane" '#{window_id}') || { unread; exit 0; }
+    [ -n "$win" ] || { note "cockpit: $(pane_no_dir 1 "$pane")"; exit 0; }
     if [ "$FOLDER" -eq 1 ] || [ "$BROWSE" -eq 1 ]; then
         [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 0; }   # 0, as above
         browse_folder; exit $?
