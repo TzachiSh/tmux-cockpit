@@ -77,8 +77,9 @@ anything: tmux-open-path says
 `tui_refusal`'s line before it reads the pane's folder (#2146). When the pane is gone by the
 time tmux-open-path reads its window, as when it closes while a popup is still starting, it
 says `the pane %N is gone` and opens nothing: no viewer, picker, browser or editor window,
-so no editor lands on another device's screen (#2632). Its popups, its notes and `alt-c`'s
-copy go to the client that clicked or pressed `o`, which the binding passes first: with two
+so no editor lands on another device's screen (#2632). When tmux fails that read or cuts it
+three times, it says `tmux could not read the pane %N, so nothing opens: try again` (#3008).
+Its popups, its notes and `alt-c`'s copy go to the client that clicked or pressed `o`, which the binding passes first: with two
 devices on one session, none lands on the other (#2630). The touch check reads that client's
 `@cockpit_is_touch` when the client is on the pane's own session. For a client on another
 session of the same group, tmux reads it from the most recently active client of the pane's

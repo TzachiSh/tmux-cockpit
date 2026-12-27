@@ -33,7 +33,7 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 # shellcheck source=lib/tmpdir.sh
 . "${d%/*}/lib/tmpdir.sh" || exit 1   # own_tmpfile (#1322)
 # shellcheck source=lib/pane.sh
-. "${d%/*}/lib/pane.sh" || exit 1   # is_pane (#2530)
+. "${d%/*}/lib/pane.sh" || exit 1   # is_pane (#2530), marked_read (#3008)
 
 # HOME can be unset (a systemd-launched tmux), and `set -u` would abort on it.
 H=${HOME:-/nonexistent}
@@ -460,13 +460,13 @@ else
     # popup titles name the folder used through folder_title (#1887). -T is a format, so each
     # title goes through fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
     dirlast=$(folder_title "$dir")
-    # The window the editor opens beside. A %N pane gone by now, as one closed while its popup
-    # was starting, answers no id, and new-window -t "" would open the editor in the most
-    # recently active client's session and switch that device's screen: nothing opens then
-    # (#2632). 0, as above. A value that is no %N id reads no window (pane_read's 1) and goes
-    # on as before (#2530): the viewer gets no basket pane.
-    win=$(pane_read "$pane" '#{window_id}' 2>/dev/null)
-    case $? in 2) note "cockpit: $(pane_no_dir 1 "$pane")"; exit 0 ;; esac
+    # The window the editor opens beside. A pane gone by now, as one closed while its popup was
+    # starting, answers no id, and new-window -t "" would open the editor in the most recently
+    # active client's session and switch that device's screen: nothing opens then (#2632), nor
+    # when tmux failed or cut the read (#3008). 0, as above.
+    win=$(marked_read display-message -p -t "$pane" '#{window_id}') ||
+        { note "cockpit: $(pane_no_dir 2 "$pane"), so nothing opens: try again"; exit 0; }
+    [ -n "$win" ] || { note "cockpit: $(pane_no_dir 1 "$pane")"; exit 0; }
     if [ "$FOLDER" -eq 1 ] || [ "$BROWSE" -eq 1 ]; then
         [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 0; }   # 0, as above
         browse_folder; exit $?

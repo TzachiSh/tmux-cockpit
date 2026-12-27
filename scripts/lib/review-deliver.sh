@@ -273,7 +273,7 @@ deliver() {                   # <client> <pane> <store> [root]
     # the pane's buffer and the option as they are: the review may be queued. A pane gone by now
     # fails nothing here: display-message takes a target it cannot find with no error
     # (CMD_FIND_CANFAIL, tmux 3.8 cmd-display-message.c) and answers the option empty (lib/pane.sh's
-    # pane_read says what was measured), and the scan below finds the staged buffers left.
+    # marked_read says what was measured), and the scan below finds the staged buffers left.
     # tmux expands each row, and the o: line, under its own 100 ms format limit, which cuts the
     # rest of one to "" (#2774). So each ends in \037 and the server's pid, the shape of
     # cockpit-tui's READ_END, and an answer with a row or the o: line without that end is read

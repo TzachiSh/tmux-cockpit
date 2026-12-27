@@ -1489,6 +1489,7 @@ cat > "$ETMUX/tmux" <<'STUB'
 #!/usr/bin/env bash
 # Just enough tmux for tmux-open-path: answer its queries from the environment
 # and record what it tried to run. No server, so this runs anywhere.
+[ "$1" != -u ] || shift
 case "$1" in
   show-options)
       case " $* " in
@@ -1498,7 +1499,7 @@ case "$1" in
   display-message)
       case " $* " in
           *pane_current_path*) printf '%s\n' "${CLICK_DIR:-}" ;;
-          *window_id*)         printf '%s @0\n' "$4" ;;
+          *window_id*)         printf '@0\0371\n' ;;
           *)                   printf 'MSG %s\n' "$*" >> "$TMUX_LOG" ;;
       esac ;;
   new-window)    printf 'NEWWIN %s\n' "${!#}" >> "$TMUX_LOG" ;;

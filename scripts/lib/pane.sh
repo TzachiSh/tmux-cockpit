@@ -40,23 +40,6 @@ pane_client() {               # <pane>
     return 1
 }
 
-# Prints <format> as tmux expands it on <pane>, when tmux read that pane itself (#2290).
-# display-message takes -t with CMD_FIND_CANFAIL (tmux's cmd-display-message.c, its entry's .target
-# = { 't', CMD_FIND_PANE, CMD_FIND_CANFAIL }), so a pane that is gone is no error. Measured on tmux
-# 3.8 (#2632): read from a shell, a pane that is gone answers every field empty and exits 0, with
-# or without TMUX and TMUX_PANE set, and with no client or a control-mode client. Only a read in
-# tmux's own command context (run-shell -C) answered for another pane. So the read asks for the
-# pane's id too, and an answer whose id is not <pane>, empty or another's, is a read that failed.
-# 1: <pane> is not %<digits>, and no tmux runs. 2: tmux failed, its error on stderr, or answered
-# with no id or another pane's, with no word.
-pane_read() {                 # <pane> <format>
-    local out
-    is_pane "${1-}" || return 1
-    out=$(tmux display-message -p -t "$1" "#{pane_id} ${2-}") || return 2
-    [ "${out%% *}" = "$1" ] || return 2
-    printf '%s\n' "${out#* }"
-}
-
 # tmux for a read whose answer can hold a session name (#1701). A client in a locale that is not
 # UTF-8 gets each non-ASCII character of an answer as _, and -u makes it write UTF-8 whatever the
 # locale says (tmux(1)). Never for attach-session: that client draws the terminal, which in such a
@@ -69,6 +52,9 @@ name_tmux() { tmux -u "$@"; }
 # cockpit-tui's READ_END do, and an answer with a row without that end is read again, up to three
 # reads in all. Prints the rows without their end. 1: tmux failed, as with no server. 2: tmux cut
 # each of three answers. Either prints nothing, and the caller says what it could not do.
+# A pane that is gone is neither: display-message takes -t with CMD_FIND_CANFAIL (tmux's
+# cmd-display-message.c), so read from a shell it answers each field empty, with 0 (measured on
+# tmux 3.8, #2632).
 marked_read() {  # marked_read ARGS... FORMAT
     local out l rows tries=0 US=$'\037'
     while [ $((tries += 1)) -le 3 ]; do
