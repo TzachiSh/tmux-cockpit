@@ -3,7 +3,7 @@
 //! sessions that can receive one.
 //! docs/reference/states.md, "Messages between sessions".
 use crate::data::PaneDir;
-use crate::data::gitsafe::{BRANCH, OnBranch, Said, branch_said};
+use crate::data::gitsafe::{BRANCH, OnBranch, Said, branch_said, in_no_repo, said_why};
 use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
@@ -58,8 +58,8 @@ trait World {
     /// Whether `path` is a file, or why it cannot be looked at: the launcher the fetch lines of a
     /// send and of a list name (#1751, #2670).
     fn is_file(&self, path: &Path) -> io::Result<bool>;
-    /// A line on stderr that ends nothing: who's word on the labels it could not read (#2683), and
-    /// the walk's on a link past its bound (#2676).
+    /// A line on stderr that ends nothing: who's word on the labels it could not read (#2683)
+    /// and on each folder whose git failed (#2944), and the walk's on a link past its bound (#2676).
     fn note(&self, line: &str);
 }
 
@@ -242,15 +242,15 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
 }
 
 /// The branch `dir` is on, as gitsafe's [`branch_said`] reads git's answer to [`BRANCH`]: a
-/// detached HEAD is [`DETACHED`], a folder in no repository [`NO_REPO`], and any other failure an
+/// detached HEAD is [`DETACHED`], a folder [`in_no_repo`] [`NO_REPO`], and any other failure an
 /// `Err` with its line.
 fn branch_of(dir: &str, said: Said) -> Result<String, String> {
     match branch_said(said) {
         Ok(OnBranch::Named(b)) => Ok(b),
         Ok(OnBranch::Detached) => Ok(DETACHED.into()),
-        Ok(OnBranch::NoRepo) => Ok(NO_REPO.into()),
-        Err(why) => {
-            let clean = crate::pick::clean;
+        Err((code, _)) if in_no_repo(dir, code) => Ok(NO_REPO.into()),
+        Err((code, err)) => {
+            let (clean, why) = (crate::pick::clean, said_why(code, &err));
             Err(format!("cannot read the branch of {}: {}", clean(dir), clean(&why)))
         }
     }
