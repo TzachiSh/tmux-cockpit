@@ -410,7 +410,6 @@ pub(crate) fn find(home: &Path, pool: &dyn Fn() -> Result<String, String>) -> Re
         Err(_) if main.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
         Err(why) => skipped.push((main, why)),
     }
-    let named = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     let mut more: Vec<(String, PathBuf)> = vec![];
     for e in entries {
         let file = e.file_name();
@@ -419,7 +418,7 @@ pub(crate) fn find(home: &Path, pool: &dyn Fn() -> Result<String, String>) -> Re
         };
         let found = if name == MAIN {
             Err(format!("clashes with {MAIN}, the name of ~/.claude"))
-        } else if !named(&name) {
+        } else if !crate::hook::subs::plain(&name) {
             Err("bad name, a name is letters, digits, - and _".to_string())
         } else {
             folder(&e.path())

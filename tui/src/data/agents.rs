@@ -227,7 +227,9 @@ pub(crate) fn split_key(k: &str) -> Option<(&str, &str)> {
     (all_digits(p) && all_digits(s)).then_some((p, s))
 }
 
-/// A session id is used in a path, so it is dashes and alphanumerics, bounded.
+/// A session id from `claude agents`, used in a path. Stricter than
+/// [`plain`](crate::hook::subs::plain): no `_`, as Claude Code's session ids are UUIDs, and 64
+/// bytes at most.
 fn ok_session(s: &str) -> bool {
     (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
