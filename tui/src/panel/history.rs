@@ -165,6 +165,35 @@ pub fn list(dir: &Path) -> Result<Vec<Kept>, String> {
     Ok(all)
 }
 
+/// Why an entry is not there by the name it had: a pin is in the name too.
+const ELSEWHERE: &str = "it was deleted, pinned or unpinned elsewhere, see the list";
+
+/// Pins the entry named `name`, or unpins a pinned one, by its name alone, and gives the new name.
+/// link(2) never writes over a file that has it already.
+pub fn flip_pin(dir: &Path, name: &str) -> Result<String, String> {
+    let to = match name.strip_suffix(".pin.json") {
+        Some(n) => format!("{n}.json"),
+        None => format!("{}.pin.json", name.trim_end_matches(".json")),
+    };
+    let old = dir.join(name);
+    std::fs::hard_link(&old, dir.join(&to)).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ELSEWHERE.into(),
+        _ => format!("cannot rename {}: {e}", shown(&old)),
+    })?;
+    // the old name may be gone by now, by another panel's prune: the new one is there
+    remove_names(dir, &[name])?;
+    Ok(to)
+}
+
+/// Deletes the one entry named `name`. One that is not there is an error: another panel may have
+/// pinned it, and its text is still on disk.
+pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
+    match remove_names(dir, &[name])? {
+        0 => Err(ELSEWHERE.into()),
+        _ => Ok(()),
+    }
+}
+
 fn parse(body: &str) -> Result<Entry, String> {
     let v: Value = serde_json::from_str(body).map_err(|_| "not a whole JSON file")?;
     if v["schema_version"] != 1 {
@@ -214,7 +243,7 @@ fn prune(dir: &Path, keep: usize, own: &str) -> Result<(), String> {
             .map(String::as_str)
             .filter(|n| left(n).is_some_and(|ms| ms + DAY_MS < now)),
     );
-    remove_names(dir, &names)
+    remove_names(dir, &names).map(|_| ())
 }
 
 #[cfg(test)]

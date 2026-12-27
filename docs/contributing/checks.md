@@ -207,6 +207,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A failed call leaves the draft unsent | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
 | lost work | A draft typed and never sent is lost only on a second key: on an answer, and on a result after ^Z | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
 | lost work | The panel history's count never removes a pinned entry, the newest ones or the one just written | `a_prune_keeps_the_pinned_the_newest_and_its_own` | tui/src/panel/history.rs |
+| lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |
