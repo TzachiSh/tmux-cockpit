@@ -208,6 +208,23 @@ pub fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
     super::proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
 }
 
+/// #2711: [`claude_ended`] of a pane's process ([`super::PANE_PID`]), the tmux server's, its mark and its
+/// saved command, for a caller that then ends the claude's state: true only where [`under`] holds.
+/// A dead pane that tmux keeps open has no process to ask of, so its claude has ended by the mark alone.
+pub fn left_behind([pane, server, mark, stored]: [&str; 4]) -> bool {
+    let root = proc_root();
+    if pane == super::DEAD {
+        return sandboxed(mark) || mark_gone(&root, mark);
+    }
+    under(&root, pane, server) && claude_ended(mark, stored, pane)
+}
+
+/// Whether the /proc at `root` shows process `pane` as a child of `server`, so that it is the one
+/// tmux names them by. A container's own does not, also where it has a process by one of the pids.
+fn under(root: &Path, pane: &str, server: &str) -> bool {
+    std::fs::read_to_string(root.join(pane).join("stat")).is_ok_and(|s| stat_field(&s, 1) == Some(server))
+}
+
 /// The name tmux gives a pane by process `pid`: the first argument, without its folder and leading
 /// dashes, up to a space (tmux 3.8, osdep-linux.c and names.c, `parse_window_name`).
 fn tmux_name(root: &Path, pid: &str) -> Option<String> {
@@ -240,13 +257,12 @@ const SANDBOX: &str = "sandbox:";
 
 /// #3009: [`proc_mark`] of claude `pid` as its hook writes it. `pane` is its pane's process and
 /// `server` the tmux server's, by tmux's word, and where this /proc shows the one as the other's
-/// child, the host can find the claude by its mark too, as [`claude_pid`] is of that /proc. In a
+/// child ([`under`]), the host can find the claude by its mark too, as [`claude_pid`] is of that /proc. In a
 /// sandbox with a /proc of its own it cannot: the mark gets [`SANDBOX`] before it, so no reader
 /// takes its pid for a process of the host.
 pub fn hook_mark(root: &Path, pid: &str, pane: &str, server: &str) -> Option<String> {
     let mark = proc_mark(root, pid)?;
-    let stat = std::fs::read_to_string(root.join(pane).join("stat")).unwrap_or_default();
-    let seen = !pane.is_empty() && stat_field(&stat, 1) == Some(server);
+    let seen = under(root, pane, server);
     Some(if seen { mark } else { format!("{SANDBOX}{mark}") })
 }
 

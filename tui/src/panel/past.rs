@@ -2,6 +2,7 @@
 //! filter. Pins come first, then this project's, newest first. Tab reads a whole entry, and Enter
 //! opens it in the Result or Steps view, whose keys insert, send and copy it.
 use super::history::{Entry, Kept};
+use super::project::{self, Project};
 use super::view::wrap;
 use crate::pick::{self, Look, Opts, Pick, clean};
 use crate::theme::{Glyphs, Theme};
@@ -10,7 +11,6 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::cmp::Reverse;
-use std::path::Path;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -35,14 +35,14 @@ pub struct Past {
     now: u64,
 }
 
+fn of<'a>(dir: &'a str, repo: &'a Option<String>) -> Project<'a> {
+    let repo = repo.as_deref();
+    Project { dir, repo }
+}
+
 /// The name of the project `e` was written in: its repo's folder, else its own.
 fn project(e: &Entry) -> String {
-    let own = |p: &Path| clean(&p.file_name().unwrap_or(p.as_os_str()).to_string_lossy());
-    match e.repo.as_deref().map(Path::new) {
-        Some(r) if r.file_name().is_some_and(|n| n == ".git") => own(r.parent().unwrap_or(r)),
-        Some(r) => own(r),
-        None => own(Path::new(&e.dir)),
-    }
+    project::name(of(&e.dir, &e.repo).path())
 }
 
 /// The project and the window `e` was written in, in at most `max` columns: each gets half, and
@@ -124,15 +124,11 @@ impl Past {
         self.here.1.as_deref()
     }
 
-    /// Written in this pane's project: its repo, by the git folder all its worktrees share, or its
-    /// folder when either has no repo. An entry that cannot be read is nobody's, so it is listed
-    /// here too and never hidden.
+    /// Written in this pane's project ([`Project::same`]). An entry that cannot be read is nobody's,
+    /// so it is listed here too and never hidden.
     fn ours(&self, k: &Kept) -> bool {
         let Ok(e) = &k.entry else { return true };
-        match (&e.repo, &self.here.1) {
-            (Some(a), Some(b)) => a == b,
-            _ => e.dir == self.here.0,
-        }
+        of(&e.dir, &e.repo).same(of(&self.here.0, &self.here.1))
     }
 
     fn sort(&mut self) {
