@@ -407,10 +407,10 @@ enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is t
   fi
   if [ "$client" = 0 ]; then
     # -c: the client that pressed prefix+s, not another device on the same session.
-    tmux switch-client ${SAY_TO:+-c "$SAY_TO"} -t "$1" "${say[@]}"
+    tmux switch-client ${SAY_TO:+-c "$SAY_TO"} -t "$1" ${say[@]+"${say[@]}"}
   else
     # -d: detach stale clients, which a --no-reap host never removes (#145).
-    tmux attach-session -d -t "$1" "${say[@]}"
+    tmux attach-session -d -t "$1" ${say[@]+"${say[@]}"}
   fi || {
     local rc=$?
     # A failed attach ends the chain there, before its unset.

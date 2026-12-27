@@ -32,8 +32,9 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | A panel send to a pane with a shell in front of its claude asks twice, and the first y sends nothing | `#2875: a shell in front asks twice: the first y sends nothing, the second sends` | tests/run.sh, the cockpit-panel block |
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
+| 2 | A kill's question names or counts every agent it ends, and a yes to an old question asks again | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A session kill re-checks the id and the name at that moment | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | tests/run.sh |
-| 2 | A window too small to show the question calls off a session kill | `a_window_too_small_calls_off_an_armed_kill` | tui/src/sessions.rs |
+| 2 | A window too small to show the question calls off a session kill, and a tap after a kill is called off selects the row drawn | `a_window_too_small_calls_off_an_armed_kill` | tui/src/sessions.rs |
 | 2 | A session kill stops when tmux cuts the read of the session tm runs in | `#2840: a cut read of the session tm runs in kills nothing, and tm says so` | tests/run.sh, the tm re-checks block |
 | 2 | Restart hits only the chosen pane, for a single pane's R (the R header block holds a header's R) | `a_restart_leaves_a_pane_that_runs_another_claude_than_when_the_key_was_pressed` | tui/tests/resume.rs |
 | 2 | With two claudes in one shell, a restart leaves the pane when the hooks named the one behind, and while that one is there, and resumes the session of the one in front once it is alone | `with_two_claudes_in_one_shell_a_restart_waits_until_the_one_in_front_is_named_and_alone` | tui/tests/resume.rs |
@@ -110,6 +111,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
 | 6 | No typed text is lost without asking (the m key rows are in `accounts switch hands a pane with the account mod to the mod (#1817)`) | `accounts switch restarts a pane's claude under the next open account (#1725)` | tests/run.sh |
+| 6 | A yes to m's question restarts only the claude the question was about | `#2986: a yes to m's question leaves a claude that came after the question` | tests/run.sh |
 | 6 | A killed claude's empty prompt box is not taken for that of the claude back in front | `#2983: a hand switch does not take the empty box of a killed claude for that of the one in front` | tests/run.sh |
 | 6 | A claude that a launcher named claude started is switched through the mod | `#2984: a switch of a claude behind a launcher named claude goes through the mod` | tests/run.sh |
 | 6 | Text typed after the question leaves the pane through the draft gate | `text_typed_after_the_question_leaves_the_pane_through_the_draft_gate` | tui/tests/resume.rs |
@@ -216,6 +218,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
 | lost work | Each question that a second press answers goes on only at that very next key, never after the help, a paste, another key, the card or another view | `a_question_is_answered_only_by_the_next_key` | tui/src/panel/again.rs |
 | lost work | A changed template form comes back after the panel ends, an odd state of one is refused, and neither replaces a template | `a_changed_template_form_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
+| lost work | A draft, an answer with its conversation and a form are kept whatever view is on top, each way a panel ends | `the_work_under_any_view_is_kept_each_way_out` | tui/tests/panel_hide.rs |
 | lost work | A double tap drops no row of a template form | `a_double_tap_drops_no_row_of_a_form` | tui/src/panel/template.rs |
 | lost work | A template is replaced only on a second key, and only while it is the file asked about | `a_template_is_replaced_only_on_a_second_key` | tui/src/panel/template.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |

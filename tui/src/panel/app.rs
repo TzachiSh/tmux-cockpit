@@ -1,6 +1,6 @@
 //! The panel's state machine: views, keys, and the request round trip. No
 //! terminal here, so every transition is a unit test away.
-use super::action::{Hidden, hide_body, sanitize, state_body};
+use super::action::{Hidden, hide_body, sanitize, state_body, work};
 use super::again::{About, Again, Press};
 use super::capture::{Capture, LOCAL_CMDS, REPO_BUDGET, SHELLS, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
 use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
@@ -392,7 +392,7 @@ pub struct App {
     pub sent_basket: Option<String>,
     /// Where esc in Compose goes when an ask's `c` opened it (#365, owner's D3):
     /// the answer, its thread kept. A write or a fix from there ends it.
-    compose_back: Option<View>,
+    pub compose_back: Option<View>,
     /// The draft a write or a fix last had back (#2900): a draft that differs is the person's
     /// unsent text, which a panel leaving with no action keeps.
     draft_asked: String,
@@ -674,6 +674,7 @@ impl App {
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.busy_back, self.run) = (h.view, h.busy_back, h.run);
         self.form = h.form;
+        self.compose_back = h.compose_back;
         if let Some(f) = &mut self.form {
             f.tablet = self.tablet;
         }
@@ -687,8 +688,9 @@ impl App {
         }
         self.first_guard = RESUME_GUARD_MS;
         let mut back = "back where you left it".to_string();
-        if self.form.as_ref().is_some_and(Form::unsaved) {
-            back.push_str(": a template not saved yet; esc until the history shows drops it");
+        // a draft alone is on screen with its keys; the rest says what it is and what drops it
+        if let Some((what, how)) = work(self).map(|w| w.words()).filter(|(what, _)| what != "draft") {
+            back.push_str(&format!(", with the {what}; {how}"));
         }
         let moved = now != self.cap.cmd;
         if moved {
@@ -1548,6 +1550,11 @@ impl App {
         self.out = out;
         self.compose_back = None;
         self.view = View::Compose;
+    }
+
+    /// The conversation has an answer in it, a paid call that is nowhere else (#2979).
+    pub fn explain_answered(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.log.iter().any(|(you, _)| !you))
     }
 
     /// The run's answer can become a draft for the agent: an ask's (#365) or an
@@ -2443,9 +2450,8 @@ impl App {
 
     /// Where [`App::leave`] goes, named for the footer and the `?` overlay.
     pub fn leave_to(&self) -> &'static str {
-        let answered = self.run.as_ref().is_some_and(|r| r.log.iter().any(|(you, _)| !you));
         match self.run.as_ref().map(|r| &r.flow) {
-            Some(f) if f.is_qa() && answered => "answer",
+            Some(f) if f.is_qa() && self.explain_answered() => "answer",
             Some(f) if f.is_qa() => "home",
             None if self.past.is_some() => "history",
             None => "home",

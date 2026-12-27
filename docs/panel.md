@@ -63,9 +63,8 @@ file and the answer to a private temp file for the paste.
   once its pane is gone.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
-  first, on an Explain's answer and a changed template form, it does nothing. On
-  the answer the card says `^Z hides and keeps it, ^C closes`, and on the form
-  `only ^C closes here`.
+  first, on an Explain's answer and a changed template form, it does nothing and the
+  card says `only ^C closes here`.
 - Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
   on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
@@ -931,11 +930,10 @@ card like any other start, and `esc` closes it from Home. Below the floor the
 panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
 they do on the view under the card (Compose keeps its draft, only Home closes).
-No question can be read there, so none is asked or answered: on an Answer the card
-says `^Z hides and keeps it, ^C closes`, or `only ^C closes here` when a panel is already
-hidden on the pane, as it does on a changed template form. A question that was open ends
+No question can be read there, so none is asked or answered: on an Answer and a
+changed template form the card says `only ^C closes here`. A question that was open ends
 when the window gets too small. `^C` quits and
-keeps what was typed (#2900). Any other key, `q` typed into a box and a
+keeps what was typed (#2900) and an Answer. Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
 At 40x12 (a phone in portrait), Steps:
@@ -1138,12 +1136,20 @@ question open leave it out.
 - **Typed text is kept without ^Z (#2900).** Esc at Home, q, ^C, the popup
   closed or killed from outside, and a terminal that hangs up all keep, as ^Z
   does, a draft no write or fix has had back, the text of a one-line box
-  (an ask's question, an other answer, a correction), and a changed template form. A call that failed, timed
-  out or was cancelled leaves its draft kept. The wrapper says
-  `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next
+  (an ask's question, an other answer, a correction), and a changed template form.
+  A conversation with an answer in it is kept too (#2979), as each answer was a paid
+  call. What lies on top does not matter: a confirm, the basket list, a refused send, the
+  help or a window too small. The next panel opens on the typed line, the form or the draft,
+  and else on the answer or the question that came after it. Behind a draft that `c` made
+  from an answer is that answer, where `Esc` goes. A call that failed, timed
+  out or was cancelled leaves its draft kept. The wrapper names what is kept and how each
+  part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
-  `template kept` and `Esc to the list drops`. To drop a draft, ^U
-  empties it, and the panel then closes with nothing kept. The file holds the
+  `template kept` and `Esc to the list drops it`, for an answer `conversation kept` and
+  `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
+  and `^U drops the draft, Esc until Home drops the conversation`. When a call was out it
+  adds `, the call that was out dropped`. A panel that holds none of these closes with
+  nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
   it was written, as a ^Z state does.
 - **The captured command is kept**, as in a steps resume, so the wrapper's
@@ -1192,18 +1198,23 @@ cockpit-tui panel %N --resume <state> --last hidden
 
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `view`, `busy_back` and `run`. Version 1, the
+`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Three more
+keys are there only when they say something: `asked`, when a write or a fix has had
+the draft back; `form`, the template form, when the view is one; and `compose_back`,
+the answer a draft was made from. Version 1, the
 steps resume, is unchanged and still read by `--last ok|failed:<why>`. Each
 reader refuses the other's version. The read has version 1's rules (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
 strict: one body line, the pane must be the one opened on, at most 24 h old
-and not more than a minute in the future, every key present and none unknown,
-every cursor on a character boundary of its text, the model and the type
+and not more than a minute in the future, every key present and none unknown, the model and the type
 known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
-requires (#936, #1886). Any failure opens a fresh panel with the reason in a warn
+requires (#936, #1886). A form is refused when the template's name or a place's name is not
+one that can be typed, when a value is not in the text or is there twice, when it has more than 100
+values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
+nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 
 ## A send the wrapper refuses

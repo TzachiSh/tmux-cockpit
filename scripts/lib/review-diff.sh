@@ -488,7 +488,7 @@ git_entry_above() {           # <dir>
         { [ -e "$d/.git" ] || [ -L "$d/.git" ]; } && return 0
         case $d in ''|/) return 1 ;; esac
         up=${d%/*}; up=${up:-/}
-        for c in "${ceil[@]}"; do
+        for c in ${ceil[@]+"${ceil[@]}"}; do
             [ -n "$c" ] && [ "${c%/}" = "${up%/}" ] && return 1
         done
         d=$up
