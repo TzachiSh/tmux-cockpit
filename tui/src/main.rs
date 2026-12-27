@@ -172,6 +172,7 @@ fn panel(args: &[String]) {
                 path: f.to_path_buf(),
                 body: None,
                 text: act.text.clone(),
+                words: String::new(),
             }));
             if let Some(Err(e)) = action::keep_once() {
                 out::err_line(format_args!("cockpit-tui: the text could not be kept either, so it is lost: {e}"));
@@ -184,18 +185,14 @@ fn panel(args: &[String]) {
 /// #2900: a panel leaving with no action (Esc at Home, q, ^C, a hangup) keeps its unsent draft for
 /// cockpit-panel, once: the hangup watch may have written it already.
 fn keep_draft(a: &app::App) {
-    let Some((body, text)) = action::draft_keep(a) else {
+    let Some(work) = action::work(a) else {
         return;
     };
     let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
         out::err_line("cockpit-tui: the draft is lost: COCKPIT_ACTION is unset");
         std::process::exit(1);
     };
-    action::keep_set(Some(action::Keep {
-        path: f.into(),
-        body,
-        text,
-    }));
+    action::keep_set(Some(work.keep(f.into())));
     // exit 1, so cockpit-panel says the panel failed and points at this line
     if let Some(Err(e)) = action::keep_once() {
         out::err_line(format_args!("cockpit-tui: the draft could not be kept, so it is lost: {e}"));
