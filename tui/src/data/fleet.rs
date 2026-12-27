@@ -18,15 +18,17 @@ pub const PARALLEL: usize = 8;
 /// `loc_of`'s `repo⑂branch[ · wt name]`, the `±` string and the repo root;
 /// all empty outside a repo. A folder whose git dirs do not resolve (#2094), whose
 /// rev-parse answer [`parse`] refuses (#2328), or whose HEAD [`head_at`] cannot read
-/// (#2467), has an empty loc and root, and [`UNRESOLVED`] for its `±` string.
+/// (#2467), or in a repo git refuses or cannot read (#2662), has an empty loc and root, and
+/// [`UNRESOLVED`] for its `±` string.
 pub type Facts = (String, String, String);
 
 /// The `±` string, and the stat the row shows, of a folder in a repo whose git
 /// dir or common dir, as rev-parse printed them, does not resolve (#2094): one
 /// removed after rev-parse answered, say. Or whose rev-parse answer has a shape
 /// [`parse`] refuses, as a newline in a printed path gives (#2328). Or whose HEAD
-/// [`head_at`] cannot read (#2467). Which repo the folder is in, and whether it is a
-/// linked worktree, then are not known, so the row names no repo and no branch, and
+/// [`head_at`] cannot read (#2467). Or where rev-parse failed and a `.git` is on the way up
+/// ([`in_no_repo`], #2662). Which repo the folder is in, and whether it is a linked worktree,
+/// then are not known, so the row names no repo and no branch, and
 /// no diff scan runs for it.
 pub const UNRESOLVED: &str = "unresolved";
 
@@ -55,10 +57,11 @@ pub const GIT_UNWAITED: &str = "git wait failed";
 
 /// Where rev-parse ([`probe`]) places a folder.
 pub enum Located {
-    /// a relative path, or one outside a repo
+    /// a relative path, or one [`in_no_repo`]
     NoRepo,
     /// in a repo whose git dir or common dir does not resolve, whose rev-parse
-    /// answer [`parse`] refuses, or whose HEAD [`head_at`] cannot read ([`UNRESOLVED`])
+    /// answer [`parse`] refuses, or whose HEAD [`head_at`] cannot read, or a failed rev-parse
+    /// under a `.git` ([`UNRESOLVED`])
     Unresolved,
     /// its rev-parse ran past [`PROBE_WAIT`] ([`GIT_TIMED_OUT`])
     TimedOut,

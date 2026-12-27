@@ -226,13 +226,15 @@ pub(crate) fn git_said_within(dir: &str, args: &[&str], wait: Duration) -> Said 
 /// and no `.git` is on the walk up ([`git_entry_above`]). The one rule for the info screen, the
 /// board, the branch popup and `msg who` (#2662), and tmux-review's. git's own words do not decide:
 /// it says `not a git repository` of a `.git` it cannot use too.
+/// One gap: a bare repo has no entry named `.git`, so one that git refuses, by
+/// `safe.bareRepository` or its owner, counts as no repo too.
 pub(crate) fn in_no_repo(dir: &str, code: Option<i32>) -> bool {
     code == Some(128) && !git_entry_above(dir)
 }
 
 /// Whether `dir` or a folder above it holds a `.git`, a file, a folder or a symlink even when it
 /// dangles, up to the first ceiling of GIT_CEILING_DIRECTORIES (#2572). A port, step for step, of
-/// scripts/lib/review-diff.sh's `git_entry_above`, so the info screen reads git's 128 as
+/// scripts/lib/review-diff.sh's `git_entry_above`, so [`in_no_repo`] reads git's 128 as
 /// tmux-review does: no exit code or output of git's tells "no repo" from "a repo git refused or
 /// cannot read", and a `.git` on the walk says the second. Both sides are physical paths, as
 /// git's are. The shell resolves `dir` with `cd -P`, whose chdir needs search permission on the
@@ -315,8 +317,8 @@ pub(crate) fn branch_said(said: Said) -> Result<OnBranch, (Option<i32>, String)>
     }
 }
 
-/// [`git_said`] of a built command: in C over any locale it carries, so a caller may match
-/// git's words. It runs as [`run_by`] does, and a git past `wait` is killed with its group
+/// [`git_said`] of a built command: in C over any locale it carries, so git's
+/// words, which the callers show, are the same on each machine. It runs as [`run_by`] does, and a git past `wait` is killed with its group
 /// and said in [`timed_out`]'s words (#2367), and one whose wait failed in [`unwaited`]'s (#2459).
 ///
 /// [`unwaited`]: crate::panel::capture::unwaited

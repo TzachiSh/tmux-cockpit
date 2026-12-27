@@ -1107,6 +1107,8 @@ HEAD file cannot be read or holds neither a ref nor a sha (#2467).
 So does a folder where git fails while it or a folder above it holds a `.git`: a repo git refuses
 (`safe.directory`) or cannot read. A folder that is gone reads so too (#2662). `no repo` is a folder
 with no `.git` on the way up, the rule the info screen, the branch popup and `msg who` share.
+In a bare repo git finds no work tree, so its folder reads `unresolved` when a `.git` is on the way
+up, as where `.git` itself is the bare repo, and `no repo` when none is.
 Which repo it is in, and whether it is a linked worktree, are then not known, so
 the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
 diff scan runs for it. The next read of the folder, within 10 s, or later for a
