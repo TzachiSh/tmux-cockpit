@@ -62,6 +62,7 @@ fn panel(args: &[String]) {
     let collector = cockpit_tui::panel::changes::Collector::from_env();
     a.changes = Some(cockpit_tui::panel::look::Looks::new(collector));
     a.tablet = tablet;
+    a.history = Some(cockpit_tui::panel::history::dir().ok_or_else(|| "no absolute XDG_STATE_HOME or HOME".into()));
     a.termux = cockpit_tui::panel::is_termux();
     // other panes' hidden panels the wrapper dropped: their panes are gone
     if let Ok(gone) = std::env::var("COCKPIT_PANEL_DROPPED") {

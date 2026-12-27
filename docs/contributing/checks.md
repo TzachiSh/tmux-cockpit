@@ -27,6 +27,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Each delivered batch stays in delivered.md until the next approve | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 1 | A delivery cut on the older review's queue mark is handed over once | `a review delivery cut on the older review's queue mark delivers once, never handed over twice (#2774)` | tests/run.sh |
 | 1 | A delivery that tmux gives no clear answer to says it cannot tell, exits 1 and keeps the queued review | `#2774: a check whose o: answer keeps its end but loses the mark at each read says it cannot tell, exits 1 and keeps the queued review` | tests/run.sh, the #2774 delivery cut block |
+| 1 | A cut in the test that picks paste or queue never pastes into a pane that waits for an answer | `#2948: a cut in the test never pastes into a pane that waits for an answer, nor queues for an idle one` | tests/run.sh, the #2774 delivery cut block |
 | 1 | A panel send to a pane with a shell in front of its claude asks twice, and the first y sends nothing | `#2875: a shell in front asks twice: the first y sends nothing, the second sends` | tests/run.sh, the cockpit-panel block |
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
@@ -200,6 +201,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | A review over 2048 bytes arrives whole in a 0600 file the pane names | `tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it` | tests/run.sh, the concurrent deliveries block |
 | lost work | A draft is kept when the panel is killed from outside, and the next run brings it back | `cockpit-panel: ^Z hides the panel and the next run on the pane brings it back (#278)` | tests/run.sh |
 | lost work | A failed call leaves the draft unsent | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
+| lost work | The panel history's count never removes a pinned entry, the newest ones or the one just written | `a_prune_keeps_the_pinned_the_newest_and_its_own` | tui/src/panel/history.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |

@@ -380,6 +380,43 @@ pub fn create_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result<
     Ok(made)
 }
 
+/// The time in ms at the front of `name`, `<13 digits>-<rest>`, and the rest: such names sort by
+/// time. `None` for any other name.
+pub fn stamped(name: &str) -> Option<(u64, &str)> {
+    let (ms, rest) = name.split_once('-')?;
+    if ms.len() != 13 || !ms.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((ms.parse().ok()?, rest))
+}
+
+/// How many `what` to keep, by the tmux option `option` as tmux gave it: `default` when it is
+/// unset. The error names an option that is no whole number of 1 or more, so nothing is pruned
+/// by a guess.
+pub fn keep_count(option: &str, what: &str, value: &str, default: usize) -> Result<usize, String> {
+    match value.parse::<usize>() {
+        _ if value.is_empty() => Ok(default),
+        Ok(n) if n > 0 => Ok(n),
+        _ => {
+            let v = crate::layout::restore::escaped(value);
+            Err(format!("{option} is '{v}': a whole number of {what}, 1 or more"))
+        }
+    }
+}
+
+/// Removes the files `names` in `dir`, one already gone being no error, as two panels may prune at
+/// once. It stops at the first it cannot remove, and names it.
+pub fn remove_names(dir: &Path, names: &[&str]) -> Result<(), String> {
+    for name in names {
+        let path = dir.join(name);
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("cannot remove {}: {e}", shown(&path))),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// `bytes` as the new file `tmp`, synced: a killed writer's leftover `tmp` is removed
 /// first, and `tmp` again on a failure. 0600 is passed to the create, which a umask can
 /// only narrow. The first step of [`replace_file`] and [`create_file`].

@@ -31,6 +31,7 @@ const SUMMARY_READ: u64 = 202;
 const DETACHED: &str = "(no branch)";
 const NO_REPO: &str = "(no repo)";
 const NO_FOLDER: &str = "(no folder)";
+const GIT_FAILED: &str = "(git failed)";
 /// The most links [`chain`] follows, so a loop of links or a long chain cannot hold up a list or
 /// a read (#2676). A pane's /clears past it leave their oldest folders out of the walk.
 const LINKS_MAX: usize = 16;
@@ -204,18 +205,23 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
 /// list of the panes, in its order. The list is written once every line is known, so a refusal
 /// before that write prints none of it. A pane whose label is unread, as tmux did not answer the
 /// read of the agent list, has an empty label field, and once the list is out one [`unlabeled_line`]
-/// line on stderr says why, however many such panes (#2683).
+/// line on stderr says why, however many such panes (#2683). A folder whose git failed is
+/// [`GIT_FAILED`], and one stderr line for each such pane says why, so it hides no other session
+/// (#2944).
 fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
     let panes = listed_panes(w)?;
     if !panes.iter().any(|p| p.id == pane) {
         return Err(format!("pane {pane} is not a pane of this tmux server"));
     }
-    let (mut list, mut unlabeled) = (String::new(), false);
+    let (mut list, mut unlabeled, mut failed) = (String::new(), false, Vec::new());
     for (sid, p) in receivers(&panes) {
         // git -C runs only in a folder: an empty one would read the cwd's repo
         let branch = if crate::data::workdir::holds(&p.dir) {
-            branch_of(&p.dir, w.git(&p.dir, &BRANCH))?
+            branch_of(&p.dir, w.git(&p.dir, &BRANCH)).unwrap_or_else(|why| {
+                failed.push(why);
+                GIT_FAILED.to_string()
+            })
         } else {
             NO_FOLDER.to_string()
         };
@@ -229,12 +235,15 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     if unlabeled {
         w.note(&unlabeled_line());
     }
+    for why in failed {
+        w.note(&format!("cockpit-tui: msg: {why}"));
+    }
     Ok(())
 }
 
 /// The branch `dir` is on, as gitsafe's [`branch_said`] reads git's answer to [`BRANCH`]: a
-/// detached HEAD is [`DETACHED`], a folder in no repository [`NO_REPO`], and any other failure a
-/// refusal with its line.
+/// detached HEAD is [`DETACHED`], a folder in no repository [`NO_REPO`], and any other failure an
+/// `Err` with its line.
 fn branch_of(dir: &str, said: Said) -> Result<String, String> {
     match branch_said(said) {
         Ok(OnBranch::Named(b)) => Ok(b),
