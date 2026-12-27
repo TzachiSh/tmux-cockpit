@@ -4263,6 +4263,23 @@ pub(crate) const DRAFT: &str = "@cockpit_draft";
 /// the claude that starts, not the one before.
 pub(crate) const RESTARTED: &str = "@cockpit_restarted";
 
+/// #3043: whether the claude the hooks last named in a pane ran in a sandbox
+/// ([`agents::trace`]): `1` yes, `0` no, unset when no hook could tell. A SessionEnd and a sweep
+/// leave it, so it still speaks of a claude that ended, whose `o` starts the next one outside. The
+/// next claude's start rewrites it (`hook::session::calls`). Nobody asks it of a claude that runs:
+/// [`mark_apart`](agents::mark_apart) tells that.
+pub(crate) const SANDBOXED: &str = "@cockpit_sandboxed";
+
+/// #3043: why a resume asks first of an ended claude whose [`SANDBOXED`] reads `trace`: only `0`
+/// goes with no question. The one test of the board's `o` and `resume command`.
+pub(crate) fn ran_apart(trace: &str) -> Option<&'static str> {
+    match trace {
+        "0" => None,
+        "1" => Some("It ran in a sandbox, or in one cockpit cannot rule out"),
+        _ => Some("Cockpit cannot tell whether it ran in a sandbox"),
+    }
+}
+
 /// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent or queued text in the claude the
 /// pane runs: a prompt in its box, or one sent over a running turn (#2806).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4329,6 +4346,7 @@ const HOOKS_RECORD: &[&str] = &[
     "@cockpit_title",
     "@cockpit_claude_pid",
     "@cockpit_agent_cmd",
+    SANDBOXED,
 ];
 
 /// `a` then `b`, as one array of `N` names, `N` their two lengths summed, for a `const`.
@@ -4606,7 +4624,7 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
     let found = accounts::read()?;
     let (p, on, _) =
         claude_of_read(pane, agent_at(pane, &found.accounts), |g| &g.0).map_err(|why| format!("{why}; {undone}: nothing changed"))?;
-    // a switch of one in a sandbox goes, until the owner decides (#3043)
+    // a move of one in a sandbox through the account mod restarts nothing, so it goes
     if act == Act::Restart || !agents::sandboxed(&p.claude) {
         named_front(&p.claude).map_err(|why| format!("{pane}: {why}; {undone}: nothing changed"))?;
     }

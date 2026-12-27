@@ -293,13 +293,26 @@ pub fn claude_pid() -> Option<String> {
     None
 }
 
-/// #3037: why no `R` and no auto mode ends a claude that [`apart`] finds.
+/// #3037: why no `m`, no `R` and no auto mode ends a claude that [`apart`] finds.
 pub const APART: &str = "its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it outside: close it and start it again by hand";
 
 /// #3037: whether the claude that `mark`, read by [`named_now`], names runs in a sandbox: one the host
 /// cannot find by it ([`sandboxed`]), or one that runs [`apart`]. Not so for one that ended.
 pub fn mark_apart(mark: &str, pane_pid: &str) -> bool {
     sandboxed(mark) || alive(mark) && split_key(mark).is_some_and(|(pid, _)| apart(pid, pane_pid))
+}
+
+/// #3043: what a hook of the claude that `mark` names keeps of [`mark_apart`] in
+/// [`SANDBOXED`](super::SANDBOXED): `1`, `0`, or nothing for one that no longer ran when it was
+/// asked, of which `mark_apart` says no without having looked.
+pub fn trace(mark: &str, pane_pid: &str) -> &'static str {
+    if mark_apart(mark, pane_pid) {
+        "1"
+    } else if alive(mark) {
+        "0"
+    } else {
+        ""
+    }
 }
 
 /// #3037: whether claude process `pid` runs in other namespaces than the tmux server, where a restart

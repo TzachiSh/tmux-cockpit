@@ -1212,14 +1212,15 @@ impl Read {
 
     /// `Ok` when a restart asked by `by` may end the pane's shell, else why not: by hand not while
     /// the claude its hooks named is not in front ([`named_front`](crate::data::named_front)), which
-    /// the draft gate asks for auto mode, by auto mode not one in a sandbox (#3037; by hand it goes,
-    /// until the owner decides, #3043), and never a shell that holds another agent (#2975).
+    /// the draft gate asks for auto mode, and never one in a sandbox (#3037, #3043),
+    /// nor a shell that holds another agent (#2975).
     fn free(&self, by: Asker) -> Result<(), String> {
-        use crate::data::agents::{APART, mark_apart, sandboxed};
-        match by {
-            Asker::Auto if mark_apart(&self.named, &self.pid) => return Err(APART.into()),
-            Asker::Person { .. } if !sandboxed(&self.named) => crate::data::named_front(&self.named)?,
-            _ => {}
+        use crate::data::agents::{APART, mark_apart};
+        if mark_apart(&self.named, &self.pid) {
+            return Err(APART.into());
+        }
+        if matches!(by, Asker::Person { .. }) {
+            crate::data::named_front(&self.named)?;
         }
         crate::data::alone(&self.pid)
     }
