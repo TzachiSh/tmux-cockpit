@@ -9,8 +9,11 @@
 # the shell has the text, with the delivery in its background. It holds this script alone, not the
 # server. The text must stay without a format: every path is shq-quoted for the shell, and the whole
 # goes through fesc, which leaves tmux nothing to expand. tmux checks the limit before such a text
-# and never inside it (3.8 format.c:6717), so an empty answer says that none of it ran, and asking
-# again never delivers twice. A tmux that fails tells nothing, so it is not asked again.
+# and never inside it (3.8 format.c:6717), so an empty answer says that none of it ran, and it
+# asks again. One case breaks that: tmux ends a client that stalls over 10 s with status 0 and its
+# output unsent (3.8 server-client.c:2373), so the job ran and a second one starts. That one finds
+# the store archived and says so, or pastes again if the first is still on its way. A tmux that
+# fails tells nothing, so it is not asked again.
 start_deliver() {             # <pane> <store> <dir>
     local pane=$1 store=$2 job said rc
     # The store goes only when --deliver succeeds: a refusal comes after the

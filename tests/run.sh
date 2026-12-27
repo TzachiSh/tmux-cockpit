@@ -2952,8 +2952,8 @@ fi
 
 
 echo "== tmux-review: a delivery into a busy pane still archives the comment store =="
-# The mirror of the block above, now for a busy target. review_pane() chains
-# the store cleanup after --deliver inside `tmux run-shell -b`, and --deliver
+# The mirror of the block above, now for a busy target. start_deliver chains
+# the store cleanup after --deliver in one `tmux run-shell` job, and --deliver
 # runs AFTER the popup is torn down -- but deliver() no longer refuses a busy
 # pane (needs-input, running): it queues the composed review in the pane's tmux
 # buffer and arms @cockpit_review_queued, and the review-gate plugin drains that buffer
@@ -3027,13 +3027,13 @@ for i in $(seq 1 20); do
     sleep 0.1
 done
 
-# d: the loop exits 20, review_pane fires --deliver through run-shell -b, and
+# d: the loop exits 20, start_deliver runs --deliver through run-shell, and
 # deliver() queues instead of pasting. Wait for the picker's own process to go
 # away first, so the run-shell chain has actually been reached.
 "$TMUX_REAL" -L "$RK" send-keys -t "$RKCTL" d
 # Bounded poll, not a fixed wait: unlike a real refusal, a queued delivery
-# still reports success (rc=0), so review_pane()'s chain still archives the
-# store -- its removal rides the same backgrounded run-shell -b as the
+# still reports success (rc=0), so start_deliver's job still archives the
+# store -- its removal runs in the background of the same job as the
 # delivery itself.
 for i in $(seq 1 40); do [ -n "$rkstore" ] && [ -e "$rkstore" ] || break; sleep 0.1; done
 if [ -n "$rkstore" ] && [ -e "$rkstore" ]; then
