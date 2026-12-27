@@ -373,7 +373,7 @@ pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
 /// read is read again ([`reread`]) and a gone pane's is not.
 pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
-/// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane, off
+/// Every pane but cockpit's own ([`NOT_OWN`]), one row of `fields` split by `sep` per pane, off
 /// [`slot_listing`]. The first of `fields` is `#{pane_id}`. tmux lists a pane once per session its
 /// window is in, by a session group or a link. The first of those rows is kept, so a caller may take
 /// a pane's id as the name of one row (#3046).
@@ -384,12 +384,12 @@ pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<S
     Ok(rows)
 }
 
-/// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane and
+/// Every pane but cockpit's own ([`NOT_OWN`]), one row of `fields` split by `sep` per pane and
 /// session its window is in, as a layout save and the sessions list need it: the
 /// one listing of all panes for a layout save, the poller, the check of which pane runs a session
 /// (`resume::panes`), the sweep's list of config dirs, goto's and msg's list ([`pane_dirs`]) and
 /// the accounts' ([`agents_on`]) (#2718), `label` naming the listing in the log's line for each
-/// cut answer ([`reread`]). [`NOT_POPUP`] is the row's first field and
+/// cut answer ([`reread`]). [`NOT_OWN`] is the row's first field and
 /// [`READ_END`] its end, and both are taken off. A row without its end was cut by tmux's format
 /// time limit, and the whole listing is read again ([`reread`]). The popup
 /// test is a field, not a `-f` filter: tmux expands a filter apart from the row, so one the time
@@ -400,7 +400,7 @@ pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<S
 /// [`FIELDS`]' do: an option keeps the value it was set to. tmux 3.8 keeps none in a name, a title
 /// or a command (`clean_name` in tmux.c).
 /// `panestate::sweep`'s list of marked panes stays off it: its `-f` is the marked-pane test, not
-/// the popup test, so a cut filter only leaves a pane to the next sweep. A row cut short is skipped,
+/// that test, so a cut filter only leaves a pane to the next sweep. A row cut short is skipped,
 /// or meets `gone`'s guard, which clears only on a test read whole in the server
 /// (`panestate::guard_whole`). Its fields, the pane, its pid, `@cockpit_claude_pid` and
 /// `@cockpit_agent_cmd`, hold no newline.
@@ -419,7 +419,7 @@ pub(crate) fn pane_listing_by(
     fields: &str,
     sep: char,
 ) -> Result<Vec<String>, Reread> {
-    let fmt = format!("{NOT_POPUP}{sep}{fields}{READ_END}");
+    let fmt = format!("{NOT_OWN}{sep}{fields}{READ_END}");
     let mut args = vec!["list-panes"];
     args.extend(scope);
     args.extend(["-F", fmt.as_str()]);
@@ -453,7 +453,7 @@ fn ended_rows(out: &str, cut: impl Fn() -> Parsed) -> Result<Vec<&str>, Parsed> 
     out.lines().map(|line| unended(line).ok_or_else(&cut)).collect()
 }
 
-/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its popup test and its end
+/// [`pane_listing`]'s parse of tmux's answer `out`: each row without its [`NOT_OWN`] and its end
 /// ([`ended_rows`]), a popup's left out.
 fn shown_rows(out: &str, sep: char) -> Result<Vec<String>, Parsed> {
     let mut rows = Vec::new();
@@ -2626,15 +2626,11 @@ impl Field {
 
 const _: () = assert!(Field::AgentCmd.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
-/// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
-/// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
-/// cut would drop the row whole (#2700, #2718), and the popup test of `panestate`'s agent sum. On
-/// tmux next-3.9 display-popup makes a modal floating pane, which a scan would list. Each cockpit
-/// popup's command starts with `COCKPIT_POPUP=1 `, which #{pane_start_command} prints
-/// double-quoted, so a user's own modal pane still counts. The flag is read as true or false:
-/// tmux 3.8 prints 0 or 1, never empty. The scripts take the panes through `cockpit-tui panes`
-/// (#2718), so the test has no shell copy.
-pub const NOT_POPUP: &str = "#{?pane_modal_flag,#{?#{m:\"COCKPIT_POPUP=1 *,#{pane_start_command}},0,1},1}";
+/// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
+/// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
+/// apart from the row, so a filter its time limit cut would drop the row whole (#2700, #2718), and
+/// the test of `panestate`'s agent sum.
+pub const NOT_OWN: &str = "#{?#{E:@cockpit_own},0,1}";
 
 /// `-` back to empty. A sentinelled option whose real value is a bare `-` would
 /// read as unset; none of these ever holds one.
@@ -3315,7 +3311,7 @@ impl std::fmt::Display for Unlisted {
     }
 }
 
-/// Every pane but cockpit's own popups, for a layout save and `resume`, and how many it left out,
+/// Every pane but cockpit's own, for a layout save and `resume`, and how many it left out,
 /// off [`slot_listing`]. `Err` says tmux cut the listing at each read, or names the read that
 /// failed, or an agent list that is empty ([`agents_named`], #2066): without the list, a claude
 /// with no @panestate would be saved as a shell.
@@ -4042,7 +4038,7 @@ pub struct PaneDir {
 /// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
 /// gave it to goto. The agent test is the board's ([`row_pane`]), the process tree included, and
 /// the rows share one [`Procs`], so it forks at most one `ps` for the list (#2159). Each row's
-/// folder is the one rule's ([`pane_dir`]). Cockpit's own popups are no panes (#1248). Each
+/// folder is the one rule's ([`pane_dir`]). Cockpit's own panes are left out (#1248). Each
 /// carries the session its pane publishes (#1575) and its label ([`row_label`], #2683).
 /// `Err` says why there is no list ([`listing_why`], #2718): a row tmux's time limit cut would
 /// leave its pane out.
