@@ -16,7 +16,7 @@ This page holds the rules cockpit-tui's code keeps and the contracts between its
   family around a popup. Keep `q` as an exit that does not route through Escape
   parsing.
 - **No mouse on the board, and on the panel only in tablet mode,** which turns it
-  off on every exit path. Capture takes the terminal's text selection away.
+  off on every exit path. With tmux's `mouse off`, capture takes the terminal's text selection away.
 - **No tokio, no `notify`, no clap, no anyhow, no color-eyre, no chrono, no
   git2.** One input source, one timer, about four forks a tick. `main`
   matches `args[0]` against the verbs and flags of the usage

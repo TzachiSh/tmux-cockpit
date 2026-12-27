@@ -121,7 +121,8 @@ variables are in [docs/reference/options.md](reference/options.md), and the acti
 
 `x` on a result, a step or an answer copies it to the clipboard with OSC 52
 and says `sent N chars to the clipboard`. Inside tmux that needs
-`set -g set-clipboard on`. The default, `external`, drops it.
+`set -g set-clipboard on`. The default, `external`, drops it. For any other text, see
+[Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## The history of written prompts
 
@@ -318,8 +319,9 @@ set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
 The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. PC
-mode never captures the mouse, so hold **shift** and drag to select text with
-your terminal. A plain drag selects nothing in a popup (#3013).
+mode takes no clicks. To select text in the panel's popup, hold **shift** and
+drag: with `mouse on`, the default of tmux 3.8, tmux has the mouse, and a plain
+drag there selects nothing (#3013). With `mouse off` a plain drag selects.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
