@@ -2,6 +2,8 @@
 //! clock. [`super::apply`] makes the writes, in the hook's folders of the state folder. The sub
 //! verbs' writes come from the subagent-log plugin ([`super::plugins`]).
 
+use crate::data::accounts::due::Due;
+
 /// A folder of the hook's own, in the state folder's `tmux-cockpit/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dir {
@@ -124,11 +126,15 @@ pub fn sweep(dir: Dir, now: u64) -> Op {
 /// [`said`](crate::data::accounts::said) reads them at `now`
 /// ([`Said::closed`](crate::data::accounts::Said::closed)). A first reading, with nothing kept
 /// before it, closes nothing before it: the board has just learned the account is closed.
+/// `due` reads the edge kept for the account ([`due`](crate::data::accounts::due), #2952): one that
+/// waits is tried again while the reading still closes the account, no sooner than a minute after
+/// its last try, and dropped by a reading that does not.
 pub fn note(
     line: &[u8],
     now: u64,
     account: &dyn Fn(&str) -> Option<String>,
     kept: &dyn Fn(&str) -> crate::data::accounts::Kept,
+    due: &dyn Fn(&str) -> Option<Due>,
 ) -> Option<Note> {
     let (pane, reading) = std::str::from_utf8(line).ok()?.split_once(' ')?;
     if !crate::board::is_pane_id(pane) {
@@ -143,13 +149,19 @@ pub fn note(
         Ok(_) => {}
     }
     let closed = |k: crate::data::accounts::Kept| crate::data::accounts::said(k, now, crate::data::Lines::NONE).closed().is_some();
-    let edge = (!closed(was) && closed(Ok(Some(reading.to_string())))).then(|| (pane.to_string(), name.clone()));
+    let edge = match (closed(Ok(Some(reading.to_string()))), due(&name)) {
+        (true, _) if !closed(was) => Edge::Try(false),
+        (true, Some(d)) if d.again(now) => Edge::Try(d.told),
+        (false, Some(_)) => Edge::Drop,
+        _ => Edge::None,
+    };
     Some(Note {
         op: Op::Replace {
             dir: Dir::Accounts,
-            name,
+            name: name.clone(),
             text: format!("{reading}\n"),
         },
+        name,
         edge,
     })
 }
@@ -159,9 +171,21 @@ pub fn note(
 pub struct Note {
     /// The reading, written whole into the file of the pane's account.
     pub op: Op,
-    /// #1604: the pane and its account, when the reading kept closes the account at this write:
-    /// the closing edge, where auto mode moves the account's idle panes.
-    pub edge: Option<(String, String)>,
+    /// The account.
+    pub name: String,
+    pub edge: Edge,
+}
+
+/// What a kept reading does to its account's closing edge (#1604, #2952).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Edge {
+    /// Nothing: the account is open with no edge kept, or closed with nothing to try now.
+    None,
+    /// Auto mode is to move the account's idle panes: the reading closes the account, or an edge
+    /// kept waits for another try. True when its failure was already said.
+    Try(bool),
+    /// The account is open again, so the edge kept goes.
+    Drop,
 }
 
 /// #1603: whether `new` gives a window a lower share than `kept` does under the same reset.

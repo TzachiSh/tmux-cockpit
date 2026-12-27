@@ -74,6 +74,9 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
             _ => r.push(("asked", format!("{}{}", d.text, age("")))),
         }
     }
+    if let Some(why) = x.unlisted {
+        r.push(("doing", format!("not known: {why}")));
+    }
     if x.agent {
         r.push(("ask it", "/btw <question> in the pane (answers while it works)".into()));
     }

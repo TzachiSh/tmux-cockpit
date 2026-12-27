@@ -34,8 +34,6 @@ pub struct Past {
     now: u64,
     /// The entry the last key asked to delete, by its file's name.
     pub asked: Option<String>,
-    /// The last key was one that loses an unsent draft, and it was said.
-    pub armed: bool,
 }
 
 /// The name of the project `e` was written in: its repo's folder, else its own.
@@ -68,6 +66,15 @@ fn whole(k: &Kept) -> String {
     s
 }
 
+/// What the filter searches: the project's name and what the entry holds, none of the panel's own
+/// labels. One that cannot be read is found by the words its row and its preview show.
+fn searched(k: &Kept) -> String {
+    let Ok(e) = &k.entry else { return whole(k) };
+    let mut s = vec![project(e), e.request.clone(), e.text.clone()];
+    s.extend(e.answers.iter().flat_map(|(q, a)| [q.clone(), a.clone()]));
+    s.join("\n")
+}
+
 impl Past {
     pub fn new(kept: Vec<Kept>, dir: &str, repo: Option<&str>, now: u64) -> Self {
         let o = Opts {
@@ -85,7 +92,6 @@ impl Past {
             here: (dir.into(), repo.map(String::from)),
             now,
             asked: None,
-            armed: false,
         };
         p.pick.list_pct = 50;
         p.sort();
@@ -98,6 +104,11 @@ impl Past {
             self.here = (dir.into(), repo.map(String::from));
             self.sort();
         }
+    }
+
+    /// The repo's common git folder it is sorted by.
+    pub fn repo(&self) -> Option<&str> {
+        self.here.1.as_deref()
     }
 
     /// Written in this pane's project: its repo, by the git folder all its worktrees share, or its
@@ -120,12 +131,12 @@ impl Past {
         self.fill();
     }
 
-    /// The list's rows. A row's text is what the filter searches: the whole entry and its project.
+    /// The list's rows. A row's text is what the filter searches ([`searched`]).
     fn fill(&mut self) {
         let n = if self.all { self.kept.len() } else { self.others };
         let row = |k: &Kept| pick::Row {
             key: k.name.clone().into_bytes(),
-            text: format!("{}\n{}", k.entry.as_ref().map(project).unwrap_or_default(), whole(k)),
+            text: searched(k),
         };
         self.pick.set_rows(self.kept[..n].iter().map(row).collect(), self.area);
     }
@@ -197,6 +208,8 @@ impl Past {
     fn empty(&self) -> String {
         match (self.kept.len(), self.pick.query.is_empty()) {
             (0, _) => "nothing yet: each text the panel writes is kept here".into(),
+            // with no repo, or none git gave in time, only the folder was compared
+            (n, true) if self.here.1.is_none() => format!("nothing from this folder yet: ^E shows all {n}"),
             (n, true) => format!("nothing from this project yet: ^E shows all {n}"),
             (_, false) => format!("no match for \"{}\"", self.pick.query),
         }

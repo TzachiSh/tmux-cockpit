@@ -76,6 +76,6 @@ fn file_refuses_a_session_id_that_is_a_glob_or_a_path() {
         let r = Rig::new("glob", sid, 0);
         r.session("a-proj", "sid-aaa");
         std::fs::write(r.dir.join(".claude/projects/outside.jsonl"), "").unwrap();
-        assert_eq!(file("%1", ""), None, "{sid}");
+        assert_eq!(file("%1", ""), Ok(None), "{sid}");
     }
 }
