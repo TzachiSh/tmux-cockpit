@@ -26,9 +26,10 @@ const NAMES: [&str; 10] = [
 ];
 
 /// How many fields each row of [`listing`] has.
-const FIELDS_N: usize = 11;
+const FIELDS_N: usize = 12;
 
-/// One row per pane: its id, [`data::GLOB_FIELD`], `@panestate`, `@cockpit_review`,
+/// One row per pane: its id, [`data::GLOB_FIELD`], `@panestate`, the one the bar shows of it
+/// (`@cockpit_pstate`, #3036, `unset` with no such format), `@cockpit_review`,
 /// `@cockpit_session`, `@cockpit_made` (the token the board's resume sets on the pane it makes,
 /// #2746), the account mod's mark `@cockpit_bill_mod`, `@cockpit_bill`, `@cockpit_bill_file` and
 /// `@cockpit_bill_said` (#2774), then its command last, the glob flag and the command for the
@@ -39,6 +40,7 @@ fn listing() -> String {
         "#{pane_id}",
         data::GLOB_FIELD,
         data::clean_option!("@panestate"),
+        "#{?#{@cockpit_pstate},#{E:@cockpit_pstate},unset}",
         data::clean_option!("@cockpit_review"),
         data::clean_option!("@cockpit_session"),
         data::clean_option!("@cockpit_made"),
@@ -112,7 +114,8 @@ fn listed(asked: &[usize]) -> Result<String, String> {
 /// One row of [`listing`] as the fields `asked`. runs is 1 when the claude session of the
 /// pane's `@cockpit_session` runs in it, by [`data::session_runs`], the rule `cockpit-tui resume`
 /// reads too (#1719), and 0 otherwise. This listing reads no process tree, so a claude tmux names by
-/// its wrapper is 0 here. state and review are the pane's only when it runs an agent, by
+/// its wrapper is 0 here. state is the one the bar shows, so tmux-jump finds each pane the bar counts, a
+/// waiting claude's behind any program too (#3036). review is the pane's only when it runs an agent, by
 /// [`data::runs_agent`], and empty otherwise, so a mark left on a pane whose agent ended is not read.
 /// session, made and the bill's four are the pane's either way: what is written there is what a
 /// caller checks.
@@ -122,6 +125,7 @@ fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
         id,
         glob,
         state,
+        shown,
         review,
         session,
         made,
@@ -134,10 +138,13 @@ fn shaped(row: &str, asked: &[usize]) -> Result<String, String> {
     else {
         return Err(format!("tmux gave a pane row of {} fields, not {FIELDS_N}", f.len()));
     };
+    if shown == "unset" && asked.iter().any(|&at| NAMES[at] == "state") {
+        return Err("@cockpit_pstate is not set, so no pane's state can be read: load the plugin again".into());
+    }
     let agent = data::runs_agent(glob, command);
     let field = |at: usize| match NAMES[at] {
         "id" => id,
-        "state" if agent => state,
+        "state" => shown,
         "review" if agent => review,
         "session" => session,
         "runs" if data::session_runs(command, state, false, false, session) => "1",
