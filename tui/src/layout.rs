@@ -1685,7 +1685,7 @@ mod tests {
             if args.first() == Some(&"list-panes") {
                 let fields = format!(
                     "{}\u{1f}#{{window_id}}\u{1f}#{{window_index}}\u{1f}#{{pane_id}}",
-                    crate::data::NOT_POPUP
+                    crate::data::NOT_OWN
                 );
                 let session = args
                     .get(3)
