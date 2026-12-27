@@ -65,7 +65,7 @@ file and the answer to a private temp file for the paste.
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
   first, on an Explain's answer and a changed template form, it does nothing. On
   the answer the card says `^Z hides and keeps it, ^C closes`, and on the form
-  `only ^C closes here`. `^C` asks once there when a template form was changed.
+  `only ^C closes here`.
 - Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
   on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
@@ -219,13 +219,17 @@ the text holds it. You add the others.
   digits and dashes.
 - `^S` saves it. When a template of that name is there, it asks, and only a second
   `^S` replaces it. If that file changed in between, it asks again.
-- `Esc` goes back to the History, and asks first when you changed something. `^C`
-  closes the panel and asks then too, also in a window that is too small, where
-  the card says so. `^Z` does not hide the form, as that would lose it.
+- `Esc` goes back to the History, and asks first when you changed something.
 
-**A form that is not saved is lost when the popup is closed or the terminal hangs
-up.** Its names, questions and defaults go. The entry it was made from stays in
-the History.
+**A form that is not saved is kept (#2970)** when the panel closes: on `^C`, a popup
+closed from outside, a terminal that hangs up, or `^Z`. The next panel on that pane
+opens on it, with the line that was being typed, and says how to drop it: `Esc` until
+the History shows. It is [kept as a draft is](#hiding-the-panel), for a day.
+A name it had is not saved, so `^S` still asks before it replaces a template. When
+another panel is already hidden on the pane, a tmux buffer gets it as text you can
+read: each place's name, value, question and default, then the prompt.
+
+A template has at most 100 values.
 
 A value is found only as a whole word: `3` is not found in `13` or `3.5`, nor
 `app` in `app-2`. Where two values overlap, the one that starts first in the text
@@ -930,8 +934,8 @@ they do on the view under the card (Compose keeps its draft, only Home closes).
 No question can be read there, so none is asked or answered: on an Answer the card
 says `^Z hides and keeps it, ^C closes`, or `only ^C closes here` when a panel is already
 hidden on the pane, as it does on a changed template form. A question that was open ends
-when the window gets too small. `^C` quits, and a changed
-template form asks once first, on the card. Any other key, `q` typed into a box and a
+when the window gets too small. `^C` quits and
+keeps what was typed (#2900). Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
 At 40x12 (a phone in portrait), Steps:
@@ -1107,11 +1111,11 @@ every view (no box types a control character, and no view binds it), reads as
 Backspace.
 
 Every panel footer shows `^Z hide`, just before the help key (`?` or `F1`), so a
-narrow footer drops it first. Busy, Confirm, the template form and
-any view with a question open leave it out.
+narrow footer drops it first. Busy, Confirm and any view with a
+question open leave it out.
 
 - **Kept:** the view (Home, Compose, Question, a one-line box, Result, Steps,
-  Explain's questions, Answer, Error) with its selection and scroll, the draft
+  Explain's questions, Answer, Error, the template form) with its selection and scroll, the draft
   and its cursor, the output type, the model, the explore toggle (dropped,
   with a note, if the pane is no longer local), and the run: the flow, the
   turns, the question rounds and their stack, a batch's questions still to
@@ -1133,11 +1137,12 @@ any view with a question open leave it out.
   and the keys typed during the reopen are dropped, as there.
 - **Typed text is kept without ^Z (#2900).** Esc at Home, q, ^C, the popup
   closed or killed from outside, and a terminal that hangs up all keep, as ^Z
-  does, a draft no write or fix has had back, and the text of a one-line box
-  (an ask's question, an other answer, a correction). A call that failed, timed
+  does, a draft no write or fix has had back, the text of a one-line box
+  (an ask's question, an other answer, a correction), and a changed template form. A call that failed, timed
   out or was cancelled leaves its draft kept. The wrapper says
   `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next
-  `prefix f` on the pane brings it back, the cursor at its end. To drop it, ^U
+  `prefix f` on the pane brings it back, the cursor at its end. For a form it says
+  `template kept` and `Esc to the list drops`. To drop a draft, ^U
   empties it, and the panel then closes with nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
   it was written, as a ^Z state does.

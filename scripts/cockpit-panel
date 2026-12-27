@@ -175,7 +175,7 @@ pane_gone() {
         ! printf '%s\n' "$REPLY" | grep -qxF -- "$1"
 }
 panel_rm() {
-    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk
+    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk what drops
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
     [ -n "$d" ] || return 0
     # #2900: a draft the binary kept as it left with no action (Esc at Home, q, ^C, a hangup).
@@ -190,12 +190,15 @@ panel_rm() {
         rm -f -- "$f.draft"
         # the way back, on the pane by its label as the ^Z line names it, and the way to drop it
         hk=${pkey:+prefix $pkey}
-        dline="cockpit: draft kept · ${hk:-the panel key} on $(label_ask "$PANE") · ^U Esc drops"
+        what=draft drops='^U Esc'
+        # no text in the body reads so: JSON puts a backslash before a quote
+        ! grep -qF '"view":{"v":"form"}' "$saved" || { what=template drops='Esc to the list'; }
+        dline="cockpit: $what kept · ${hk:-the panel key} on $(label_ask "$PANE") · $drops drops"
     fi
     if [ -n "${f:-}" ] && [ -s "$f.draft" ]; then
         unsent_k=$((unsent_k + 1))
         mv -f -- "$f.draft" "$d/unsent.$unsent_k" &&
-            unsent_why[unsent_k]="a draft the panel could not keep for its next open"
+            unsent_why[unsent_k]="a draft or a template the panel could not keep for its next open"
     fi
     for x in "$d"/unsent.* ${textkeep:+"$textkeep"}; do
         [ -s "$x" ] || continue
