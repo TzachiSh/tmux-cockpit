@@ -257,14 +257,51 @@ const SANDBOX: &str = "sandbox:";
 
 /// #3009: [`proc_mark`] of claude `pid` as its hook writes it. `pane` is its pane's process and
 /// `server` the tmux server's, by tmux's word, and where this /proc shows the one as the other's
-/// child ([`under`]), and this process by its own pid, the host can find the claude by its mark too. In a
-/// sandbox with pids of its own it cannot, also not where the host's /proc shows: the mark gets [`SANDBOX`] before it, so no reader takes its pid for a process of the host.
+/// child ([`under`]), the host can find the claude by its mark too, as [`claude_pid`] is of that /proc. In a
+/// sandbox with a /proc of its own it cannot: the mark gets [`SANDBOX`] before it, so no reader
+/// takes its pid for a process of the host.
 pub fn hook_mark(root: &Path, pid: &str, pane: &str, server: &str) -> Option<String> {
     let mark = proc_mark(root, pid)?;
-    let me = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let own = me.split(' ').next() == Some(std::process::id().to_string().as_str());
-    let seen = own && under(root, pane, server);
+    let seen = under(root, pane, server);
     Some(if seen { mark } else { format!("{SANDBOX}{mark}") })
+}
+
+/// `CLAUDE_PID`, the claude this process runs under, by its pid in the /proc this process sees.
+/// #3037: in a sandbox with pids of its own and the host's /proc, that is another one: of the
+/// processes above this one, it is the first whose innermost pid is `CLAUDE_PID`, the last of
+/// `NSpid` in its status (proc_pid_status(5)). `None` with no `CLAUDE_PID`, or none found there.
+pub fn claude_pid() -> Option<String> {
+    let pid = std::env::var("CLAUDE_PID").ok()?;
+    let read = |p: &str, name| std::fs::read_to_string(format!("/proc/{p}/{name}")).ok();
+    let mut up = "self".to_string();
+    if read(&up, "stat").is_none_or(|s| s.split(' ').next() == Some(&std::process::id().to_string())) {
+        return Some(pid);
+    }
+    for _ in 0..64 {
+        up = stat_field(&read(&up, "stat")?, 1)?.to_string();
+        let ids = read(&up, "status")?;
+        if ids.lines().find_map(|l| l.strip_prefix("NSpid:"))?.split_whitespace().last() == Some(&pid) {
+            return Some(up);
+        }
+    }
+    None
+}
+
+/// #3037: why no `R` and no auto mode ends a claude that [`apart`] finds.
+pub const APART: &str = "its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it outside";
+
+/// #3037: whether claude process `pid` runs in other namespaces than the tmux server, where a restart
+/// or a restore starts the next one. The server is the parent of `pane_pid`, its pane's process. It is
+/// not compared with that process: in a pane whose own command starts the sandbox, that is the claude
+/// itself, and no difference would show. A link that cannot be read counts as another one.
+pub fn apart(pid: &str, pane_pid: &str) -> bool {
+    let root = proc_root();
+    let ns = |p: &str, n: &str| std::fs::read_link(root.join(p).join("ns").join(n)).ok();
+    let stat = std::fs::read_to_string(root.join(pane_pid).join("stat")).unwrap_or_default();
+    let server = stat_field(&stat, 1).unwrap_or_default();
+    ["pid", "mnt", "user", "net"]
+        .iter()
+        .any(|n| ns(server, n).is_none_or(|s| ns(pid, n) != Some(s)))
 }
 
 /// #3009: whether `mark` names a claude in a sandbox ([`hook_mark`]).
