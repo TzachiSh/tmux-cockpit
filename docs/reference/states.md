@@ -1582,9 +1582,11 @@ detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
 repository, exit 128 with a line that opens with `fatal: not a git repository`, prints `(no repo)`.
 The exit code decides, so a trace variable that writes on stderr changes neither. A folder that is
 not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
-holds no space, so no branch prints as one of the three. Any other git failure is a refusal with
-the first line git wrote, or its exit code when that line is empty, or the signal that ended it.
-A git that does not answer in 2 s is killed with its process group, and the refusal reads
+holds no space, so no branch prints as one of these. Any other git failure prints `(git failed)`,
+and the other sessions are listed all the same (#2944). Once the list is out, one line on stderr
+for each such pane says `cockpit-tui: msg: cannot read the branch of <folder>: <why>`: the first
+line git wrote, or its exit code when that line is empty, or the signal that ended it. A git that
+does not answer in 2 s is killed with its process group, and its line reads
 `git timed out after 2 s` (#2367). A
 tab in a field prints as a space, and a newline or other control, bidi, line separator or paragraph
 separator character is dropped. The list is written once every line is known, so a refusal before
