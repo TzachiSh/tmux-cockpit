@@ -23,6 +23,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Review text reaches only its own pane: a pane that stopped being an agent, or reached needs-input, gets nothing at paste time | `tmux-review --deliver: the paste is gated atomically, so a pane that stopped being an agent never gets it` | tests/run.sh |
 | 1 | Panel text reaches only its own pane | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
+| 1 | Another agent in front of a stopped claude gets the review, never queued on the claude's state | `#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued` | tests/run.sh |
 | 1 | A queued review is handed over once, at the next Stop | `review-gate plugin: a queued review is the Stop's whole additionalContext` | tests/run.sh |
 | 1 | Each delivered batch stays in delivered.md until the next approve | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 1 | A delivery cut on the older review's queue mark is handed over once | `a review delivery cut on the older review's queue mark delivers once, never handed over twice (#2774)` | tests/run.sh |

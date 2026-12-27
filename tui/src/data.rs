@@ -2037,20 +2037,17 @@ pub const GLOB_FIELD: &str = "#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_
 
 /// Whether a pane runs an agent now, from its [`GLOB_FIELD`] as read and its command: the glob
 /// names it, or the command is version-shaped, as a live claude renames itself. The poller's
-/// scan and the gone test (`panestate::gone`, #2711) ask it, and [`no_agent`] is its twin
-/// inside the server.
+/// scan asks it.
 pub fn runs_agent(glob: &str, cmd: &str) -> bool {
     glob == "1" || version_shaped(&cmd_base(cmd))
 }
 
-/// [`runs_agent`]'s test as a tmux format on the pane, which reads 1 whole only when the pane
-/// runs no agent: [`GLOB_FIELD`] reads 0, and the command's basename does not match the regex,
-/// which is [`version_shaped`]'s rule on [`cmd_base`]: any leading dashes, a digit, then only
-/// digits, dots and underscores, two or more of them dots or underscores (case cannot matter to
-/// digits). The two copies of that rule live side by side here (#2711).
-pub fn no_agent() -> String {
-    format!("#{{&&:#{{==:{GLOB_FIELD},0}},#{{==:#{{m/r:^-*[0-9]+[._][0-9]*[._][0-9._]*$,#{{b:pane_current_command}}}},0}}}}")
-}
+/// [`agentid::claude_cmd`]'s test as a tmux format on the pane, which reads 1 whole only when the
+/// pane's command is not Claude Code's: its basename does not match the regex, which is
+/// [`cmd_base`]'s rule, any leading dashes and any case, on `claude` and on [`version_shaped`]'s
+/// names: a digit, then only digits, dots and underscores, two or more of them dots or underscores.
+/// The gone test (`panestate::gone`, #2711) asks it in the server.
+pub const NO_CLAUDE: &str = "#{==:#{m/ri:^-*(claude|[0-9]+[._][0-9]*[._][0-9._]*)$,#{b:pane_current_command}},0}";
 
 fn find_session(pid: &str, procs_t: &mut Option<Procs>) -> String {
     agents::resolve(&lineage(pid, procs_t))
@@ -2799,9 +2796,11 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     }
     // a caller that skips `ended` has no tree verdict of a marked pane
     let other = (live || !want_ended) && other_in_front(f, procs_t);
-    // a claude stopped behind another agent may still wait for an answer; one that ended does not
+    // A claude stopped behind another agent may still wait for an answer; one that ended does not.
+    // With no claude named, a state is the front agent's own: an ended claude's went with its name.
+    let behind = other && (raw.is_empty() || !f[Field::ClaudePid.i()].is_empty());
     let state = match State::from(raw.as_str()) {
-        s if !other => s,
+        s if !behind => s,
         State::NeedsInput if !agents::mark_gone(&agents::proc_root(), f[Field::ClaudePid.i()]) => State::NeedsInput,
         _ => State::Unknown,
     };
@@ -2817,8 +2816,9 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         title: own(unsentinel(f[Field::Title.i()])),
         msg: match state {
             // a request writes no words, so with none the wait may be of the agent in front
-            State::NeedsInput if other && !msg.is_empty() => format!("claude, stopped behind it: {msg}"),
-            _ => own(msg),
+            State::NeedsInput if behind && !msg.is_empty() => format!("claude, stopped behind it: {msg}"),
+            _ if behind => String::new(),
+            _ => msg,
         },
         // #448: a viewer bound to a background job runs no hook, so it has no session
         // of its own; the job's, which the poller records, finds the job's transcript
@@ -3481,16 +3481,21 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
 
 /// #2976: whether an agent other than Claude Code is in front in the pane of FIELDS row `f`, and what
 /// the hooks left there is a claude's: one stopped behind that agent, or one that ended. The hooks
-/// name it in `@cockpit_claude_pid`. One that quit has no name and no state there, only its session,
-/// and then the pane's tree must hold no claude at all. The process tree says who is in front. A
-/// claude that holds the terminal keeps its own, also under a wrapper that the agent list names.
-/// False where nothing is in front but the shell, and where the tree cannot tell. For what is shown
-/// only.
+/// name it in `@cockpit_claude_pid`. One that ended may have no name there, only its session, and
+/// then the pane's tree must hold no claude at all, and a state there is the agent's own. The process
+/// tree says who is in front. A claude that holds the terminal keeps its own, also under a wrapper
+/// that the agent list names.
+/// False where nothing is in front but the shell, and where the tree cannot tell.
 fn other_in_front(f: &[&str], procs_t: &mut Option<Procs>) -> bool {
-    let (named, pane_pid) = (f[Field::ClaudePid.i()], f[Field::Pid.i()]);
-    let empty = |x: Field| unsentinel(f[x.i()]).is_empty();
-    let quit = named.is_empty() && empty(Field::State) && !empty(Field::Sess);
-    if agentid::claude_cmd(f[Field::Cmd.i()]) || (named.is_empty() && !quit) {
+    let [pane_pid, named, cmd] = [Field::Pid, Field::ClaudePid, Field::Cmd].map(|x| f[x.i()]);
+    (!named.is_empty() || !unsentinel(f[Field::Sess.i()]).is_empty()) && other_agent(pane_pid, named, cmd, procs_t)
+}
+
+/// [`other_in_front`]'s look at the tree of the pane whose process is `pane_pid` and whose command
+/// is `cmd`: another agent is in front, and the claude `named` ended or does not hold the terminal.
+/// With none named, as after one that quit, the tree holds no claude.
+pub(crate) fn other_agent(pane_pid: &str, named: &str, cmd: &str, procs_t: &mut Option<Procs>) -> bool {
+    if agentid::claude_cmd(cmd) {
         return false;
     }
     let Ok((procs, agents)) = tree_agents(pane_pid, procs_t) else {
@@ -3500,7 +3505,7 @@ fn other_in_front(f: &[&str], procs_t: &mut Option<Procs>) -> bool {
     if !matches!(front(&agents), Ok(Some(i)) if !agentid::claude_cmd(&agents[i].0)) {
         return false;
     }
-    if quit {
+    if named.is_empty() {
         return !procs.iter().any(|(_, c)| agentid::claude_cmd(c));
     }
     let claude = agents::split_key(named).map_or("", |(pid, _)| pid);
@@ -3918,7 +3923,8 @@ pub struct PaneDir {
     /// shape names, or an agent in the pane's process tree (#2159)
     pub agent: bool,
     pub dir: String,
-    /// @cockpit_session as the pane holds it, empty when unset (#1575)
+    /// @cockpit_session as the pane holds it, empty when unset (#1575) or when its claude has
+    /// ended and another agent runs in the pane now (#2976)
     pub session: String,
     /// How a message names the pane ([`row_label`], #2683), `None` while the agent list is unread
     pub label: Option<Label>,
@@ -3959,6 +3965,9 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     let pane = row_pane(f, procs_t, false).map(|(p, _)| p);
     let agent = pane.is_some();
     let label = row_label(f, pane.as_ref(), agents_read()).ok();
+    let root = agents::proc_root();
+    let named = f[Field::ClaudePid.i()];
+    let replaced = pane.as_ref().is_some_and(|p| p.other) && (named.is_empty() || agents::mark_gone(&root, named));
     let dir = pane
         .and_then(|p| agent_work(p, f, roots))
         .map_or_else(|| plain_work(f[Field::Dir.i()], f[Field::Path.i()]), |(w, _)| w)
@@ -3967,7 +3976,7 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
         id: f[Field::Id.i()].to_string(),
         agent,
         dir,
-        session: unsentinel(f[Field::Sess.i()]),
+        session: if replaced { String::new() } else { unsentinel(f[Field::Sess.i()]) },
         label,
     })
 }
@@ -4603,6 +4612,25 @@ pub enum NoLabel {
     ListUnread,
 }
 
+/// The FIELDS row of `pane`, one whole row, `None` when tmux has no such pane or is not reachable.
+fn own_row(pane: &str) -> Option<String> {
+    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
+    // a missing pane exits 0 with every field empty, as for one_row
+    pane_answer(pane, &out)?;
+    let row = out.trim_end_matches('\n');
+    (row.split(SEP).count() >= FIELDS_N).then(|| row.to_string())
+}
+
+/// #2976: whether an agent other than Claude Code is in front of a claude that the hooks still name
+/// in `pane` ([`Pane::other`]), so that the pane's state is not that agent's, for a review's delivery.
+/// `None` as [`own_row`].
+pub fn other_of(pane: &str) -> Option<bool> {
+    let _pass = ReadPass::begin();
+    let row = own_row(pane)?;
+    let f: Vec<&str> = row.split(SEP).collect();
+    Some(!f[Field::ClaudePid.i()].is_empty() && row_pane(&f, &mut None, false).is_some_and(|(p, _)| p.other))
+}
+
 /// [`Pane::full_label`] of any pane by its id, off one FIELDS read (#1407). An agent's, by the
 /// board's own test ([`row_pane`]), carries its name; any other is named by its window (#2116).
 /// [`NoLabel::ListUnread`] rather than a label while the agent list is unread: without it the
@@ -4610,12 +4638,8 @@ pub enum NoLabel {
 /// list's read take one answer, or one no answer, from at most one call (#2683).
 pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
     let _pass = ReadPass::begin();
-    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(NoLabel::Gone)?;
-    let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
-    // a missing pane exits 0 with every field empty, as for one_row
-    if f.len() < FIELDS_N || pane_answer(pane, &out).is_none() {
-        return Err(NoLabel::Gone);
-    }
+    let out = own_row(pane).ok_or(NoLabel::Gone)?;
+    let f: Vec<&str> = out.split(SEP).collect();
     let pane = row_pane(&f, &mut None, false).map(|(p, _)| p);
     row_label(&f, pane.as_ref(), agents_read())
 }

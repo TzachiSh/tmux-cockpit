@@ -196,6 +196,13 @@ the board by its own test, which also counts `@panestate` and the process tree. 
 crashed agent whose pane keeps its state, or one behind a wrapper the list misses,
 shows its window name on the tab and its agent name on the board.
 
+With another agent than Claude Code in front, as a codex started after ^Z in a claude, the bar
+shows no state and no context gauge, as what the pane holds is the claude's (`@cockpit_other`,
+#2976). A claude that waits for an answer behind it still shows, as `▲ claude: <its ask>`. A tab
+and the counts follow at the next hook write or window event, as tmux tells no hook that
+a pane's command changed. The bar knows the other agents of cockpit's own list by name. An agent whose name you added keeps
+the claude's state on the bar, as it may be a wrapper that runs claude. The board reads the process tree.
+
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most
 agents but Claude leave it at the host name. Cockpit never renames a window. A

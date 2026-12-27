@@ -248,6 +248,8 @@ fn main() {
         Some("pane") => std::process::exit(fleet::pane_main(&args[1..])),
         // #1407: how a message names one pane, for the shell's label_ask
         Some("label") => std::process::exit(fleet::label_main(&args[1..])),
+        // #2976: whether another agent is in front of the claude named there, for a delivery
+        Some("other") => std::process::exit(fleet::other_main(&args[1..])),
         // #1603: each listed account's newest reading, and how long a closed one stays closed
         Some("accounts") => std::process::exit(fleet::accounts_main(&args[1..])),
         // file browser (#363)

@@ -20,7 +20,8 @@ use crate::board::is_pane_id;
 use crate::branch::semi_esc;
 use crate::data::agents::{all_digits, mark_gone, proc_root};
 use crate::data::{
-    GLOB_FIELD, HELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, no_agent, runs_agent, tmux_said, tmux_set, tmux_write_said,
+    GLOB_FIELD, HELD, Launch, NO_CLAUDE, NOT_POPUP, TmuxError, WriteError, acts, other_agent, runs_agent, tmux_said, tmux_set,
+    tmux_write_said,
 };
 use crate::out;
 use std::path::Path;
@@ -58,17 +59,22 @@ const ASK_MAX: usize = 120;
 /// command in `@cockpit_agents_glob`. `%NP%` is [`NOT_POPUP`].
 const AGENT: &str = "#{?%NP%,#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},0}";
 
+/// A pane's state but behind another agent, whose state no hook tells (#2976): `@cockpit_other`,
+/// in scripts/lib/statusbar.conf, is the bar's one test of it. needs-input is never hidden, so the
+/// walks for it read the option itself.
+const OWN_STATE: &str = "#{?#{E:@cockpit_other},,#{@panestate}}";
+
 // The formats, each written once per stamp into `@cockpit_fmt_<name>` (#713), with `%A%` for
-// [`AGENT`]. Worst state in the window: needs-input, error, running, done, then idle for an
+// [`AGENT`] and `%S%` for [`OWN_STATE`]. Worst state in the window: needs-input, error, running, done, then idle for an
 // agent with no state.
-const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%A%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:#{?%A%,#{@panestate},} }},error,#{?#{m:*running*,#{P:#{?%A%,#{@panestate},} }},running,#{?#{m:*done*,#{P:#{?%A%,#{@panestate},} }},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}";
+const STATE: &str = "#{?#{m:*needs-input*,#{P:#{?%A%,#{@panestate},} }},needs-input,#{?#{m:*error*,#{P:#{?%A%,%S%,} }},error,#{?#{m:*running*,#{P:#{?%A%,%S%,} }},running,#{?#{m:*done*,#{P:#{?%A%,%S%,} }},done,#{?#{m:*A*,#{P:#{?%A%,A,}}},idle,}}}}}";
 /// An agent in the window holds an unread review: the tab's diamond.
 const REVIEW: &str = "#{?#{m:*pending*,#{P:#{?%A%,#{@cockpit_review},} }},1,}";
 /// The agents waiting and failed in the session, and in every session.
 const SNB: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%A%,x,},}}}}";
-const SNE: &str = "#{n:#{W:#{P:#{?#{==:#{@panestate},error},#{?%A%,x,},}}}}";
+const SNE: &str = "#{n:#{W:#{P:#{?#{==:%S%,error},#{?%A%,x,},}}}}";
 const NB: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},needs-input},#{?%A%,x,},}}}}}";
-const NE: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@panestate},error},#{?%A%,x,},}}}}}";
+const NE: &str = "#{n:#{S:#{W:#{P:#{?#{==:%S%,error},#{?%A%,x,},}}}}}";
 /// The panes with a pending review, and the background subagents running, in every session.
 const NR: &str = "#{n:#{S:#{W:#{P:#{?#{==:#{@cockpit_review},pending},#{?%A%,x,},}}}}}";
 const NS: &str = "#{n:#{S:#{W:#{P:#{?%A%,#{R:x,#{@cockpit_subs}},}}}}}";
@@ -81,7 +87,7 @@ const CELLS: &str = "#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}";
 /// The eight formats by name, in the order the stamp reads them.
 fn formats() -> [(&'static str, String); 8] {
     let agent = AGENT.replace("%NP%", NOT_POPUP);
-    let a = |t: &str| t.replace("%A%", &agent);
+    let a = |t: &str| t.replace("%A%", &agent).replace("%S%", OWN_STATE);
     let fleet = FLEET.replace("%NR%", &a(NR)).replace("%NS%", &a(NS));
     [
         ("state", a(STATE)),
@@ -432,7 +438,7 @@ pub enum Req {
     Ended(End, Option<String>),
     /// A pane whose claude is gone with no SessionEnd ([`gone`], #2711): off's body and the mark
     /// unset, under a test that reads 1 whole ([`guard_whole`]) only while the pane holds a state,
-    /// `@cockpit_claude_pid` is still this mark and the pane runs no agent ([`no_agent`]), with
+    /// `@cockpit_claude_pid` is still this mark and the pane runs no claude ([`NO_CLAUDE`]), with
     /// the queued review's buffer deleted first under the same test.
     Gone(String),
     /// #2976: [`Req::Gone`] when another agent in the pane sends a state of its own ([`request()`]):
@@ -1066,10 +1072,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         ),
         Req::Off(_) | Req::Ended(..) => ("1".into(), off_unset(pane) + &ended_unset(pane)),
         Req::Gone(m) => (
-            format!(
-                "#{{&&:#{{@panestate}},#{{&&:#{{==:#{{@cockpit_claude_pid}},{m}}},{}}}}}",
-                no_agent()
-            ),
+            format!("#{{&&:#{{@panestate}},#{{&&:#{{==:#{{@cockpit_claude_pid}},{m}}},{NO_CLAUDE}}}}}"),
             named_unset(pane),
         ),
         Req::Left(m) => (format!("#{{==:#{{@cockpit_claude_pid}},{m}}}"), named_unset(pane)),
@@ -1521,17 +1524,19 @@ fn window_format(seq: Option<&str>) -> String {
 
 /// #2711: the call that ends the state of `pane`, whose `@cockpit_claude_pid` is `mark`, when that
 /// claude is gone with no SessionEnd, as after a crash or a SessionEnd hook that was killed: the
-/// pane runs no agent now ([`runs_agent`] of `glob`, its [`GLOB_FIELD`], and `cmd`, its command),
+/// pane runs no agent now ([`runs_agent`] of `glob`, its [`GLOB_FIELD`], and `cmd`, its command), or
+/// another one is in front ([`other_agent`] of `pid`, its process, #2976),
 /// and the mark, `pid:start` as SessionStart writes it, names no process under `root`, or one with
 /// another start time, as a pid the kernel handed on ([`mark_gone`]). A dead mark alone says
 /// nothing: the mark outlives a claude that exits clean, so a `claude agents` run after it in the
 /// same pane, or a claude whose SessionStart was lost, runs under the old one. The call is off's
-/// ([`Req::Gone`]) with the sums, and its guard tests the mark and the agent again in the server,
-/// so a new claude's SessionStart, which wrote its own mark meanwhile, or an agent that started
-/// meanwhile, keeps its state. None for a pane that runs an agent, a live mark, a stat that cannot
+/// ([`Req::Gone`]) with the sums, and its guard tests the mark and the command again in the server,
+/// so a new claude's SessionStart, which wrote its own mark meanwhile, or a claude that started
+/// meanwhile, keeps its state. None for a pane that runs a claude, a live mark, a stat that cannot
 /// be read for another reason, and a mark that is not two runs of digits.
-pub fn gone(root: &Path, pane: &str, mark: &str, glob: &str, cmd: &str) -> Option<Vec<String>> {
-    (!runs_agent(glob, cmd) && mark_gone(root, mark)).then(|| call_with(pane, &Req::Gone(mark.into()), None, "", None))
+pub fn gone(root: &Path, pane: &str, mark: &str, [pid, glob, cmd]: [&str; 3]) -> Option<Vec<String>> {
+    let free = mark_gone(root, mark) && (!runs_agent(glob, cmd) || other_agent(pid, mark, cmd, &mut None));
+    free.then(|| call_with(pane, &Req::Gone(mark.into()), None, "", None))
 }
 
 /// #1565: the call that ends the hold of `pane` when each task it holds for was killed, which fires
@@ -1562,7 +1567,7 @@ pub fn held_ended(pane: &str, ids: &str, notes: &[(String, String)]) -> (Option<
 }
 
 /// The heal (#2711): [`gone`]'s call for each pane with a state and a mark whose claude is gone
-/// and that runs no agent, from one pane list. The sweep runs it, and so does the hook's dispatcher
+/// and that runs no agent, or another one in front, from one pane list. The sweep runs it, and so does the hook's dispatcher
 /// at a turn's edge that woke no poller (crate::hook::dispatch). A pane whose own pid has no entry under the
 /// proc root is left alone: that proc, as a hook's in a container, cannot see the pane's processes. The list or
 /// each call that tmux refused or gave no answer to, in its words.
@@ -1580,7 +1585,7 @@ pub fn heal() -> Vec<String> {
     let mut refused = Vec::new();
     let rows = l.lines().map(|r| r.splitn(5, ' ').collect::<Vec<_>>());
     for c in rows.filter_map(|f| match f[..] {
-        [p, g, pid, m, cmd] if root.join(pid).exists() => gone(&root, p, m, g, cmd),
+        [p, g, pid, m, cmd] if root.join(pid).exists() => gone(&root, p, m, [pid, g, cmd]),
         _ => None,
     }) {
         if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {

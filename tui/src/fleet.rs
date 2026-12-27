@@ -291,6 +291,25 @@ pub fn label_main(args: &[String]) -> i32 {
     }
 }
 
+/// `cockpit-tui other %N` (#2976): `1` when an agent other than Claude Code is in front of a
+/// claude that the hooks still name in that pane, else `0`, also when the process tree cannot tell. A review's delivery
+/// asks it. Exit 1 when the pane is gone or tmux is not reachable, 2 for anything but one pane id.
+pub fn other_main(args: &[String]) -> i32 {
+    let [pane] = args else { return other_usage() };
+    if !crate::board::is_pane_id(pane) {
+        return other_usage();
+    }
+    crate::data::other_of(pane).map_or(1, |other| {
+        crate::out::line(if other { "1" } else { "0" });
+        0
+    })
+}
+
+fn other_usage() -> i32 {
+    crate::out::err_line("cockpit-tui: other needs one pane id like %3");
+    2
+}
+
 /// `cockpit-tui accounts` (#1603): each account, its config folder (#1814), in their order, as
 /// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts pick` is
 /// the accounts picker ([`picker`]), and `accounts start <name> %N` opens the account's

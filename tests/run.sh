@@ -1896,13 +1896,15 @@ fi
 
 echo "== a sweep ends the state of a pane whose claude is gone (#2711) =="
 # A claude that crashed, or whose SessionEnd hook was killed, left @panestate behind in a pane
-# that now runs no agent. Its @cockpit_claude_pid, pid:start as SessionStart wrote it, names a pid
+# that now runs no claude. Its @cockpit_claude_pid, pid:start as SessionStart wrote it, names a pid
 # whose process has another start time under the proc root, so the sweep deletes the queued
 # review's buffer and sends off's call with the sums and the mark unset. A live mark, a mark whose
 # stat cannot be read for another reason than a gone pid, a pane with no mark, and a pane that
-# runs an agent under a dead mark, keep their state: the mark outlives a claude that exits clean.
+# runs a claude under a dead mark, keep their state: the mark outlives a claude that exits clean.
+# Another agent under a dead mark has no state there, so the claude's goes (#2976).
 # The proc root is a fake one, where 4343's stat is a folder (EISDIR). Panes a to d run sleep, no
-# agent, and e a stand-in claude, a bash named claude by its argv[0]. Then b's own process, no claude
+# agent, e a stand-in claude, a bash named claude by its argv[0], and f a stand-in codex,
+# a copy of bash, whose stat says that it is in front. Then b's own process, no claude
 # above it, sends done over the needs-input of a gone claude, which ends with its question (#2976).
 if need_tmux "gone sweep"; then :; else
 GN="cockpit-gone-$$"; SOCKS="$SOCKS $GN"; GND=$(mktmpd)
@@ -1918,16 +1920,20 @@ gn new-session -d -s b 'exec sleep 300' >/dev/null 2>&1
 gn new-session -d -s c 'exec sleep 300' >/dev/null 2>&1
 gn new-session -d -s d 'exec sleep 300' >/dev/null 2>&1
 gn new-session -d -s e "exec bash -c 'exec -a claude bash -c \"sleep 300; :\"'" >/dev/null 2>&1
-gn set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
-until_out 1 sh -c "'$TMUX_REAL' -L '$GN' list-panes -a -F '#{pane_current_command}' | grep -c claude" \
+cp "$(command -v bash)" "$GND/codex"
+gn new-session -d -s f "exec '$GND/codex' -c 'sleep 300; :'" >/dev/null 2>&1
+gn set -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
+until_out 2 sh -c "'$TMUX_REAL' -L '$GN' list-panes -a -F '#{pane_current_command}' | grep -cE 'claude|codex'" \
     >/dev/null
-for s in a b c d e; do gn set -p -t "$s:" @panestate needs-input >/dev/null 2>&1; done
+for s in a b c d e f; do gn set -p -t "$s:" @panestate needs-input >/dev/null 2>&1; done
 GNA=$(gn display -p -t a: '#{pane_id}')
 GNQ="cockpit-review-${GNA#%}"
 # The proc root names each pane's own process, as the server's /proc does (#2711).
-for s in a b c d e; do mkdir -p "$GND/proc/$(gn display -p -t "$s:" '#{pane_pid}')"; done
+for s in a b c d e f; do mkdir -p "$GND/proc/$(gn display -p -t "$s:" '#{pane_pid}')"; done
+gnf=$(gn display -p -t f: '#{pane_pid}')
+echo "$gnf (codex) S 1 $gnf $gnf 0 $gnf 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0" > "$GND/proc/$gnf/stat"
 gn set -p -t a: @cockpit_claude_pid 4242:9 \; set -p -t b: @cockpit_claude_pid 4242:777 \
-    \; set -p -t d: @cockpit_claude_pid 4343:9 \; set -p -t e: @cockpit_claude_pid 4242:9 \
+    \; set -p -t d: @cockpit_claude_pid 4343:9 \; set -p -t e: @cockpit_claude_pid 4242:9 \; set -p -t f: @cockpit_claude_pid 4242:9 \
     \; set -p -t a: @cockpit_review_queued "$GNQ" \; set-buffer -b "$GNQ" review >/dev/null 2>&1
 gn_done() {
     gn set -p -t b: @cockpit_claude_pid "$(gn display -p -t b: '#{pane_pid}'):1" \; \
@@ -1935,7 +1941,7 @@ gn_done() {
     gn run-shell -t b: "TMUX_PANE=#{pane_id} $(tq "$COCKPIT_TUI_BIN") state done #{pane_id}"
     gn display -p -t b: '#{@panestate},#{@panestate_msg},#{@cockpit_claude_pid}'
 }
-is "#2711: a sweep ends the state of a pane that runs no agent and whose mark names another start" \
+is "#2711: a sweep ends the state of a pane that runs no claude and whose mark names another start" \
     "rc=0||||0|1|done,," "$(gn_sweep)|$(gn display -p -t a: '#{@panestate}')|$(
         gn display -p -t a: '#{@cockpit_claude_pid}')|$(gn list-buffers -F '#{buffer_name}')|$(
         gn display -p -t a: '#{@cockpit_sess_nb}')|$(gn show -gqv @cockpit_fleet_nb)|$(gn_done)"
@@ -2711,6 +2717,23 @@ case $(cat "$RDLINE" 2>/dev/null) in
          "the review in the line, unsent" "[$(cat "$RDLINE" 2>/dev/null)]" ;;
 esac
 
+
+# #2976: codex runs in front of a claude left in the background mid-turn, whose state and queued review the pane
+# holds. Codex gets the paste, and the claude's review stays queued for its own Stop.
+RDXD=$(mktmpd); for rdx in codex claude; do cp "$(command -v bash)" "$RDXD/$rdx"; done
+RDX=$("$TMUX_REAL" -L "$RDS" new-window -d -P -F '#{pane_id}' -t t: 'exec bash --norc')
+"$TMUX_REAL" -L "$RDS" send-keys -t "$RDX" "$(tq "$RDXD/claude") -c 'sleep 300; :' & $(tq "$RDXD/codex") --norc" Enter
+until_out codex "$TMUX_REAL" -L "$RDS" display -p -t "$RDX" '#{pane_current_command}' >/dev/null
+rdx=$(pgrep -P "$("$TMUX_REAL" -L "$RDS" display -p -t "$RDX" '#{pane_pid}')" -x claude)
+"$TMUX_REAL" -L "$RDS" set -p -t "$RDX" @panestate running \; \
+    set -p -t "$RDX" @cockpit_claude_pid "$rdx:$(cut -d' ' -f22 "/proc/$rdx/stat")" \; \
+    set -p -t "$RDX" @cockpit_review_queued "cockpit-review-${RDX#%}" \; \
+    set-buffer -b "cockpit-review-${RDX#%}" 'of the claude' >/dev/null 2>&1
+rundeliver "$RDX" "$RDSTORE"
+until_cap "$RDS" "$RDX" '*fix this*' && rdx=pasted || rdx=none
+is "#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued" \
+    "pasted|of the claude" "$rdx|$("$TMUX_REAL" -L "$RDS" show-buffer -b "cockpit-review-${RDX#%}" 2>/dev/null)"
+"$TMUX_REAL" -L "$RDS" kill-pane -t "$RDX" >/dev/null 2>&1
 
 # group: deliver
 echo "== tmux-review --deliver: concurrent deliveries do not cross-wire panes =="

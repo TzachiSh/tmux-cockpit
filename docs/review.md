@@ -331,6 +331,13 @@ and the line names `delivered.md`, as tmux may still run it and delete the copy.
 or a session's end took the copy first, the Stop says so and hands nothing over.
 [Troubleshooting](troubleshooting.md) lists each line.
 
+Another agent than Claude Code in front, as a codex started after ^Z in a claude, fires no hook of
+cockpit's, so the state the pane holds is the claude's (#2976). A delivery then pastes for the agent
+in front whatever that state is, and the note says `for the agent in front, its claude did not get
+it` while the pane names a claude. A review queued for that claude before stays queued, for its own
+next Stop. `cockpit-tui other %N` tells the agent in front by the pane's process tree, so a claude under a
+wrapper is still the pane's. Where the tree cannot be read, the pane's state decides.
+
 That drain is the hook's job and nothing else does it. An observed or `off` review-gate plugin,
 or `COCKPIT_READONLY`, drains nothing. Without `agent-state sub-reconcile` installed
 (`install.sh --hooks`), a delivery into a busy pane still archives

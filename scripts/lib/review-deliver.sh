@@ -55,7 +55,9 @@ compose() {
 # (`paste-buffer -p -r`, LF not CR), never an Enter. A pane that is not an agent
 # is refused: a shell would execute the text. A running or prompting agent gets
 # it queued (a tmux buffer, @cockpit_review_queued) for the review-gate plugin to hand
-# over at its next Stop.
+# over at its next Stop. Another agent than Claude Code in front, as codex, has no state from a
+# hook: what the pane holds is a claude's, stopped behind it or ended. It gets the paste whatever
+# that state is, and a review queued for that claude stays queued (#2976).
 # Every line goes to <client>, the client whose key ran the review (lib/fmt.sh's say_to,
 # #2630), and with an empty <client>, as in a run by hand, to stderr. Every refusal names the
 # store: after one, it is the only copy of the review.
@@ -229,6 +231,7 @@ deliver() {                   # <client> <pane> <store> [root]
     jk=$(cockpit_noted_key jump @cockpit_jump_bound)
     [ -z "$jk" ] || jump=" · prefix $jk jumps"
     local notice_paste="cockpit: review pasted into $where · ↵ sends it$jump"
+    local notice_other="cockpit: review pasted into $where · for the agent in front, its claude did not get it · ↵ sends it$jump"
     local notice_queue="cockpit: review queued for $where · it lands when the agent stops"
     # A failing command drops the rest of its arm, so each arm's delete-buffer, which
     # fails on a buffer gone, comes last. The paste arm drops a review still queued
@@ -242,6 +245,11 @@ deliver() {                   # <client> <pane> <store> [root]
     [ -z "$qbuf" ] || paste_arm="$paste_arm ; delete-buffer -b $qbuf"
     paste_arm="$paste_arm ; set-option -pqu -t $pane @cockpit_review_queued"
     paste_arm="$paste_arm ; set-option -pqu -t $pane @cockpit_review_queued ; delete-buffer -b $queued"
+    # The arm for another agent in front answers "other", as nothing it leaves tells it from the queue
+    # arm when a review was queued for the claude before, and "other claude" while the pane names one.
+    local other_arm="set-option -p -t $pane @cockpit_review sent ; paste-buffer -p -r -d -b $bufname -t $pane"
+    [ -z "$qbuf" ] || other_arm="$other_arm ; delete-buffer -b $qbuf"
+    other_arm="$other_arm ; display-message -p -t $pane '#{?@cockpit_claude_pid,other claude,other}'"
     # The queue arm arms the option the drain reads, then renames the Stop hook's text
     # to the pane's one name, which frees a review queued before under it. A cut on the
     # option's name drops the rename, so the staged buffers stay for the check below.
@@ -251,14 +259,24 @@ deliver() {                   # <client> <pane> <store> [root]
     # Each test ends in the server's pid (#2948). tmux's 100 ms limit is one deadline for the whole
     # format, checked before each part expands (tmux 3.8 format.c:4750, 6717), and && reads its
     # operands in order (5176). So a pid that expands says no part before it was cut, and a cut
-    # test is false. The queue arm has a test of its own, or a cut would queue for an idle pane.
+    # test is false. The paste and the queue arm have a test of their own, or a cut would queue for an idle pane.
     # A cut test runs no arm of its own and answers "again", the one answer that asks again, up to three
     # times in all: an answer that is lost after an arm ran is empty, so no review goes twice.
+    # The board says by the process tree whether another agent is in front (#2976), which no format can,
+    # so it is asked just before, and the test in tmux adds that the command is still an agent's and not
+    # claude's. No answer is no: the review then goes by the pane's state.
+    local other=0
+    if [ "$(bound 3 "$COCKPIT_TUI_BIN" other "$pane" </dev/null 2>/dev/null)" = 1 ]; then
+        other='#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{?#{m/ri:^-*(claude|[0-9]+[._][0-9]*[._][0-9._]*)$,#{b:pane_current_command}},0,1}}'
+    fi
     local go="#{&&:#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},#{&&:#{!=:#{@panestate},running},#{!=:#{@panestate},needs-input}}}"
-    local asks=0
-    while [ "$(tmux if-shell -F -t "$pane" "#{&&:$go,#{pid}}" "$paste_arm" \
-        "if-shell -F -t $pane '#{&&:#{?$go,0,1},#{pid}}' { $queue_arm } { display-message -p again }" \
-        2>/dev/null)" = again ] && [ $((asks += 1)) -lt 3 ]; do :; done
+    local asks=0 ran=again
+    while [ "$ran" = again ] && [ $((asks += 1)) -le 3 ]; do
+        ran=$(tmux if-shell -F -t "$pane" "#{&&:#{&&:#{?$other,0,1},$go},#{pid}}" "$paste_arm" \
+            "if-shell -F -t $pane '#{&&:$other,#{pid}}' { $other_arm } \
+            { if-shell -F -t $pane '#{&&:#{?#{||:$other,$go},0,1},#{pid}}' { $queue_arm } { display-message -p again } }" \
+            2>/dev/null)
+    done
 
     # What the arms left, read in one tmux call so the buffers and the option are one moment's:
     # each buffer's name as b:<name>, then the option as o:<value>. A check tmux fails ends as one
@@ -304,7 +322,7 @@ deliver() {                   # <client> <pane> <store> [root]
         # paste arm may have run with both its unsets cut and its delete freeing the older review's
         # buffer, so the paste may have landed: the delivery cannot tell. Either way it keeps the
         # store.
-        if [ "$opt" = "$queued" ] && ! printf '%s\n' "$seen" | grep -qxF "b:$queued"; then
+        if [[ $ran != other* ]] && [ "$opt" = "$queued" ] && ! printf '%s\n' "$seen" | grep -qxF "b:$queued"; then
             tmux set-option -pu -t "$pane" @cockpit_review_queued 2>/dev/null
             [ -n "$failed" ] || why='left the queue mark with no buffer after handing over'
             failed=1
@@ -323,7 +341,8 @@ deliver() {                   # <client> <pane> <store> [root]
     fi
     # Which arm ran, told by the option the queue arm set and the paste arm unset, in the read above
     # (#1102: the notice is no longer a format inside the arms, so it is shown here).
-    if [ "$opt" = "$queued" ]; then say_to -d 0 "$client" "$notice_queue"
+    if [ "$ran" = 'other claude' ]; then say_to -d 0 "$client" "$notice_other"
+    elif [ "$ran" != other ] && [ "$opt" = "$queued" ]; then say_to -d 0 "$client" "$notice_queue"
     else say_to -d 0 "$client" "$notice_paste"; fi
     return 0
 }

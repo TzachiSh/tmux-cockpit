@@ -351,6 +351,10 @@ fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
     r.rows(&[set_fields(&hooked("%1", "-", "s1"), &[(Field::Cmd.i(), "codex")])]);
     let quit = get(&list_panes().unwrap(), "%1").clone();
     assert_eq!((quit.state, quit.said.as_str(), quit.sess.as_str()), (State::Unknown, "", ""));
+    // and a state then is codex's own, from its hooks
+    r.rows(&[set_fields(&hooked("%1", "running", "s1"), &[(Field::Cmd.i(), "codex")])]);
+    let own = get(&list_panes().unwrap(), "%1").clone();
+    assert_eq!((own.state, own.said.as_str(), own.sess.as_str()), (State::Running, "", ""));
 }
 
 // ------------------------------------------- model and context on the card (#1330 A2)
