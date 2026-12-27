@@ -287,7 +287,7 @@ with the values in their order.
 `Enter` writes. It asks first, and names each reason, when a skill of that name is
 there, when another skill or a file in `commands` has the name, as only one of them
 runs, and when the text holds one of the shapes the panel redacts. The question says
-when the skill there was edited by hand. A link is never replaced. A subagent of the
+when the skill there was edited by hand, and which old prompt file goes away or stays. A link is never replaced. A subagent of the
 name is another thing: the panel names it, and it stays.
 
 **The skill is two files.** Claude Code runs and replaces parts of the text in a

@@ -176,18 +176,18 @@ pub fn there(dir: &Path) -> There {
 }
 
 /// The files of the skill at `dir` a person changed or cockpit did not write, for the question.
-fn by_hand(dir: &Path, main: Option<&str>) -> Option<String> {
+/// `Err` says so of it, and `Ok` names the prompt file in use, as cockpit wrote it.
+fn by_hand(dir: &Path, main: Option<&str>) -> Result<String, String> {
     let Some(main) = main else {
-        return Some("it has no SKILL.md, and its other files stay".into());
+        return Err("it has no SKILL.md, and its other files stay".into());
     };
     let Some(prompt) = own(main) else {
-        return Some("its SKILL.md was edited by hand or is not cockpit's".into());
+        return Err("its SKILL.md was edited by hand or is not cockpit's, and is replaced. Its other files stay".into());
     };
     match read_small(&dir.join(&prompt), READ_MAX) {
-        Ok(p) if prompt_name(&p) == prompt => None,
-        _ => Some(format!(
-            "its {prompt} was edited by hand or is gone. It stays, but is not used any more"
-        )),
+        Ok(p) if prompt_name(&p) == prompt => Ok(prompt),
+        Err(_) if !dir.join(&prompt).exists() => Err(format!("its {prompt} is gone")),
+        _ => Err(format!("its {prompt} was edited by hand, and stays")),
     }
 }
 
@@ -397,8 +397,14 @@ impl Export {
         if let There::Skill(main) = now {
             let dir = t.dir(&self.skill.name);
             why.push(match by_hand(&dir, main.as_deref()) {
-                Some(hand) => format!("a skill {} is there: {hand}", self.skill.name),
-                None => format!("the skill {} is there, as cockpit wrote it", self.skill.name),
+                Err(hand) => format!("a skill {} is there: {hand}", self.skill.name),
+                Ok(old) if old == prompt_name(&self.skill.prompt) => {
+                    format!("the skill {} is there, with this same prompt", self.skill.name)
+                }
+                Ok(old) => format!(
+                    "the skill {} is there, as cockpit wrote it, and its {old} goes away",
+                    self.skill.name
+                ),
             });
         }
         for p in self.rivals(t) {
@@ -510,7 +516,7 @@ mod tests {
         let dir = t.dir("plan");
         let main = || std::fs::read_to_string(dir.join(MAIN_FILE)).unwrap();
         assert_eq!(write(&s, &t, None), Ok(Wrote::Done));
-        assert_eq!((main(), by_hand(&dir, Some(&main()))), (s.main.clone(), None));
+        assert_eq!((main(), by_hand(&dir, Some(&main()))), (s.main.clone(), Ok(prompt_name(&s.prompt))));
         // no yes, then a yes to something it is no more
         let new = skill("other");
         let agreed = there(&dir);
@@ -518,7 +524,7 @@ mod tests {
         std::fs::write(dir.join(MAIN_FILE), "mine").unwrap();
         assert!(matches!(write(&new, &t, Some(&agreed)), Ok(Wrote::Asks(_))));
         assert_eq!(main(), "mine");
-        assert!(by_hand(&dir, Some("mine")).is_some());
+        assert!(by_hand(&dir, Some("mine")).is_err());
         // a yes to that one, with another prompt: a file edited by hand stays
         std::fs::write(dir.join(prompt_name(&s.prompt)), "my prompt").unwrap();
         let other = Skill::new("plan", &form("", "short ", "rel")).unwrap();
