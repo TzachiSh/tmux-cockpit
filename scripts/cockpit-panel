@@ -179,6 +179,19 @@ panel_rm() {
     local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk what drops
     # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
     [ -n "$d" ] || return 0
+    # #3008: the binary deletes the hidden state once it has read it, so one still here belongs to
+    # a panel that never came up. It goes back for the next try. When another panel was hidden on
+    # the pane since, its text goes the way of an unsent one.
+    if [ -e "$d/hidden" ]; then
+        if [ -e "$saved" ] || [ -L "$saved" ]; then
+            [ ! -e "$d/hidden.text" ] || mv -f -- "$d/hidden.text" "$d/unsent.0"
+        else
+            for x in text wd claude; do
+                [ ! -e "$d/hidden.$x" ] || mv -f -- "$d/hidden.$x" "${saved%.state}.$x"
+            done
+            mv -f -- "$d/hidden" "$saved" || log "could not put the hidden panel of $PANE back at [$saved]"
+        fi
+    fi
     # #2900: a draft the binary kept as it left with no action (Esc at Home, q, ^C, a hangup).
     # Its hidden body goes to the pane's hidden slot, which the next panel key brings back, and
     # the text beside it goes. When the slot cannot take the body, or there is none, as another
@@ -527,11 +540,11 @@ resume=() last=
 # prefix f on the same pane finds nothing.
 # an ask opens on its own question: a panel hidden on this pane stays hidden for later
 kept=''; { [ -e "$saved" ] || [ -L "$saved" ]; } && kept=1
-if [ "${#ask[@]}" -eq 0 ] && [ -n "$kept" ] && mv -f "$saved" "$d/resume" 2>/dev/null; then
-    resume=(--resume "$d/resume" --last hidden)
+if [ "${#ask[@]}" -eq 0 ] && [ -n "$kept" ] && mv -f "$saved" "$d/hidden" 2>/dev/null; then
+    resume=(--resume "$d/hidden" --last hidden)
 fi
 textf=${saved%.state}.text
-[ "${#resume[@]}" -eq 0 ] || [ ! -f "$textf" ] || mv -f "$textf" "$d/resume.text" 2>/dev/null ||
+[ "${#resume[@]}" -eq 0 ] || [ ! -f "$textf" ] || mv -f "$textf" "$d/hidden.text" 2>/dev/null ||
     log "could not take the text of the hidden panel of $PANE from [$textf]"
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
 # beside its state. A hide from before #1344 has none, and takes the folder of now: the pane's
@@ -539,8 +552,8 @@ textf=${saved%.state}.text
 # board tui_state refuses could give status 3 here. A cockpit-tui workdir that timed out or
 # failed (4, 5) is told, as a gone pane is (#2640).
 wd='' wdf=${saved%.state}.wd
-if [ "${#resume[@]}" -gt 0 ] && [ -f "$wdf" ] && mv -f "$wdf" "$d/resume.wd" 2>/dev/null; then
-    IFS= read -r -d '' wd < "$d/resume.wd"
+if [ "${#resume[@]}" -gt 0 ] && [ -f "$wdf" ] && mv -f "$wdf" "$d/hidden.wd" 2>/dev/null; then
+    IFS= read -r -d '' wd < "$d/hidden.wd"
 else
     [ "${#resume[@]}" -eq 0 ] || log "no folder kept with the hidden panel of $PANE; taking now's"
     wd=$(pane_workdir "$PANE"); rc=$?
@@ -552,8 +565,8 @@ fi
 # claude its hooks did not name.
 cid='' cidf=${saved%.state}.claude
 if [ "${#resume[@]}" -gt 0 ]; then
-    if [ -f "$cidf" ] && mv -f "$cidf" "$d/resume.claude" 2>/dev/null; then
-        IFS= read -r cid < "$d/resume.claude"
+    if [ -f "$cidf" ] && mv -f "$cidf" "$d/hidden.claude" 2>/dev/null; then
+        IFS= read -r cid < "$d/hidden.claude"
     fi
     [ -n "$cid" ] || log "no claude kept with the hidden panel of $PANE; its send takes the old checks"
 else
@@ -600,7 +613,7 @@ while :; do
         fi
         exit 0
     }
-    rm -f "$d/resume" "$d/resume.text"; dropped='' ask=()
+    rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
     # No action line and a state file: ^Z hid the panel. From the board the note
     # is the board's, and the board loop goes on as after esc.
     if [ ! -s "$f" ] && [ -s "$f.state" ]; then

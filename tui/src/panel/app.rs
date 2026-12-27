@@ -700,6 +700,10 @@ impl App {
                 self.say(Level::Warn, format!("the hidden panel was dropped: {e}{kept}"));
             }
         }
+        // cockpit-panel puts back a state that is still there as it ends (#3008)
+        if let Err(e) = std::fs::remove_file(state) {
+            crate::out::err_line(format_args!("cockpit-tui: cannot delete {}: {e}", state.display()));
+        }
     }
 
     /// Back where ^Z left it, `was` being the work folder the panel was hidden on, as

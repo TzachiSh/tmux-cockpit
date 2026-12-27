@@ -1286,6 +1286,9 @@ nothing) and passes it back:
 cockpit-tui panel %N --resume <state> --last hidden
 ```
 
+The binary deletes the file once it has read it, also one it refuses. When the panel
+ends before that, the wrapper puts the file back, and the next run finds it.
+
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Four more
