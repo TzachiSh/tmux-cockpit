@@ -383,16 +383,11 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Fault
     }
 }
 
-/// How long `acct-note` waits for one start of `accounts auto-all` to take the edge. Two waits are
-/// the most a status line stands still for it. Claude Code may cancel the status line in that time
-/// (<https://code.claude.com/docs/en/statusline>), and the edge is kept then too.
-const TAKEN: Duration = Duration::from_millis(500);
-
 /// #1604: auto mode at the closing edge of account `name`, kept as `mine` under `root`
 /// ([`due`], #2952). A try that fails is said once for each edge, as the verb's error, which
 /// hook_run shows, and the edge stays for a later reading ([`plan::note`]).
 fn auto_edge(root: &std::path::Path, name: &str, mine: Due) -> Result<(), String> {
-    let Err(why) = auto_start(root, name, mine) else {
+    let Err(why) = auto_start(root, name) else {
         return Ok(());
     };
     if mine.told {
@@ -404,35 +399,21 @@ fn auto_edge(root: &std::path::Path, name: &str, mine: Due) -> Result<(), String
 
 /// One try of the edge `mine`. With `@cockpit_switch auto`
 /// ([`is_auto`](crate::data::accounts::is_auto), the mode rule `accounts auto` reads too), tmux
-/// starts agent-state's `account-auto-all` apart, through `run-shell -b`, as it starts
-/// `account-auto` at a turn's end (`panestate::auto_part`) and `sweep` (cockpit.tmux): a switch of
-/// each idle pane on the account must not hold the status line. A server cockpit.tmux has not
-/// loaded has no `@cockpit_state_cmd`, and starts nothing: there, and with the mode off, the edge
-/// goes. tmux's format time limit can cut the run-shell's text to nothing with no error, so a start
-/// is one only once `accounts auto-all` has taken the edge, and one that has not in [`TAKEN`] is
-/// made once more. Both may come: one alone takes it. An account's name is letters, digits, `-`
-/// and `_` (accounts::find), so it needs no quoting in tmux's command or sh's.
-fn auto_start(root: &std::path::Path, name: &str, mine: Due) -> Result<(), String> {
+/// starts agent-state's `account-auto-all` apart ([`start_job`](crate::data::start_job)), as it
+/// starts `account-auto` at a turn's end (`panestate::auto_start`): a switch of each idle pane on
+/// the account must not hold the status line. A server cockpit.tmux has not loaded has no
+/// `@cockpit_state_cmd`, and starts nothing: there, and with the mode off, the edge goes. Once
+/// started, `accounts auto-all` takes the edge, so of two starts one alone moves panes. One that
+/// dies before that leaves the edge for a later reading. An account's name is letters, digits, `-`
+/// and `_` (accounts::find), so it needs no quoting in sh's command.
+fn auto_start(root: &std::path::Path, name: &str) -> Result<(), String> {
     let o = crate::data::global_options(&["@cockpit_switch", "@cockpit_state_cmd"])?;
     if !crate::data::accounts::is_auto(&o[0])? || o[1].is_empty() {
         due::take(root, name);
         return Ok(());
     }
-    let run = format!("exec #{{@cockpit_state_cmd}} account-auto-all {name}");
-    for _ in 0..2 {
-        crate::data::tmux_write_said(&["run-shell", "-b", &run])
-            .map_err(|e| e.refused_as(|e| format!("tmux started no account-auto-all for {name}: {e}")))?;
-        let end = Instant::now() + TAKEN;
-        while Instant::now() < end {
-            if due::read(root, name) != Some(mine) {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-    Err(format!(
-        "account {name} closed, but its switch did not start; a later reading tries again"
-    ))
+    crate::data::start_job(&format!("{} account-auto-all {name}", o[1]))
+        .map_err(|e| format!("account {name} closed, but its switch did not start: {e}; a later reading tries again"))
 }
 
 /// The writes `ops` plans from the state folder and `clock`, made in the hook's folders. No

@@ -17,8 +17,8 @@ The states cockpit tracks for each agent pane and the Claude Code hooks that wri
 | `SubagentStop` | `sub-stop`: the same log. No pane state (see [Deliberately unwired](#deliberately-unwired)) |
 | `TeammateIdle` | `sub-idle`. The subagent log, and the pane-state plugin's wake: a teammate idling wakes its lead with no hook of its own; `done` → `running`, sticky states and a pending `◆` kept (#2112) |
 | `PreToolUse` | `pre-tool`: cockpit-tui's hook marks the pane busy as a tool begins, with the pane's own part. Over an ask with a key, only from the agent that asked (#1403, #2112). `install.sh --hooks` strips the retired `running` line under this event |
-| `Stop` | `sub-reconcile`: in a tmux pane its pane-state plugin writes `done`, with the pane's own part and auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow. Then no state changes (see [how-it-works.md](../how-it-works.md#background-work)). Either way `@cockpit_subs` takes the subagent count, `@cockpit_bg` the count of all four, and `@cockpit_bg_ids` the ids of the shells and monitors when no other task that may still run is listed (see [Subagent count](#subagent-count), #2112, #1565). Its review-gate plugin first ends the turn with `{"continue":false}` on stdout on a `/goal` concession or at `@cockpit_rewake_cap` rewakes (see [A goal that will not be met](#a-goal-that-will-not-be-met)). Else it hands a review queued while the agent was busy to the agent, as `additionalContext` on stdout, once, and the pane ends `running`, written in a tmux call of its own after `done`'s, as one call with both would pass the size tmux takes (see [review.md](../review.md#review-the-agents-changes)). Unless such a task runs or a review was handed over, it runs `tmux-review --delta` and flags `◆` when the finished diff is unreviewed, in the same tmux call as `done`, with the recount after it (#52, #2112). The poller's `done` for a held pane whose tasks were killed runs no such check (#1565). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log. An agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Review-gate's own `Stop` entry is retired: `install.sh --hooks` strips it, and `--check` names it while it is installed (#2112) |
-| `StopFailure` | `error`: a turn killed by an API error fires this, **not** `Stop`. Unwired, it left a bright "working" marker forever. cockpit-tui's hook writes `error` with the pane's own part, and in the same tmux call auto mode's `account-auto` for the pane, with `limit` when the payload's `error` is `rate_limit` (#1604, #2112). The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
+| `Stop` | `sub-reconcile`: in a tmux pane its pane-state plugin writes `done`, with the pane's own part, and then has tmux start auto mode's `account-auto` (#1604), unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow. Then no state changes (see [how-it-works.md](../how-it-works.md#background-work)). Either way `@cockpit_subs` takes the subagent count, `@cockpit_bg` the count of all four, and `@cockpit_bg_ids` the ids of the shells and monitors when no other task that may still run is listed (see [Subagent count](#subagent-count), #2112, #1565). Its review-gate plugin first ends the turn with `{"continue":false}` on stdout on a `/goal` concession or at `@cockpit_rewake_cap` rewakes (see [A goal that will not be met](#a-goal-that-will-not-be-met)). Else it hands a review queued while the agent was busy to the agent, as `additionalContext` on stdout, once, and the pane ends `running`, written in a tmux call of its own after `done`'s, as one call with both would pass the size tmux takes (see [review.md](../review.md#review-the-agents-changes)). Unless such a task runs or a review was handed over, it runs `tmux-review --delta` and flags `◆` when the finished diff is unreviewed, in the same tmux call as `done`, with the recount after it (#52, #2112). The poller's `done` for a held pane whose tasks were killed runs no such check (#1565). It also writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log. An agent the log had running that is not in it has ended. In a tmux pane the `session` plugin also saves the payload's `session_id` alone as `@cockpit_session` (see [Session identity](#session-identity), #2112). Review-gate's own `Stop` entry is retired: `install.sh --hooks` strips it, and `--check` names it while it is installed (#2112) |
+| `StopFailure` | `error`: a turn killed by an API error fires this, **not** `Stop`. Unwired, it left a bright "working" marker forever. cockpit-tui's hook writes `error` with the pane's own part, and then has tmux start auto mode's `account-auto` for the pane, with `limit` when the payload's `error` is `rate_limit` (#1604, #2112). The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
 | `Notification` | `notify`: cockpit-tui's hook writes `needs-input` for a `permission_prompt` or `elicitation_dialog` with the message's text (a `permission_prompt` keeps the text a `PermissionRequest` left on a pane already waiting, #1330), and clears the state at `idle_prompt`, unless the pane is `done`, `needs-input` or `error` or a task holds it (#1561). With no type, the payload's text decides (#157). Each with the pane's own part (#2112). The agent view's relayed `agent_needs_input` and `agent_completed` mark the pane as the view's unless `@cockpit_bg_poll` is `off`, `agent_needs_input` writes `needs-input` with its text and no own part, and the hook then starts the poller for its config dir (#174, #2112) |
 | `WorktreeCreate` | `worktree-create`: `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD. An existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine. Subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove`: when claude means to remove a tree the hook above made (remove on `ExitWorktree`, as verified on 2.1.246, or a subagent finishing clean, as the docs say), a clean tree on a merged branch goes, tree and branch. A dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind, for `git worktree remove` plus `git branch -d` to clear |
@@ -166,8 +166,9 @@ Each request runs as `agent-state request <request> <pane>`, which runs
 No request writes the pane's own part (the agent view's mark, `@cockpit_fg`, the
 config dir and the scrub's note): the pane's hooks write it. No request starts auto
 mode except `auto` and `retry`, the draft mark's (#2806, #2673), which write no state
-and run the Stop's account-auto only while the pane reads `done` or `error` in that
-same call, and for `retry` only while the pane's spent mark names its own claude.
+and start the Stop's account-auto only when the pane reads `done` or `error`, and for
+`retry` only when the pane's spent mark also names its own claude. The start is a call after that
+read, so a turn may begin between them: account-auto tests the pane again in the restart's own call.
 So `interrupted` and `input-ended`, which no hook sends, no longer refresh
 `@cockpit_fg` at that transition, and the pane's next hook does.
 
@@ -1132,19 +1133,29 @@ its pane at the next one.
 ## Auto mode at a turn's end
 
 With `@cockpit_switch auto` (docs/accounts.md, "Auto mode"), a `done` or `error` from the
-pane's own claude ends its one tmux call by having tmux run `agent-state account-auto <pane>`
-through `run-shell -b` (#1604). That runs outside claude's process tree, so the restart it may
-make cannot end the hook that asked for it, and the hook returns at once. It comes last in the
-call: tmux runs a command list in order, and the transition's `if-shell` puts its commands right
-after itself, so `cockpit-tui accounts auto` reads the state this hook wrote. A StopFailure whose
+pane's own claude has tmux run `agent-state account-auto <pane>` through `run-shell` (#1604).
+That runs outside claude's process tree, so the restart it may make cannot end the hook that
+asked for it. The start is a tmux call of its own, made after the state's write is checked, so
+`cockpit-tui accounts auto` reads the state this hook wrote. The hook reads `@cockpit_switch` and
+`@cockpit_state_cmd` in its one read of the options, and with either unset it makes no such call.
+
+tmux gives up on a format after 100 ms and can then run an empty command with no error, so a
+start could be lost and nothing said (#2955). So the text it gets holds no format, and the job
+puts `agent-state` in its background and answers `started`. With no answer the board asks again, three
+times in all, and then says `auto mode did not start for <pane>: tmux ran none of it, 3 times`. A
+tmux that fails is not asked again, and its words follow the colon. A hook says either through
+`hook_fault`, and the poller, which starts it after a killed background task, logs it in `tui.log`.
+`start_job` in tui/src/data.rs does this for each start of auto mode.
+
+A StopFailure whose
 `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
 `limit`, so a reading that does not close the account at that point is logged with what it said.
 A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure writes nothing
 (#1704), and a Stop that holds the pane for background work (a subagent, shell, monitor or
 workflow task, #1561) writes no state, so none of them runs it.
 
-`agent-state account-auto %N [limit]` exits 0 whatever happens, as `run-shell` would show a
-command's output or a failed exit in a pane. A second argument that `lib/pane.sh`'s `is_pane`
+`agent-state account-auto %N [limit]` exits 0 whatever happens, as nothing reads its output or its
+exit. A second argument that `lib/pane.sh`'s `is_pane`
 refuses (`%` then digits only, so `%1x` too) runs nothing and says, through `hook_fault`,
 `tmux-cockpit: agent-state account-auto: <value> is no pane id, so auto mode moved nothing`
 (#2530). It runs the board only after `tui_state` accepts it and `tui_log` names a
@@ -1183,8 +1194,8 @@ why once.
 
 A Stop's hooks run in parallel (<https://code.claude.com/docs/en/hooks>, "Hook handler fields":
 "When an event fires, its matching hooks run in parallel"). With no subagent files to read, the
-switch's subagent count is `@cockpit_subs`, which `done` writes in that same tmux call, so it is
-this Stop's. With files to read, `sub-reconcile` may not have written the Stop's in-flight set yet.
+switch's subagent count is `@cockpit_subs`, which `done`'s tmux call writes before auto mode starts, so
+it is this Stop's. With files to read, `sub-reconcile` may not have written the Stop's in-flight set yet.
 An old set can only keep an ended subagent reading as running, never the other way (SubState's
 `Stopped`), so the switch refuses and logs why, and the next turn end tries again.
 
@@ -1195,32 +1206,28 @@ each account's newest reading, and reads the kept one before it writes (#1603). 
 reading closes the account and the kept one did not, both read as `cockpit-tui accounts` reads
 them (`Said::closed`), it first writes the edge to `accounts/<account>.due`: the time of the try,
 whether a failure was said, and its own pid (#2952). Then it keeps the reading. With
-`@cockpit_switch` on `auto` it has tmux run `agent-state account-auto-all <account>` through
-`run-shell -b`. With the mode off, or on a server cockpit.tmux has not loaded, which has no
+`@cockpit_switch` on `auto` it has tmux run `agent-state account-auto-all <account>`, started as at
+a turn's end. With the mode off, or on a server cockpit.tmux has not loaded, which has no
 `@cockpit_state_cmd`, it removes the file and starts nothing.
 
-tmux gives up on a format after 100 ms and can then run an empty command with no error, so its
-answer does not say that the run started. `account-auto-all` runs `cockpit-tui accounts auto-all`,
+`account-auto-all` runs `cockpit-tui accounts auto-all`,
 whose first act is to remove the file. It goes on only if it removed it, so of two runs one alone
-moves panes. `acct-note` waits up to 0.5 s for the file to go, asks tmux once more, and waits up to
-0.5 s again. While the file is there and the account is closed, a reading 60 s or more after the
+moves panes. While the file is there and the account is closed, a reading 60 s or more after the
 last try starts the run again. A reading that leaves the account open removes the file. Claude Code
 cancels a status line still running when it draws the next (<https://code.claude.com/docs/en/statusline>).
-A wait cancelled so leaves the file, so a later reading goes on from there. When `accounts/` takes
+A start cancelled so leaves the file, so a later reading goes on from there. When `accounts/` takes
 no write, neither the edge nor the reading is kept.
 
 The run takes each pane the board names the account for through the per-pane move. A first reading,
 with nothing kept before it, counts as an edge when it closes the account. agent-context runs
 `acct-note` each time the reading moves: its minute stamp, a share or a reset. A turn's end runs
-`account-auto` under its own test, `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` (below, #1604).
+`account-auto` while `@cockpit_switch` and `@cockpit_state_cmd` are set (above, #1604).
 The limits are in docs/accounts.md, "Auto mode".
 
 `acct-note` reads `@cockpit_switch` only at a try, after the reading is kept. A value
 other than unset, `key` or `auto`, a read of it that tmux does not answer
-(`tmux gave no @cockpit_switch: <why>`), a `run-shell` that tmux refuses
-(`tmux started no account-auto-all for <name>: <why>`), one it does not answer in 2 s
-(`tmux did not answer run-shell in 2 s; it may still do it`), or two starts that did not come
-(`account <name> closed, but its switch did not start; a later reading tries again`), ends the
+(`tmux gave no @cockpit_switch: <why>`), or a start that was cut three times, or that tmux refused or did not answer in 2 s
+(`account <name> closed, but its switch did not start: <why>; a later reading tries again`), ends the
 hook with exit 1 and that reason, once for each edge,
 which `hook_run` shows on the client. So does a `TMUX_PANE` that is no pane id, before the
 reading is kept (#2358), and a clock before 1970, with
@@ -1231,11 +1238,8 @@ too, is said once on the client through `hook_fault`
 (`agent-context: <value> is no pane id, so ...`), writes nothing on tmux and still draws the line
 (#2521). agent-context drops the verb's exit and prints its status line as before.
 
-The turn end's trigger stays in agent-state's one tmux call: there it reads the state the hook
-has just written, and its `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` test costs no process
-while auto mode is off. `acct-note` knows the edge only inside cockpit-tui, whose stdout
-`hook_run` drops (scripts/lib/tui.sh), so it starts `account-auto-all` itself. Both decide the
-mode with the same function, `accounts::is_auto`.
+Both decide the mode with the same function, `accounts::is_auto`: `acct-note` before its start, and
+a turn's end in the `cockpit-tui accounts auto` it starts.
 
 ## Session identity
 

@@ -813,6 +813,28 @@ pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, WriteError> {
     })
 }
 
+/// Starts the sh command `cmd` in the background of a tmux job, outside this process's tree, so it
+/// outlives this process and a claude above it. tmux expands a run-shell's text as a format, and
+/// past its 100 ms limit it runs nothing with no error (#2955). So the job's shell answers:
+/// run-shell with no `-b` hands its output back, and `started` says that the shell has the text. It
+/// holds this process alone, not the server. The text goes through [`fesc`](crate::branch::fesc),
+/// which leaves tmux nothing to expand, so `cmd` holds an option's value, never its name. tmux
+/// checks the limit before such a text and never inside it (3.8 format.c:6717), so an empty answer
+/// says that none of it ran, and it asks again. One case breaks that: tmux ends a client that
+/// stalls over 10 s with status 0 and its output unsent (3.8 server-client.c:2373), so the job ran
+/// and a second one starts. Each `cmd` must bear that. A tmux that fails tells nothing, so it is not
+/// asked again. `start_deliver` in scripts/lib/review-fleet.sh is the scripts' copy of this.
+pub(crate) fn start_job(cmd: &str) -> Result<(), String> {
+    let job = crate::branch::fesc(&format!("{{ {cmd}; }} >/dev/null 2>&1 & echo started"));
+    for _ in 0..READ_TRIES {
+        let said = tmux_write_said(&["run-shell", &job]).map_err(|e| e.to_string())?;
+        if said.trim_end() == "started" {
+            return Ok(());
+        }
+    }
+    Err(format!("tmux ran none of it, {READ_TRIES} times"))
+}
+
 /// [`tmux_write`], its answer dropped.
 pub fn tmux_set(args: &[&str]) {
     let _ = tmux_write(args); // best effort: a failed unpublish is not actionable
@@ -3768,7 +3790,7 @@ pub(crate) const CLAUDE_RECORD: [&str; HOOKS_RECORD.len() + HELD.len() + 1 + MOD
 pub(crate) const SPENT: &str = "@cockpit_spent";
 
 /// #2673: the spent mark names the pane's own claude, as a tmux format: the board's read of it
-/// ([`FIELDS`]) and the draft mark's retry (`panestate::Req::Retry`) test it.
+/// ([`FIELDS`]) and the draft mark's retry (`panestate::auto_when`) test it.
 pub(crate) const SPENT_MINE: &str = spent_mine!();
 
 /// The options a held Stop writes for its held tasks: the count, `@cockpit_bg` (#1561), and the

@@ -250,6 +250,7 @@ pub fn sub(
             mode: Mode::Errors,
             switches: vec![Switch::On; plugins.len()],
             cap: String::new(),
+            auto: None,
             answers: Vec::new(),
         };
         (s, 0u32)
@@ -288,6 +289,12 @@ pub fn sub(
         use crate::panestate::Req;
         matches!(s, Req::Prompt | Req::Stopped | Req::Held(..) | Req::Off(_))
     });
+    // auto mode at the end of the main thread's turn, with whether it failed on its rate limit (#1604)
+    let ended = s.auto.zip(r.state.iter().find_map(|s| match s {
+        crate::panestate::Req::Stopped => Some(false),
+        crate::panestate::Req::Failed(limit) => Some(*limit),
+        _ => None,
+    }));
     let (mut wake, mut unmade) = (None, Vec::new());
     if let Some(root) = &root {
         // the states sent each in a call of its own, after the first (crate::panestate::send_with)
@@ -303,6 +310,7 @@ pub fn sub(
                 .saturating_add(u32::try_from(lone).unwrap_or(u32::MAX))
                 .saturating_add(2 * u32::from(back.as_deref().is_some_and(crate::data::workdir::settable)))
                 .saturating_add(u32::from(relay))
+                .saturating_add(u32::from(cx.pane.is_some() && ended.is_some()))
                 .saturating_add(r.calls),
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
@@ -316,7 +324,10 @@ pub fn sub(
             back.as_deref()
                 .map_or(Ok(()), |d| put_back(pane, d))
                 .and_then(|()| if relay { start_poller(&env.own().config) } else { Ok(()) })
-                .and_then(|()| report.map_or(Ok(()), Err))
+                .and_then(|()| {
+                    let started = ended.map_or(Ok(()), |(cmd, limit)| crate::panestate::auto_start(&cmd, pane, limit));
+                    report.map_or(Ok(()), Err).and(started)
+                })
         })
     });
     let poked = wake.map(|dir| crate::push::poke(&dir));
@@ -387,18 +398,21 @@ fn put_back(pane: &str, dir: &str) -> Result<(), String> {
 }
 
 /// What the one read gives ([`settings`]): the trace's mode, each plugin's switch, in plugin
-/// order, `@cockpit_rewake_cap`'s value as tmux holds it, and the answer to each pane read.
+/// order, `@cockpit_rewake_cap`'s value as tmux holds it, agent-state's command when auto mode may
+/// be on ([`crate::panestate::auto_cmd`]), and the answer to each pane read.
 struct Settings {
     mode: Mode,
     switches: Vec<Switch>,
     cap: String,
+    auto: Option<String>,
     answers: Vec<String>,
 }
 
 /// The trace's mode, each of `plugins`' switches, in their order, `@cockpit_rewake_cap`'s value and
 /// the answer to each of `reads` on `pane`, as `read` answers for the options it is handed,
 /// `@cockpit_trace`, then each plugin's ([`super::plugin::option`]), then the cap
-/// ([`super::review::REWAKE_CAP`]), and for those reads. Each is the global option, so a value set
+/// ([`super::review::REWAKE_CAP`]) and auto mode's two ([`crate::panestate::AUTO_OPTS`]), and for
+/// those reads. Each is the global option, so a value set
 /// on a session, a window or the pane is not read, as review-gate's `show-option -g` read none
 /// (#2112). In the binary `read` is [`crate::data::options_and_reads`], one tmux call (#2112), made
 /// again when tmux cut its answer (#2704), and its failure is in that function's words. With the
@@ -416,13 +430,15 @@ fn settings(
     let mut names = vec![trace::OPTION];
     names.extend(options.iter().map(String::as_str));
     names.push(super::review::REWAKE_CAP);
+    names.extend(crate::panestate::AUTO_OPTS);
     let (said, answers, calls) = read(&names, pane, reads)?;
     let mode = trace::named(&said[0])?;
     let switches = plugins.iter().zip(&said[1..]).map(|(p, v)| super::plugin::switch(p.name(), v));
     let s = Settings {
         mode,
         switches: switches.collect::<Result<_, _>>()?,
-        cap: said[names.len() - 1].clone(),
+        cap: said[options.len() + 1].clone(),
+        auto: crate::panestate::auto_cmd(&said[options.len() + 2..]).map(String::from),
         answers,
     };
     Ok((s, calls))
