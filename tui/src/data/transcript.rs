@@ -67,7 +67,8 @@ fn odd(p: &[u8]) -> bool {
 
 /// The transcript of a pane's session: @cockpit_transcript (the hook's `transcript_path`),
 /// else @cockpit_session, else @cockpit_job_session (a viewer's bound job, #448), else
-/// `claude agents --json` joined on the pane's process tree;
+/// `claude agents --json` joined on the pane's process tree, when a claude runs in it
+/// ([`tree_claude`](super::tree_claude));
 /// then [`locate`], the lookup the board shares. `cwd` is the pane's pane_current_path.
 /// `Err` says why `claude agents` gave no list (#2323).
 pub fn file(pane: &str, cwd: &str) -> Result<Option<PathBuf>, &'static str> {
@@ -88,6 +89,10 @@ pub fn file(pane: &str, cwd: &str) -> Result<Option<PathBuf>, &'static str> {
         let Ok(pp) = one(&["display-message", "-p", "-t", pane, "#{pane_pid}"]).parse::<i64>() else {
             return Ok(None);
         };
+        // another agent's pane is on no list of claude's, so why there is none is no news there
+        if super::tree_claude(&pp.to_string(), &mut None).is_none() {
+            return Ok(None);
+        }
         let ours = |pid: &str| pid.parse().is_ok_and(|p| descends(p, pp));
         match super::agents::listed()?.into_iter().find(|(pid, _)| ours(pid)) {
             Some((_, e)) => sid = e.session,

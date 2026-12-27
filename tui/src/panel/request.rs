@@ -99,8 +99,8 @@ impl Effort {
 
 /// The claude to run: `COCKPIT_CLAUDE` when set, else `claude` on PATH. The panel's call, the
 /// window `accounts start` opens (#1724), the pane `accounts switch` restarts (#1725), the
-/// panel eval's judge calls (#1806), and the board's agents lookup and the poller's read
-/// (#1212, `claude_agents` in tui/src/data/agents.rs) run this one.
+/// panel eval's judge calls (#1806), and the agents lookup of the board and the info
+/// screen and the poller's read (#1212, `claude_agents` in tui/src/data/agents.rs) run this one.
 pub fn claude_path() -> String {
     std::env::var("COCKPIT_CLAUDE")
         .ok()
