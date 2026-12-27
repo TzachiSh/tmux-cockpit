@@ -1247,6 +1247,7 @@ fn named(v: Option<&View>) -> &'static str {
         Some(View::History) => "the history",
         Some(View::Templates) => "the templates",
         Some(View::Answer { .. }) => "the answer",
+        Some(View::Input { .. }) => "your line",
         _ => "the last screen",
     }
 }

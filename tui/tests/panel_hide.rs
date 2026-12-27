@@ -410,6 +410,73 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             }
         }
     }
+    // #3010: a line sent from its box is back in it when its call has no answer, and the
+    // questions of a write are kept with the answers given
+    let asks = "<question>Which host?</question><option>a</option><question>Which port?</question>";
+    let made = "<prompt>Fix it\n\nAssumed: the tests stay (they pass)</prompt>";
+    for (held, with) in [
+        ("explain", vec![]),
+        ("follow-up", vec![shown]),
+        ("correction", vec![]),
+        ("answer", vec!["fix the deploy", "Which host?", "host nine", "Which port?"]),
+    ] {
+        for out in ["out", "failed", "cancelled"] {
+            let at = format!("{held}, its call {out}");
+            let mut a = match held {
+                "answer" => replied("fix the deploy", asks),
+                "correction" => replied("fix the deploy", made),
+                _ => app("bash"),
+            };
+            match held {
+                "answer" => {
+                    typ(&mut a, "ohost nine");
+                    key(&mut a, KeyCode::Enter);
+                    typ(&mut a, "o");
+                }
+                "correction" => typ(&mut a, "a"),
+                _ => {
+                    key(&mut a, KeyCode::Char('3'));
+                    if held == "follow-up" {
+                        key(&mut a, KeyCode::Char('1'));
+                        a.reply(Ok(said.into()));
+                        typ(&mut a, "f");
+                    } else {
+                        key(&mut a, KeyCode::Char('5'));
+                    }
+                }
+            }
+            assert!(matches!(a.view, View::Input { .. }), "{at}: {:?}", a.view);
+            typ(&mut a, "my own words");
+            key(&mut a, KeyCode::Enter);
+            assert_eq!(a.view, View::Busy, "{at}");
+            match out {
+                "failed" => a.reply(Err(cockpit_tui::panel::request::Fail::Timeout)),
+                "cancelled" => key(&mut a, KeyCode::Esc),
+                _ => {}
+            }
+            let k = work(&a).unwrap_or_else(|| panic!("{at}: nothing kept")).keep("x".into());
+            let mut j = k.body.unwrap();
+            j["saved"] = serde_json::json!(NOW);
+            let d = dir("sent");
+            write_hidden(&d.join("act"), &format!("cockpit-panel-state 2\n{j}\n")).unwrap();
+            let mut b = app("bash");
+            b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+            assert!(
+                matches!(&b.view, View::Input { text, .. } if text == "my own words"),
+                "{at}: {:?}",
+                b.view
+            );
+            let text = work(&b).unwrap().text();
+            assert_eq!(text, k.text, "{at}");
+            assert_eq!(text.matches("my own words").count(), 1, "{at}: {text}");
+            assert!(with.iter().all(|w| text.contains(w)), "{at}: {text}");
+            key(&mut b, KeyCode::Enter);
+            assert_eq!(b.view, View::Busy, "{at}: it can be sent again");
+            let turns = &b.run.as_ref().unwrap().turns;
+            let sent = turns.iter().filter(|t| t.text.contains("my own words")).count();
+            assert_eq!(sent, 1, "{at}: and goes out once");
+        }
+    }
 }
 
 /// #2923: a template made in one project is filled in for the pane of another: its folder, the
