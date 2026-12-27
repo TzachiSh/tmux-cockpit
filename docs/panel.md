@@ -1194,18 +1194,23 @@ cockpit-tui panel %N --resume <state> --last hidden
 
 It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `view`, `busy_back` and `run`. Version 1, the
+`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Three more
+keys are there only when they say something: `asked`, when a write or a fix has had
+the draft back; `form`, the template form, when the view is one; and `compose_back`,
+the answer a draft was made from. Version 1, the
 steps resume, is unchanged and still read by `--last ok|failed:<why>`. Each
 reader refuses the other's version. The read has version 1's rules (no
 symlink, a regular file, checked before the non-blocking open and again on
 it, created new with `O_NOFOLLOW`, mode 0600) with a 1 MiB cap, and is as
 strict: one body line, the pane must be the one opened on, at most 24 h old
-and not more than a minute in the future, every key present and none unknown,
-every cursor on a character boundary of its text, the model and the type
+and not more than a minute in the future, every key present and none unknown, the model and the type
 known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
-requires (#936, #1886). Any failure opens a fresh panel with the reason in a warn
+requires (#936, #1886). A form is refused when the template's name or a place's name is not
+one that can be typed, when a value is not in the text or is there twice, when it has more than 100
+values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
+nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 
 ## A send the wrapper refuses
