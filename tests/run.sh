@@ -1871,6 +1871,9 @@ wc_type 9 "TERM=zz2512term $wc_stub"
     set-option -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 wc_ran() { pgrep -c -f "^$WCD/bin/claude -c |^zzrun -c " 2>/dev/null; }
 until_out 10 wc_ran
+# pane 1's hooks name its claude, the wrapper's child, as @cockpit_claude_pid
+wc_c=$(pgrep -P "$("$TMUX_REAL" -L "$WCS" display-message -p -t s:0.1 '#{pane_pid}')")
+"$TMUX_REAL" -L "$WCS" set-option -p -t s:0.1 @cockpit_claude_pid "$wc_c:$(cut -d' ' -f22 "/proc/$wc_c/stat")"
 wc_out=$(env -u TMUX -u TMUX_PANE HOME="$WCD/h" XDG_STATE_HOME="$WCD/state" \
     COCKPIT_TMUX="$TMUX_REAL -L $WCS" "$COCKPIT_TUI_BIN" layout save 2>&1)
 wc_f=$(ls "$WCD/state/tmux-cockpit/layouts/"*.json 2>/dev/null | tail -1)
