@@ -422,14 +422,24 @@ impl Work<'_> {
 
     /// What it is, and how each part of it is dropped in the next panel.
     pub fn words(&self) -> (String, String) {
-        let draft = self.typed.is_some() || !self.draft.is_empty();
+        // ^U empties the text on screen, so a draft under another view goes only from Compose
+        let (alone, beside) = if self.view() == View::Compose {
+            ("^U Esc", "^U")
+        } else {
+            ("^U in Compose", "^U in Compose")
+        };
         let parts = [
             (self.form.is_some(), "template", "Esc to the list", "Esc to the list"),
-            (draft, "draft", "^U Esc", "^U"),
+            (self.typed.is_some(), "typed line", "^U Esc", "^U"),
+            (!self.draft.is_empty(), "draft", alone, beside),
             (self.talk.is_some(), "conversation", "Esc until Home", "Esc until Home"),
         ];
         let held: Vec<_> = parts.into_iter().filter(|p| p.0).collect();
-        let what = held.iter().map(|p| p.1).collect::<Vec<_>>().join(" and ");
+        let names: Vec<_> = held.iter().map(|p| p.1).collect();
+        let what = match &names[..] {
+            [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+            _ => names.concat(),
+        };
         let how = match held[..] {
             [(_, _, alone, _)] => format!("{alone} drops it"),
             _ => held
@@ -475,11 +485,13 @@ impl Work<'_> {
     }
 }
 
-/// The conversation to read, for a tmux buffer.
+/// The conversation to read, for a tmux buffer: cleaned as any text a pane gets, since a control
+/// character in it would act as a key when it is pasted.
 fn conversation(r: &Run) -> String {
     let said = |(you, t): &(bool, String)| format!("{}:\n{t}", if *you { "You" } else { "Claude" });
     let ready = r.ready.iter().map(|t| format!("The prompt for the agent:\n{t}"));
-    r.log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n")
+    let all = r.log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n");
+    sanitize(&strip_escapes(&all))
 }
 
 /// The draft to keep beside the action file `path`: set by the loop when [`Work`] changes
@@ -502,6 +514,11 @@ pub fn keep_set(k: Option<Keep>) {
     }
 }
 
+/// `<path>.draft`: what the panel holds, as text, beside a state that brings it back.
+pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
+    fresh(Path::new(&format!("{}.draft", path.display())), text)
+}
+
 /// #2900: writes what [`keep_set`] holds, once: `<action>.draft`, the text, `<action>.words`, then
 /// `<action>.keep`, the body stamped with the time of this write, when it fits [`HIDE_MAX`], each
 /// created fresh at 0600. A write that fails removes what it made, so nothing half written counts
@@ -520,7 +537,7 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
     }
     let k = KEEP.lock().ok().and_then(|mut g| g.take());
     let r = k.map(|k| -> std::io::Result<()> {
-        let (keep, draft) = (format!("{}.keep", k.path.display()), format!("{}.draft", k.path.display()));
+        let keep = format!("{}.keep", k.path.display());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -531,7 +548,7 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
         let body = body.filter(|b| b.len() as u64 <= HIDE_MAX);
         // the text first, so a folder with little room left keeps what the person typed; a body
         // that does not fit then leaves the text to the wrapper's buffer
-        fresh(Path::new(&draft), &k.text)?;
+        write_text(&k.path, &k.text)?;
         if let Some(b) = body {
             // no body with no words beside it: the text then goes to the wrapper's buffer too
             let words = fresh(Path::new(&format!("{}.words", k.path.display())), &k.words);
@@ -555,8 +572,8 @@ fn view_out(v: &View) -> Option<Value> {
         View::Busy | View::Confirm { .. } | View::Refused { .. } | View::Basket { .. } => return None,
         View::Home { sel } => json!({"v": "home", "sel": sel}),
         View::Form => json!({"v": "form"}),
-        // the history is read again from its folder
-        View::History | View::Entry { .. } => json!({"v": "home", "sel": 0}),
+        // the lists are read again from their folders
+        View::History | View::Templates | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {

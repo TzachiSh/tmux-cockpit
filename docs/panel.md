@@ -130,8 +130,7 @@ a message, a corrected text, and the prompt an Explain or an ask offers for the
 agent. It is kept once it is on screen, also when you only read it and close the
 panel. An Explain's or an ask's answer itself is not kept.
 
-**The History tile on Home** lists them. It sits before Close, whose number is
-one higher for it. Pins come first, then this project's entries, newest first,
+**The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
 and `^E` adds the other projects' and takes them away. A project is a repo with
 all its worktrees. Where the pane or the entry has none, or git did not answer in
 time, it is the folder.
@@ -220,11 +219,33 @@ the text holds it. You add the others.
   `^S` replaces it. If that file changed in between, it asks again.
 - `Esc` goes back to the History, and asks first when you changed something.
 
+**The Templates tile on Home** lists every template by name, whatever project the
+pane is in, with what it is for and its number of places. Letters filter by any
+text of a template.
+
+- `Tab` reads it whole: the text, then each place's question and default.
+- `^E` opens it in the same form, to change its places, its name and what it is
+  for. The text around the places is not editable there. No model is called.
+- `^S` in that form replaces the template's own file without asking, and the
+  button names the file. If the file changed or went since the form opened on it,
+  `^S` asks first. With a new name it saves a copy and says that the old one is
+  still there.
+- The file does not hold what a place stood for, only its default. So a place you
+  leave as text or drop becomes its default in the text, and the form says so.
+  One with no default needs a default first.
+- `^X` asks, and a second `^X` deletes the template. One that changed since it was
+  listed is kept, and the list is read again.
+- A file that cannot be read is listed as `cannot be read` and says why: broken
+  JSON, a field the panel does not know, or more than 100 places. `^X` can delete
+  it too, but never a link, a folder, a file over the size limit, one that is not
+  UTF-8 text or one you may not read.
+
 **A form that is not saved is kept (#2970)** when the panel closes: on `^C`, a popup
 closed from outside, a terminal that hangs up, or `^Z`. The next panel on that pane
 opens on it, with the line that was being typed, and says how to drop it: `Esc` until
-the History shows. It is [kept as a draft is](#hiding-the-panel), for a day.
-A name it had is not saved, so `^S` still asks before it replaces a template. When
+the list shows. It is [kept as a draft is](#hiding-the-panel), for a day.
+`^S` still asks before it replaces another template, and an edit's own file when that
+changed meanwhile. When
 another panel is already hidden on the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
 
@@ -1013,8 +1034,8 @@ In tablet mode:
   it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
 - **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
-  a fixed height: Home on a Claude Code pane (6 tiles) needs 24 rows, so a
-  80x24 popup gets tall tiles and a 40x20 phone in portrait does not.
+  a fixed height: Home on a Claude Code pane (7 tiles) needs 27 rows, so an
+  80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
   typed, type, model, explore, hide, keys, home), wrapped to more rows when narrow. Ranges and
@@ -1147,7 +1168,8 @@ question open leave it out.
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
   `template kept` and `Esc to the list drops it`, for an answer `conversation kept` and
   `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
-  and `^U drops the draft, Esc until Home drops the conversation`. When a call was out it
+  and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
+  the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
   adds `, the call that was out dropped`. A panel that holds none of these closes with
   nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
@@ -1175,7 +1197,8 @@ question open leave it out.
   than 24 h`), and the wrapper also deletes any older than a day. A hidden
   panel whose pane is gone is deleted the next time the panel opens on any
   pane of that server, which says `dropped a hidden panel whose pane is gone`
-  or counts them. A corrupt file is refused whole, with the reason in the same note.
+  or counts them. A corrupt file is refused whole, with the reason in the same note. What it
+  held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
 - **Too much to keep** (over 1 MiB): `^Z` says so and the panel stays open.
 
 **The state file.** The binary writes `$COCKPIT_ACTION.state` and no action
@@ -1212,8 +1235,8 @@ known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
 requires (#936, #1886). A form is refused when the template's name or a place's name is not
-one that can be typed, when a value is not in the text or is there twice, when it has more than 100
-values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
+one that can be typed, when a place is not in the text, when a value is there twice, when it has more
+than 100 values, or when it is under another view. A cursor that is off its text is moved onto it, and costs
 nothing. Any other failure opens a fresh panel with the reason in a warn
 note.
 

@@ -112,9 +112,10 @@ HDIR=$STATE/tmux-cockpit/panel
 spid=$(tmux display -p '#{pid}' 2>/dev/null) saved='' dropped=''
 case "$spid" in ''|*[!0-9]*) ;; *) saved="$HDIR/$spid-${PANE#%}.state" ;; esac
 if [ -n "$saved" ] && [ -d "$HDIR" ]; then
-    # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it
+    # each hide's folder (#1344) lives beside it as <same>.wd, and goes with it, as does the
+    # text of what it holds, <same>.text (#2922),
     # and a text tmux did not take as <same>-<time>-<pid>-<k>.unsent (#2875)
-    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.unsent' \) \
+    find "$HDIR" -maxdepth 1 \( -name '*.state' -o -name '*.wd' -o -name '*.claude' -o -name '*.text' -o -name '*.unsent' \) \
         -mmin +1440 \
         -exec rm -f {} + 2>/dev/null
     # This server's other panes: one that is gone can never be brought back.
@@ -134,7 +135,7 @@ if [ -n "$saved" ] && [ -d "$HDIR" ]; then
             124) log "label %$n gave no answer within its bound; its hidden panel stays"
                  continue ;;
         esac
-        rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" && dropped="$dropped %$n"
+        rm -f "$s" "${s%.state}.wd" "${s%.state}.claude" "${s%.state}.text" && dropped="$dropped %$n"
     done
 fi
 # A private 0700 directory: a name beside a mktemp file in a shared /tmp is
@@ -154,19 +155,24 @@ d=''
 # text went, as the status line cuts a long one: "cockpit: not sent, text in tmux buffer <name>:
 # <why>". unsent_why holds each text's why, the default until a check answers.
 UNSENT_WHY='the panel closed before the send was done'
-unsent_k=0 unsent_why=() panel_exit='' textkeep=''
+# the binary moves the text of a hidden panel it cannot bring back to unsent.0 (#2922)
+unsent_k=0 unsent_why=("the hidden panel could not be brought back") panel_exit='' textkeep=''
 # #2875: the box's text, verb, key, basket and lines, for its y and c; reopen is the box to show
 kept_txt='' kept_verb='' kept_key='' kept_basket='' kept_head='' kept_body='' reopen=''
 # #2875: whether the last send went through, so the way out does not call it not sent; and a
 # copied text's refusal, which the way out says as the text is no longer among the unsent
 sent_ok='' copied_why='' kept_buf=''
-# The claude and the folder a hidden panel was opened on, beside its state (#1344, #2875).
+# The claude and the folder a hidden panel was opened on (#1344, #2875), and what it holds as
+# text (#2922), beside its state. A text that cannot go there stays $f.draft, which panel_rm keeps.
 hidden_beside() {
     rm -f "$cidf"
     [ -z "$cid" ] || printf '%s\n' "$cid" > "$cidf" 2>/dev/null ||
         log "could not keep the claude of the hidden panel of $PANE at [$cidf]"
     printf '%s' "$wd" > "$wdf" 2>/dev/null ||
         log "could not keep the folder of the hidden panel of $PANE at [$wdf]"
+    rm -f "$textf"
+    [ ! -s "$f.draft" ] || mv -f -- "$f.draft" "$textf" ||
+        log "could not keep the text of the hidden panel of $PANE at [$textf]"
 }
 # true when tmux lists its panes and the pane given is not among them, false when tmux gives no
 # answer in FAULT_BOUND or cannot be asked (#2905): silence is never told as gone
@@ -187,7 +193,6 @@ panel_rm() {
         ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
         chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
         hidden_beside
-        rm -f -- "$f.draft"
         # the way back, on the pane by its label as the ^Z line names it, and the way to drop it
         hk=${pkey:+prefix $pkey}
         # the binary's own words, written before the .keep
@@ -530,6 +535,9 @@ kept=''; [ -n "$saved" ] && { [ -e "$saved" ] || [ -L "$saved" ]; } && kept=1
 if [ "${#ask[@]}" -eq 0 ] && [ -n "$kept" ] && mv -f "$saved" "$d/resume" 2>/dev/null; then
     resume=(--resume "$d/resume" --last hidden)
 fi
+textf=${saved:+${saved%.state}.text}
+[ "${#resume[@]}" -eq 0 ] || [ ! -f "$textf" ] || mv -f "$textf" "$d/resume.text" 2>/dev/null ||
+    log "could not take the text of the hidden panel of $PANE from [$textf]"
 # The folder the answer is for (#1344): a resumed panel's is the one it was opened on, kept
 # beside its state. A hide from before #1344 has none, and takes the folder of now: the pane's
 # work folder, the board's (pane_workdir, #2247). The refusal above ends the run before a
@@ -590,7 +598,7 @@ while :; do
         fi
         exit 0
     }
-    rm -f "$d/resume"; dropped='' ask=()
+    rm -f "$d/resume" "$d/resume.text"; dropped='' ask=()
     # No action line and a state file: ^Z hid the panel. From the board the note
     # is the board's, and the board loop goes on as after esc.
     if [ ! -s "$f" ] && [ -s "$f.state" ]; then
