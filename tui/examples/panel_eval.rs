@@ -3705,7 +3705,7 @@ fn prompt_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 /// Where a run's cost goes: `--ledger`, else `cost.tsv` next to `--out`, else
-/// `tmux-cockpit/panel-eval-cost.tsv` in the state folder of `store::xdg_dir`. With no
+/// `panel-eval-cost.tsv` in `store::state_root`. With no
 /// state folder either, an error: the run is refused before any call (#1597).
 fn ledger_path(o: &Opts) -> Result<PathBuf, String> {
     if let Some(l) = &o.ledger {
@@ -3715,9 +3715,9 @@ fn ledger_path(o: &Opts) -> Result<PathBuf, String> {
         return Ok(out.with_file_name("cost.tsv"));
     }
     let var = |k| std::env::var(k).ok();
-    let state = cockpit_tui::store::xdg_dir(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref(), ".local/state");
+    let state = cockpit_tui::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref());
     let why = "no folder for the cost ledger: HOME and XDG_STATE_HOME are unset or relative; pass --ledger or --out";
-    Ok(state.ok_or(why)?.join("tmux-cockpit/panel-eval-cost.tsv"))
+    Ok(state.ok_or(why)?.join("panel-eval-cost.tsv"))
 }
 
 /// One cost ledger line: unix time, the `--out` label, cases, runs, dollars, prompt hash.

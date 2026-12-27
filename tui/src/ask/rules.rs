@@ -233,11 +233,11 @@ impl fmt::Display for Diff {
 }
 
 /// The rules file and the accepted copy, by docs/ask.md: under XDG_CONFIG_HOME and
-/// XDG_STATE_HOME, by [`crate::store::xdg_dir`].
+/// XDG_STATE_HOME, by [`crate::store::xdg_dir`] and [`crate::store::state_root`].
 pub fn paths_from(config_home: Option<&str>, state_home: Option<&str>, home: Option<&str>) -> Option<(PathBuf, PathBuf)> {
-    use crate::store::xdg_dir;
+    use crate::store::{state_root, xdg_dir};
     let rules = xdg_dir(config_home, home, ".config")?.join("tmux-cockpit/ask-rules.json");
-    let accepted = xdg_dir(state_home, home, ".local/state")?.join("tmux-cockpit/ask-rules.accepted.json");
+    let accepted = state_root(state_home, home)?.join("ask-rules.accepted.json");
     Some((rules, accepted))
 }
 
