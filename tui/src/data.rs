@@ -3311,8 +3311,8 @@ fn layout_pane(f: &[&str], procs_t: &mut Option<Procs>) -> Option<LayoutPane> {
         _ => (Runs::Other, None, None),
     };
     let id = unsentinel(f[Field::Sess.i()]);
-    let resumes = matches!(&runs, Runs::Claude(Some(argv)) if !id.is_empty() && argv.contains(&id));
-    let other_named = !resumes && read.is_some_and(|pid| others_session(f, &pid, procs_t));
+    let resumes = matches!(&runs, Runs::Claude(Some(argv)) if argv.contains(&id));
+    let other_named = !id.is_empty() && !resumes && read.is_some_and(|pid| others_session(f, &pid, procs_t));
     let cfg = session_cfg(&id, f[Field::CfgUnseen.i()], f[Field::Cfg.i()]).map(String::from);
     let claude_session = session_runs(f[Field::Cmd.i()], f[Field::State.i()], agent, wrapped, &id).then_some(id);
     Some(LayoutPane {
