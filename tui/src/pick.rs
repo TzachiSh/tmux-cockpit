@@ -491,6 +491,7 @@ fn hints(g: &Glyphs, w: usize, copy: bool) -> Vec<(String, String)> {
 
 /// A row drawn by its caller: the row, whether it is selected, the cells it has.
 pub type RowFn<'a> = &'a dyn Fn(&Row, bool, usize) -> Line<'static>;
+type PreviewFn<'a> = &'a dyn Fn(usize, usize) -> String;
 
 /// What a caller changes about the screen without redrawing it: the floor card's
 /// title, the footer's hints, the `F1` help, each row's line, and the words for
@@ -501,6 +502,8 @@ pub struct Look<'a> {
     pub hints: Option<Vec<(String, String)>>,
     pub help: Option<Vec<(String, String)>>,
     pub row: Option<RowFn<'a>>,
+    /// The preview's text for its width and rows, in place of `Pick::preview`'s.
+    pub preview: Option<PreviewFn<'a>>,
     pub empty: Option<String>,
 }
 
@@ -544,7 +547,9 @@ pub fn render_with(f: &mut Frame, area: Rect, p: &Pick, th: &Theme, look: &Look)
         let inner = b.inner(pv);
         f.render_widget(b, pv);
         let w = (inner.width as usize).saturating_sub(1);
-        let lines = chrome::cut(th, p.preview.as_deref().unwrap_or_default(), w, inner.height as usize, value);
+        let own = look.preview.map(|t| t(w, inner.height as usize));
+        let text = own.as_deref().or(p.preview.as_deref()).unwrap_or_default();
+        let lines = chrome::cut(th, text, w, inner.height as usize, value);
         f.render_widget(Paragraph::new(lines), pad(inner));
     }
     f.render_widget(

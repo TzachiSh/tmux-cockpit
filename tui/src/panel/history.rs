@@ -2,16 +2,19 @@
 //! kept as one 0600 JSON file in [`dir`], its text as written, secrets included, by the owner's
 //! decision. docs/panel.md, "The history of written prompts", holds the format. Nothing here
 //! prints or logs an entry's text.
+use super::action::{read_small, sanitize};
 use super::app::{Run, WRITE_NOW};
 use super::envelope::{Flow, Role};
 use super::parse::Step;
-use crate::store::{create_file, euid, keep_count, own_leaf, remove_names, shown, stamped, state_root};
+use crate::store::{create_file, euid, keep_count, own_leaf, present_dir, remove_names, shown, stamped, state_root};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The entries kept when [`KEEP_OPTION`] is unset.
 const KEEP: usize = 50;
+/// The largest file read as an entry.
+const ENTRY_MAX: u64 = 1024 * 1024;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const KEEP_OPTION: &str = "@cockpit_panel_history_keep";
 
@@ -111,17 +114,94 @@ pub fn keep(dir: &Path, mut e: Value, keep: Option<&str>) -> Result<(), String> 
     pruned.map_err(|why| format!("no old history entry was removed: {why}"))
 }
 
+/// When the entry named `name` was written, in ms, and whether it is pinned: `<ms>-<pid>.json` or
+/// `<ms>-<pid>.pin.json`. `None` for any other name.
+fn named(name: &str) -> Option<(u64, bool)> {
+    let (ms, rest) = stamped(name)?;
+    let rest = rest.strip_suffix(".json")?;
+    let pid = rest.strip_suffix(".pin");
+    let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    digits(pid.unwrap_or(rest)).then_some((ms, pid.is_some()))
+}
+
+/// An entry as its file holds it, its texts cleaned as a paste is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Entry {
+    pub dir: String,
+    pub repo: Option<String>,
+    pub request: String,
+    /// Each question the panel asked, with its answer.
+    pub answers: Vec<(String, String)>,
+    pub label: String,
+    pub text: String,
+    /// Empty unless the panel wrote steps.
+    pub steps: Vec<Step>,
+}
+
+/// One file of the history: its entry, or why it cannot be read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kept {
+    pub name: String,
+    pub ms: u64,
+    pub pinned: bool,
+    pub entry: Result<Entry, String>,
+}
+
+/// Every entry in `dir`, in no order. No folder yet is no entries.
+pub fn list(dir: &Path) -> Result<Vec<Kept>, String> {
+    if !present_dir(dir, euid())? {
+        return Ok(vec![]);
+    }
+    let cannot = |e| format!("cannot read {}: {e}", shown(dir));
+    let mut all = vec![];
+    for f in std::fs::read_dir(dir).map_err(cannot)? {
+        let Ok(name) = f.map_err(cannot)?.file_name().into_string() else {
+            continue;
+        };
+        let Some((ms, pinned)) = named(&name) else { continue };
+        let entry = read_small(&dir.join(&name), ENTRY_MAX).and_then(|b| parse(&b));
+        all.push(Kept { name, ms, pinned, entry });
+    }
+    Ok(all)
+}
+
+fn parse(body: &str) -> Result<Entry, String> {
+    let v: Value = serde_json::from_str(body).map_err(|_| "not a whole JSON file")?;
+    if v["schema_version"] != 1 {
+        return Err("not a version 1 entry".into());
+    }
+    let text = |v: &Value, k: &str| v[k].as_str().map(sanitize).ok_or(format!("no {k} in it"));
+    let list = |k: &str| v[k].as_array().map(Vec::as_slice).unwrap_or_default();
+    Ok(Entry {
+        dir: text(&v, "dir")?,
+        repo: v["repo"].as_str().map(String::from),
+        request: text(&v, "request")?,
+        answers: list("answers")
+            .iter()
+            .map(|a| Ok((text(a, "question")?, text(a, "answer")?)))
+            .collect::<Result<_, String>>()?,
+        label: text(&v, "label")?,
+        text: text(&v, "text")?,
+        steps: list("steps")
+            .iter()
+            .map(|s| {
+                Ok(Step {
+                    note: text(s, "note")?,
+                    cmd: text(s, "cmd")?,
+                    lang: text(s, "lang")?,
+                })
+            })
+            .collect::<Result<_, String>>()?,
+    })
+}
+
 /// Removes the oldest entries past the newest `keep`. A pinned one, `<ms>-<pid>.pin.json`, is no
 /// name it counts or removes, and neither is `own`, the entry just written, when the clock went
 /// back. A panel that ended in the middle of a write leaves its temp file, `.<entry>.new`, text
 /// and all: one more than a day older than `own` goes too.
 fn prune(dir: &Path, keep: usize, own: &str) -> Result<(), String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", shown(dir)))?;
-    let time = |n: &str| {
-        let (ms, rest) = stamped(n)?;
-        let pid = rest.strip_suffix(".json")?;
-        (!pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).then_some(ms)
-    };
+    let time = |n: &str| named(n).and_then(|(ms, pinned)| (!pinned).then_some(ms));
     let now = time(own).unwrap_or(0);
     let left = |n: &str| n.strip_prefix('.').and_then(|n| n.strip_suffix(".new")).and_then(time);
     let all: Vec<String> = rd.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();

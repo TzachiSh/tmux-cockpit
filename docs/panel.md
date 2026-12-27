@@ -125,6 +125,26 @@ a message, a corrected text, and the prompt an Explain or an ask offers for the
 agent. It is kept once it is on screen, also when you only read it and close the
 panel. An Explain's or an ask's answer itself is not kept.
 
+**The History tile on Home** lists them. It sits before Close, whose number is
+one higher for it. Pins come first, then this project's entries, newest first,
+and `^E` adds the other projects' and takes them away. A project is a repo with
+all its worktrees. Where the pane or the entry has none, or git did not answer in
+time, it is the folder.
+
+- Letters filter: an entry stays when its request, a question, an answer, its
+  text or its project's name holds what you typed.
+- `Tab` reads the whole entry: the request, each question with your answer, and
+  the text. On a wide screen the list shows its first lines beside it.
+- `Enter` opens it as when it was written, so `i`, `s`, `x` and `c` insert, send,
+  copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
+  pane the panel was opened on, also for an entry of another project.
+- `c`, `i` and `s` on it can lose a draft you typed into Compose and did not send.
+  The first press then says so, and the same key again goes on. Another key asks
+  anew. It is the same on any result, steps or answer of the panel. A text
+  written from that very draft does not ask.
+- An entry that cannot be read is listed as `cannot be read`, in every project,
+  and says why beside the list and on `Enter`.
+
 **Secrets are kept as written.** A password or a token in your request, your
 answers or the text is in the file as it is. The panel redacts only what it sends
 to the model, never the file. The screen is not in the file.
@@ -168,8 +188,8 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `text` | the text |
 | `steps` | the steps of a steps result, or `null` |
 
-A file named `<time in ms>-<process id>.pin.json` is never deleted by the count
-and does not count.
+A file named `<time in ms>-<process id>.pin.json` is a pinned entry: the count
+never deletes it and leaves it out.
 
 The board, `prefix + w`, is in [docs/board.md](board.md). The panel's prompts and its eval
 rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the picker in
@@ -929,7 +949,7 @@ In tablet mode:
   the card's remedy, a larger window or a rotation, needs no tap.
 - **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
-  a fixed height: Home on a Claude Code pane (5 tiles) needs 21 rows, so a
+  a fixed height: Home on a Claude Code pane (6 tiles) needs 24 rows, so a
   80x24 popup gets tall tiles and a 40x20 phone in portrait does not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
@@ -948,7 +968,8 @@ In tablet mode:
     from the tablet floor, 28x12, to 120x40 for each such button (Steps, Result and Answer send and
     insert, Answer home, Compose insert as typed).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
-    the Answer armed, `?` opened or closed) is dropped. Keys are never dropped.
+    the Answer armed, the warning that an unsent draft would be lost, `?` opened
+    or closed) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
@@ -1033,7 +1054,9 @@ narrow footer drops it first. Busy, Confirm and an armed Answer leave it out.
   come, the options, Explain's log, the
   prompt for the agent, the model the call went to and why. A Confirm is kept
   as the view it was opened from, so a resumed panel never opens on a yes. An
-  armed Answer comes back unarmed. The `?` overlay is not kept.
+  armed Answer comes back unarmed. The `?` overlay is not kept. The History's
+  list and the text `Tab` reads come back on Home. An entry opened from it comes
+  back as that result or steps, and `Esc` there goes to Home, not to the list.
 - **Not while Busy.** A running `claude -p` dies with the process, so `^Z`
   then says `a call is out: esc cancels it, then ^Z hides` and changes
   nothing. Saving the request and offering to run it again on the way back
