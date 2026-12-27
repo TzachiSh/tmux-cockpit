@@ -46,7 +46,7 @@ impl About {
         !matches!(self, About::Draft(_) | About::Discard | About::SendToShell)
     }
 
-    /// Under the "too small" card no question can be read, so none has a yes. The one that `^C`
+    /// Under the "too small" card no question can be read, so none is open there. The one that `^C`
     /// asks is drawn on the card: it is the way out when nothing else works.
     pub fn on_card(&self) -> bool {
         *self == About::FormClose
@@ -80,9 +80,9 @@ impl Again {
         self.view == std::mem::discriminant(view)
     }
 
-    /// What `k` is to it. `tiny` is the "too small" card.
-    pub fn answer(self, k: KeyEvent, tiny: bool) -> Press {
-        if self.about.yes(k) && (!tiny || self.about.on_card()) {
+    /// What `k` is to it.
+    pub fn answer(self, k: KeyEvent) -> Press {
+        if self.about.yes(k) {
             Press::Yes(self.about)
         } else if self.about.spends() {
             Press::Spent
@@ -198,9 +198,8 @@ mod tests {
             }),
             ("paste", |a, _| a.paste("hi")),
             ("another key", |a, _| a.key(KeyEvent::from(KeyCode::Down))),
-            ("too small", |a, k| {
+            ("too small", |a, _| {
                 a.shrunk(true);
-                a.key(k);
                 a.shrunk(false);
             }),
             ("another view", |a, _| {

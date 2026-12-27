@@ -1162,7 +1162,12 @@ fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
     if app.again().is_some_and(|q| q.about == About::FormClose) {
         return crate::chrome::floor(f, area, th, "panel", "^C again closes and loses the template", "");
     }
-    let back = if app.esc_asks() { "only ^C closes here" } else { "esc goes back" };
+    let back = match app.view {
+        // ^C loses the conversation there, ^Z keeps it
+        View::Answer { .. } if !app.hide_taken => "^Z hides and keeps it, ^C closes",
+        _ if app.esc_asks() => "only ^C closes here",
+        _ => "esc goes back",
+    };
     crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", back);
 }
 
@@ -1424,7 +1429,7 @@ fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usi
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
     let anywhere = |on: bool| if on { vec![Hit { at: area, tap: esc }] } else { vec![] };
-    // no hits under the floor: the card hides what esc would do (arm, discard, cancel a call)
+    // no hits under the floor: the card hides what esc would do (go back, cancel a call)
     if too_small(area, app.tablet) {
         small(f, area, app, th);
         return (0, 0, vec![]);

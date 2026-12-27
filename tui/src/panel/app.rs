@@ -930,7 +930,7 @@ impl App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let close = ctrl && k.code == KeyCode::Char('c');
         let asked = self.again.take().filter(|q| q.here(&self.view));
-        let yes = match asked.map_or(Press::Free, |q| q.answer(k, self.tiny)) {
+        let yes = match asked.map_or(Press::Free, |q| q.answer(k)) {
             Press::Yes(about) => Some(about),
             Press::Spent if !close => return,
             Press::Spent | Press::Free => None,
@@ -1102,11 +1102,13 @@ impl App {
     }
 
     /// The last frame's size against the floor. The card hides the overlay, so it
-    /// closes: the card's esc must go back, not close what nobody can see.
+    /// closes: the card's esc must go back, not close what nobody can see. So does a question that
+    /// the card does not show, and it stays closed when the window grows back.
     pub fn shrunk(&mut self, tiny: bool) {
         self.tiny = tiny;
         if tiny {
             self.help = None;
+            self.again.take_if(|q| !q.about.on_card());
         }
     }
 
