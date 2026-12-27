@@ -34,7 +34,7 @@ const BILL_READ = ['@cockpit_bill', '@cockpit_bill_file', '@cockpit_bill_mod', '
 const RUN_MS = 1500
 // agent-state account-mod's exit under a nested claude, which marks nothing (#2797).
 const NESTED = 3
-// Its exit when another agent is in front in the pane, or none can be told to be (#2969).
+// Its exit when another agent is in front in the pane, or none is (#2969).
 const BEHIND = 5
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
@@ -246,18 +246,20 @@ export async function accountTurn($, e) {
   }
 }
 
-// loaded: at a main turn's end, the last loaded write a request started (load), awaited, and tried once more when it did not write the mark: here alone, never in a
-// request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0;
+// loaded: at a main turn's end, the last loaded write a request started (load), awaited, and tried
+// once more when it did not write the mark: here alone, never in a request path. Whether it wrote is told's record, which tell sets only when agent-state exits 0;
 // a pane agent-state answered as a nested claude's is not tried again (#2797). A retry that
-// fails too is said once per pane, with the restart that a pane with no loaded mark gets at its
-// next switch (fleet::switch_way). The write is forgotten after its turn end.
+// fails too is said once per pane, with the restart that a pane with no loaded mark gets at a
+// switch by hand (fleet::switch_way), until a model request writes the mark (lost). The write is forgotten after its turn end.
 async function loaded($, pane) {
   const started = loading.get(pane)
   if (started === undefined) return
   loading.delete(pane)
   if ((await started) === null) return
   if (told.get(`${pane} mod`) === 'loaded') return
-  await tell($, pane, 'mod', ['loaded'], { then: `So ${pane} restarts on its next switch.` })
+  // a mod that never learned its claude's process writes no mark again (lost)
+  const until = mine.get(pane) ? ' until a model request writes it' : ''
+  await tell($, pane, 'mod', ['loaded'], { then: `So m restarts ${pane}${until}.` })
 }
 
 // refuse: the deny for a request on `name`'s token, told to the cockpit first when `name` is an
@@ -354,12 +356,14 @@ function load($, pane) {
   loading.set(pane, tell($, pane, 'mod', ['loaded'], { quiet: true }).finally(() => writing.delete(pane)))
 }
 
-// lost: the hooks last named this claude on the pane and the pane's loaded mark is not its own
-// (#2969). A pane holds one mark, and with two claudes in one shell a prompt in the other one drops
-// it. A claude the hooks did not name leaves the mark alone, so two never write in turns.
+// lost: the hooks last named this claude on the pane, or name none, and the pane's loaded mark is
+// not its own (#2969). A pane holds one mark, and with two claudes in one shell a prompt in the
+// other one drops it, and so does that one's end, which leaves no name. A claude beside the one the
+// hooks named leaves the mark alone, so two never write in turns.
 function lost(pane, { mark, claude }) {
   const pid = mine.get(pane)
-  return Boolean(pid) && claude.startsWith(`${pid}:`) && !mark.startsWith(`loaded ${pid}:`)
+  if (!pid || mark.startsWith(`loaded ${pid}:`)) return false
+  return claude === '' || claude.startsWith(`${pid}:`)
 }
 
 // The pane's bill, `{ name, file }`, name '' for none, with its mod mark and the claude its hooks
@@ -381,7 +385,7 @@ async function engine($, e, next) {
   // mark only when the write, bounded at RUN_MS, ends while the model answers that first request.
   // It is quiet, and an agent-state that fails holds up no request. Every engine request
   // counts, count_tokens and an unbilled pane's too: a pane on its login needs the mark, or its
-  // first switch restarts it.
+  // first switch by hand restarts it.
   if (pane && !fetched.has(pane)) {
     fetched.add(pane)
     load($, pane)
