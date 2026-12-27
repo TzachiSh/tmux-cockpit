@@ -64,6 +64,7 @@ fn panel(args: &[String]) {
     a.tablet = tablet;
     a.history = Some(cockpit_tui::panel::history::dir().ok_or_else(|| "no absolute XDG_STATE_HOME or HOME".into()));
     a.termux = cockpit_tui::panel::is_termux();
+    a.click = std::env::var_os("COCKPIT_PANEL_CLICK").is_some_and(|v| v == "1");
     // other panes' hidden panels the wrapper dropped: their panes are gone
     if let Ok(gone) = std::env::var("COCKPIT_PANEL_DROPPED") {
         // counted, not named: a gone pane has no label, and its id tells a person nothing (#1407)

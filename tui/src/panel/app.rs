@@ -41,9 +41,6 @@ pub const MAX_DRAFT: usize = 8000;
 pub const PREFILL_MAX: usize = 2000;
 /// Past this the Compose head counts the draft against MAX_DRAFT.
 pub const DRAFT_COUNT: usize = 6000;
-/// tmux 3.8 drops, silently, an OSC 52 whose base64 tops `input-buffer-size`
-/// (1 MiB): 786,000 bytes landed, 786,432 did not. Kept under it.
-pub const COPY_MAX: usize = 768_000;
 /// Termux is said to cut an OSC string near 8 KB (unconfirmed): warned, not refused.
 pub const COPY_TERMUX: usize = 6_000;
 /// A tap this soon after the view changed is the second half of a double tap.
@@ -435,8 +432,11 @@ pub struct App {
     pub size: Option<(u16, u16)>,
     /// Tablet presentation: mouse capture, tall tiles, tap buttons.
     pub tablet: bool,
-    /// Text for the event loop to put on the clipboard (OSC 52).
+    /// Text for the event loop to copy.
     pub copy: Option<String>,
+    /// A click on the footer's copy hint presses it, outside tablet mode too: set where a drag
+    /// selects nothing anyway (`COCKPIT_PANEL_CLICK`, #3012).
+    pub click: bool,
     /// Under Termux, whose OSC limit is lower: see [`COPY_TERMUX`].
     pub termux: bool,
     /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
@@ -544,6 +544,7 @@ impl App {
             size: None,
             tablet: false,
             copy: None,
+            click: false,
             termux: false,
             seen: None,
             seen_at: 0,
@@ -912,6 +913,11 @@ impl App {
         self.changes.as_ref().filter(|_| explain)?.shown()
     }
 
+    /// Whether the panel takes the mouse.
+    pub fn mouse(&self) -> bool {
+        self.tablet || self.click
+    }
+
     /// The wheel is Up and Down, except in a text box, where those keys move the
     /// cursor (Compose) or do nothing: a scroll is never read as an edit.
     pub fn wheel(&mut self, up: bool) {
@@ -921,25 +927,25 @@ impl App {
         self.key(KeyEvent::from(if up { KeyCode::Up } else { KeyCode::Down }));
     }
 
-    /// Queues `text` for the clipboard; the event loop writes it and says so.
+    /// Queues `text` for the event loop, which copies it and says so.
     /// Cleaned like a paste: an ESC copied out would be a keystroke wherever it lands.
     fn copy_out(&mut self, text: &str) {
         let text = sanitize(text);
-        let n = text.chars().count();
         if text.is_empty() {
             return self.say(Level::Info, "nothing to copy here");
         }
-        if text.len() > COPY_MAX {
-            return self.say(Level::Warn, format!("too long to copy: {n} chars"));
-        }
-        // the terminal never answers an OSC 52: sent is all that is known
-        let sent = format!("sent {n} chars to the clipboard (needs tmux set-clipboard on)");
-        if self.termux && text.len() > COPY_TERMUX {
-            self.say(Level::Warn, format!("{sent}; Termux may cut it near 8 KB"));
-        } else {
-            self.say(Level::Info, sent);
-        }
         self.copy = Some(text);
+    }
+
+    /// What became of the text `x` queued.
+    pub fn copied(&mut self, text: &str, how: Result<String, String>) {
+        match how {
+            Err(why) => self.say(Level::Warn, why),
+            Ok(note) if self.termux && text.len() > COPY_TERMUX => {
+                self.say(Level::Warn, format!("{note}; Termux may cut it near 8 KB"));
+            }
+            Ok(note) => self.say(Level::Info, note),
+        }
     }
 
     /// A note belongs to the view it was said on: a move to another view
