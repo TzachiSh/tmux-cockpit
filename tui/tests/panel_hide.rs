@@ -247,3 +247,38 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
         assert!(read(&j).is_err(), "{at}");
     }
 }
+
+/// #2979: ^C on an Explain's answer, in its empty follow-up box or a draft made from it too, keeps the conversation, and
+/// the text beside it can be read. Esc until Home drops it, and then
+/// nothing but such a draft is kept.
+#[test]
+fn an_answer_is_kept_when_the_panel_ends() {
+    for typed in ["", "f", "c"] {
+        let mut a = app("bash");
+        key(&mut a, KeyCode::Char('3'));
+        key(&mut a, KeyCode::Char('1'));
+        a.reply(Ok("All fine here.".into()));
+        assert!(matches!(a.view, View::Answer { .. }), "{:?}", a.view);
+        typ(&mut a, typed);
+        ctrl(&mut a, 'c');
+        let (body, text) = draft_keep(&a).expect("kept");
+        assert!(a.quit && text.contains("Claude:\nAll fine here."), "{text}");
+        let mut body = body.unwrap();
+        body["saved"] = serde_json::json!(NOW);
+        let d = dir("answer");
+        write_hidden(&d.join("act"), &format!("cockpit-panel-state 2\n{body}\n")).unwrap();
+        let mut b = app("bash");
+        b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
+        assert_eq!(draft_keep(&b).unwrap().1, text);
+        if typed == "c" {
+            key(&mut b, KeyCode::Esc);
+        } else {
+            assert!(note(&b).unwrap().contains("esc until Home drops"));
+        }
+        assert!(matches!(b.view, View::Answer { .. }), "{:?}", b.view);
+        key(&mut b, KeyCode::Esc);
+        key(&mut b, KeyCode::Esc);
+        assert_eq!(b.view, View::Home { sel: 0 });
+        assert!(typed == "c" || draft_keep(&b).is_none());
+    }
+}

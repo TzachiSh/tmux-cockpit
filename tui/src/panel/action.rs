@@ -282,6 +282,8 @@ pub struct Hidden {
     pub run: Option<Run>,
     /// The template being made, which [`View::Form`] shows (#2970).
     pub form: Option<Form>,
+    /// The answer a draft was made from (#2979).
+    pub compose_back: Option<View>,
 }
 
 /// The text of a hidden panel's state file, saved at `now` (unix seconds), or
@@ -316,6 +318,10 @@ fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> O
     if a.draft_is_asked() {
         j["asked"] = json!(true);
     }
+    // the answer a draft was made from, which Esc goes back to
+    if let (View::Compose, Some(b)) = (view, &a.compose_back) {
+        j["compose_back"] = view_out(b)?;
+    }
     if *view == View::Form {
         j["form"] = a.form.as_ref()?.state();
     }
@@ -329,9 +335,9 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.back", path.display())), body)
 }
 
-/// #2900: the text the person typed that a panel leaving with no action keeps: a one-line box's
-/// text, a template form with something unsaved (#2970), then a draft no write or fix has had back
-/// ([`App::unsent_draft`]), a blank line between.
+/// #2900: what a panel leaving with no action keeps, as text: a one-line box's text, a template
+/// form with something unsaved (#2970), a draft no write or fix has had back
+/// ([`App::unsent_draft`]), then a conversation with an answer in it (#2979), a blank line between.
 pub fn keep_text(a: &App) -> Option<String> {
     let boxed = match typed_box(a) {
         Some(View::Input { text, .. }) => text.as_str(),
@@ -339,12 +345,38 @@ pub fn keep_text(a: &App) -> Option<String> {
     };
     let draft = if a.unsent_draft() { a.draft.as_str() } else { "" };
     let form = unsaved_form(a).map(|f| f.plain()).unwrap_or_default();
-    let t = [boxed, &form, draft]
+    let talk = answered(a).and(a.run.as_ref()).map(conversation).unwrap_or_default();
+    let t = [boxed, &form, draft, &talk]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
     (!t.is_empty()).then_some(t)
+}
+
+/// The answer or the question on screen, or under a box, a confirm, a draft made from it or a call
+/// that went out from it, of a conversation that has an answer already (#2979).
+fn answered(a: &App) -> Option<&View> {
+    if !a.explain_answered() {
+        return None;
+    }
+    let mut v = &a.view;
+    loop {
+        v = match v {
+            View::Answer { .. } | View::Question { .. } => return Some(v),
+            View::Busy | View::Error { .. } => a.busy_back.as_ref().filter(|b| !matches!(b, View::Busy | View::Error { .. }))?,
+            View::Compose => a.compose_back.as_ref().filter(|b| **b != View::Compose)?,
+            View::Input { back, .. } | View::Confirm { back, .. } | View::Refused { back, .. } => back,
+            _ => return None,
+        }
+    }
+}
+
+/// The conversation to read, for a tmux buffer.
+fn conversation(r: &Run) -> String {
+    let said = |(you, t): &(bool, String)| format!("{}:\n{t}", if *you { "You" } else { "Claude" });
+    let ready = r.ready.iter().map(|t| format!("The prompt for the agent:\n{t}"));
+    r.log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n")
 }
 
 fn unsaved_form(a: &App) -> Option<&Form> {
@@ -361,7 +393,7 @@ fn typed_box(a: &App) -> Option<&View> {
     matches!(v, View::Input { text, .. } if !text.trim().is_empty()).then_some(v)
 }
 
-/// #2900: what such a panel keeps. The hidden panel's body on that box, on the form or on Compose, each
+/// #2900: what such a panel keeps. The hidden panel's body on that box, on the form, on the answer or on Compose, each
 /// box's cursor at its end so ^U empties it, for the pane's hidden slot, none when another panel holds the
 /// slot; and [`keep_text`] beside it, which the wrapper puts in a tmux buffer when the slot
 /// refuses.
@@ -375,7 +407,8 @@ pub fn draft_keep(a: &App) -> Option<(Option<Value>, String)> {
             back: back.clone(),
         },
         _ if unsaved_form(a).is_some() => View::Form,
-        _ => View::Compose,
+        _ if a.view == View::Compose => View::Compose,
+        _ => answered(a).cloned().unwrap_or(View::Compose),
     };
     let run = a.run.clone().map(|mut r| {
         super::app::drop_pending_in(&mut r, a.busy_back.as_ref());
@@ -890,6 +923,13 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         Value::Null => None,
         v => Some(run_in(v)?),
     };
+    let compose_back = match o.0.remove("compose_back") {
+        None => None,
+        Some(v) => match (view_in(v, true)?, &view, &run) {
+            (b @ View::Answer { .. }, View::Compose, Some(_)) => Some(b),
+            _ => return Err("a draft made from no answer".into()),
+        },
+    };
     let form = match &view {
         View::Form => Some(Form::restore(o.take("form")?).map_err(|e| format!("its template: {e}"))?),
         _ => None,
@@ -928,5 +968,6 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         asked,
         run,
         form,
+        compose_back,
     })
 }

@@ -392,7 +392,7 @@ pub struct App {
     pub sent_basket: Option<String>,
     /// Where esc in Compose goes when an ask's `c` opened it (#365, owner's D3):
     /// the answer, its thread kept. A write or a fix from there ends it.
-    compose_back: Option<View>,
+    pub compose_back: Option<View>,
     /// The draft a write or a fix last had back (#2900): a draft that differs is the person's
     /// unsent text, which a panel leaving with no action keeps.
     draft_asked: String,
@@ -674,6 +674,7 @@ impl App {
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.busy_back, self.run) = (h.view, h.busy_back, h.run);
         self.form = h.form;
+        self.compose_back = h.compose_back;
         if let Some(f) = &mut self.form {
             f.tablet = self.tablet;
         }
@@ -689,6 +690,9 @@ impl App {
         let mut back = "back where you left it".to_string();
         if self.form.as_ref().is_some_and(Form::unsaved) {
             back.push_str(": a template not saved yet; esc until the history shows drops it");
+        }
+        if matches!(self.view, View::Answer { .. }) || matches!(self.view, View::Question { .. }) && self.explain_answered() {
+            back.push_str("; esc until Home drops this conversation");
         }
         let moved = now != self.cap.cmd;
         if moved {
@@ -1548,6 +1552,11 @@ impl App {
         self.out = out;
         self.compose_back = None;
         self.view = View::Compose;
+    }
+
+    /// The conversation has an answer in it, a paid call that is nowhere else (#2979).
+    pub fn explain_answered(&self) -> bool {
+        self.run.as_ref().is_some_and(|r| r.log.iter().any(|(you, _)| !you))
     }
 
     /// The run's answer can become a draft for the agent: an ask's (#365) or an

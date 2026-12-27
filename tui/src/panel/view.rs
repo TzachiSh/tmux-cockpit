@@ -1159,12 +1159,7 @@ fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
 fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
-    let back = match app.view {
-        // ^C loses the conversation there, ^Z keeps it
-        View::Answer { .. } if !app.hide_taken => "^Z hides and keeps it, ^C closes",
-        _ if app.esc_asks() => "only ^C closes here",
-        _ => "esc goes back",
-    };
+    let back = if app.esc_asks() { "only ^C closes here" } else { "esc goes back" };
     crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", back);
 }
 

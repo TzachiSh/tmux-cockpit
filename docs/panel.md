@@ -63,9 +63,8 @@ file and the answer to a private temp file for the paste.
   once its pane is gone.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
-  first, on an Explain's answer and a changed template form, it does nothing. On
-  the answer the card says `^Z hides and keeps it, ^C closes`, and on the form
-  `only ^C closes here`.
+  first, on an Explain's answer and a changed template form, it does nothing and the
+  card says `only ^C closes here`.
 - Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
   on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
   a row or a window that got too small ends the question, and the key then asks anew.
@@ -931,11 +930,10 @@ card like any other start, and `esc` closes it from Home. Below the floor the
 panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
 they do on the view under the card (Compose keeps its draft, only Home closes).
-No question can be read there, so none is asked or answered: on an Answer the card
-says `^Z hides and keeps it, ^C closes`, or `only ^C closes here` when a panel is already
-hidden on the pane, as it does on a changed template form. A question that was open ends
+No question can be read there, so none is asked or answered: on an Answer and a
+changed template form the card says `only ^C closes here`. A question that was open ends
 when the window gets too small. `^C` quits and
-keeps what was typed (#2900). Any other key, `q` typed into a box and a
+keeps what was typed (#2900) and an Answer. Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
 
 At 40x12 (a phone in portrait), Steps:
@@ -1138,11 +1136,15 @@ question open leave it out.
 - **Typed text is kept without ^Z (#2900).** Esc at Home, q, ^C, the popup
   closed or killed from outside, and a terminal that hangs up all keep, as ^Z
   does, a draft no write or fix has had back, the text of a one-line box
-  (an ask's question, an other answer, a correction), and a changed template form. A call that failed, timed
+  (an ask's question, an other answer, a correction), and a changed template form.
+  A conversation with an answer in it is kept too (#2979), as each answer was a paid
+  call: the next panel opens on the answer, or on the question that came after it, and
+  `Esc` until Home drops it. A draft that `c` made from an answer comes back with that
+  answer behind it, where `Esc` goes. A call that failed, timed
   out or was cancelled leaves its draft kept. The wrapper says
   `cockpit: draft kept · prefix f on api:0 · ^U Esc drops`, and the next
   `prefix f` on the pane brings it back, the cursor at its end. For a form it says
-  `template kept` and `Esc Esc drops`. To drop a draft, ^U
+  `template kept` and `Esc Esc drops`, and for an answer `conversation kept` and `Esc until Home drops`. To drop a draft, ^U
   empties it, and the panel then closes with nothing kept. The file holds the
   text as typed, 0600 in the hidden panels' 0700 folder, and goes a day after
   it was written, as a ^Z state does.
