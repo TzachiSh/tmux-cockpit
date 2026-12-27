@@ -4,29 +4,35 @@
 //! line, and its `y` comes back here with the [`fnv`] of what the question said: the kill goes only
 //! while that still holds, and asks again when it does not. The target is the id the menu was
 //! opened on, whatever the client shows by then.
+//!
+//! #3011: `kill-menu close` is the `[x]` on a pane's border. It asks the same question, but for a
+//! floating pane with an idle shell ([`data::programs`]), which it kills at once.
 use crate::board::SHOWN_AFTER;
 use crate::data::{self, sessions};
 use crate::panel::prompts::fnv;
 use crate::pick;
 use std::sync::mpsc;
 
-const USAGE: &str = "cockpit-tui: kill-menu: usage: cockpit-tui kill-menu pane %N|session $N <client> [<seen>]";
+const USAGE: &str = "cockpit-tui: kill-menu: usage: cockpit-tui kill-menu pane %N|session $N <client> [<seen>] | close %N <client>";
 const YN: &str = " (y/n)";
 /// The fewest cells a long session name is cut to, so the agents after it keep their room.
 const NAME_MIN: usize = 8;
 
 /// What a kill would end now.
 struct Ask {
-    /// The question before the session's name, the name, and the rest of it.
+    /// The question before the name, the name, and the rest of it: the session's name, or the
+    /// pane's programs that are no agents.
     head: String,
     name: String,
     tail: String,
     /// What the yes is about: the kill goes only while this is the same.
     seen: String,
+    /// A floating pane with an idle shell, which a click on its `[x]` ends with no question.
+    idle: bool,
 }
 
 /// The question on one status line of `w` cells: a long name is cut first, then the end, so the
-/// count of the agents stays.
+/// agents stay.
 fn fitted(a: &Ask, again: bool, w: usize) -> String {
     use unicode_width::UnicodeWidthStr;
     let g = crate::theme::Theme::load().g;
@@ -44,10 +50,13 @@ fn literal(s: &str) -> String {
 /// The question about `id`, `None` when it is gone, or why tmux could not say.
 fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
     if pane {
-        const F: &str = "#{window_panes} #{pane_index} #{window_index} #{pane_current_command}";
-        let l = data::tmux_said(&["display-message", "-p", "-t", id, F]).map_err(|e| e.to_string())?;
-        let f: Vec<&str> = l.trim_end_matches('\n').splitn(4, ' ').collect();
-        let &[panes, pane, win, cmd] = &f[..] else {
+        let f = format!(
+            "#{{window_panes}} #{{pane_index}} #{{window_index}} #{{pane_floating_flag}} {} #{{pane_current_command}}",
+            data::PANE_PID
+        );
+        let l = data::tmux_said(&["display-message", "-p", "-t", id, &f]).map_err(|e| e.to_string())?;
+        let f: Vec<&str> = l.trim_end_matches('\n').splitn(6, ' ').collect();
+        let &[panes, pane, win, floating, pid, cmd] = &f[..] else {
             return Err("tmux gave no whole answer about the pane".into());
         };
         // a pane that is gone gives a line whose fields are empty
@@ -55,19 +64,30 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
             return Ok(None);
         }
         let (front, words) = crate::board::kill_words(id, cmd);
-        let front = front
-            .map(|n| format!(" {} {n}", crate::theme::Theme::load().g.dot))
-            .unwrap_or_default();
-        let head = match panes {
-            "1" => format!("Close window {win}{front}"),
-            _ => format!("Kill pane {pane}{front}"),
+        // a tree that cannot be read names no program and is never idle, so the question comes
+        let (programs, idle) = data::programs(pid).unwrap_or_default();
+        let idle = idle && floating == "1" && front.is_none() && words == "?";
+        let mut head = match panes {
+            "1" => format!("Close window {win}"),
+            _ => format!("Kill pane {pane}"),
         };
-        let seen = format!("{head}{words}");
+        if front.is_some() || !programs.is_empty() {
+            head += &format!(" {} ", crate::theme::Theme::load().g.dot);
+        }
+        if let Some(n) = &front {
+            head += n;
+            if !programs.is_empty() {
+                head += ", ";
+            }
+        }
+        let name = programs.join(", ");
+        let seen = format!("{head}{name}{words}");
         return Ok(Some(Ask {
             head,
-            name: String::new(),
+            name,
             tail: words,
             seen,
+            idle,
         }));
     }
     let ask = |name: String, tail: String| Ask {
@@ -75,6 +95,7 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
         name,
         seen: tail.clone(),
         tail,
+        idle: false,
     };
     let Ok(all) = sessions::fetch() else {
         return Ok(Some(ask(id.into(), format!("? {}", crate::board::CANNOT_TELL))));
@@ -99,7 +120,9 @@ fn width(client: &str) -> Result<usize, String> {
 
 /// Exit 0 when it asked, killed, or said why not on the client; 2 for a bad argument.
 pub fn main(args: &[String]) -> i32 {
+    let close = matches!(args, [w, ..] if w == "close");
     let (pane, id, client, seen) = match args {
+        [_, id, client] if close && crate::board::is_pane_id(id) => (true, id, client, None),
         [w, id, client, seen @ ..] if w == "pane" && crate::board::is_pane_id(id) && seen.len() < 2 => (true, id, client, seen.first()),
         [w, id, client, seen @ ..] if w == "session" && sessions::is_sid(id) && seen.len() < 2 => (false, id, client, seen.first()),
         _ => {
@@ -134,7 +157,7 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     let now = format!("{:016x}", fnv(&ask.seen));
-    if seen == Some(&now) {
+    if seen == Some(&now) || (close && ask.idle) {
         let verb = if pane { "kill-pane" } else { "kill-session" };
         if let Err(why) = data::tmux_write_said(&[verb, "-t", id]) {
             let said = why.named_as(&format!("the kill of the {what}"), |e| format!("the {what} was not killed: {e}"));
