@@ -62,7 +62,7 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
             return Err("tmux gave no whole answer about the pane".into());
         };
         // a pane that is gone gives a line whose fields are empty
-        if panes.is_empty() {
+        if pane.is_empty() {
             return Ok(None);
         }
         let (front, words) = crate::board::kill_words(id, cmd);
