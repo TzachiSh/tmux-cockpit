@@ -3982,7 +3982,7 @@ is "#2673: a hand switch restarts no pane whose draft mark reads 1 and says how 
 # #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
 # SessionEnd ran. 7:7 is no process of the pane, whose own claude never wrote a mark.
 is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: its draft mark is from another claude than the one it runs, so nobody can tell whether it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: its draft mark or its state is from another claude than the one in front, so nobody can tell whether it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
     "$(asw_hand '0 7:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first

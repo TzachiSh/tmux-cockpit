@@ -4016,7 +4016,7 @@ pub enum Draft {
     /// unset, as from a claude without the account mod, or a value that is neither `0` nor `1`
     /// and a claude: nobody can tell
     Unknown,
-    /// `0` for another claude than the one the pane runs, one its claude outlived
+    /// `0`, and the mark or the hooks name another claude than the one in front
     Other,
 }
 
@@ -4101,7 +4101,7 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 }
 
 /// #2673: one tmux call that runs `args` on `pane` only while its [`DRAFT`] reads `0` for `claude`,
-/// the one the caller read as in front (#2983), and its `@panestate` reads `state`, all read in the
+/// the one the caller read as in front (#2983), its `@cockpit_claude_pid` names that one, and its `@panestate` reads `state`, all read in the
 /// same call. With `state` `None`, for auto mode and a hand restart without a yes to the
 /// background, the turn is over: `done` or `error`. A hand restart with a yes to the background
 /// passes the `@panestate` the switch read before its login check, as a person may restart a
@@ -4130,7 +4130,7 @@ pub(crate) fn when_no_draft(pane: &str, args: &[String], claude: &str, state: Op
     };
     let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
     let mine = match agents::split_key(claude) {
-        Some(_) => format!("#{{==:#{{{DRAFT}}},0 {claude}}}"),
+        Some(_) => format!("#{{&&:#{{==:#{{@cockpit_claude_pid}},{claude}}},#{{==:#{{{DRAFT}}},0 {claude}}}}}"),
         None => "0".to_string(),
     };
     let over = match state {
@@ -4750,7 +4750,7 @@ mod tests {
             "-F",
             "-t",
             "%5",
-            "#{?#{&&:#{==:#{@cockpit_draft},0 7:9},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
+            "#{?#{&&:#{&&:#{==:#{@cockpit_claude_pid},7:9},#{==:#{@cockpit_draft},0 7:9}},#{m/r:^(done|error)$,#{@panestate}}},1,0}",
             "'respawn-pane' '-k' '-t' '%5' '-c' '/w/a##b'\\''c;' 'run it' ; 'set-option' '-pqu' '-t' '%5' '@cockpit_draft'",
             "display-message -p -l cockpit-draft-left",
         ]

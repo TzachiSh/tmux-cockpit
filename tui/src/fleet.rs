@@ -1735,9 +1735,10 @@ fn spent_claude(read: Option<&str>) -> Option<String> {
 /// #2673: `pane`'s draft mark ([`DRAFT`](crate::data::DRAFT)), the claude it is held against, its
 /// `@panestate` and its `@cockpit_claude_pid`, joined by `\x1f`, for [`draft_fields`]. The claude is
 /// the one in front, by the process tree ([`claude_proc`](crate::data::claude_proc)): one killed in
-/// the same shell leaves its mark and its name in the option behind, which agree (#2983). Where the
-/// tree names none, as for one that runs under another process name (`exec -a claude`), it is the
-/// option's.
+/// the same shell leaves its mark and its name in the option behind, which agree (#2983). It is
+/// empty when the hooks last named another one, as `@panestate` is that one's: the claude in front
+/// may be in a turn it began before, whatever its own mark says. Where the tree names none, as for
+/// one that runs under another process name (`exec -a claude`), it is the option's.
 fn draft_read(pane: &str) -> Option<String> {
     let read = format!(
         "#{{pane_pid}}\u{1f}#{{{}}}\u{1f}#{{@panestate}}\u{1f}#{{@cockpit_claude_pid}}",
@@ -1747,8 +1748,11 @@ fn draft_read(pane: &str) -> Option<String> {
     let [pid, mark, state, named] = said.trim_end_matches('\n').split('\u{1f}').collect::<Vec<_>>()[..] else {
         return None;
     };
-    let front = crate::data::claude_proc(pid, named).unwrap_or_else(|_| named.to_string());
-    Some(format!("{mark}\u{1f}{front}\u{1f}{state}\u{1f}{named}"))
+    let held = match crate::data::claude_proc(pid, named) {
+        Ok(front) if front != named => "",
+        _ => named,
+    };
+    Some(format!("{mark}\u{1f}{held}\u{1f}{state}\u{1f}{named}"))
 }
 
 /// #2838: the claude `pane`'s `@cockpit_claude_pid` names, from one [`draft_read`], or `None` when
@@ -1776,14 +1780,15 @@ const NO_DRAFT_WORD: &str = "tmux did not say whether it holds unsent or queued 
 /// whose claude is `claude`, as [`draft_of`](crate::data::draft_of) reads them. None for a `0` of
 /// its claude. A `1` is unsent or queued text. None is a claude without the account mod's draft
 /// mark, where nobody can tell (the owner ruled on 2026-12-24 that auto mode leaves such a pane,
-/// and `m` asks). A `0` of another claude is a mark its claude outlived.
+/// and `m` asks). A `0` with another claude than
+/// the one in front, in the mark or as the one the hooks named, tells nothing of that one.
 fn unsent_why(mark: &str, claude: &str) -> Option<String> {
     use crate::data::Draft;
     let nobody = "so nobody can tell whether it holds unsent or queued text";
     Some(match crate::data::draft_of(mark, claude) {
         Draft::Empty => return None,
         Draft::Typed => "it holds unsent or queued text".to_string(),
-        Draft::Other => format!("its draft mark is from another claude than the one it runs, {nobody}"),
+        Draft::Other => format!("its draft mark or its state is from another claude than the one in front, {nobody}"),
         Draft::Unknown if mark.is_empty() => format!("its claude has no draft mark from the account mod, {nobody}"),
         Draft::Unknown => format!("its draft mark reads {mark:?}, not 0 or 1 and a claude"),
     })
