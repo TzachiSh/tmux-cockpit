@@ -1042,10 +1042,11 @@ In tablet mode:
   every pointer move is a wakeup and a redraw each. Every exit path writes
   `?1006l ?1015l ?1003l ?1002l ?1000l`: `q`, `esc`, `^C`, an action, SIGHUP and
   SIGTERM (through the loop's restore), the panic hook (`restore()`), a failed
-  `init()`, and the hangup watch before its `_exit`. These are set-mode sequences, not queries: the terminal answers
-  nothing, so crossterm #1104 (a wedged parser on an unknown report) cannot
-  trigger. tmux 3.8 asks the outer terminal for the mouse whenever the popup
-  does, with `mouse` on or off, and hands the popup popup-relative coordinates.
+  `init()`, and the hangup watch before its `_exit`. These are set-mode sequences,
+  not queries: the terminal answers nothing, so crossterm #1104 (a wedged parser
+  on an unknown report) cannot trigger. tmux 3.8 asks the outer terminal for the
+  mouse whenever the popup does, with `mouse` on or off, and hands the popup
+  popup-relative coordinates.
 - **A tap is a bare left press.** The release, drags, the right button, motion,
   and a press with Shift, Ctrl or Alt held (a click meant for the terminal) do
   nothing, so a press and its release are one action. The wheel is
