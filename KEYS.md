@@ -74,6 +74,7 @@ Taps on the bar act on release.
 | tap the path on the border | browse the pane's working directory (`↵` views a file, `alt-e` edits it, `alt-a` adds it to the pane's prompt basket) |
 | tap the branch on the border | the branch popup |
 | tap `[z]` / `[u]` (split windows) | zoom / unzoom the pane |
+| tap `[x]` (floating panes) | close the pane: an idle shell at once, else after a confirm |
 | tap a window tab | that window |
 | tap `‹` / `›` (touch) | previous / next window |
 | `Ctrl`+double-click a line | path picker for the paths on that line |
