@@ -302,8 +302,9 @@ pub struct Screen {
     want: Option<usize>,
     /// the line selection, if any (#365)
     pub sel: Option<Sel>,
-    /// the button is down since a press on a line: a drag moves the selection's end
-    held: bool,
+    /// while the button is down since a press on a line, the row it was last on: a drag to
+    /// another row moves the selection's end
+    held: Option<usize>,
     /// the launcher routes `ask <a> <b>` (`COCKPIT_VIEW_ASK=1`); without it `?`
     /// says so and stays, rather than close on a line nothing reads
     pub can_ask: bool,
@@ -331,7 +332,7 @@ impl Screen {
             note: None,
             want: None,
             sel: None,
-            held: false,
+            held: None,
             can_ask: false,
             can_add: false,
         }
@@ -452,14 +453,14 @@ impl Screen {
         };
     }
 
-    /// The source line of the body row at screen row `y`, if one is there.
-    fn line_at(&self, y: u16, area: Rect) -> Option<usize> {
+    /// The row of the file, in `rows`, at screen row `y`, if one is there.
+    fn row_at(&self, y: u16, area: Rect) -> Option<usize> {
         let first = area.y + 1;
         let k = usize::from(y.checked_sub(first)?);
         if k >= body_rows(area) {
             return None;
         }
-        self.rows.get(self.top + k).map(|r| r.line)
+        Some(self.top + k).filter(|r| *r < self.rows.len())
     }
 
     pub fn rows(&self) -> &[Row] {
@@ -669,15 +670,16 @@ impl Screen {
         let room = body_rows(area);
         let left = MouseEventKind::Down(crossterm::event::MouseButton::Left);
         // a drag let go outside the popup or the pane sends no release: the next press ends it too
-        self.held &= m.kind != left;
+        self.held = self.held.filter(|_| m.kind != left);
         match m.kind {
             MouseEventKind::ScrollUp => self.top = self.top.saturating_sub(WHEEL),
             MouseEventKind::ScrollDown => self.top = (self.top + WHEEL).min(self.bottom(room)),
             k if k == left && m.row + 1 == area.y + area.height => return self.tap_footer(m.column, area),
             k if k == left => {
-                let Some(l) = self.line_at(m.row, area) else { return Out::Stay };
+                let Some(row) = self.row_at(m.row, area) else { return Out::Stay };
+                let l = self.rows[row].line;
                 let shift = m.modifiers.contains(KeyModifiers::SHIFT);
-                self.held = !shift;
+                self.held = (!shift).then_some(row);
                 self.sel = Some(match self.sel {
                     // a shift-click, or the second press, from which a drag still moves the end
                     Some(s) if shift || s.live => Sel {
@@ -693,16 +695,17 @@ impl Screen {
                 });
             }
             MouseEventKind::Drag(crossterm::event::MouseButton::Left) => {
-                // a tap that slips along its own line stays a tap
-                if let (Some(l), Some(s)) = (self.line_at(m.row, area), self.sel.as_mut())
-                    && self.held
-                    && l != s.cursor
+                // a tap that slips along its own row stays a tap. Rows and not lines, as every row
+                // of a wrapped paragraph is of its first line
+                if let (Some(row), Some(at), Some(s)) = (self.row_at(m.row, area), self.held, self.sel.as_mut())
+                    && row != at
                 {
-                    s.cursor = l;
+                    self.held = Some(row);
+                    s.cursor = self.rows[row].line;
                     s.live = false;
                 }
             }
-            MouseEventKind::Up(crossterm::event::MouseButton::Left) => self.held = false,
+            MouseEventKind::Up(crossterm::event::MouseButton::Left) => self.held = None,
             _ => {}
         }
         Out::Stay
