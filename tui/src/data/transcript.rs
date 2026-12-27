@@ -1,6 +1,7 @@
 //! The transcript reader: `file`, `doing` and `tail`. Its output is byte-identical to the jq
 //! reader it replaced (#54). Every failure is `None`. `open_ask` reads the open
 //! AskUserQuestion whole (#1504).
+use super::TreeClaude;
 use crate::ask::model::{self, Ask};
 use crate::hook::subs::plain;
 use serde_json::Value;
@@ -67,11 +68,11 @@ fn odd(p: &[u8]) -> bool {
 
 /// The transcript of a pane's session: @cockpit_transcript (the hook's `transcript_path`),
 /// else @cockpit_session, else @cockpit_job_session (a viewer's bound job, #448), else
-/// `claude agents --json` joined on the pane's process tree, when tmux names the pane by a claude
-/// ([`claude_cmd`](super::agentid::claude_cmd)) or its tree's first agent is one
-/// ([`tree_claude`](super::tree_claude));
+/// `claude agents --json` joined on the process tree of the pane's claude
+/// ([`tree_claude`](super::tree_claude)), when the pane runs one;
 /// then [`locate`], the lookup the board shares. `cwd` is the pane's pane_current_path.
-/// `Err` says why `claude agents` gave no list (#2323).
+/// `Err` says why `claude agents` gave no list (#2323), or why it cannot tell which agent is in
+/// front (#2969).
 pub fn file(pane: &str, cwd: &str) -> Result<Option<PathBuf>, &'static str> {
     if pane.is_empty() {
         return Ok(None);
@@ -94,11 +95,15 @@ pub fn file(pane: &str, cwd: &str) -> Result<Option<PathBuf>, &'static str> {
         let Ok(pp) = pid.parse::<i64>() else {
             return Ok(None);
         };
-        // another agent's pane is on no list of claude's, so why there is none is no news there
-        if !super::agentid::claude_cmd(cmd) && super::tree_claude(pid, &mut None).is_none() {
-            return Ok(None);
-        }
-        let ours = |pid: &str| pid.parse().is_ok_and(|p| descends(p, pp));
+        let top = match super::tree_claude(pid, &mut None) {
+            TreeClaude::One(claude, _) | TreeClaude::Guess(claude) => claude.parse().unwrap_or(pp),
+            TreeClaude::CannotTell(why) => return Err(why),
+            // a claude whose process has no agent's name, as tmux may read it just before
+            TreeClaude::None if super::agentid::claude_cmd(cmd) => pp,
+            // another agent's pane is on no list of claude's, so why there is none is no news there
+            TreeClaude::None => return Ok(None),
+        };
+        let ours = |pid: &str| pid.parse().is_ok_and(|p| descends(p, top));
         match super::agents::listed()?.into_iter().find(|(pid, _)| ours(pid)) {
             Some((_, e)) => sid = e.session,
             None => return Ok(None),
