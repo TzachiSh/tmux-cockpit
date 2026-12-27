@@ -680,7 +680,8 @@ the shell, where a second can start. `x` reads the pane's process tree and names
 `and claude, stopped in its shell?` with no agent in front, and `and 2 more agents behind it:
 codex, claude?`. An agent that another agent runs is not named. When the tree cannot be read, or
 which agent is in front, the question ends with `it may hold other agents, cockpit cannot tell`,
-and `y` still kills. After `y` the board reads the tree once more. If the answer is another one it
+and `y` still kills. After `y` the board reads the tree once more. It says `checking what runs in
+the pane ...` at once, so a slow read shows that the `y` was taken. If the answer is another one it
 kills nothing and asks again, with `This changed meanwhile:` in front.
 
 A question too long for the body is never shown cut: the card says

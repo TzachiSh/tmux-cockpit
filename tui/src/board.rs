@@ -4242,7 +4242,7 @@ impl Confirm {
     }
 
     /// #2880: whether the board draws the confirm at `now`: once its question is read, or once its
-    /// read has run [`SHOWN_AFTER`]. Its keys work from the press on. A question read again stays.
+    /// read has run [`SHOWN_AFTER`]. Its keys work from the press on. One whose question is read again stays.
     pub fn shown(&self, now: Instant) -> bool {
         self.sure.is_some()
             || self
@@ -4290,9 +4290,11 @@ impl Confirm {
         }
     }
 
-    /// #2978: the yes to `x`'s question, held while read number `seq` reads it again.
-    fn again(&mut self, seq: u64) {
+    /// #2978: the yes to `x`'s question, held while read number `seq` reads it again. The confirm
+    /// says so at once, so a slow read shows that the `y` was taken.
+    fn again(&mut self, e: &Extra, seq: u64) {
         self.sure = Some(self.ask.strip_prefix(CHANGED).unwrap_or(&self.ask).to_string());
+        self.ask = checking(e);
         self.reading = Some(Reading {
             seq,
             since: Instant::now(),
@@ -5631,11 +5633,11 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 Some(Answer::Yes) if too_small(here) || !confirm_fits(body_of(here), &th.g, c) => {}
                 Some(Answer::Yes) => {
                     // #2978: a kill ends whatever runs there by now, so its question is read again
-                    if let (Some(p), true) = (&asked_of, c.verb == "kill") {
-                        let (e, p) = (extra('x').and_then(|e| e.reads), p.clone());
+                    if let (Some(p), "kill", Some(e)) = (&asked_of, c.verb, extra('x')) {
+                        let p = p.clone();
                         read_seq += 1;
-                        read_runs.push((read_seq, e));
-                        c.again(read_seq);
+                        read_runs.push((read_seq, e.reads));
+                        c.again(e, read_seq);
                         read_on_thread(read_seq, move || kill_ask(&p), read_tx.clone());
                         continue;
                     }

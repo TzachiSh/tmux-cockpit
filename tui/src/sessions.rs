@@ -404,8 +404,8 @@ impl View {
         if let Some(n) = &self.note {
             return n.clone();
         }
-        if let Mode::Armed { id, name, ends, .. } = &self.mode {
-            let Some(ends) = ends else {
+        if let Mode::Armed { id, name, ends, sure, .. } = &self.mode {
+            let Some(ends) = ends.as_ref().filter(|_| !sure) else {
                 return format!("checking what runs in {name} ...");
             };
             let what = self
