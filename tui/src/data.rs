@@ -3480,7 +3480,8 @@ pub fn behind(pane_pid: &str, shown: bool, procs_t: &mut Option<Procs>) -> Resul
 /// nothing at all: a shell started with options alone, so by no script or command, that has no
 /// child and sleeps, as at its prompt. Its children come from the kernel's own list, which names
 /// another user's process too, as sudo's, where /proc hides it from the tree and from `ps`
-/// (`hidepid=2`). `Err` when the tree cannot be read. Without /proc no shell is known to be idle.
+/// (`hidepid=2`), and the tree, read before it, must show nothing under the shell either. `Err`
+/// when the tree cannot be read. Without a /proc that lists children no shell is known to be idle.
 pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
     if pane_pid == DEAD {
         return Ok((vec![], true));
@@ -3511,8 +3512,9 @@ pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
         let mut words = c.strip_suffix(b"\0").unwrap_or(&c).split(|b| *b == 0);
         words.next().is_some_and(|w| !w.is_empty()) && words.all(|w| matches!(w.first(), Some(b'-' | b'+')))
     });
-    let idle = shell && alone && waits && options;
-    if names.is_empty() && agents.is_empty() && !idle {
+    let nothing = names.is_empty() && agents.is_empty();
+    let idle = shell && nothing && alone && waits && options;
+    if nothing && !idle {
         names.push(crate::pick::clean(own));
     }
     Ok((names, idle))

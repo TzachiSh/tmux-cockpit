@@ -398,9 +398,9 @@ its shell, running or stopped, or the program that the pane was started with.
 
 The `[x]` on a pane's border asks the same question (#3011). It closes a floating pane at once when
 its program has ended, or when it holds an idle shell: one started with options alone, that runs no
-job and waits. Where there is no `/proc`, as on macOS, it always asks about a shell. A shell that
-waits in a builtin of its own, as `read`, looks idle, and so does one with a command typed and not
-sent.
+job and waits. Where no `/proc` lists a process's children, as on macOS, it always asks about a
+shell. A shell that waits in a builtin of its own, as `read`, looks idle, and so does one with a
+command typed and not sent.
 
 Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
 ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are
