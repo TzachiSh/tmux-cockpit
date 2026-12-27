@@ -456,8 +456,11 @@ impl View {
         if s.attached > 0 {
             v.push("attached elsewhere".to_string());
         }
-        v.push(agent_words(s.waiting(), e));
-        v.push(plural(s.wins.len(), "window"));
+        v.push(agent_words(s.waiting_ends(), e));
+        if e.windows > 0 || e.kept == 0 {
+            v.push(plural(e.windows, "window"));
+        }
+        v.extend(kept_words(e));
         v.join(&format!(" {} ", self.g.dot))
     }
 
@@ -594,10 +597,17 @@ impl View {
     }
 }
 
+/// The windows a kill of a session leaves open, as another session has them too (#3050).
+pub fn kept_words(e: &Ends) -> Option<String> {
+    let stay = if e.kept == 1 { "stays" } else { "stay" };
+    (e.kept > 0).then(|| format!("{} {stay} open in another session", plural(e.kept, "window")))
+}
+
 /// The agents that end with a session, `waiting` of them waiting on you.
 pub fn agent_words(waiting: usize, e: &Ends) -> String {
     let mut agents = match (e.agents, waiting) {
         (0, _) if e.unsure => "no agents seen".to_string(),
+        (0, _) if e.kept > 0 => "no agent ends".to_string(),
         (0, _) => "no agents".to_string(),
         (n, 0) => plural(n, "agent"),
         (n, w) => format!("{} ({w} waiting)", plural(n, "agent")),

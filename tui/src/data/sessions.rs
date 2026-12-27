@@ -21,7 +21,7 @@ fn format() -> String {
         "#{?session_last_attached,#{session_last_attached},#{session_created}}",
         "#{window_index}",
         "#{window_active}",
-        "#{pane_id}",
+        "#{window_id}",
         super::PANE_PID,
         agent,
         "#{E:@cockpit_pstate}",
@@ -39,6 +39,9 @@ pub struct Win {
     pub idx: String,
     pub name: String,
     pub active: bool,
+    /// It is in another session too, by a session group or a link, so tmux keeps it when this
+    /// session is killed (#3050).
+    pub kept: bool,
     pub agents: usize,
     /// Agent panes waiting on you.
     pub waiting: usize,
@@ -58,12 +61,12 @@ pub struct Sess {
     /// Epoch seconds of the last attach, else of creation.
     pub last: u64,
     pub wins: Vec<Win>,
-    /// Each pane's process, as [`PANE_PID`](super::PANE_PID) gives it, and whether tmux names the
-    /// pane by an agent.
+    /// The process of each pane that ends with the session ([`Win::kept`]'s do not), as
+    /// [`PANE_PID`](super::PANE_PID) gives it, and whether tmux names the pane by an agent.
     pub panes: Vec<(String, bool)>,
 }
 
-/// #2978: the agents a kill of a session ends, off each pane's process tree.
+/// #2978: the agents a kill of a session ends, off each pane's process tree, and its windows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ends {
     pub agents: usize,
@@ -72,6 +75,9 @@ pub struct Ends {
     pub background: usize,
     /// A pane's tree or the listing could not be read, so there may be more.
     pub unsure: bool,
+    /// The windows that end, and the ones tmux keeps ([`Win::kept`], #3050).
+    pub windows: usize,
+    pub kept: usize,
 }
 
 /// [`Ends`] of session `id`, off a fresh listing. It forks tmux and reads each tree, so no key
@@ -88,7 +94,13 @@ pub fn ends(id: &str) -> Ends {
 
 /// [`Ends`] of a session just listed.
 pub fn ends_of(s: &Sess) -> Ends {
-    let (mut e, mut procs) = (Ends::default(), None);
+    let kept = s.wins.iter().filter(|w| w.kept).count();
+    let mut e = Ends {
+        windows: s.wins.len() - kept,
+        kept,
+        ..Ends::default()
+    };
+    let mut procs = None;
     for (pid, agent) in s.panes.iter().filter(|(pid, _)| pid != super::DEAD) {
         match super::behind(pid, *agent, &mut procs) {
             Ok(b) => {
@@ -123,6 +135,11 @@ impl Sess {
 
     pub fn waiting(&self) -> usize {
         self.wins.iter().map(|w| w.waiting).sum()
+    }
+
+    /// Of [`Sess::waiting`], the ones a kill of the session ends.
+    pub fn waiting_ends(&self) -> usize {
+        self.wins.iter().filter(|w| !w.kept).map(|w| w.waiting).sum()
     }
 
     /// When its longest-waiting pane entered needs-input; `None` when nothing waits
@@ -161,9 +178,17 @@ pub fn is_sid(s: &str) -> bool {
 /// counted, in one line for the read ([`super::skipped_rows`], #2544).
 pub fn parse(out: &str) -> Vec<Sess> {
     let (mut v, mut skipped): (Vec<Sess>, usize) = (vec![], 0);
-    for l in out.lines() {
-        let f: Vec<&str> = l.splitn(13, US).collect();
-        let [id, att, last, widx, wact, _pane, pid, agent, st, msg, since, wname, name] = f[..] else {
+    let rows: Vec<Vec<&str>> = out.lines().map(|l| l.splitn(13, US).collect()).collect();
+    // each window, and a session it is in
+    let mut homes = std::collections::HashMap::new();
+    let mut shared = std::collections::HashSet::new();
+    for f in rows.iter().filter(|f| f.len() == 13) {
+        if *homes.entry(f[5]).or_insert(f[0]) != f[0] {
+            shared.insert(f[5]);
+        }
+    }
+    for f in &rows {
+        let [id, att, last, widx, wact, wid, pid, agent, st, msg, since, wname, name] = f[..] else {
             continue;
         };
         let (Ok(att), Ok(last)) = (att.parse(), last.parse()) else {
@@ -188,7 +213,10 @@ pub fn parse(out: &str) -> Vec<Sess> {
             }
         };
         let s = &mut v[at];
-        s.panes.push((pid.into(), agent == "1"));
+        let kept = shared.contains(wid);
+        if !kept {
+            s.panes.push((pid.into(), agent == "1"));
+        }
         let wi = match s.wins.iter().position(|w| w.idx == widx) {
             Some(i) => i,
             None => {
@@ -196,6 +224,7 @@ pub fn parse(out: &str) -> Vec<Sess> {
                     idx: widx.into(),
                     name: wname.into(),
                     active: wact == "1",
+                    kept,
                     agents: 0,
                     waiting: 0,
                     state: State::Unknown,

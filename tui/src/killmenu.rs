@@ -106,9 +106,14 @@ fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
         return Ok(None);
     };
     let e = sessions::ends_of(&s);
-    let mut a = ask(pick::clean(&s.name), format!("? {}", crate::sessions::agent_words(s.waiting(), &e)));
-    // as in the popup, a pane that starts to wait does not change what the kill ends
-    a.seen = format!("{e:?}");
+    let mut tail = format!("? {}", crate::sessions::agent_words(s.waiting_ends(), &e));
+    if let Some(kept) = crate::sessions::kept_words(&e) {
+        tail += &format!(" {} {kept}", crate::theme::Theme::load().g.dot);
+    }
+    let mut a = ask(pick::clean(&s.name), tail);
+    // as in the popup, a pane that starts to wait does not change what the kill ends. This question
+    // does not count the windows that end, so one more of them asks nothing new.
+    a.seen = format!("{:?}", sessions::Ends { windows: 0, ..e });
     Ok(Some(a))
 }
 
