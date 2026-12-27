@@ -920,7 +920,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             ));
             b.head.extend(many(&e.skill.line, w, "", value));
             b.head.extend(many(
-                "It takes the place of a command built into Claude Code that has this name.",
+                "If Claude Code has a command of its own by this name, the skill takes its place.",
                 w,
                 "",
                 meta,
