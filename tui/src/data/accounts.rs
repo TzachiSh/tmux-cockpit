@@ -12,6 +12,7 @@
 //! `accounts switch` moves a pane to (#1815, #1816, #1725).
 use std::path::{Path, PathBuf};
 
+pub(crate) mod due;
 pub(crate) mod trust;
 
 /// The account of `~/.claude`, Claude Code's default config folder.
@@ -668,8 +669,12 @@ pub(crate) fn next_open(pool: &[String], current: &str, passed: &[String], said:
 /// `key`, the switch is the board's `m` alone: `false`. `auto`: `true`. Any other value, and a
 /// tmux that does not answer, is an error.
 pub(crate) fn switch_mode() -> Result<bool, String> {
-    let mode = super::global_option("@cockpit_switch")?;
-    match mode.as_str() {
+    is_auto(&super::global_option("@cockpit_switch")?)
+}
+
+/// [`switch_mode`]'s rule for a value of `@cockpit_switch` already read.
+pub(crate) fn is_auto(mode: &str) -> Result<bool, String> {
+    match mode {
         "" | "key" => Ok(false),
         "auto" => Ok(true),
         v => Err(format!("@cockpit_switch is {v:?}: key or auto")),
