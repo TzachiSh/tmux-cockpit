@@ -1364,7 +1364,7 @@ fn switch_way(
 }
 
 /// #1604: [`accounts_auto`], its error also logged, as agent-state's `account-auto` runs it with
-/// its output dropped: tmux's `run-shell` would show that in a pane. Exit 1 for an
+/// its output dropped. Exit 1 for an
 /// `@cockpit_switch` it does not know or that tmux does not answer, and for accounts it cannot
 /// read.
 fn auto_logged(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {

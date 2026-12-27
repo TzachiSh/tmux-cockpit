@@ -115,9 +115,10 @@ while its time and size stay the same. In the measured run Claude Code took the
 queued notifications into a turn of its own about 3 s after a stop, and that
 turn's prompt and `Stop` set the pane themselves. Once every recorded id has a
 killed line, the poller writes what a `Stop` with nothing held writes: `done`,
-the count and the ids unset, and auto mode's `account-auto`. The write runs only
+the count and the ids unset, and then it starts auto mode's `account-auto`. The write runs only
 while the pane still holds those ids and is not `done`, `needs-input` or
-`error`, so a prompt or a `Stop` that came since keeps the pane as it is. A turn
+`error`, so a prompt or a `Stop` that came since keeps the pane as it is. A write
+that did not run starts nothing. A turn
 that starts with no prompt, at a tool call, a teammate's wake, a main turn's
 start with the mod (#2799) or a review the held `Stop` hands over, unsets the
 ids too (see [Subagent
