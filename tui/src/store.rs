@@ -526,7 +526,7 @@ fn render(value: &Value, rev: Revision) -> String {
     format!("{HEAD}\nrev {}\n{value}\n", rev.0)
 }
 
-/// `path` open for reading, and what it is: the one open of a file that may not be ours (#1669).
+/// `path` open for reading, and what it is, for a reader that takes no link (#1669).
 /// O_NOFOLLOW refuses a symlink with ELOOP, and O_NONBLOCK opens a FIFO without waiting for a
 /// writer. So the caller checks that it is a regular file, and caps what it reads.
 pub(crate) fn open_unfollowed(path: &Path) -> io::Result<(File, Metadata)> {
