@@ -313,17 +313,12 @@ pub fn accept(rules: &Path, accepted: &Path, yes: impl FnOnce(&Diff) -> bool) ->
 /// the bounds: 64 KiB, [`LINES_MAX`] lines, UTF-8, and no character `pick::clean`
 /// would drop, save a newline (#1543: the diff on the consent screen prints lines raw).
 fn read_owned(p: &Path, what: &'static str) -> Result<String, Off> {
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(p);
-    let f = match f {
-        Ok(f) => f,
+    let (f, m) = match crate::store::open_unfollowed(p) {
+        Ok(open) => open,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Off::Missing(what)),
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(Off::Refused(what, "a symlink")),
         Err(e) => return Err(Off::Unreadable(what, e.to_string())),
     };
-    let m = f.metadata().map_err(|e| Off::Unreadable(what, e.to_string()))?;
     let euid = crate::store::euid();
     perms(m.is_file(), m.uid(), m.mode(), m.len(), euid).map_err(|why| Off::Refused(what, why))?;
     let mut bytes = Vec::new();

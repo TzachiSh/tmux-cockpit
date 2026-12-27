@@ -6,6 +6,7 @@ use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
 use super::template::Form;
+pub(super) use crate::board::read_small;
 use serde_json::{Map, Value, json};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -180,27 +181,6 @@ pub fn state_body(pane: &str, cmd: &str, r: &Resume) -> Option<String> {
         b.push_str(&format!("step {}\t{}\t{}\t{}\n", u8::from(*d), f[0], f[1], f[2]));
     }
     (b.len() as u64 <= STATE_MAX).then_some(b)
-}
-
-/// A small regular file's text: no symlink, no FIFO, at most `max` bytes.
-pub(super) fn read_small(path: &Path, max: u64) -> Result<String, String> {
-    use std::io::Read;
-    let small = |m: std::fs::Metadata| m.is_file() && m.len() <= max;
-    // checked before the open, which a FIFO would block, and again on the fd itself
-    if !std::fs::symlink_metadata(path).is_ok_and(small) {
-        return Err("not a small regular file".into());
-    }
-    let f = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    if !f.metadata().is_ok_and(small) {
-        return Err("not a small regular file".into());
-    }
-    let mut body = String::new();
-    f.take(max).read_to_string(&mut body).map_err(|e| e.to_string())?;
-    Ok(body)
 }
 
 /// The command and the steps a [`write_state`] file holds, refused unless it is
