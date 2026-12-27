@@ -1073,9 +1073,8 @@ other pane by its window name (#2116), as the board's kill confirm and the panel
 read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
 on stdout. Exit 1 when the pane is gone or tmux is not reachable. Exit 3 when tmux does not
 answer the read of the agent list, `@cockpit_agents_glob`, which the agent test needs, so
-the exit says nothing about the pane and `scripts/cockpit-panel`'s sweep keeps its hide.
-Exit 2 for a missing or malformed pane id, or a second argument, with the usage on stderr
-only. The shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says
+the exit says nothing about the pane. Exit 2 for a missing or malformed pane id, or a second
+argument, with the usage on stderr only. The shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says
 `the pane` whenever the binary cannot answer: a gone pane, an unread agent list, or a hang
 past its bound. A board `tui_state` refuses is not asked, and a caller that says why gives
 `tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
