@@ -215,6 +215,9 @@ Opens in VS Code at the line. For a terminal editor instead:
 set -g @cockpit_editor nvim   # new window next to the one you clicked, at +LINE
 ```
 
+Keep the value on one line: with a newline in it no editor opens (#3008). A value set on the pane, its
+window or its session counts before the global one.
+
 The line goes to the editor as `+LINE` only when the editor reads it as one:
 vi, vim, gvim, view, rvim, nvim, nano, emacs, emacsclient, micro and kak, named
 past any leading `NAME=value` words and one `env`. Every other editor gets the
