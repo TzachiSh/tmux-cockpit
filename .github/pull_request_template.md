@@ -2,6 +2,7 @@
 Use a closing keyword for the issue only when this PR finishes it. -->
 
 Issue: #
+Cause (for a fix):
 
 ## Checks (AGENTS.md, "Keep one way to do each thing")
 
