@@ -235,7 +235,9 @@ impl View {
     }
 
     /// The answer to read number `n`: the question, or the kill when the second ^X came and the
-    /// same agents end with the session as the question said. One for a kill called off is dropped.
+    /// same agents and windows end with the session, and as many windows stay, as the question said.
+    /// When neither read got a list, the question said that cockpit cannot tell, and the second ^X
+    /// is the yes to that. One for a kill called off is dropped.
     pub fn looked(&mut self, n: u64, new: Ends) -> Step {
         let Mode::Armed { id, raw, ends, sure, .. } = &mut self.mode else {
             return Step::Continue;
@@ -456,11 +458,15 @@ impl View {
         if s.attached > 0 {
             v.push("attached elsewhere".to_string());
         }
-        v.push(agent_words(s.waiting_ends(), e));
-        if e.windows > 0 || e.kept == 0 {
-            v.push(plural(e.windows, "window"));
+        if e.unlisted() {
+            v.push(crate::board::CANNOT_TELL.to_string());
+        } else {
+            v.push(agent_words(s.waiting_ends(), e));
+            if e.windows > 0 {
+                v.push(plural(e.windows, "window"));
+            }
+            v.extend(kept_words(e));
         }
-        v.extend(kept_words(e));
         v.join(&format!(" {} ", self.g.dot))
     }
 

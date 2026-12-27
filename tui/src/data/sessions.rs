@@ -80,6 +80,13 @@ pub struct Ends {
     pub kept: usize,
 }
 
+impl Ends {
+    /// The listing could not be read, so nothing was counted: a session listed has a window.
+    pub fn unlisted(&self) -> bool {
+        self.windows + self.kept == 0
+    }
+}
+
 /// [`Ends`] of session `id`, off a fresh listing. It forks tmux and reads each tree, so no key
 /// loop and no refresh calls it.
 pub fn ends(id: &str) -> Ends {
@@ -133,11 +140,7 @@ impl Sess {
         matches!(self.state(), Some(State::NeedsInput | State::Error))
     }
 
-    pub fn waiting(&self) -> usize {
-        self.wins.iter().map(|w| w.waiting).sum()
-    }
-
-    /// Of [`Sess::waiting`], the ones a kill of the session ends.
+    /// The agent panes waiting on you that a kill of the session ends.
     pub fn waiting_ends(&self) -> usize {
         self.wins.iter().filter(|w| !w.kept).map(|w| w.waiting).sum()
     }
