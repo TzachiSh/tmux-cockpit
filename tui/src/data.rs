@@ -3551,9 +3551,8 @@ pub fn programs(pane_pid: &str) -> Result<(Vec<String>, bool), &'static str> {
         let mut words = c.strip_suffix(b"\0").unwrap_or(&c).split(|b| *b == 0);
         words.next().is_some_and(|w| !w.is_empty()) && words.all(|w| matches!(w.first(), Some(b'-' | b'+')))
     });
-    let nothing = names.is_empty() && agents.is_empty();
-    let idle = shell && nothing && alone && waits && options;
-    if nothing && !idle {
+    let idle = shell && procs.len() == 1 && alone && waits && options;
+    if names.is_empty() && agents.is_empty() && !idle {
         names.push(crate::pick::clean(own));
     }
     Ok((names, idle))
