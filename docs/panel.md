@@ -130,8 +130,7 @@ variables are in [docs/reference/options.md](reference/options.md), and the acti
 
 `x` on a result, a step or an answer copies it to a tmux buffer and to your
 terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
-In the popup, with tmux's `mouse on`, a click on `x copy` in the footer does the
-same. For any other text, see
+A drag over the panel's text copies it too, while Claude writes as well. See
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## The history of written prompts
@@ -1065,9 +1064,8 @@ in tablet mode) flips it until the panel closes. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
 Why two modes and not one layout: a touch screen needs tall tiles and taps, and
-the tiles cost rows a keyboard user has no use for. PC mode captures the mouse in one
-case, for the click on `x copy`: in a popup with `mouse on`, where tmux has the mouse
-already, so no selection is lost (#3012). With `mouse off` it would be.
+the tiles cost rows a keyboard user has no use for. PC mode leaves the mouse to tmux, so a drag
+selects.
 
 In tablet mode:
 
