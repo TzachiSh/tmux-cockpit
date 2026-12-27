@@ -497,7 +497,9 @@ the restart. Anything else leaves the pane, and the log says why: `... was not r
 it holds unsent or queued text; auto mode
 restarts no pane that may hold unsent or queued text, and m restarts it by hand`. The other
 reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
-ended with no `SessionEnd` leaves, and a turn that started. Its next turn end, or the next closing
+ended with no `SessionEnd` leaves, and a turn that started. A `0` counts only for the claude in front
+by the process tree: one killed in the same shell leaves its mark and its `@cockpit_claude_pid`
+behind, which agree (#2983). Its next turn end, or the next closing
 edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
 hand and `m` ask before such a restart instead (above), and with a yes to text restart whatever it
 reads.
