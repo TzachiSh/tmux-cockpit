@@ -23,7 +23,7 @@ const US: &str = "\x1f";
 /// The scan's fields for [`pane_listing`], tab-separated, the title last: the pane, its command,
 /// whether @cockpit_agents_glob names it, its view mark, its foreground mark, its job's id, name,
 /// state and session, @panestate, the poller slot `slot`, the pane's dir, its claude's mark,
-/// `@cockpit_claude_pid`, the ids of the tasks that hold it, `@cockpit_bg_ids`, its transcript,
+/// `@cockpit_claude_pid`, the ids of the tasks that hold it, `@cockpit_bg_ids`, 1 when that claude named the pane (#3064), its transcript,
 /// `@cockpit_transcript` (#1565), and its title. A newline left in a row splits it, and
 /// [`pane_listing`] reads a split row as cut at each read (#2718), so the job's name and session,
 /// the dir, the held ids and the transcript turn a newline, a tab and a `\037` into a space, in one
@@ -56,6 +56,7 @@ fn pane_fmt(slot: &str) -> String {
         PANE_PID,
         "#{pid}",
         clean_option!("@cockpit_bg_ids"),
+        crate::name::ITS,
         clean_option!("@cockpit_transcript"),
         "#{pane_title}",
     ]
@@ -265,7 +266,7 @@ impl Tick {
     /// read, or that it listed none, off [`pane_listing`], which reads a listing tmux cut again
     /// (#2700, #2718). Only a listing whole in every row is acted on. A
     /// view mark or a foreground mark on a pane that runs no agent goes, and so does a job on a
-    /// pane that runs no claude. A state whose claude is gone with no SessionEnd, whatever
+    /// pane that runs no claude. A state or an agent's name whose claude is gone with no SessionEnd, whatever
     /// runs in the pane, goes as the sweep's does ([`panestate::gone`], #2711). A pane held only by
     /// tasks that were each killed, as its transcript says, leaves running, and a held task of
     /// another status is kept for the log ([`panestate::held_ended`], #1565), as is why auto mode did
@@ -277,7 +278,7 @@ impl Tick {
         let mut seen = false;
         let mut roots = None;
         for l in &rows {
-            let f: Vec<&str> = l.splitn(19, '\t').collect();
+            let f: Vec<&str> = l.splitn(20, '\t').collect();
             let [
                 id,
                 cmd,
@@ -296,6 +297,7 @@ impl Tick {
                 pane_pid,
                 server,
                 ids,
+                named,
                 transcript,
                 title,
             ] = f[..]
@@ -331,7 +333,7 @@ impl Tick {
                 tmux_set(&["set-option", "-pu", "-t", id, "@cockpit_fg"]);
                 r.fg.clear();
             }
-            if !r.pstate.is_empty()
+            if !(r.pstate.is_empty() && named != "1")
                 && let Some(c) = panestate::gone(id, [pane_pid, server, mark, stored])
             {
                 tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());

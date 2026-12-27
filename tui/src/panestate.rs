@@ -18,6 +18,7 @@
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
+use crate::data::agents::SANDBOX;
 use crate::data::agents::{all_digits, left_behind};
 use crate::data::{HELD, Launch, NOT_OWN, PANE_PID, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
@@ -431,8 +432,9 @@ pub enum Req {
     Off(Option<String>),
     /// SessionEnd: off's guard and body with the pane's own part, `@cockpit_fg` taken away, and the
     /// folder the session found put back as [`End`] says ([`end_part`], #323, #1817, #2112), then
-    /// the queued review's buffer deleted, as off's.
-    Ended(End, Option<String>),
+    /// the queued review's buffer deleted, as off's. Last, the mark of the claude that ends, none when
+    /// its process cannot be read (#3064).
+    Ended(End, Option<String>, Option<String>),
     /// A pane whose claude is gone with no SessionEnd ([`gone`], #2711): off's body and the mark
     /// unset, under a test that reads 1 whole ([`guard_whole`]) only while the pane holds a state and
     /// `@cockpit_claude_pid` is still this mark, with
@@ -623,10 +625,13 @@ pub fn ended_unset(pane: &str) -> String {
 }
 
 /// The clauses that end the state of a pane whose claude is gone ([`Req::Gone`], [`Req::Left`]):
-/// off's, an ended session's, and its name.
+/// off's, an ended session's, its name, and the claude's.
 fn named_unset(pane: &str) -> String {
+    // ahead of the claude's own unset, whose value it reads
+    let (when, drop) = crate::name::if_agents(pane, &[crate::name::CLAUDE_NOW.into()], &crate::name::OFF);
+    let role = format!(" ; if -F -t {pane} '{when}' {{ {drop} }}");
     let named = ["@cockpit_claude_pid", "@cockpit_agent_cmd"].map(|o| format!(" ; set-option -pqu -t {pane} {o}"));
-    off_unset(pane) + &ended_unset(pane) + &named.concat()
+    off_unset(pane) + &ended_unset(pane) + &role + &named.concat()
 }
 
 /// The clauses that unset [`HELD`] inside a guarded body: off's and gone's ([`ended_unset`]) and
@@ -647,8 +652,9 @@ fn held_unset(pane: &str) -> String {
 /// the account mod's bill and marks with the claude that ends: no hook of the next claude writes
 /// them again, and a loaded mark left behind would bill a new claude without the mod. Its draft
 /// mark goes too (#2673): a `0` left behind would let auto mode restart a new claude without the
-/// mod while it holds text a restart would lose.
-fn end_part(pane: &str, end: &End) -> Vec<String> {
+/// mod while it holds text a restart would lose. An agent's name goes with the claude that set it,
+/// `me`, the mark of the one that ends (#3064).
+fn end_part(pane: &str, end: &End, me: Option<&str>) -> Vec<String> {
     let unset = |o: &str| ["set-option", "-pqu", "-t", pane, o, ";"].map(String::from).to_vec();
     let mut c = match end {
         End::Keep => return Vec::new(),
@@ -671,6 +677,10 @@ fn end_part(pane: &str, end: &End) -> Vec<String> {
             .to_vec()
         }
     };
+    // by the ending claude's own mark: after a restart the pane can hold the next claude's already
+    let who = me.map(|m| vec![m.to_string(), format!("{SANDBOX}{m}")]).unwrap_or_default();
+    let (when, drop) = crate::name::if_agents(pane, &who, &crate::name::OFF);
+    c.extend(["if-shell", "-F", "-t", pane, &when, &drop, ";"].map(String::from));
     for o in ["@cockpit_cwd", "@cockpit_dir_before", "@cockpit_claude_pid", "@cockpit_agent_cmd"]
         .into_iter()
         .chain(crate::data::MOD_RECORD)
@@ -949,10 +959,10 @@ fn owns(r: &Req) -> bool {
 /// tmux call ([`mark_clause`], #2719), none for no mark.
 pub fn own_call(pane: &str, r: Req, now: u64, own: &Own, mark: Option<usize>) -> Vec<String> {
     let mark = mark.map(|at| Mark { at, held: None });
-    if let Req::Ended(e, _) = &r {
+    if let Req::Ended(e, _, me) = &r {
         return own_part_with(pane, &own.config, own.scrub, &unview(pane), &unfg(pane))
             .into_iter()
-            .chain(end_part(pane, e))
+            .chain(end_part(pane, e, me.as_deref()))
             .chain(call_with(pane, &r, Some(now), "", None))
             .collect();
     }
@@ -1111,7 +1121,7 @@ fn call_with(pane: &str, r: &Req, now: Option<u64>, more: &str, mark: Option<Mar
         Req::Running | Req::Wake | Req::TurnStart | Req::PreTool(_) | Req::PostTool(..) => {
             call.into_iter().chain(ids_clear(pane)).collect()
         }
-        Req::Off(Some(b)) | Req::Ended(_, Some(b)) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
+        Req::Off(Some(b)) | Req::Ended(_, Some(b), _) => call.into_iter().chain([";".into()]).chain(buffer_drop(pane, "1", b)).collect(),
         Req::Gone(_) | Req::Left(_) => {
             let b = crate::hook::queued(pane);
             let test = format!("#{{?#{{==:#{{&&:{when},#{{==:#{{@cockpit_review_queued}},{b}}}}},1}},1,0}}");
@@ -1538,8 +1548,16 @@ fn named(row: &str) -> Option<[&str; 4]> {
 /// server, so a new claude that wrote its own meanwhile keeps its state. None for a live mark, a
 /// /proc that does not show a live pane's process under the tmux server, as a container's, a stat that
 /// cannot be read for another reason, and a mark that is neither a sandbox's nor two runs of digits.
+/// #3064: ahead of it, the claude's name of the pane goes under a test of its own, as an idle claude's
+/// pane holds no state. A caller asks for a pane with either.
 pub fn gone(pane: &str, row: [&str; 4]) -> Option<Vec<String>> {
-    left_behind(row).then(|| call_with(pane, &Req::Gone(row[2].into()), None, "", None))
+    left_behind(row).then(|| {
+        let (when, off) = crate::name::if_agents(pane, &[row[2].into()], &crate::name::OFF);
+        let name = ["if-shell", "-F", "-t", pane, &when, &off, ";"].map(String::from);
+        name.into_iter()
+            .chain(call_with(pane, &Req::Gone(row[2].into()), None, "", None))
+            .collect()
+    })
 }
 
 /// #1565: the call that ends the hold of `pane` when each task it holds for was killed, which fires
@@ -1569,16 +1587,16 @@ pub fn held_ended(pane: &str, ids: &str, notes: &[(String, String)]) -> (Option<
     (each.then(|| call_with(pane, &Req::Killed(ids.into()), None, "", None)), odd)
 }
 
-/// The heal (#2711): [`gone`]'s call for each pane with a state and a mark whose claude is gone,
+/// The heal (#2711): [`gone`]'s call for each pane with a state, or a name its claude set (#3064), and a mark whose claude is gone,
 /// from one pane list. The sweep runs it, and so does the hook's dispatcher
 /// at a turn's edge that woke no poller (crate::hook::dispatch). The list or each call that tmux refused or gave no answer to, in its words.
 pub fn heal() -> Vec<String> {
     // tmux expands a -f filter apart from the row, and one its format time limit cut reads false: the pane is left
     // out of this list and the next heal sends its call. A live pane's row cut short sends nothing ([`NAMED`]), and the call's
     // guard clears only on a test that reads 1 whole in the server (guard_whole), so a cut never clears.
-    let marked = "#{&&:#{@panestate},#{@cockpit_claude_pid}}";
+    let marked = format!("#{{&&:#{{||:#{{@panestate}},{}}},#{{@cockpit_claude_pid}}}}", crate::name::ITS);
     let row = format!("#{{pane_id}} {PANE_PID} {NAMED}");
-    let l = match tmux_said(&["list-panes", "-a", "-f", marked, "-F", &row]) {
+    let l = match tmux_said(&["list-panes", "-a", "-f", &marked, "-F", &row]) {
         Ok(l) => l,
         Err(e) => return vec![format!("tmux refused a call: list-panes: {e}")],
     };

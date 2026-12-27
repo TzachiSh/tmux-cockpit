@@ -259,7 +259,7 @@ pub fn alive(mark: &str) -> bool {
 }
 
 /// #3009: what stands before the mark of a claude whose hook could not see its pane's process.
-const SANDBOX: &str = "sandbox:";
+pub(crate) const SANDBOX: &str = "sandbox:";
 
 /// #3009: [`proc_mark`] of claude `pid` as its hook writes it. `pane` is its pane's process and
 /// `server` the tmux server's, by tmux's word, and where this /proc shows the one as the other's

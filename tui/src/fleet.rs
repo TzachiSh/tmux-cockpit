@@ -890,7 +890,9 @@ pub(crate) fn hand_yes(pane: &str, by: Asker, doubt: Option<Doubt>, dropped: &[S
 /// what to do once a turn that started is done: `switch` or `restart` ([`hand_left`]). `Err` when
 /// tmux refused or did not answer the call, and when the gate left the pane, with why
 /// ([`draft_left`], [`hand_left`]), and for auto mode the claude of its spent mark
-/// ([`Unswitched::Left`], [`spent_claude`]).
+/// ([`Unswitched::Left`], [`spent_claude`]). #3064: an agent's name stays with the pane through the
+/// restart ([`KEPT`](crate::name::KEPT)), marked ahead of the respawn, so the end of the claude before
+/// does not take it off.
 pub(crate) fn gated_launch(
     pane: &str,
     by: Asker,
@@ -899,6 +901,9 @@ pub(crate) fn gated_launch(
     under: &str,
     verb: &str,
 ) -> Result<(), Unswitched> {
+    use crate::name::{BY, KEPT};
+    let (by_set, keep) = (format!("#{{{BY}}}"), format!("set-option -pq -t {pane} {BY} {KEPT}"));
+    args.splice(0..0, ["if-shell", "-F", "-t", pane, &by_set, &keep, ";"].map(String::from));
     let gate = !matches!(by, Asker::Person { yes } if yes.text);
     // auto mode, and a hand restart with no yes to the background, hold the restart to a
     // turn that is over; one a person said yes to the background for, to the @panestate its
@@ -919,10 +924,10 @@ pub(crate) fn gated_launch(
             ))
         })?;
     }
-    // #2673: the gate's call is an if-shell, and what tmux may still make of it is the restart
+    // the call opens with an if-shell, and what tmux may still make of it is the restart
     let said = launch(&args).map_err(|e| {
         let e = match e {
-            crate::data::WriteError::Late(_) if gate => crate::data::WriteError::Late("respawn-pane".into()),
+            crate::data::WriteError::Late(_) => crate::data::WriteError::Late(format!("the restart of {pane}")),
             e => e,
         };
         Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane}{under}")))
