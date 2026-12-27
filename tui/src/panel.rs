@@ -202,7 +202,9 @@ pub fn claude_main(args: &[String]) -> i32 {
                 1
             }
             None => {
-                crate::out::line("its claude's process cannot be read, so cockpit cannot tell what is in front of it");
+                crate::out::line(
+                    "its claude's process cannot be read or has no terminal of its own, so cockpit cannot tell what is in front of it",
+                );
                 1
             }
         };
