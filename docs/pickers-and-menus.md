@@ -385,7 +385,9 @@ and kill session ask first.
 
 The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or
 running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or
-`kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A read that takes longer than a moment
+`kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A window that another session has too
+stays open there with its agents, and the question says so:
+`kill session view? no agent ends · 2 windows stay open in another session (y/n)` (#3050). A read that takes longer than a moment
 says `checking what runs in the pane ...` first. At the `y` cockpit reads again, and asks again,
 as `This changed: ...`, when the kill would end something else by then. So over a loop in a shell,
 whose program changes all the time, it can ask more than once. The kill goes to the pane or the

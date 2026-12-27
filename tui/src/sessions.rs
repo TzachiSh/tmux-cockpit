@@ -235,7 +235,9 @@ impl View {
     }
 
     /// The answer to read number `n`: the question, or the kill when the second ^X came and the
-    /// same agents end with the session as the question said. One for a kill called off is dropped.
+    /// same agents and windows end with the session, and as many windows stay, as the question said.
+    /// When neither read got a list, the question said that cockpit cannot tell, and the second ^X
+    /// is the yes to that. One for a kill called off is dropped.
     pub fn looked(&mut self, n: u64, new: Ends) -> Step {
         let Mode::Armed { id, raw, ends, sure, .. } = &mut self.mode else {
             return Step::Continue;
@@ -456,8 +458,15 @@ impl View {
         if s.attached > 0 {
             v.push("attached elsewhere".to_string());
         }
-        v.push(agent_words(s.waiting(), e));
-        v.push(plural(s.wins.len(), "window"));
+        if e.unlisted() {
+            v.push(crate::board::CANNOT_TELL.to_string());
+        } else {
+            v.push(agent_words(s.waiting_ends(), e));
+            if e.windows > 0 {
+                v.push(plural(e.windows, "window"));
+            }
+            v.extend(kept_words(e));
+        }
         v.join(&format!(" {} ", self.g.dot))
     }
 
@@ -594,10 +603,17 @@ impl View {
     }
 }
 
+/// The windows a kill of a session leaves open, as another session has them too (#3050).
+pub fn kept_words(e: &Ends) -> Option<String> {
+    let stay = if e.kept == 1 { "stays" } else { "stay" };
+    (e.kept > 0).then(|| format!("{} {stay} open in another session", plural(e.kept, "window")))
+}
+
 /// The agents that end with a session, `waiting` of them waiting on you.
 pub fn agent_words(waiting: usize, e: &Ends) -> String {
     let mut agents = match (e.agents, waiting) {
         (0, _) if e.unsure => "no agents seen".to_string(),
+        (0, _) if e.kept > 0 => "no agent ends".to_string(),
         (0, _) => "no agents".to_string(),
         (n, 0) => plural(n, "agent"),
         (n, w) => format!("{} ({w} waiting)", plural(n, "agent")),
@@ -797,17 +813,22 @@ mod tests {
             };
             View::new(names.iter().enumerate().map(one).collect(), &a, true, 0, th.g)
         };
+        // a session tmux listed has a window
+        let ends = || Ends {
+            windows: 1,
+            ..Ends::default()
+        };
         let x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL);
         let run = |sizes: &[(u16, u16)]| {
             let mut v = view(&["victim"]);
             let big = Rect::new(0, 0, 100, 25);
             assert!(matches!(v.key(x, big), Step::Look(..)));
-            v.looked(1, Ends::default());
+            v.looked(1, ends());
             for (w, h) in sizes {
                 let mut t = Terminal::new(TestBackend::new(*w, *h)).unwrap();
                 t.draw(|f| draw(f, f.area(), &mut v, &th)).unwrap();
             }
-            matches!(v.key(x, big), Step::Look(..)) && matches!(v.looked(2, Ends::default()), Step::Act(_))
+            matches!(v.key(x, big), Step::Look(..)) && matches!(v.looked(2, ends()), Step::Act(_))
         };
         assert_eq!([run(&[(100, 25)]), run(&[(20, 6), (100, 25)])], [true, false]);
 
@@ -823,7 +844,7 @@ mod tests {
         v.key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE), area);
         rows(&mut v);
         v.key(x, area);
-        v.looked(1, Ends::default());
+        v.looked(1, ends());
         assert!(v.wrapped(area).len() == 2 && rows(&mut v).iter().skip(3).any(|r| r.contains("s8-a")));
         v.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), area);
         let at = rows(&mut v).iter().position(|r| r.contains(" s4 ")).unwrap();
