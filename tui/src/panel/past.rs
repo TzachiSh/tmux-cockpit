@@ -214,33 +214,47 @@ impl Past {
 
     /// The list, and beside it, with the room, the first lines of the selected entry.
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) {
+        let text = self.selected().map(whole).unwrap_or_default();
         let row = |r: &pick::Row, sel: bool, w: usize| self.line(r, sel, w, th);
-        let preview = |w: usize, rows: usize| {
-            let text = self.selected().map(whole).unwrap_or_default().replace('\t', "    ");
-            let mut l = wrap(&text, w);
-            if l.len() > rows {
-                let more = l.len() + 1 - rows.max(1);
-                l.truncate(rows.saturating_sub(1));
-                l.push(format!("{} {more} more lines: {} reads it all", th.g.ellipsis, th.g.key_tab));
-            }
-            l.join("\n")
-        };
-        let look = Look {
-            title: Some("history"),
-            hints: Some(vec![]),
-            row: Some(&row),
-            preview: Some(&preview),
-            empty: Some(self.empty()),
-            ..Look::default()
-        };
-        pick::render_with(f, area, &self.pick, th, &look);
+        draw_list(f, area, th, (&self.pick, "history"), &text, self.empty(), &row);
     }
+}
+
+/// A list of the panel under its title, and beside it, with the room, the first lines of `text`,
+/// the selected row's.
+pub fn draw_list(
+    f: &mut Frame,
+    area: Rect,
+    th: &Theme,
+    (pick, title): (&Pick, &str),
+    text: &str,
+    empty: String,
+    row: &dyn Fn(&pick::Row, bool, usize) -> Line<'static>,
+) {
+    let preview = |w: usize, rows: usize| {
+        let mut l = wrap(&text.replace('\t', "    "), w);
+        if l.len() > rows {
+            let more = l.len() + 1 - rows.max(1);
+            l.truncate(rows.saturating_sub(1));
+            l.push(format!("{} {more} more lines: {} reads it all", th.g.ellipsis, th.g.key_tab));
+        }
+        l.join("\n")
+    };
+    let look = Look {
+        title: Some(title),
+        hints: Some(vec![]),
+        row: Some(row),
+        preview: Some(&preview),
+        empty: Some(empty),
+        ..Look::default()
+    };
+    pick::render_with(f, area, pick, th, &look);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::app::{App, View};
+    use crate::panel::app::{App, Tile, View};
     use crate::panel::capture::Capture;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -256,7 +270,7 @@ mod tests {
         let mut a = App::new("%0", Capture::default());
         (a.history, a.view, a.size) = (Some(Ok(d.clone())), View::Home { sel: 0 }, Some((80, 24)));
         let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        let tile = a.tiles().len() - 2;
+        let tile = a.tiles().iter().position(|t| t.0 == Tile::History).unwrap();
         a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
         let there = || (new.exists(), old.exists());
         let mut seen = vec![];

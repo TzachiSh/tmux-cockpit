@@ -130,8 +130,7 @@ a message, a corrected text, and the prompt an Explain or an ask offers for the
 agent. It is kept once it is on screen, also when you only read it and close the
 panel. An Explain's or an ask's answer itself is not kept.
 
-**The History tile on Home** lists them. It sits before Close, whose number is
-one higher for it. Pins come first, then this project's entries, newest first,
+**The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
 and `^E` adds the other projects' and takes them away. A project is a repo with
 all its worktrees. Where the pane or the entry has none, or git did not answer in
 time, it is the folder.
@@ -220,11 +219,32 @@ the text holds it. You add the others.
   `^S` replaces it. If that file changed in between, it asks again.
 - `Esc` goes back to the History, and asks first when you changed something.
 
+**The Templates tile on Home** lists every template by name, whatever project the
+pane is in, with what it is for and its number of places. Letters filter by any
+text of a template.
+
+- `Tab` reads it whole: the text, then each place's question and default.
+- `^E` opens it in the same form, to change its places, its name and what it is
+  for. The text around the places is not editable there. No model is called.
+- `^S` in that form replaces the template's own file without asking, and the
+  button names the file. If the file changed or went since the form opened on it,
+  `^S` asks first. With a new name it saves a copy and says that the old one is
+  still there.
+- The file does not hold what a place stood for, only its default. So a place you
+  leave as text or drop becomes its default in the text, and the form says so.
+  One with no default needs a default first.
+- `^X` asks, and a second `^X` deletes the template. One that changed since it was
+  listed is kept, and the list is read again.
+- A file that cannot be read is listed as `cannot be read` and says why: broken
+  JSON, a field the panel does not know, or more than 100 places. `^X` can delete
+  it too, but never a link, a folder or a file over the size limit.
+
 **A form that is not saved is kept (#2970)** when the panel closes: on `^C`, a popup
 closed from outside, a terminal that hangs up, or `^Z`. The next panel on that pane
 opens on it, with the line that was being typed, and says how to drop it: `Esc` until
-the History shows. It is [kept as a draft is](#hiding-the-panel), for a day.
-A name it had is not saved, so `^S` still asks before it replaces a template. When
+the list shows. It is [kept as a draft is](#hiding-the-panel), for a day.
+`^S` still asks before it replaces another template, and an edit's own file when that
+changed meanwhile. When
 another panel is already hidden on the pane, a tmux buffer gets it as text you can
 read: each place's name, value, question and default, then the prompt.
 

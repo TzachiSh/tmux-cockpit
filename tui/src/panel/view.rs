@@ -871,16 +871,31 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ("esc", "home"),
             ]);
         }
+        View::Templates => {
+            b.footer = pills(&[
+                ("^E", "edit"),
+                (g.key_tab, "read"),
+                ("^X", "delete"),
+                ("F1", "keys"),
+                ("esc", "home"),
+            ]);
+        }
         View::Entry { scroll } => {
-            let Some((from, text)) = app.past.as_ref().and_then(|p| p.reading(g)) else {
+            let shelf = app.shelf.as_ref();
+            let Some((from, text)) = shelf.map_or_else(|| app.past.as_ref()?.reading(g), |s| s.reading()) else {
                 return b;
+            };
+            let (open, list) = if shelf.is_some() {
+                ("", "templates")
+            } else {
+                (g.key_enter, "history")
             };
             b.head.push(styled(th.g.trunc(&from, w), heading));
             b.head.push(plain(""));
             b.lines = many(&text, w, "", value);
             b.scroll = *scroll;
             b.count = true;
-            b.footer = pills(&[(g.key_enter, "open"), (g.key_updown, "scroll"), help, ("esc", "history")]);
+            b.footer = pills(&[(open, "open"), (g.key_updown, "scroll"), help, ("esc", list)]);
         }
         View::Form => {
             let Some(f) = &app.form else { return b };
@@ -941,8 +956,12 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 }
             }
             let some = |k| if f.rows.is_empty() { "" } else { k };
+            // an edit's ^S replaces its own file unasked, so the button names it
+            let save = f
+                .saves_over()
+                .map(|n| format!("save over {}", th.g.trunc(&format!("{n}.json"), 24)));
             b.footer = pills(&[
-                ("^S", "save"),
+                ("^S", save.as_deref().unwrap_or("save")),
                 ("a", "add a value"),
                 (some("space"), "on or off"),
                 (some(g.key_enter), "edit"),
@@ -950,7 +969,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ("n", "name"),
                 (g.key_tab, "read"),
                 help,
-                ("esc", "history"),
+                ("esc", if f.from.is_some() { "templates" } else { "history" }),
             ]);
         }
         View::ExplainAsk { sel } => {
@@ -1180,6 +1199,7 @@ fn named(v: Option<&View>) -> &'static str {
         Some(View::Steps { .. }) => "the steps",
         Some(View::ExplainAsk { .. }) => "the questions",
         Some(View::History) => "the history",
+        Some(View::Templates) => "the templates",
         Some(View::Answer { .. }) => "the answer",
         _ => "the last screen",
     }
@@ -1299,6 +1319,25 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("esc", "back to home"),
             s("^C", "close the panel"),
         ],
+        View::Templates => vec![
+            s("a letter", "filter by any text of a template"),
+            s(&format!("{bksp} ^U"), "delete a char, the whole filter"),
+            s(&format!("{} ^N ^P", g.key_updown), "move"),
+            s("PgUp PgDn", "move a page"),
+            s("^E", "edit it: its places, their questions, its name"),
+            s(g.key_tab, "read it whole, with its questions"),
+            s("^X", "delete it, on a second ^X"),
+            s("F1", "this help"),
+            s("esc", "back to home"),
+            s("^C", "close the panel"),
+        ],
+        View::Entry { .. } if app.shelf.is_some() => vec![
+            s(&ud, "scroll"),
+            scroll,
+            help,
+            s(&format!("esc {}", g.key_tab), "back to the templates"),
+            quit,
+        ],
         View::Entry { .. } => vec![
             s(ret, "open it, to insert, send, copy or edit"),
             s(&ud, "scroll"),
@@ -1332,7 +1371,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(g.key_tab, "read the text with its places"),
             s("^S", "save it; asks before it replaces one"),
             help,
-            s("esc", "back to the history, asks when changed"),
+            s("esc", "back to the list, asks when changed"),
             s("^C", "close the panel; what is not saved is kept"),
         ],
         View::ExplainAsk { .. } => vec![
@@ -1551,19 +1590,28 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (t, r, anywhere(app.tablet));
     }
     let mut hits = vec![];
-    if let (View::History, Some(p)) = (&app.view, &app.past) {
+    let list = match (&app.view, &app.past, &app.shelf) {
+        (View::History, Some(p), _) => Some(&p.pick),
+        (View::Templates, _, Some(s)) => Some(&s.pick),
+        _ => None,
+    };
+    if let Some(pick) = list {
         let at = Rect {
             y: inner.y + head as u16,
             height: inner.height.saturating_sub(low.height + head as u16),
             ..inner
         };
-        p.draw(f, at, th);
-        let rows = crate::pick::geo(at, &p.pick).list;
+        match (&app.view, &app.past, &app.shelf) {
+            (View::Templates, _, Some(s)) => s.draw(f, at, th),
+            (_, Some(p), _) => p.draw(f, at, th),
+            _ => {}
+        }
+        let rows = crate::pick::geo(at, pick).list;
         // the first tap selects a row, one on the selected row opens it
-        for (y, i) in (p.pick.top..p.pick.shown.len()).take(rows.height as usize).enumerate() {
+        for (y, i) in (pick.top..pick.shown.len()).take(rows.height as usize).enumerate() {
             hits.push(Hit {
                 at: Rect::new(rows.x, rows.y + y as u16, rows.width, 1),
-                tap: if i == p.pick.sel { Tap::Pick(i) } else { Tap::Select(i) },
+                tap: if i == pick.sel { Tap::Pick(i) } else { Tap::Select(i) },
             });
         }
         (total, room) = (0, at.height as usize);
