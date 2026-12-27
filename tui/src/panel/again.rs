@@ -18,8 +18,6 @@ pub enum About {
     Delete(String),
     /// Esc leaves a changed template form (#2922).
     FormLeave,
-    /// `^C` closes the panel on one.
-    FormClose,
     /// `^S` saves a template with a secret in it.
     FormSecret,
     /// `^S` replaces the template of the same name, whose file held this.
@@ -36,7 +34,6 @@ impl About {
             About::SendToShell => is('y') && !ctrl,
             About::Delete(_) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
-            About::FormClose => is('c') && ctrl,
             About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }
     }
@@ -44,12 +41,6 @@ impl About {
     /// Whether a no is all that a key does. Else it also does what it does with no question.
     pub fn spends(&self) -> bool {
         !matches!(self, About::Draft(_) | About::Discard | About::SendToShell)
-    }
-
-    /// Under the "too small" card no question can be read, so none has a yes. The one that `^C`
-    /// asks is drawn on the card: it is the way out when nothing else works.
-    pub fn on_card(&self) -> bool {
-        *self == About::FormClose
     }
 }
 
@@ -80,9 +71,9 @@ impl Again {
         self.view == std::mem::discriminant(view)
     }
 
-    /// What `k` is to it. `tiny` is the "too small" card.
+    /// What `k` is to it. Under the "too small" card, `tiny`, nobody can read it, so it has no yes.
     pub fn answer(self, k: KeyEvent, tiny: bool) -> Press {
-        if self.about.yes(k) && (!tiny || self.about.on_card()) {
+        if self.about.yes(k) && !tiny {
             Press::Yes(self.about)
         } else if self.about.spends() {
             Press::Spent
@@ -100,7 +91,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
-    const NAMES: [&str; 8] = ["draft", "discard", "shell", "delete", "leave", "close", "secret", "replace"];
+    const NAMES: [&str; 7] = ["draft", "discard", "shell", "delete", "leave", "secret", "replace"];
 
     fn ctrl(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
@@ -155,10 +146,6 @@ mod tests {
                 form("", "t.json");
                 KeyEvent::from(KeyCode::Esc)
             }
-            "close" => {
-                form("", "t.json");
-                ctrl('c')
-            }
             "secret" => {
                 form("AKIAABCDEFGHIJKLMNOP", "other.json");
                 ctrl('s')
@@ -178,7 +165,6 @@ mod tests {
             "shell" => a.action.is_some(),
             "delete" => !d.join("1000000000001-7.json").exists(),
             "leave" => a.form.is_none(),
-            "close" => a.quit,
             "secret" => d.join("t.json").exists(),
             _ => std::fs::read_to_string(d.join("t.json")).unwrap() != "old",
         }
@@ -212,10 +198,6 @@ mod tests {
         let mut bad = vec![];
         for name in NAMES {
             for (what, event) in events {
-                // the card shows this one, and its second key is the way out
-                if (name, what) == ("close", "too small") {
-                    continue;
-                }
                 let (mut a, k) = before(name, &d);
                 a.key(k);
                 event(&mut a, k);
@@ -237,12 +219,7 @@ mod tests {
                 bad.push(format!("{name}: a double tap is a yes"));
             }
         }
-        let (mut a, k) = before("close", &d);
-        a.shrunk(true);
-        a.key(k);
-        a.key(k);
-        let out = a.quit;
         std::fs::remove_dir_all(&d).unwrap();
-        assert!(bad.is_empty() && out, "{bad:#?}");
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 }

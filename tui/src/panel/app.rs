@@ -673,6 +673,10 @@ impl App {
         let now = std::mem::replace(&mut self.cap.cmd, h.cmd);
         self.session = session_state(&self.cap.screen, &self.cap.cmd, self.cap.agent.is_some());
         (self.view, self.busy_back, self.run) = (h.view, h.busy_back, h.run);
+        self.form = h.form;
+        if let Some(f) = &mut self.form {
+            f.tablet = self.tablet;
+        }
         (self.draft, self.cur, self.out, self.model) = (h.draft, h.cur, h.out, h.model);
         self.draft_asked = if h.asked { self.draft.clone() } else { String::new() };
         // the pane may run ssh by now: its folder is then the client's, never read
@@ -683,6 +687,9 @@ impl App {
         }
         self.first_guard = RESUME_GUARD_MS;
         let mut back = "back where you left it".to_string();
+        if self.form.as_ref().is_some_and(Form::unsaved) {
+            back.push_str(": a template not saved yet; esc until the history shows drops it");
+        }
         let moved = now != self.cap.cmd;
         if moved {
             let was = &self.cap.cmd;
@@ -893,9 +900,9 @@ impl App {
 
     /// Asks before the next key goes on. It takes the note's place, so its words are on screen for
     /// as long as it can be answered. Set the view it is asked in first. Under the "too small" card
-    /// nobody can read it, so none is asked but the one the card shows.
+    /// nobody can read it, so none is asked.
     fn ask_first(&mut self, about: About, words: String) {
-        if self.tiny && !about.on_card() {
+        if self.tiny {
             return;
         }
         self.note = None;
@@ -928,21 +935,16 @@ impl App {
 
     fn handle(&mut self, k: KeyEvent) {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let close = ctrl && k.code == KeyCode::Char('c');
+        // what a person typed is kept (#2900, #2970), so it never asks
+        if ctrl && k.code == KeyCode::Char('c') {
+            return self.exit();
+        }
         let asked = self.again.take().filter(|q| q.here(&self.view));
         let yes = match asked.map_or(Press::Free, |q| q.answer(k, self.tiny)) {
             Press::Yes(about) => Some(about),
-            Press::Spent if !close => return,
-            Press::Spent | Press::Free => None,
+            Press::Spent => return,
+            Press::Free => None,
         };
-        if close {
-            if yes.is_none() && self.view == View::Form && self.form.as_ref().is_some_and(Form::unsaved) {
-                self.help = None;
-                let how = "not saved: ^C again closes the panel and loses it, anything else stays";
-                return self.ask_first(About::FormClose, how.into());
-            }
-            return self.exit();
-        }
         let warned = match yes {
             Some(About::Draft(_)) => true,
             Some(about) => return self.go_on(about),
@@ -1031,7 +1033,7 @@ impl App {
     /// A yes to what was asked, but for a draft's, whose key does what it always does.
     fn go_on(&mut self, about: About) {
         match about {
-            About::Draft(_) | About::FormClose => {}
+            About::Draft(_) => {}
             About::Discard => {
                 self.run = None;
                 self.view = View::Home { sel: 0 };
@@ -1141,16 +1143,13 @@ impl App {
         if self.view == View::Busy {
             return self.say(Level::Warn, "a call is out: esc cancels it, then ^Z hides");
         }
-        if self.view == View::Form {
-            return self.say(Level::Warn, "save the template or leave it first: hiding would lose it");
-        }
         if self.hide_taken {
-            let why = "a panel is already hidden on this pane: q closes this one";
+            let why = "a panel is already hidden on this pane: ^C closes this one";
             return self.say(Level::Warn, why);
         }
         // u64::MAX: the longest timestamp the file can carry
         if hide_body(self, u64::MAX).is_none() {
-            return self.say(Level::Warn, "too much to keep hidden: q closes the panel");
+            return self.say(Level::Warn, "too much to keep hidden: ^C closes the panel");
         }
         self.help = None;
         self.hide = true;
@@ -1466,6 +1465,11 @@ impl App {
             Act::Ask(about, words) => self.ask_first(about, words),
             Act::Leave(saved) => {
                 (self.form, self.view) = (None, View::History);
+                // a panel that came back on the form has not read the history yet
+                if self.past.is_none() {
+                    self.view = View::Home { sel: 0 };
+                    self.open_history();
+                }
                 if let Some(said) = saved {
                     self.say(Level::Info, said);
                 }

@@ -209,7 +209,8 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | The panel history's count never removes a pinned entry, the newest ones or the one just written | `a_prune_keeps_the_pinned_the_newest_and_its_own` | tui/src/panel/history.rs |
 | lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
 | lost work | Each question that a second press answers goes on only at that very next key, never after the help, a paste, another key, the card or another view | `a_question_is_answered_only_by_the_next_key` | tui/src/panel/again.rs |
-| lost work | A changed template form is lost only on a second ^C, and a double tap drops no row | `a_changed_form_is_lost_only_on_a_second_ctrl_c` | tui/src/panel/template.rs |
+| lost work | A changed template form comes back after the panel ends, an odd state of one is refused, and neither replaces a template | `a_changed_template_form_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
+| lost work | A double tap drops no row of a template form | `a_double_tap_drops_no_row_of_a_form` | tui/src/panel/template.rs |
 | lost work | A template is replaced only on a second key, and only while it is the file asked about | `a_template_is_replaced_only_on_a_second_key` | tui/src/panel/template.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
 | calculation | Usage left and the reset countdown on the card | `the_allowance_shows_before_the_model_and_context_on_the_card` | tui/tests/data.rs |

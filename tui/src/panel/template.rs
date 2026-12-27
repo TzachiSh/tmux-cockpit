@@ -1,7 +1,7 @@
 //! A template made from an entry of the panel's History (#2922, epic #2919): the entry's text with
 //! named places, and a question and a default for each. The form picks the places, and [`save`]
 //! writes one 0600 JSON file. docs/panel.md, "Templates", holds the format.
-use super::action::read_small;
+use super::action::{Obj, boxed, num, read_small, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
 use super::{boundary_at, boundary_before, is_word, redact};
@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 const FILE_MAX: u64 = 4 * 1024 * 1024;
 /// The longest name of a template or of a place.
 const NAME_MAX: usize = 64;
+/// The most values of one text.
+const ROWS_MAX: usize = 100;
 
 /// `$XDG_CONFIG_HOME/tmux-cockpit/templates`. `None` with no absolute config or home folder.
 pub fn dir() -> Option<PathBuf> {
@@ -82,6 +84,33 @@ pub enum Field {
     Name,
     Question,
     Default,
+}
+
+const FIELDS: [(Field, &str); 6] = [
+    (Field::Template, "template"),
+    (Field::About, "about"),
+    (Field::Value, "value"),
+    (Field::Name, "name"),
+    (Field::Question, "question"),
+    (Field::Default, "default"),
+];
+
+fn template_name(s: &str) -> Result<(), String> {
+    let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
+    if s.is_empty() || s.len() > NAME_MAX || s.starts_with('-') || !s.bytes().all(ok) {
+        return Err(format!(
+            "a name is 1 to {NAME_MAX} letters, digits and dashes, and does not start with a dash"
+        ));
+    }
+    Ok(())
+}
+
+fn place_name(s: &str) -> Result<(), String> {
+    let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    if s.len() > NAME_MAX || !s.starts_with(|c: char| c.is_ascii_alphabetic()) || !s.bytes().all(ok) {
+        return Err(format!("a name is 1 to {NAME_MAX} letters, digits and _, and starts with a letter"));
+    }
+    Ok(())
 }
 
 impl Field {
@@ -174,6 +203,101 @@ impl Form {
         self.changed && self.typing.is_none() && self.whole.is_none()
     }
 
+    /// The form for a hidden panel's state (#2970), which [`Form::restore`] reads.
+    pub fn state(&self) -> Value {
+        let row = |r: &Row| json!([r.on, r.name, r.question, r.value, r.default]);
+        let typing = self.typing.as_ref().map(|(f, line, cur)| {
+            let name = FIELDS.iter().find(|(g, _)| g == f).map(|(_, n)| n);
+            json!([name, line, cur])
+        });
+        json!({
+            "text": self.text,
+            "folder": self.folder,
+            "name": self.name,
+            "about": self.about,
+            "rows": self.rows.iter().map(row).collect::<Vec<_>>(),
+            "sel": self.sel,
+            "typing": typing,
+            "changed": self.changed,
+        })
+    }
+
+    /// A [`Form::state`] read back under the rules a typed field has, so no name in it leads out of
+    /// the templates' folder. It saves nothing, and [`Form::save`] still asks before it replaces.
+    pub fn restore(v: Value) -> Result<Self, String> {
+        let mut o = Obj::of(v)?;
+        let said = |v: Value| text(v).map(|s| sanitize(&s));
+        let mut f = Self {
+            text: said(o.take("text")?)?,
+            folder: said(o.take("folder")?)?,
+            name: o.text("name")?,
+            about: said(o.take("about")?)?,
+            rows: vec![],
+            sel: o.num("sel")?,
+            typing: None,
+            whole: None,
+            changed: o.flag("changed")?,
+            tablet: false,
+        };
+        if !f.name.is_empty() {
+            template_name(&f.name)?;
+        }
+        let rows = o.list("rows")?;
+        if rows.len() > ROWS_MAX || f.sel >= rows.len().max(1) {
+            return Err("a template with too many values, or none selected".into());
+        }
+        for r in rows {
+            let [on, name, question, value, default] = tuple(r)?;
+            let r = Row {
+                on: on.as_bool().ok_or("a bad mark on a value")?,
+                name: text(name)?,
+                question: said(question)?,
+                value: said(value)?,
+                default: said(default)?,
+            };
+            place_name(&r.name)?;
+            if r.question.is_empty() || !f.has(&r.value) || f.rows.iter().any(|q| q.name == r.name || q.value == r.value) {
+                return Err("a value that does not fit its template".into());
+            }
+            f.rows.push(r);
+        }
+        f.typing = match o.take("typing")? {
+            Value::Null => None,
+            v => {
+                let [name, line, cur] = tuple(v)?;
+                let field = FIELDS.iter().find(|(_, n)| name == *n).ok_or("an unknown field")?.0;
+                let (line, cur) = (said(line)?, num(cur)?);
+                boxed(&line, cur)?;
+                Some((field, line, cur))
+            }
+        };
+        o.done()?;
+        Ok(f)
+    }
+
+    /// The form to read, for a tmux buffer when no panel can bring it back (#2970).
+    pub fn plain(&self) -> String {
+        let mut out = "A template that was not saved\n".to_string();
+        let mut say = |k: &str, v: &str| {
+            if !v.is_empty() {
+                out.push_str(&format!("{k}: {v}\n"));
+            }
+        };
+        say("name", &self.name);
+        say("what it is for", &self.about);
+        if let Some((f, line, _)) = &self.typing {
+            say(&format!("not entered yet, {}", f.label()), line);
+        }
+        for r in &self.rows {
+            say(if r.on { "\nplace" } else { "\nplace, left off" }, &r.name);
+            say("  value", &r.value);
+            say("  question", &r.question);
+            say("  default", &r.default);
+        }
+        out.push_str(&format!("\nThe text:\n{}", self.text));
+        out
+    }
+
     fn parts(&self) -> Vec<Part<'_>> {
         cut(&self.text, &self.rows.iter().filter(|r| r.on).collect::<Vec<_>>())
     }
@@ -262,12 +386,7 @@ impl Form {
         }
         let next = match f {
             Field::Template => {
-                let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
-                if line.is_empty() || line.len() > NAME_MAX || line.starts_with('-') || !line.bytes().all(ok) {
-                    return Err(format!(
-                        "a name is 1 to {NAME_MAX} letters, digits and dashes, and does not start with a dash"
-                    ));
-                }
+                template_name(&line)?;
                 self.name = line;
                 Some(Field::About)
             }
@@ -283,6 +402,9 @@ impl Form {
                     self.sel = i;
                     return Err("that value is in the list already".into());
                 }
+                if self.rows.len() >= ROWS_MAX {
+                    return Err(format!("a template has at most {ROWS_MAX} values"));
+                }
                 let free = |n: &usize| self.rows.iter().all(|r| r.name != format!("value_{n}"));
                 let n = (1..).find(free).unwrap_or_default();
                 self.rows.push(Row {
@@ -296,10 +418,7 @@ impl Form {
                 Some(Field::Name)
             }
             Field::Name => {
-                let ok = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-                if line.len() > NAME_MAX || !line.starts_with(|c: char| c.is_ascii_alphabetic()) || !line.bytes().all(ok) {
-                    return Err(format!("a name is 1 to {NAME_MAX} letters, digits and _, and starts with a letter"));
-                }
+                place_name(&line)?;
                 if self.rows.iter().enumerate().any(|(i, r)| i != sel && r.name == line) {
                     return Err(format!("{line} is the name of another place"));
                 }
@@ -508,10 +627,9 @@ mod tests {
         assert!(last.contains("schema_version"), "{last}");
     }
 
-    /// A double tap on the last `[ next ]` never drops the row it made, and ^C asks before it loses
-    /// a changed form (#2922).
+    /// A double tap on the last `[ next ]` never drops the row it made (#2922).
     #[test]
-    fn a_changed_form_is_lost_only_on_a_second_ctrl_c() {
+    fn a_double_tap_drops_no_row_of_a_form() {
         let mut a = App::new("%0", Capture::default());
         (a.view, a.form) = (View::Form, Some(Form::new("v3 now".into(), "/w".into())));
         let rows = |a: &App| a.form.as_ref().map_or(0, |f| f.rows.len());
@@ -524,11 +642,5 @@ mod tests {
             a.frame(now);
         }
         assert_eq!(rows(&a), 1);
-        let c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        let quit = [c, KeyEvent::from(KeyCode::Down), c, c].map(|k| {
-            a.key(k);
-            a.quit
-        });
-        assert_eq!(quit, [false, false, false, true]);
     }
 }
