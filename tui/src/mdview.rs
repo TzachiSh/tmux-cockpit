@@ -267,7 +267,7 @@ pub enum Out {
 }
 
 /// A line selection (#365), in source lines: `anchor` stays, `cursor` moves.
-/// `live` while the keys or a drag still move the cursor.
+/// `live` while the keys or a second tap still set the cursor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sel {
     pub anchor: usize,
@@ -302,9 +302,8 @@ pub struct Screen {
     want: Option<usize>,
     /// the line selection, if any (#365)
     pub sel: Option<Sel>,
-    /// the press that ends a selection (a second tap, or a drag) is down: its
-    /// release ends the selection
-    ending: bool,
+    /// the button is down since a press on a line: a drag moves the selection's end
+    held: bool,
     /// the launcher routes `ask <a> <b>` (`COCKPIT_VIEW_ASK=1`); without it `?`
     /// says so and stays, rather than close on a line nothing reads
     pub can_ask: bool,
@@ -332,7 +331,7 @@ impl Screen {
             note: None,
             want: None,
             sel: None,
-            ending: false,
+            held: false,
             can_ask: false,
             can_add: false,
         }
@@ -669,25 +668,23 @@ impl Screen {
         }
         let room = body_rows(area);
         let left = MouseEventKind::Down(crossterm::event::MouseButton::Left);
+        // a drag let go outside the popup or the pane sends no release: the next press ends it too
+        self.held &= m.kind != left;
         match m.kind {
             MouseEventKind::ScrollUp => self.top = self.top.saturating_sub(WHEEL),
             MouseEventKind::ScrollDown => self.top = (self.top + WHEEL).min(self.bottom(room)),
             k if k == left && m.row + 1 == area.y + area.height => return self.tap_footer(m.column, area),
             k if k == left => {
                 let Some(l) = self.line_at(m.row, area) else { return Out::Stay };
-                self.ending = false;
+                let shift = m.modifiers.contains(KeyModifiers::SHIFT);
+                self.held = !shift;
                 self.sel = Some(match self.sel {
-                    Some(s) if m.modifiers.contains(KeyModifiers::SHIFT) => Sel {
+                    // a shift-click, or the second press, from which a drag still moves the end
+                    Some(s) if shift || s.live => Sel {
                         cursor: l,
                         live: false,
                         ..s
                     },
-                    // the second press: a drag from here still moves the end, and
-                    // the release ends the selection
-                    Some(s) if s.live => {
-                        self.ending = true;
-                        Sel { cursor: l, ..s }
-                    }
                     _ => Sel {
                         anchor: l,
                         cursor: l,
@@ -696,19 +693,16 @@ impl Screen {
                 });
             }
             MouseEventKind::Drag(crossterm::event::MouseButton::Left) => {
+                // a tap that slips along its own line stays a tap
                 if let (Some(l), Some(s)) = (self.line_at(m.row, area), self.sel.as_mut())
-                    && s.live
+                    && self.held
+                    && l != s.cursor
                 {
                     s.cursor = l;
-                    self.ending = true;
-                }
-            }
-            MouseEventKind::Up(crossterm::event::MouseButton::Left) if self.ending => {
-                self.ending = false;
-                if let Some(s) = &mut self.sel {
                     s.live = false;
                 }
             }
+            MouseEventKind::Up(crossterm::event::MouseButton::Left) => self.held = false,
             _ => {}
         }
         Out::Stay
@@ -1050,7 +1044,7 @@ pub fn main(args: &[String]) -> i32 {
     // the pane whose basket `a` adds to, named by the launcher (#365 child 5)
     let pane = std::env::var("COCKPIT_BASKET_PANE").ok().filter(|p| crate::board::is_pane_id(p));
     s.can_add = pane.is_some();
-    let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref(), &crate::backend::copy);
+    let side = |s: &mut Screen, o: Out| act(s, o, path, pane.as_deref());
     if let Some(n) = line {
         s = s.at_line(n);
     }
@@ -1090,14 +1084,10 @@ pub fn main(args: &[String]) -> i32 {
     0
 }
 
-/// What `y` copies with: OSC 52 to the terminal in the viewer, a recorder in a
-/// test, as an escape on a test's stdout reaches the tmux it runs under.
-pub type Copier<'a> = &'a dyn Fn(&str) -> std::io::Result<()>;
-
 /// The run loop's half of a key: `a` adds to the basket of `pane` and `y`
-/// copies with `copy`, each leaving a note, and the viewer stays (`None`); any
+/// copies, each leaving a note, and the viewer stays (`None`); any
 /// other way out is handed back.
-pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>, copy: Copier) -> Option<Out> {
+pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>) -> Option<Out> {
     match o {
         Out::Stay => None,
         Out::Add(l) => {
@@ -1105,7 +1095,7 @@ pub fn act(s: &mut Screen, o: Out, path: &Path, pane: Option<&str>, copy: Copier
             None
         }
         Out::Copy(l) => {
-            s.note = Some(copy_note(path, l, pane, copy));
+            s.note = Some(copy_note(path, l, pane));
             None
         }
         o => Some(o),
@@ -1142,7 +1132,7 @@ fn add_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
 
 /// `y`: the ref's text to the clipboard, and the note. A file that text cannot name is not
 /// copied, as the text would name another file or none.
-fn copy_note(path: &Path, lines: Lines, pane: Option<&str>, copy: Copier) -> String {
+fn copy_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
     let r = match ref_of(path, lines) {
         Ok(r) => r,
         Err(e) => return e,
@@ -1151,11 +1141,7 @@ fn copy_note(path: &Path, lines: Lines, pane: Option<&str>, copy: Copier) -> Str
         return format!("not copied: {why}");
     }
     let text = crate::basket::shown(pane, &r);
-    match copy(&text) {
-        // tmux passes OSC 52 on only under set-clipboard on, and says nothing either way
-        Ok(()) => format!("sent {text} to the clipboard (needs tmux set-clipboard on)"),
-        Err(e) => format!("could not copy: {e}"),
-    }
+    crate::backend::copy(&text, &text).unwrap_or_else(|why| why)
 }
 
 fn usage(why: &str) -> i32 {

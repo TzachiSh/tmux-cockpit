@@ -119,9 +119,10 @@ and `scripts/cockpit-panel` does the paste and says what it did. Options and
 variables are in [docs/reference/options.md](reference/options.md), and the action file in
 [docs/reference/cli.md](reference/cli.md#the-action-file).
 
-`x` on a result, a step or an answer copies it to the clipboard with OSC 52
-and says `sent N chars to the clipboard`. Inside tmux that needs
-`set -g set-clipboard on`. The default, `external`, drops it. For any other text, see
+`x` on a result, a step or an answer copies it to a tmux buffer and to your
+terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
+In the popup, with tmux's `mouse on`, a click on `x copy` in the footer does the
+same. For any other text, see
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
 
 ## The history of written prompts
@@ -319,9 +320,10 @@ set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
 The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. PC
-mode takes no clicks. To select text in the panel's popup, hold **shift** and
-drag: with `mouse on`, the default of tmux 3.8, tmux has the mouse, and a plain
-drag there selects nothing (#3013). With `mouse off` a plain drag selects.
+mode takes one click, on `x copy` in the footer, and only in a popup with tmux's
+`mouse on`. To select text in the panel's popup, hold **shift** and drag: with
+`mouse on`, the default of tmux 3.8, tmux has the mouse, and a plain drag there
+selects nothing (#3013). With `mouse off` a plain drag selects.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
 
@@ -1029,16 +1031,18 @@ in tablet mode) flips it until the panel closes. A step resume opens a new
 process, so it comes back in the `@cockpit_panel_mode` mode.
 
 Why two modes and not one layout: a touch screen needs tall tiles and taps, and
-the tiles cost rows a keyboard user has no use for.
+the tiles cost rows a keyboard user has no use for. PC mode captures the mouse in one
+case, for the click on `x copy`: in a popup with `mouse on`, where tmux has the mouse
+already, so no selection is lost (#3012). With `mouse off` it would be.
 
 In tablet mode:
 
-- **Mouse capture** is `?1000h ?1006h`: presses, releases and the wheel, SGR
-  encoded. Not `?1003h`: a report for every pointer move is a wakeup and a
-  redraw each. Every exit path writes `?1006l ?1015l ?1003l ?1002l ?1000l`: `q`,
-  `esc`, `^C`, an action, SIGHUP and SIGTERM (through the loop's restore), the
-  panic hook (`restore()`), a failed `init()`, and the hangup watch before its
-  `_exit`. These are set-mode sequences, not queries: the terminal answers
+- **Mouse capture** is `?1002h ?1006h`, as on every screen that takes the mouse:
+  presses, releases, the wheel and drags, SGR encoded. Not `?1003h`: a report for
+  every pointer move is a wakeup and a redraw each. Every exit path writes
+  `?1006l ?1015l ?1003l ?1002l ?1000l`: `q`, `esc`, `^C`, an action, SIGHUP and
+  SIGTERM (through the loop's restore), the panic hook (`restore()`), a failed
+  `init()`, and the hangup watch before its `_exit`. These are set-mode sequences, not queries: the terminal answers
   nothing, so crossterm #1104 (a wedged parser on an unknown report) cannot
   trigger. tmux 3.8 asks the outer terminal for the mouse whenever the popup
   does, with `mouse` on or off, and hands the popup popup-relative coordinates.
@@ -1117,26 +1121,31 @@ step's command (its note when it has none), on an Answer the prompt for the
 agent (the last answer when there is none). `y` was not free: it is Confirm's
 yes. The text is cleaned like a paste (control characters out, tabs and
 newlines kept): an ESC copied out would be a keystroke wherever it is pasted.
-The panel writes OSC 52 (`ESC ] 52 ; c ; <base64> BEL`) to its own tty. Nothing
-is run, no termux-* binary is needed, and a failed write is a warn note, never
-an exit. The terminal never answers an OSC 52, so the note says only what is
-known: `sent N chars to the clipboard (needs tmux set-clipboard on)`. Inside
-tmux it needs:
+The panel runs `tmux load-buffer -w -t <client> -` with the text on stdin
+(#3012). tmux keeps it in a buffer and sends it on as OSC 52 to the terminal of
+that client, the one the panel was opened from. An OSC 52 the panel wrote itself
+would need `set-clipboard on`: tmux drops it under the default, `external`.
+Measured on tmux 3.8 with a private server: under `external`, `on` and `off` the
+text lands in the buffer and reaches the outer terminal, and with two clients
+only the one that opened the panel gets it.
 
-```sh
-set -g set-clipboard on    # the default, external, drops an app's OSC 52
-```
+The note says what tmux answered, and no terminal answers an OSC 52: `copied N
+chars to tmux; your terminal may take it too`. The terminal must accept OSC 52
+(Termux does). With that client gone it is `copied N chars to tmux only: the
+terminal this was opened from is gone`. When tmux refuses, or under
+`COCKPIT_READONLY`, it is `not copied:` and why. A tmux that gives no answer in 2 s
+may still copy, and the note says that. The viewer's `y` is the same
+copy. Run outside tmux, the viewer writes OSC 52 itself and says `sent`.
 
-Measured on tmux 3.8 with a private server: from a popup, with `set-clipboard
-on`, the text lands in a tmux buffer and is passed on to the outer terminal;
-with `external` (the default) or `off`, nowhere. `allow-passthrough` is not
-needed, since the sequence is not wrapped. The outer terminal must accept OSC 52
-too (Termux does).
+The text stays in tmux's list of buffers, as every tmux copy does, until
+`buffer-limit` newer ones (50 by default) push it out or the server ends. Any
+program that can reach your tmux server can read it. `tmux delete-buffer` drops
+the newest.
 
-**Size.** tmux 3.8 drops an OSC string longer than `input-buffer-size`
-(default 1048576) without a word: measured, 786,000 bytes of text (1,048,000 of
-base64) landed and 786,432 did not. Over 768,000 bytes the panel copies nothing
-and says `too long to copy: N chars`. Termux's emulator is said to cut OSC
+**Size.** The copy has no limit of its own: 4,800,000 bytes reached the outer
+terminal whole. When a terminal falls behind, tmux drops what it had for it, a
+copy of any size too (tmux 3.8, `tty_add` in tty.c). The buffer still has the
+text. Your terminal may have a limit. Termux's emulator is said to cut OSC
 strings near 8 KB. That is unconfirmed, so under Termux a copy over 6,000 bytes
 is still sent, with a warn note that it may be cut.
 
@@ -1422,13 +1431,13 @@ does nothing, and `?` on an empty file, or one the viewer refused, is a note.
 prompt basket of the pane the file came from, and the viewer stays: its note
 says `added src/x.rs:40-72 (3 in the basket)`, or that the ref was there
 already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
-folder) to the clipboard by OSC 52, which tmux passes on only under
-`set-clipboard on`, so the note says so. A file whose whole path, folders
-included, holds a control, bidi, line separator or paragraph separator
-character, or is not UTF-8, is not copied, as the text would name another file
-or none, and the note says why. `?` refuses the same paths. `tmux-open-path`
-names the pane as `COCKPIT_BASKET_PANE=<pane>` on the viewer's command alone;
-without it `a` is a note and `a add` is not on the footer.
+folder) to a tmux buffer and the clipboard, as the panel's `x` does. A file
+whose whole path, folders included, holds a control, bidi, line separator or
+paragraph separator character, or is not UTF-8, is not copied, as the text
+would name another file or none, and the note says why. `?` refuses the same
+paths. `tmux-open-path` names the pane as `COCKPIT_BASKET_PANE=<pane>` on the
+viewer's command alone; without it `a` is a note and `a add` is not on the
+footer.
 
 The basket is the pane option `@cockpit_basket`, so it goes with the pane: one
 `refs::render` line per ref, each an absolute path that `refs::parse` reads

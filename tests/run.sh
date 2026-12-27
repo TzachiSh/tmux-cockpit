@@ -3575,6 +3575,11 @@ printf '<text>panel says hi</text>' > "$PND/reply"
 pn_go 'exec cat' 'say hi' ||
     bad "the panel reaches its result view" "i insert" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNB")"
+# #3012: x says "copied" only of a text tmux has, under set-clipboard's default
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" x
+until_cap "$PN" "$PNB" '*copied 13 chars to tmux only*'
+is "x copies the answer into a tmux buffer, and says that the panel's client is gone" "panel says hi" \
+    "$("$TMUX_REAL" -L "$PN" show-buffer 2>/dev/null)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*'
