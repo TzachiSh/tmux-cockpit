@@ -317,7 +317,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `accounts switch` makes only with a `--yes` that covers what it asks among them (#2671, #2673), `accounts switch`
 /// 4 when tmux does not answer its write or the bill it wrote cannot be read back, either of which
 /// may still move the pane ([`switch_main`]), and
-/// `accounts auto` and `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say.
+/// `accounts auto` only for what [`auto_logged`] says. `auto-all` has its own exits
+/// ([`auto_all_main`]).
 /// `accounts login` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let managed = crate::data::accounts::managed_root();
@@ -333,7 +334,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         }
         ["auto", pane] if crate::board::is_pane_id(pane) => auto_logged(pane, false, &managed),
         ["auto", pane, "limit"] if crate::board::is_pane_id(pane) => auto_logged(pane, true, &managed),
-        ["auto-all", name] => auto_all_logged(name, &managed),
+        ["auto-all", name] => return auto_all_main(name, &managed),
         ["add", pane] if crate::board::is_pane_id(pane) => accounts_add(pane),
         ["login", dir] => return accounts_login(dir, None, &managed),
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
@@ -1370,11 +1371,45 @@ fn auto_logged(pane: &str, limit: bool, managed: &Path) -> Result<(), String> {
     accounts_auto(pane, limit, managed).inspect_err(|e| crate::data::log(&format!("accounts auto {pane}: {e}")))
 }
 
-/// #1604: [`accounts_auto_all`], its error also logged, as agent-state's `account-auto-all` runs
-/// it with its output dropped. Exit 1 as for [`auto_logged`], and when the board cannot name the
-/// account's panes ([`agents_on`](crate::data::agents_on)).
-fn auto_all_logged(name: &str, managed: &Path) -> Result<(), String> {
-    accounts_auto_all(name, managed).inspect_err(|e| crate::data::log(&format!("accounts auto-all {name}: {e}")))
+/// #1604: [`accounts_auto_all`] for the closing edge kept for account `name`
+/// ([`due`](crate::data::accounts::due), #2952), as agent-state's `account-auto-all` runs it. It
+/// takes the edge first, and with none kept, or another run ahead of it, it moves nothing and exits
+/// 0, so a start made twice runs once. An error is on stderr and in the log, and puts the edge
+/// back, for `acct-note` to try again a minute on. The exit is then 5 the first time, which
+/// agent-state says on the client, and 1 once a failure of the edge was said. 1 too for a name that
+/// is no account, and when the accounts or the state folder cannot be read. A run that dies after
+/// it took the edge leaves none.
+fn auto_all_main(name: &str, managed: &Path) -> i32 {
+    use crate::data::accounts::{self, due};
+    let failed = |e: String| {
+        crate::data::log(&format!("accounts auto-all {name}: {e}"));
+        stderr_note(&e);
+    };
+    let root = accounts::read().and_then(|found| {
+        if !found.accounts.iter().any(|(n, _)| n == name) {
+            return Err(found.with_pool_note(format!("{name:?} is not an account")));
+        }
+        kept_root(&found.accounts)
+    });
+    let root = match root {
+        Ok(root) => root,
+        Err(e) => {
+            failed(e);
+            return 1;
+        }
+    };
+    let Some(taken) = due::take(&root, name) else {
+        crate::data::log(&format!("accounts auto-all {name}: no closing edge waits, so nothing moved"));
+        return 0;
+    };
+    let Err(e) = accounts_auto_all(name, managed) else {
+        return 0;
+    };
+    failed(e);
+    if let Err(e) = due::write(&root, name, due::Due::new(crate::data::sessions::now(), true)) {
+        failed(e);
+    }
+    if taken.told { 1 } else { 5 }
 }
 
 /// #1604: auto mode at a turn's end: [`auto_pane`] for `pane` while `@cockpit_switch` is `auto`

@@ -352,15 +352,22 @@ and it still lands at the agent's next `Stop`. A session that ends or starts in
 the pane deletes its queued review. `agent-state request off` unsets the option
 and leaves the buffer.
 
+tmux can also fail to start the delivery on a stalled machine. Cockpit sees that and asks again, up
+to three times in all. After the third the client shows `the review was not sent: tmux did not start
+it`, with where the comments are and how to send them, and the next review of the pane picks them up
+too. When tmux itself fails, the message says to look in the pane before sending it again (#2954).
+
 Delivery can still be **refused**: the target is not an agent pane, or is not a
 pane id at all, or tmux neither pasted nor queued it, as when the queue stops
-before the review is in place. A busy one is not a refusal, it is the queue
-above. When tmux does not answer whether the pane runs an agent, or cuts that
-answer at each of three reads, the delivery is refused too, and the message says
-which of the two it was (#2945). When tmux does not answer whether it pasted or queued the review, or cuts
-that answer at each of three reads, the delivery cannot tell: the paste may have
-landed, so the message says the review may already be in the pane or queued for
-it and to look there before sending it again, and a queued review stays in place.
+before the review is in place, or when tmux cuts its choice between the two each
+of the three times the delivery asks (#2948). A busy one is not a refusal, it is
+the queue above. When tmux does not answer whether the pane runs an agent, or
+cuts that answer at each of three reads, the delivery is refused too, and the
+message says which of the two it was (#2945). When tmux does not answer whether
+it pasted or queued the review, or cuts that answer at each of three reads, the
+delivery cannot tell: the paste may have landed, so the message says the review
+may already be in the pane or queued for it and to look there before sending it
+again, and a queued review stays in place.
 A queue mark left with no buffer under it and no staged buffer, as when cuts end
 both of its unsets in a paste, cannot be told either: the mark goes and the
 message is the same. That message

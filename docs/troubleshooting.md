@@ -189,8 +189,6 @@ are, since the next event puts each one right:
   the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
   sets again. A read error taken back so comes back at its poller's next failing tick, through
   its put-back (`err` in `tui/src/poll.rs`), which a cut skips until the tick after.
-- The paste's `if-shell -F` in `deliver` (`scripts/lib/review-deliver.sh`), paste or queue: a
-  cut reads false, so the review is queued, as its notice says, and lands when the agent stops.
 - In `cockpit.tmux`, the fullscreen key's binding (`$fsk`) and the status bar clicks
   (`MouseUp1Status` and `MouseUp3Status`): a cut takes the wrong branch of one press. A cut in
   the fullscreen key's walk over the session's windows (its two `#{W:...}` run-shells) leaves
@@ -289,7 +287,13 @@ any SessionEnd finds with `@cockpit_dir_before` unset, a second one too. A plain
 name kept the ended claude's folder name and failed the call. One `-q` unset kept the folder
 while `@cockpit_cwd` went, so the pane read it as set by hand and the next claude restored it.
 `deliver` in `scripts/lib/review-deliver.sh` loads each staged buffer again when the load fails, up
-to three loads, as `load-buffer` expands its path `-` as a format and a cut path loads nothing. It
+to three loads, as `load-buffer` expands its path `-` as a format and a cut path loads nothing. The
+tests of its `if-shell -F`, paste or queue, each end in the server's pid, so a cut
+test runs no arm of its own, and the delivery asks up to three times. After a
+third cut it refuses with `tmux neither pasted nor queued the review`, and the store keeps the
+comments (#2948). A cut in the text of the `run-shell` that starts the delivery (`start_deliver` in
+`scripts/lib/review-fleet.sh`) starts nothing, and then the job's shell gives no answer:
+`start_deliver` asks up to three times, then says the review was not sent (#2954). `deliver`
 unsets a queued review's option twice with `-q` before it deletes that buffer in a paste, and its
 check after the paste ends each row and its option line in the server's pid and reads again while
 one comes cut, up to three reads. A third cut ends as a check that cannot tell: the message, on the

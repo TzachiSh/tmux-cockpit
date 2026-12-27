@@ -205,7 +205,8 @@ sub-start|sub-stop|sub-idle|sub-end|sub-reconcile|session|pre-tool|post-tool|nee
 # The board is checked first, as #1899 asks of a script that runs a verb: this arm runs at a turn
 # end or a closing edge, never at a render. A board tui_state refuses runs no verb. An answer
 # tui_stale reads as a board older than the plugin, and any exit but 0 and 1, is said through
-# hook_fault. 1 is the verb's own refusal, which cockpit-tui logs with why (#2087).
+# hook_fault. 1 is the verb's own refusal, which cockpit-tui logs with why (#2087). 5 is auto-all's
+# first failure of a closing edge, which it keeps for another try (#2952): said with its first line.
 account-auto|account-auto-all)
     if [ "$1" = account-auto ]; then
         # shellcheck source=lib/pane.sh
@@ -234,7 +235,12 @@ account-auto|account-auto-all)
     export COCKPIT_LOG="$REPLY"
     err=$("$COCKPIT_TUI_BIN" accounts "${words[@]}" 2>&1 >/dev/null)
     rc=$?
-    case $rc in 0|1) exit 0 ;; esac
+    case $rc in
+        0|1) exit 0 ;;
+        5) err_line "$err"
+           hook_fault "agent-state $1: auto mode stopped, and a later reading tries again: $REPLY"
+           exit 0 ;;
+    esac
     # A here-string, which bash fills before the call. A process substitution's printf could meet
     # a pipe tui_stale closed unread, and its write error would reach run-shell's output.
     if tui_stale "$rc" /dev/stdin <<< "$err"; then

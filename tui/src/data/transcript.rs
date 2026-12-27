@@ -7,7 +7,6 @@ use serde_json::Value;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 /// Claude Code's projects directory, [`projects_of`] the board's config dir, [`own_config_dir`];
@@ -70,26 +69,33 @@ fn odd(p: &[u8]) -> bool {
 /// else @cockpit_session, else @cockpit_job_session (a viewer's bound job, #448), else
 /// `claude agents --json` joined on the pane's process tree;
 /// then [`locate`], the lookup the board shares. `cwd` is the pane's pane_current_path.
-pub fn file(pane: &str, cwd: &str) -> Option<PathBuf> {
+/// `Err` says why `claude agents` gave no list (#2323).
+pub fn file(pane: &str, cwd: &str) -> Result<Option<PathBuf>, &'static str> {
     if pane.is_empty() {
-        return None;
+        return Ok(None);
     }
     let one = |args: &[&str]| super::tmux(args).unwrap_or_default().trim_end_matches('\n').to_string();
     let opt = one(&["show-option", "-pqv", "-t", pane, "@cockpit_transcript"]);
     let roots = roots(&super::accounts::listed());
     if let Some(p) = roots.iter().find_map(|r| under(r, &opt)) {
-        return Some(p);
+        return Ok(Some(p));
     }
     let mut sid = one(&["show-option", "-pqv", "-t", pane, "@cockpit_session"]);
     if sid.is_empty() {
         sid = one(&["show-option", "-pqv", "-t", pane, "@cockpit_job_session"]);
     }
     if sid.is_empty() {
-        let pp: i64 = one(&["display-message", "-p", "-t", pane, "#{pane_pid}"]).parse().ok()?;
-        sid = agents().into_iter().find(|(pid, _)| descends(*pid, pp)).map(|(_, s)| s)?;
+        let Ok(pp) = one(&["display-message", "-p", "-t", pane, "#{pane_pid}"]).parse::<i64>() else {
+            return Ok(None);
+        };
+        let ours = |pid: &str| pid.parse().is_ok_and(|p| descends(p, pp));
+        match super::agents::listed()?.into_iter().find(|(pid, _)| ours(pid)) {
+            Some((_, e)) => sid = e.session,
+            None => return Ok(None),
+        }
     }
     // one look, so no memory of a miss: a session that just started is found
-    find(&roots, &opt, &sid, cwd, None)
+    Ok(find(&roots, &opt, &sid, cwd, None))
 }
 
 thread_local! {
@@ -271,28 +277,6 @@ pub(crate) fn first_cwd(cfg: &Path, sid: &str) -> Result<String, String> {
         }
     }
     Err(format!("its transcript names no folder in its first {} MB", START_READ >> 20))
-}
-
-/// `claude agents --json` takes about 0.4 s and could hang: bounded to 2 s when
-/// `timeout` exists. Rows are (pid, sessionId), in the list's order.
-fn agents() -> Vec<(i64, String)> {
-    let run = |argv: &[&str]| {
-        Command::new(argv[0])
-            .args(&argv[1..])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-    };
-    let out = match run(&["timeout", "2", "claude", "agents", "--json"]) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => run(&["claude", "agents", "--json"]),
-        r => r,
-    };
-    let v: Value = out.ok().and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or(Value::Null);
-    v.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| Some((r["pid"].as_i64()?, r["sessionId"].as_str()?.to_string())))
-        .collect()
 }
 
 /// True when `pid` is `anc` or a descendant of it. Bounded: a ppid chain read
