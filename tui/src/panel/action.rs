@@ -334,6 +334,14 @@ pub fn under(v: &View) -> &View {
     }
 }
 
+/// What a one-line box lies over; any other view is its own.
+pub fn under_box(v: &View) -> &View {
+    match v {
+        View::Input { back, .. } => under(back),
+        v => v,
+    }
+}
+
 /// #2979: the unsent work a panel holds, whatever view is on top. ^Z's way back, ^C, a hangup, the
 /// tmux buffer and the words about them all ask this.
 pub struct Work<'a> {
@@ -346,9 +354,11 @@ pub struct Work<'a> {
     fill: Option<(&'a Fill, &'a View)>,
     /// A draft no write or fix has had back (#2900).
     draft: &'a str,
-    /// A conversation with an answer in it, each a paid call, and the answer or the question to
-    /// show of it.
-    talk: Option<(&'a Run, &'a View)>,
+    /// The run without the turn of a call that failed or is out: its text is in the box it went
+    /// out from.
+    run: Option<Run>,
+    /// The answer or the question of the run to show, each a paid call.
+    talk: Option<&'a View>,
 }
 
 /// [`Work`], or `None` when the panel holds none.
@@ -364,19 +374,27 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     let fill = app.fill.as_ref().filter(|f| f.touched);
     let fill = fill.zip(from.filter(|v| matches!(v, View::Fill | View::Result { .. })));
     let draft = if app.unsent_draft() { app.draft.as_str() } else { "" };
-    let shown = match from {
-        Some(View::Input { back, .. }) => Some(under(back)),
+    let shown = match from.map(under_box) {
         Some(View::Compose) => app.compose_back.as_ref(),
         v => v,
     };
-    let shown = shown.filter(|v| app.explain_answered() && matches!(v, View::Answer { .. } | View::Question { .. }));
+    let talk = shown.filter(|v| match v {
+        View::Answer { .. } => app.explain_answered(),
+        View::Question { .. } => app.run.is_some(),
+        _ => false,
+    });
+    let run = app.run.clone().map(|mut r| {
+        super::app::drop_pending_in(&mut r, app.busy_back.as_ref());
+        r
+    });
     let w = Work {
         app,
         typed,
         form,
         fill,
         draft,
-        talk: app.run.as_ref().zip(shown),
+        run,
+        talk,
     };
     let none = typed.is_none() && form.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
     (!none).then_some(w)
@@ -391,7 +409,8 @@ impl Work<'_> {
         };
         let form = self.form.map(Form::plain).unwrap_or_default();
         let fill = self.fill.map(|(f, _)| f.plain()).unwrap_or_default();
-        let talk = self.talk.map(|(r, _)| conversation(r)).unwrap_or_default();
+        let talk = self.run.as_ref().zip(self.talk);
+        let talk = talk.map(|(r, v)| conversation(r, v)).unwrap_or_default();
         let all = [boxed, &form, &fill, self.draft, &talk];
         all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
@@ -411,7 +430,7 @@ impl Work<'_> {
                 back: back.clone(),
             },
             (_, Some(_), _) => View::Form,
-            (.., Some((_, v))) if !drafting => v.clone(),
+            (.., Some(v)) if !drafting => v.clone(),
             _ => View::Compose,
         }
     }
@@ -464,14 +483,10 @@ impl Work<'_> {
     /// pane's slot, none when another panel holds the slot, with the text beside it, which the
     /// wrapper puts in a tmux buffer when the slot refuses.
     pub fn keep(&self, path: std::path::PathBuf) -> Keep {
-        let run = self.app.run.clone().map(|mut r| {
-            super::app::drop_pending_in(&mut r, self.app.busy_back.as_ref());
-            r
-        });
         let body = if self.app.hide_taken {
             None
         } else {
-            hide_json(self.app, &self.view(), run.as_ref(), self.app.draft.len(), 0)
+            hide_json(self.app, &self.view(), self.run.as_ref(), self.app.draft.len(), 0)
         };
         Keep {
             path,
@@ -483,11 +498,18 @@ impl Work<'_> {
 }
 
 /// The conversation to read, for a tmux buffer: cleaned as any text a pane gets, since a control
-/// character in it would act as a key when it is pasted.
-fn conversation(r: &Run) -> String {
+/// character in it would act as a key when it is pasted. A write keeps no log, so its turns
+/// are read: a correction, the questions and the answers. `v` is the view it is shown on.
+fn conversation(r: &Run, v: &View) -> String {
+    let mut log = r.log.clone();
+    if !r.flow.is_qa() {
+        log.extend(r.turns.iter().map(|t| (t.role == Role::User, t.text.clone())));
+    } else if matches!(v, View::Question { .. }) {
+        log.push((false, r.question.clone()));
+    }
     let said = |(you, t): &(bool, String)| format!("{}:\n{t}", if *you { "You" } else { "Claude" });
     let ready = r.ready.iter().map(|t| format!("The prompt for the agent:\n{t}"));
-    let all = r.log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n");
+    let all = log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n");
     sanitize(&strip_escapes(&all))
 }
 
