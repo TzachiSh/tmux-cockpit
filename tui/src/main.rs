@@ -19,7 +19,7 @@ fn panes() -> Vec<data::Pane> {
     }
 }
 
-const USAGE: &str = "cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h";
+const USAGE: &str = "cockpit-tui board [--select %N] [--said <file> | --failed <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | kill-menu pane %N|session $N <client> [<seen>] | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume command <id> <folder> <pane> | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h";
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -129,6 +129,11 @@ fn panel(args: &[String]) {
             out::err_line(format_args!("cockpit-tui: cannot keep the hidden panel: {e}"));
             std::process::exit(1);
         }
+        if let Some(w) = action::work(&a)
+            && let Err(e) = action::write_text(std::path::Path::new(&f), &w.text())
+        {
+            out::err_line(format_args!("cockpit-tui: the hidden panel is kept with no text beside it: {e}"));
+        }
         return;
     }
     // borrowed, as the view's body is read below for the .back file
@@ -172,6 +177,7 @@ fn panel(args: &[String]) {
                 path: f.to_path_buf(),
                 body: None,
                 text: act.text.clone(),
+                words: String::new(),
             }));
             if let Some(Err(e)) = action::keep_once() {
                 out::err_line(format_args!("cockpit-tui: the text could not be kept either, so it is lost: {e}"));
@@ -184,18 +190,14 @@ fn panel(args: &[String]) {
 /// #2900: a panel leaving with no action (Esc at Home, q, ^C, a hangup) keeps its unsent draft for
 /// cockpit-panel, once: the hangup watch may have written it already.
 fn keep_draft(a: &app::App) {
-    let Some((body, text)) = action::draft_keep(a) else {
+    let Some(work) = action::work(a) else {
         return;
     };
     let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
         out::err_line("cockpit-tui: the draft is lost: COCKPIT_ACTION is unset");
         std::process::exit(1);
     };
-    action::keep_set(Some(action::Keep {
-        path: f.into(),
-        body,
-        text,
-    }));
+    action::keep_set(Some(work.keep(f.into())));
     // exit 1, so cockpit-panel says the panel failed and points at this line
     if let Some(Err(e)) = action::keep_once() {
         out::err_line(format_args!("cockpit-tui: the draft could not be kept, so it is lost: {e}"));
@@ -240,6 +242,8 @@ fn main() {
         Some("workdir") => std::process::exit(fleet::workdir_main(&args[1..])),
         // #2467: the status bar's branch label, for the hooks
         Some("bar-branch") => std::process::exit(fleet::bar_branch_main(&args[1..])),
+        // #2978: the menu's kill rows
+        Some("kill-menu") => std::process::exit(cockpit_tui::killmenu::main(&args[1..])),
         // #1408: the one pane whose own @cockpit_role is the name
         Some("pane") => std::process::exit(fleet::pane_main(&args[1..])),
         // #1407: how a message names one pane, for the shell's label_ask

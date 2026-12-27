@@ -222,18 +222,19 @@ pub(crate) fn git_said_within(dir: &str, args: &[&str], wait: Duration) -> Said 
     said(command(dir, &[], None, args), wait)
 }
 
-/// git's words, in C, for a folder in no repository.
-const NOT_A_REPO: &str = "fatal: not a git repository";
-
-/// Whether a failed [`Said`] git said its folder is in no repository: git's fatal errors exit
-/// 128, and this one opens a line with [`NOT_A_REPO`].
-pub(crate) fn no_repo(code: Option<i32>, err: &str) -> bool {
-    code == Some(128) && err.lines().any(|l| l.starts_with(NOT_A_REPO))
+/// Whether `dir`, where a git ended with `code`, is in no repository: git's fatal errors exit 128,
+/// and no `.git` is on the walk up ([`git_entry_above`]). The one rule for the info screen, the
+/// board, the branch popup and `msg who` (#2662), and tmux-review's. git's own words do not decide:
+/// it says `not a git repository` of a `.git` it cannot use too.
+/// One gap: a bare repo has no entry named `.git`, so one that git refuses, by
+/// `safe.bareRepository` or its owner, counts as no repo too.
+pub(crate) fn in_no_repo(dir: &str, code: Option<i32>) -> bool {
+    code == Some(128) && !git_entry_above(dir)
 }
 
 /// Whether `dir` or a folder above it holds a `.git`, a file, a folder or a symlink even when it
 /// dangles, up to the first ceiling of GIT_CEILING_DIRECTORIES (#2572). A port, step for step, of
-/// scripts/lib/review-diff.sh's `git_entry_above`, so the info screen reads git's 128 as
+/// scripts/lib/review-diff.sh's `git_entry_above`, so [`in_no_repo`] reads git's 128 as
 /// tmux-review does: no exit code or output of git's tells "no repo" from "a repo git refused or
 /// cannot read", and a `.git` on the walk says the second. Both sides are physical paths, as
 /// git's are. The shell resolves `dir` with `cd -P`, whose chdir needs search permission on the
@@ -243,9 +244,9 @@ pub(crate) fn no_repo(code: Option<i32>, err: &str) -> bool {
 /// check it. A `dir` that fails either step is `true`, as the shell's failed `cd -P` is. A
 /// ceiling entry is resolved, and dropped when it is not absolute or does not resolve; after an
 /// empty entry the later ones are taken as written, as git(1) says. The walk never goes up into
-/// a ceiling. Each gap errs toward `true`, a repo git cannot read, as the shell's does:
-/// [`no_repo`]'s words are the branch popup's rule, not this one.
-pub(crate) fn git_entry_above(dir: &str) -> bool {
+/// a ceiling. Each gap but the bare repo that [`in_no_repo`] names errs toward `true`, a repo git
+/// cannot read, as the shell's does.
+fn git_entry_above(dir: &str) -> bool {
     let mut d = match std::fs::canonicalize(dir) {
         Ok(d) if d.join(".").is_dir() => d,
         _ => return true,
@@ -297,7 +298,6 @@ pub(crate) fn said_why(code: Option<i32>, err: &str) -> String {
 pub(crate) enum OnBranch {
     Named(String),
     Detached,
-    NoRepo,
 }
 
 /// What `msg who` and the branch popup ask for the branch: HEAD's short name, quietly.
@@ -308,20 +308,20 @@ pub(crate) const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEA
 /// issue an error message if the `<name>` is not a symbolic ref but a detached HEAD; instead exit
 /// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c, and this file's
 /// git_said test on real git), and git's fatal errors exit 128. So exit 1 is
-/// [`OnBranch::Detached`], and [`no_repo`] is [`OnBranch::NoRepo`]. Any other failure is
-/// [`said_why`]'s line.
-pub(crate) fn branch_said(said: Said) -> Result<OnBranch, String> {
+/// [`OnBranch::Detached`]. Any other failure comes back as it is, for [`in_no_repo`] and
+/// [`said_why`].
+pub(crate) fn branch_said(said: Said) -> Result<OnBranch, (Option<i32>, String)> {
     match said {
         Ok(out) => Ok(OnBranch::Named(out.strip_suffix('\n').unwrap_or(&out).to_string())),
         Err((Some(1), _)) => Ok(OnBranch::Detached),
-        Err((code, err)) if no_repo(code, &err) => Ok(OnBranch::NoRepo),
-        Err((code, err)) => Err(said_why(code, &err)),
+        Err(why) => Err(why),
     }
 }
 
-/// [`git_said`] of a built command: in C over any locale it carries, so a caller may match
-/// git's words. It runs as [`run_by`] does, and a git past `wait` is killed with its group
-/// and said in [`timed_out`]'s words (#2367), and one whose wait failed in [`unwaited`]'s (#2459).
+/// [`git_said`] of a built command: in C over any locale it carries, so git's words, which the
+/// callers show, are the same on each machine. It runs as [`run_by`] does, and a git past `wait`
+/// is killed with its group and said in [`timed_out`]'s words (#2367), and one whose wait failed
+/// in [`unwaited`]'s (#2459).
 ///
 /// [`unwaited`]: crate::panel::capture::unwaited
 fn said(mut c: Command, wait: Duration) -> Said {

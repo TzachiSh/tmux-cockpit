@@ -1,9 +1,11 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
 //! hidden panel (version 2, #278).
-use super::app::{Action, App, InputKind, MAX_DRAFT, MODELS, OUT_CYCLE, Resume, Run, Shown, View, assumed};
+use super::app::{Action, App, InputKind, MAX_DRAFT, MODELS, OUT_CYCLE, Resume, Run, Shown, View, assumed, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
+use super::fill::Fill;
 use super::parse::{Opt, Query, Step};
+use super::template::Form;
 use serde_json::{Map, Value, json};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
@@ -83,8 +85,9 @@ pub fn write_basket(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.basket", path.display())), body)
 }
 
-/// The longest `.expect` written: far over a tmux name, and the wrapper reads one line.
-pub const EXPECT_MAX: usize = 1024;
+/// The longest `.expect` or `.yes` written, room for `R` on about 35 claudes at once. The wrapper
+/// reads one line of as many bytes: `EXPECT_MAX` in scripts/cockpit-board, to change with this.
+pub const EXPECT_MAX: usize = 2048;
 
 /// `.expect`'s text: one line, every ASCII control character out, `\t` and
 /// `\n` too, and nothing else, so its bytes are what a shell reader sees.
@@ -279,11 +282,17 @@ pub struct Hidden {
     /// A write or a fix has had the draft back (#2900), so a panel leaving keeps it no more.
     pub asked: bool,
     pub run: Option<Run>,
+    /// The template being made, which [`View::Form`] shows (#2970).
+    pub form: Option<Form>,
+    /// The answers to a template, which [`View::Fill`] shows and its result goes back to (#2923).
+    pub fill: Option<Fill>,
+    /// The answer a draft was made from (#2979).
+    pub compose_back: Option<View>,
 }
 
 /// The text of a hidden panel's state file, saved at `now` (unix seconds), or
 /// `None` when it cannot be kept: a call is out (Busy), or it tops [`HIDE_MAX`].
-/// A Confirm is kept as the view it was opened from: a resumed panel never
+/// A Confirm is kept as the view [`under`] it: a resumed panel never
 /// opens on a yes.
 pub fn hide_body(a: &App, now: u64) -> Option<String> {
     let b = format!("{HIDE_HEAD}\n{}\n", hide_json(a, &a.view, a.run.as_ref(), a.cur, now)?);
@@ -292,6 +301,7 @@ pub fn hide_body(a: &App, now: u64) -> Option<String> {
 
 /// [`hide_body`]'s JSON, with `view`, `run` and `cur` as the view, the run and the draft's cursor.
 fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> Option<Value> {
+    let view = under(view);
     let busy_back = match &a.busy_back {
         Some(v) => view_out(v)?,
         None => Value::Null,
@@ -313,6 +323,17 @@ fn hide_json(a: &App, view: &View, run: Option<&Run>, cur: usize, now: u64) -> O
     if a.draft_is_asked() {
         j["asked"] = json!(true);
     }
+    // the answer a draft was made from, which Esc goes back to
+    if let (View::Compose, Some(b)) = (view, &a.compose_back) {
+        j["compose_back"] = view_out(b)?;
+    }
+    if *view == View::Form {
+        j["form"] = a.form.as_ref()?.state();
+    }
+    // a draft kept from under the boxes opens on Compose, which has no answers
+    if let (View::Fill | View::Result { .. }, Some(f)) = (view, &a.fill) {
+        j["fill"] = f.state();
+    }
     Some(j)
 }
 
@@ -323,65 +344,181 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.back", path.display())), body)
 }
 
-/// #2900: the text the person typed that a panel leaving with no action keeps: a one-line box's
-/// text, then a draft no write or fix has had back ([`App::unsent_draft`]), a blank line between.
-pub fn keep_text(a: &App) -> Option<String> {
-    let boxed = match typed_box(a) {
-        Some(View::Input { text, .. }) => text.as_str(),
-        _ => "",
-    };
-    let draft = if a.unsent_draft() { a.draft.as_str() } else { "" };
-    let t = [boxed, draft]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    (!t.is_empty()).then_some(t)
+/// The view a box or a list lies over: where the person goes back to. A confirm and a refused send
+/// lie over the view they came from, the basket list over the draft.
+pub fn under(v: &View) -> &View {
+    match v {
+        View::Confirm { back, .. } | View::Refused { back, .. } => under(back),
+        View::Basket { .. } => &View::Compose,
+        v => v,
+    }
 }
 
-/// The one-line box with text in it the person is typing in, or the one a call that is in flight
-/// or failed went out from, as a first question's box does.
-fn typed_box(a: &App) -> Option<&View> {
-    let v = match &a.view {
-        View::Busy | View::Error { .. } => a.busy_back.as_ref()?,
+/// #2979: the unsent work a panel holds, whatever view is on top. ^Z's way back, ^C, a hangup, the
+/// tmux buffer and the words about them all ask this.
+pub struct Work<'a> {
+    app: &'a App,
+    /// The one-line box with text in it.
+    typed: Option<&'a View>,
+    /// The template not saved yet (#2970).
+    form: Option<&'a Form>,
+    /// The answers typed for a template (#2923), and the form or the result they are shown on.
+    fill: Option<(&'a Fill, &'a View)>,
+    /// A draft no write or fix has had back (#2900).
+    draft: &'a str,
+    /// A conversation with an answer in it, each a paid call, and the answer or the question to
+    /// show of it.
+    talk: Option<(&'a Run, &'a View)>,
+}
+
+/// [`Work`], or `None` when the panel holds none.
+pub fn work(app: &App) -> Option<Work<'_>> {
+    // a call in flight or failed went out from a view of its own
+    let from = match under(&app.view) {
+        View::Busy | View::Error { .. } => app.busy_back.as_ref().map(under),
+        v => Some(v),
+    };
+    let from = from.filter(|v| !matches!(v, View::Busy | View::Error { .. }));
+    let typed = from.filter(|v| matches!(v, View::Input { text, .. } if !text.trim().is_empty()));
+    let form = app.form.as_ref().filter(|f| from == Some(&View::Form) && f.unsaved());
+    let fill = app.fill.as_ref().filter(|f| f.touched);
+    let fill = fill.zip(from.filter(|v| matches!(v, View::Fill | View::Result { .. })));
+    let draft = if app.unsent_draft() { app.draft.as_str() } else { "" };
+    let shown = match from {
+        Some(View::Input { back, .. }) => Some(under(back)),
+        Some(View::Compose) => app.compose_back.as_ref(),
         v => v,
     };
-    matches!(v, View::Input { text, .. } if !text.trim().is_empty()).then_some(v)
+    let shown = shown.filter(|v| app.explain_answered() && matches!(v, View::Answer { .. } | View::Question { .. }));
+    let w = Work {
+        app,
+        typed,
+        form,
+        fill,
+        draft,
+        talk: app.run.as_ref().zip(shown),
+    };
+    let none = typed.is_none() && form.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
+    (!none).then_some(w)
 }
 
-/// #2900: what such a panel keeps. The hidden panel's body on that box or on Compose, each cursor
-/// at its end so ^U empties it, for the pane's hidden slot, none when another panel holds the
-/// slot; and [`keep_text`] beside it, which the wrapper puts in a tmux buffer when the slot
-/// refuses.
-pub fn draft_keep(a: &App) -> Option<(Option<Value>, String)> {
-    let text = keep_text(a)?;
-    let view = match typed_box(a) {
-        Some(View::Input { kind, text, back, .. }) => View::Input {
-            kind: *kind,
-            text: text.clone(),
-            cur: text.len(),
-            back: back.clone(),
-        },
-        _ => View::Compose,
-    };
-    let run = a.run.clone().map(|mut r| {
-        super::app::drop_pending_in(&mut r, a.busy_back.as_ref());
-        r
-    });
-    let body = if a.hide_taken {
-        None
-    } else {
-        hide_json(a, &view, run.as_ref(), a.draft.len(), 0)
-    };
-    Some((body, text))
+impl Work<'_> {
+    /// All of it as text, a blank line between.
+    pub fn text(&self) -> String {
+        let boxed = match self.typed {
+            Some(View::Input { text, .. }) => text.as_str(),
+            _ => "",
+        };
+        let form = self.form.map(Form::plain).unwrap_or_default();
+        let fill = self.fill.map(|(f, _)| f.plain()).unwrap_or_default();
+        let talk = self.talk.map(|(r, _)| conversation(r)).unwrap_or_default();
+        let all = [boxed, &form, &fill, self.draft, &talk];
+        all.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// The view the next panel opens on: the typed line, the form or the draft, and the
+    /// conversation when none of them is on top. A box's cursor is at its end, so ^U empties it.
+    fn view(&self) -> View {
+        let drafting = under(&self.app.view) == &View::Compose && !self.app.draft.trim().is_empty();
+        if let Some((_, v)) = self.fill {
+            return v.clone();
+        }
+        match (self.typed, self.form, self.talk) {
+            (Some(View::Input { kind, text, back, .. }), ..) => View::Input {
+                kind: *kind,
+                text: text.clone(),
+                cur: text.len(),
+                back: back.clone(),
+            },
+            (_, Some(_), _) => View::Form,
+            (.., Some((_, v))) if !drafting => v.clone(),
+            _ => View::Compose,
+        }
+    }
+
+    /// What it is, and how each part of it is dropped in the next panel.
+    pub fn words(&self) -> (String, String) {
+        // ^U empties the text on screen, so a draft under another view goes only from Compose
+        let (alone, beside) = if self.view() == View::Compose {
+            ("^U Esc", "^U")
+        } else {
+            ("^U in Compose", "^U in Compose")
+        };
+        let parts = [
+            (self.form.is_some(), "template", "Esc to the list", "Esc to the list"),
+            (self.fill.is_some(), "filled template", "Esc to the list", "Esc to the list"),
+            (self.typed.is_some(), "typed line", "^U Esc", "^U"),
+            (!self.draft.is_empty(), "draft", alone, beside),
+            (self.talk.is_some(), "conversation", "Esc until Home", "Esc until Home"),
+        ];
+        let held: Vec<_> = parts.into_iter().filter(|p| p.0).collect();
+        let names: Vec<_> = held.iter().map(|p| p.1).collect();
+        let what = match &names[..] {
+            [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+            _ => names.concat(),
+        };
+        let how = match held[..] {
+            [(_, _, alone, _)] => format!("{alone} drops it"),
+            _ => held
+                .iter()
+                .map(|(_, what, _, how)| format!("{how} drops the {what}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
+        (what, how)
+    }
+
+    /// `<action>.words`, for cockpit-panel's status line: what is kept and a tab, then how it is
+    /// dropped. A call that is out ends with the panel, and the line says so.
+    pub fn line(&self) -> String {
+        let (what, how) = self.words();
+        let call = if self.app.view == View::Busy {
+            ", the call that was out dropped"
+        } else {
+            ""
+        };
+        format!("{what} kept{call}\t{how}\n")
+    }
+
+    /// #2900: what a panel leaving with no action keeps for `path`: the hidden panel's body for the
+    /// pane's slot, none when another panel holds the slot, with the text beside it, which the
+    /// wrapper puts in a tmux buffer when the slot refuses.
+    pub fn keep(&self, path: std::path::PathBuf) -> Keep {
+        let run = self.app.run.clone().map(|mut r| {
+            super::app::drop_pending_in(&mut r, self.app.busy_back.as_ref());
+            r
+        });
+        let body = if self.app.hide_taken {
+            None
+        } else {
+            hide_json(self.app, &self.view(), run.as_ref(), self.app.draft.len(), 0)
+        };
+        Keep {
+            path,
+            body,
+            text: self.text(),
+            words: self.line(),
+        }
+    }
 }
 
-/// The draft to keep beside the action file `path`: set by the loop when [`keep_text`] changes
+/// The conversation to read, for a tmux buffer: cleaned as any text a pane gets, since a control
+/// character in it would act as a key when it is pasted.
+fn conversation(r: &Run) -> String {
+    let said = |(you, t): &(bool, String)| format!("{}:\n{t}", if *you { "You" } else { "Claude" });
+    let ready = r.ready.iter().map(|t| format!("The prompt for the agent:\n{t}"));
+    let all = r.log.iter().map(said).chain(ready).collect::<Vec<_>>().join("\n\n");
+    sanitize(&strip_escapes(&all))
+}
+
+/// The draft to keep beside the action file `path`: set by the loop when [`Work`] changes
 /// and by the exit with no action, written once by [`keep_once`].
 pub struct Keep {
     pub path: std::path::PathBuf,
     pub body: Option<Value>,
     pub text: String,
+    /// [`Work::line`], written before `body`.
+    pub words: String,
 }
 static KEEP: std::sync::Mutex<Option<Keep>> = std::sync::Mutex::new(None);
 static KEEPING: AtomicBool = AtomicBool::new(false);
@@ -394,7 +531,12 @@ pub fn keep_set(k: Option<Keep>) {
     }
 }
 
-/// #2900: writes what [`keep_set`] holds, once: `<action>.draft`, the text, then
+/// `<path>.draft`: what the panel holds, as text, beside a state that brings it back.
+pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
+    fresh(Path::new(&format!("{}.draft", path.display())), text)
+}
+
+/// #2900: writes what [`keep_set`] holds, once: `<action>.draft`, the text, `<action>.words`, then
 /// `<action>.keep`, the body stamped with the time of this write, when it fits [`HIDE_MAX`], each
 /// created fresh at 0600. A write that fails removes what it made, so nothing half written counts
 /// as kept; the text failing is the error. The exit
@@ -412,7 +554,7 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
     }
     let k = KEEP.lock().ok().and_then(|mut g| g.take());
     let r = k.map(|k| -> std::io::Result<()> {
-        let (keep, draft) = (format!("{}.keep", k.path.display()), format!("{}.draft", k.path.display()));
+        let keep = format!("{}.keep", k.path.display());
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
@@ -423,9 +565,11 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
         let body = body.filter(|b| b.len() as u64 <= HIDE_MAX);
         // the text first, so a folder with little room left keeps what the person typed; a body
         // that does not fit then leaves the text to the wrapper's buffer
-        fresh(Path::new(&draft), &k.text)?;
+        write_text(&k.path, &k.text)?;
         if let Some(b) = body {
-            let _ = fresh(Path::new(&keep), &b);
+            // no body with no words beside it: the text then goes to the wrapper's buffer too
+            let words = fresh(Path::new(&format!("{}.words", k.path.display())), &k.words);
+            let _ = words.and_then(|()| fresh(Path::new(&keep), &b));
         }
         Ok(())
     });
@@ -440,14 +584,14 @@ pub fn write_hidden(path: &Path, body: &str) -> std::io::Result<()> {
 }
 
 fn view_out(v: &View) -> Option<Value> {
-    Some(match v {
-        View::Busy => return None,
-        View::Confirm { back, .. } | View::Refused { back, .. } => return view_out(back),
-        // the basket is the pane's, so a hidden panel comes back on the draft
-        View::Basket { .. } => json!({"v": "compose"}),
+    Some(match under(v) {
+        // `under` gives none of the last three
+        View::Busy | View::Confirm { .. } | View::Refused { .. } | View::Basket { .. } => return None,
         View::Home { sel } => json!({"v": "home", "sel": sel}),
-        // the history is read again from its folder
-        View::History | View::Entry { .. } => json!({"v": "home", "sel": 0}),
+        View::Form => json!({"v": "form"}),
+        View::Fill => json!({"v": "fill"}),
+        // the lists are read again from their folders
+        View::History | View::Templates | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {
@@ -571,19 +715,19 @@ fn run_out(r: &Run) -> Value {
 
 /// One JSON object read strictly: each key taken once, a missing one or one
 /// left over refused, so a file this version did not write is never half read.
-struct Obj(Map<String, Value>);
+pub(super) struct Obj(Map<String, Value>);
 
 impl Obj {
-    fn of(v: Value) -> Result<Obj, String> {
+    pub(super) fn of(v: Value) -> Result<Obj, String> {
         match v {
             Value::Object(m) => Ok(Obj(m)),
             _ => Err("an object expected".into()),
         }
     }
-    fn take(&mut self, k: &str) -> Result<Value, String> {
+    pub(super) fn take(&mut self, k: &str) -> Result<Value, String> {
         self.0.remove(k).ok_or(format!("no {k}"))
     }
-    fn text(&mut self, k: &str) -> Result<String, String> {
+    pub(super) fn text(&mut self, k: &str) -> Result<String, String> {
         text(self.take(k)?).map_err(|e| format!("{k}: {e}"))
     }
     fn opt_text(&mut self, k: &str) -> Result<Option<String>, String> {
@@ -592,7 +736,7 @@ impl Obj {
             v => text(v).map(Some).map_err(|e| format!("{k}: {e}")),
         }
     }
-    fn num(&mut self, k: &str) -> Result<usize, String> {
+    pub(super) fn num(&mut self, k: &str) -> Result<usize, String> {
         num(self.take(k)?).map_err(|e| format!("{k}: {e}"))
     }
     fn opt_num(&mut self, k: &str) -> Result<Option<usize>, String> {
@@ -601,7 +745,7 @@ impl Obj {
             v => num(v).map(Some).map_err(|e| format!("{k}: {e}")),
         }
     }
-    fn flag(&mut self, k: &str) -> Result<bool, String> {
+    pub(super) fn flag(&mut self, k: &str) -> Result<bool, String> {
         self.take(k)?.as_bool().ok_or(format!("{k}: not true or false"))
     }
     /// A key a file from before it was added does not have: absent is false.
@@ -611,7 +755,7 @@ impl Obj {
             Some(v) => v.as_bool().ok_or(format!("{k}: not true or false")),
         }
     }
-    fn list(&mut self, k: &str) -> Result<Vec<Value>, String> {
+    pub(super) fn list(&mut self, k: &str) -> Result<Vec<Value>, String> {
         list(self.take(k)?).map_err(|e| format!("{k}: {e}"))
     }
     /// A list a file from before it was added does not have: absent is empty.
@@ -621,7 +765,7 @@ impl Obj {
             Some(v) => list(v).map_err(|e| format!("{k}: {e}")),
         }
     }
-    fn done(self) -> Result<(), String> {
+    pub(super) fn done(self) -> Result<(), String> {
         match self.0.keys().next() {
             Some(k) => Err(format!("an unknown key {k}")),
             None => Ok(()),
@@ -629,14 +773,14 @@ impl Obj {
     }
 }
 
-fn text(v: Value) -> Result<String, String> {
+pub(super) fn text(v: Value) -> Result<String, String> {
     match v {
         Value::String(s) => Ok(s),
         _ => Err("not text".into()),
     }
 }
 
-fn num(v: Value) -> Result<usize, String> {
+pub(super) fn num(v: Value) -> Result<usize, String> {
     v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("not a count".into())
 }
 
@@ -648,19 +792,17 @@ fn list(v: Value) -> Result<Vec<Value>, String> {
 }
 
 /// A `[a, b]` or `[a, b, c]` list, exactly `N` long.
-fn tuple<const N: usize>(v: Value) -> Result<[Value; N], String> {
+pub(super) fn tuple<const N: usize>(v: Value) -> Result<[Value; N], String> {
     list(v)?.try_into().map_err(|_| format!("a list of {N} expected"))
 }
 
-/// A cursor on a char boundary of a box that holds at most MAX_DRAFT characters.
-fn boxed(text: &str, cur: usize) -> Result<(), String> {
+/// The cursor `cur` of a box that holds at most MAX_DRAFT characters. One that is off the text is
+/// moved onto it, as what was typed is worth more than its place.
+pub(super) fn boxed(text: &str, cur: usize) -> Result<usize, String> {
     if text.chars().count() > MAX_DRAFT {
         return Err("a box over its cap".into());
     }
-    if !text.is_char_boundary(cur) {
-        return Err("a cursor off the text".into());
-    }
-    Ok(())
+    Ok(boundary(text, cur))
 }
 
 fn out_in(s: &str) -> Result<OutType, String> {
@@ -704,6 +846,8 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
     let v = match o.text("v")?.as_str() {
         "home" => View::Home { sel: o.num("sel")? },
         "compose" => View::Compose,
+        "form" => View::Form,
+        "fill" => View::Fill,
         "question" => View::Question {
             sel: o.num("sel")?,
             scroll: None,
@@ -717,8 +861,8 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
                 "correct" => InputKind::Correct(o.num("which")?),
                 _ => return Err("an unknown box".into()),
             };
-            let (text, cur) = (o.text("text")?, o.num("cur")?);
-            boxed(&text, cur)?;
+            let text = o.text("text")?;
+            let cur = boxed(&text, o.num("cur")?)?;
             let back = Box::new(view_in(o.take("back")?, true)?);
             // a correction is to one of the result's assumptions
             if let InputKind::Correct(i) = kind
@@ -752,10 +896,7 @@ fn view_in(v: Value, nested: bool) -> Result<View, String> {
             View::Steps { label, items, sel, done }
         }
         "explainask" => View::ExplainAsk { sel: o.num("sel")? },
-        "answer" => View::Answer {
-            scroll: o.num("scroll")?,
-            armed: false,
-        },
+        "answer" => View::Answer { scroll: o.num("scroll")? },
         "error" => View::Error {
             line: o.text("line")?,
             hint: o.opt_text("hint")?,
@@ -858,8 +999,8 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     if now.saturating_sub(saved) > HIDE_AGE {
         return Err(format!("it is older than {} h", HIDE_AGE / 3600));
     }
-    let (cmd, draft, cur) = (o.text("cmd")?, o.text("draft")?, o.num("cur")?);
-    boxed(&draft, cur)?;
+    let (cmd, draft) = (o.text("cmd")?, o.text("draft")?);
+    let cur = boxed(&draft, o.num("cur")?)?;
     let out = out_in(&o.text("out")?)?;
     let model = o.num("model")?;
     if model >= MODELS.len() {
@@ -878,7 +1019,31 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         Value::Null => None,
         v => Some(run_in(v)?),
     };
+    let compose_back = match o.0.remove("compose_back") {
+        None => None,
+        Some(v) => match (view_in(v, true)?, &view, &run) {
+            (b @ View::Answer { .. }, View::Compose, Some(_)) => Some(b),
+            _ => return Err("a draft made from no answer".into()),
+        },
+    };
+    let form = match &view {
+        View::Form => Some(Form::restore(o.take("form")?).map_err(|e| format!("its template: {e}"))?),
+        _ => None,
+    };
+    let fill = match o.0.remove("fill") {
+        None if view == View::Fill => return Err("a template to fill in, with no answers".into()),
+        None => None,
+        Some(v) if matches!(view, View::Fill | View::Result { .. }) && run.is_none() => {
+            Some(Fill::restore(v).map_err(|e| format!("its answers: {e}"))?)
+        }
+        Some(_) => return Err("answers under another view".into()),
+    };
     o.done()?;
+    // the form is a view of its own, never under another
+    let own = |v: &View| matches!(v, View::Form | View::Fill);
+    if busy_back.as_ref().is_some_and(own) || matches!(&view, View::Input { back, .. } if own(back)) {
+        return Err("a template under another view".into());
+    }
     // the question and the answer are drawn from the run
     match (&view, &run) {
         (View::Question { sel, .. }, Some(r)) if *sel < r.options.len().max(1) => {}
@@ -907,5 +1072,8 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         explore,
         asked,
         run,
+        form,
+        fill,
+        compose_back,
     })
 }

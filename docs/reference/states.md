@@ -148,7 +148,10 @@ passes, for its pane, with stdin from `/dev/null`. The core always exits 0 and n
 Each request runs as `agent-state request <request> <pane>`, which runs
 `cockpit-tui state <request> <pane>`: its guard, a test on the pane's current
 `@panestate`, and its body are `request_call`'s arm for it in
-`tui/src/panestate.rs` (#2112). The names in the table are that file's.
+`tui/src/panestate.rs` (#2112). The names in the table are that file's. A request that sets a state and
+comes from the pane's own process with no Claude Code above it, as another agent's hook sends it, also
+unsets `@cockpit_claude_pid` when the claude it names has ended: the state is then that agent's (#2976).
+A claude stopped behind that agent keeps its name.
 
 | kind | request | guard |
 |------|---------|-------|
@@ -336,7 +339,8 @@ already says who is talking.
 **An agent with no state yet:** a pane the board counts as an agent (its
 command, a version-shaped name, its process tree) that no hook has marked and
 whose transcript says nothing draws `○ idle`, with no age, since unknown is never
-drawn as done or running.
+drawn as done or running. Its row says `idle`. An agent other than Claude Code in front of a
+claude, stopped or ended, says `no known state` in its place (#2976).
 
 **An agent Esc stopped:** `@panestate` says running, since Esc fires
 no hook, but the transcript's newest turn row is the interrupt marker, a user
@@ -1323,7 +1327,7 @@ expand formats:
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
 | `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
 | `@cockpit_dir` | `CwdChanged`'s `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
-| `@cockpit_claude_pid` | the hook's own `CLAUDE_PID`, not the payload, and that process's start time, field 22 of its `/proc` stat, as `<pid>:<start>` | it is a `SessionStart` of a process other than the one it names. One with no `CLAUDE_PID`, or with one that names no process whose start time can be read, unsets it. Either first unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and `@cockpit_bill_said`, which were written for the claude before, but keeps a `loaded <pid>:<start>` mark that names the claude starting, which its mod may write before this hook runs (#2646). The account mod's `loaded` mark names its own claude by its `CLAUDE_PID` and does not read this (#2646). A `SessionEnd` that is not a `clear` or `resume` unsets it, and so does a sweep, a poller tick or a hook at a turn's edge that ends a gone claude's state (#2711) |
+| `@cockpit_claude_pid` | the hook's own `CLAUDE_PID`, not the payload, and that process's start time, field 22 of its `/proc` stat, as `<pid>:<start>` | it is a `SessionStart` of a process other than the one it names, or another hook of one that gives the pane a new `@cockpit_session` or finds this unset, as a prompt in a claude that `fg` brought back in front of another in the same shell (#2969), so the two options name one claude. One with no `CLAUDE_PID`, or with one that names no process whose start time can be read, unsets it. Either first unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and `@cockpit_bill_said`, which were written for the claude before, but keeps a `loaded <pid>:<start>` mark that names this claude, which its mod may write before this hook runs (#2646). A mark dropped at a prompt is written again by the mod of the claude in front, at its next model request (#2969). The account mod's `loaded` mark names its own claude by its `CLAUDE_PID` and does not read this (#2646). A `SessionEnd` that is not a `clear` or `resume` unsets it, and so does a sweep, a poller tick or a hook at a turn's edge that ends a gone claude's state (#2711), and a state request from another agent in the pane, as codex's hooks send, once that claude has ended (#2976) |
 | `@cockpit_resume_dir` | `CwdChanged`'s `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`, or it is a `SessionStart` that launched claude (`source` `startup` or `resume`) with the id the pane holds (#2077): the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
@@ -1588,7 +1592,9 @@ whole listing read again, up to three times, and a listing cut at each read is r
 branch is what `git symbolic-ref --quiet --short HEAD` prints in the folder, git run in C and
 without `GIT_DIR` or the other variables that point it at another repository (#475, #683). A
 detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
-repository, exit 128 with a line that opens with `fatal: not a git repository`, prints `(no repo)`.
+repository, exit 128 with no `.git` in it or in a folder above it, prints `(no repo)` (#2662).
+A bare repo that git refuses, by `safe.bareRepository` or its owner, prints that too, with no line
+on stderr, as it has no `.git`.
 The exit code decides, so a trace variable that writes on stderr changes neither. A folder that is
 not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
 holds no space, so no branch prints as one of these. Any other git failure prints `(git failed)`,

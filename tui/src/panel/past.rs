@@ -11,6 +11,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use std::cmp::Reverse;
 use std::path::Path;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// The most of the row the project's name takes.
@@ -32,8 +33,6 @@ pub struct Past {
     here: (String, Option<String>),
     /// Unix seconds at the read.
     now: u64,
-    /// The entry the last key asked to delete, by its file's name.
-    pub asked: Option<String>,
 }
 
 /// The name of the project `e` was written in: its repo's folder, else its own.
@@ -91,7 +90,6 @@ impl Past {
             area: Rect::new(0, 0, 80, 24),
             here: (dir.into(), repo.map(String::from)),
             now,
-            asked: None,
         };
         p.pick.list_pct = 50;
         p.sort();
@@ -217,33 +215,76 @@ impl Past {
 
     /// The list, and beside it, with the room, the first lines of the selected entry.
     pub fn draw(&self, f: &mut Frame, area: Rect, th: &Theme) {
+        let text = self.selected().map(whole).unwrap_or_default();
         let row = |r: &pick::Row, sel: bool, w: usize| self.line(r, sel, w, th);
-        let preview = |w: usize, rows: usize| {
-            let text = self.selected().map(whole).unwrap_or_default().replace('\t', "    ");
-            let mut l = wrap(&text, w);
-            if l.len() > rows {
-                let more = l.len() + 1 - rows.max(1);
-                l.truncate(rows.saturating_sub(1));
-                l.push(format!("{} {more} more lines: {} reads it all", th.g.ellipsis, th.g.key_tab));
-            }
-            l.join("\n")
-        };
-        let look = Look {
-            title: Some("history"),
-            hints: Some(vec![]),
-            row: Some(&row),
-            preview: Some(&preview),
-            empty: Some(self.empty()),
-            ..Look::default()
-        };
-        pick::render_with(f, area, &self.pick, th, &look);
+        draw_list(f, area, th, (&self.pick, "history"), &text, self.empty(), &row);
     }
+}
+
+/// The start of `text` that fills more than `rows` rows of `w` columns once wrapped, or all of it:
+/// a text may be megabytes, and each frame wraps this. [`wrap`] draws an indent to half the width.
+fn top(text: &str, w: usize, rows: usize) -> &str {
+    let w = w.max(4);
+    let (mut cells, mut lines, mut indent) = ((rows + 1) * (w + 1), 0, Some(0));
+    for (i, g) in text.grapheme_indices(true) {
+        let wide = match (g, indent) {
+            ("\n", _) => {
+                (lines, indent) = (lines + 1, Some(0));
+                0
+            }
+            (" " | "\t", Some(was)) => {
+                let now = (was + if g == " " { 1 } else { 4 }).min(w / 2);
+                indent = Some(now);
+                now - was
+            }
+            ("\t", None) => 4,
+            _ => {
+                indent = None;
+                g.width()
+            }
+        };
+        if lines > rows || wide > cells {
+            return &text[..i];
+        }
+        cells -= wide;
+    }
+    text
+}
+
+/// A list of the panel under its title, and beside it, with the room, the first lines of `text`,
+/// the selected row's.
+pub fn draw_list(
+    f: &mut Frame,
+    area: Rect,
+    th: &Theme,
+    (pick, title): (&Pick, &str),
+    text: &str,
+    empty: String,
+    row: &dyn Fn(&pick::Row, bool, usize) -> Line<'static>,
+) {
+    let preview = |w: usize, rows: usize| {
+        let mut l = wrap(&top(text, w, rows).replace('\t', "    "), w);
+        if l.len() > rows {
+            l.truncate(rows.saturating_sub(1));
+            l.push(format!("{} more: {} reads it all", th.g.ellipsis, th.g.key_tab));
+        }
+        l.join("\n")
+    };
+    let look = Look {
+        title: Some(title),
+        hints: Some(vec![]),
+        row: Some(row),
+        preview: Some(&preview),
+        empty: Some(empty),
+        ..Look::default()
+    };
+    pick::render_with(f, area, pick, th, &look);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel::app::{App, View};
+    use crate::panel::app::{App, Tile, View};
     use crate::panel::capture::Capture;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -259,7 +300,7 @@ mod tests {
         let mut a = App::new("%0", Capture::default());
         (a.history, a.view, a.size) = (Some(Ok(d.clone())), View::Home { sel: 0 }, Some((80, 24)));
         let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
-        let tile = a.tiles().len() - 2;
+        let tile = a.tiles().iter().position(|t| t.0 == Tile::History).unwrap();
         a.key(KeyEvent::from(KeyCode::Char((b'1' + tile as u8) as char)));
         let there = || (new.exists(), old.exists());
         let mut seen = vec![];

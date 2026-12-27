@@ -276,7 +276,7 @@ preview.
 | `1`-`9` | switch to that row, only while the filter is empty |
 | `↵` | switch to the selected session. With nothing matching, create the typed name |
 | `alt-↵` | create the typed name even when a row matches |
-| `^X` | arm a kill: the header names what dies (`kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). A second `^X` confirms. Any other key, `esc` and a click keep the session and are spent. Your own session refuses |
+| `^X` | arm a kill: the header names what dies (`kill api? 1 agent (1 waiting) · 2 windows`, with `attached elsewhere` first when it is). It counts the agents stopped or in the background behind another program too: `2 agents, 1 stopped`. When a pane's processes cannot be read it says `maybe others, cockpit cannot tell`. A second `^X` reads them again and asks once more if they changed. Otherwise it confirms. While it reads, the header says `checking what runs in api ...`, and a `^X` pressed then does nothing. Any other key, `esc` and a click keep the session and are spent. The question takes as many rows as it needs. Where it does not fit the header says so, and `^X` does nothing. A window too small for the list keeps the session too. Your own session refuses |
 | `F2` | rename: the prompt becomes `rename>` with the old name; `↵` confirms, `esc` goes back |
 | click | select. Click the selected row again to switch (two taps, so a stray one never switches) |
 | `F1`, `esc` `^C` | the keys, cancel |
@@ -455,12 +455,25 @@ on top.
     written over the argv leaves NULs after it, which read as empty words. A claude started
     with an empty first argument reads the same, so its pane fails too. An empty word later on
     is kept, as in `--tools ""`.
+    With two claudes in one shell and the older one back in front, the pane's session is the newer
+    one's until the older one's next prompt (#2974). The save tells it by `@cockpit_claude_pid`, which
+    names another claude than the one whose argv this is, or by no name there with no folder or no
+    state, as after `/exit` or a crash of the newer one. An argv that resumes that session is its own.
+    Then `session` is `null` and
+    `args_fault` is `the claude in it was not the one its hooks last named, whose session the pane
+    held, so its conversation is not known`. Save a layout again when a save from before #2974 had
+    two agents in one shell: it may join one claude's flags to the other one's session.
   - Claude Code behind a wrapper (#2169). tmux names a pane by its foreground job, so a script
     that runs claude names its pane by its interpreter, `sh`. When the board calls such a pane
-    an agent's and the first agent in its process tree (`data::tree_claude`, in the order of the
-    board's agent test) is Claude Code by its name in `/proc/<pid>/comm`, the save keeps the
-    pane as Claude Code's, with that process's argv as above and the pane's session. When the
-    first agent is another, as for a codex that runs a claude, the pane is saved as a shell. A
+    an agent's and the agent in its process tree (`data::tree_claude`) is Claude Code by its name
+    in `/proc/<pid>/comm`, the save keeps the pane as Claude Code's, with that process's argv as
+    above and the pane's session. An agent that another one runs is not the pane's, so a codex that
+    runs a claude is saved as a shell. Of agents side by side in one shell, the others stopped with
+    ^Z, the pane's is the one with the terminal's foreground process group in its tree (#2969), so a
+    codex in front of a stopped claude is saved as a shell too. With none in front, as with a
+    shell in front of two, it is the first in the order of the board's agent test. When cockpit cannot
+    tell which is in front, the pane is kept as Claude Code's with the `args_fault`
+    `its wrapper could not be read: <why>`, so a restore says it. A
     restore resumes the claude with `claude --resume` and does not run the wrapper again. So
     `left_out` also says `its wrapper <name>`, the foreground job's own name in
     `/proc/<pid>/comm`, which for a script is its file name. When the wrapper gave the claude
@@ -840,7 +853,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   character that reorders text is escaped the same way, with no quotes. The save holds all of
   them as they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
-  fails names why it is not made. Claude Code: `no session id saved`, then whether the
+  fails names why it is not made. Claude Code: `no session id saved`, or the
+  `args_fault` when it has one, then whether the
   conversation runs already, which needs only its id. A conversation to resume with no start
   folder saved is checked for its account first, as below, then `no start folder for <id8>:
   no transcript under <config dir>/projects`, `...: its projects folder cannot be read: <why>`,
