@@ -413,7 +413,9 @@ the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its 
 (#2646). The switch takes the mod's way only while the pane's claude, read from the pane's process
 tree, is that process. So a claude whose mod wrote the mark before its `SessionStart` hook ran
 still takes the mod's way. Only the claude in front writes it, as the process tree says: one stopped
-or in the background behind another agent gets no mark (#2969). A bare `loaded`, as marks were written before #2290, names no claude,
+or in the background behind another agent gets no mark (#2969). A launcher that is itself named claude,
+as Volta's is, gives way to the claude it started and waits for, once a hook or the mod has named
+that one (#2984). A bare `loaded`, as marks were written before #2290, names no claude,
 and its pane restarts at a switch by hand, and auto mode leaves it. With no `CLAUDE_PID`, as under a Claude Code that gives
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
 `CLAUDE_PID is not set, so loaded was not written`, and the mod says it as it says a write that
@@ -492,14 +494,16 @@ writes `@cockpit_draft` on its pane, never the text: `1 <pid>:<start>` while the
 text or a prompt the person sent while a turn ran waits in Claude Code's queue, and
 `0 <pid>:<start>` when neither does, each naming the claude the mod runs in as `@cockpit_claude_pid`
 does. Auto mode restarts a pane only while the mark reads `0` for the claude in
-`@cockpit_claude_pid` and `@panestate` reads `done` or `error`, all read in the same tmux call as
-the restart. Anything else leaves the pane, and the log says why: `... was not restarted under <b>:
+front, `@cockpit_claude_pid` names that claude too, and `@panestate` reads `done` or `error`, all read
+in the same tmux call as the restart. Anything else leaves the pane, and the log says why: `... was not restarted under <b>:
 it holds unsent or queued text; auto mode
 restarts no pane that may hold unsent or queued text, and m restarts it by hand`. The other
 reasons are no mark, as on a claude without the account mod, a mark of another claude, as one that
-ended with no `SessionEnd` leaves, and a turn that started. A `0` counts only for the claude in front
-by the process tree: one killed in the same shell leaves its mark and its `@cockpit_claude_pid`
-behind, which agree (#2983). Its next turn end, or the next closing
+ended with no `SessionEnd` leaves, and a turn that started. The claude in front is the process
+tree's: one killed in the same shell leaves its mark and its `@cockpit_claude_pid` behind, which agree
+(#2983). The state is that one's too, so a claude back in front, which may be in a turn, is left until its
+own hooks name it. Where the tree names no claude, as for one that runs under another process name, it is the
+one in `@cockpit_claude_pid`. Its next turn end, or the next closing
 edge, tries again. A move through the account mod restarts nothing and reads no mark. The switch by
 hand and `m` ask before such a restart instead (above), and with a yes to text restart whatever it
 reads.

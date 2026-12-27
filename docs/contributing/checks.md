@@ -113,6 +113,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | No typed text is lost without asking (the m key rows are in `accounts switch hands a pane with the account mod to the mod (#1817)`) | `accounts switch restarts a pane's claude under the next open account (#1725)` | tests/run.sh |
 | 6 | A yes to m's question restarts only the claude the question was about | `#2986: a yes to m's question leaves a claude that came after the question` | tests/run.sh |
 | 6 | A killed claude's empty prompt box is not taken for that of the claude back in front | `#2983: a hand switch does not take the empty box of a killed claude for that of the one in front` | tests/run.sh |
+| 6 | A claude that a launcher named claude started is switched through the mod | `#2984: a switch of a claude behind a launcher named claude goes through the mod` | tests/run.sh |
 | 6 | Text typed after the question leaves the pane through the draft gate | `text_typed_after_the_question_leaves_the_pane_through_the_draft_gate` | tui/tests/resume.rs |
 | 6 | A yes to what a resume drops is no yes to typed text | `a_yes_to_what_a_resume_drops_is_no_yes_to_typed_text` | tui/tests/resume.rs |
 | 6 | The draft mark the switch reads is written | `register() starts the draft mark at the session start and hooks the edits` | mods/cockpit-events/tests/register.test.ts |

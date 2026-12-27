@@ -4024,7 +4024,7 @@ is "#2986: a yes to m's question leaves a claude that came after the question" \
 # #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
 # SessionEnd ran. 7:7 is no process of the pane, whose own claude never wrote a mark.
 is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
-    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: its claude has no draft mark from the account mod, so nobody can tell whether it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
+    "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted: its draft mark or its state is from another claude than the one in front, so nobody can tell whether it holds unsent or queued text, and a restart loses any such text: pass --yes=text to restart it anyway" \
     "$(asw_hand '0 7:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
@@ -4205,6 +4205,24 @@ ams_board_gone || "$TMUX_REAL" -L "$AMS" kill-pane -t "$amsbw" >/dev/null 2>&1
 is "#2673: y on that question writes the switch and .yes text background, 0600" \
     "switch $amsp|text background|600" \
     "$(cat "$amsb/act" 2>/dev/null)|$(cat "$amsb/act.yes" 2>/dev/null)|$(stat -c %a "$amsb/act.yes" 2>/dev/null)"
+# #2984: a launcher that is itself named claude, as Volta's is, waits for the claude it started. The
+# hooks and the mod name that inner one, so the switch goes through the mod and ends nothing.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" "exec -a claude $(tq "$amsd/bin/claude") -c \
+    'import subprocess, sys; subprocess.run([sys.argv[1], \"-c\", \"import time; time.sleep(14400)\"])' $(tq "$amsd/bin/claude")" \; \
+    set -pu -t "$amsp" @cockpit_bill \; set -pu -t "$amsp" @cockpit_bill_file \; \
+    set -pu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
+amspid=$(ams_pid); amsi=
+for i in $(seq 1 "$POLLS"); do
+    amsi=$(pgrep -P "$amspid" -x claude) && break
+    sleep 0.1
+done
+ams_done "loaded $amsi:$(cut -d' ' -f22 "/proc/$amsi/stat" 2>/dev/null)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_claude_pid "${amsm#loaded }" \; \
+    set -p -t "$amsp" @cockpit_draft "0 ${amsm#loaded }" >/dev/null 2>&1
+amso=$(ams_run "$amsp")
+is "#2984: a switch of a claude behind a launcher named claude goes through the mod" \
+    "$amspid|2|cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_pid)|$(ams_bill | cut -d'|' -f1)|$amso"
 rm -f "$amsd/auth.out"
 end_block "$amsd" -L "$AMS"
 unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone
