@@ -289,13 +289,14 @@ fn with_two_claudes_in_one_shell_a_restart_takes_only_the_one_in_front_that_the_
     fake::settle(&r.sock, &pane, "bash", &["bash", "--norc", "--noprofile", "-i"]);
     let shell = r.pid(&pane);
     // the claudes under the shell, `<pid> <state>` each, oldest first, once `want` holds of them
-    let wait = |want: &dyn Fn(&[(String, String)]) -> bool| -> Vec<(String, String)> {
+    type Claudes = Vec<(String, String)>;
+    let wait = |want: &dyn Fn(&Claudes) -> bool| -> Claudes {
         for _ in 0..500 {
             let out = Command::new("ps")
                 .args(["-o", "pid=,stat=,comm=", "--ppid", &shell])
                 .output()
                 .unwrap();
-            let mut l: Vec<(String, String)> = text(&out.stdout)
+            let mut l: Claudes = text(&out.stdout)
                 .lines()
                 .map(|l| l.split_whitespace().collect::<Vec<_>>())
                 .filter(|w| w.get(2) == Some(&"claude"))
