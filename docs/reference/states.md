@@ -1268,7 +1268,8 @@ pane again. The name and its mark live as long as that claude:
 - `/clear`, `/resume` in the same process and a compaction keep them.
 - A restart by R or an account switch sets the mark to `kept` before the respawn, and the claude that
   resumes writes its own. A layout save keeps whether an agent set the name (`role_agent`), and a
-  restore sets `kept` too. A save from before #3064 does not say, so its names are the user's.
+  restore sets `kept` too, or the claude itself when its start hook ran before the restore named the
+  pane. A save from before #3064 does not say, so its names are the user's.
 - The `SessionEnd` of the claude the mark names takes both off. So do the poller, for a claude that
   is gone with no `SessionEnd`, one that was idle too, and the start of another claude in the pane.
 

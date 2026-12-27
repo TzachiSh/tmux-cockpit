@@ -163,7 +163,8 @@ pub(crate) fn restored_desc(pane: &str, desc: &str) -> Result<(), WriteError> {
 /// Sets `opt` of `pane` to `value` when it has none, with the mark `by` for one an agent set.
 fn put_back(pane: &str, opt: &str, value: &str, by: Option<&str>) -> Result<(), WriteError> {
     let free = format!("#{{==:#{{{opt}}},}}");
-    let keep = by.map(|by| format!("set-option -pq -t {pane} {by} {KEPT}"));
+    // a claude that has started by now took no name over at its start, so it is the mark at once
+    let keep = by.map(|by| format!("set-option -pqF -t {pane} {by} '#{{?{CLAUDE_NOW},{CLAUDE_NOW},{KEPT}}}'"));
     let mut args = Vec::new();
     if let Some(keep) = &keep {
         // first, as a name with no mark is the user's
@@ -171,9 +172,11 @@ fn put_back(pane: &str, opt: &str, value: &str, by: Option<&str>) -> Result<(), 
     }
     // -o: refused on a pane that has one
     args.extend(["set-option", "-po", "-t", pane, opt, value]);
-    data::tmux_write_said(&args)
-        .map(drop)
-        .map_err(|e| e.map_refused(|s| format!("tmux: {s}")))
+    data::tmux_write_said(&args).map(drop).map_err(|e| match e {
+        // the call opens with an if-shell for an agent's
+        WriteError::Late(_) => WriteError::Late("set-option".into()),
+        WriteError::Refused(s) => WriteError::Refused(format!("tmux: {s}")),
+    })
 }
 
 /// Gives `pane` the name the user typed, or takes its name away for an empty one. `Err` is the
