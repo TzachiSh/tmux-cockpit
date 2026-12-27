@@ -3763,7 +3763,7 @@ pub static EXTRAS: &[Extra] = &[
 
 /// #2978: `x`'s question: the pane by its label (#1407), and [`kill_words`].
 fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let text = format!("kill pane {}{}", p.full_label().spelled("·"), kill_words(&p.id, &p.cmd));
+    let text = format!("kill pane {}{}", p.full_label().spelled("·"), kill_words(&p.id, &p.cmd).1);
     Ok(Some(ConfirmAsk {
         text,
         yes: None,
@@ -3776,8 +3776,9 @@ pub const CANNOT_TELL: &str = "it may hold other agents, cockpit cannot tell";
 
 /// The end of a question that kills pane `id`, whose program is `cmd`, the question mark included:
 /// each agent that the kill ends besides the program in front ([`behind`](crate::data::behind)).
-/// Where that cannot be told it says so, and a yes still kills: the person chose the pane.
-pub fn kill_words(id: &str, cmd: &str) -> String {
+/// Where that cannot be told it says so, and a yes still kills: the person chose the pane. Before it,
+/// the agent in front, for a question that does not name it as the board's label does.
+pub fn kill_words(id: &str, cmd: &str) -> (Option<String>, String) {
     // the pane's process now
     let pid = crate::data::tmux(&["display-message", "-p", "-t", id, crate::data::PANE_PID]);
     let found = match pid.as_deref().map(str::trim) {
@@ -3785,19 +3786,24 @@ pub fn kill_words(id: &str, cmd: &str) -> String {
         _ => Err("tmux did not answer the read of the pane"),
     };
     let Ok(b) = found else {
-        return format!("? {CANNOT_TELL}");
+        return (None, format!("? {CANNOT_TELL}"));
     };
-    match &b.others[..] {
+    let words = match &b.others[..] {
         [] => "?".into(),
         [(name, false)] => format!(", and {name}, in the background?"),
-        [(name, true)] if b.front => format!(", and {name}, stopped behind it?"),
+        [(name, true)] if b.front.is_some() => format!(", and {name}, stopped behind it?"),
         [(name, true)] => format!(", and {name}, stopped in its shell?"),
         more => {
             let names: Vec<&str> = more.iter().map(|(n, _)| n.as_str()).collect();
-            let what = if b.front { "more agents behind it" } else { "agents in its shell" };
+            let what = if b.front.is_some() {
+                "more agents behind it"
+            } else {
+                "agents in its shell"
+            };
             format!(", and {} {what}: {}?", more.len(), names.join(", "))
         }
-    }
+    };
+    (b.front, words)
 }
 
 /// #301: `o` is offered on an ended agent whose @cockpit_session is a session id. Not

@@ -41,29 +41,34 @@ fn literal(s: &str) -> String {
     s.replace('#', "##").replace('%', "%%")
 }
 
-/// The question about `id`, or `None` when it is gone.
-fn read(pane: bool, id: &str) -> Option<Ask> {
+/// The question about `id`, `None` when it is gone, or why tmux could not say.
+fn read(pane: bool, id: &str) -> Result<Option<Ask>, String> {
     if pane {
         const F: &str = "#{window_panes} #{pane_index} #{window_index} #{pane_current_command}";
-        let l = data::tmux(&["display-message", "-p", "-t", id, F])?;
-        let mut f = l.trim_end().splitn(4, ' ');
-        let (panes, pane, win) = (f.next()?, f.next()?, f.next()?);
-        // a pane that is gone gives a line with no field in it
+        let l = data::tmux_said(&["display-message", "-p", "-t", id, F]).map_err(|e| e.to_string())?;
+        let f: Vec<&str> = l.trim_end_matches('\n').splitn(4, ' ').collect();
+        let &[panes, pane, win, cmd] = &f[..] else {
+            return Err("tmux gave no whole answer about the pane".into());
+        };
+        // a pane that is gone gives a line whose fields are empty
         if panes.is_empty() {
-            return None;
+            return Ok(None);
         }
-        let words = crate::board::kill_words(id, f.next().unwrap_or(""));
+        let (front, words) = crate::board::kill_words(id, cmd);
+        let front = front
+            .map(|n| format!(" {} {n}", crate::theme::Theme::load().g.dot))
+            .unwrap_or_default();
         let head = match panes {
-            "1" => format!("Close window {win}"),
-            _ => format!("Kill pane {pane}"),
+            "1" => format!("Close window {win}{front}"),
+            _ => format!("Kill pane {pane}{front}"),
         };
         let seen = format!("{head}{words}");
-        return Some(Ask {
+        return Ok(Some(Ask {
             head,
             name: String::new(),
             tail: words,
             seen,
-        });
+        }));
     }
     let ask = |name: String, tail: String| Ask {
         head: "kill session ".into(),
@@ -72,21 +77,31 @@ fn read(pane: bool, id: &str) -> Option<Ask> {
         tail,
     };
     let Ok(all) = sessions::fetch() else {
-        return Some(ask(id.into(), format!("? {}", crate::board::CANNOT_TELL)));
+        return Ok(Some(ask(id.into(), format!("? {}", crate::board::CANNOT_TELL))));
     };
-    let s = all.into_iter().find(|s| s.id == id)?;
+    let Some(s) = all.into_iter().find(|s| s.id == id) else {
+        return Ok(None);
+    };
     let e = sessions::ends_of(&s);
     let mut a = ask(pick::clean(&s.name), format!("? {}", crate::sessions::agent_words(s.waiting(), &e)));
     // as in the popup, a pane that starts to wait does not change what the kill ends
     a.seen = format!("{e:?}");
-    Some(a)
+    Ok(Some(a))
+}
+
+/// The width of `client`, from its own row: a format read for a client can answer for another one.
+fn width(client: &str) -> Result<usize, String> {
+    let l = data::tmux_said(&["list-clients", "-F", "#{client_width} #{client_name}"]).map_err(|e| e.to_string())?;
+    let own = l.lines().filter_map(|l| l.split_once(' ')).find(|(_, name)| *name == client);
+    own.and_then(|(w, _)| w.parse().ok())
+        .ok_or(format!("tmux lists no client {client}"))
 }
 
 /// Exit 0 when it asked, killed, or said why not on the client; 2 for a bad argument.
 pub fn main(args: &[String]) -> i32 {
     let (pane, id, client, seen) = match args {
         [w, id, client, seen @ ..] if w == "pane" && crate::board::is_pane_id(id) && seen.len() < 2 => (true, id, client, seen.first()),
-        [w, id, client, seen @ ..] if w == "session" && is_session(id) && seen.len() < 2 => (false, id, client, seen.first()),
+        [w, id, client, seen @ ..] if w == "session" && sessions::is_sid(id) && seen.len() < 2 => (false, id, client, seen.first()),
         _ => {
             crate::out::err_line(USAGE);
             return 2;
@@ -103,9 +118,20 @@ pub fn main(args: &[String]) -> i32 {
         say(&format!("cockpit: checking what runs in the {what} ..."));
         rx.recv()
     });
-    let Ok(Some(ask)) = found else {
-        say(&format!("cockpit: that {what} is gone, nothing killed"));
-        return 0;
+    let ask = match found {
+        Ok(Ok(Some(ask))) => ask,
+        Ok(Ok(None)) => {
+            say(&format!("cockpit: that {what} is gone, nothing killed"));
+            return 0;
+        }
+        Ok(Err(why)) => {
+            say(&format!("cockpit: nothing killed: {why}"));
+            return 0;
+        }
+        Err(_) => {
+            say(&format!("cockpit: nothing killed: the read of the {what} failed"));
+            return 0;
+        }
     };
     let now = format!("{:016x}", fnv(&ask.seen));
     if seen == Some(&now) {
@@ -115,19 +141,18 @@ pub fn main(args: &[String]) -> i32 {
         }
         return 0;
     }
-    let width = data::tmux(&["display-message", "-p", "-c", client, "#{client_width}"]);
-    let width = width.and_then(|w| w.trim().parse().ok()).unwrap_or(80);
-    let prompt = literal(&fitted(&ask, seen.is_some(), width));
-    // run-shell expands both formats when y is pressed, the client being the one that pressed it
-    let yes = format!("run-shell -b \"#{{@cockpit_tui_cmd}} kill-menu {what} '{id}' '#{{client_name}}' {now}\"");
-    if let Err(why) = data::tmux_said(&["confirm-before", "-b", "-t", client, "-p", &prompt, &yes]) {
+    let asked = width(client).and_then(|w| {
+        let prompt = literal(&fitted(&ask, seen.is_some(), w));
+        // confirm-before expands its command once as it asks and parses the result, so ## keeps the
+        // binary's path and the client's name for run-shell's own read at the y, which gives them to
+        // sh as they are quoted
+        let yes = format!("run-shell -b \"##{{@cockpit_tui_cmd}} kill-menu {what} '{id}' '##{{client_name}}' {now}\"");
+        data::tmux_said(&["confirm-before", "-b", "-t", client, "-p", &prompt, &yes]).map_err(|e| e.to_string())
+    });
+    if let Err(why) = asked {
         say(&format!(
             "cockpit: the {what} was not killed: the question could not be asked: {why}"
         ));
     }
     0
-}
-
-fn is_session(id: &str) -> bool {
-    id.strip_prefix('$').is_some_and(data::agents::all_digits)
 }

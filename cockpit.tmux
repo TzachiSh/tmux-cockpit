@@ -621,9 +621,10 @@ if [ -n "$kill_ok" ]; then
     kill_pane="$Q_KILL pane '#{pane_id}' '#{client_name}'\""
     kill_sess="$Q_KILL session '#{session_id}' '#{client_name}'\""
 else
-    cannot='it may hold other agents, cockpit cannot tell (y/n)'
+    # the (y/n) comes first, as a phone's line cuts the end
+    cannot='(y/n) it may hold other agents, cockpit cannot tell'
     kill_pane="confirm-before -p '#{?#{e|>:#{window_panes},1},Kill pane #{pane_index}?,Close window #{window_index}?} $cannot' \"kill-pane -t '#{pane_id}'\""
-    kill_sess="confirm-before -p 'kill session ##S? $cannot' \"kill-session -t '#{session_id}'\""
+    kill_sess="confirm-before -p 'kill session ##{=/20/…:session_name}? $cannot' \"kill-session -t '#{session_id}'\""
 fi
 rows+=('#{?#{e|>:#{window_panes},1},Kill pane…,Close window…}' x "$kill_pane")
 rows+=('')

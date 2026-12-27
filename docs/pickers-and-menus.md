@@ -372,15 +372,15 @@ in the editor), switch branch `b`, new window `c`, split right `\` and down `-`,
 does at a terminal (see [layouts.md](layouts.md#tm-and-layout-saves)). Kill pane, close window
 and kill session ask first.
 
-The question names every agent the kill ends, the ones stopped with `^Z` or running in the
-background too: `Kill pane 1, and codex, stopped behind it? (y/n)`, or
+The question names every agent the kill ends, the one in front and the ones stopped with `^Z` or
+running in the background: `Kill pane 1 · claude, and codex, stopped behind it? (y/n)`, or
 `kill session api? 3 agents (1 waiting), 1 stopped (y/n)`. A read that takes longer than a moment
 says `checking what runs in the pane ...` first. At the `y` cockpit reads again, and asks again,
 as `This changed: ...`, when other agents would end by then. The kill goes to the pane or the
 session the menu was opened on. On a narrow client a long session name is cut first, then the
 end of the question. Where cockpit cannot read what runs there, or its binary is missing or older
 than the plugin, the question says `it may hold other agents, cockpit cannot tell`, and a `y`
-still kills.
+still kills. When tmux itself does not answer, nothing is asked or killed, and a line says so.
 
 Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
 ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are

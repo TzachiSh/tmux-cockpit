@@ -92,7 +92,7 @@ pub fn ends_of(s: &Sess) -> Ends {
         match super::behind(pid, *agent, &mut procs) {
             Ok(b) => {
                 let stopped = b.others.iter().filter(|(_, stopped)| *stopped).count();
-                e.agents += b.others.len() + usize::from(b.front || *agent);
+                e.agents += b.others.len() + usize::from(b.front.is_some() || *agent);
                 e.stopped += stopped;
                 e.background += b.others.len() - stopped;
             }
