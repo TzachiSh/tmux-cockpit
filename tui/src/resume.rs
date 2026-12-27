@@ -147,15 +147,11 @@ pub(crate) fn run_as(config: &str, claude: &str, none: &std::path::Path) -> Resu
 }
 
 /// #1746: what `resume command` reads of the pane it resumes from, in one read, so the account is
-/// that of the session it checks: `@cockpit_session`, `@cockpit_cfg_unseen`, `1` when
-/// [`SANDBOXED`](data::SANDBOXED) is set (#3043), then `@cockpit_cfg`, the config dir last as the
+/// that of the session it checks: `@cockpit_session`, `@cockpit_cfg_unseen`,
+/// [`SANDBOXED`](data::SANDBOXED) (#3043), then `@cockpit_cfg`, the config dir last as the
 /// free-form field. An empty config dir is the main account, and an answer tmux cut there looks the
 /// same, so it is read by [`pane_read`](crate::layout::pane_read), whose end mark tells the two apart (#2930).
-const ACCOUNT: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{?#{@cockpit_sandboxed},1,}\u{1f}#{@cockpit_cfg}";
-
-/// #3043: why `resume command` prints no line for a session whose claude ran in a sandbox, without a
-/// yes to it, which the board's `o` asks for.
-const RAN_APART: &str = "its claude ran in a sandbox, or in one cockpit cannot rule out, and the resume would start it outside: pass --yes=sandbox to resume it anyway";
+const ACCOUNT: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}\u{1f}#{@cockpit_cfg}";
 
 /// #1746: the line a new pane runs to resume session `id` in `folder` ([`in_folder`]), under the
 /// account the session ran under, read off `pane`, the pane it ran in ([`pane_words`]). `Err`
@@ -185,7 +181,7 @@ fn pane_command(id: &str, folder: &str, pane: &str, yes: bool) -> Result<String,
 /// its hooks recorded for the session, [`data::session_cfg`] (#2003), by [`account`] and
 /// [`run_as`], with `claude` the program, `managed` the managed settings' folder and `none` the
 /// empty profile folder ([`words_under`]). `Err` when a field is missing, when the pane no longer
-/// holds `id`, when its claude ran in a sandbox and `yes` is not given (#3043), when its hooks
+/// holds `id`, when [`data::ran_apart`] asks first and `yes` is not given (#3043), when its hooks
 /// marked the dir unseen, or as [`account`] and [`run_as`] refuse.
 fn pane_words(
     id: &str,
@@ -197,14 +193,16 @@ fn pane_words(
     none: &std::path::Path,
 ) -> Result<String, String> {
     let f: Vec<&str> = read.splitn(4, SEP).collect();
-    let [session, unseen, apart, cfg] = f[..] else {
+    let [session, unseen, trace, cfg] = f[..] else {
         return Err("tmux gave no whole answer for the pane's account".into());
     };
     if session != id {
         return Err(format!("the pane no longer holds session {id}"));
     }
-    if !apart.is_empty() && !yes {
-        return Err(RAN_APART.into());
+    if let Some(why) = data::ran_apart(trace).filter(|_| !yes) {
+        return Err(format!(
+            "{why}. The resume would start it outside one: pass --yes=sandbox to resume it anyway"
+        ));
     }
     account(data::session_cfg(session, unseen, cfg), home, managed)?;
     words_under(id, cfg, &Ok(Vec::new()), claude, none)?.ok_or_else(|| format!("{id:?} is no session id"))

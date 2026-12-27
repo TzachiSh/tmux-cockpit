@@ -3816,15 +3816,15 @@ pub fn resumable(p: &Pane) -> bool {
     p.ended && p.job.is_empty() && is_session_id(&p.sess)
 }
 
-/// #3043: `o`'s confirm: a question when the claude that ended ran in a sandbox, by the trace its
-/// hooks left on the pane ([`SANDBOXED`](crate::data::SANDBOXED)), as the resume starts the next one
-/// outside, and none for any other. `resume command` reads the trace again and refuses without the yes.
+/// #3043: `o`'s confirm: a question unless the trace that the hooks of the claude that ended left on
+/// the pane says it ran in no sandbox ([`ran_apart`](crate::data::ran_apart)), as the resume starts
+/// the next one outside. `resume command` asks the same of its own read, and refuses without the yes.
 fn resume_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     let read = crate::layout::pane_read("sandbox read", &p.id, "#{@cockpit_sandboxed}");
     let trace = read.map_err(|why| format!("not resumed: {}: {why}", p.wher))?;
-    Ok(trace.is_some_and(|t| !t.is_empty()).then(|| ConfirmAsk {
-        text: "It ran in a sandbox, or in one cockpit cannot rule out. The new Claude would run outside it, with your full access. Resume anyway?"
-            .into(),
+    let why = trace.as_deref().and_then(crate::data::ran_apart);
+    Ok(why.map(|why| ConfirmAsk {
+        text: format!("{why}. The new Claude would run outside one, with your full access. Resume anyway?"),
         yes: Some("sandbox"),
         targets: None,
     }))

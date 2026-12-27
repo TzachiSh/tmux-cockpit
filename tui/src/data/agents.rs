@@ -302,6 +302,19 @@ pub fn mark_apart(mark: &str, pane_pid: &str) -> bool {
     sandboxed(mark) || alive(mark) && split_key(mark).is_some_and(|(pid, _)| apart(pid, pane_pid))
 }
 
+/// #3043: what a hook of the claude that `mark` names keeps of [`mark_apart`] in
+/// [`SANDBOXED`](super::SANDBOXED): `1`, `0`, or nothing for one that no longer ran when it was
+/// asked, of which `mark_apart` says no without having looked.
+pub fn trace(mark: &str, pane_pid: &str) -> &'static str {
+    if mark_apart(mark, pane_pid) {
+        "1"
+    } else if alive(mark) {
+        "0"
+    } else {
+        ""
+    }
+}
+
 /// #3037: whether claude process `pid` runs in other namespaces than the tmux server, where a restart
 /// or a restore starts the next one. The server is the parent of `pane_pid`, its pane's process. It is
 /// not compared with that process: in a pane whose own command starts the sandbox, that is the claude

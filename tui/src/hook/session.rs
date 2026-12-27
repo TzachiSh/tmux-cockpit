@@ -33,9 +33,9 @@ pub struct Seen {
     /// writes as `@cockpit_claude_pid`, or `Some(None)` for none, which unsets it. `None` for any
     /// other event, which leaves the option as it is.
     pub claude: Option<Option<String>>,
-    /// #3043: with `claude`, whether it runs in a sandbox ([`crate::data::agents::mark_apart`]),
-    /// which [`calls`] writes as [`SANDBOXED`].
-    pub apart: bool,
+    /// #3043: whether that claude runs in a sandbox ([`crate::data::agents::trace`]), which
+    /// [`calls`] writes as [`SANDBOXED`], and unsets when it is empty. `None` leaves the option.
+    pub trace: Option<&'static str>,
     /// #3009: the command tmux names the pane by, which [`calls`] writes as `@cockpit_agent_cmd`,
     /// when this claude is the one in front (crate::hook::plugins::session).
     pub cmd: Option<String>,
@@ -80,7 +80,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
         tp,
         launch,
         claude: None,
-        apart: false,
+        trace: None,
         cmd: None,
     }
 }
@@ -97,7 +97,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
 /// First after the id, the pane's process, the server's, the pane's command and the stored one
 /// (#3009). tmux leaves no control character in a command, so the stored one has none either.
-pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{?#{@cockpit_sandboxed},1,0}";
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}\u{1f}#{s/\u{1f}/ /:#{@cockpit_sandboxed}}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
@@ -121,18 +121,18 @@ pub struct Had {
     pub restarted: Option<bool>,
     /// @cockpit_dir_before is set.
     pub rec: bool,
-    /// #3043: [`SANDBOXED`] is set.
-    pub apart: bool,
+    /// #3043: [`SANDBOXED`] as it is, empty when unset.
+    pub trace: String,
 }
 
 /// [`READ`]'s answer for `pane`, when `pane` answered for itself ([`crate::data::pane_answer`]): a
 /// pane that is gone answers with no id (#2336). The rest is parsed from the right first, since a
-/// hand-set folder may hold any byte. The last field is 1 when [`SANDBOXED`] is set, the one before
+/// hand-set folder may hold any byte. The last field is [`SANDBOXED`], the one before
 /// it 1 when the record is, and the one before that 1 when [`RESTARTED`] names the pane's process,
 /// 2 when it names another, and 0 when it is unset.
 pub fn had(out: &str, pane: &str) -> Option<Had> {
     let rest = crate::data::pane_answer(pane, out)?;
-    let (rest, apart) = rest.rsplit_once('\u{1f}')?;
+    let (rest, trace) = rest.rsplit_once('\u{1f}')?;
     let (rest, rec) = rest.rsplit_once('\u{1f}')?;
     let rec = rec == "1";
     let (rest, restarted) = rest.rsplit_once('\u{1f}')?;
@@ -161,7 +161,7 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         was: was.into(),
         restarted,
         rec,
-        apart: apart == "1",
+        trace: trace.into(),
     })
 }
 
@@ -204,8 +204,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
-/// - When the hook names its claude, [`SANDBOXED`] (#3043) set for one in a sandbox and unset for any
-///   other, when that changes it.
+/// - [`SANDBOXED`] (#3043) as `seen.trace` has it, unset for an empty one, when that changes it.
 /// - @cockpit_agent_cmd (#3009), when `seen.cmd` names another than the stored one.
 /// - When the hook names its claude (`seen.claude`), the unset of
 ///   [`RESTARTED`] when it is set, whatever process it names (#2671): the session plugin's note has read it, and it is read
@@ -272,8 +271,8 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
             None => unset("@cockpit_claude_pid"),
         });
     }
-    if seen.claude.is_some() && seen.apart != had.apart {
-        c.push(if seen.apart { set(SANDBOXED, "1".into()) } else { unset(SANDBOXED) });
+    if let Some(t) = seen.trace.filter(|t| *t != had.trace) {
+        c.push(if t.is_empty() { unset(SANDBOXED) } else { set(SANDBOXED, t.into()) });
     }
     if let Some(cmd) = seen.cmd.as_ref().filter(|c| **c != had.stored) {
         c.push(set("@cockpit_agent_cmd", crate::branch::semi_esc(cmd.clone())));
@@ -376,7 +375,7 @@ mod tests {
             was: "/w".into(),
             restarted: None,
             rec: true,
-            apart: false,
+            trace: String::new(),
         };
         let with = |claude| Seen {
             sid: Some(ID.into()),

@@ -4263,11 +4263,22 @@ pub(crate) const DRAFT: &str = "@cockpit_draft";
 /// the claude that starts, not the one before.
 pub(crate) const RESTARTED: &str = "@cockpit_restarted";
 
-/// #3043: `1` on a pane whose claude the hooks last named in a sandbox
-/// ([`mark_apart`](agents::mark_apart)). A SessionEnd and a sweep leave it, so it still says so of a
-/// claude that ended, whose `o` starts the next one outside. The next claude's start rewrites it
-/// (`hook::session::calls`). Nobody asks it of a claude that runs: `mark_apart` tells that.
+/// #3043: whether the claude the hooks last named in a pane ran in a sandbox
+/// ([`agents::trace`]): `1` yes, `0` no, unset when no hook could tell. A SessionEnd and a sweep
+/// leave it, so it still speaks of a claude that ended, whose `o` starts the next one outside. The
+/// next claude's start rewrites it (`hook::session::calls`). Nobody asks it of a claude that runs:
+/// [`mark_apart`](agents::mark_apart) tells that.
 pub(crate) const SANDBOXED: &str = "@cockpit_sandboxed";
+
+/// #3043: why a resume asks first of an ended claude whose [`SANDBOXED`] reads `trace`: only `0`
+/// goes with no question. The one test of the board's `o` and `resume command`.
+pub(crate) fn ran_apart(trace: &str) -> Option<&'static str> {
+    match trace {
+        "0" => None,
+        "1" => Some("It ran in a sandbox, or in one cockpit cannot rule out"),
+        _ => Some("Cockpit cannot tell whether it ran in a sandbox"),
+    }
+}
 
 /// #2673: what a pane's draft mark ([`DRAFT`]) says of unsent or queued text in the claude the
 /// pane runs: a prompt in its box, or one sent over a running turn (#2806).
