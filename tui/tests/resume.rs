@@ -422,15 +422,25 @@ fn the_format_and_the_board_agree_on_whose_state_a_pane_holds() {
     let line = conf.lines().find_map(|l| l.strip_prefix("set -g @cockpit_lent \"")).unwrap();
     r.tmux(&["set-option", "-g", "@cockpit_lent", line.strip_suffix('"').unwrap()]);
     fake::settle(&r.sock, "t:", "sleep", &["sleep", "300"]);
-    let answers = ["", "sleep", "claude", "Sleep", "sleep 300", "a,b}#{pid}"].map(|stored| {
+    let sets = [
+        ("", "", "0"),
+        ("1:2", "", "0"),
+        ("1:2", "sleep", "0"),
+        ("sandbox:1:2", "sleep", "0"),
+        ("sandbox:1:2", "", "1"),
+        ("", "claude", "1"),
+        ("1:2", "Sleep", "1"),
+        ("1:2", "a,b}#{pid}", "1"),
+    ];
+    for (named, stored, lent) in sets {
+        r.tmux(&["set-option", "-p", "-t", "t:", "@cockpit_claude_pid", named]);
         r.tmux(&["set-option", "-p", "-t", "t:", "@cockpit_agent_cmd", stored]);
         let said = r.tmux(&["display-message", "-p", "-t", "t:", "#{E:@cockpit_lent}"]);
+        assert_eq!(said, lent, "tmux on {named:?} and {stored:?}");
         assert_eq!(
-            said == "1",
-            cockpit_tui::data::lent(stored, "sleep"),
-            "saved {stored:?}: tmux says {said:?}"
+            cockpit_tui::data::lent(named, stored, "sleep"),
+            lent == "1",
+            "Rust on {named:?} and {stored:?}"
         );
-        said
-    });
-    assert_eq!(answers, ["0", "0", "1", "1", "1", "1"]);
+    }
 }

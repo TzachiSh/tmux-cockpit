@@ -177,11 +177,10 @@ fn read_start(root: &Path, pid: &str) -> std::io::Result<Option<String>> {
 /// under `root` is not there (NotFound, or ESRCH from a process that exits during the read), or
 /// it reads another start time, as for a pid the kernel handed on. Any other read error, as from
 /// a proc mounted with hidepid=1 (another user's stat refused) or out of file descriptors, a stat
-/// with no start time, and a mark that is not `pid:start` say nothing of it: false. A claude in
-/// a sandbox has a mark this reads no pid from ([`hook_mark`]), so [`crate::data::claude_ended`]
-/// asks its pane's tree. One read is wrong for a claude that still runs: with hidepid=2 another
+/// with no start time, and a mark that is not `pid:start` say nothing of it: false. Only
+/// [`claude_ended`] asks it. One read is wrong for a claude that still runs: with hidepid=2 another
 /// user's pid is not there, so it reads as gone.
-pub fn mark_gone(root: &Path, mark: &str) -> bool {
+fn mark_gone(root: &Path, mark: &str) -> bool {
     let Some((pid, start)) = split_key(mark) else {
         return false;
     };
@@ -189,6 +188,37 @@ pub fn mark_gone(root: &Path, mark: &str) -> bool {
         Ok(read) => read.is_some_and(|s| s != start),
         Err(e) => proc_ended(&e),
     }
+}
+
+/// #3009: whether the claude that `mark`, a pane's `@cockpit_claude_pid`, names has ended: the one
+/// test every reader asks. One the host can see has when its process is gone ([`mark_gone`]). One in
+/// a sandbox has no process here to ask for, so it has when nothing in the tree of the pane's
+/// process `pane_pid` but a shell someone types in goes by `stored`, its `@cockpit_agent_cmd`, or,
+/// with none saved, when no other agent cockpit knows runs there, as one ran it. False when the
+/// tree cannot be read.
+pub fn claude_ended(mark: &str, stored: &str, pane_pid: &str) -> bool {
+    let root = proc_root();
+    if !sandboxed(mark) {
+        return mark_gone(&root, mark);
+    }
+    let its = |n: &str| if stored.is_empty() { super::other_agent(n) } else { n == stored };
+    let runs = |p: &String| {
+        tmux_name(&root, p).is_some_and(|n| its(&n) && !(p == pane_pid && crate::panel::capture::is_shell(&n) && super::takes_lines(p)))
+    };
+    super::proc_tree(&root, pane_pid).is_some_and(|t| !t.iter().any(runs))
+}
+
+/// The name tmux gives a pane by process `pid`: the first argument, without its folder and leading
+/// dashes, up to a space (tmux 3.8, osdep-linux.c and names.c, `parse_window_name`).
+fn tmux_name(root: &Path, pid: &str) -> Option<String> {
+    let c = std::fs::read(root.join(pid).join("cmdline")).ok()?;
+    let first = String::from_utf8_lossy(c.split(|b| *b == 0).next()?).into_owned();
+    let word = first.trim_start_matches([' ', '-']).split(' ').next()?;
+    Some(if word.starts_with('/') {
+        word.rsplit('/').next()?.into()
+    } else {
+        word.into()
+    })
 }
 
 /// #2711, #2838: a read under a process's /proc folder failed because the process is not there:
@@ -210,18 +240,20 @@ const SANDBOX: &str = "sandbox:";
 
 /// #3009: [`proc_mark`] of claude `pid` as its hook writes it. `pane` is its pane's process and
 /// `server` the tmux server's, by tmux's word, and where this /proc shows the one as the other's
-/// child the host can find the claude by its mark too. In a sandbox with pids of its own it cannot:
-/// the mark gets [`SANDBOX`] before it, so no reader takes its pid for a process of the host.
+/// child, and this process by its own pid, the host can find the claude by its mark too. In a
+/// sandbox with pids of its own it cannot, also not where the host's /proc shows: the mark gets [`SANDBOX`] before it, so no reader takes its pid for a process of the host.
 pub fn hook_mark(root: &Path, pid: &str, pane: &str, server: &str) -> Option<String> {
     let mark = proc_mark(root, pid)?;
     let stat = std::fs::read_to_string(root.join(pane).join("stat")).unwrap_or_default();
-    let seen = !pane.is_empty() && stat_field(&stat, 1) == Some(server);
+    let me = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let own = me.split(' ').next() == Some(std::process::id().to_string().as_str());
+    let seen = own && !pane.is_empty() && stat_field(&stat, 1) == Some(server);
     Some(if seen { mark } else { format!("{SANDBOX}{mark}") })
 }
 
 /// #3009: whether `mark` names a claude in a sandbox ([`hook_mark`]).
 pub fn sandboxed(mark: &str) -> bool {
-    mark.starts_with(SANDBOX)
+    mark.strip_prefix(SANDBOX).is_some_and(|m| split_key(m).is_some())
 }
 
 /// The one shape that names a process, `pid:start`: the cache's keys on disk, which [`split_key`]

@@ -18,8 +18,8 @@
 //! each test reads 1 only when its compare was whole, and anything else writes.
 use crate::board::is_pane_id;
 use crate::branch::semi_esc;
-use crate::data::agents::{all_digits, mark_gone, proc_root};
-use crate::data::{HELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, claude_ended, tmux_said, tmux_set, tmux_write_said};
+use crate::data::agents::{all_digits, claude_ended, proc_root};
+use crate::data::{HELD, Launch, NOT_POPUP, TmuxError, WriteError, acts, tmux_said, tmux_set, tmux_write_said};
 use crate::out;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -1259,13 +1259,17 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
     }
     let mut rs = Vec::new();
     if other {
-        let row = tmux_said(&["display-message", "-p", "-t", pane, "#{pane_pid} #{@cockpit_claude_pid}"])
-            .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
-        let root = proc_root();
-        if let Some((_, mark)) = row
-            .trim_end()
-            .split_once(' ')
-            .filter(|(pid, mark)| root.join(pid).exists() && mark_gone(&root, mark))
+        let row = tmux_said(&[
+            "display-message",
+            "-p",
+            "-t",
+            pane,
+            "#{pane_pid} #{@cockpit_claude_pid} #{@cockpit_agent_cmd}",
+        ])
+        .map_err(|e| format!("the claude named on {pane} was not read: {e}"))?;
+        if let [pid, mark, stored] = row.trim_end_matches('\n').splitn(3, ' ').collect::<Vec<_>>()[..]
+            && proc_root().join(pid).exists()
+            && claude_ended(mark, stored, pid)
         {
             rs.push(Req::Left(mark.into()));
         }
@@ -1520,7 +1524,8 @@ fn window_format(seq: Option<&str>) -> String {
 /// claude is gone with no SessionEnd, as after a crash or a SessionEnd hook that was killed: the
 /// mark, `pid:start` as the session hook writes it, names no process, or one with another start
 /// time, as a pid the kernel handed on ([`claude_ended`], which asks the tree of the pane's process
-/// `pane_pid` for `stored`, its `@cockpit_agent_cmd`, where the mark is a sandbox's). What runs in
+/// `pane_pid` for `stored`, its `@cockpit_agent_cmd`, or with none for an agent cockpit knows, where
+/// the mark is a sandbox's). What runs in
 /// the pane now is not asked (#3009): a clean exit takes the mark with it, and a new claude's
 /// SessionStart and each prompt write its own. Only a new claude that lost both would lose its state
 /// here. The call is off's ([`Req::Gone`]) with the sums, and its guard tests the mark again in the

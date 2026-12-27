@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Sourced, never run. A builtin only: install.sh's fail rows must still be
-# right on a PATH with nothing on it.
+# Sourced, never run. A builtin only, but for running_tmux's tmux: install.sh's fail rows must
+# still be right on a PATH with nothing on it.
 
 # 0.74.3 -> 0074003, 3.7c -> 3007000, "1.85.0 (abc)" -> 1085000.
 vnum() {
@@ -18,14 +18,34 @@ vnum() {
 # floor can grade it, and refusing to load over it would lock a user out.
 # next-<floor> passes on purpose: an early next-3.8 may lack a 3.8 feature, but
 # refusing it would lock out the late master builds that have them all.
-# A leading v (v3.7) is dropped first, as bootstrap.sh's ver_ge always did.
+# A leading v (v3.7) is dropped first, so revdiff's v1.13.0-abc1234-date is graded by its x.y.z.
+# A letter right after X.Y is a later release of it: 3.8 < 3.8a < 3.8b < 3.9. vnum drops the
+# letter, so it decides only between two equal numbers (#2995).
 vnum_ge() {                   # vnum_ge <have> <floor>
     case "${2-}" in [0-9]*) ;; *)
         printf "vnum_ge: <floor> is not a version: '%s'\n" "${2-}" >&2; return 2 ;;
     esac
     local v=${1-}; v=${v#v}; v=${v#next-}
     case "$v" in [0-9]*) ;; *) return 0 ;; esac
-    [ "$(vnum "$v")" -ge "$(vnum "$2")" ]
+    local LC_ALL=C x y l='' m='' re='^[0-9]+\.[0-9]+([a-z])'
+    x=$(vnum "$v") y=$(vnum "$2")
+    [ "$x" -eq "$y" ] || { [ "$x" -gt "$y" ]; return; }
+    [[ $v =~ $re ]] && l=${BASH_REMATCH[1]}
+    [[ $2 =~ $re ]] && m=${BASH_REMATCH[1]}
+    [[ ! $l < $m ]]
+}
+
+# running_tmux: REPLY is the version of the tmux server that runs, or of the installed tmux when
+# none does, "" for no tmux. After an upgrade the old server runs on, and it is the one that has
+# the old faults (#2995). A busy server can cut the answer to "" (docs/troubleshooting.md), so it
+# is asked three times, and one that never says is "", which vnum_ge lets through.
+running_tmux() {
+    local i
+    for i in 1 2 3; do
+        REPLY=$(tmux display-message -p '#{version}' 2>/dev/null) || {
+            REPLY=$(tmux -V 2>/dev/null); REPLY=${REPLY#tmux }; return 0; }
+        [ -z "$REPLY" ] || return 0
+    done
 }
 
 # Does cockpit-tui version <have> meet <want>? SemVer's order (#1747), where vnum alone drops a
