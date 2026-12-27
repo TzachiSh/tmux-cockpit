@@ -521,7 +521,8 @@ since a hook that fails is skipped and the request would go out on the login
 
 What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
 awaited with a 1500 ms bound, on its own pane alone. Into `@cockpit_bill_mod` it
-writes `loaded` at the first engine request its `http.fetch` hook gets, and
+writes `loaded` at the first engine request its `http.fetch` hook gets, and again when
+the mark was lost (below), and
 `held` at the end of a main-loop turn the model answered when it has got none
 since the session started, and into `@cockpit_bill_said` `on <account>`
 after a request went out on a token and `refused <account> <why>` when it
@@ -542,9 +543,8 @@ and a token it refuses is still refused to that claude. A gate that fails, as a
 walk that cannot read a process does, writes nothing: `account-mod` prints why
 and exits 2, with the fix for a board older than the plugin or on another hook
 ABI. A session that starts while the board is on another hook ABI gets no
-`loaded` mark, and `loaded` is tried only at its first engine request and once
-at that turn's end, so after `make tui` the pane still has none and restarts at
-its next switch.
+`loaded` mark at first. After `make tui` the hook of its next prompt names the
+claude on the pane, and the mod writes the mark at the request that follows.
 
 agent-state writes `loaded` as `loaded <pid>:<start>`: the claude process the
 mod runs in, and that process's start time (#2290, #2646). The mod names its claude
@@ -567,6 +567,17 @@ for any word: `account-mod` prints why and exits 2. When `hookEnv` rejects, no r
 The mod says each as it says any write that failed (below). The switch takes the mod's way only while the pane's claude is the
 process the mark names (docs/accounts.md).
 
+A pane holds one mark, and two claudes can share a shell, one stopped with ^Z
+(#2969). A prompt in the one that `fg` brought back drops the other's mark. So the
+call that reads the bill at each model request reads `@cockpit_bill_mod` and
+`@cockpit_claude_pid` too. When the hooks last named the mod's own claude there
+and the mark does not, the mod writes `loaded` again, beside the request, one
+write at a time. A write that fails is tried again at the next model request.
+agent-state writes it only for the claude in front, by the pane's process tree
+(`accounts claude %N`). For any other it prints why, as `agent-state account-mod:
+another agent is in front in its pane, so loaded was not written`, and exits 5,
+which the mod says nowhere.
+
 `account-mod` writes on the named pane alone. For a pane that is not
 `%<digits>`, an account with a character other than letters, digits, `_` and
 `-`, a `refused` with an empty why or one holding a control character, or any
@@ -580,8 +591,8 @@ it. Auto mode's Stop hook reads the mark at that end too, and nothing orders it
 against the mod's `turn.complete`: the mark is in place for it when the write,
 bounded at 1500 ms, ends while the model answers that first request. Every
 engine request counts, `count_tokens` and a pane with no bill too: a pane on its
-login needs the mark, or its first switch restarts it. The write runs once a
-session, so an agent-state that fails or hangs holds up no request. Its failure
+login needs the mark, or its first switch restarts it. An agent-state that fails or hangs holds up no
+request. Its failure
 goes to the debug log alone, and the main turn's end, after it awaits the write,
 tries it once more, never in a request path. A retry that fails too is said on
 the transcript, once per pane, with `So %N restarts on its next switch.` after
