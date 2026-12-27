@@ -1,9 +1,9 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
+use super::again::About;
 use super::app::{App, DRAFT_COUNT, InputKind, Level, MAX_DRAFT, MODELS, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y};
 use super::envelope::Flow;
 use super::request::Call;
-use super::template::Form;
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -506,13 +506,17 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
     };
     // a tall tile's text sits inside its box
     let tw = if tall { w.saturating_sub(4) } else { w };
-    if let Some(n) = &app.note {
-        let (g, fg) = match n.level {
+    let asks = app.again();
+    let asked = |a: &About| asks.is_some_and(|q| q.about == *a);
+    let note = app.note.as_ref().map(|n| (&n.level, &n.text));
+    // a question's words are drawn from the question, so they are there as long as it is
+    if let Some((level, text)) = asks.map(|q| (&Level::Warn, &q.words)).or(note) {
+        let (g, fg) = match level {
             Level::Info => (th.g.idle, th.sky),
             Level::Warn => (th.g.needs, th.needs),
             Level::Error => (th.g.error, th.error),
         };
-        b.head.extend(many(&format!("{g} {}", n.text), w, "", Style::new().fg(fg)));
+        b.head.extend(many(&format!("{g} {text}"), w, "", Style::new().fg(fg)));
         b.pin = b.head.len();
     }
     let run = app.run.as_ref();
@@ -968,7 +972,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let n = digits(QUICK.len() + 1);
             b.footer = pills(&[(&n, "pick"), (g.key_enter, "ask"), help, ("esc", "home")]);
         }
-        View::Answer { scroll, armed } => {
+        View::Answer { scroll } => {
             let Some(r) = run else { return b };
             // drawn from the collector's own lines, never the model's (#1000)
             if let Some((head, lines)) = app.changes_shown() {
@@ -1000,7 +1004,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             hints.extend([(g.key_updown, "scroll"), help, ("esc", "home")]);
             b.footer = pills(&hints);
-            if *armed && app.tablet {
+            let armed = asked(&About::Discard);
+            if armed && app.tablet {
                 // the esc chip becomes keep it in place, so a second tap on home keeps;
                 // n is a key Answer leaves unbound, and discard is up top, away from it
                 for p in b.footer.iter_mut().filter(|p| p.0 == "esc") {
@@ -1008,7 +1013,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 }
                 let k = |c| Tap::Key(KeyEvent::from(c));
                 b.big = vec![("discard it".into(), k(KeyCode::Esc)), ("keep it".into(), k(KeyCode::Char('n')))];
-            } else if *armed {
+            } else if armed {
                 b.footer = pills(&[("esc q", "again discards it"), ("any other key", "keeps it")]);
             }
             b.scroll = *scroll;
@@ -1076,24 +1081,20 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             };
         }
         // #2875: the refusal over the draft, as the send's confirm is: its lines, then its keys
-        View::Refused { lines, armed, .. } => {
+        View::Refused { lines, .. } => {
+            let armed = asked(&About::SendToShell);
             b.head.extend(many("not sent", w, "", bold));
             for l in lines {
                 b.lines.extend(many(l, w, "", Style::new().fg(th.error)));
             }
-            // a shell in front: the first y only arms, as the send's confirm asks before a shell
-            let yes = if *armed { "again sends it" } else { "send anyway" };
-            if *armed {
-                b.lines.push(plain(""));
-                b.lines.extend(many("y again sends it all the same.", w, "", bold));
-            }
+            let yes = if armed { "again sends it" } else { "send anyway" };
             b.more = true;
             let key = |c| Tap::Key(KeyEvent::from(KeyCode::Char(c)));
             let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
             b.footer = if app.tablet {
                 // armed, yes moves to the far end: a double tap on "send" lands on back. Short
                 // words, so three buttons fit in 40 columns.
-                b.big = if *armed {
+                b.big = if armed {
                     vec![("back".into(), esc), ("copy".into(), key('c')), ("send!".into(), key('y'))]
                 } else {
                     vec![("send".into(), key('y')), ("copy".into(), key('c')), ("back".into(), esc)]
@@ -1118,12 +1119,12 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         b.footer.insert(2.min(b.footer.len()), ("x".into(), "copy".into()));
     }
     // before the help key, so a narrow footer drops it first; not where the view is
-    // not kept as it is: a call out, a confirm, an armed answer, a template being made
-    let hides = !matches!(
-        app.view,
-        View::Busy | View::Confirm { .. } | View::Answer { armed: true, .. } | View::Form
-    );
-    if hides && let Some(i) = b.footer.iter().position(|p| p.0 == "?" || p.0 == "F1") {
+    // not kept as it is: a call out, a confirm, a question, a template being made
+    let hides = !matches!(app.view, View::Busy | View::Confirm { .. } | View::Form);
+    if hides
+        && asks.is_none()
+        && let Some(i) = b.footer.iter().position(|p| p.0 == "?" || p.0 == "F1")
+    {
         b.footer.insert(i, ("^Z".into(), "hide".into()));
     }
     b
@@ -1158,10 +1159,16 @@ fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
 fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
-    if app.form.as_ref().is_some_and(Form::closing) {
+    if app.again().is_some_and(|q| q.about == About::FormClose) {
         return crate::chrome::floor(f, area, th, "panel", "^C again closes and loses the template", "");
     }
-    crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", "esc goes back");
+    let back = match app.view {
+        // ^C loses the conversation there, ^Z keeps it
+        View::Answer { .. } if !app.hide_taken => "^Z hides and keeps it, ^C closes",
+        _ if app.esc_asks() => "only ^C closes here",
+        _ => "esc goes back",
+    };
+    crate::chrome::floor(f, area, th, "panel", "make the window larger or rotate", back);
 }
 
 /// The `Assumed:` line a correction box is for, and how many the result has.
@@ -1314,14 +1321,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
             s("F1", "this help"),
             s("esc", "back to the form, this field as it was"),
-            s("^C", "close the panel"),
+            s("^C", "close the panel, asks when changed"),
         ],
         View::Form if app.form.as_ref().is_some_and(|f| f.whole.is_some()) => vec![
             s(&ud, "scroll"),
             scroll,
             help,
             s(&format!("esc {}", g.key_tab), "back to the form"),
-            s("^C", "close the panel"),
+            s("^C", "close the panel, asks when changed"),
         ],
         View::Form => vec![
             s(g.key_updown, "move"),
@@ -1422,7 +1429,7 @@ fn overlay(f: &mut Frame, area: Rect, app: &App, th: &Theme, top: usize) -> (usi
 pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (usize, usize, Vec<Hit>) {
     let esc = Tap::Key(KeyEvent::from(KeyCode::Esc));
     let anywhere = |on: bool| if on { vec![Hit { at: area, tap: esc }] } else { vec![] };
-    // no hits under the floor: the card hides what esc would do (arm, discard, cancel a call)
+    // no hits under the floor: the card hides what esc would do (go back, cancel a call)
     if too_small(area, app.tablet) {
         small(f, area, app, th);
         return (0, 0, vec![]);
