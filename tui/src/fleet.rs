@@ -927,10 +927,10 @@ pub(crate) fn gated_launch(
             ))
         })?;
     }
-    // #2673: the gate's call is an if-shell, and what tmux may still make of it is the restart
+    // the call opens with an if-shell, and what tmux may still make of it is the restart
     let said = launch(&args).map_err(|e| {
         let e = match e {
-            crate::data::WriteError::Late(_) if gate => crate::data::WriteError::Late("respawn-pane".into()),
+            crate::data::WriteError::Late(_) => crate::data::WriteError::Late(format!("the restart of {pane}")),
             e => e,
         };
         Unswitched::Write(e.map_refused(|_| format!("tmux did not restart {pane}{under}")))

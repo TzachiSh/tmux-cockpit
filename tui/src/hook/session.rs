@@ -10,7 +10,7 @@
 //! claude's hook never gets here: the hook's gate stops it first (#1750, #1992).
 use super::event::{Body, HookEvent};
 use crate::data::{RESTARTED, SANDBOXED};
-use crate::name::{KEPT, Named, OWNED};
+use crate::name::{KEPT, Named, OWNED, agents_off, if_agents};
 use std::path::Path;
 
 /// What the hook takes from a payload, each value checked.
@@ -343,13 +343,16 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
     if let Some(t) = seen.trace.filter(|t| *t != had.trace) {
         c.push(if t.is_empty() { unset(SANDBOXED) } else { set(SANDBOXED, t.into()) });
     }
-    for ((by, set_with), mark) in OWNED.into_iter().zip([&had.role_by, &had.desc_by]) {
-        match &seen.claude {
-            _ if mark.is_empty() => {}
-            _ if !stays(seen, mark) => c.extend(set_with.iter().chain([&by]).map(|o| unset(o))),
-            Some(Some(me)) if me != mark => c.push(set(by, me.clone())),
-            _ => {}
-        }
+    // each mark is tested again in the write's own call: the user can have named the pane since the read
+    for ((by, _), mark) in OWNED.iter().zip([&had.role_by, &had.desc_by]) {
+        let who = std::slice::from_ref(mark);
+        let own = match &seen.claude {
+            _ if mark.is_empty() => continue,
+            _ if !stays(seen, mark) => agents_off(pane, by, who),
+            Some(Some(me)) if me != mark => if_agents(pane, by, who, &[(by, Some(me))]),
+            _ => continue,
+        };
+        c.push(["if-shell", "-F", "-t", pane, &own.0, &own.1].map(String::from).to_vec());
     }
     if let Some(cmd) = seen.cmd.as_ref().filter(|c| **c != had.stored) {
         c.push(set("@cockpit_agent_cmd", crate::branch::semi_esc(cmd.clone())));
