@@ -6,7 +6,8 @@
 //! opened on, whatever the client shows by then.
 //!
 //! #3011: `kill-menu close` is the `[x]` on a pane's border. It asks the same question, but for a
-//! floating pane with an idle shell ([`data::programs`]), which it kills at once.
+//! floating pane with an idle shell, or whose program has ended ([`data::programs`]), which it
+//! kills at once.
 use crate::board::SHOWN_AFTER;
 use crate::data::{self, sessions};
 use crate::panel::prompts::fnv;
@@ -27,7 +28,8 @@ struct Ask {
     tail: String,
     /// What the yes is about: the kill goes only while this is the same.
     seen: String,
-    /// A floating pane with an idle shell, which a click on its `[x]` ends with no question.
+    /// A floating pane with an idle shell, or whose program has ended, which a click on its `[x]`
+    /// ends with no question.
     idle: bool,
 }
 
