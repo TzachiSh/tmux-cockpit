@@ -5,7 +5,7 @@ use crate::ask::popup::{Popup, Step};
 use crate::data::fleet as facts;
 use crate::data::subagents::{Sub, SubKind, SubState};
 use crate::data::{
-    Allowance, Asker, Behind, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
+    Allowance, Asker, Draft, Fleet, Pane, Parts, ReadFail, State, Verdict, Window, Yes, fmt_dur, hash_rows, list_fleet, log,
 };
 use crate::panel::view::wrap;
 use crate::push::Push;
@@ -3753,18 +3753,9 @@ pub static EXTRAS: &[Extra] = &[
     },
 ];
 
-/// #2978: `x`'s question: the pane by its label (#1407), and each agent that a kill ends besides
-/// the program in front ([`behind`](crate::data::behind)). Where that cannot be told it says so,
-/// and a yes still kills: the person chose the pane.
+/// #2978: `x`'s question: the pane by its label (#1407), and [`kill_words`].
 fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
-    let shown = crate::data::agentish(&p.cmd);
-    // the pane's process now
-    let pid = crate::data::tmux(&["display-message", "-p", "-t", &p.id, crate::data::PANE_PID]);
-    let found = match pid.as_deref().map(str::trim) {
-        Some(pid) if !pid.is_empty() => crate::data::behind(pid, shown, &mut None),
-        _ => Err("tmux did not answer the read of the pane"),
-    };
-    let text = format!("kill pane {}{}", p.full_label().spelled("·"), kill_words(found));
+    let text = format!("kill pane {}{}", p.full_label().spelled("·"), kill_words(&p.id, &p.cmd));
     Ok(Some(ConfirmAsk {
         text,
         yes: None,
@@ -3772,10 +3763,21 @@ fn kill_ask(p: &Pane) -> Result<Option<ConfirmAsk>, String> {
     }))
 }
 
-/// The end of [`kill_ask`]'s question, the question mark included.
-fn kill_words(found: Result<Behind, &str>) -> String {
+/// What a kill's question says when the agents it ends cannot be told.
+pub const CANNOT_TELL: &str = "it may hold other agents, cockpit cannot tell";
+
+/// The end of a question that kills pane `id`, whose program is `cmd`, the question mark included:
+/// each agent that the kill ends besides the program in front ([`behind`](crate::data::behind)).
+/// Where that cannot be told it says so, and a yes still kills: the person chose the pane.
+pub fn kill_words(id: &str, cmd: &str) -> String {
+    // the pane's process now
+    let pid = crate::data::tmux(&["display-message", "-p", "-t", id, crate::data::PANE_PID]);
+    let found = match pid.as_deref().map(str::trim) {
+        Some(pid) if !pid.is_empty() => crate::data::behind(pid, crate::data::agentish(cmd), &mut None),
+        _ => Err("tmux did not answer the read of the pane"),
+    };
     let Ok(b) = found else {
-        return "? it may hold other agents, cockpit cannot tell".into();
+        return format!("? {CANNOT_TELL}");
     };
     match &b.others[..] {
         [] => "?".into(),

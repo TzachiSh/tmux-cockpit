@@ -76,13 +76,17 @@ pub struct Ends {
 /// [`Ends`] of session `id`, off a fresh listing. It forks tmux and reads each tree, so no key
 /// loop and no refresh calls it.
 pub fn ends(id: &str) -> Ends {
-    let unsure = Ends {
-        unsure: true,
-        ..Ends::default()
-    };
-    let Some(s) = fetch().ok().and_then(|v| v.into_iter().find(|s| s.id == id)) else {
-        return unsure;
-    };
+    match fetch().ok().and_then(|v| v.into_iter().find(|s| s.id == id)) {
+        Some(s) => ends_of(&s),
+        None => Ends {
+            unsure: true,
+            ..Ends::default()
+        },
+    }
+}
+
+/// [`Ends`] of a session just listed.
+pub fn ends_of(s: &Sess) -> Ends {
     let (mut e, mut procs) = (Ends::default(), None);
     for (pid, agent) in s.panes.iter().filter(|(pid, _)| pid != super::DEAD) {
         match super::behind(pid, *agent, &mut procs) {
