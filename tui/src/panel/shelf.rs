@@ -77,8 +77,8 @@ fn whole(s: &Saved) -> String {
     }
 }
 
-/// A row's key: its mark and its name, as one of each owner can have that name. Its text is found by
-/// the filter, and starts with the key.
+/// A row's key: its mark and its name, as one of each owner can have that name. The filter searches
+/// the row's text, which has no mark: `al` is in every `global`.
 fn key(id: &Id) -> String {
     format!("{} {}", id.owner.mark(), id.name)
 }
@@ -86,7 +86,7 @@ fn key(id: &Id) -> String {
 fn rows(saved: &[Saved]) -> Vec<pick::Row> {
     let row = |s: &Saved| pick::Row {
         key: key(&s.id).into_bytes(),
-        text: format!("{}\n{}", key(&s.id), whole(s)),
+        text: format!("{}\n{}", s.id.name, whole(s)),
     };
     saved.iter().map(row).collect()
 }
@@ -138,10 +138,11 @@ impl Shelf {
             .map(|s| (format!("template: {}", s.id.title()), self.text().to_string()))
     }
 
-    /// The selected template whole, as its row holds it: under its key, for the filter.
+    /// The selected template whole, as its row holds it: under its name, for the filter.
     fn text(&self) -> &str {
         let row = self.pick.shown.get(self.pick.sel).map(|&i| &self.pick.rows[i]);
-        row.and_then(|r| r.text.get(r.key.len() + 1..)).unwrap_or_default()
+        let name = self.selected().map_or(0, |s| s.id.name.len());
+        row.and_then(|r| r.text.get(name + 1..)).unwrap_or_default()
     }
 
     fn line(&self, r: &pick::Row, sel: bool, w: usize, th: &Theme) -> Line<'static> {

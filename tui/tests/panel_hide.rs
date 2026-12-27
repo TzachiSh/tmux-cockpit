@@ -562,6 +562,12 @@ fn a_template_is_for_every_project_or_for_one() {
     std::fs::write(t.join("old.json"), old).unwrap();
     let mut q = pane(&b);
     assert_eq!(list(&mut q), ["global old", "global plan"]);
+    typ(&mut q, "pla");
+    assert_eq!(q.shelf.as_ref().unwrap().pick.shown, [1], "the name is searched");
+    ctrl(&mut q, 'u');
+    typ(&mut q, "glob");
+    assert!(q.shelf.as_ref().unwrap().pick.shown.is_empty(), "the mark is not");
+    ctrl(&mut q, 'u');
     key(&mut q, KeyCode::Down);
     key(&mut q, KeyCode::Enter);
     key(&mut q, KeyCode::Enter);

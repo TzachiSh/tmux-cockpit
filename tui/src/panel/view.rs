@@ -1370,7 +1370,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^C", "close the panel"),
         ],
         View::Templates => vec![
-            s("a letter", "filter by any text of a template, or its mark"),
+            s("a letter", "filter by any text of a template"),
             s(&format!("{bksp} ^U"), "delete a char, the whole filter"),
             s(&format!("{} ^N ^P", g.key_updown), "move"),
             s("PgUp PgDn", "move a page"),

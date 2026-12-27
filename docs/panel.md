@@ -239,7 +239,7 @@ the text holds it. You add the others.
 **The Templates tile on Home** lists the templates of the project the pane is in, then
 those for every project, each part by name. A row starts with its mark, `project` or
 `global`, and has what the template is for and its number of places. Letters filter by
-any text of a template and by its mark. When the project is not known, only the global
+its name and any text of it, not by the mark. When the project is not known, only the global
 ones are listed and the panel says so. When git answers after the list opened, the
 project's join it.
 
