@@ -10,8 +10,8 @@ the default of tmux 3.8, tmux has the mouse, and a popup has no copy mode, so yo
 selection is the one that works. With `mouse off` a plain drag does it, unless the screen in the
 popup takes the mouse itself.
 
-In a floating pane a plain drag copies that pane's text and nothing behind it, as in any
-pane (#3013). Let go inside the pane: when the drag ends on its border or over another
+With `mouse on`, a plain drag in a floating pane copies that pane's text and nothing behind it, as
+in any pane (#3013). Let go inside the pane: when the drag ends on its border or over another
 pane, tmux copies nothing and leaves the pane in copy mode, where `q` ends it. When the
 program in the pane takes the mouse itself, the drag goes to that program. **Shift** and
 drag is the terminal's own selection, which knows no panes and takes the text beside them too.
