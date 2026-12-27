@@ -85,7 +85,7 @@ pub fn write_basket(path: &Path, body: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.basket", path.display())), body)
 }
 
-/// The longest `.expect` or `.yes` written, room for `R` on about 36 claudes at once. The wrapper
+/// The longest `.expect` or `.yes` written, room for `R` on about 35 claudes at once. The wrapper
 /// reads one line of as many bytes: `EXPECT_MAX` in scripts/cockpit-board, to change with this.
 pub const EXPECT_MAX: usize = 2048;
 

@@ -456,21 +456,7 @@ impl View {
         if s.attached > 0 {
             v.push("attached elsewhere".to_string());
         }
-        let mut agents = match (e.agents, s.waiting()) {
-            (0, _) if e.unsure => "no agents seen".to_string(),
-            (0, _) => "no agents".to_string(),
-            (n, 0) => plural(n, "agent"),
-            (n, w) => format!("{} ({w} waiting)", plural(n, "agent")),
-        };
-        for (n, how) in [(e.stopped, "stopped"), (e.background, "in the background")] {
-            if n > 0 {
-                agents.push_str(&format!(", {n} {how}"));
-            }
-        }
-        if e.unsure {
-            agents.push_str(", maybe others, cockpit cannot tell");
-        }
-        v.push(agents);
+        v.push(agent_words(s.waiting(), e));
         v.push(plural(s.wins.len(), "window"));
         v.join(&format!(" {} ", self.g.dot))
     }
@@ -606,6 +592,25 @@ impl View {
             Span::styled(right, meta),
         ])
     }
+}
+
+/// The agents that end with a session, `waiting` of them waiting on you.
+pub fn agent_words(waiting: usize, e: &Ends) -> String {
+    let mut agents = match (e.agents, waiting) {
+        (0, _) if e.unsure => "no agents seen".to_string(),
+        (0, _) => "no agents".to_string(),
+        (n, 0) => plural(n, "agent"),
+        (n, w) => format!("{} ({w} waiting)", plural(n, "agent")),
+    };
+    for (n, how) in [(e.stopped, "stopped"), (e.background, "in the background")] {
+        if n > 0 {
+            agents.push_str(&format!(", {n} {how}"));
+        }
+    }
+    if e.unsure {
+        agents.push_str(", maybe others, cockpit cannot tell");
+    }
+    agents
 }
 
 /// Syncs what depends on the selection and the mode, then draws. Under the floor the card hides

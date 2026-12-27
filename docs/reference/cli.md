@@ -8,7 +8,7 @@ and the agent-event line an agent's adapter sends to the core.
 `cockpit-tui -h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--said <file> | --failed <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume command <id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>/<claude pid>:<start>] [--yes[=text|=background|=dropped]...] | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--said <file> | --failed <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | bar-branch %N | kill-menu pane %N|session $N <client> [<seen>] | pane <name> | label %N | accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden|refused:<why> | --ask <file> <a> <b>] | panel-claude %N [<seen>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg list --launcher <path> --session <id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume command <id> <folder> <pane> | resume restart %N [--seen <pid>/<session-id>/<claude pid>:<start>] [--yes[=text|=background|=dropped]...] | panes <name>[,<name>...] | subs reconcile | poke | poll [--once] | state recount %N | state sweep [SEQ] | trace [%N|<session-id>] [--json|--otlp] | concede <line> | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and `info --json %N` the work dir
@@ -16,7 +16,10 @@ as JSON ([The info screen](../board.md#the-info-screen)). `workdir %N` prints th
 pane, and exits 4 for a pane that is gone and 3 when tmux fails the read, and `label %N` how a
 message names it. `bar-branch %N` writes the pane's branch label into `@cockpit_branch`, which
 the status bar reads ([Status bar](../status-bar.md)): the hooks run it, exit 0 whatever came of
-it, and 2 with its usage for a missing or malformed id. `trace` prints one session's hook trace: by session id,
+it, and 2 with its usage for a missing or malformed id. `kill-menu` asks on `<client>`'s status
+line whether to kill a pane or a session, naming the agents in it, and kills it when the `y`
+calls it again with a `<seen>` that is still true ([The menu](../pickers-and-menus.md#prefix--a-the-menu)).
+It exits 0 whatever came of it, and 2 for a bad argument. `trace` prints one session's hook trace: by session id,
 by pane through its `@cockpit_session`, or with no argument for the pane it runs in, as text, with
 `--json` as the lines themselves, or with `--otlp` ([Hook trace](options.md#hook-trace)).
 There is no `fleet` or `ask` verb: an unknown word, or none, exits 2 with
@@ -295,8 +298,8 @@ exits 1 with nothing written, as is an empty one. For `kill` it is the target pa
 `#{window_id}` (`%12 @9`) when the confirm opened, not its name: agent windows tend to share
 one (`claude`), and a pane moved into a namesake would pass a name check. The wrapper reads the
 pane's `#{window_id}` again and refuses with a `✕` note when it differs. For `restart` it is
-the claude each target pane ran when the row was read, `<pid>/<session-id>`, space apart in the
-action line's order, one for each pane (#2671). For `resume` it is the session id the row
+the claude each target pane ran when the key was pressed, `<pid>/<session-id>/<claude pid>:<start>`,
+space apart in the action line's order, one for each pane (#2671). For `resume` it is the session id the row
 showed. The wrapper resumes only a lowercase UUID (`8-4-4-4-12` hex) that the
 pane's `@cockpit_session` still holds. A pane with no `@N` window id is not offered the kill:
 `x` shows `✕ nothing done: <sess:idx> has no window id to check, kill not sent` and opens no
