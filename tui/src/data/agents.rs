@@ -286,8 +286,9 @@ pub fn claude_pid() -> Option<String> {
 pub const APART: &str = "its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it outside";
 
 /// #3037: whether claude process `pid` runs in other namespaces than the tmux server, where a restart
-/// or a restore starts the next one. The server is the parent of `pane_pid`, its pane's process, which
-/// may itself be the claude in its sandbox. A link that cannot be read counts as another one.
+/// or a restore starts the next one. The server is the parent of `pane_pid`, its pane's process. It is
+/// not compared with that process: in a pane whose own command starts the sandbox, that is the claude
+/// itself, and no difference would show. A link that cannot be read counts as another one.
 pub fn apart(pid: &str, pane_pid: &str) -> bool {
     let root = proc_root();
     let ns = |p: &str, n: &str| std::fs::read_link(root.join(p).join("ns").join(n)).ok();

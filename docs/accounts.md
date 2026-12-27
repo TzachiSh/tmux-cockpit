@@ -548,7 +548,9 @@ count.
 Auto mode restarts no claude in a sandbox, as the new one would start outside it (#3037). A claude is in
 one when its pid, mount, user or network namespace is not the tmux server's, or cannot be read. The log
 says `its claude runs in a sandbox, or in one cockpit cannot rule out, and the restart would start it
-outside`. `m` without the account mod restarts it outside the sandbox.
+outside`. A claude that an FHS wrapper, distrobox or a package's own bwrap starts counts too, and so does
+each one under a tmux installed setgid. Close such a claude and start it again by hand. `m` without the
+account mod restarts it outside the sandbox.
 
 Auto mode also leaves a claude whose account mod runs but whose `loaded` mark is not on the pane, as
 when its write failed or is late (#2975). The mod writes the mark again at that claude's next model
