@@ -542,9 +542,10 @@ fn read_save(path: &Path) -> Result<Value, String> {
 /// #3062: `layout`, a `#{window_layout}`, with only the panes the save lists. One tmux command gives
 /// the list and the layout, so a pane is missing from `listed` for one of two reasons: it is
 /// cockpit's own ([`crate::data::NOT_OWN`]), or its row did not parse, which the save's line says
-/// ([`left_out_rows`]). A restore has no pane for its cell. The space of a tiled one goes to the pane
-/// beside it, as when tmux closes it. When it was the active pane, the pane that was active before
-/// it is. `Err` for a text that cannot be taken apart: a save of it could hold such a pane.
+/// ([`left_out_rows`]). A restore has no pane for its cell. The space of a tiled one goes to the tiled
+/// pane before it in the same split, or to the one after it when there is none before. When it was the
+/// active pane, the pane that was active before it is. `Err` for a text that cannot be taken apart: a
+/// save of it could hold such a pane.
 fn only_listed(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
     /// a floating pane is a leaf with a `z`, and takes no space
     fn tiled(node: &Value) -> bool {
