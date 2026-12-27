@@ -392,7 +392,7 @@ fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: crate::data::Yes, m
 /// ([`owns_pane`](crate::data::owns_pane), #2969), as a pane holds one mark, and exit 1 when that
 /// cannot be read.
 fn claude_main(pane: Option<&str>) -> i32 {
-    let pid = std::env::var("CLAUDE_PID").ok();
+    let pid = crate::data::agents::claude_pid();
     if let (Some(pane), Some(pid)) = (pane, pid.as_deref().filter(|p| !p.is_empty())) {
         let front = match crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_pid}"]) {
             Ok(shell) => crate::data::owns_pane(shell.trim_end(), pid)

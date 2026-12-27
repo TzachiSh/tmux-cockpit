@@ -240,15 +240,35 @@ const SANDBOX: &str = "sandbox:";
 
 /// #3009: [`proc_mark`] of claude `pid` as its hook writes it. `pane` is its pane's process and
 /// `server` the tmux server's, by tmux's word, and where this /proc shows the one as the other's
-/// child, and this process by its own pid, the host can find the claude by its mark too. In a
-/// sandbox with pids of its own it cannot, also not where the host's /proc shows: the mark gets [`SANDBOX`] before it, so no reader takes its pid for a process of the host.
+/// child, the host can find the claude by its mark too, as [`claude_pid`] is of that /proc. In a
+/// sandbox with a /proc of its own it cannot: the mark gets [`SANDBOX`] before it, so no reader
+/// takes its pid for a process of the host.
 pub fn hook_mark(root: &Path, pid: &str, pane: &str, server: &str) -> Option<String> {
     let mark = proc_mark(root, pid)?;
     let stat = std::fs::read_to_string(root.join(pane).join("stat")).unwrap_or_default();
-    let me = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let own = me.split(' ').next() == Some(std::process::id().to_string().as_str());
-    let seen = own && !pane.is_empty() && stat_field(&stat, 1) == Some(server);
+    let seen = !pane.is_empty() && stat_field(&stat, 1) == Some(server);
     Some(if seen { mark } else { format!("{SANDBOX}{mark}") })
+}
+
+/// `CLAUDE_PID`, the claude this process runs under, by its pid in the /proc this process sees.
+/// #3037: in a sandbox with pids of its own and the host's /proc, that is another one: of the
+/// processes above this one, it is the first whose innermost pid is `CLAUDE_PID`, the last of
+/// `NSpid` in its status (proc_pid_status(5)). `None` with no `CLAUDE_PID`, or none found there.
+pub fn claude_pid() -> Option<String> {
+    let pid = std::env::var("CLAUDE_PID").ok()?;
+    let read = |p: &str, name| std::fs::read_to_string(format!("/proc/{p}/{name}")).ok();
+    let mut up = "self".to_string();
+    if read(&up, "stat").is_none_or(|s| s.split(' ').next() == Some(&std::process::id().to_string())) {
+        return Some(pid);
+    }
+    for _ in 0..64 {
+        up = stat_field(&read(&up, "stat")?, 1)?.to_string();
+        let ids = read(&up, "status")?;
+        if ids.lines().find_map(|l| l.strip_prefix("NSpid:"))?.split_whitespace().last() == Some(&pid) {
+            return Some(up);
+        }
+    }
+    None
 }
 
 /// #3009: whether `mark` names a claude in a sandbox ([`hook_mark`]).

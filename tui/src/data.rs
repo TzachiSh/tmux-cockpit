@@ -3995,9 +3995,10 @@ const CHILD_SESSION: &str = "CLAUDE_CODE_CHILD_SESSION=1";
 
 /// [`Launch`] of the claude nearest above this process: its parents in /proc, the first whose
 /// comm is Claude Code's ([`agentid::claude_cmd`]), that claude's own environment, and whether
-/// another claude is above it.
+/// another claude is above it. It starts at /proc/self, as in a sandbox with the host's /proc this
+/// process has another pid there than its own (#3037).
 pub(crate) fn launch() -> Launch {
-    launch_by(&std::process::id().to_string(), |pid, name| proc_bytes(pid, name, CMDLINE_MAX))
+    launch_by("self", |pid, name| proc_bytes(pid, name, CMDLINE_MAX))
 }
 
 /// Whether a hook, or a request from its pane's own process, may act on what [`launch`] found
