@@ -1,8 +1,8 @@
 //! A saved template filled in for this pane (#2923): every question on one screen, each with its
 //! default, the folder's with the pane's own. No model is called, and nothing here writes a file.
-use super::action::{Obj, boxed, num, read_small, sanitize, text, tuple};
+use super::action::{Obj, num, read_small, sanitize, text, tuple};
 use super::again::About;
-use super::app::edit;
+use super::app::{boundary, edit};
 use super::template::{Act, FILE_MAX, Form, Row};
 use crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
@@ -177,7 +177,8 @@ impl Fill {
         for (a, v) in f.answers.iter_mut().zip(answers) {
             let [t, cur] = tuple(v)?;
             a.text = sanitize(&text(t)?);
-            a.cur = boxed(&a.text, num(cur)?)?;
+            // a template's own default may be longer than a box takes
+            a.cur = boundary(&a.text, num(cur)?);
         }
         Ok(f)
     }

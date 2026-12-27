@@ -466,6 +466,10 @@ fn a_template_is_filled_in_for_another_project() {
     key(&mut b, KeyCode::Char('n'));
     key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Fill);
+    // an answer longer than a box takes, as a template's own default may be, comes back
+    let mut j = body.clone();
+    j["fill"]["answers"][1][0] = serde_json::json!("x".repeat(9000));
+    assert!(read(&j).is_ok());
     for (at, odd) in [
         ("/fill/answers", serde_json::json!([])),
         ("/fill/sel", serde_json::json!(3)),
