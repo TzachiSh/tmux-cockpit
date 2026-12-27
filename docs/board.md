@@ -1082,7 +1082,7 @@ past its bound. A board `tui_state` refuses is not asked, and a caller that says
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
 session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
-receive one. A send runs only as `scripts/cockpit-msg send`, which names
+receive one, by name (#3064). A send runs only as `scripts/cockpit-msg send`, which names
 cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
@@ -1135,7 +1135,7 @@ Which repo it is in, and whether it is a linked worktree, are then not known, so
 the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
 diff scan runs for it. The next read of the folder, within 10 s, or later for a
 slow repo (below), looks again. `no repo` is a folder
-with no `.git` on the way up, the rule the info screen, the branch popup and `msg who` share.
+with no `.git` on the way up, the rule the info screen and the branch popup share.
 In a bare repo git finds no work tree, so its folder reads `unresolved` when a `.git` is on the way
 up, as where `.git` itself is the bare repo, and `no repo` when none is.
 

@@ -240,6 +240,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 |---|---|---|
 | states | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
+| messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane or two is refused with nothing stored` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |

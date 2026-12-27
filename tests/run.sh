@@ -5305,6 +5305,7 @@ hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = msg ] && { $(tq "$DIR/scripts/cockpit-msg") \$d > "$OWD/said.\$n" 2>&1; echo \$? > "$OWD/out.\$n"; continue; }
     [ "\$c" = end ] && { hk sub-end SessionEnd ',"reason":"prompt_input_exit"' >/dev/null 2>&1; echo ended > "$OWD/out.\$n"; }
     [ "\$c" = end ] || { r=\$(CLAUDE_PID=\$\$ $(tq "$DIR/scripts/cockpit-msg") name "\$c" \${d:+"\$d"} 2>/dev/null); echo "\${r/\$'\n'/+}:\$?" > "$OWD/out.\$n"; }
 done <> "$OWD/in.\$n"
@@ -5325,12 +5326,21 @@ ow_got="$ow_got $(ow_say 0 prompt)"; git -C "$OWD/w" symbolic-ref HEAD refs/head
 ow_got="$ow_got$(ow_say 0 prompt)$(ow_say 0 prompt)"
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
 ow_got="$ow_got $(ow_say 1 Work) $(ow_names)"
+OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; echo hi > "$OWD/sum"; echo body > "$OWD/body"
+ow_msg="$(ow_say 1 msg send --session ${OWI}1 BUILD-er "$OWD/sum" "$OWD/body")"
+ow_msg="$ow_msg $(tail -n 1 "$OWD/said.1")|$(ow_say 0 msg list --session ${OWI}0) $(cut -f2,3 "$OWD/said.0" | tr '\t' ,)"
+ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 nobody "$OWD/sum" "$OWD/body") $(grep -c 'can receive: Builder, api$' "$OWD/said.1")"
+"$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role Builder
+ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 Builder "$OWD/sum" "$OWD/body") $(grep -c "2 panes have that name: give a session id, ${OWI}0 or ${OWI}1" "$OWD/said.1")"
+is "a message to a name is stored for the session of the one pane that has it, and a name with no pane or two is refused with nothing stored" \
+   "0 api (${OWI}1)|0 ${OWI}1,hi|1 1|1 1|1" "$ow_msg|$(find "$OWD/state/tmux-cockpit/msg" -name '*.json' | wc -l | tr -d ' ')"
+"$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role api
 ow_say 0 end >/dev/null; ow_say 1 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2:0 010 :1 Builderafgredb (touch ran),api, ,api,|1" \
    "$ow_got $(ow_names)|$(grep -c 'This pane has no name' "$OWD/note.0")"
 end_block "$OWD" -L "$OWN"
-unset ow_got
+unset ow_got ow_msg
 fi
 
 echo "== git.sh refusal is shown by tmux-review (#330) =="

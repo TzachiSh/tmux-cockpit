@@ -1616,7 +1616,7 @@ impl Pane {
     }
 }
 
-/// The most characters of a spelled [`Label`] a one-line list prints: `msg who`'s (#2683).
+/// The most characters of a spelled [`Label`] a start note prints (#2683).
 pub const LABEL_MAX: usize = 60;
 
 /// A pane as a person reads it (#1407): its `session:window`, its name, `""` when it has
@@ -2432,7 +2432,7 @@ pub(crate) fn agents_read() -> Result<(), &'static str> {
     agents_listed().map(drop).ok_or(AGENTS_UNREAD)
 }
 
-/// [`agents_read`]'s refusal, which `msg who` names for an empty label too (#2683).
+/// [`agents_read`]'s refusal.
 pub const AGENTS_UNREAD: &str = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
 
 /// #2056: the agent list names a command, for a caller that must refuse while it names none, as
@@ -4046,6 +4046,12 @@ pub struct PaneDir {
     pub session: String,
     /// How a message names the pane ([`row_label`], #2683), `None` while the agent list is unread
     pub label: Option<Label>,
+    /// The pane's name and description ([`ROLE`], [`crate::name::DESC`]), empty when unset (#3064)
+    pub name: String,
+    pub desc: String,
+    /// The claude the pane's hooks named has ended ([`agents::claude_ended`]), or one that restarts
+    /// there has not said its start yet
+    pub ended: bool,
 }
 
 /// Every pane's work dir off the one pane listing ([`pane_listing`]), as `scripts/lib/workdir.sh`
@@ -4085,8 +4091,8 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     // #3009: the session a claude left to another agent. One only stopped behind it reads its
     // messages when it is back.
     let named = f[Field::ClaudePid.i()];
-    let lent = pane.as_ref().is_some_and(|p| p.other)
-        && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
+    let ended = !named.is_empty() && agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]);
+    let lent = pane.as_ref().is_some_and(|p| p.other) && (named.is_empty() || ended);
     let label = row_label(f, pane.as_ref(), agents_read()).ok();
     let dir = pane
         .and_then(|p| agent_work(p, f, roots))
@@ -4098,6 +4104,9 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
         dir,
         session: if lent { String::new() } else { unsentinel(f[Field::Sess.i()]) },
         label,
+        name: unsentinel(f[Field::Role.i()]),
+        desc: unsentinel(f[Field::Desc.i()]),
+        ended,
     })
 }
 
@@ -4773,7 +4782,7 @@ pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
 /// carries its name, any other pane is named by its window (#2116). `read` is [`agents_read`]'s
 /// answer, and [`NoLabel::ListUnread`] stands for a label while the list is unread, as the window
 /// would stand in for an agent's name. The one rule of [`label_of`] and of [`pane_dirs`]' labels,
-/// which `msg who` prints (#2683).
+/// which a start note's mail prints (#2683).
 fn row_label(f: &[&str], pane: Option<&Pane>, read: Result<(), &str>) -> Result<Label, NoLabel> {
     read.map_err(|_| NoLabel::ListUnread)?;
     Ok(match pane {
