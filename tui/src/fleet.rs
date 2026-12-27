@@ -726,10 +726,11 @@ fn accounts_switch(
     let mut state_seen = None;
     let (next, go) = loop {
         let (next, way) = read.pick(pane, &passed)?;
-        let why = match way {
+        let (why, marked) = match way {
             Way::Mod => break (next, Go::Mod),
             Way::Clear => break (next, Go::Clear),
-            Way::Restart(why) => why,
+            Way::Unmarked(why) => (why.to_string(), false),
+            Way::Restart(why) => (why, true),
         };
         // #2975: the restart ends the pane's shell, so it leaves one that holds another agent. Auto
         // mode's leaves the pane on its closed account, as for the draft gate, with the spent mark
@@ -740,6 +741,10 @@ fn accounts_switch(
                 Asker::Person { .. } => Unswitched::Not(why),
             }
         })?;
+        if !marked && by == Asker::Auto {
+            let (why, claude) = unmarked_left(draft_read(pane).as_deref());
+            return Err(Unswitched::Left(format!("{pane} was not restarted under {next}: {why}"), claude));
+        }
         state_seen = hand_yes(pane, by, doubt, &[], "switch")?;
         let refused = |why: &str| format!("{pane} was not restarted under {next}: {why}");
         let (dir, set) = account_run(found, &next)?;
@@ -1268,7 +1273,7 @@ pub(crate) enum Unswitched {
     /// for a write tmux did not answer: exit 4, and no caller words it as nothing moved.
     Unsure(String),
     /// #2673: auto mode's restart the draft gate left, or #2838's hold for a background command its
-    /// claude may still run, or a pane whose shell holds another agent (#2975), why, and the claude of the spent mark, which [`auto_move`] writes: the
+    /// claude may still run, or a pane whose shell holds another agent or that has no loaded mark (#2975), why, and the claude of the spent mark, which [`auto_move`] writes: the
     /// draft gate's [`spent_claude`], or the claude the hold read from [`claude_named`].
     Left(String, Option<String>),
 }
@@ -1319,6 +1324,9 @@ enum Way {
     Clear,
     /// The restart, with why the account mod cannot take the switch.
     Restart(String),
+    /// The restart too, with why: the pane has no loaded mark of its claude. Auto mode leaves it
+    /// ([`unmarked_left`]).
+    Unmarked(&'static str),
 }
 
 /// #1817: `way`, but a [`Way::Mod`] onto `next` restarts when the account mod would refuse
@@ -1375,7 +1383,7 @@ fn switch_way(
     }
     if let Some(its) = crate::data::loaded_claude(mark) {
         return Ok(if live()? != its {
-            Way::Restart(NOT_ITS.to_string())
+            Way::Unmarked(NOT_ITS)
         } else if login == Some(next) {
             Way::Clear
         } else {
@@ -1384,7 +1392,7 @@ fn switch_way(
     }
     Ok(match mark {
         "held" => Way::Restart(GUARD.to_string()),
-        _ => Way::Restart("its claude has not loaded the account mod".to_string()),
+        _ => Way::Unmarked("its claude has not loaded the account mod"),
     })
 }
 
@@ -1680,6 +1688,20 @@ fn draft_left(read: Option<&str>) -> String {
         "{}; auto mode restarts no pane that may hold unsent or queued text, and m restarts it by hand",
         draft_why(read, None)
     )
+}
+
+/// #2975: why auto mode leaves a pane with no loaded mark of its claude, and the claude of its
+/// spent mark, from `read` ([`draft_read`]). A restart needs a draft mark that reads `0` for that
+/// claude, which only the account mod in it writes. So the mod is there, and the loaded mark is late
+/// or failed: the mod writes it again at its next model request, and a restart would end a
+/// conversation the switch can keep. Any other draft mark leaves the pane as [`draft_left`] says.
+fn unmarked_left(read: Option<&str>) -> (String, Option<String>) {
+    if draft_in(read) != crate::data::Draft::Empty {
+        return (draft_left(read), spent_claude(read));
+    }
+    let why = "its account mod runs, but the pane has no loaded mark of it yet; auto mode restarts no claude whose account mod runs, and m restarts it by hand";
+    let claude = draft_fields(read).map(|(_, claude, _)| claude.to_string());
+    (why.to_string(), claude.filter(|c| crate::data::agents::split_key(c).is_some()))
 }
 
 /// #2673: the claude for the spent mark of a pane auto mode's draft gate left, from `read`

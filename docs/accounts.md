@@ -403,10 +403,9 @@ bill and the marks first. A `SessionStart` keeps a `loaded` mark that names the 
 same shell that `fg` brought back in front gives the pane its own session id, so it drops the bill and
 the marks too (#2969). A pane keeps one `loaded` mark, so the mod of the claude in front writes it
 again at its next model request, and that claude's switch goes through the mod. A `/clear`, `/resume`
-or compact keeps the
-process, and the bill holds. Once the bill is gone, the tile and auto mode go by the pane's login
-account, and `acct-note` files the status line's reading under it again, where a pane with a bill
-files none.
+or compact keeps the process, and the bill holds. Once the bill is gone, the tile and auto mode go by
+the pane's login account, and `acct-note` files the status line's reading under it again, where a pane
+with a bill files none.
 
 The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: the claude process
 the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its start time
@@ -534,9 +533,15 @@ closing edge, or `m`.
 A restart ends the pane's shell, so no switch restarts a claude whose shell also holds another agent,
 stopped with ^Z or in the background (#2975). `m` and `accounts switch` refuse and name it, with no
 question, as cockpit cannot read what was typed in it. Auto mode leaves the pane, logs the same words
-and looks again at the pane's next turn end or the account's next closing edge. Close the other agent,
-then switch. A move through the account mod ends nothing, so it goes on, and an agent that the claude
-runs itself does not count.
+and looks again at the pane's next turn end or the account's next closing edge. The
+tile reads `spent · m switches` there too, though `m` refuses until you close the other agent. A move
+through the account mod ends nothing, so it goes on, and an agent that the claude runs itself does not
+count.
+
+Auto mode also leaves a claude whose account mod runs but whose `loaded` mark is not on the pane, as
+when its write failed or is late (#2975). The mod writes the mark again at that claude's next model
+request, and the switch then keeps the conversation. The log says `its account mod runs, but the pane
+has no loaded mark of it yet`. `m` restarts such a claude.
 
 A pane auto mode leaves on its closed account by another agent in its shell, by its draft mark, as unsent or queued text may be
 lost, or by a background command its claude may still run (#2838, above), says so: its tile reads

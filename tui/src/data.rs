@@ -3428,9 +3428,10 @@ pub(crate) fn claude_proc(pane_pid: &str) -> Result<String, &'static str> {
 /// `pane_pid`: another agent runs in the same shell, stopped or in the background, which
 /// `respawn-pane -k` ends with it, and nothing says what it holds. An agent that the claude runs
 /// itself is its own. When the tree holds no claude by name, as one started by `exec -a claude`,
-/// nothing says which claude runs an agent there, so each one refuses. A pane whose claude cannot
-/// be told is [`unchanged`]'s to refuse.
+/// nothing says which claude runs an agent there, so each one refuses. `Err` too when the agent
+/// list, the tree or the agent in front cannot be told, as the write that follows cannot be undone.
 pub(crate) fn alone(pane_pid: &str) -> Result<(), String> {
+    agents_read()?;
     let procs_t = &mut None;
     let beside = match tree_claude(pane_pid, procs_t) {
         TreeClaude::One(_, beside) => beside,
@@ -3438,7 +3439,8 @@ pub(crate) fn alone(pane_pid: &str) -> Result<(), String> {
             let agent = lineage(pane_pid, procs_t).into_iter().map(|(_, c)| c).find(|c| agentish(c));
             agent.into_iter().collect()
         }
-        TreeClaude::Guess(_) | TreeClaude::CannotTell(_) => return Ok(()),
+        TreeClaude::Guess(_) => return Err(NONE_IN_FRONT.into()),
+        TreeClaude::CannotTell(why) => return Err(why.into()),
     };
     if beside.is_empty() {
         return Ok(());
