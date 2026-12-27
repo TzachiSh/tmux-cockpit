@@ -4360,7 +4360,7 @@ pub(crate) enum Seen {
 
 /// #2696: the claude `p` runs, for [`Seen::Claude`], as `<pid>/<session>/<claude>`: the pane's
 /// process and its session id ([`claude_id_of`]), then the claude's own process and its start time
-/// ([`claude_proc`]). A restart (`respawn-pane -k`) gives the pane a new process. A claude quit and
+/// ([`claude_seen`]), or its launcher's where one named claude started it (#2984). A restart (`respawn-pane -k`) gives the pane a new process. A claude quit and
 /// resumed in the same shell keeps the first two, and the third tells it apart (#2986). It is empty
 /// where the process tree names no claude, as for one that runs under another process name. `Err`
 /// with why when the claude cannot be told now, so a failed read is never taken for another claude.
