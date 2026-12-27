@@ -2777,6 +2777,7 @@ fn panel_app(c: &Case, path: &str, explore: bool, source: Source) -> App {
         repo: c.repo.as_str().into(),
         agent: cockpit_tui::data::agentid::claude_cmd(&c.cmd).then(|| c.agent.clone().unwrap_or_default()),
         label: None,
+        history_keep: None,
     };
     let mut a = App::new("%0", cap);
     (a.view, a.out, a.explore) = (View::Compose, c.out, explore);
