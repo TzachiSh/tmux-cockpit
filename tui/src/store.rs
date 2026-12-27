@@ -404,11 +404,15 @@ pub fn keep_count(option: &str, what: &str, value: &str, default: usize) -> Resu
     }
 }
 
-/// Removes the files `names` in `dir`. It stops at the first it cannot remove, and names it.
+/// Removes the files `names` in `dir`, one already gone being no error, as two panels may prune at
+/// once. It stops at the first it cannot remove, and names it.
 pub fn remove_names(dir: &Path, names: &[&str]) -> Result<(), String> {
     for name in names {
         let path = dir.join(name);
-        std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", shown(&path)))?;
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("cannot remove {}: {e}", shown(&path))),
+            _ => {}
+        }
     }
     Ok(())
 }

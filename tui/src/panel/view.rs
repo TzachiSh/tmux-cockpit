@@ -1521,6 +1521,7 @@ pub fn run(app: &mut App) {
             tiny = too_small(f.area(), app.tablet);
             page = render(f, f.area(), app, &th, tick);
         });
+        let unkept = app.keep_written();
         if drawn.is_err() {
             break;
         }
@@ -1530,6 +1531,9 @@ pub fn run(app: &mut App) {
         // the floor message shows no body: fitting to it would lose the scroll
         if !tiny {
             app.fit(page.0, page.1);
+        }
+        if unkept {
+            continue;
         }
         if std::mem::take(&mut app.reopened) {
             // a key typed before this first frame was shown is dropped, crossterm's queue too
