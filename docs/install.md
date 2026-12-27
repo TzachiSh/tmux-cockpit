@@ -508,7 +508,8 @@ default poller: with
 `@cockpit_bg_poll off`, or `@cockpit_layout_interval off`, only the event and exit saves run,
 and the row adds `only event and exit saves run: @cockpit_bg_poll is off` (or
 `@cockpit_layout_interval is off`), `ok` still. A `@cockpit_layout_interval` that is neither minutes from 1 to 999999 nor `off`
-runs no timed save, and the row warns, naming the value.
+runs no timed save, and the row warns, naming the value. When tmux does not give the two
+options, the row warns `the timed saves were not checked: ` and why.
 
 ## Requirements
 
