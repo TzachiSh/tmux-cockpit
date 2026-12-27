@@ -1000,12 +1000,14 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             made.remove(0);
             continue;
         };
+        let unnamed = name_pane(w, &win.panes[first], &new.pane);
         if new_session && new.index != at {
             if let Err(e) = write(w, &["move-window", "-s", &new.window, "-t", &target].map(String::from)) {
                 win.notes.push(e.refused_as(|s| format!("left at {}: tmux: {s}", new.index)));
             }
         }
         if await_start(w, win, first, &new.pane) {
+            win.notes.extend(unnamed);
             break (new.window, vec![(first, new.pane)]);
         }
         made.remove(0);
@@ -1017,7 +1019,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         announce(w, win, k, starts);
         match make(w, &split, &win.session, Find::Window(wid.as_str())) {
             Ok(Some(new)) => {
+                let unnamed = name_pane(w, &win.panes[k], &new.pane);
                 if await_start(w, win, k, &new.pane) {
+                    win.notes.extend(unnamed);
                     panes.push((k, new.pane));
                     // each split halves the pane made last: tiled gives the next one room (#2406),
                     // and the saved layout below still gives the window its shape and size
@@ -1037,28 +1041,30 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     if let Err(e) = write(w, &["select-layout", "-t", &wid, &win.layout].map(String::from)) {
         win.notes.push(e.refused_as(|s| format!("layout not applied: tmux: {s}")));
     }
-    for (k, id) in panes {
-        let p = &win.panes[k];
-        if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None, .. }) {
-            continue;
-        }
-        // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
-        let role = crate::branch::semi_esc(p.role.clone());
-        let mut args = ["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from).to_vec();
-        if p.role_agent {
-            // #3064: first, as a name with no mark is the user's
-            let by = ["set", "-pq", "-t", &id, crate::name::BY, crate::name::KEPT, ";"].map(String::from);
-            args.splice(0..0, by);
-        }
-        if let Err(e) = write(w, &args) {
-            // the late line names the role and the pane too, as the refused one does
-            let role = quoted(&p.role);
-            win.notes.push(e.named_as(&format!("role {role} on {id}"), |s| {
-                format!("role {role} not set on {id}: tmux: {s}")
-            }));
-        }
-    }
     Added::Made
+}
+
+/// Gives pane `id`, just made for `p`, its saved name, and says why it did not. Before the wait for
+/// what runs there: a resumed claude's SessionStart takes over an agent's name (#3064).
+fn name_pane(w: &dyn super::World, p: &PanePlan, id: &str) -> Option<String> {
+    if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None, .. }) {
+        return None;
+    }
+    // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
+    let role = crate::branch::semi_esc(p.role.clone());
+    let mut args = Vec::new();
+    if p.role_agent {
+        // first, as a name with no mark is the user's
+        args.extend(["set", "-pq", "-t", id, crate::name::BY, crate::name::KEPT, ";"].map(String::from));
+    }
+    args.extend(["set", "-p", "-t", id, "@cockpit_role", &role].map(String::from));
+    // the late line names the role and the pane too, as the refused one does
+    let role = quoted(&p.role);
+    write(w, &args).err().map(|e| {
+        e.named_as(&format!("role {role} on {id}"), |s| {
+            format!("role {role} not set on {id}: tmux: {s}")
+        })
+    })
 }
 
 /// One tmux write, and why it failed ([`WriteError`]).
