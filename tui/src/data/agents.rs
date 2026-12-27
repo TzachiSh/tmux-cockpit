@@ -177,12 +177,10 @@ fn read_start(root: &Path, pid: &str) -> std::io::Result<Option<String>> {
 /// under `root` is not there (NotFound, or ESRCH from a process that exits during the read), or
 /// it reads another start time, as for a pid the kernel handed on. Any other read error, as from
 /// a proc mounted with hidepid=1 (another user's stat refused) or out of file descriptors, a stat
-/// with no start time, and a mark that is not `pid:start` say nothing of it: false. Two reads
-/// are wrong for a claude that still runs: with hidepid=2 another user's pid is not there, so it
-/// reads as gone, and a claude in another pid namespace, as in a container, wrote a pid this proc
-/// does not name, or names as another process. The caller asks only for a pane that runs no
-/// agent (`panestate::gone`), but a container's pane shows its wrapper (docker, bwrap), not an
-/// agent, so a live claude in one has its state ended once, until its next hook writes one.
+/// with no start time, and a mark that is not `pid:start` say nothing of it: false. A claude in
+/// a sandbox has a mark this reads no pid from ([`hook_mark`]), so [`crate::data::claude_ended`]
+/// asks its pane's tree. One read is wrong for a claude that still runs: with hidepid=2 another
+/// user's pid is not there, so it reads as gone.
 pub fn mark_gone(root: &Path, mark: &str) -> bool {
     let Some((pid, start)) = split_key(mark) else {
         return false;
@@ -205,6 +203,25 @@ pub fn proc_ended(e: &std::io::Error) -> bool {
 /// hands the same pid is another. `None` as [`start_of`].
 pub fn proc_mark(root: &Path, pid: &str) -> Option<String> {
     Some(mark_of(pid, &start_of(root, pid)?))
+}
+
+/// #3009: what stands before the mark of a claude whose hook could not see its pane's process.
+const SANDBOX: &str = "sandbox:";
+
+/// #3009: [`proc_mark`] of claude `pid` as its hook writes it. `pane` is its pane's process and
+/// `server` the tmux server's, by tmux's word, and where this /proc shows the one as the other's
+/// child the host can find the claude by its mark too. In a sandbox with pids of its own it cannot:
+/// the mark gets [`SANDBOX`] before it, so no reader takes its pid for a process of the host.
+pub fn hook_mark(root: &Path, pid: &str, pane: &str, server: &str) -> Option<String> {
+    let mark = proc_mark(root, pid)?;
+    let stat = std::fs::read_to_string(root.join(pane).join("stat")).unwrap_or_default();
+    let seen = !pane.is_empty() && stat_field(&stat, 1) == Some(server);
+    Some(if seen { mark } else { format!("{SANDBOX}{mark}") })
+}
+
+/// #3009: whether `mark` names a claude in a sandbox ([`hook_mark`]).
+pub fn sandboxed(mark: &str) -> bool {
+    mark.starts_with(SANDBOX)
 }
 
 /// The one shape that names a process, `pid:start`: the cache's keys on disk, which [`split_key`]

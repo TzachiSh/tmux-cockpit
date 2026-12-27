@@ -58,8 +58,17 @@ impl Plugin for Session {
         // so does one that finds no claude named, as when the other one's SessionEnd took the name
         // and the id was this claude's already
         if anew || had.pid.is_empty() {
-            let claude = session::claude_of(cx.claude_pid, &crate::data::agents::proc_root());
+            let claude = session::claude_of(cx.claude_pid, &crate::data::agents::proc_root(), &had);
             seen.claude = (anew || claude.is_some()).then_some(claude);
+        }
+        // #3009: a start and a prompt come from the claude in front, so tmux names the pane by it
+        // then. A tool or a Stop hook can end late, with another agent in front, and stores the
+        // command only where none is. Nor does a claude the host sees behind, or one that another
+        // agent runs, by that agent's name.
+        let front = matches!(ev.body, Body::SessionStart(_) | Body::UserPromptSubmit(_)) || had.stored.is_empty();
+        let behind = || cx.claude_pid.is_some_and(|p| crate::data::in_front(p) == Some(false));
+        if front && !had.cmd.is_empty() && !crate::data::other_agent(&had.cmd) && !behind() {
+            seen.cmd = Some(had.cmd.clone());
         }
         let folder = |d: &str| crate::data::folder_name(d, seen.tp.as_deref());
         let full = !matches!(ev.body, Body::Stop(_));

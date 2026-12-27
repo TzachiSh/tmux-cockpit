@@ -293,7 +293,8 @@ fn hooked(id: &str, state: &str, sess: &str) -> String {
 /// #2976: codex runs in front of a claude stopped with ^Z in the same shell, whose hooks' options
 /// the pane still holds. The claude's done, text, session and title are not codex's, so the row has
 /// none of them. Its wait for an answer stays, and names the claude, until that claude is gone. The
-/// claude keeps its own with the shell in front, and under a wrapper that the agent list names.
+/// claude keeps its own with the shell in front, and under a wrapper that the agent list names. So
+/// does one in a sandbox, whose process this /proc does not have (#3009).
 #[test]
 fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
     use cockpit_tui::data::State;
@@ -309,15 +310,17 @@ fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
             std::fs::write(proc.join("stat"), stat).unwrap();
         }
     };
-    let row = |cmd: &str, state: &str| {
+    let of = |cmd: &str, state: &str, mark: &str, stored: &str| {
         let named = [
             (Field::Cmd.i(), cmd),
-            (Field::ClaudePid.i(), "101:5"),
+            (Field::ClaudePid.i(), mark),
+            (Field::AgentCmd.i(), stored),
             (Field::AgentName.i(), "the claude's title"),
         ];
         r.rows(&[set_fields(&hooked("%1", state, "s1"), &named)]);
         get(&list_panes().unwrap(), "%1").clone()
     };
+    let row = |cmd: &str, state: &str| of(cmd, state, "101:5", "claude");
     tree("100", "101");
     let own = row("claude", "done");
     assert_eq!((own.state, own.said.as_str(), own.sess.as_str()), (State::Done, "ok", "s1"));
@@ -326,6 +329,7 @@ fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
     assert_eq!((codex.state, codex.said.as_str(), codex.sess.as_str()), (State::Unknown, "", ""));
     let folder = std::path::Path::new(&codex.path).file_name().unwrap().to_str().unwrap();
     assert_eq!(codex.label(), folder, "codex has its folder's name");
+    assert_eq!(row("node", "done").state, State::Unknown, "a codex from npm, as tmux names it");
     let waits = row("codex", "needs-input");
     assert_eq!(
         (waits.state, waits.msg.as_str(), waits.said.as_str()),
@@ -334,10 +338,15 @@ fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
     tree("100", "100");
     assert_eq!(row("bash", "done").state, State::Done, "the shell is in front");
     tree("102", "101");
-    assert_eq!(row("codex", "done").state, State::Done, "the other agent runs that claude");
-    tree("100", "102");
-    std::fs::remove_file(r.dir.join("proc/100/stat")).unwrap();
-    assert_eq!(row("codex", "done").state, State::Done, "the tree cannot tell");
+    assert_eq!(of("wrap", "done", "101:5", "wrap").state, State::Done, "a wrapper runs that claude");
+    let boxed = |cmd: &str, state: &str| of(cmd, state, "sandbox:1:7", "docker");
+    let own = boxed("docker", "needs-input");
+    assert_eq!(
+        (own.state, own.ended, own.msg.as_str()),
+        (State::NeedsInput, false, "Claude needs your permission")
+    );
+    assert_eq!(boxed("codex", "done").state, State::Unknown, "codex in front of a sandbox");
+    assert_eq!(boxed("codex", "needs-input").state, State::NeedsInput, "whose claude still waits");
     tree("100", "102");
     r.rows(&[set_fields(
         &hooked("%2", "-", "-"),

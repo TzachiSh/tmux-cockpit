@@ -33,17 +33,20 @@ pub struct Seen {
     /// writes as `@cockpit_claude_pid`, or `Some(None)` for none, which unsets it. `None` for any
     /// other event, which leaves the option as it is.
     pub claude: Option<Option<String>>,
+    /// #3009: the command tmux names the pane by, which [`calls`] writes as `@cockpit_agent_cmd`,
+    /// when this claude is the one in front (crate::hook::plugins::session).
+    pub cmd: Option<String>,
 }
 
-/// #2290: the claude process a hook runs under, named by
-/// [`crate::data::agents::proc_mark`] under the proc root `root`: `pid` is the hook's
+/// #2290: the claude process a hook runs under, in the pane `had` was read of, named by
+/// [`crate::data::agents::hook_mark`] under the proc root `root`: `pid` is the hook's
 /// `CLAUDE_PID`, which Claude Code sets "to its own process ID in the subprocesses it spawns:
 /// Bash and PowerShell tool commands and hook commands" (<https://code.claude.com/docs/en/env-vars>).
 /// `None` when there is none: no `CLAUDE_PID`, as from a Claude Code before 2.1.214, a value that
 /// is no pid, or a pid whose `/proc` stat cannot be read. The hook says nothing then, and the
 /// option is unset ([`calls`]).
-pub fn claude_of(pid: Option<&str>, root: &Path) -> Option<String> {
-    crate::data::agents::proc_mark(root, pid?)
+pub fn claude_of(pid: Option<&str>, root: &Path, had: &Had) -> Option<String> {
+    crate::data::agents::hook_mark(root, pid?, &had.pane_pid, &had.server)
 }
 
 /// The ids and the folder in `ev`, a typed payload, under the config dir `config`
@@ -74,6 +77,7 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
         tp,
         launch,
         claude: None,
+        cmd: None,
     }
 }
 
@@ -87,11 +91,19 @@ pub fn seen(ev: &HookEvent<'_>, config: Option<&Path>) -> Seen {
 /// found at the session's start is recorded. tmux answers display-message for a target it cannot find as for no pane, every field
 /// empty (#2336), so the pane's id names the pane that answered. A read that tmux cut never gets
 /// here: the dispatcher's one read fails on it ([`crate::data::options_and_reads`], #2414).
-pub const READ: &str = "#{pane_id}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}";
+/// First after the id, the pane's process, the server's, the pane's command and the stored one
+/// (#3009). tmux leaves no control character in a command, so the stored one has none either.
+pub const READ: &str = "#{pane_id}\u{1f}#{pane_pid}\u{1f}#{pid}\u{1f}#{pane_current_command}\u{1f}#{@cockpit_agent_cmd}\u{1f}#{s/\u{1f}/ /:#{@cockpit_claude_pid}}\u{1f}#{s/\u{1f}/ /:#{@cockpit_bill_mod}}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_restarted},#{?#{==:#{@cockpit_restarted},#{pane_pid}},1,2},0}\u{1f}#{?#{@cockpit_dir_before},1,0}";
 
 /// What [`READ`] found.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Had {
+    /// #3009: the pane's process and the tmux server's.
+    pub pane_pid: String,
+    pub server: String,
+    /// #3009: the command tmux names the pane by, and `@cockpit_agent_cmd`.
+    pub cmd: String,
+    pub stored: String,
     /// #2290: `@cockpit_claude_pid`, the claude process the hooks last named.
     pub pid: String,
     /// #2646: `@cockpit_bill_mod`, the account mod's mark.
@@ -122,11 +134,19 @@ pub fn had(out: &str, pane: &str) -> Option<Had> {
         "2" => Some(false),
         _ => None,
     };
+    let (pane_pid, rest) = rest.split_once('\u{1f}')?;
+    let (server, rest) = rest.split_once('\u{1f}')?;
+    let (cmd, rest) = rest.split_once('\u{1f}')?;
+    let (stored, rest) = rest.split_once('\u{1f}')?;
     let (pid, rest) = rest.split_once('\u{1f}')?;
     let (mark, rest) = rest.split_once('\u{1f}')?;
     let (cur, rest) = rest.split_once('\u{1f}')?;
     let (seen, was) = rest.split_once('\u{1f}')?;
     Some(Had {
+        pane_pid: pane_pid.into(),
+        server: server.into(),
+        cmd: cmd.into(),
+        stored: stored.into(),
         pid: pid.into(),
         mark: mark.into(),
         cur: cur.into(),
@@ -176,6 +196,7 @@ pub fn record(v: &str) -> Option<Option<&str>> {
 ///   @cockpit_claude_pid, or its unset for a SessionStart that names none,
 ///   which keeps no bill either: it cannot be the claude the bill was for. A /clear, /resume or
 ///   compact in the same process names the same one and writes neither, so the bill holds.
+/// - @cockpit_agent_cmd (#3009), when `seen.cmd` names another than the stored one.
 /// - When the hook names its claude (`seen.claude`), the unset of
 ///   [`RESTARTED`] when it is set, whatever process it names (#2671): the session plugin's note has read it, and it is read
 ///   once. A mark a restart left whose claude never started goes at the pane's next start, and
@@ -240,6 +261,9 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&st
             Some(p) => set("@cockpit_claude_pid", p.clone()),
             None => unset("@cockpit_claude_pid"),
         });
+    }
+    if let Some(cmd) = seen.cmd.as_ref().filter(|c| **c != had.stored) {
+        c.push(set("@cockpit_agent_cmd", crate::branch::semi_esc(cmd.clone())));
     }
     if had.restarted.is_some() && seen.claude.is_some() {
         c.push(unset(RESTARTED));
@@ -328,6 +352,10 @@ mod tests {
     #[test]
     fn a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude() {
         let h = |pid: &str| Had {
+            pane_pid: String::new(),
+            server: String::new(),
+            cmd: String::new(),
+            stored: String::new(),
             pid: pid.into(),
             mark: String::new(),
             cur: ID.into(),

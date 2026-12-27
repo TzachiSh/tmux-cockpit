@@ -63,9 +63,11 @@ tmux set-hook -gu "$lh_hook"
 load_hint=
 lhint() { dmsg "$1"; load_hint=${1//#/##}; }   # <text>
 
+# The agents cockpit knows, a|b|c, which cockpit-tui is built with too (data::KNOWN).
+read -r known < "$DIR/scripts/lib/agent-names"
 # Never left empty: tmux treats an empty pattern as matching every command.
 if [ -z "$(tmux show-option -gqv @cockpit_agents)" ]; then
-    tmux set-option -gq @cockpit_agents '^(claude|codex|aider|cursor|opencode|gemini|crush)$'
+    tmux set-option -gq @cockpit_agents "^($known)\$"
 fi
 
 # The formats match a glob ("|a|b|c|"), since #{m/r:} recompiles its regex on
@@ -78,9 +80,9 @@ if [ -z "$(tmux show-option -gqv @cockpit_agents_glob)" ]; then
             case "$inner" in
                 *[^a-zA-Z0-9_\|-]*)
                     tmux display-message "tmux-cockpit: @cockpit_agents is not a plain ^(a|b|c)\$ list; set @cockpit_agents_glob yourself"
-                    inner='claude|codex|aider|cursor|opencode|gemini|crush' ;;
+                    inner=$known ;;
             esac ;;
-        *)  inner='claude|codex|aider|cursor|opencode|gemini|crush' ;;
+        *)  inner=$known ;;
     esac
     tmux set-option -gq @cockpit_agents_glob "|$inner|"
 fi
