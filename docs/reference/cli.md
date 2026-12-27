@@ -290,7 +290,7 @@ what was sent.
 An action whose board entry has an expected value also writes `$COCKPIT_ACTION.expect` before
 the action line, under `.text`'s rules: created new with `O_NOFOLLOW`, mode 0600, never over a
 file that is there. It is one `\n`-terminated line, every control character dropped (`\t` and
-`\n` too), at most 1 KiB (`EXPECT_MAX`). A longer value is refused, not cut, and the board
+`\n` too), at most 2 KiB (`EXPECT_MAX`). A longer value is refused, not cut, and the board
 exits 1 with nothing written, as is an empty one. For `kill` it is the target pane's id and
 `#{window_id}` (`%12 @9`) when the confirm opened, not its name: agent windows tend to share
 one (`claude`), and a pane moved into a namesake would pass a name check. The wrapper reads the

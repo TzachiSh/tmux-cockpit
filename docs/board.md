@@ -629,7 +629,7 @@ pane the board was opened from goes last, as its restart ends the board. `y`
 writes `restart` with every pane, each with its own claude and yes, and `cockpit-board` runs
 them in order as above. With nothing left the note says why, `✕ nothing to restart in api: 2
 busy`, and when the claudes or yes words would not fit one `.expect` or `.yes` line
-(`EXPECT_MAX`), `✕ too many to restart at once in api: 25`. The confirm closes with `✕
+(`EXPECT_MAX`), `✕ too many to restart at once in api: 45`. The confirm closes with `✕
 nothing done` if any of its panes goes, and each `resume restart` reads its pane again before
 it writes, so one that turned busy after the question is left as it is with its reason in the
 note.
