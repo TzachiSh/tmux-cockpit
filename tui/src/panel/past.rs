@@ -247,8 +247,8 @@ mod tests {
     use crate::panel::capture::Capture;
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-    /// `^X` deletes only on its second press, and only the entry it named: any other key keeps it
-    /// (#2921).
+    /// `^X` deletes only on its second press, and only the entry it named: any other key keeps it, and
+    /// one that another panel pinned meanwhile is never said to be deleted (#2921).
     #[test]
     fn a_delete_in_the_history_needs_its_second_key() {
         let d = std::env::temp_dir().join(format!("cockpit-past-{}", std::process::id()));
@@ -268,7 +268,13 @@ mod tests {
             a.key(k);
             seen.push(there());
         }
+        // another panel pins the other one between the two keys: its text is still on disk
+        a.key(ctrl('x'));
+        std::fs::rename(&old, d.join("1000000000001-7.pin.json")).unwrap();
+        a.key(ctrl('x'));
+        let said = a.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();
         std::fs::remove_dir_all(&d).unwrap();
+        assert!(said.starts_with("not done"), "{said}");
         let both = (true, true);
         assert_eq!(seen, [both, both, both, both, both, (false, true)]);
     }

@@ -142,9 +142,11 @@ time, it is the folder.
   The first press then says so, and the same key again goes on. Another key asks
   anew. It is the same on any result, steps or answer of the panel. A text
   written from that very draft does not ask.
-- `^K` pins the entry, or unpins it. The count never deletes a pinned one.
+- `^K` pins the entry, or unpins it. The count never deletes a pinned one. An
+  unpinned one can go at the next write.
 - `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
-  keeps it.
+  keeps it. If another panel deleted, pinned or unpinned it in between, nothing is
+  deleted and the panel says so.
 - An entry that cannot be read is listed as `cannot be read`, in every project,
   and says why beside the list and on `Enter`. It can be deleted, not pinned.
 

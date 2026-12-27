@@ -1286,14 +1286,19 @@ impl App {
             KeyCode::Char('x') if ctrl => {
                 let Some(e) = p.selected() else { return };
                 let (name, pinned) = (e.name.clone(), if e.pinned { "the pinned " } else { "" });
-                let ask = format!("delete {pinned}\"{}\"? ^X again deletes it, any other key keeps it", Past::title(e));
+                let how = if self.tablet {
+                    "tap delete again, or ^X, to delete it, anything else keeps it"
+                } else {
+                    "^X again deletes it, any other key keeps it"
+                };
+                let ask = format!("delete {pinned}\"{}\"? {how}", Past::title(e));
                 p.asked = Some(name);
                 return self.say(Level::Warn, ask);
             }
             KeyCode::Char('k') if ctrl => {
                 let Some(e) = p.selected() else { return };
                 let (name, said) = match e.pinned {
-                    true => (e.name.clone(), "unpinned: the count applies to it again"),
+                    true => (e.name.clone(), "unpinned: the next write can delete it"),
                     false => (e.name.clone(), "pinned: the count never deletes it"),
                 };
                 if !e.pinned && e.entry.is_err() {
