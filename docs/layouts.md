@@ -458,8 +458,9 @@ on top.
     is kept, as in `--tools ""`.
     With two claudes in one shell and the older one back in front, the pane's session is the newer
     one's until the older one's next prompt (#2974). The save tells it by `@cockpit_claude_pid`, which
-    names another claude than the one whose argv this is, or by no name there with no folder or no
-    state, as after `/exit` or a crash of the newer one. An argv that resumes that session is its own.
+    names no claude, or one that ended, or one in another process group than the one whose argv this
+    is. A claude in a sandbox has no process there to compare, so its session is kept until it ends
+    or a claude outside any sandbox is in front (#3009). An argv that resumes that session is its own.
     Then `session` is `null` and
     `args_fault` is `the claude in it was not the one its hooks last named, whose session the pane
     held, so its conversation is not known`. Save a layout again when a save from before #2974 had
