@@ -913,7 +913,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Fill => {
             let Some(f) = &app.fill else { return b };
-            b.head.push(styled(th.g.trunc(&format!("fill in: {}", f.name()), w), heading));
+            b.head.push(styled(th.g.trunc(&format!("fill in: {}", f.id().title()), w), heading));
             if !f.about().is_empty() {
                 b.head.push(styled(th.g.trunc(f.about(), w), meta));
             }
@@ -971,6 +971,9 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             if !f.about.is_empty() {
                 b.head.push(styled(th.g.trunc(&f.about, w), meta));
             }
+            // the footer has no room for every key
+            let how = if app.tablet { "" } else { "  (g switches)" };
+            b.head.push(styled(th.g.trunc(&format!("for: {}{how}", f.owner.whom()), w), meta));
             b.head.push(plain(""));
             if f.rows.is_empty() {
                 b.lines = many("no values yet: a adds one from the text", w, "", meta);
@@ -1005,7 +1008,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             // an edit's ^S replaces its own file unasked, so the button names it
             let save = f
                 .saves_over()
-                .map(|n| format!("save over {}", th.g.trunc(&format!("{n}.json"), 24)));
+                .map(|_| format!("save over {}", th.g.trunc(&format!("{}.json", f.name), 24)));
             b.footer = pills(&[
                 ("^S", save.as_deref().unwrap_or("save")),
                 ("a", "add a value"),
@@ -1013,6 +1016,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 (some(g.key_enter), "edit"),
                 (some("d"), "drop"),
                 ("n", "name"),
+                ("g", "for whom"),
                 (g.key_tab, "read"),
                 help,
                 ("esc", if f.from.is_some() { "templates" } else { "history" }),
@@ -1425,6 +1429,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("a", "add a value from the text"),
             s("d", "drop it from the list"),
             s("n", "name the template, and say what it is for"),
+            s("g", "for every project, or only for this pane's"),
             s(g.key_tab, "read the text with its places"),
             s("^S", "save it; asks before it replaces one"),
             help,

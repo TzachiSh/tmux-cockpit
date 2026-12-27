@@ -6,9 +6,9 @@ mod fake;
 use cockpit_tui::data::workdir::WorkDir;
 use cockpit_tui::panel::action::{hide_body, read_hidden, work, write_hidden};
 use cockpit_tui::panel::app::{App, Tile, View};
-use cockpit_tui::panel::capture::Capture;
+use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::OutType;
-use cockpit_tui::panel::template::Form;
+use cockpit_tui::panel::template::{Form, Id, Owner};
 use cockpit_tui::panel::view::render;
 use cockpit_tui::theme::Theme;
 
@@ -18,7 +18,9 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 
 const NOW: u64 = 1_800_000_000;
 
@@ -68,6 +70,13 @@ fn dir(tag: &str) -> Scratch {
     Scratch::fresh(std::env::temp_dir().join(name))
 }
 
+fn global(name: &str) -> Id {
+    Id {
+        owner: Owner::Every,
+        name: name.into(),
+    }
+}
+
 /// The body a hide at `NOW` writes, as `act.state` in a fresh directory; the
 /// file lives as long as the guard.
 fn saved(a: &App, tag: &str) -> (Scratch, PathBuf) {
@@ -85,6 +94,7 @@ fn round(a: &mut App, tag: &str) -> App {
     assert!(a.action.is_none() && a.resume.is_none(), "and acts on nothing");
     let (_d, p) = saved(a, tag);
     let mut b = app(&a.cap.cmd);
+    b.templates = a.templates.clone();
     b.unhide_in(read_hidden(&p, "%3", NOW + 5).unwrap(), None);
     assert_eq!(b.view, a.view, "{tag}: the view comes back");
     assert_eq!(
@@ -265,7 +275,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
             "vars": [{"name": "rel", "question": "Which?", "default": default, "folder": false}],
         });
         let mut a = app("bash");
-        (a.view, a.form) = (View::Form, Some(Form::edit("t", file.to_string()).unwrap()));
+        (a.view, a.form) = (View::Form, Some(Form::edit(&global("t"), file.to_string()).unwrap()));
         for c in keys.chars() {
             match c {
                 '\n' => key(&mut a, KeyCode::Enter),
@@ -577,12 +587,128 @@ fn a_template_is_filled_in_for_another_project() {
     for (at, odd) in [
         ("/fill/answers", serde_json::json!([])),
         ("/fill/sel", serde_json::json!(3)),
-        ("/fill/template/0", serde_json::json!("../plan")),
+        ("/fill/template/0/0", serde_json::json!("../plan")),
+        ("/fill/template/0/1", serde_json::json!("plan")),
         ("/view", serde_json::json!({"v": "compose"})),
     ] {
         let mut j = body.clone();
         *j.pointer_mut(at).unwrap() = odd;
         assert!(read(&j).is_err(), "{at}");
+    }
+}
+
+/// #3030: a template is for every project or for one. A global one saved in A, and one from before
+/// this, lists and fills in B. One for A only lists in A and its worktree, never in B, a folder of
+/// the same last name. Two of one name stay two, also in a form or answers that come back after ^Z.
+/// With the project not known none is saved for it.
+#[test]
+fn a_template_is_for_every_project_or_for_one() {
+    let d = dir("owner");
+    let (a, lane, b, t) = (d.join("a/app"), d.join("lane"), d.join("b/app"), d.join("templates"));
+    [&a, &b].iter().for_each(|p| std::fs::create_dir_all(p).unwrap());
+    let git = |args: &[&str]| {
+        let mut c = Command::new("git");
+        c.arg("-C")
+            .arg(&a)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]);
+        c.args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+        assert!(c.output().unwrap().status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+    git(&["worktree", "add", "-q", lane.to_str().unwrap()]);
+    let pane = |at: &Path| {
+        let mut p = app("bash");
+        let at = at.to_str().unwrap();
+        (p.templates, p.cap.work.dir) = (Some(t.clone()), at.into());
+        p.cap.repo = Repo::start(at, "", Duration::from_secs(20));
+        p.cap.repo.get();
+        p
+    };
+    let list = |p: &mut App| {
+        p.view = View::Home { sel: 0 };
+        let i = p.tiles().iter().position(|t| t.0 == Tile::Templates).unwrap();
+        key(p, KeyCode::Char((b'1' + i as u8) as char));
+        let rows = &p.shelf.as_ref().unwrap().pick.rows;
+        rows.iter()
+            .map(|r| String::from_utf8_lossy(&r.key).into_owned())
+            .collect::<Vec<_>>()
+    };
+    let save = |p: &mut App, name: &str, text: &str, only: bool| {
+        (p.view, p.form) = (View::Form, Some(Form::new(text.into(), "/w".into())));
+        typ(p, if only { "gn" } else { "n" });
+        typ(p, name);
+        key(p, KeyCode::Enter);
+        key(p, KeyCode::Esc);
+        ctrl(p, 's');
+        p.again().is_none() && p.form.is_none()
+    };
+    let result = |p: &App| match &p.view {
+        View::Result { text, .. } => text.clone(),
+        v => panic!("{v:?}"),
+    };
+    let mut p = pane(&a);
+    assert!(save(&mut p, "plan", "for all", false) && save(&mut p, "plan", "for A", true));
+    // a file as every template was before: in the same folder, in the same format
+    let old = std::fs::read_to_string(t.join("plan.json")).unwrap().replace("plan", "old");
+    std::fs::write(t.join("old.json"), old).unwrap();
+    let mut q = pane(&b);
+    assert_eq!(list(&mut q), ["global old", "global plan"]);
+    typ(&mut q, "pla");
+    assert_eq!(q.shelf.as_ref().unwrap().pick.shown, [1], "the name is searched");
+    ctrl(&mut q, 'u');
+    typ(&mut q, "glob");
+    assert!(q.shelf.as_ref().unwrap().pick.shown.is_empty(), "the mark is not");
+    ctrl(&mut q, 'u');
+    key(&mut q, KeyCode::Down);
+    key(&mut q, KeyCode::Enter);
+    key(&mut q, KeyCode::Enter);
+    assert_eq!(result(&q), "for all");
+    assert!(save(&mut q, "plan", "for B", true));
+    for (at, own) in [(&a, "for A"), (&lane, "for A"), (&b, "for B")] {
+        let mut p = pane(at);
+        assert_eq!(list(&mut p), ["project plan", "global old", "global plan"], "{at:?}");
+        key(&mut p, KeyCode::Enter);
+        let mut back = round(&mut p, "owner-fill");
+        key(&mut back, KeyCode::Enter);
+        assert_eq!(result(&back), own, "{at:?}");
+    }
+    // an edit that ^Z hid saves over the one it was opened on
+    let mut p = pane(&a);
+    list(&mut p);
+    ctrl(&mut p, 'e');
+    let mut back = round(&mut p, "owner-form");
+    typ(&mut back, "n");
+    key(&mut back, KeyCode::Enter);
+    typ(&mut back, "edited");
+    key(&mut back, KeyCode::Enter);
+    ctrl(&mut back, 's');
+    let global = std::fs::read_to_string(t.join("plan.json")).unwrap();
+    assert!(global.contains("for all") && !global.contains("edited"), "{global}");
+    list(&mut p);
+    assert_eq!(p.shelf.as_ref().unwrap().selected().unwrap().form.as_ref().unwrap().about, "edited");
+    // a list that opened before git answered takes the project's in once it has
+    let mut p = pane(&lane);
+    p.cap.repo = Repo::start(lane.to_str().unwrap(), "", Duration::from_secs(20));
+    list(&mut p);
+    p.cap.repo.get();
+    p.poll();
+    let rows = &p.shelf.as_ref().unwrap().pick.rows;
+    assert!(rows.len() == 3 && rows[0].key == b"project plan" && !p.ticks());
+    // git gave no repo for a folder that is in one: nothing is saved under a guess
+    let mut p = pane(&lane);
+    p.cap.repo = Repo::ready("");
+    assert_eq!(list(&mut p), ["global old", "global plan"]);
+    assert!(note(&p).unwrap().contains("only the global templates are listed"));
+    (p.view, p.form) = (View::Form, Some(Form::new("x".into(), "/w".into())));
+    typ(&mut p, "g");
+    assert!(note(&p).unwrap().starts_with("still for every project"), "{:?}", note(&p));
+    assert_eq!(p.form.as_ref().unwrap().owner, Owner::Every);
+    // each project has its own private folder
+    let all: Vec<_> = std::fs::read_dir(t.join("projects")).unwrap().map(|f| f.unwrap().path()).collect();
+    assert_eq!(all.len(), 2);
+    for (p, mode) in all.iter().flat_map(|p| [(p.clone(), 0o700), (p.join("plan.json"), 0o600)]) {
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, mode, "{p:?}");
     }
 }
 
