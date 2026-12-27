@@ -516,6 +516,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
     let run = app.run.as_ref();
     let back = app.leave_to().to_string();
     let help = ("?", "keys");
+    // an entry of the history has no call to ask again
+    let retry = if run.is_some() { "r" } else { "" };
     match &app.view {
         View::Home { sel } => {
             for (i, (_, name, desc)) in app.tiles().iter().enumerate() {
@@ -770,7 +772,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = pills(&[
                 ("i", "insert"),
                 ("s", "send"),
-                ("r", "retry"),
+                (retry, "retry"),
                 ("c", "edit"),
                 (g.key_updown, "scroll"),
                 help,
@@ -825,7 +827,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 ("i", "insert"),
                 ("s", "send"),
                 (g.key_updown, "pick"),
-                ("r", "retry"),
+                (retry, "retry"),
                 help,
                 ("esc", &back),
             ]);
@@ -846,6 +848,29 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 }
             }
             b.footer = pills(&[("d", "remove"), ("D", "all"), help, ("esc", "back")]);
+        }
+        // the list itself is drawn by render, in the body's place
+        View::History => {
+            let wide = app.past.as_ref().is_some_and(|p| p.all);
+            let scope = if wide { "this project" } else { "all projects" };
+            b.footer = pills(&[
+                (g.key_enter, "open"),
+                (g.key_tab, "read"),
+                ("^E", scope),
+                ("F1", "keys"),
+                ("esc", "home"),
+            ]);
+        }
+        View::Entry { scroll } => {
+            let Some((from, text)) = app.past.as_ref().and_then(|p| p.reading(g)) else {
+                return b;
+            };
+            b.head.push(styled(th.g.trunc(&from, w), heading));
+            b.head.push(plain(""));
+            b.lines = many(&text, w, "", value);
+            b.scroll = *scroll;
+            b.count = true;
+            b.footer = pills(&[(g.key_enter, "open"), (g.key_updown, "scroll"), help, ("esc", "history")]);
         }
         View::ExplainAsk { sel } => {
             let what = match app.session {
@@ -1072,6 +1097,7 @@ fn named(v: Option<&View>) -> &'static str {
         Some(View::Result { .. }) => "the result",
         Some(View::Steps { .. }) => "the steps",
         Some(View::ExplainAsk { .. }) => "the questions",
+        Some(View::History) => "the history",
         Some(View::Answer { .. }) => "the answer",
         _ => "the last screen",
     }
@@ -1085,6 +1111,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         "home" => "back to home".to_string(),
         x => format!("back to the {x}"),
     };
+    let retry = if app.run.is_some() { "r" } else { "" };
     let ud = format!("{} j k", g.key_updown);
     let (ret, bksp) = (g.key_enter, g.key_bksp);
     let lr = format!("{} {}", g.key_left, g.key_right);
@@ -1146,7 +1173,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Result { text, .. } => vec![
             s("i", "insert into the pane, no Enter"),
             s("s", "send with Enter, asks first"),
-            s("r", "ask again"),
+            s(retry, "ask again"),
             s("c", "edit it as a new draft"),
             s(if app.correctable(text) { "a" } else { "" }, "correct an Assumed: line"),
             s("x", "copy it (OSC 52)"),
@@ -1162,7 +1189,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("i", "insert the step, no Enter"),
             s("s", "send the step with Enter"),
             s("x", "copy the step (OSC 52)"),
-            s("r", "ask again"),
+            s(retry, "ask again"),
             help,
             s("esc", &left),
             quit,
@@ -1173,6 +1200,26 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("D", "empty the basket"),
             help,
             s("esc", "back to the draft"),
+            quit,
+        ],
+        View::History => vec![
+            s("a letter", "filter by any text of an entry"),
+            s(&format!("{bksp} ^U"), "delete a char, the whole filter"),
+            s(&format!("{} ^N ^P", g.key_updown), "move"),
+            s("PgUp PgDn", "move a page"),
+            s(ret, "open it, to insert, send, copy or edit"),
+            s(g.key_tab, "read it whole, with the request and answers"),
+            s("^E", "all projects, or only this one"),
+            s("F1", "this help"),
+            s("esc", "back to home"),
+            s("^C", "close the panel"),
+        ],
+        View::Entry { .. } => vec![
+            s(ret, "open it, to insert, send, copy or edit"),
+            s(&ud, "scroll"),
+            scroll,
+            help,
+            s(&format!("esc {}", g.key_tab), "back to the history"),
             quit,
         ],
         View::ExplainAsk { .. } => vec![
@@ -1305,8 +1352,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             (*s, *e) = (*s + n, *e + n);
         }
     }
-    let room = rows.saturating_sub(b.head.len());
-    let total = b.lines.len();
+    let mut room = rows.saturating_sub(b.head.len());
+    let mut total = b.lines.len();
     let mut top = b.scroll.min(total.saturating_sub(room));
     if let Some((s, e)) = b.sel {
         top = top.min(s).max(e.saturating_sub(room).min(s));
@@ -1391,6 +1438,23 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         return (t, r, anywhere(app.tablet));
     }
     let mut hits = vec![];
+    if let (View::History, Some(p)) = (&app.view, &app.past) {
+        let at = Rect {
+            y: inner.y + head as u16,
+            height: inner.height.saturating_sub(low.height + head as u16),
+            ..inner
+        };
+        p.draw(f, at, th);
+        let rows = crate::pick::geo(at, &p.pick).list;
+        // the first tap selects a row, one on the selected row opens it
+        for (y, i) in (p.pick.top..p.pick.shown.len()).take(rows.height as usize).enumerate() {
+            hits.push(Hit {
+                at: Rect::new(rows.x, rows.y + y as u16, rows.width, 1),
+                tap: if i == p.pick.sel { Tap::Pick(i) } else { Tap::Select(i) },
+            });
+        }
+        (total, room) = (0, at.height as usize);
+    }
     for ((s, e), tap) in b.taps {
         let (s, e) = (s.max(top), e.min(last));
         if s < e {

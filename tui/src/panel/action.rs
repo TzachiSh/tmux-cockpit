@@ -180,7 +180,7 @@ pub fn state_body(pane: &str, cmd: &str, r: &Resume) -> Option<String> {
 }
 
 /// A small regular file's text: no symlink, no FIFO, at most `max` bytes.
-fn read_small(path: &Path, max: u64) -> Result<String, String> {
+pub(super) fn read_small(path: &Path, max: u64) -> Result<String, String> {
     use std::io::Read;
     let small = |m: std::fs::Metadata| m.is_file() && m.len() <= max;
     // checked before the open, which a FIFO would block, and again on the fd itself
@@ -446,6 +446,8 @@ fn view_out(v: &View) -> Option<Value> {
         // the basket is the pane's, so a hidden panel comes back on the draft
         View::Basket { .. } => json!({"v": "compose"}),
         View::Home { sel } => json!({"v": "home", "sel": sel}),
+        // the history is read again from its folder
+        View::History | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
         View::Question { sel, .. } => json!({"v": "question", "sel": sel}),
         View::Input { kind, text, cur, back } => {

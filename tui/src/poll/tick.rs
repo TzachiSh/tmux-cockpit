@@ -2,18 +2,14 @@
 //! config dir, binds a claude pane whose screen shows a job marker to that background job, and
 //! keeps each pane's agent-view state in step. What the next tick needs stays in [`Tick`].
 
-use super::{
-    DEADLINE, E_ASK, E_CAP, E_CLAUDE, E_CLAUDE_SET, E_FAIL, E_IVAL, E_JSON, E_LATE, E_PANES, IVAL_RETRY, Jobs, interval_read, jobs,
-    read_interval, said,
-};
+use super::{DEADLINE, E_ASK, E_CAP, E_IVAL, E_LATE, E_PANES, IVAL_RETRY, Jobs, interval_read, jobs, read_interval, said};
 use crate::branch::semi_esc;
 use crate::data::agentid::claude_cmd;
-use crate::data::agents::{claude_agents, proc_root};
+use crate::data::agents::{E_FAIL, E_JSON, claude_agents, proc_root, unrun};
 use crate::data::transcript::Notes;
 use crate::data::{GLOB_FIELD, Reread, TmuxError, clean_option, pane_listing, runs_agent, tmux, tmux_set};
 use crate::panestate::{self, State};
 use std::collections::HashMap;
-use std::io::ErrorKind;
 use std::time::Duration;
 
 /// The waits, in ms, before each rescan while a claude pane may be redrawing its screen: a pane
@@ -424,15 +420,7 @@ impl Tick {
             }
         }
         let got = match claude_agents(true, DEADLINE) {
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                // claude_path gives the bare name only when COCKPIT_CLAUDE names no other.
-                Err(if crate::panel::request::claude_path() == "claude" {
-                    E_CLAUDE
-                } else {
-                    E_CLAUDE_SET
-                })
-            }
-            Err(_) => Err(E_FAIL),
+            Err(e) => Err(unrun(&e)),
             Ok(a) => match a.out.filter(|_| a.ok) {
                 Some(json) => jobs(&json, &s.cand).ok_or(E_JSON),
                 None => Err(E_FAIL),
