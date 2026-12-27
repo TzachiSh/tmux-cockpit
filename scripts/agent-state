@@ -404,7 +404,7 @@ account-mod)
             printf 'agent-state account-mod: %s, so held could not be checked\n' "$REPLY" >&2
             exit 4
         fi
-        # The pane's row by its id: a grouped or linked window lists a pane once per session.
+        # The pane's row by its id.
         am_seen='' am_got=''
         while IFS= read -r am_row; do
             [ "${am_row%%$'\037'*}" = "$pane" ] || continue

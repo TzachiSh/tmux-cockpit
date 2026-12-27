@@ -3358,6 +3358,42 @@ is "jump ends the loop, on the pane it jumped to" "$RBX" \
 "$TMUX_REAL" -L "$RB" kill-server >/dev/null 2>&1
 fi
 
+echo "== prefix u goes to each waiting pane in turn, in a session group too (#3046) =="
+# The key pressed in a real client, whose terminal is a pane of an outer server.
+if need_tmux "prefix u's turns"; then :; else
+JI="cockpit-jui-$$"; JO="cockpit-juo-$$"; SOCKS="$SOCKS $JI $JO"
+ji() { "$TMUX_REAL" -L "$JI" "$@" 2>/dev/null; }
+ji -f /dev/null new-session -d -s one -x 100 -y 30 'exec sleep 3600'
+ji run-shell "$DIR/cockpit.tmux"
+JP=()
+for i in 1 2; do JP+=("$(ji new-window -d -P -F '#{pane_id}' -t =one: 'exec -a claude sleep 3600')"); done
+ji new-session -d -s two 'exec sleep 3600'
+JP+=("$(ji new-window -d -P -F '#{pane_id}' -t =two: 'exec -a claude sleep 3600')")
+for p in "${JP[@]}"; do ji set -p -t "$p" @panestate needs-input; done
+"$TMUX_REAL" -L "$JO" -f /dev/null new-session -d -s o -x 100 -y 30 \
+    "exec env -u TMUX $(tq "$TMUX_REAL") -L $JI attach -t =one" >/dev/null 2>&1
+ju_at() { ji list-clients -F '#{pane_id}'; }
+ju_turns() {                  # <session>: where four presses go, from its first window
+    local i j was got=''
+    for i in $(seq 1 "$POLLS"); do [ -z "$(ju_at)" ] || break; sleep 0.1; done
+    ji switch-client -c "$(ji list-clients -F '#{client_name}')" -t "=$1:0"
+    for i in 1 2 3 4; do
+        was=$(ju_at)
+        "$TMUX_REAL" -L "$JO" send-keys -t =o: C-b u
+        for j in $(seq 1 "$POLLS"); do [ "$(ju_at)" = "$was" ] || break; sleep 0.1; done
+        got="$got $(ju_at)"
+    done
+    printf '%s' "$got"
+}
+JW=" ${JP[0]} ${JP[1]} ${JP[2]} ${JP[0]}"
+JN=$(ju_turns one)
+ji new-session -d -t =one -s view
+is "prefix u: with no group, from a group's first session and from its second, each waiting pane in turn" \
+   "$JW|$JW|$JW" "$JN|$(ju_turns one)|$(ju_turns view)"
+ji kill-server; "$TMUX_REAL" -L "$JO" kill-server >/dev/null 2>&1
+unset -f ji ju_at ju_turns
+fi
+
 echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
 # The real binary in a real window, with COCKPIT_ACTION as the wrapper sets it.
 if need_tmux "the board's confirm"; then :; else

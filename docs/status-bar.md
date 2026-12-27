@@ -150,7 +150,9 @@ can stay at the default.
 made with `tmux new-session -t` is a second *view* of one set of windows, and
 `link-window` puts a single window in two sessions. Either way a shared blocked
 pane is counted once per view. So the count can read high on a grouped setup,
-never low.
+never low. The board and `prefix u` take each pane once. The board shows a shared pane
+under the first of its sessions that tmux lists, and `where` in `cockpit-tui --json`
+names that one.
 
 The counts are written by `scripts/agent-state` at each state transition, and
 by hooks when a window moves, a pane is killed or exits, or a session closes,

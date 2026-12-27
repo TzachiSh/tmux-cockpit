@@ -373,7 +373,19 @@ pub(crate) fn cut_line(label: &str, pane: Option<&str>, n: u32) {
 /// read is read again ([`reread`]) and a gone pane's is not.
 pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 
-/// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane: the
+/// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane, off
+/// [`slot_listing`]. The first of `fields` is `#{pane_id}`. tmux lists a pane once per session its
+/// window is in, by a session group or a link. The first of those rows is kept, so a caller may take
+/// a pane's id as the name of one row (#3046).
+pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
+    let mut rows = slot_listing(label, fields, sep)?;
+    let mut seen = HashSet::new();
+    rows.retain(|row| seen.insert(row.split(sep).next().unwrap_or_default().to_string()));
+    Ok(rows)
+}
+
+/// Every pane but cockpit's own popups (#1248), one row of `fields` split by `sep` per pane and
+/// session its window is in, as a layout save and the sessions list need it: the
 /// one listing of all panes for a layout save, the poller, the check of which pane runs a session
 /// (`resume::panes`), the sweep's list of config dirs, goto's and msg's list ([`pane_dirs`]) and
 /// the accounts' ([`agents_on`]) (#2718), `label` naming the listing in the log's line for each
@@ -392,11 +404,11 @@ pub(crate) const READ_END: &str = "\u{1f}#{pid}";
 /// or meets `gone`'s guard, which clears only on a test read whole in the server
 /// (`panestate::guard_whole`). Its fields, the pane, its pid, `@cockpit_claude_pid` and
 /// `@cockpit_agent_cmd`, hold no newline.
-pub(crate) fn pane_listing(label: &str, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
+pub(crate) fn slot_listing(label: &str, fields: &str, sep: char) -> Result<Vec<String>, Reread> {
     pane_listing_by(tmux_said, label, &["-a"], fields, sep)
 }
 
-/// [`pane_listing`] of the panes `list-panes` with `scope` lists (`-a` every pane), each read
+/// [`slot_listing`] of the panes `list-panes` with `scope` lists (`-a` every pane), each read
 /// made by `call` ([`reread_by`]) and each cut answer a line in the log with `label` (#2699): a
 /// restore lists the panes of the session it writes to (`-s -t`) through its world, around each
 /// pane it makes (`restore::make`, #2746).
@@ -2359,12 +2371,12 @@ const ROLE: &str = "@cockpit_role";
 /// #1408: the panes whose own `@cockpit_role` is `name`, in tmux's order. Each pane's value is
 /// read with `show-options -p`, all in one tmux call: a format reads the window's value for a
 /// pane with none, and a server's ahead of the pane's own. Each answer is one line, the pane's
-/// [`option_record`]. A pane gone since the list prints nothing. `None` when tmux is not
-/// reachable.
-pub fn panes_named(name: &str) -> Option<Vec<String>> {
-    let ids = tmux(&["list-panes", "-a", "-F", "#{pane_id}"])?;
+/// [`option_record`]. A pane gone since the list prints nothing. The ids are [`pane_listing`]'s,
+/// so a pane in more than one session is named once (#3046). `Err` says why there is no answer.
+pub fn panes_named(name: &str) -> Result<Vec<String>, String> {
+    let ids = pane_listing("named panes", "#{pane_id}", SEP).map_err(listing_why)?;
     let mut argv: Vec<String> = vec![];
-    for id in ids.split('\n').filter(|id| !id.is_empty()) {
+    for id in &ids {
         if !argv.is_empty() {
             argv.push(";".into());
         }
@@ -2373,13 +2385,13 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
     }
     // no pane, no call: tmux with no command at all is new-session
     if argv.is_empty() {
-        return Some(vec![]);
+        return Ok(vec![]);
     }
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let out = tmux(&argv)?;
+    let out = tmux(&argv).ok_or(UNREACHABLE)?;
     // split, not lines: lines would take a value's trailing \r off with the newline
     let named = out.split('\n').filter_map(|l| l.split_once('\u{1f}')).filter(|(_, v)| *v == name);
-    Some(named.map(|(id, _)| id.to_string()).collect())
+    Ok(named.map(|(id, _)| id.to_string()).collect())
 }
 
 thread_local! {
@@ -3291,11 +3303,11 @@ impl std::fmt::Display for Unlisted {
 }
 
 /// Every pane but cockpit's own popups, for a layout save and `resume`, and how many it left out,
-/// off [`pane_listing`]. `Err` says tmux cut the listing at each read, or names the read that
+/// off [`slot_listing`]. `Err` says tmux cut the listing at each read, or names the read that
 /// failed, or an agent list that is empty ([`agents_named`], #2066): without the list, a claude
 /// with no @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
-    let rows = pane_listing("layout listing", FIELDS, SEP).map_err(|e| match e {
+    let rows = slot_listing("layout listing", FIELDS, SEP).map_err(|e| match e {
         Reread::Cut(_) => Unlisted::Cut,
         Reread::Tmux(_) => Unlisted::Failed(UNREACHABLE.into()),
         Reread::Bad(why) => Unlisted::Failed(why),
@@ -3305,7 +3317,7 @@ pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), Unlisted> {
     Ok(layout_rows(&rows))
 }
 
-/// [`layout_panes`]' parse of [`pane_listing`]'s `rows`. A row that opens with a pane id but
+/// [`layout_panes`]' parse of [`slot_listing`]'s `rows`. A row that opens with a pane id but
 /// does not parse is left out and counted. The rows share one [`Procs`], so the agent test forks
 /// at most one `ps` for the list (#2159).
 fn layout_rows(rows: &[String]) -> (Vec<LayoutPane>, usize) {

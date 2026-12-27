@@ -350,7 +350,7 @@ buffer, as after cuts on both unsets, cannot be told either (#2774). These stay 
 
 **A busy or paused tmux server cuts the pane listing.**
 A cut in a `list-panes` row leaves it without its end, `\037` and the server's pid. The layout
-save, its plan and the poller read every pane with one listing (`pane_listing` in
+save, its plan and the poller read every pane with one listing (`slot_listing` in
 `tui/src/data.rs`) and read a cut listing again up to three times (#2700, #2718). So do the check
 of which pane runs a session (`resume::panes` in `tui/src/resume.rs`), behind a restore and the
 board's `o`, and the sweep's list of the panes' config dirs. Each acts only on a listing whole in
