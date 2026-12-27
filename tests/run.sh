@@ -958,6 +958,17 @@ need_sock() {                 # <socket name> <who>: 0, or a bad row and 1 when 
         "a private socket name" "''"
     return 1
 }
+# A client on session <session> of server <socket>: a pane of a server of its own, <outer>, is its
+# terminal. 1 with a red row when none comes, as a row that reads an absence then proves nothing
+# (#2650).
+attach_client() {             # <outer> <cols> <rows> <socket> <session>
+    need_sock "$1" attach_client && need_sock "$4" attach_client || return 1
+    "$TMUX_REAL" -L "$1" -f /dev/null new-session -d -s o -x "$2" -y "$3" \
+        "TERM=xterm-256color exec $TMUX_REAL -L $4 attach -t $5" >/dev/null 2>&1
+    until_out '?*' "$TMUX_REAL" -L "$4" list-clients -F '#{client_name}' && return 0
+    bad "a client attaches to session $5 of $4" "a client" "none"
+    return 1
+}
 # A fresh server on a name that may still be live. kill-server returns before the
 # server is gone, and a new-session that reaches the dying one fails "server
 # exited unexpectedly" with no session made (#547, #573). So it is retried, $POLLS
@@ -1049,9 +1060,7 @@ mkdir -p "$MIHOSTILE"
 "$TMUX_REAL" -L "$MI" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$MIHOSTILE" \
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$MI" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-"$TMUX_REAL" -L "$MO" -f /dev/null new-session -d -s o -x 120 -y 32 \
-    "TERM=xterm-256color exec $TMUX_REAL -L $MI attach -t t" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$MI" list-clients -F '#{client_name}'
+attach_client "$MO" 120 32 "$MI" t
 "$TMUX_REAL" -L "$MO" send-keys -t o C-b a
 until_cap "$MO" o '*New window*'
 "$TMUX_REAL" -L "$MO" send-keys -t o c
@@ -1759,17 +1768,16 @@ tmux -L "$INNER" set -g @cockpit_statusbar off >/dev/null 2>&1
 tmux -L "$INNER" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 tmux -L "$INNER" set -g status-right \
     "#{E:@cockpit_where_path} #{E:@cockpit_where_branch}" >/dev/null 2>&1
-tmux -L "$OUTER" -f /dev/null new-session -d -s o -x 100 -y 24 \
-    "$TMUX_REAL -L $INNER attach -t s" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$INNER" list-clients -F '#{client_name}'
-tmux -L "$INNER" refresh-client >/dev/null 2>&1
-# The sleep stays: the assertion is that the #() job never ran, and an absence
-# has no observable to poll.
-sleep 1
-if [ -e "$SP/OWNED" ]; then
-    bad "a hostile cwd's \$(...) never runs" "no OWNED file" "OWNED file created"
-else
-    ok "a hostile cwd's \$(...) never runs"
+if attach_client "$OUTER" 100 24 "$INNER" s; then
+    tmux -L "$INNER" refresh-client >/dev/null 2>&1
+    # The sleep stays: the assertion is that the #() job never ran, and an absence
+    # has no observable to poll.
+    sleep 1
+    if [ -e "$SP/OWNED" ]; then
+        bad "a hostile cwd's \$(...) never runs" "no OWNED file" "OWNED file created"
+    else
+        ok "a hostile cwd's \$(...) never runs"
+    fi
 fi
 tmux -L "$OUTER" kill-server >/dev/null 2>&1
 tmux -L "$INNER" kill-server >/dev/null 2>&1
@@ -2779,9 +2787,7 @@ RDO="cockpit-rdo-$$"; SOCKS="$SOCKS $RDO"
     source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 "$TMUX_REAL" -L "$RDS" set -g @cockpit_secret LEAKED-SECRET \; \
     set-option -p -t "$AP" @cockpit_title "w#{@cockpit_secret}#(touch $RDD/notice-ran)z" >/dev/null 2>&1
-"$TMUX_REAL" -L "$RDO" -f /dev/null new-session -d -s o -x 250 -y 62 \
-    "$TMUX_REAL -L $RDS attach -t t" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$RDS" list-clients -F '#{client_name}'
+attach_client "$RDO" 250 62 "$RDS" t
 rdc=$("$TMUX_REAL" -L "$RDS" list-clients -F '#{client_name}' 2>/dev/null | head -1)
 printf '## n.go:1 (+)\n> n\nNOTICE-MARKER\n\n' > "$RDD/nstore"
 env -u TMUX_PANE TMUX="$SOCKDIR/$RDS,0,0" "$DIR/scripts/tmux-review" --deliver "$rdc" "$AP" \
@@ -4883,10 +4889,7 @@ BRP=$("$TMUX_REAL" -L "$BRS" list-panes -a -F '#{pane_id}' | head -1)
 # A client makes display-message and its kin do something: without one a leak
 # through a status message goes nowhere and a test cannot see it.
 BRO="cockpit-br246o-$$"; SOCKS="$SOCKS $BRO"
-"$TMUX_REAL" -L "$BRO" -f /dev/null new-session -d -s o -x 100 -y 32 \
-    "TERM=xterm-256color exec $TMUX_REAL -L $BRS attach -t t" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$BRS" list-clients -F '#{client_name}' ||
-    bad "a client attaches to the branch popup's server" "a client" "none"
+attach_client "$BRO" 100 32 "$BRS" t
 brn=0
 # Each wait names the row it serves and fails that row at once, with what it waited
 # for and the screen (#1325). A wait whose time-out went unread let the next keys go
@@ -4979,9 +4982,7 @@ FE="cockpit-fesc-$$"; FEO="cockpit-fesco-$$"; SOCKS="$SOCKS $FE $FEO"; FED=$(mkt
 "$TMUX_REAL" -L "$FE" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$FED" \
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$FE" set-environment -g FEMK "$FED/pwned" >/dev/null 2>&1
-"$TMUX_REAL" -L "$FEO" -f /dev/null new-session -d -s o -x 120 -y 32 \
-    "TERM=xterm-256color exec $TMUX_REAL -L $FE attach -t t" >/dev/null 2>&1
-until_out '?*' "$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}'
+attach_client "$FEO" 120 32 "$FE" t
 FEP=$("$TMUX_REAL" -L "$FE" display-message -p -t t: '#{pane_id}')
 FEC=$("$TMUX_REAL" -L "$FE" list-clients -F '#{client_name}' | head -1)
 FETMUX="$SOCKDIR/$FE,1,0"
