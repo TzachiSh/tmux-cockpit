@@ -2487,6 +2487,9 @@ const FIELDS: &str = concat!(
     // @cockpit_claude_pid, which tmux tests here (spent_mine). Last, so no reader of Subs to Bg
     // moves.
     concat!("\u{1f}#{?", spent_mine!(), ",", clean_option!("@cockpit_spent"), ",}"),
+    // #2974: ClaudePid the claude the hooks named, `<pid>:<start>`. Last, so no reader of Subs to
+    // Spent moves.
+    concat!("\u{1f}", clean_option!("@cockpit_claude_pid")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2541,6 +2544,7 @@ pub enum Field {
     PollErr,
     Bg,
     Spent,
+    ClaudePid,
 }
 
 impl Field {
@@ -2550,7 +2554,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Spent.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::ClaudePid.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248: true for every pane but cockpit's own popup: the first field of [`pane_listing`]'s rows,
 /// not a `list-panes -f` filter, which tmux expands apart from the row, so a filter its time limit
