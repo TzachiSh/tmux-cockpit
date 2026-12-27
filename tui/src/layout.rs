@@ -5,7 +5,7 @@
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/layouts.md, "Layout saves".
 use crate::data::{LayoutPane, Parsed, READ_END, Reread, Runs, TmuxError, Unlisted, Wrapper, WriteError, cut_words, pane_answer};
-use crate::store::{Held, create_file, euid, hold, keep_count, own_leaf, present_dir, remove_names, shown, stamped, xdg_dir};
+use crate::store::{Held, create_file, euid, hold, keep_count, own_leaf, present_dir, remove_names, shown, stamped, state_root};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, Write};
@@ -466,12 +466,12 @@ pub(crate) fn every(v: &str) -> Result<Option<u64>, String> {
     }
 }
 
-/// `$XDG_STATE_HOME/tmux-cockpit/layouts`, else under `$HOME/.local/state`, by [`xdg_dir`].
+/// `$XDG_STATE_HOME/tmux-cockpit/layouts`, else under `$HOME/.local/state`, by [`state_root`].
 fn dir(w: &dyn World) -> Result<PathBuf, String> {
-    let base = xdg_dir(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref(), ".local/state");
-    Ok(base
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref());
+    Ok(root
         .ok_or("no absolute XDG_STATE_HOME or HOME to keep saves under")?
-        .join("tmux-cockpit/layouts"))
+        .join("layouts"))
 }
 
 /// How a save, a plan or `resume` names the `n` live rows the read left out.

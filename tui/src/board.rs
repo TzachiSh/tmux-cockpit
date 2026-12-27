@@ -3495,12 +3495,11 @@ pub struct Saved {
     pub filter: Option<String>,
 }
 
-/// `board.state` in the state folder of [`crate::store::xdg_dir`]; `None` with no state
+/// `board.state` in [`crate::store::state_root`]; `None` with no state
 /// folder, where the board keeps no state (#1597).
 pub fn state_path() -> Option<std::path::PathBuf> {
     let var = |k| std::env::var(k).ok();
-    let state = crate::store::xdg_dir(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref(), ".local/state")?;
-    Some(state.join("tmux-cockpit/board.state"))
+    Some(crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?.join("board.state"))
 }
 
 pub fn state_text(s: &Saved) -> String {

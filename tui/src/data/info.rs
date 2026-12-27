@@ -148,13 +148,13 @@ pub fn cksum(data: &[u8]) -> u32 {
     !crc
 }
 
-/// tmux-review's `session_dir`: keyed on the pane id and the root, in the state folder of
-/// [`crate::store::xdg_dir`] (#1588). None with no state folder, where tmux-review keeps none.
+/// tmux-review's `session_dir`: keyed on the pane id and the root, in
+/// [`crate::store::state_root`] (#1588). None with no state folder, where tmux-review keeps none.
 pub fn session_dir(id: &str, root: &str) -> Option<PathBuf> {
     let var = |k| std::env::var(k).ok();
-    let state = crate::store::xdg_dir(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref(), ".local/state")?;
+    let state = crate::store::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?;
     let n = cksum(root.as_bytes());
-    Some(state.join(format!("tmux-cockpit/review/{}-{n}", id.trim_start_matches('%'))))
+    Some(state.join(format!("review/{}-{n}", id.trim_start_matches('%'))))
 }
 
 /// The `--format` of [`review_base`]'s one `for-each-ref`: refname, sha, upstream, its track and
