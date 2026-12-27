@@ -944,8 +944,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     b.sel = Some(r);
                 }
             }
-            if let Some(why) = &e.without {
-                b.lines.extend(many(&format!("this project is not offered: {why}"), w, "", meta));
+            for why in &e.without {
+                b.lines.extend(many(why, w, "", meta));
             }
             let ret = if e.targets.is_empty() { "" } else { g.key_enter };
             b.footer = pills(&[(ret, "write"), (g.key_updown, "move"), help, ("esc", "templates")]);

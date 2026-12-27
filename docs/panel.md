@@ -281,14 +281,16 @@ shows the whole path and the line that starts it, such as `/plan <folder> <check
 with the values in their order.
 
 - **All projects** is one row for each account, the pane's own first. The skill goes
-  to `skills` in that account's config folder. cockpit makes no account's folder.
+  to `skills` in that account's config folder. cockpit makes no account's folder. When
+  the pane's claude reads a folder that is no listed account, that folder is the first
+  row. When the pane does not tell which folder it reads, the screen says so.
 - **This project** is `.claude/skills` at the root of the pane's repo. In a linked
   worktree with no `.claude/skills` of its own it is the main checkout's: Claude Code
   reads that one there, and a new folder in the worktree would hide it.
 
 `Enter` writes. It asks first, and names each reason, when a skill of that name is
-there, when another skill or a file in `commands` has the name, as only one of them
-runs, and when the text holds one of the shapes the panel redacts. The question says
+there, when `/<name>` starts another skill or a file in `commands` too, as only one of
+them runs, and when the text holds one of the shapes the panel redacts. The question says
 when the skill there was edited by hand, and which old prompt file goes away or stays. A link is never replaced. A subagent of the
 name is another thing: the panel names it, and it stays.
 
@@ -305,7 +307,8 @@ The hash is of the file's text. A replace writes the new prompt first and then s
 prompt then goes, unless you edited it. Other files in the folder stay.
 
 A template is refused, with the reason, when the name of one place starts another's,
-when a place is named `arguments`, when the prompt holds `<<a place's name>>` as text
+when a place is named `arguments`, when the line on what it is for holds an exclamation
+mark with a backtick, a code fence with an exclamation mark or `${CLAUDE_`, when the prompt holds `<<a place's name>>` as text
 of its own, or when Claude Code keeps the template's name for itself.
 
 ### What a template holds

@@ -1626,14 +1626,22 @@ impl App {
             Err(why) => return self.say(Level::Warn, why),
         };
         let mut accounts = crate::data::accounts::listed();
-        if let Some(d) = crate::data::claude_config_dir().filter(|d| !accounts.iter().any(|(_, a)| a == d)) {
-            accounts.push(("of CLAUDE_CONFIG_DIR".into(), d));
+        let own = crate::data::config_dir_at(&self.pane);
+        let first = own.clone().and_then(Result::ok);
+        let more = [
+            ("of this pane's claude", first.clone()),
+            ("of CLAUDE_CONFIG_DIR", crate::data::claude_config_dir()),
+        ];
+        for (name, dir) in more {
+            if let Some(d) = dir.filter(|d| !accounts.iter().any(|(_, a)| a == d)) {
+                accounts.push((name.into(), d));
+            }
         }
         let common = self.cap.repo.common().map(PathBuf::from);
         let top = |dir: &str| toplevel(dir, REPO_BUDGET).ok_or_else(|| "git gives no repo for this pane's folder".to_string());
         let project = self.pane_folder().and_then(top).map(|t| (PathBuf::from(t), common));
-        let first = crate::data::login_at(&self.pane);
-        let (targets, without) = skill::targets(accounts, first.as_deref(), project);
+        let (targets, mut without) = skill::targets(accounts, first.as_deref(), project);
+        without.extend(own.and_then(Result::err));
         (self.export, self.view) = (Some(Export::new(skill, targets, without)), View::Export);
     }
 
@@ -1663,7 +1671,7 @@ impl App {
         };
         let now = skill::there(&t.dir(&e.skill.name));
         if agreed.is_none()
-            && t.no.is_none()
+            && t.no().is_none()
             && !matches!(now, There::Refused(_))
             && let Some((about, words)) = ask(now)
         {

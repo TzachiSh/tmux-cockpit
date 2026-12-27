@@ -198,39 +198,41 @@ pub struct Target {
     /// The folder that holds `skills`, `commands` and `agents`.
     pub base: PathBuf,
     pub project: bool,
-    /// Why nothing can be written there.
-    pub no: Option<String>,
 }
 
 impl Target {
-    /// A `.claude` folder of a repo at `top`. Its `skills` may not lead out of the repo.
+    /// The `.claude` folder of the repo at `top`.
     pub fn project(label: String, top: &Path) -> Self {
-        let base = top.join(".claude");
-        let real = |p: &Path| std::fs::canonicalize(p);
-        let inside = |p: PathBuf| match (std::fs::symlink_metadata(&p), real(&p), real(top)) {
-            (Err(e), ..) if e.kind() == ErrorKind::NotFound => true,
-            (_, Ok(p), Ok(top)) => p.starts_with(top),
-            _ => false,
-        };
-        let ok = inside(base.clone()) && inside(base.join("skills"));
-        let no = (!ok).then(|| "its .claude/skills leads out of the repo or cannot be read".into());
         Self {
             label,
-            base,
+            base: top.join(".claude"),
             project: true,
-            no,
         }
     }
 
     pub fn account(name: &str, base: PathBuf) -> Self {
-        let there = base.is_dir();
-        let no = (!there).then(|| format!("{} is not there, and cockpit makes no account's folder", shown(&base)));
         Self {
             label: format!("all projects, account {name}"),
             base,
             project: false,
-            no,
         }
+    }
+
+    /// Why nothing can be written there, as it stands now: an account's folder has to be there, and
+    /// a repo's `.claude/skills` may not lead out of the repo.
+    pub fn no(&self) -> Option<String> {
+        let base = &self.base;
+        if !self.project {
+            return (!base.is_dir()).then(|| format!("{} is not there, and cockpit makes no account's folder", shown(base)));
+        }
+        let real = |p: &Path| std::fs::canonicalize(p);
+        let inside = |p: PathBuf| match (std::fs::symlink_metadata(&p), real(&p), base.parent().map(real)) {
+            (Err(e), ..) if e.kind() == ErrorKind::NotFound => true,
+            (_, Ok(p), Some(Ok(top))) => p.starts_with(top),
+            _ => false,
+        };
+        let ok = inside(base.clone()) && inside(base.join("skills"));
+        (!ok).then(|| "its .claude/skills leads out of the repo or cannot be read".into())
     }
 
     pub fn dir(&self, skill: &str) -> PathBuf {
@@ -251,8 +253,8 @@ pub enum Wrote {
 /// is written first under its own name, then SKILL.md, which names it, is replaced by a rename: a
 /// stop at any moment leaves the old pair or the new one.
 pub fn write(s: &Skill, t: &Target, agreed: Option<&There>) -> Result<Wrote, String> {
-    if let Some(why) = &t.no {
-        return Err(why.clone());
+    if let Some(why) = t.no() {
+        return Err(why);
     }
     let dir = t.dir(&s.name);
     let now = there(&dir);
@@ -323,13 +325,13 @@ pub struct Export {
     pub targets: Vec<Target>,
     /// What the screen says under each target, read once as it opens. The write looks again.
     pub notes: Vec<Vec<String>>,
-    /// Why this project is not among them.
-    pub without: Option<String>,
+    /// What is not among them, and why.
+    pub without: Vec<String>,
     pub sel: usize,
 }
 
 impl Export {
-    pub fn new(skill: Skill, targets: Vec<Target>, without: Option<String>) -> Self {
+    pub fn new(skill: Skill, targets: Vec<Target>, without: Vec<String>) -> Self {
         let mut e = Self {
             skill,
             targets,
@@ -345,14 +347,14 @@ impl Export {
         let now = there(&t.dir(&self.skill.name));
         let refused = match &now {
             There::Refused(why) => Some(why.clone()),
-            _ => t.no.clone(),
+            _ => t.no(),
         };
         if let Some(why) = refused {
             return vec![format!("not possible: {why}")];
         }
         let mut say = vec![self.asks(t, &now).unwrap_or_else(|| "nothing of that name is there".into())];
         if t.project {
-            say.push("git will see the new files".into());
+            say.push("git sees the new files unless they are ignored".into());
         }
         say.extend(
             self.agents(t)
@@ -366,19 +368,27 @@ impl Export {
         self.targets.get(self.sel)
     }
 
-    /// What else answers to `/<name>` for `t`: only one of them can run.
+    /// What else `/<name>` starts for `t`, of which only one can run: by its folder's or file's
+    /// name, or by the `name` in a SKILL.md, which starts a skill as its folder's name does.
     pub fn rivals(&self, t: &Target) -> Vec<PathBuf> {
         let name = &self.skill.name;
         let meets = |o: &&Target| o.base == t.base || o.project != t.project;
         let of = |o: &Target| {
-            let skill = (o.base != t.base).then(|| o.dir(name));
-            [skill, Some(o.base.join("commands").join(format!("{name}.md")))]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
+            let by_name = [
+                (o.base != t.base).then(|| o.dir(name)),
+                Some(o.base.join("commands").join(format!("{name}.md"))),
+            ];
+            let mut found: Vec<PathBuf> = by_name.into_iter().flatten().filter(|p| p.symlink_metadata().is_ok()).collect();
+            let skills = std::fs::read_dir(o.base.join("skills")).into_iter().flatten().flatten();
+            let others = skills.map(|f| f.path()).filter(|p| *p != o.dir(name));
+            // Claude Code follows a link here, so this does too
+            let named = |p: &PathBuf| std::fs::canonicalize(p.join(MAIN_FILE)).is_ok_and(|main| has_name(&main, name));
+            found.extend(others.filter(named));
+            found
         };
-        let all = self.targets.iter().filter(meets).flat_map(of);
-        all.filter(|p| std::fs::symlink_metadata(p).is_ok()).collect()
+        let mut all: Vec<PathBuf> = self.targets.iter().filter(meets).flat_map(of).collect();
+        all.sort();
+        all
     }
 
     /// The subagents of that name in `t` or beside it. They are another thing, and stay.
@@ -408,13 +418,20 @@ impl Export {
             });
         }
         for p in self.rivals(t) {
-            why.push(format!("{} has the same name, and only one of them runs", shown(&p)));
+            why.push(format!("/{} starts {} too, and only one of them runs", self.skill.name, shown(&p)));
         }
         if !self.skill.secrets.is_empty() {
             why.push(format!("it would hold {}", self.skill.secrets.join(", ")));
         }
         (!why.is_empty()).then(|| why.join("; "))
     }
+}
+
+/// Whether the front matter of the file `path` has the `name` field `name`.
+fn has_name(path: &Path, name: &str) -> bool {
+    let text = read_small(path, READ_MAX).unwrap_or_default();
+    let named = |l: &str| l.strip_prefix("name:").is_some_and(|n| n.trim().trim_matches(['"', '\'']) == name);
+    text.lines().skip(1).take_while(|l| *l != "---").any(named)
 }
 
 /// The files under `dir` whose `name` field is `name`, as Claude Code tells subagents apart.
@@ -425,9 +442,7 @@ fn agents_named(dir: &Path, name: &str, deep: usize, found: &mut Vec<PathBuf>) {
         match f.file_type() {
             Ok(t) if t.is_dir() && deep > 0 => agents_named(&path, name, deep - 1, found),
             Ok(t) if t.is_file() && path.extension().is_some_and(|x| x == "md") => {
-                let text = read_small(&path, READ_MAX).unwrap_or_default();
-                let named = |l: &str| l.strip_prefix("name:").is_some_and(|n| n.trim().trim_matches(['"', '\'']) == name);
-                if text.lines().skip(1).take_while(|l| *l != "---").any(named) {
+                if has_name(&path, name) {
                     found.push(path);
                 }
             }
@@ -436,16 +451,16 @@ fn agents_named(dir: &Path, name: &str, deep: usize, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The folders to choose from: each account's, `first` being the one the pane's claude uses, then
+/// The folders to choose from: each account's, `first` being the folder the pane's claude reads, then
 /// the project's, `top` its root and `common` its repo's git folder. In a linked worktree with no
 /// `.claude/skills` Claude Code reads the main checkout's, and making one there would hide those.
 pub fn targets(
     accounts: Vec<(String, PathBuf)>,
-    first: Option<&str>,
+    first: Option<&Path>,
     project: Result<(PathBuf, Option<PathBuf>), String>,
-) -> (Vec<Target>, Option<String>) {
+) -> (Vec<Target>, Vec<String>) {
     let mut all: Vec<Target> = vec![];
-    let (own, others): (Vec<_>, Vec<_>) = accounts.into_iter().partition(|(n, _)| Some(n.as_str()) == first);
+    let (own, others): (Vec<_>, Vec<_>) = accounts.into_iter().partition(|(_, d)| Some(d.as_path()) == first);
     for (name, dir) in own.into_iter().chain(others) {
         let real = |b: &Path| std::fs::canonicalize(b.join("skills")).ok();
         // accounts that share one skills folder are one choice
@@ -454,9 +469,10 @@ pub fn targets(
             None => all.push(Target::account(&name, dir)),
         }
     }
+    let no_project = |why: &str| vec![format!("this project is not offered: {why}")];
     let (top, common) = match project {
         Ok(p) => p,
-        Err(why) => return (all, Some(why)),
+        Err(why) => return (all, no_project(&why)),
     };
     let linked = top.join(".git").is_file();
     let main = common.as_deref().filter(|c| c.ends_with(".git")).and_then(Path::parent);
@@ -466,11 +482,11 @@ pub fn targets(
             "this project, in its main checkout, which this worktree reads".into(),
             main,
         )),
-        (true, false, None) if common.is_none() => return (all, Some("git did not say where the main checkout is".into())),
+        (true, false, None) if common.is_none() => return (all, no_project("git did not say where the main checkout is")),
         (true, true, _) => all.push(Target::project("this project, in this worktree only".into(), &top)),
         _ => all.push(Target::project("this project".into(), &top)),
     }
-    (all, None)
+    (all, vec![])
 }
 
 #[cfg(test)]
