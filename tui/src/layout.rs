@@ -539,21 +539,65 @@ fn read_save(path: &Path) -> Result<Value, String> {
     }
 }
 
-/// #3062: `layout`, a `#{window_layout}`, without the floating panes `listed` does not hold: cockpit's
-/// own, which no save keeps ([`crate::data::NOT_OWN`]) and a restore would make an empty shell of. When
-/// one of them was the active pane, the pane that was active before it is.
-fn without_own(layout: &str, listed: &HashSet<&str>) -> String {
+/// #3062: `layout`, a `#{window_layout}`, without the panes `listed` does not hold: cockpit's own, which
+/// no save keeps ([`crate::data::NOT_OWN`]) and a restore would make an empty shell of. The space of a
+/// tiled one goes to the pane beside it, as when tmux closes it: a key such as `prefix @` tiles the
+/// panel. When one of them was the active pane, the pane that was active before it is. `Err` for a
+/// text that cannot be taken apart: a save of it could hold such a pane.
+fn without_own(layout: &str, listed: &HashSet<&str>) -> Result<String, String> {
+    /// a floating pane is a leaf with a `z`, and takes no space
+    fn tiled(node: &Value) -> bool {
+        let cells = node.get("c").and_then(Value::as_array);
+        cells.map_or_else(|| node.get("z").is_none(), |c| c.iter().any(tiled))
+    }
+    /// what a cell's `t` splits: its size and its place
+    fn axis(t: &Value) -> (&'static str, &'static str) {
+        if t == "h" { ("w", "x") } else { ("h", "y") }
+    }
+    /// `node` made `by` larger along `along`, at its start or its end
+    fn grow(node: &mut Value, along: (&str, &str), by: u64, start: bool) {
+        node[along.0] = (node[along.0].as_u64().unwrap_or(0) + by).into();
+        if start {
+            node[along.1] = node[along.1].as_u64().unwrap_or(0).saturating_sub(by).into();
+        }
+        let same = axis(&node["t"]).0 == along.0;
+        let cells = node.get_mut("c").and_then(Value::as_array_mut);
+        let mut cells = cells.into_iter().flatten().filter(|c| tiled(c));
+        match (same, start) {
+            (false, _) => cells.for_each(|c| grow(c, along, by, start)),
+            (true, true) => cells.next().into_iter().for_each(|c| grow(c, along, by, start)),
+            (true, false) => cells.last().into_iter().for_each(|c| grow(c, along, by, start)),
+        }
+    }
     /// `node` without those panes, `None` when nothing is left of it
     fn kept(mut node: Value, own: &impl Fn(&Value) -> bool) -> Option<Value> {
         let Some(cells) = node.get_mut("c").and_then(Value::as_array_mut).map(std::mem::take) else {
             return (!own(&node)).then_some(node);
         };
-        let mut cells: Vec<Value> = cells.into_iter().filter_map(|c| kept(c, own)).collect();
-        // tmux takes no split of one pane
-        if cells.len() < 2 {
-            return cells.pop();
+        let along = axis(&node["t"]);
+        // the space of cells that went before the first tiled one that stays
+        let (mut left, mut before) = (Vec::<Value>::new(), 0);
+        for cell in cells {
+            // with the border between it and its neighbour
+            let space = if tiled(&cell) { cell[along.0].as_u64().unwrap_or(0) + 1 } else { 0 };
+            let mut cell = kept(cell, own);
+            if let Some(c) = cell.as_mut().filter(|c| tiled(c)) {
+                if before > 0 {
+                    grow(c, along, std::mem::take(&mut before), true);
+                }
+            } else if space > 0 {
+                match left.iter_mut().rfind(|c| tiled(c)) {
+                    Some(c) => grow(c, along, space, false),
+                    None => before += space,
+                }
+            }
+            left.extend(cell);
         }
-        node["c"] = cells.into();
+        // tmux takes no split of one pane
+        if left.len() < 2 {
+            return left.pop();
+        }
+        node["c"] = left.into();
         Some(node)
     }
     fn leaves<'a>(node: &'a mut Value, out: &mut Vec<&'a mut Value>) {
@@ -563,18 +607,14 @@ fn without_own(layout: &str, listed: &HashSet<&str>) -> String {
         let cells = node.get_mut("c").and_then(Value::as_array_mut);
         cells.into_iter().flatten().for_each(|c| leaves(c, out));
     }
-    let own = |p: &Value| p["z"].is_u64() && p["I"].as_str().is_some_and(|id| !listed.contains(id));
-    let Ok(mut all) = serde_json::from_str::<Value>(layout) else {
-        return layout.into();
-    };
+    let own = |p: &Value| p["I"].as_str().is_some_and(|id| !listed.contains(id));
+    let mut all: Value = serde_json::from_str(layout).map_err(|e| format!("tmux's window layout is not the JSON of tmux 3.8: {e}"))?;
     let mut panes = Vec::new();
     leaves(&mut all["L"], &mut panes);
     if !panes.iter().any(|p| own(p)) {
-        return layout.into();
+        return Ok(layout.into());
     }
-    let Some(mut root) = kept(all["L"].take(), &own) else {
-        return layout.into();
-    };
+    let mut root = kept(all["L"].take(), &own).ok_or("tmux's window layout holds none of the window's panes")?;
     let mut panes = Vec::new();
     leaves(&mut root, &mut panes);
     if !panes.iter().any(|p| p["a"] == true)
@@ -583,11 +623,11 @@ fn without_own(layout: &str, listed: &HashSet<&str>) -> String {
         last["a"] = true.into();
     }
     all["L"] = root;
-    all.to_string()
+    Ok(all.to_string())
 }
 
 /// The panes in tmux's order, grouped by session and window.
-fn sessions(panes: &[LayoutPane]) -> Value {
+fn sessions(panes: &[LayoutPane]) -> Result<Value, String> {
     let listed: HashSet<&str> = panes.iter().map(|p| p.id.as_str()).collect();
     let mut out: Vec<Value> = Vec::new();
     for p in panes {
@@ -600,14 +640,14 @@ fn sessions(panes: &[LayoutPane]) -> Value {
         };
         if windows.last().is_none_or(|w| w["index"] != p.window) {
             windows.push(json!({
-                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": without_own(&p.layout, &listed), "panes": []
+                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": without_own(&p.layout, &listed)?, "panes": []
             }));
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
             panes.push(json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "run": run_of(p) }));
         }
     }
-    Value::Array(out)
+    Ok(Value::Array(out))
 }
 
 /// What a restore starts in the pane: Claude Code by its session id and account, ssh by its
@@ -1279,7 +1319,7 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
     if panes.is_empty() {
         return Err(format!("tmux has no pane to save{left}").into());
     }
-    let sessions = sessions(&panes);
+    let sessions = sessions(&panes)?;
     let mut note = String::new();
     if let Some(newest) = saves(&dir)?.last() {
         match read_save(&dir.join(newest)) {
@@ -1952,7 +1992,7 @@ mod tests {
             window,
             window_name: format!("w{window}"),
             id: format!("%{}", u64::from(window) * 10 + u64::from(pane)),
-            layout: format!("lay{window}"),
+            layout: format!(r#"{{"L":{{"I":"%{pane}"}},"V":{window}}}"#),
             auto_name: true,
             pane,
             cwd: Some(cwd.into()),

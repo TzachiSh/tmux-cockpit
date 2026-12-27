@@ -201,13 +201,14 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     r.names(&claude);
     r.tmux(&["new-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
     r.tmux(&["split-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
-    // #3062: an open floating pane of cockpit's own, the active one, is no part of the save
+    // #3062: an open floating pane of cockpit's own, the active one, is no part of the save.
+    // Its cell is between the two others, so a cell left in would shift the lower pane's
     let shape = "#{pane_index} #{pane_width}x#{pane_height}+#{pane_left}+#{pane_top} #{pane_active}";
     r.tmux(&["select-pane", "-t", "w:1.1"]);
     let split = r.tmux(&["list-panes", "-t", "=w:1", "-F", shape]);
     let conf = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/statusbar.conf");
     r.tmux(&["source-file", conf]);
-    r.tmux(&["new-pane", "-t", "w:1.1", "-x", "20", "-y", "6", "COCKPIT_POPUP=1 sleep 300"]);
+    r.tmux(&["new-pane", "-t", "w:1.0", "-x", "20", "-y", "6", "COCKPIT_POPUP=1 sleep 300"]);
     fake::folders(&r.sock, "=w");
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));

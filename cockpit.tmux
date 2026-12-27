@@ -440,7 +440,7 @@ $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#
 fi
 
 # tmux shrinks a floating pane with its window, as when a phone looks at it, and never grows it back.
-tmux set-hook -g 'window-resized[9]' "run-shell -C '#{P:#{?#{@cockpit_for},\
+tmux set-hook -g 'window-resized[9]' "run-shell -C '#{P:#{?#{&&:#{@cockpit_for},#{pane_floating_flag}},\
 resize-pane -t #{pane_id} $PANEL_SIZE ; move-pane -t #{pane_id} $PANEL_PLACE ;,}}'"
 
 # A pane that closes wakes each open panel, which asks whether it was its own (push::watch_pane).
