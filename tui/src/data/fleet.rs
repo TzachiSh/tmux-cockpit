@@ -6,7 +6,7 @@
 //! one diff scan per folder, so a slow repo holds up no other (#2363), and its
 //! repo and branch land before its counts.
 use super::branches::head_line;
-use super::gitsafe::{BRANCH, Head, NoStat, NotRun, OnBranch, PROBE_WAIT, Stat, branch_said, head, is_sha, run_by, tree_stat};
+use super::gitsafe::{BRANCH, Head, NoStat, NotRun, OnBranch, PROBE_WAIT, Stat, branch_said, head, in_no_repo, is_sha, run_by, tree_stat};
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
@@ -18,15 +18,17 @@ pub const PARALLEL: usize = 8;
 /// `loc_of`'s `repo⑂branch[ · wt name]`, the `±` string and the repo root;
 /// all empty outside a repo. A folder whose git dirs do not resolve (#2094), whose
 /// rev-parse answer [`parse`] refuses (#2328), or whose HEAD [`head_at`] cannot read
-/// (#2467), has an empty loc and root, and [`UNRESOLVED`] for its `±` string.
+/// (#2467), or in a repo git refuses or cannot read (#2662), has an empty loc and root, and
+/// [`UNRESOLVED`] for its `±` string.
 pub type Facts = (String, String, String);
 
 /// The `±` string, and the stat the row shows, of a folder in a repo whose git
 /// dir or common dir, as rev-parse printed them, does not resolve (#2094): one
 /// removed after rev-parse answered, say. Or whose rev-parse answer has a shape
 /// [`parse`] refuses, as a newline in a printed path gives (#2328). Or whose HEAD
-/// [`head_at`] cannot read (#2467). Which repo the folder is in, and whether it is a
-/// linked worktree, then are not known, so the row names no repo and no branch, and
+/// [`head_at`] cannot read (#2467). Or where rev-parse failed and a `.git` is on the way up
+/// ([`in_no_repo`], #2662). Which repo the folder is in, and whether it is a linked worktree,
+/// then are not known, so the row names no repo and no branch, and
 /// no diff scan runs for it.
 pub const UNRESOLVED: &str = "unresolved";
 
@@ -55,10 +57,11 @@ pub const GIT_UNWAITED: &str = "git wait failed";
 
 /// Where rev-parse ([`probe`]) places a folder.
 pub enum Located {
-    /// a relative path, or one outside a repo
+    /// a relative path, or one [`in_no_repo`]
     NoRepo,
     /// in a repo whose git dir or common dir does not resolve, whose rev-parse
-    /// answer [`parse`] refuses, or whose HEAD [`head_at`] cannot read ([`UNRESOLVED`])
+    /// answer [`parse`] refuses, or whose HEAD [`head_at`] cannot read, or a failed rev-parse
+    /// under a `.git` ([`UNRESOLVED`])
     Unresolved,
     /// its rev-parse ran past [`PROBE_WAIT`] ([`GIT_TIMED_OUT`])
     TimedOut,
@@ -225,9 +228,9 @@ where
 /// [`Located::Unresolved`] when the git dir or the common dir does not resolve
 /// ([`real`]), as the repo and the worktree are not known then (#2094), when
 /// rev-parse answered but [`parse`] refused the answer's shape: the fields are
-/// not known then either (#2328), and when [`head_at`] cannot read HEAD.
-/// [`Located::NoRepo`] for a relative path, or outside a repo, where rev-parse
-/// prints nothing. [`Located::TimedOut`] when rev-parse and [`head_at`]'s git run
+/// not known then either (#2328), when [`head_at`] cannot read HEAD, and in a
+/// repo git refuses or cannot read (#2662). [`Located::NoRepo`] for a relative
+/// path, or in no repo ([`in_no_repo`]). [`Located::TimedOut`] when rev-parse and [`head_at`]'s git run
 /// past [`PROBE_WAIT`] (#2367), [`Located::WaitFailed`] when the wait for either
 /// failed (#2459).
 pub(crate) fn probe(p: &str) -> Located {
@@ -245,10 +248,14 @@ fn located(p: &str, end: Instant) -> Result<Located, NotRun> {
         return Ok(Located::NoRepo);
     }
     let args = ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
-    let (_, out) = run_by(p, &[], None, &args, end)?;
+    let (code, out) = run_by(p, &[], None, &args, end)?;
     let out = String::from_utf8_lossy(&out);
     let Some([root, gd, common]) = parse(&out) else {
-        return Ok(if out.is_empty() { Located::NoRepo } else { Located::Unresolved });
+        return Ok(if in_no_repo(p, code) {
+            Located::NoRepo
+        } else {
+            Located::Unresolved
+        });
     };
     let Some((git_dir, common)) = real(p, &gd).zip(real(p, &common)) else {
         return Ok(Located::Unresolved);
