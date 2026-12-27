@@ -148,7 +148,10 @@ passes, for its pane, with stdin from `/dev/null`. The core always exits 0 and n
 Each request runs as `agent-state request <request> <pane>`, which runs
 `cockpit-tui state <request> <pane>`: its guard, a test on the pane's current
 `@panestate`, and its body are `request_call`'s arm for it in
-`tui/src/panestate.rs` (#2112). The names in the table are that file's.
+`tui/src/panestate.rs` (#2112). The names in the table are that file's. A request that sets a state and
+comes from the pane's own process with no Claude Code above it, as another agent's hook sends it, also
+unsets `@cockpit_claude_pid` when the claude it names has ended: the state is then that agent's (#2976).
+A claude stopped behind that agent keeps its name.
 
 | kind | request | guard |
 |------|---------|-------|
@@ -336,7 +339,8 @@ already says who is talking.
 **An agent with no state yet:** a pane the board counts as an agent (its
 command, a version-shaped name, its process tree) that no hook has marked and
 whose transcript says nothing draws `○ idle`, with no age, since unknown is never
-drawn as done or running.
+drawn as done or running. Its row says `idle`. An agent other than Claude Code in front of a
+claude, stopped or ended, says `no known state` in its place (#2976).
 
 **An agent Esc stopped:** `@panestate` says running, since Esc fires
 no hook, but the transcript's newest turn row is the interrupt marker, a user

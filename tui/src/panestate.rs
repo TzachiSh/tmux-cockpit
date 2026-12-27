@@ -6,7 +6,7 @@
 //! fleet's ([`sweep()`]), each for scripts/agent-state's verb of the same name ([`main`]).
 //! `cockpit-tui state <verb> %N` is a request ([`request()`]), cockpit-event's through
 //! `agent-state request`. The hook's pane-state plugin writes TeammateIdle's wake through
-//! the same send ([`send`], #2112).
+//! the same send ([`send_with`], #2112).
 //!
 //! Every request, each of the eight verbs cockpit-event sends, comes from
 //! here, and so does the poller's call and every hook's state, the agent view's relayed ones too
@@ -904,7 +904,7 @@ fn own_part_with(pane: &str, config: &Config, scrub: bool, view: &[String; 2], f
 /// SessionStart's off, a SessionEnd's and a Notification's needs-input and idle, whose agent-state
 /// lines wrote it before #2112 moved them into this hook (#2400). TeammateIdle's wake writes none, as #2399 ruled (its Q1), and neither does a held Stop,
 /// whose line wrote the counts alone, nor the agent view's relay, which writes the view part
-/// instead ([`own_call`]). A request writes none whatever it is ([`send`]).
+/// instead ([`own_call`]). A request writes none whatever it is ([`request()`]).
 fn owns(r: &Req) -> bool {
     matches!(
         r,
@@ -1178,7 +1178,7 @@ fn auto_when(word: &str) -> Option<String> {
 /// The request of [`auto_when`]'s test `when` for `pane`: the gate ([`gated`]), then the test and
 /// the options in one read, asked again when tmux cut it, then [`auto_start`] when it reads 1.
 fn auto_request(pane: &str, when: &str) -> Result<Sent, String> {
-    if !own_gate(pane)? {
+    if !gated(own_launch(pane))? {
         return Ok(Sent::Nested);
     }
     let test = format!("#{{pane_id}}\u{1f}#{{?{when},1,0}}");
@@ -1213,19 +1213,16 @@ fn running(pane: &str, mark: Option<Mark>) -> String {
     format!("set-option -pq -t {pane} @panestate running{m} ; set-option -pqu -t {pane} @cockpit_review")
 }
 
-/// Whether a request may write: the launch gate ([`acts`], #1992), asked only when the call comes
-/// from the pane's own process (`own`, TMUX_PANE is the pane), as agent-state asks it. A call for
-/// another pane asks nothing. `launch` is the walk, a function for the test.
-fn gated(own: bool, launch: impl FnOnce() -> Launch) -> Result<bool, String> {
-    if !own {
-        return Ok(true);
-    }
-    acts(launch())
+/// How the claude nearest above a request on `pane` was started, when the request comes from the
+/// pane's own process (TMUX_PANE is the pane), as agent-state asks it. None for a call on another
+/// pane, which has no gate.
+fn own_launch(pane: &str) -> Option<Launch> {
+    std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane).then(crate::data::launch)
 }
 
-/// [`gated`] for a request on `pane` from this process.
-fn own_gate(pane: &str) -> Result<bool, String> {
-    gated(std::env::var_os("TMUX_PANE").is_some_and(|p| p == pane), crate::data::launch)
+/// Whether a request may write: the launch gate ([`acts`], #1992) on what [`own_launch`] found.
+fn gated(launch: Option<Launch>) -> Result<bool, String> {
+    launch.map_or(Ok(true), acts)
 }
 
 /// What a request did.
@@ -1237,27 +1234,33 @@ pub enum Sent {
     Nested,
 }
 
-/// The request `r` for `pane`: the gate ([`gated`]), then [`send`]: the walk's words when it
+/// The request `r` for `pane`: the gate ([`gated`]), then [`send_with`]: the walk's words when it
 /// cannot read a process, and tmux's when it refuses the call or gives no answer.
+///
+/// #2976: a state that the pane's own process sends with no claude above it is another agent's, as
+/// codex's hooks send it. The same call then unsets `@cockpit_claude_pid` where it names a claude
+/// that has ended, so the pane no longer says that its state is that one's. One stopped behind the
+/// agent keeps its name.
 pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
-    if !own_gate(pane)? {
+    let launch = own_launch(pane);
+    let other = launch == Some(Launch::NoClaude) && sets(&r).is_some();
+    if !gated(launch)? {
         return Ok(Sent::Nested);
     }
+    let ended = other.then(|| tmux_said(&["show-options", "-pqv", "-t", pane, "@cockpit_claude_pid"]).unwrap_or_default());
+    let ended = ended.filter(|mark| mark_gone(&proc_root(), mark.trim_end()));
+    let unset = ended.map(|mark| {
+        let same = format!("#{{==:#{{@cockpit_claude_pid}},{}}}", mark.trim_end());
+        let unset = format!("set-option -pqu -t {pane} @cockpit_claude_pid");
+        ["if-shell", "-F", "-t", pane, &same, &unset].map(String::from).to_vec()
+    });
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
-    send(pane, r, now)?;
-    Ok(Sent::Written)
-}
-
-/// [`request_call`] for `pane` sent, under `TMUX_WAIT` and `COCKPIT_READONLY`, with tmux's words
-/// when it refuses the call or gives no answer, by [`send_with`]: a request's ([`request()`]). The
-/// hook's dispatcher sends the pane-state plugin's state with the pane writes before it (#2112).
-pub fn send(pane: &str, r: Req, now: Option<u64>) -> Result<(), String> {
-    send_with(pane, &[], vec![r], now, None)?.map_or(Ok(()), Err)
+    send_with(pane, unset.as_slice(), vec![r], now, None)?.map_or(Ok(Sent::Written), Err)
 }
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for each state of `rs` on
-/// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent as
-/// [`send`] sends a request, then each state sent alone as a tmux call of its own, in order. With
+/// `pane` that is not sent [`alone`], in their order, as one tmux call (#2398, #2112), sent
+/// under `TMUX_WAIT` and `COCKPIT_READONLY`, then each state sent alone as a tmux call of its own, in order. With
 /// `own`, the hook's pane is its own, with the dispatch's second, and a state that [`owns`] the
 /// pane's own part is [`own_call`]'s. A write tmux refuses ends the list there. Each set and unset
 /// of the sums ([`put`]) carries -q, so tmux refuses none of them for a pane gone since the event: a

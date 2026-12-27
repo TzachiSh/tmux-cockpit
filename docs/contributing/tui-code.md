@@ -137,10 +137,11 @@ and the whole allowance, which change every tick and would defeat the redraw gat
 reads no transcript at the key.
 
 **`other`:** an agent other than Claude Code is in front (`other_in_front`, #2976), by the process
-tree, or by tmux's command where the tree cannot tell. The fields a claude's hooks and transcript fill
+tree. It is false where the tree cannot tell, and while the claude the hooks named holds the terminal,
+also under a wrapper that the agent list names. The fields a claude's hooks and transcript fill
 are then empty, `state` is unknown, or needs-input while the claude the hooks named still runs, and
 `dir` is a `@cockpit_dir` set by hand, else the pane's cwd. Nothing is written to tmux for it. A
-shell, `node` or another wrapper in front is no other agent, unless one runs under it.
+shell in front is no other agent while a claude is stopped behind it.
 
 **`ended`:** the hooks marked the pane (`@panestate` is set) but no process in it
 is an agent. It is never ended while the agent list (`@cockpit_agents_glob`) is

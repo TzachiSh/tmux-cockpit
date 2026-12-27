@@ -98,10 +98,10 @@ only `· stale` then says that it may be old.
 
 A row is the selection mark, its digit, the state glyph and review mark, the
 window index, the title, what the agent asks (`▲`) or is doing, and its
-age. An idle agent says `idle`. An agent other than Claude Code, such as codex, says `no known
-state`, as it runs no hooks. A claude stopped with ^Z behind it, or one that ran there before, lends it
-no state, text, session, subagents or account (#2976). Only the question of a claude that still waits
-there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
+age. An idle agent says `idle`. With an agent other than Claude Code, such as codex, in
+front of a claude stopped with ^Z, or after one that ended there, the row says `no known state`: that
+claude lends it no state, text, title, session, subagents or account (#2976). Only the question of a
+claude that still waits there stays, as `claude, stopped behind it: <question>`. An ended agent's state glyph is `◌` (`~` under
 `COCKPIT_GLYPHS=ascii`), not the subagent tree's end-unknown mark. `◂` marks
 tmux's active pane. The selection is
 `▎` plus a band in the `sel` role (`@thm_sel`, `@thm_sel_light` on a light
@@ -987,7 +987,7 @@ For a pane that runs Claude Code and holds no session id, the `doing`, `said` an
 still ask `claude agents` for the transcript, by the board's own call and its 2.5 s limit. When that call gives no list, one row says why, such as
 `doing  not known: claude agents failed` (#2323), and so does one when it cannot tell
 which of several agents in the pane is in front (#2969).
-For an agent other than Claude Code the screen has no `doing`, `said`, `asked` or `/btw` row, and
+For another agent in front of such a claude, or after it, the screen has no `doing`, `said`, `asked` or `/btw` row, and
 `state`, `session`, `title` and the work dir follow the board's row (#2976). `dir (@cockpit_dir)` still
 shows the option as it is.
 The path is decoded as lossy UTF-8, as

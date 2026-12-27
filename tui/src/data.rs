@@ -2816,7 +2816,8 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         state,
         title: own(unsentinel(f[Field::Title.i()])),
         msg: match state {
-            State::NeedsInput if other => format!("claude, stopped behind it: {}", if msg.is_empty() { "needs you" } else { &msg }),
+            // a request writes no words, so with none the wait may be of the agent in front
+            State::NeedsInput if other && !msg.is_empty() => format!("claude, stopped behind it: {msg}"),
             _ => own(msg),
         },
         // #448: a viewer bound to a background job runs no hook, so it has no session
@@ -2833,7 +2834,12 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         ended: want_ended && ended(&raw, live, listed == Some(true)),
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[Field::Job.i()]).trim().to_string(),
-        agent_name: own(name_of(f[Field::AgentName.i()])),
+        // the title and the folder the hooks wrote are the claude's
+        agent_name: if other {
+            folder_of(&workdir::choose(&other_candidates(f)).dir)
+        } else {
+            name_of(f[Field::AgentName.i()])
+        },
         role: role_of(f),
         bg: if other { Count::Unset } else { bg_of(f[Field::Bg.i()]) },
         other,
@@ -2857,17 +2863,23 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
 /// one set by hand and the pane's own cwd count, and no transcript is read.
 fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Candidates {
     if p.other {
-        return Candidates {
-            pane_cwd: p.path.clone(),
-            hook_cwd: String::new(),
-            ..row_options(f)
-        };
+        return other_candidates(f);
     }
     let (transcript_cwd, active) = read_transcript(p, f[Field::Transcript.i()], roots);
     Candidates {
         transcript_cwd,
         active,
         pane_cwd: p.path.clone(),
+        ..row_options(f)
+    }
+}
+
+/// #2976: the work dir's candidates of another agent than Claude Code, off its FIELDS row `f`: a
+/// folder set by hand and the pane's cwd.
+fn other_candidates(f: &[&str]) -> Candidates {
+    Candidates {
+        pane_cwd: f[Field::Path.i()].into(),
+        hook_cwd: String::new(),
         ..row_options(f)
     }
 }
@@ -3467,26 +3479,36 @@ fn tree_claude(pane_pid: &str, procs_t: &mut Option<Procs>) -> TreeClaude {
     found.unwrap_or(TreeClaude::None)
 }
 
-/// #2976: whether an agent other than Claude Code is in front in the pane of FIELDS row `f`, so the
-/// options a claude's hooks left there are not of the agent on the screen: that claude is stopped
-/// behind it, or it ended. The process tree says ([`tree_claude`]), so a claude under `node`, or one
-/// that runs a codex itself, keeps its own. Where the tree cannot tell, the command tmux names does.
-/// A state with no claude named may be of either, and stays shown. A pane no claude has named, whose
-/// command is another agent's, needs no look at the tree. For what is shown only.
+/// #2976: whether an agent other than Claude Code is in front in the pane of FIELDS row `f`, and what
+/// the hooks left there is a claude's: one stopped behind that agent, or one that ended. The hooks
+/// name it in `@cockpit_claude_pid`. One that quit has no name and no state there, only its session,
+/// and then the pane's tree must hold no claude at all. The process tree says who is in front. A
+/// claude that holds the terminal keeps its own, also under a wrapper that the agent list names.
+/// False where nothing is in front but the shell, and where the tree cannot tell. For what is shown
+/// only.
 fn other_in_front(f: &[&str], procs_t: &mut Option<Procs>) -> bool {
-    let cmd = f[Field::Cmd.i()];
-    let named = !f[Field::ClaudePid.i()].is_empty();
-    if agentid::claude_cmd(cmd) || (!named && !unsentinel(f[Field::State.i()]).is_empty()) {
+    let (named, pane_pid) = (f[Field::ClaudePid.i()], f[Field::Pid.i()]);
+    let empty = |x: Field| unsentinel(f[x.i()]).is_empty();
+    let quit = named.is_empty() && empty(Field::State) && !empty(Field::Sess);
+    if agentid::claude_cmd(f[Field::Cmd.i()]) || (named.is_empty() && !quit) {
         return false;
     }
-    if !named && agentish(cmd) {
+    let Ok((procs, agents)) = tree_agents(pane_pid, procs_t) else {
+        return false;
+    };
+    let front = |of: &[TreeAgent]| front_of(pane_pid, &procs, of);
+    if !matches!(front(&agents), Ok(Some(i)) if !agentid::claude_cmd(&agents[i].0)) {
+        return false;
+    }
+    if quit {
+        return !procs.iter().any(|(_, c)| agentid::claude_cmd(c));
+    }
+    let claude = agents::split_key(named).map_or("", |(pid, _)| pid);
+    if !procs.iter().any(|(p, _)| p == claude) || agents::mark_gone(&agents::proc_root(), named) {
         return true;
     }
-    match tree_claude(f[Field::Pid.i()], procs_t) {
-        TreeClaude::One(..) | TreeClaude::Guess(_) => false,
-        TreeClaude::None => agentish(cmd) || lineage(f[Field::Pid.i()], procs_t).iter().any(|(_, c)| agentish(c)),
-        TreeClaude::CannotTell(_) => agentish(cmd),
-    }
+    let under = lineage(claude, procs_t).into_iter().map(|(p, _)| p).collect();
+    front(&[("claude".into(), under)]) == Ok(None)
 }
 
 /// #2969: why no act takes a [`TreeClaude::Guess`].

@@ -291,37 +291,66 @@ fn hooked(id: &str, state: &str, sess: &str) -> String {
 }
 
 /// #2976: codex runs in front of a claude stopped with ^Z in the same shell, whose hooks' options
-/// the pane still holds. The claude's done, text and session are not codex's, so the row has none
-/// of them. Its wait for an answer stays, and names the claude, until that claude is gone.
+/// the pane still holds. The claude's done, text, session and title are not codex's, so the row has
+/// none of them. Its wait for an answer stays, and names the claude, until that claude is gone. The
+/// claude keeps its own with the shell in front, and under a wrapper that the agent list names.
 #[test]
 fn a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays() {
     use cockpit_tui::data::State;
     let r = Rig::new("behindcodex");
     r.transcript("s1", &usage_row("claude-opus-4-5", [10, 0, 0, 0]));
-    std::fs::write(r.dir.join("ps"), "100 1 bash\n101 100 claude\n102 100 codex\n").unwrap();
-    let proc = r.dir.join("proc/101");
-    std::fs::create_dir_all(&proc).unwrap();
-    std::fs::write(
-        proc.join("stat"),
-        "101 (claude) T 100 101 100 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0\n",
-    )
-    .unwrap();
+    // the shell 100, the claude 101 and another agent 102, and the group in front of the terminal
+    let tree = |claude_under: &str, front: &str| {
+        std::fs::write(r.dir.join("ps"), format!("100 1 bash\n101 {claude_under} claude\n102 100 codex\n")).unwrap();
+        for (pid, under, group) in [("100", "1", "100"), ("101", claude_under, "101"), ("102", "100", "102")] {
+            let proc = r.dir.join("proc").join(pid);
+            std::fs::create_dir_all(&proc).unwrap();
+            let stat = format!("{pid} (x) S {under} {group} 100 0 {front} 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0\n");
+            std::fs::write(proc.join("stat"), stat).unwrap();
+        }
+    };
     let row = |cmd: &str, state: &str| {
-        let named = [(Field::Cmd.i(), cmd), (Field::ClaudePid.i(), "101:5")];
+        let named = [
+            (Field::Cmd.i(), cmd),
+            (Field::ClaudePid.i(), "101:5"),
+            (Field::AgentName.i(), "the claude's title"),
+        ];
         r.rows(&[set_fields(&hooked("%1", state, "s1"), &named)]);
         get(&list_panes().unwrap(), "%1").clone()
     };
+    tree("100", "101");
     let own = row("claude", "done");
     assert_eq!((own.state, own.said.as_str(), own.sess.as_str()), (State::Done, "ok", "s1"));
+    tree("100", "102");
     let codex = row("codex", "done");
     assert_eq!((codex.state, codex.said.as_str(), codex.sess.as_str()), (State::Unknown, "", ""));
+    let folder = std::path::Path::new(&codex.path).file_name().unwrap().to_str().unwrap();
+    assert_eq!(codex.label(), folder, "codex has its folder's name");
     let waits = row("codex", "needs-input");
     assert_eq!(
         (waits.state, waits.msg.as_str(), waits.said.as_str()),
         (State::NeedsInput, "claude, stopped behind it: Claude needs your permission", "")
     );
-    std::fs::remove_dir_all(&proc).unwrap();
+    tree("100", "100");
+    assert_eq!(row("bash", "done").state, State::Done, "the shell is in front");
+    tree("102", "101");
+    assert_eq!(row("codex", "done").state, State::Done, "the other agent runs that claude");
+    tree("100", "102");
+    std::fs::remove_file(r.dir.join("proc/100/stat")).unwrap();
+    assert_eq!(row("codex", "done").state, State::Done, "the tree cannot tell");
+    tree("100", "102");
+    r.rows(&[set_fields(
+        &hooked("%2", "-", "-"),
+        &[(Field::Cmd.i(), "codex"), (Field::AgentName.i(), "shop")],
+    )]);
+    assert_eq!(get(&list_panes().unwrap(), "%2").label(), "shop", "no claude was named there");
+    std::fs::write(r.dir.join("ps"), "100 1 bash\n102 100 codex\n").unwrap();
+    std::fs::remove_dir_all(r.dir.join("proc/101")).unwrap();
     assert_eq!(row("codex", "needs-input").state, State::Unknown, "that claude is gone");
+    // a claude that quit leaves its session and no name
+    r.rows(&[set_fields(&hooked("%1", "-", "s1"), &[(Field::Cmd.i(), "codex")])]);
+    let quit = get(&list_panes().unwrap(), "%1").clone();
+    assert_eq!((quit.state, quit.said.as_str(), quit.sess.as_str()), (State::Unknown, "", ""));
 }
 
 // ------------------------------------------- model and context on the card (#1330 A2)
