@@ -315,7 +315,8 @@ must be private to your user (mode 0700), and each file is 0600.
 A template for one project is the same kind of file in `projects/<name>-<hash>` in that
 folder, never in the repo. The hash is of the path of the repo's common git folder, which
 all its worktrees share, or of the folder outside a repo. So a repo that moved is another
-project, and its templates stay in the old folder, from which you can copy them.
+project, and so is a plain folder after `git init` in it. Their templates leave the list,
+but the files are kept in the old folder, from which you can copy them.
 
 | field | what it holds |
 |---|---|

@@ -9,7 +9,7 @@ use super::history::{self, Wrote};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
 use super::past::Past;
-use super::project::{self, Project};
+use super::project::Project;
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Now, Profile, Request, read_dir_ok};
 use super::route::{Route, route};
@@ -17,6 +17,7 @@ use super::shelf::{self, Shelf};
 use super::stream::Events;
 use super::template::{Act, Form, Id};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
+use crate::data::gitsafe::git_entry_above;
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
@@ -1550,7 +1551,10 @@ impl App {
             if !ended {
                 return Err("git has not said yet which project this pane is in, try again in a moment".into());
             }
-            project::no_repo(dir)?;
+            // a git that failed or was too slow gives no repo either
+            if git_entry_above(dir) {
+                return Err("git did not say which repo this pane's folder is in, or the folder cannot be read".into());
+            }
         }
         Ok(Project { dir, repo }.path().into())
     }

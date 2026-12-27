@@ -2,7 +2,6 @@
 //! they share, else a folder. The History sorts by it (#2921), and a template can be for one
 //! project only (#3030).
 use crate::pick::clean;
-use std::io::ErrorKind;
 use std::path::Path;
 
 /// Where something was written or runs: its folder, and its repo's common git folder.
@@ -36,17 +35,4 @@ pub fn name(path: &str) -> String {
         _ => p,
     };
     clean(&p.file_name().unwrap_or(p.as_os_str()).to_string_lossy())
-}
-
-/// Whether `dir`, for which git gave no repo, is in none, so that the folder is the project. A git
-/// that failed or was too slow says the same as one that found none, so a `.git` above `dir`, or a
-/// folder that cannot be read, is an error.
-pub fn no_repo(dir: &str) -> Result<(), String> {
-    let real = std::fs::canonicalize(dir).map_err(|e| format!("this pane's folder cannot be read: {e}"))?;
-    let none = |up: &Path| matches!(std::fs::symlink_metadata(up.join(".git")), Err(e) if e.kind() == ErrorKind::NotFound);
-    if real.ancestors().all(none) {
-        Ok(())
-    } else {
-        Err("git did not say which repo this pane's folder is in".into())
-    }
 }

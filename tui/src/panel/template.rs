@@ -36,9 +36,8 @@ pub fn dir() -> Option<PathBuf> {
 }
 
 /// Whom a template is for (#3030), which is the folder its file is in.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Owner {
-    #[default]
     Every,
     /// One project, by its [`project::Project::path`].
     Only(String),

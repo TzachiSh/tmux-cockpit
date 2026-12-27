@@ -294,7 +294,8 @@ fn clean(s: &str) -> (String, usize) {
 }
 
 /// [`super::prompts::fnv_from`] of the canonical top-level path, as 16 hex digits: the
-/// last-seen file's name. Stable across builds, which std's hasher is not.
+/// last-seen file's name. Stable across builds, which std's hasher is not. It also ends the name of
+/// the folder a project's saved templates are in (#3030), so a change to it hides them all.
 pub fn repo_key(top: &str) -> String {
     let path = std::fs::canonicalize(top)
         .map(PathBuf::into_os_string)
