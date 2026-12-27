@@ -401,10 +401,9 @@ process's start time, and a `SessionStart` of another process, or one that names
 bill and the marks first. A `SessionStart` keeps a `loaded` mark that names the process starting
 (#2646), since that claude's mod may write it before the hook runs. A prompt in another claude of the
 same shell that `fg` brought back in front gives the pane its own session id, so it drops the bill and
-the marks too, but for the `loaded` mark of the other claude, which still runs (#2969). A pane keeps
-one `loaded` mark, the last claude's that wrote it, and a mod writes it once a session. So with two
-claudes in one shell, the switch of the one that wrote it first cannot go through the mod, and is
-refused until the other one is closed (#2975). After that it restarts the pane. A `/clear`, `/resume` or compact keeps the
+the marks too (#2969). A pane keeps one `loaded` mark, so the mod of the claude in front writes it
+again at its next model request, and that claude's switch goes through the mod. A `/clear`, `/resume`
+or compact keeps the
 process, and the bill holds. Once the bill is gone, the tile and auto mode go by the pane's login
 account, and `acct-note` files the status line's reading under it again, where a pane with a bill
 files none.
@@ -413,7 +412,8 @@ The `loaded` mark names the claude it was written for, `loaded <pid>:<start>`: t
 the mod runs in, by the `CLAUDE_PID` Claude Code gives the mod's hooks, and its start time
 (#2646). The switch takes the mod's way only while the pane's claude, read from the pane's process
 tree, is that process. So a claude whose mod wrote the mark before its `SessionStart` hook ran
-still takes the mod's way. A bare `loaded`, as marks were written before #2290, names no claude,
+still takes the mod's way. Only the claude in front writes it, as the process tree says: one stopped
+or in the background behind another agent gets no mark (#2969). A bare `loaded`, as marks were written before #2290, names no claude,
 and its pane restarts at its next switch. With no `CLAUDE_PID`, as under a Claude Code that gives
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
 `CLAUDE_PID is not set, so loaded was not written`, and the mod says it as it says a write that

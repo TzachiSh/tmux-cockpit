@@ -340,10 +340,11 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
         ["kept", file] => return accounts_token::kept_main(file),
-        ["claude"] => return claude_main(),
+        ["claude"] => return claude_main(None),
+        ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude [%N]]",
             );
             return 2;
         }
@@ -387,9 +388,21 @@ fn switch_main(pane: &str, extra: &[crate::data::Seen], yes: crate::data::Yes, m
 /// #2646: `cockpit-tui accounts claude`: [`claude_mark`] of `CLAUDE_PID` on stdout with exit 0,
 /// or why not on stderr with exit 1, a line each. agent-state's `account-mod <pane> loaded` runs
 /// it for the account mod, which hands it the `CLAUDE_PID` of the claude it runs in, so the
-/// loaded mark names that claude whether or not its `SessionStart` hook has run yet.
-fn claude_main() -> i32 {
+/// loaded mark names that claude whether or not its `SessionStart` hook has run yet. With `pane`,
+/// as that verb gives it, exit 5 and why when that claude is not the one in front there
+/// ([`owns_pane`](crate::data::owns_pane), #2969), as a pane holds one mark.
+fn claude_main(pane: Option<&str>) -> i32 {
     let pid = std::env::var("CLAUDE_PID").ok();
+    if let (Some(pane), Some(pid)) = (pane, pid.as_deref().filter(|p| !p.is_empty())) {
+        let front = match crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_pid}"]) {
+            Ok(shell) => crate::data::owns_pane(shell.trim_end(), pid).map_err(String::from),
+            Err(e) => Err(format!("tmux did not name the pane's process: {e}")),
+        };
+        if let Err(why) = front {
+            crate::out::err_line(why);
+            return 5;
+        }
+    }
     match claude_mark(pid.as_deref(), &crate::data::agents::proc_root()) {
         Ok(mark) => {
             crate::out::line(mark);
