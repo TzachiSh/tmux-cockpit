@@ -18,12 +18,13 @@ me=${BASH_SOURCE[0]}; case $me in (*/*) ;; (*) me=./$me ;; esac
         case $t in (/*) me=$t ;; (*) me=${me%/*}/$t ;; esac; done; printf %s "$me")
 DIR="$(cd -P "$(dirname "$me")" && pwd)"
 
-TMUX_FLOOR_MAJ=3 TMUX_FLOOR_MIN=8 TMUX_BUILD=3.8
+# cockpit loads on tmux 3.8 and warns: a menu can crash it, and 3.8a has the fix (#2995).
+TMUX_BUILD=3.8a
 # None of the three tarballs the build fetches comes with a published sha256, so each pin is
-# the sha256 of its release tarball. tmux's matches Homebrew's formula, and Fedora's sources
-# file as sha512 (#1465). --no-sudo builds the other two into tmux, and theirs are of the
+# the sha256 of its release tarball. tmux's matches Homebrew's formula and the digest
+# GitHub lists for the release's file (#2995). --no-sudo builds the other two into tmux, and theirs are of the
 # tarballs whose signatures verified (#189).
-TMUX_SHA256=e79c699c7e949dccd0a4a125e17b8d1261e311b16979dbc8eb34542f3966d82e
+TMUX_SHA256=fabf29af2d69e2760f3d07aed912f281907290a25ec4459e31e4b8cff154d0c9
 LIBEVENT_V=2.1.12-stable
 LIBEVENT_SHA256=92e6de1be9ec176428fd2367677e61ceffc2ee1cb119035037a27d346b0403bb
 NCURSES_V=6.5
@@ -82,10 +83,6 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # plugins when an XDG tmux.conf is there, else ~/.tmux/plugins. A folder picked any other way
 # left tpm installing a second copy in its own (#1310).
 cockpit_conf_tpm_where; PLUGINS=$cockpit_tpm_dir
-ver_ge() {  # ver_ge <have> <maj> <min>
-    local v=${1#tmux }; v=${v#v}                      # v1.13.0-abc1234-date: x.y.z leads
-    vnum_ge "$v" "$2.$3"                              # next-3.9 is 3.9; no number: modern
-}
 
 # ---------------------------------------------------------------- packages ---
 # An unknown package manager is not an error: the user installs the missing tools by hand.
@@ -148,7 +145,7 @@ in_own_tmpdir() {             # <what> <step> [args...]
 }
 
 # ------------------------------------------------------------------- tmux ----
-# tmux ships only a source tarball, so a distro below the floor builds it.
+# tmux ships only a source tarball, so a box whose tmux is older than TMUX_BUILD builds it.
 # Downloads <dir>.tar.gz into the temp dir and checks it against its pin.
 fetch_src() {                 # <dir> <sha256> <url>
     run "download $1" fetch_url 120 "$tmp/$1.tar.gz" "$3" || return 1
@@ -164,7 +161,8 @@ build_src() {                 # <what> <dir> <prefix> [configure args...]
         make -j"$(nproc 2>/dev/null || echo 2)" && make install' _ "$tmp" "$@"
 }
 # --no-sudo (#189): libevent and ncurses, static, in the temp dir, for tmux to link in, so no
-# -dev package is needed. ncurses reads the system's terminfo. configure splits its flags at
+# -dev package is needed. ncurses reads the system's terminfo, and --disable-db-install keeps its
+# make install from writing there, which fails without root where tic is installed. configure splits its flags at
 # a blank, so a temp dir holding one would lose them: refused before anything is fetched.
 build_tmux_libs() {
     local gh=${COCKPIT_GITHUB:-https://github.com}/libevent/libevent/releases/download
@@ -187,7 +185,7 @@ build_tmux_libs() {
         --disable-libevent-regress &&
     build_src "build ncurses $NCURSES_V" "ncurses-$NCURSES_V" "$tmp/deps" \
         --without-shared --without-cxx --without-cxx-binding --without-ada --without-progs \
-        --without-tests --without-manpages --enable-widec --disable-pc-files \
+        --without-tests --without-manpages --enable-widec --disable-pc-files --disable-db-install \
         --with-default-terminfo-dir=/usr/share/terminfo \
         --with-terminfo-dirs=/etc/terminfo:/lib/terminfo:/usr/share/terminfo
 }
@@ -202,7 +200,7 @@ build_tmux() {
     esac
     if [ "$nosudo" -eq 1 ]; then
         build_tmux_libs || return 1
-        # tmux's configure stops with no yacc, but the 3.8 tarball ships cmd-parse.c newer
+        # tmux's configure stops with no yacc, but the 3.8a tarball ships cmd-parse.c newer
         # than cmd-parse.y, so make runs none: YACC=true passes the check (probed with no
         # yacc on the box, #189). These names are the first configure tries, so a system
         # libevent or ncurses never wins over the two just built.
@@ -225,13 +223,18 @@ build_tmux() {
 step "tmux version"
 v=$(tmux -V 2>/dev/null)
 note "found  ${v:-no tmux}"
-if [ -n "$v" ] && ver_ge "$v" "$TMUX_FLOOR_MAJ" "$TMUX_FLOOR_MIN"; then :
+if [ -n "$v" ] && vnum_ge "${v#tmux }" "$TMUX_BUILD"; then :
 elif [ "$PKG" = brew ]; then
     run "upgrade tmux" brew upgrade tmux
-elif ask "tmux-cockpit needs tmux $TMUX_BUILD; build it into ~/.local/bin?" y &&
-     in_own_tmpdir 'the tmux build' build_tmux; then
-    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) note "add ~/.local/bin to PATH, before /usr/bin" ;; esac
-    hash -r
+elif ask "build tmux $TMUX_BUILD into ~/.local/bin?" y; then
+    if in_own_tmpdir 'the tmux build' build_tmux; then
+        case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) note "add ~/.local/bin to PATH, before /usr/bin" ;; esac
+        hash -r
+    else
+        failed+=("tmux $TMUX_BUILD")
+    fi
+elif [ -n "$v" ] && vnum_ge "${v#tmux }" 3.8; then     # cockpit runs on it, and warns
+    skipped+=("tmux $TMUX_BUILD: a menu can crash tmux 3.8, see docs/troubleshooting.md")
 else
     failed+=("tmux $TMUX_BUILD")
 fi
@@ -435,8 +438,8 @@ REVDIFF=1.13.0
 step "revdiff"
 rv_have=$(revdiff --version 2>/dev/null); rv_have=${rv_have#version: }; rv_have=${rv_have%% *}
 BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
-# ver_ge calls an unparseable word ("unknown", "dev") modern, so those are left alone too.
-if [ -n "$rv_have" ] && ver_ge "$rv_have" 1 13; then
+# vnum_ge calls an unparseable word ("unknown", "dev") modern, so those are left alone too.
+if [ -n "$rv_have" ] && vnum_ge "$rv_have" 1.13; then
     note "revdiff $rv_have already present"
 else
     case "$(uname -s)/$(uname -m)" in
@@ -488,6 +491,14 @@ if [ "${#failed[@]}" -gt 0 ] && [ -n "${failed[0]:-}" ]; then
     exit 1
 fi
 
-printf '\nNext: start tmux, then press prefix + I to let tpm fetch anything new.\n'
+running_tmux; v=$(tmux -V 2>/dev/null)
+if ! vnum_ge "$REPLY" "$TMUX_BUILD" && vnum_ge "${v#tmux }" "$TMUX_BUILD"; then
+    printf '\nNext: the tmux server that runs is still %s. A restart ends all its sessions, so save\n' "$REPLY"
+    printf 'the layout first: tm --save. Go on only when it printed the name of a save and no error.\n'
+    printf 'Then run tmux kill-server and start tmux.\n'
+    printf 'Then press prefix + I to let tpm fetch anything new.\n'
+else
+    printf '\nNext: start tmux, then press prefix + I to let tpm fetch anything new.\n'
+fi
 printf 'Icons are drawn by YOUR terminal font -- if you see boxes, install a\n'
 printf 'Nerd Font and select it in the terminal, not on this machine.\n'

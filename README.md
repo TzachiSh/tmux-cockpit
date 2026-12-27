@@ -30,7 +30,7 @@ screenshot and a red/green colourblind reader.
 
 ## Install
 
-cockpit runs on Linux only. You need tmux 3.8 or newer, bash 4, jq, Claude Code
+cockpit runs on Linux only. You need tmux 3.8 or newer (3.8a fixes a crash), bash 4, jq, Claude Code
 and the `cockpit-tui` binary, which `install.sh` fetches or builds.
 [docs/install.md](docs/install.md#requirements) lists each with its version.
 

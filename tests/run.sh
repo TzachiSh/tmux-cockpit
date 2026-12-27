@@ -1637,7 +1637,7 @@ is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(ca
 # the draw shows it as written.
 CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
-   "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
+   "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x] ; set-option -gq @cockpit_line_up 1" \
    "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
 # The real binary's report, on a server of its own. The ssh word's second line starts as the
 # counts do, and tm would take it for them (#1823). The pane's folder is gone, so no ssh runs.
@@ -1662,7 +1662,7 @@ SAVE
         COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_TMUX="$TMUX_REAL -L $TMN" \
         XDG_STATE_HOME="$TMR/state" "$DIR/scripts/tm" -r latest </dev/null >/dev/null 2>&1
     is "a newline in an ssh word is no counts line: tm shows the restore's own" \
-       "SET set-option -g @cockpit_attach_line restored 0 of 2 panes, 1 already there or running, 1 failed" \
+       "SET set-option -g @cockpit_attach_line restored 0 of 2 panes, 1 already there or running, 1 failed ; set-option -gq @cockpit_line_up 1" \
        "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
     "$TMUX_REAL" -L "$TMN" kill-server >/dev/null 2>&1
 fi
@@ -1739,7 +1739,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
        "0|TUI layouts action=set
 TUI layout restore 1795951160000-manual.json action=set
 SET set-option -g @cockpit_restore_decided 1
-SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed ; set-option -gq @cockpit_line_up 1
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
        "$rc|$(cat "$TMR/log")"
 else
@@ -2535,7 +2535,7 @@ echo "== bootstrap.sh's tmux build refuses a tarball off its pin and configures 
 # fails. The third field counts make, cc and gcc calls.
 # pin: the real script. The tarball is off the pin, so the build says so
 # and configures nothing, and no "TLS only" note is left (#1465).
-bt_v=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*\).*/\1/p' "$DIR/bootstrap.sh")
+bt_v=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*[a-z]*\).*/\1/p' "$DIR/bootstrap.sh")
 bt_run() {      # tmux pin <check> -> "<mark>,<FAIL>,<TLS only>|<FAIL>|<cc>"
     local o k c what='the tmux build' t b=$DIR/bootstrap.sh
     o=$(mktmpd); bs_box "$o"; mkdir -p "$o/cwd" "$o/rel"
@@ -2575,7 +2575,7 @@ if ! command -v sha256sum >/dev/null 2>&1; then skip_ "bootstrap.sh --no-sudo (n
 else
 ns_le=$(sed -n 's/^LIBEVENT_V=//p' "$DIR/bootstrap.sh")
 ns_nc=$(sed -n 's/^NCURSES_V=//p' "$DIR/bootstrap.sh")
-ns_tv=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*\).*/\1/p' "$DIR/bootstrap.sh")
+ns_tv=$(sed -n 's/.*TMUX_BUILD=\([0-9.]*[a-z]*\).*/\1/p' "$DIR/bootstrap.sh")
 ns_box() {                    # <dir> <real|libevent>: the box, and which pins match
     local o=$1 d
     bs_box "$o" || return 1
