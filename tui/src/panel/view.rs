@@ -1119,8 +1119,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         b.footer.insert(2.min(b.footer.len()), ("x".into(), "copy".into()));
     }
     // before the help key, so a narrow footer drops it first; not where the view is
-    // not kept as it is: a call out, a confirm, a question, a template being made
-    let hides = !matches!(app.view, View::Busy | View::Confirm { .. } | View::Form);
+    // not kept as it is: a call out, a confirm, a question
+    let hides = !matches!(app.view, View::Busy | View::Confirm { .. });
     if hides
         && asks.is_none()
         && let Some(i) = b.footer.iter().position(|p| p.0 == "?" || p.0 == "F1")
@@ -1159,9 +1159,6 @@ fn titles(th: &Theme, title: &str, ind: Option<(String, String)>, w: usize) -> (
 
 /// Drawn in place of every view under the floor: [`MIN_W`] x [`MIN_H`], or the tablet's.
 fn small(f: &mut Frame, area: Rect, app: &App, th: &Theme) {
-    if app.again().is_some_and(|q| q.about == About::FormClose) {
-        return crate::chrome::floor(f, area, th, "panel", "^C again closes and loses the template", "");
-    }
     let back = match app.view {
         // ^C loses the conversation there, ^Z keeps it
         View::Answer { .. } if !app.hide_taken => "^Z hides and keeps it, ^C closes",
@@ -1321,14 +1318,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
             s("F1", "this help"),
             s("esc", "back to the form, this field as it was"),
-            s("^C", "close the panel, asks when changed"),
+            s("^C", "close the panel; what is not saved is kept"),
         ],
         View::Form if app.form.as_ref().is_some_and(|f| f.whole.is_some()) => vec![
             s(&ud, "scroll"),
             scroll,
             help,
             s(&format!("esc {}", g.key_tab), "back to the form"),
-            s("^C", "close the panel, asks when changed"),
+            s("^C", "close the panel; what is not saved is kept"),
         ],
         View::Form => vec![
             s(g.key_updown, "move"),
@@ -1341,7 +1338,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s("^S", "save it; asks before it replaces one"),
             help,
             s("esc", "back to the history, asks when changed"),
-            s("^C", "close the panel, asks when changed"),
+            s("^C", "close the panel; what is not saved is kept"),
         ],
         View::ExplainAsk { .. } => vec![
             move_,
@@ -1404,8 +1401,6 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
     let mut all: Vec<_> = all.into_iter().filter(|(k, _)| !k.is_empty()).collect();
     let hide = if app.view == View::Busy {
         s("^Z", "hide, once the call is back")
-    } else if app.view == View::Form {
-        s("^Z", "hide, once this is saved or left")
     } else if let Some(k) = app.panel_key() {
         // the key cockpit-panel read from the binding (#1121), never a fixed f
         s("^Z", &format!("hide; prefix {k} on this pane brings it back"))
