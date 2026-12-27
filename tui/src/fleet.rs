@@ -717,7 +717,6 @@ fn accounts_switch(
     let read = Read::new(pane, found, root, on, login)?;
     let on = read.on.clone();
     let mut seen = vec![
-        crate::data::Seen::Claude(claude),
         crate::data::Seen::Idle { by, free: doubt.is_none() },
         crate::data::Seen::Account(Some(on.clone())),
     ];
@@ -767,6 +766,9 @@ fn accounts_switch(
         }
     };
     let also = passed_words(&passed);
+    let act = crate::data::Act::Switch;
+    let claude = claude.map_err(|why| crate::data::untold(pane, why, act.words().1))?;
+    seen.insert(0, crate::data::Seen::Claude(claude));
     // #2696: the login check above can wait on claude, so the pane is read once more right before
     // the write, and a pane that started a turn, was restarted by another run or moved to another
     // account in the meantime is left as it is
@@ -778,7 +780,7 @@ fn accounts_switch(
     if matches!(go, Go::Restart { .. }) {
         seen.push(crate::data::Seen::Alone);
     }
-    crate::data::unchanged(pane, crate::data::Act::Switch, &seen)?;
+    crate::data::unchanged(pane, act, &seen)?;
     match go {
         Go::Mod => {
             let file = accounts_token::path_for(&next)?;
@@ -1228,7 +1230,7 @@ pub(crate) fn restarts(pane: &str) -> bool {
 
 /// #2986: `accounts switch %N`'s words after the pane ([`switch_flags`]), its `--seen` value
 /// `<account>:<claude>`, the claude as [`claude_id`](crate::data::claude_id) names it, taken apart:
-/// a claude with no session id yet has none after the `/`. `None` for a value of another shape.
+/// a claude with no session id yet has none between the two `/`. `None` for a value of another shape.
 fn switch_words(rest: &[&str]) -> Option<(Vec<crate::data::Seen>, crate::data::Yes)> {
     use crate::data::Seen;
     let (seen, yes) = switch_flags(rest, false)?;
@@ -1241,9 +1243,7 @@ fn switch_words(rest: &[&str]) -> Option<(Vec<crate::data::Seen>, crate::data::Y
 
 /// #2671: `accounts switch %N`'s flags after the pane, and `resume restart %N`'s:
 /// `--seen <value>`, which its caller checks (an account and a claude for the switch, a claude for
-/// the restart),
-/// then a plain `--yes` for all of
-/// [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
+/// the restart), then a plain `--yes` for all of [`Yes`], or any of `--yes=text` and `--yes=background` (#2673), and with `dropped` (`resume
 /// restart`'s) `--yes=dropped`, each at most once and in any order. `None` for any other words,
 /// another `--yes=` value included, and `--yes=dropped` without `dropped`.
 ///

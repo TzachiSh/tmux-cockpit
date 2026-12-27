@@ -399,12 +399,17 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
     // the session that the resume drops, all in one refusal, after every refusal no yes moves, so
     // a person who says yes is not refused for another reason after all
     let state_seen = crate::fleet::hand_yes(pane, by, doubt, &resumed.changes, "restart")?;
+    let act = data::Act::Restart;
+    // the board's claude at the key press, else this restart's own read
+    let pressed = match seen {
+        Some(id) => id.to_string(),
+        None => data::claude_id(p).map_err(|why| data::untold(pane, why, act.words().1))?,
+    };
     data::unchanged(
         pane,
-        data::Act::Restart,
+        act,
         &[
-            // the board's claude at the key press, else this restart's first read
-            Seen::Claude(seen.map_or_else(|| data::claude_id(p), str::to_string)),
+            Seen::Claude(pressed),
             Seen::Idle { by, free: doubt.is_none() },
             Seen::Account(read.on.clone()),
             Seen::Alone,

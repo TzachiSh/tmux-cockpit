@@ -3411,17 +3411,24 @@ fn front_of(pane_pid: &str, procs: &[(String, String)], agents: &[(&str, Vec<Str
 }
 
 /// #2290: the claude in the pane whose process is `pane_pid` ([`tree_claude`]), named as
-/// `@cockpit_claude_pid` names one ([`agents::proc_mark`]). A wrapper that execs claude keeps
-/// its pid, and the claude it became is the tree's first process. `Err` with why when the pane's
-/// tree holds no claude of its own, when several agents run in it and none is known to be in front
-/// (#2969), or when the claude's start time cannot be read.
-pub(crate) fn claude_proc(pane_pid: &str) -> Result<String, &'static str> {
+/// `@cockpit_claude_pid` names one ([`agents::proc_mark`]), `None` when the pane's tree holds no
+/// claude of its own. A wrapper that execs claude keeps its pid, and the claude it became is the
+/// tree's first process. `Err` with why when several agents run in it and none is known to be in
+/// front (#2969), or when the tree or the claude's start time cannot be read.
+fn claude_seen(pane_pid: &str) -> Result<Option<String>, &'static str> {
     match tree_claude(pane_pid, &mut None) {
-        TreeClaude::One(pid, _) => agents::proc_mark(&agents::proc_root(), &pid).ok_or("its claude process cannot be read"),
+        TreeClaude::One(pid, _) => agents::proc_mark(&agents::proc_root(), &pid)
+            .map(Some)
+            .ok_or("its claude process cannot be read"),
         TreeClaude::Guess(_) => Err(NONE_IN_FRONT),
-        TreeClaude::None => Err("no claude process of its own can be read in it"),
+        TreeClaude::None => Ok(None),
         TreeClaude::CannotTell(why) => Err(why),
     }
+}
+
+/// #2290: [`claude_seen`], for a caller that needs a claude: `Err` when the tree holds none too.
+pub(crate) fn claude_proc(pane_pid: &str) -> Result<String, &'static str> {
+    claude_seen(pane_pid)?.ok_or("no claude process of its own can be read in it")
 }
 
 /// #2975: `Err` with why no restart may end the claude in front in the pane whose process is
@@ -4200,9 +4207,28 @@ pub(crate) enum Seen {
 /// process and its session id ([`claude_id_of`]), then the claude's own process and its start time
 /// ([`claude_proc`]). A restart (`respawn-pane -k`) gives the pane a new process. A claude quit and
 /// resumed in the same shell keeps the first two, and the third tells it apart (#2986). It is empty
-/// where the process tree names no claude, as for one that runs under another process name.
-pub(crate) fn claude_id(p: &Pane) -> String {
-    format!("{}/{}", claude_id_of(&p.pid, &p.sess), claude_proc(&p.pid).unwrap_or_default())
+/// where the process tree names no claude, as for one that runs under another process name. `Err`
+/// with why when the claude cannot be told now, so a failed read is never taken for another claude.
+pub(crate) fn claude_id(p: &Pane) -> Result<String, &'static str> {
+    agents_read()?;
+    let claude = claude_seen(&p.pid)?.unwrap_or_default();
+    Ok(format!("{}/{claude}", claude_id_of(&p.pid, &p.sess)))
+}
+
+/// #2986: whether [`claude_id`]s `a` and `b` name one claude process in two sessions, as after
+/// `/clear` or `/resume`.
+fn session_moved(a: &str, b: &str) -> bool {
+    let cut = |id: &str| {
+        let (pid, rest) = id.split_once('/')?;
+        let (_, claude) = rest.split_once('/')?;
+        (!claude.is_empty()).then(|| (pid.to_string(), claude.to_string()))
+    };
+    cut(a).is_some() && cut(a) == cut(b)
+}
+
+/// #2969: the refusal of a caller that cannot tell which claude `pane` runs, and what it left.
+pub(crate) fn untold(pane: &str, why: &str, undone: &str) -> String {
+    format!("cockpit cannot tell which claude {pane} runs ({why}), so {undone}: nothing changed")
 }
 
 /// #2875: pane process `pid` and session `sess`, as one read of the pane gives them without a whole
@@ -4239,7 +4265,7 @@ pub(crate) enum Act {
 
 impl Act {
     /// What read the pane first, and what was not done.
-    fn words(self) -> (&'static str, &'static str) {
+    pub(crate) fn words(self) -> (&'static str, &'static str) {
         match self {
             Act::Switch => ("the switch", "its account was not switched"),
             Act::Restart => ("the restart", "it was not restarted"),
@@ -4293,9 +4319,7 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
             ));
         }
         Err(why) => {
-            return Err(format!(
-                "cockpit cannot tell which claude {pane} runs ({why}), so {undone}: nothing changed"
-            ));
+            return Err(untold(pane, why, undone));
         }
     }
     let unread = subagents::take_unread();
@@ -4318,8 +4342,17 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                     ));
                 }
             }
-            Seen::Claude(id) if claude_id(&p) != *id => {
-                return Err(format!("{pane} runs another claude than when it was read: nothing changed"));
+            Seen::Claude(id) => {
+                let now = claude_id(&p).map_err(|why| untold(pane, why, undone))?;
+                if now != *id {
+                    return Err(if session_moved(&now, id) {
+                        format!(
+                            "{pane}'s claude is in another session than when it was read, as after /clear or /resume, so {undone}: nothing changed, try again"
+                        )
+                    } else {
+                        format!("{pane} runs another claude than when it was read: nothing changed")
+                    });
+                }
             }
             Seen::Account(a) if on != *a => {
                 let now = on.as_deref().unwrap_or("no account");
@@ -4331,7 +4364,7 @@ pub(crate) fn unchanged(pane: &str, act: Act, seen: &[Seen]) -> Result<(), Strin
                 return Err(found.with_pool_note(format!("{pane} is on {now}, not {a} as when you pressed it: nothing changed")));
             }
             Seen::Alone => alone(&p.pid).map_err(|why| format!("{pane}: {why}: nothing changed"))?,
-            Seen::Claude(_) | Seen::Account(_) | Seen::Pressed(_) => {}
+            Seen::Account(_) | Seen::Pressed(_) => {}
         }
     }
     Ok(())

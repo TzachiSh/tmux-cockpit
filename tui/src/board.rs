@@ -3659,8 +3659,9 @@ pub struct Extra {
     /// confirm at once ([`Confirm::reading`]), so a folder that gives no answer freezes no key;
     /// `false` runs it on the key press
     pub reads: bool,
-    /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against
-    pub expect: Option<fn(&Pane) -> String>,
+    /// `$COCKPIT_ACTION.expect`, for the wrapper to check the target against, or why it cannot be
+    /// read ([`expected`]). With `reads` it is read on that thread too, before the question (#2986).
+    pub expect: Option<fn(&Pane) -> Result<String, String>>,
     /// what `expect` holds, for the note when it is empty
     pub checks: &'static str,
     /// whether the agent is offered the key at all: the footer lists it, and
@@ -3701,11 +3702,11 @@ pub static EXTRAS: &[Extra] = &[
         // a wrapper from before #301, which kills the window, reads no `@W` here
         // and refuses rather than kill more than was asked.
         expect: Some(|p| {
-            if is_window_id(&p.win) && is_pane_id(&p.id) {
+            Ok(if is_window_id(&p.win) && is_pane_id(&p.id) {
                 format!("{} {}", p.id, p.win)
             } else {
                 String::new()
-            }
+            })
         }),
         checks: "window id",
         offered: |_| true,
@@ -3720,7 +3721,7 @@ pub static EXTRAS: &[Extra] = &[
         verb: "resume",
         confirm: |_| Ok(None),
         // the session the row showed; the wrapper resumes only if the pane holds it still
-        expect: Some(|p| p.sess.clone()),
+        expect: Some(|p| Ok(p.sess.clone())),
         checks: "session id",
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
@@ -3736,10 +3737,9 @@ pub static EXTRAS: &[Extra] = &[
         // the account the tile showed and the claude that ran: `accounts switch --seen` leaves a
         // pane that has moved off the account since, as after a switch tmux answered late (#2695),
         // or runs another claude, which the question was not about (#2986). No account, no value.
-        expect: Some(|p| {
-            p.account
-                .as_ref()
-                .map_or_else(String::new, |a| format!("{a}:{}", crate::data::claude_id(p)))
+        expect: Some(|p| match &p.account {
+            Some(a) => Ok(format!("{a}:{}", claude_of(p)?)),
+            None => Ok(String::new()),
         }),
         checks: "account",
         offered: switchable,
@@ -3755,7 +3755,7 @@ pub static EXTRAS: &[Extra] = &[
         confirm: restart_ask,
         // #2671: the claude the row showed ([`data::claude_id`](crate::data::claude_id)): `resume restart
         // --seen` leaves a pane that runs another claude since
-        expect: Some(crate::data::claude_id),
+        expect: Some(claude_of),
         checks: "claude",
         offered: restartable,
         not_here: "restart needs a claude with a session and no turn or background work running",
@@ -3925,9 +3925,12 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
                 p.id, p.pid
             )))
         } else {
-            restart_read_ask(p)
+            // the claude first, so the yes is for the one the question is about (#2986)
+            claude_of(p)
+                .map_err(Refusal::Unreadable)
+                .and_then(|id| restart_read_ask(p).map(|(ask, draft)| (id, ask, draft)))
         };
-        let (ask, draft) = match read {
+        let (id, ask, draft) = match read {
             Ok(read) => read,
             Err(r) => {
                 log(&format!("cockpit-tui: board: R on {session} skips {}: {}", p.wher, r.why()));
@@ -3962,7 +3965,7 @@ pub fn header_restart_ask(session: &str, panes: Vec<Pane>, opener: &str) -> Aske
         }
         let t = Target {
             pane: p.id.clone(),
-            expect: Some(crate::data::claude_id(p)),
+            expect: Some(id),
             yes: ask.yes,
         };
         if p.id == opener {
@@ -4106,13 +4109,24 @@ pub fn is_window_id(s: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The failure note when `e` cannot be offered on `p`: its `.expect` would be
-/// empty, and an empty value checks nothing. `None` when it can go ahead.
-pub fn refused(e: &Extra, p: &Pane) -> Option<String> {
-    let f = e.expect?;
-    f(p).trim()
-        .is_empty()
-        .then(|| format!("nothing done: {} has no {} to check, {} not sent", p.wher, e.checks, e.verb))
+/// #2986: the claude `p` runs ([`claude_id`](crate::data::claude_id)), for `m` and `R`, or why it
+/// cannot be told now.
+fn claude_of(p: &Pane) -> Result<String, String> {
+    crate::data::claude_id(p).map_err(|why| format!("cockpit cannot tell which claude it runs ({why})"))
+}
+
+/// The value `e`'s `.expect` carries for `p`, `None` for an action with none, or the failure note
+/// when `e` cannot go ahead: the value cannot be read, or is empty, which checks nothing.
+pub fn expected(e: &Extra, p: &Pane) -> Result<Option<String>, String> {
+    let Some(f) = e.expect else { return Ok(None) };
+    let value = f(p).map_err(|why| format!("nothing done: {}: {why}, {} not sent", p.wher, e.verb))?;
+    if value.trim().is_empty() {
+        return Err(format!(
+            "nothing done: {} has no {} to check, {} not sent",
+            p.wher, e.checks, e.verb
+        ));
+    }
+    Ok(Some(value))
 }
 
 /// What the board exits with: the action line and, when the action names one,
@@ -4190,12 +4204,13 @@ pub const CHECKING: &str = "checking the accounts ...";
 pub const SHOWN_AFTER: Duration = Duration::from_millis(150);
 
 impl Confirm {
-    /// `None` for an action that asks nothing, `Err` the note of one the key press refuses.
-    pub fn open(e: &Extra, p: &Pane) -> Result<Option<Self>, String> {
+    /// `None` for an action that asks nothing, `Err` the note of one the key press refuses. `expect`
+    /// is [`expected`]'s value.
+    pub fn open(e: &Extra, p: &Pane, expect: Option<String>) -> Result<Option<Self>, String> {
         let Some(ask) = (e.confirm)(p)? else {
             return Ok(None);
         };
-        Ok(Some(Self::frame(e, p, ask, None)))
+        Ok(Some(Self::frame(e, p, expect, ask, None)))
     }
 
     /// #2880: `e`'s confirm on `p` while read number `seq` reads its question on a thread of its
@@ -4206,7 +4221,7 @@ impl Confirm {
             yes: None,
             targets: None,
         };
-        Self::frame(e, p, ask, Some(Reading { seq, since }))
+        Self::frame(e, p, None, ask, Some(Reading { seq, since }))
     }
 
     /// #2880: whether the board draws the confirm at `now`: once its question is read, or once its
@@ -4217,11 +4232,11 @@ impl Confirm {
             .is_none_or(|r| now.saturating_duration_since(r.since) >= SHOWN_AFTER)
     }
 
-    fn frame(e: &Extra, p: &Pane, ask: ConfirmAsk, reading: Option<Reading>) -> Self {
+    fn frame(e: &Extra, p: &Pane, expect: Option<String>, ask: ConfirmAsk, reading: Option<Reading>) -> Self {
         Self {
             targets: vec![Target {
                 pane: p.id.clone(),
-                expect: e.expect.map(|f| f(p)),
+                expect,
                 yes: ask.yes,
             }],
             verb: e.verb,
@@ -4259,11 +4274,11 @@ impl Confirm {
     }
 }
 
-/// An action with no confirm, written as soon as its key is pressed.
-pub fn at_once(e: &Extra, p: &Pane) -> Exit {
+/// An action with no confirm, written as soon as its key is pressed, with [`expected`]'s value.
+pub fn at_once(e: &Extra, p: &Pane, expect: Option<String>) -> Exit {
     let t = Target {
         pane: p.id.clone(),
-        expect: e.expect.map(|f| f(p)),
+        expect,
         yes: None,
     };
     exit_for(e.verb, &[t])
@@ -4272,10 +4287,23 @@ pub fn at_once(e: &Extra, p: &Pane) -> Exit {
 /// #2880: a confirm's question as its read on a thread gives it ([`Extra::confirm`]).
 pub type Asked = Result<Option<ConfirmAsk>, String>;
 
-/// #2880: runs `job`, a confirm's reads, on a thread of its own and sends what it gives, with
-/// `seq`, on `tx`. A read that never ends holds its thread alone.
-pub fn read_on_thread(seq: u64, job: impl FnOnce() -> Asked + Send + 'static, tx: Sender<(u64, Asked)>) {
+/// #2986: what a row's read gives: its question, with its `.expect` value ([`expected`]) read
+/// before it, so the yes is for the claude the question is about. A header's question holds each
+/// pane's value in its targets, so it gives none here.
+pub type RowRead = Result<(Option<String>, Option<ConfirmAsk>), String>;
+
+/// #2986: [`Extra::reads`]'s job for `e` on `p`.
+pub fn row_read(e: &Extra, p: &Pane) -> RowRead {
+    let expect = expected(e, p)?;
+    Ok((expect, (e.confirm)(p)?))
+}
+
+/// #2880: runs `job`, a confirm's reads, on a thread of its own, in one
+/// [`ReadPass`](crate::data::ReadPass), and sends what it gives, with `seq`, on `tx`. A read that
+/// never ends holds its thread alone.
+pub fn read_on_thread(seq: u64, job: impl FnOnce() -> RowRead + Send + 'static, tx: Sender<(u64, RowRead)>) {
     std::thread::spawn(move || {
+        let _pass = crate::data::ReadPass::begin();
         let _ = tx.send((seq, job()));
     });
 }
@@ -4297,10 +4325,16 @@ pub enum Landed {
 /// waits on that read. An answer that asks nothing sends the action only while `under`, the pane
 /// the selected row holds now, is still the confirm's, as rows can move between the press and the
 /// answer. `Err` closes it with the refusal as the note.
-pub fn land(c: &mut Option<Confirm>, seq: u64, got: Asked, under: Option<&str>) -> Landed {
+pub fn land(c: &mut Option<Confirm>, seq: u64, got: RowRead, under: Option<&str>) -> Landed {
     let Some(o) = c.as_mut().filter(|o| o.reading.as_ref().is_some_and(|r| r.seq == seq)) else {
         return Landed::Dropped;
     };
+    let got = got.map(|(expect, ask)| {
+        if expect.is_some() {
+            o.targets.iter_mut().for_each(|t| t.expect.clone_from(&expect));
+        }
+        ask
+    });
     let done = match got {
         Ok(Some(ask)) => {
             (o.ask, o.reading) = (ask.text, None);
@@ -5273,7 +5307,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let mut confirm: Option<Confirm> = None;
     // #2880: the answers to confirms' reads, the last read's number, whether a read runs, and
     // whether CHECKING has been drawn for the open one
-    let (read_tx, read_rx) = mpsc::channel::<(u64, Asked)>();
+    let (read_tx, read_rx) = mpsc::channel::<(u64, RowRead)>();
     let (mut read_seq, mut read_runs, mut checking_drawn) = (0u64, false, false);
     let area = |s: ratatui::layout::Size| Rect::new(0, 0, s.width, s.height);
 
@@ -5708,7 +5742,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 (read_runs, checking_drawn) = (true, false);
                 confirm = Some(Confirm::header_reading(e, s, read_seq, Instant::now()));
                 let (s, opener) = (s.clone(), active.clone());
-                read_on_thread(read_seq, move || head(&s, ps, &opener), read_tx.clone());
+                read_on_thread(read_seq, move || head(&s, ps, &opener).map(|ask| (None, ask)), read_tx.clone());
                 continue;
             }
             (Act::Ask | Act::Review | Act::Panel | Act::Info | Act::Extra(_), None) => {}
@@ -5724,10 +5758,6 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     note = Some(Note::timed(msg, SHORT_NOTE, Instant::now()));
                     continue;
                 }
-                if let Some(msg) = refused(e, p) {
-                    note = Some(Note::failed(msg, Instant::now()));
-                    continue;
-                }
                 if e.reads {
                     // #2880: one read at a time, so a folder that gives no answer holds one thread
                     if read_runs {
@@ -5741,14 +5771,21 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     read_seq += 1;
                     (read_runs, checking_drawn) = (true, false);
                     confirm = Some(Confirm::reading(e, p, read_seq, Instant::now()));
-                    let (ask_of, p) = (e.confirm, p.clone());
-                    read_on_thread(read_seq, move || ask_of(&p), read_tx.clone());
+                    let p = p.clone();
+                    read_on_thread(read_seq, move || row_read(e, &p), read_tx.clone());
                     continue;
                 }
-                match Confirm::open(e, p) {
+                let value = match expected(e, p) {
+                    Ok(value) => value,
+                    Err(msg) => {
+                        note = Some(Note::failed(msg, Instant::now()));
+                        continue;
+                    }
+                };
+                match Confirm::open(e, p, value.clone()) {
                     Ok(Some(c)) => confirm = Some(c),
                     Ok(None) => {
-                        let x = at_once(e, p);
+                        let x = at_once(e, p, value);
                         (action_line, expect, yes) = (Some(x.line), x.expect, x.yes);
                         break;
                     }

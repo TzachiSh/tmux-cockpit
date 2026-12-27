@@ -97,6 +97,10 @@ unread_why() {                # <1 or 2>
     esac
 }
 
+# The most bytes read of a restart's .expect and .yes: EXPECT_MAX in tui/src/panel/action.rs, the most
+# the board writes, to change with this.
+EXPECT_MAX=2048
+
 # #2671: whether $1 names a claude as the board writes one: its pane's process id, /, a session id
 # in lowercase hex, 8-4-4-4-12, /, and the claude's process id, : and its start time,
 # or nothing where the process tree names no claude (#2986).
@@ -577,7 +581,7 @@ while :; do
             for t in "${tgs[@]}"; do lbls+=("$(label_ask "$t")"); done
             wants=()
             if [ -f "$f.expect" ] && [ ! -L "$f.expect" ]; then
-                read -ra wants <<< "$(head -c 1024 -- "$f.expect" 2>/dev/null | head -n 1)"
+                read -ra wants <<< "$(head -c "$EXPECT_MAX" -- "$f.expect" 2>/dev/null | head -n 1)"
             fi
             wantbad=
             [ "${#wants[@]}" = "$n" ] || wantbad=1
@@ -585,7 +589,7 @@ while :; do
             ywd=() yesbad=
             if [ -e "$f.yes" ] || [ -L "$f.yes" ]; then
                 ywords=
-                [ -L "$f.yes" ] || ywords=$(head -c 1024 -- "$f.yes" 2>/dev/null | head -n 1)
+                [ -L "$f.yes" ] || ywords=$(head -c "$EXPECT_MAX" -- "$f.yes" 2>/dev/null | head -n 1)
                 # a .yes is written only when some target has a yes
                 [ -n "${ywords//[; ]/}" ] || yesbad=1
                 semis=${ywords//[!;]/}
