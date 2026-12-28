@@ -16,7 +16,7 @@ Run it in one tool-shell call. Each call is a new shell, so `$$` differs and
 ```sh
 d=$(mktemp -d); t=$(mktemp -d)
 h="HOME=$d XDG_CONFIG_HOME=$d/config XDG_STATE_HOME=$d/state XDG_CACHE_HOME=$d/cache XDG_DATA_HOME=$d/data"
-T() { env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR $h TMUX_TMPDIR="$t" tmux -L probe$$ "$@"; }
+T() { env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR -u CLAUDE_CONFIG_DIR $h TMUX_TMPDIR="$t" tmux -L probe$$ "$@"; }
 T -f /dev/null new-session -d -c "$d" "env $h <command>"
 if [ "$(T display -p '#{HOME}')" = "$d" ]; then
     # ... the probe
@@ -28,7 +28,8 @@ T kill-server; rm -r "$d" "$t"
 
 - **The unsets.** With `TMUX` set, a bare `tmux` talks to the live server.
   With `TMUX_COCKPIT_DIR` set, a server whose plugin load stops early keeps
-  the live plugin's folder, and the probe then runs the live scripts.
+  the live plugin's folder, and the probe then runs the live scripts. A set
+  `CLAUDE_CONFIG_DIR` wins over the scratch `HOME`, and names real files.
 - **`TMUX_TMPDIR`.** After the unset, a bare `tmux` still uses
   `/tmp/tmux-<uid>/default`, the live server's socket. An existing empty
   folder of your own gives it no server to find.
