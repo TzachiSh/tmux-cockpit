@@ -573,12 +573,16 @@ fn elsewhere(panes: &[LayoutPane], id: &str, pane: &str) -> Option<String> {
 
 /// #1725, #2671: respawn-pane's arguments that restart `pane` with `line` in its place: `-k` ends
 /// what the pane runs, and `line` runs in `folder` (`#` doubled, as tmux reads `-c` as a format).
-/// The pane keeps its id.
+/// The pane keeps its id. The same call then marks the new process on the pane
+/// ([`STARTED`](data::STARTED), #3070), so a late hook of the claude it ended writes nothing there:
+/// twice with -q, as [`data::twice_q`] does, and a cut value is empty, which matches no process.
 pub(crate) fn respawn_args(pane: &str, folder: &str, line: &str) -> Vec<String> {
     let at = crate::branch::fesc(folder);
-    ["respawn-pane", "-k", "-t", pane, "-c", at.as_str(), line]
-        .map(String::from)
-        .to_vec()
+    let mark = [";", "set-option", "-pqF", "-t", pane, data::STARTED, "#{pane_pid}"];
+    let mut args = vec!["respawn-pane", "-k", "-t", pane, "-c", at.as_str(), line];
+    args.extend(mark);
+    args.extend(mark);
+    args.into_iter().map(String::from).collect()
 }
 
 /// What a pane runs to start the program `words` in `folder` (#1796): `/bin/sh` enters the

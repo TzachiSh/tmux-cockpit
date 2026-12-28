@@ -26,7 +26,8 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Claude Code's config dir for the variables `cfg`, CLAUDE_CONFIG_DIR, and `home`, HOME: `cfg`
@@ -823,19 +824,85 @@ pub(crate) fn twice_q<'a>(pane: &'a str, sets: &[(&'a str, Option<&'a str>)]) ->
 /// [`TMUX_WAIT`], else [`WriteError::Refused`] with tmux's own words ([`tmux_said`]), or
 /// `COCKPIT_READONLY is set` under that guard.
 pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, WriteError> {
-    tmux_write_in(args, Stdio::null())
+    write_by(args, || tmux_owned(args))
 }
 
-/// [`tmux_write_said`] with a stdin of its own.
+/// [`tmux_write_said`] with a stdin of its own. No hook makes one, so it has no [`tmux_owned`] test.
 fn tmux_write_in(args: &[&str], input: Stdio) -> Result<String, WriteError> {
+    let argv = tmux_argv();
+    write_by(args, || said_unless(refuses(&argv), &argv, args, input))
+}
+
+/// The write `args` made by `call`, unless `COCKPIT_READONLY` is set.
+fn write_by(args: &[&str], call: impl FnOnce() -> Result<String, TmuxError>) -> Result<String, WriteError> {
     if readonly() {
         return Err(WriteError::Refused("COCKPIT_READONLY is set".into()));
     }
-    let argv = tmux_argv();
-    said_unless(refuses(&argv), &argv, args, input).map_err(|e| match e {
+    call().map_err(|e| match e {
         TmuxError::NoAnswer => WriteError::Late(call_word(args).to_string()),
         e => WriteError::Refused(e.to_string()),
     })
+}
+
+/// #3070: the option that holds the process a restart or an account switch started in the pane
+/// ([`crate::resume::respawn_args`]).
+pub(crate) const STARTED: &str = "@cockpit_started";
+
+/// #3070: the pane this process's writes speak for, with [`replaced_test`], once [`speaks_for`] set it.
+static SPEAKS: OnceLock<(String, String)> = OnceLock::new();
+
+/// #3070: set once tmux refused a write of this process by that test.
+static REPLACED: AtomicBool = AtomicBool::new(false);
+
+/// #3070: from here on each tmux write of this process speaks for the claude above it in `pane`,
+/// and lands only while cockpit has put no other in its place ([`tmux_owned`]). A walk of the
+/// parents that cannot read a process sets no test, so the writes go as they are.
+pub(crate) fn speaks_for(pane: &str) {
+    if let Some(up) = parents_by("self", |pid, name| proc_bytes(pid, name, CMDLINE_MAX)) {
+        let _ = SPEAKS.set((pane.to_string(), replaced_test(pane, &up)));
+    }
+}
+
+/// The test of this process's writes, for a script that makes its own ([`speaks_for`]).
+pub(crate) fn spoken_test() -> Option<&'static str> {
+    SPEAKS.get().map(|(_, test)| test.as_str())
+}
+
+/// Whether tmux refused a write of this process, as its claude is no longer the pane's (#3070).
+pub(crate) fn replaced() -> bool {
+    REPLACED.load(Ordering::Relaxed)
+}
+
+/// #3070: an option's name as a tmux format. It reads `refused`, which names no option, when
+/// [`STARTED`] on `pane` is the pane's process now and that process is none of `up`, the writer's
+/// parents: a restart put it there after the writer's claude. Else it reads `@none`, which nobody
+/// sets. With no mark, an older process's mark, or no such pane, it reads `@none` too.
+fn replaced_test(pane: &str, up: &[String]) -> String {
+    format!(
+        "#{{?#{{&&:#{{&&:#{{==:#{{pane_id}},{pane}}},#{{==:#{{{STARTED}}},#{{pane_pid}}}}}},#{{?#{{m/r:^({})$,#{{pane_pid}}}},0,1}}}},refused,@none}}",
+        up.join("|")
+    )
+}
+
+/// `args` in one tmux call, behind this process's test when it has one ([`speaks_for`]). The test
+/// is an unset of the option it names, first in the call and without `-q`: tmux fails on `refused`
+/// and drops the rest of the call (cmd-queue.c, `cmdq_remove_group`). A name that tmux's format time
+/// limit cut is empty, which is no refusal: the call goes again, and the last of [`READ_TRIES`]
+/// goes without the test. A name cut later in the call reads the same, and is sent again too.
+pub(crate) fn tmux_owned(args: &[&str]) -> Result<String, TmuxError> {
+    let Some((pane, test)) = SPEAKS.get() else { return tmux_said(args) };
+    let call = [&["set-option", "-gu", "-t", pane, test, ";"], args].concat();
+    for n in 1..READ_TRIES {
+        match tmux_said(&call) {
+            Err(TmuxError::Failed(said)) if said.starts_with("ambiguous option:") => cut_line("claude test", Some(pane), n),
+            Err(TmuxError::Failed(said)) if said == "invalid option: refused" => {
+                REPLACED.store(true, Ordering::Relaxed);
+                return Err(TmuxError::Failed(said));
+            }
+            r => return r,
+        }
+    }
+    tmux_said(args)
 }
 
 /// #3012: `text` into a tmux buffer, and to the clipboard of `client`'s terminal, whatever
@@ -4005,19 +4072,34 @@ pub(crate) fn acts(l: Launch) -> Result<bool, String> {
     }
 }
 
+/// The parent of process `pid` by the /proc files `read` gives, or none at pid 0 or 1.
+fn parent_by(pid: &str, read: impl Fn(&str, &str) -> Option<Vec<u8>>) -> Result<Option<String>, String> {
+    let stat = read(pid, "stat").ok_or_else(|| format!("cannot read the parent of process {pid}"))?;
+    let stat = String::from_utf8_lossy(&stat);
+    let p = agents::stat_field(&stat, 1)
+        .filter(|p| agents::all_digits(p))
+        .ok_or_else(|| format!("cannot read the parent of process {pid}"))?;
+    Ok((p != "0" && p != "1").then(|| p.to_string()))
+}
+
+/// Each parent of process `me` up to pid 1, 64 at most, or none when one cannot be read (#3070).
+fn parents_by(me: &str, read: impl Fn(&str, &str) -> Option<Vec<u8>>) -> Option<Vec<String>> {
+    let mut up: Vec<String> = Vec::new();
+    while up.len() < 64 {
+        let Some(p) = parent_by(up.last().map_or(me, String::as_str), &read).ok()? else {
+            break;
+        };
+        up.push(p);
+    }
+    Some(up)
+}
+
 /// [`launch`] over the /proc files `read` gives, by pid and name. A walk ends with no claude at
 /// pid 0 or 1, and is bounded, since a parent chain read across a reused pid could loop. A stat,
 /// comm or environment it cannot read on its way is an answer of its own, never "no claude". An
 /// environment as long as the cap may be cut, so it counts as unread.
 fn launch_by(me: &str, read: impl Fn(&str, &str) -> Option<Vec<u8>>) -> Launch {
-    let parent = |pid: &str| -> Result<Option<String>, String> {
-        let stat = read(pid, "stat").ok_or_else(|| format!("cannot read the parent of process {pid}"))?;
-        let stat = String::from_utf8_lossy(&stat);
-        let p = agents::stat_field(&stat, 1)
-            .filter(|p| agents::all_digits(p))
-            .ok_or_else(|| format!("cannot read the parent of process {pid}"))?;
-        Ok((p != "0" && p != "1").then(|| p.to_string()))
-    };
+    let parent = |pid: &str| parent_by(pid, &read);
     let above = |from: &str, is: fn(&str) -> bool| -> Result<Option<String>, String> {
         let mut pid = from.to_string();
         for _ in 0..64 {

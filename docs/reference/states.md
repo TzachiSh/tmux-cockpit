@@ -1525,9 +1525,8 @@ that can receive, when no pane has the name, which an old name is too, when two 
 pane publishes no session or one that another pane runs too, and when no Claude runs there now. A Claude
 that left with `/exit` runs there no more, whoever named the pane, and one started again by hand or by an
 account switch is not there for a moment, so the refusal says to try again. While R restarts it, the name still
-means its session (`@cockpit_restarted`). When the `SessionEnd` of the claude before a restart runs after
-the next one's start, it takes off the mark the next one wrote: a send by name is then refused until the next prompt in
-that pane, with nothing stored, and the id still works. A message stored then, or for the id of a session
+means its session (`@cockpit_restarted`). A `SessionEnd` of the claude before a restart that comes late
+changes nothing on the pane (`@cockpit_started`, #3070). A message stored then, or for the id of a session
 that ended, waits, and the session is told of it when it is resumed (below). The summary is one line of UTF-8, a final newline allowed, not
 empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph separator
 (U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for

@@ -101,7 +101,7 @@ impl Plugin for ReviewGate {
         let name = std::cell::OnceCell::new();
         let label = || name.get_or_init(|| named(pane)).clone();
         let drained = armed.out.is_none().then(|| {
-            let ask = |a: &[&str]| crate::data::tmux_said(a);
+            let ask = |a: &[&str]| crate::data::tmux_owned(a);
             drain(
                 pane,
                 &read.queued,
