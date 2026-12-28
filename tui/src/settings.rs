@@ -7,6 +7,8 @@
 use crate::panel::request::Effort;
 use std::fmt::{self, Display};
 
+mod saved;
+
 /// When a changed value counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum When {
@@ -365,6 +367,31 @@ struct Found {
     wrong: String,
     right: String,
 }
+/// The key `v` names, spelled as tmux binds it: `\\;` is how tmux.conf writes the key `;`.
+fn key_of(s: &Setting, v: &str) -> String {
+    let k = if v.is_empty() { s.default } else { v };
+    k.strip_suffix("\\;").map_or(k.to_string(), |k| format!("{k};"))
+}
+
+/// What is wrong with `v` as a value of `s`, and whether it stops every hook. None when its reader takes
+/// it. `refuses` asks tmux about a key, and `pool` the accounts.
+fn refused(s: &Setting, v: &str, refuses: &impl Fn(&str) -> bool, pool: &impl Fn(&str) -> Option<String>) -> Option<(bool, String)> {
+    let is = |then: &str| format!("is {:?}, so {then}", safe(v));
+    let default = format!("it counts as {}", s.default);
+    match s.allowed {
+        Allowed::Key => {
+            let k = key_of(s, v);
+            (k != "off" && k != s.default && refuses(&k)).then(|| (false, is("no key opens it")))
+        }
+        _ if v.is_empty() => None,
+        Allowed::Words(words) => (!words.contains(&v)).then(|| (false, is(&default))),
+        Allowed::Rule(_, takes, then) => {
+            let what = if then.is_empty() { default.as_str() } else { then };
+            (!takes(v)).then(|| (what == NO_HOOK, is(what)))
+        }
+        Allowed::Accounts => pool(v).map(|why| (false, format!("is refused, so no account is switched: {why}"))),
+    }
+}
 
 /// What is wrong in `set`, every global option with its value. `refuses` is whether tmux knows no key of that
 /// name, and `pool` why the accounts of a `@cockpit_pool` cannot be used.
@@ -381,38 +408,20 @@ fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn
     };
     // prefix b, the branch popup, has no option
     let mut keys = vec![("cockpit's branch popup", "b".to_string())];
-    for s in ALL {
+    for s in &ALL {
         let v = now(s.option);
-        let is = |then: &str| format!("is {:?}, so {then}", safe(v));
-        let default = format!("it counts as {}", s.default);
-        let use_ = || format!("use {}", s.allowed);
-        match s.allowed {
-            Allowed::Key => {
-                // `\\;` is how tmux.conf writes the key ;
-                let k = if v.is_empty() { s.default } else { v };
-                let k = k.strip_suffix("\\;").map_or(k.to_string(), |k| format!("{k};"));
-                if k != "off" && k != s.default && refuses(&k) {
-                    add(false, s.option, is("no key opens it"), use_());
-                } else if k != "off" {
-                    if let Some((other, _)) = keys.iter().find(|(_, held)| *held == k) {
-                        let wrong = format!("is on {k:?}, as {other} is, so only one of them works");
-                        add(false, s.option, wrong, "give one of them another key".into());
-                    }
-                    keys.push((s.option, k));
-                }
+        if let Some((fails, wrong)) = refused(s, v, &refuses, &pool) {
+            add(fails, s.option, wrong, format!("use {}", s.allowed));
+        } else if matches!(s.allowed, Allowed::Key) {
+            let k = key_of(s, v);
+            if k == "off" {
+                continue;
             }
-            _ if v.is_empty() => {}
-            Allowed::Words(words) if !words.contains(&v) => add(false, s.option, is(&default), use_()),
-            Allowed::Rule(_, takes, then) if !takes(v) => {
-                let then = if then.is_empty() { default.as_str() } else { then };
-                add(then == NO_HOOK, s.option, is(then), use_());
+            if let Some((other, _)) = keys.iter().find(|(_, held)| *held == k) {
+                let wrong = format!("is on {k:?}, as {other} is, so only one of them works");
+                add(false, s.option, wrong, "give one of them another key".into());
             }
-            Allowed::Accounts => {
-                if let Some(why) = pool(v) {
-                    add(false, s.option, format!("is refused, so no account is switched: {why}"), use_());
-                }
-            }
-            _ => {}
+            keys.push((s.option, k));
         }
     }
     // each load writes both, so another list in its place was set by hand
@@ -440,20 +449,26 @@ fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn
     found
 }
 
+/// Whether tmux knows no such key.
+fn tmux_refuses(k: &str) -> bool {
+    let k = crate::branch::semi_esc(k.into());
+    // a key with nothing on it is `unknown key`, and tmux knows it
+    crate::data::tmux_said(&["list-keys", "-T", "prefix", &k]).is_err_and(|e| e.to_string().contains("invalid key"))
+}
+
+/// Why `v` names no accounts of this computer.
+fn no_pool(v: &str) -> Option<String> {
+    crate::data::accounts::pool(v, &crate::data::accounts::listed()).err()
+}
+
 /// `cockpit-tui settings check`'s lines: `warn` or `fail`, the option, what is wrong and what to do, split by tabs.
 fn check() -> Result<String, String> {
     let set = crate::data::every_global()?;
-    let refuses = |k: &str| {
-        let k = crate::branch::semi_esc(k.into());
-        // with no such key it says so. A key with nothing on it is `unknown key`, and tmux knows it
-        crate::data::tmux_said(&["list-keys", "-T", "prefix", &k]).is_err_and(|e| e.to_string().contains("invalid key"))
-    };
-    let pool = |v: &str| crate::data::accounts::pool(v, &crate::data::accounts::listed()).err();
     let line = |f: Found| {
         let level = if f.fails { "fail" } else { "warn" };
         format!("{level}\t{}\t{}\t{}\n", f.option, f.wrong, f.right)
     };
-    Ok(wrong(&set, refuses, pool).into_iter().map(line).collect())
+    Ok(wrong(&set, tmux_refuses, no_pool).into_iter().map(line).collect())
 }
 
 /// `cockpit-tui settings`: 0 with the table on stdout. `settings check`: 0 with a line for each wrong value, two
@@ -469,8 +484,9 @@ pub fn main(args: &[String]) -> i32 {
                 .map_err(|why| why.replace(&options.join(", "), "settings"))
         }
         [word] if word == "check" => check(),
+        [word] if word == "load" => saved::load(),
         _ => {
-            crate::out::err_line("cockpit-tui: settings takes no argument, or check");
+            crate::out::err_line("cockpit-tui: settings takes no argument, check or load");
             return 2;
         }
     };

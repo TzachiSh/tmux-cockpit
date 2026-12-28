@@ -9,6 +9,29 @@ the plugin switches. The account options are on [accounts.md](../accounts.md).
 Set these before the plugin's `run-shell` line, like every other cockpit option. `cockpit-tui settings`
 lists every setting with its value now, its default and what it allows ([cli.md](cli.md#cockpit-tui-verbs)).
 
+### Saved settings
+
+A value in `$XDG_CONFIG_HOME/tmux-cockpit/settings.json`, else under `~/.config`, comes back after a tmux
+restart and wins over `tmux.conf` (#3129). Every tmux server of yours reads the same file:
+
+```json
+{"schema": 1, "set": {"@cockpit_panel_key": "g"}}
+```
+
+- Each load of the plugin reads it before any option, so a change in the file counts after `prefix R`. A line
+  below `run-shell` in `tmux.conf` still wins.
+- Take a value out, and the next load gives the option what `tmux.conf` had, or its default. Two limits: a line
+  deleted from `tmux.conf` is known until tmux restarts, and when `tmux.conf` gets the very value that is
+  saved, the older one comes back until the next `prefix R`.
+- A value that `cockpit-tui settings check` would call wrong, a name that is no setting, and the two download
+  settings are left out. The load names them, and the others count.
+- Nothing in the file counts, and the load says why, when it is no JSON, has a newer schema, is a link, belongs to
+  another user or can be written by others (`chmod 600`). The options stay as they are, and cockpit never
+  overwrites it.
+- With `cockpit-tui` missing, or silent for 2 seconds, `tmux.conf` counts and the load says so.
+
+### All options
+
 | option | default | does |
 |--------|---------|------|
 | `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
