@@ -1165,7 +1165,7 @@ impl App {
     /// then keeps it for longer.
     pub fn key_at(&mut self, k: KeyEvent, now: u64) {
         let enter = k.code == KeyCode::Enter;
-        if enter && !self.wait.takes_enter(now) {
+        if (enter || self.calls(k)) && !self.wait.takes_enter(now) {
             return;
         }
         if self.quit {
@@ -1179,6 +1179,17 @@ impl App {
             self.shuts(now);
         } else if into.is_some() && into == self.types() {
             self.typed();
+        }
+    }
+
+    /// Whether `k` is a letter or a digit that starts a call on the screen it is on. Held down, it
+    /// must not answer the next screen too, so it waits as Enter does.
+    fn calls(&self, k: KeyEvent) -> bool {
+        match self.view {
+            View::Question { .. } => matches!(k.code, KeyCode::Char('1'..='4' | 'g')),
+            View::ExplainAsk { .. } => matches!(k.code, KeyCode::Char('1'..='5')),
+            View::Error { .. } => k.code == KeyCode::Char('r'),
+            _ => false,
         }
     }
 

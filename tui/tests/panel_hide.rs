@@ -194,6 +194,23 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     let flow = a.run.as_ref().map(|r| r.flow.clone());
     let (draft, out) = ("find it".to_string(), OutType::Prompt);
     assert_eq!((&a.view, flow), (&View::Busy, Some(Flow::Write { draft, out })));
+    // a digit on a question and r on an error start a call too, so one still held is not taken
+    let mut held_then_new = |reply: Result<String, Fail>, k: char, at: u64| {
+        a.frame(at);
+        a.reply(reply);
+        a.frame(at + 10);
+        let shown = a.view.clone();
+        for held in [at + 20, at + 700, at + 1400] {
+            a.wait.no_input(held - 1, false);
+            a.key_at(KeyEvent::from(KeyCode::Char(k)), held);
+            assert_eq!(a.view, shown, "a held {k} starts no call");
+        }
+        a.wait.no_input(at + 2200, false);
+        a.key_at(KeyEvent::from(KeyCode::Char(k)), at + 2201);
+        assert_eq!(a.view, View::Busy, "a new {k} does");
+    };
+    held_then_new(Ok("<question>Where?</question><option>src</option>".into()), '1', 20_000);
+    held_then_new(Err(Fail::Timeout), 'r', 30_000);
     a.reply(Ok("<prompt>Find it.</prompt>".into()));
     assert!(matches!(a.view, View::Result { .. }) && !a.picked(), "{:?}", a.view);
 }

@@ -50,6 +50,8 @@ file and the answer to a private temp file for the paste.
   again", a new call, and "Edit it here", which puts the text in Compose. No
   screen of the panel takes an `Enter` until 0.75 seconds have passed without one,
   so one pressed while you waited, or held down, starts no call and answers nothing.
+  The same goes for the keys that start a call by themselves: a digit or `g` on a
+  question, a digit on Explain's questions, and `r` on an error.
   That holds for a screen a letter or a digit opened too. Text typed into a box ends
   the wait, so its own `Enter` works at once. A panel that `Enter`
   or a tap closes stays that long too, so a second `Enter` never lands in the pane.
