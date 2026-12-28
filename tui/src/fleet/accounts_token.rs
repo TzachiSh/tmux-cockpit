@@ -196,12 +196,13 @@ pub(crate) fn kept(path: &Path) -> Result<String, String> {
     }
 }
 
-/// `cockpit-tui accounts kept <file>` (#2334): [`kept`] of `file` on one line of stdout, the
-/// sig with exit 0 or why with exit 1. agent-state's token-kept runs it for the account mod. A line
+/// `cockpit-tui accounts kept <file> [<name>]` (#2334): [`kept`] of `file` on one line of stdout, the
+/// sig with exit 0 or why with exit 1. With a name, a space and `login`, the word for that account's
+/// login, follow the sig (#3088). agent-state's token-kept runs it for the account mod. A line
 /// that cannot be printed is said on stderr, with exit 1 and nothing on stdout the mod can take.
-pub(crate) fn kept_main(file: &str) -> i32 {
+pub(crate) fn kept_main(file: &str, login: Option<&str>) -> i32 {
     let (line, rc) = match kept(Path::new(file)) {
-        Ok(sig) => (sig, 0),
+        Ok(sig) => (login.map_or(sig.clone(), |l| format!("{sig} {l}")), 0),
         Err(why) => (why, 1),
     };
     let mut so = std::io::stdout().lock();

@@ -341,7 +341,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["login", dir] => return accounts_login(dir, None, &managed),
         ["login", dir, mark] => return accounts_login(dir, Some(*mark), &managed),
         ["token", name] => accounts_token::capture(name),
-        ["kept", file] => return accounts_token::kept_main(file),
+        ["kept", file] => return accounts_token::kept_main(file, None),
+        ["kept", file, name] => return accounts_token::kept_main(file, Some(&login_mark(name))),
         ["closed", name, word, org] => accounts_closed(name, word, org),
         ["whose", name, org] => match accounts_whose(name, org) {
             Ok(None) => return 0,
@@ -355,7 +356,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> [<name>] | closed <name> <seconds>|unknown <org>|- | whose <name> <org>|- | claude [%N]]",
             );
             return 2;
         }
@@ -573,6 +574,16 @@ fn accounts_whose(name: &str, org: &str) -> Result<Option<String>, String> {
         true => format!("it belongs to another organization than {name}'s login"),
         false => format!("it belongs to the organization of {}, not to {name}'s", of.join(" and ")),
     }))
+}
+
+/// The word for the login in account `name`'s folder ([`Login::mark`](crate::data::accounts::Login::mark)),
+/// or `-` when it holds none or cannot be read, which [`accounts_whose`] says when it is asked.
+fn login_mark(name: &str) -> String {
+    let login = crate::data::accounts::read().and_then(|found| {
+        let (dir, _) = account_run(&found, name)?;
+        crate::data::accounts::login_at(name, dir)
+    });
+    login.ok().flatten().map_or_else(|| "-".into(), |l| l.mark())
 }
 
 /// Where `listed`'s readings are kept, the state folder's `tmux-cockpit/`, or why there is none:

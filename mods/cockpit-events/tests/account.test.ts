@@ -116,19 +116,20 @@ function world($: Engine, on: On, w: World = {}) {
     }
     // the draft mark's verb, which the session start runs (draft.js, #2673): not the account mod's
     if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'account-mod' && args[2] === 'draft') return RUN
-    if (cmd?.endsWith('/../../scripts/agent-state') && args[0] === 'account-mod' && args[2] === 'token') {
-      asked.push(args.slice(2))
-      return w.wrong === undefined ? RUN : { ...RUN, exitCode: 6, stdout: `${w.wrong}\n` }
-    }
     if (cmd?.endsWith('/../../scripts/agent-state')) {
+      const token = args[0] === 'account-mod' && args[2] === 'token'
+      if (token) asked.push(args.slice(2))
       if (w.state === 'throw') throw new Error('spawn EACCES')
-      told.push(args)
+      // token writes the pane's mark itself, on or refused with why (#3088)
+      if (token) told.push(['account-mod', pane, ...(w.wrong ? ['refused', args[3]!, w.wrong] : ['on', args[3]!])])
+      else told.push(args)
       pids.push(init?.env?.CLAUDE_PID)
       const failed = { ...RUN, exitCode: 1, stderr: 'no server running on maskme\nmore\n' }
       if (w.state === 'hang') return w.gate!.then(() => failed)
       if (w.state === 'fail') return failed
       if (w.state === 'unsure') return { ...RUN, exitCode: 4, stderr: `${UNSURE}\nmore\n` }
       if (w.state === 'nested') return { ...RUN, exitCode: 3, stderr: `${NESTED_SAID}\n` }
+      if (token && w.wrong) return { ...RUN, exitCode: 6, stdout: `${w.wrong}\n` }
       return RUN
     }
     throw new Error(`no such command here: ${cmd}`)
@@ -594,9 +595,9 @@ test('a mark failing on two words of one pane is said once per word, and a write
       `cockpit: the account mod's ${word} mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text: line('refused'), to: 'transcript' },
-      { text: line('on'), to: 'transcript' },
+      { text: line('token'), to: 'transcript' },
       { text: line('refused'), to: 'debug' },
-      { text: line('on'), to: 'transcript' },
+      { text: line('token'), to: 'transcript' },
     ])
     expect(w.told).toEqual([
       w.mark('loaded'),
@@ -629,13 +630,13 @@ test('a refusal whose why redact rejects is denied and marked with a fixed why',
     expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
   })
 
-test('an on mark whose agent-state cannot be run is said on the transcript, and the request stands',
+test('a token mark whose agent-state cannot be run is said on the transcript, and the request stands',
   async ($, on) => {
     const w = world($, on, { state: 'throw', keep: KEPT })
     expect(await w.ask()).toEqual({ status: 200 })
     const why = 'agent-state account-mod was refused, did not start or timed out'
     const loaded = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
-    const text = `cockpit: the account mod's on mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
+    const text = `cockpit: the account mod's token mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
       { text: loaded, to: 'debug' },
       { text, to: 'transcript' },
@@ -666,7 +667,7 @@ test('a model request goes out on the billed token',
       { authorization: `Bearer ${TOKEN}`, 'anthropic-beta': 'b1,b2' },
     ])
     expect(w.told).toEqual([w.mark('loaded'), w.mark('on', '2')])
-    expect(w.kept).toEqual([['token-kept', FILE], ['token-kept', FILE]])
+    expect(w.kept).toEqual([['token-kept', FILE, '2'], ['token-kept', FILE]])
   })
 
 // accounts kept's why is the refusal as it came: its cases are the board's (accounts_token.rs's
@@ -697,7 +698,7 @@ test('a board older than the plugin refuses the request, and the deny names make
     const why = `${unchecked}: ${STALE}`
     expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
     expect(w.sent).toEqual([])
-    expect(w.kept).toEqual([['token-kept', FILE]])
+    expect(w.kept).toEqual([['token-kept', FILE, '2']])
     expect(w.told).toEqual([w.mark('loaded'), w.mark('refused', '2', why)])
   })
 
@@ -756,10 +757,11 @@ test('a bill that names no account is refused, and nothing is sent', async ($, o
 
 // The headers are a stand-in's: no real 429 has been seen. Their names are the docs' (account.js, LIMIT).
 const plan = { 'anthropic-ratelimit-unified-representative-claim': 'five_hour' }
+const ORG_HEADER = 'anthropic-organization-id'
 const ORG = '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b60'
 const limits: [string, number, Record<string, string>, string[]][] = [
   ['a plan limit closes the account until its retry-after', 429, { ...plan, 'retry-after': '7200' }, ['closed', '2', '7200', '-']],
-  ['a plan limit with no retry-after closes it for an unknown time', 429, { ...plan, 'anthropic-organization-id': ORG }, ['closed', '2', 'unknown', ORG]],
+  ['a plan limit with no retry-after closes it for an unknown time', 429, { ...plan, [ORG_HEADER]: ORG }, ['closed', '2', 'unknown', ORG]],
   ['a retry-after that is no number is unknown', 429, { ...plan, 'retry-after': '1; touch ran' }, ['closed', '2', 'unknown', '-']],
   ['a short throttle closes nothing', 429, { 'retry-after': '7' }, []],
 ]
@@ -768,7 +770,9 @@ for (const [name, status, headers, closed] of limits) {
     const w = world($, on, { keep: KEPT })
     w.answers.push({ status, headers })
     expect(await w.ask()).toEqual({ status })
-    expect(w.told).toEqual([w.mark('loaded'), ...(closed.length ? [w.mark(...closed)] : []), w.mark('on', '2')])
+    // on comes first off an answer that names an organization, as the ask writes it (#3088)
+    const marks = [...(closed.length ? [w.mark(...closed)] : []), w.mark('on', '2')]
+    expect(w.told).toEqual([w.mark('loaded'), ...(ORG_HEADER in headers ? marks.reverse() : marks)])
   })
 }
 
@@ -779,7 +783,7 @@ for (const store of [undefined, 'set'] as const) {
       // a file of its own, as the mod keeps a refused one for as long as it is loaded
       const keep = { exitCode: 0, stdout: `${SIG_OK}${store ?? 'get'}\n` }
       const w = world($, on, { keep, wrong: why, store })
-      w.answers.push({ status: 200, headers: { 'anthropic-organization-id': ORG } })
+      w.answers.push({ status: 200, headers: { [ORG_HEADER]: ORG } })
       expect(await w.ask()).toEqual({ status: 200 })
       expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
       expect(w.sent).toHaveLength(1)
@@ -788,13 +792,27 @@ for (const store of [undefined, 'set'] as const) {
     })
 }
 
-test('a token whose account is right, or cannot be compared, is asked about once and stays (#3088)',
+test('a token whose account is right is asked about once, and again after a new login (#3088)',
   async ($, on) => {
-    const w = world($, on, { keep: KEPT })
+    const kept = (login: string) => ({ exitCode: 0, stdout: `${SIG_OK}again ${login}\n` })
+    const why = "it belongs to another organization than 2's login"
+    const w = world($, on, { keep: kept('aa') })
+    const org = { [ORG_HEADER]: ORG }
+    w.answers.push(...Array.from({ length: 5 }, () => ({ status: 200, headers: org })))
+    expect(await Promise.all([w.ask(), w.ask()])).toEqual([{ status: 200 }, { status: 200 }])
     expect(await w.ask()).toEqual({ status: 200 })
+    expect(w.asked).toEqual([['token', '2', ORG]])
+    // the account's folder is logged in to another account: this answer finds it
+    w.w.keep = kept('bb')
+    w.w.wrong = why
     expect(await w.ask()).toEqual({ status: 200 })
-    expect(w.asked).toEqual([['token', '2', '-']])
-    expect(w.told).toEqual([w.mark('loaded'), w.mark('on', '2')])
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
+    // and back to the token's own, with the token as it was
+    w.w.keep = kept('cc')
+    w.w.wrong = undefined
+    expect(await w.ask()).toEqual({ status: 200 })
+    expect(w.asked).toHaveLength(3)
+    expect(w.told).toEqual([w.mark('loaded'), w.mark('on', '2'), w.mark('refused', '2', why), w.mark('on', '2')])
   })
 
 test('a 401 whose mark the store cannot keep says so, and the next prompt goes out again',

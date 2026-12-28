@@ -287,8 +287,9 @@ account-auto|account-auto-all)
 # closed is no option: a plan's limit was answered on the account's token, and cockpit-tui's accounts
 # closed keeps it for every pane, in a file beside the account's reading (#3089). A verb that fails
 # says why and exits 2.
-# token is no option either: an answer on the account's token named an organization, and cockpit-tui's
-# accounts whose says on stdout why the token is another account's, with exit 6 (#3088).
+# token is for an answer on the account's token that named an organization: cockpit-tui's accounts
+# whose decides whose the token is. It writes on, or refused with why, and then says why on stdout
+# too and exits 6 (#3088).
 # Before any word writes, the board is checked, as #1899 asks of a script that runs a verb, and
 # then cockpit-tui's launch gate is asked (#2797). A claude -p that a turn's Bash runs inherits
 # TMUX_PANE and loads the mod too: its words write nothing, say so on stderr and exit 3. A missing
@@ -312,7 +313,7 @@ account-mod)
         6:closed) am_opt=- am_val=$5
             case $5 in unknown) ;; ''|*[!0-9]*) am_acct= ;; esac
             case $6 in -) ;; ''|-*|*[!A-Za-z0-9-]*) am_acct= ;; esac ;;
-        5:token) am_opt=-
+        5:token) am_opt=@cockpit_bill_said am_val="on $am_acct"
             case $5 in -) ;; ''|-*|*[!A-Za-z0-9-]*) am_acct= ;; esac ;;
         4:draft) am_opt=@cockpit_draft am_val=$4
             case $4 in 0|1|-) ;; *) am_opt= ;; esac ;;
@@ -358,20 +359,22 @@ account-mod)
         printf 'agent-state account-mod: %s, so closed was not written\n' "$REPLY" >&2
         exit 2
     fi
-    # token writes no mark either (#3088): 6 and why, when the token is another account's.
+    # token writes the pane's mark too, on or refused, so an answer waits for one call (#3088). A
+    # token that could not be checked is on, and exits 2.
     # The log that gets its answer is named here, as Claude Code's processes have none.
+    am_end=0
     if [ "$3" = token ]; then
         # shellcheck source=lib/xdg.sh
         . "${d%/*}/lib/xdg.sh" && tui_log && export COCKPIT_LOG="$REPLY"
         am_out=$("$COCKPIT_TUI_BIN" accounts whose "$am_acct" "$5" 2>&1 < /dev/null)
         am_rc=$?
         case $am_rc in
-            0) exit 0 ;;
-            6) printf '%s\n' "$am_out"; exit 6 ;;
+            0) ;;
+            6) am_end=6 am_val="refused $am_acct $am_out"; printf '%s\n' "$am_out" ;;
+            *) am_end=2
+               tui_failed "$am_rc" "accounts whose" "$am_out"
+               printf 'agent-state account-mod: %s, so the token was not checked\n' "$REPLY" >&2 ;;
         esac
-        tui_failed "$am_rc" "accounts whose" "$am_out"
-        printf 'agent-state account-mod: %s, so the token was not checked\n' "$REPLY" >&2
-        exit 2
     fi
     # loaded, and draft's 0 and 1 (#2673), name the claude they were written for.
     if [ "$am_val" = loaded ] || { [ "$3" = draft ] && [ "$am_val" != - ]; }; then
@@ -456,8 +459,8 @@ account-mod)
         printf "agent-state account-mod: %s's%s did not take held's write, so held did not land\n" "$pane" "$am_left" >&2
         exit 1
     fi
-    tmux set-option -p -t "$pane" "$am_opt" "$am_val"
-    exit
+    tmux set-option -p -t "$pane" "$am_opt" "$am_val" || [ "$am_end" != 0 ] || am_end=1
+    exit "$am_end"
     ;;
 dir)
     # shellcheck source=lib/tui.sh
@@ -477,10 +480,10 @@ dir)
     [ -z "$err" ] || printf '%s\n' "$err" >&2
     exit "$rc"
     ;;
-# token-kept <file>: cockpit-tui's accounts kept for the cockpit-events mod's account module
+# token-kept <file> [<account>]: cockpit-tui's accounts kept for the cockpit-events mod's account module
 # (mods/cockpit-events/hooks/account.js, #2334), which runs it before and after it reads a token
 # file. The verb's stdout and exit are handed on: 0 and the file's sig, or 1 and why the file is
-# refused, one line. The board is checked first, as #1899 asks of a script that runs a verb: one
+# refused, one line. With an account a word for its login follows the sig (#3088). The board is checked first, as #1899 asks of a script that runs a verb: one
 # tui_state refuses runs none, and stale_fix's line goes to stderr with exit 3. So does an answer
 # tui_stale reads as a board older than the plugin, one with no kept, and any other exit of the
 # verb, with its first stderr line. The mod refuses the request on any exit but 0 and 1.
@@ -494,7 +497,7 @@ token-kept)
     fi
     # stdout goes straight on through fd 3, and stderr alone is read.
     exec 3>&1
-    err=$("$COCKPIT_TUI_BIN" accounts kept "${2:-}" 2>&1 >&3)
+    err=$("$COCKPIT_TUI_BIN" accounts kept "${2:-}" ${3:+"$3"} 2>&1 >&3)
     rc=$?
     exec 3>&-
     if tui_stale "$rc" /dev/stdin <<< "$err"; then

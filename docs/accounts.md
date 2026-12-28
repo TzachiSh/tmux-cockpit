@@ -394,9 +394,11 @@ in to. The first answer on a token names its organization, and cockpit compares 
 account's folder (#3088). When they differ, that answer still reaches you, as it is paid for, and nothing
 more goes on the token: the next request is refused with `it belongs to the organization of <account>, not
 to <name>'s`, or `it belongs to another organization than <name>'s login` when cockpit knows no account in
-it. Sign the browser in to the right account and run `cockpit-tui accounts token <name>` again. Two
+it. Sign the browser in to the right account and run `cockpit-tui accounts token <name>` again. If the
+login in the folder is the wrong one, log it in to the right account: the token is then asked about
+again, at the first answer after the new login. Two
 accounts of one organization read as the same. The compare needs a UUID on both sides, and Anthropic's
-docs do not show the form of the one in the answer. So each claude's first answer on a token leaves one
+docs do not show the form of the one in the answer. So each claude's first answer on a token, or after a new login, leaves one
 line in `tmux-cockpit/tui.log` under the state folder, `accounts: <name>'s token and its login's
 organization: ` and then `the same`, `different` or `not comparable`. The last one means that this check
 catches no wrong token.
@@ -414,7 +416,7 @@ organization than the login in the folder, the token is another account's: its l
 One that cannot be compared closes the account all the same. A limit on one model closes the whole account for that time. You can still start a claude
 under it from the picker. A 429 without that header is a short throttle, which closes nothing.
 Claude Code gets every such answer unchanged, and a mark that cannot be kept is said once on the
-transcript. An answer of 403 goes on unchanged too, and refuses no token: Anthropic's API also
+transcript. An answer of 403 goes on unchanged too, and refuses no token by itself: Anthropic's API also
 answers one for [a conversation begun in another
 organization](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#another-organization-403).
 

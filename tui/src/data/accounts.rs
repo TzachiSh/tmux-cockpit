@@ -694,7 +694,7 @@ pub(crate) fn account_config(home: &Path, name: &str, dir: &Path) -> PathBuf {
 
 /// #1817: the login a global config names: its `oauthAccount`'s `emailAddress`, and its
 /// `organizationUuid` when that is a string.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Hash)]
 pub(crate) struct Login {
     pub(crate) email: String,
     pub(crate) org: Option<String>,
@@ -706,6 +706,15 @@ impl Login {
     /// side, is not, as one email can hold a login in each organization.
     pub(crate) fn same(&self, other: &Login) -> bool {
         self.email == other.email && self.org.is_some() && self.org == other.org
+    }
+
+    /// #3088: a word that changes when the login does, and holds nothing of it. Another build of
+    /// the board may give another word for the same login, which only asks once more.
+    pub(crate) fn mark(&self) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        self.hash(&mut h);
+        format!("{:016x}", h.finish())
     }
 }
 

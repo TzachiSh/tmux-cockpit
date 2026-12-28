@@ -509,11 +509,12 @@ For a billed request it drops `authorization` and `x-api-key`, sets
 `authorization: Bearer <token>` and keeps every other header. It first runs the
 checks whose refusals docs/accounts.md lists, and sends nothing when one fails. It
 reads the token file between two runs of `agent-state token-kept`, which runs
-`cockpit-tui accounts kept` on the file and its folder, links not followed. The
+`cockpit-tui accounts kept` on the file and its folder, links not followed. The first run names the
+account too, and gets a word for its login after the sig. The
 rule is `refusal` in tui/src/fleet/accounts_token.rs alone, which `accounts switch`
 asks too before it bills a pane. A file whose sig from `accounts kept` differs
 after the read from before it is refused. Any answer of `agent-state token-kept`
-but an exit 0 with one line that starts `file|`, the sig, or an exit 1 with one line, the why,
+but an exit 0 with one line that starts `file|`, or an exit 1 with one line, the why,
 refuses the request with `the token file could not be checked` and why (`kept` in
 mods/cockpit-events/hooks/account.js).
 
@@ -539,11 +540,14 @@ says a plan limit was answered on the token (`limited`, #3089), and which organi
 `anthropic-organization-id` header names. It writes no option:
 `cockpit-tui accounts closed` keeps it in `accounts/<account>.closed`
 ([reference/states.md](reference/states.md)), as it holds for every pane.
-`token <account> <org>|-` asks whose the token is, once for each organization its answers name while the
-claude runs (`foreign`, #3088). `cockpit-tui accounts whose` decides it, and writes it in the log. An
-exit of 6 with why on stdout is another account's token: the mod marks the file refused as after a 401,
-under the same key, and keeps that in its memory too, for a store that cannot. Any other failure
-refuses nothing, and the next answer asks again.
+`token <account> <org>|-` asks whose the token is (`foreign`, #3088), and writes `on` or `refused` in
+`@cockpit_bill_said` itself, so an answer waits for one call. `cockpit-tui accounts whose` decides it,
+and writes it in the log. An exit of 6 with why on stdout is another account's token. The mod marks it
+refused in the store, and in its memory for a store that cannot, under the file's key and the word for
+the account's login that `token-kept` gives with it. It asks once for each organization, file and login
+while the claude runs, and answers that come together share one ask. So a new login asks again, and a
+refusal ends with the login it was made for. Any other failure refuses nothing, and the next answer
+asks again.
 
 Before any word writes, `account-mod` asks cockpit-tui's launch gate, the rule
 the hooks ask (`hook launch`, #1992, #2797). A claude -p that a turn's Bash
