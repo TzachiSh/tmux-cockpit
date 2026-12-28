@@ -5650,7 +5650,7 @@ is "and an Enter fixes the first one alone" "errors,g,Auto" \
     "$(sst show -gqv @cockpit_trace),$(sst show -gqv @cockpit_panl_key),$(sst show -gqv @cockpit_switch)"
 # another client takes a setting out of its group while its words are open: they stay about that setting
 sst set -g @cockpit_panel_effort high
-sleep 1; sso send-keys Tab Enter; sleep 1
+sso send-keys Home; sleep 1; sso send-keys Tab Enter; sleep 1
 sso send-keys Down Down Down Right; until_cap "$SSO" o '*▾ Changed by you*Panel effort*'
 sso send-keys Down Down; until_cap "$SSO" o '*▎*Panel effort*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▎ high*'
