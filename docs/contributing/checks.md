@@ -257,6 +257,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
+| a session has its pane's name | `Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name waits for the generated title, and it is no title of the pane` | tests/run.sh |
 | each claude has a name | `a claude that gave no name or description is asked at each prompt and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays` | tests/run.sh |
 | each claude has a name, and cockpit's own is taken for nobody's | `cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a name is told to drop its number only when no pane of its project has that word` | tests/run.sh |
 | each claude has a name, by the tool | `the name tool runs cockpit-msg name for its own claude, and a refusal names why` | mods/cockpit-events/tests/name.test.ts |
@@ -276,5 +277,6 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
 | settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
 | settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, and a broken file changes nothing (#3129)` | tests/run.sh |
+| settings | `the menu's Settings row opens every setting, and typing finds one (#3130)` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race) | `install.sh --hooks merges additively` | tests/run.sh |

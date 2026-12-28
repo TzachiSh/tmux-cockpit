@@ -72,9 +72,7 @@ fi
 # shellcheck source=lib/review-diff.sh
 . "${d%/*}/lib/review-diff.sh" || exit 1
 
-# The popup closes when this script exits, taking any error with it.
-pause() { printf '\n[any key]'; read -rsn1; }
-fail()  { printf '%s\n' "$*" >&2; pause; exit 1; }
+fail() { printf '%s\n' "$*" >&2; any_key; exit 1; }
 
 DIR="${1:-}"
 # A popup's $PWD is the session's start dir, and a bare display-message picks
@@ -159,7 +157,7 @@ fi
 case "$rc" in
     0) ;;
     1) exit 0 ;;
-    *) pause; exit 1 ;;
+    *) any_key; exit 1 ;;
 esac
 if [ -n "$pick" ]; then
     stale_fix

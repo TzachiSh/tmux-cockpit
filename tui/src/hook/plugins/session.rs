@@ -117,17 +117,20 @@ impl Plugin for Session {
             _ => None,
         };
         let (named, held) = (session::named(&seen, &had), session::held(&seen, &had));
-        // #3112: only the pane's own claude is asked or filled in for, and no claude -p
+        // #3112: only the pane's own claude is asked, filled in for or given a title (#3151), and no claude -p
         let missing = matches!(named, Named::No | Named::Cockpits) || held != Desc::Given;
+        let ours = matches!(ev.body, Body::SessionStart(_) | Body::UserPromptSubmit(_)) || missing;
         let me = seen
             .claude
             .clone()
             .unwrap_or_else(|| Some(had.pid.clone()))
-            .filter(|m| missing && !m.is_empty());
+            .filter(|m| ours && !m.is_empty());
         let me = me.filter(|m| {
             cx.claude_pid.is_some_and(|p| !crate::name::prints(p))
                 && session::claude_of(cx.claude_pid, &crate::data::agents::proc_root(), &had).as_ref() == Some(m)
         });
+        let retitle = me.as_ref().and_then(|_| session::retitle(ev, &seen, &had));
+        let me = me.filter(|_| missing);
         let (mut remind, mut fill) = (None, None);
         match &ev.body {
             Body::UserPromptSubmit(_) if me.is_some() => remind = Some(crate::msg::Reminder { named, moved: None }),
@@ -146,11 +149,14 @@ impl Plugin for Session {
             files: linked.into_iter().collect(),
             tmux: session::calls(pane, &seen, &had, full, &folder),
             note,
-            // the reminder's write, once the line is out, and the fill's
-            calls: u32::from(remind.as_ref().is_some_and(|r| r.moved.is_some())) + fill.as_ref().map_or(0, Fill::calls),
+            // the reminder's and the title's writes, once the line is out, and the fill's
+            calls: u32::from(remind.as_ref().is_some_and(|r| r.moved.is_some()))
+                + fill.as_ref().map_or(0, Fill::calls)
+                + u32::from(retitle.is_some()),
             unnamed: !had.role.is_empty() && matches!(session::named(&seen, &had), Named::No),
             remind,
             fill,
+            retitle,
             ..Effects::default()
         })
     }
