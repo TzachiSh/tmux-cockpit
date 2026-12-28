@@ -48,49 +48,74 @@ pub fn first_model(v: &str) -> Option<usize> {
 #[derive(Clone, Copy)]
 pub struct Kind {
     pub out: OutType,
-    /// Its row in the list Tab opens.
+    /// Its row in the list of kinds.
     pub name: &'static str,
     pub note: &'static str,
     /// What comes after "Write".
     pub what: &'static str,
+    /// The button that writes it.
+    pub verb: &'static str,
 }
 
-const fn kind(out: OutType, name: &'static str, note: &'static str, what: &'static str) -> Kind {
-    Kind { out, name, note, what }
+const fn kind(out: OutType, name: &'static str, note: &'static str, what: &'static str, verb: &'static str) -> Kind {
+    Kind {
+        out,
+        name,
+        note,
+        what,
+        verb,
+    }
 }
 
 pub const KINDS: [Kind; 7] = [
-    kind(OutType::Prompt, "A prompt for Claude", "a task for Claude Code", "a prompt"),
+    kind(
+        OutType::Prompt,
+        "A prompt for Claude",
+        "a task for Claude Code",
+        "a prompt",
+        "Write prompt",
+    ),
     kind(
         OutType::Command,
         "A shell command",
         "one command to run in a terminal",
         "a shell command",
+        "Write command",
     ),
     kind(
         OutType::Steps,
         "Commands in steps",
         "several commands, one at a time",
         "commands in steps",
+        "Write steps",
     ),
     kind(
         OutType::Text,
         "A message",
         "text for a person: a reply, a note, an answer",
         "a message",
+        "Write message",
     ),
     kind(
         OutType::Format,
         "A config or data file",
         "JSON, YAML, a script and the like",
         "a file",
+        "Write file",
     ),
-    kind(OutType::Hint, "A short answer", "a few lines for you to read", "a short answer"),
+    kind(
+        OutType::Hint,
+        "A short answer",
+        "a few lines for you to read",
+        "a short answer",
+        "Write answer",
+    ),
     kind(
         OutType::Auto,
         "Let Claude pick",
         "the kind that fits your words and this screen",
         "anything",
+        "Write it",
     ),
 ];
 
@@ -313,7 +338,7 @@ pub enum View {
     Entry {
         scroll: usize,
     },
-    /// ^B from Compose (#365 child 5): the prompt basket's refs, one a row
+    /// More's "File references" (#365 child 5): the prompt basket's refs, one a row
     Basket {
         sel: usize,
     },
@@ -478,6 +503,24 @@ pub enum Do {
     Place,
     /// Makes the picked words a place.
     Pick,
+    /// Writes a text from the words in the box.
+    Write,
+    /// Fixes their spelling.
+    Fix,
+    /// Puts them in the pane.
+    AsIs,
+    /// Whether a write may read the pane's folder first.
+    Explore,
+    /// On to the list of kinds.
+    Kind,
+    /// Takes the next model.
+    Model,
+    /// On to the prompt basket.
+    Refs,
+    /// Tablet mode on or off.
+    Touch,
+    /// The settings, over the panel.
+    Settings,
 }
 
 const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
@@ -515,9 +558,9 @@ pub struct App {
     pub out: OutType,
     /// The model the panel starts on, from `@cockpit_panel_model`, as an index of [`MODELS`].
     pub model: usize,
-    /// The one picked over it with `^N`, which alone is kept with the work: the option stands otherwise.
+    /// The one picked over it in More, which alone is kept with the work: the option stands otherwise.
     pub picked: Option<usize>,
-    /// ^R on Compose: a write may read the pane's folder first (#416). Kept
+    /// More's "Read the project files first": a write may read the pane's folder first (#416). Kept
     /// for the panel's life and across a hide, never on a file of its own.
     pub explore: bool,
     /// The pane, as captured when the panel opened, runs where its folder is:
@@ -541,6 +584,8 @@ pub struct App {
     /// The screen's secrets, its window's name included, counted by the
     /// envelope's own call: Home's count.
     pub screen_hidden: usize,
+    /// The last key was the end of a pasted line ([`App::key_at`]).
+    lines: bool,
     /// The last call's envelope's count, split by where each secret was (#964).
     sent: SentHidden,
     /// The call's limit, from [`Call`] at launch; zero until a call goes out.
@@ -558,7 +603,9 @@ pub struct App {
     /// The watch on the pane this panel is for, which takes [`App::sign`]; None with no tmux.
     pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
-    unhid: Option<std::path::PathBuf>,
+    unhid: Vec<PathBuf>,
+    /// The last key or tap asked for the settings popup.
+    popped: bool,
     /// Set with an action taken from Steps: what `<action>.state` carries.
     pub resume: Option<Resume>,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
@@ -697,6 +744,7 @@ impl App {
             req: None,
             started: None,
             screen_hidden,
+            lines: false,
             sent: SentHidden::default(),
             timeout: Duration::ZERO,
             busy_back: None,
@@ -726,7 +774,8 @@ impl App {
             templates: super::template::dir(),
             reopened: false,
             closed: false,
-            unhid: None,
+            unhid: vec![],
+            popped: false,
             watch: None,
             quit: false,
             last_step: None,
@@ -800,7 +849,7 @@ impl App {
     /// the text's line count, then the box's lines, at most five. A shell in front, none named, or
     /// a multi-line text the program may run line by line ([`line_hazard`]) makes y
     /// ask twice.
-    pub fn refused_file(&mut self, back: &Path, last: &str, now: u64) {
+    pub fn refused_file(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
         let pane = self.pane.clone();
         match super::action::read_hidden(back, &pane, now) {
             Ok(h) => {
@@ -811,8 +860,13 @@ impl App {
                 let f = back.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
                 self.say(Level::Warn, format!("the draft could not come back, c still copies it: {e}"));
+                // the one that was kept beside the send, as text
+                self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
             }
         }
+        // both are held here now
+        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
+        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
         let (head, why) = last.split_once('\n').unwrap_or((last, ""));
         let mut head = head.split('\t');
         let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
@@ -885,7 +939,7 @@ impl App {
         match super::action::read_hidden(state, &pane, now) {
             Ok(h) => {
                 self.unhide_in(h, was.as_deref());
-                self.unhid = Some(state.into());
+                self.unhid.push(state.into());
             }
             Err(e) => {
                 let f = state.display();
@@ -905,12 +959,10 @@ impl App {
         }
     }
 
-    /// #3008: the state [`App::unhide_file`] read goes, once [`keep_set`](super::action::keep_set)
+    /// #3008: the state [`App::unhide_file`] read goes, as does the draft a refused send left, once [`keep_set`](super::action::keep_set)
     /// holds what it brought back.
     pub fn unhid_held(&mut self) {
-        if let Some(f) = self.unhid.take() {
-            drop_state(&f);
-        }
+        self.unhid.drain(..).for_each(|f| drop_state(&f));
     }
 
     /// Back where it was, `was` being the work folder the panel was hidden on, as
@@ -1015,13 +1067,20 @@ impl App {
     }
 
     pub fn write_route(&self) -> Route {
-        route(
-            &Flow::Write {
-                draft: self.draft.clone(),
-                out: self.out,
-            },
-            self.chosen(),
-        )
+        route(&self.write_flow(), self.chosen())
+    }
+
+    fn write_flow(&self) -> Flow {
+        Flow::Write {
+            draft: self.draft.clone(),
+            out: self.out,
+        }
+    }
+
+    /// The kind that a write makes now.
+    fn kind(&self) -> Kind {
+        let all = self.kinds();
+        all.into_iter().find(|x| x.out == self.out).unwrap_or(all[0])
     }
 
     /// The multi-line hazard of pasting `text` into this pane, if any.
@@ -1163,8 +1222,20 @@ impl App {
 
     /// A key at `now`, the loop's clock. A panel that is closing takes only Esc and ^C, and an Enter
     /// then keeps it for longer.
-    pub fn key_at(&mut self, k: KeyEvent, now: u64) {
+    ///
+    /// `near`: other keys came with it, closer than a person types ([`super::view::Pace`]). An Enter
+    /// is then a line's end of a paste that the terminal did not mark, so it presses nothing. The line it
+    /// makes starts the wait again, so an Enter that is still held after it does not press either.
+    pub fn key_at(&mut self, k: KeyEvent, now: u64, near: bool) {
         let enter = k.code == KeyCode::Enter;
+        let lines = std::mem::take(&mut self.lines);
+        if enter && near && !self.quit && self.types().is_some() {
+            if lines || self.wait.over() {
+                self.paste("\n");
+                self.lines = true;
+            }
+            return self.wait.start(now);
+        }
         if enter && !self.wait.takes_enter(now) {
             return;
         }
@@ -1205,17 +1276,44 @@ impl App {
         if k.code != KeyCode::Esc && !ctrl_c {
             return;
         }
-        if self.action.take().is_none() {
+        if self.action.is_none() {
             return self.wait.end();
         }
-        (self.quit, self.resume, self.sent_basket) = (false, None, None);
-        // the Enter that sent the text may still be held
-        self.wait.start(now);
+        self.stays(now);
         self.say(Level::Info, "stopped: nothing went to the pane");
     }
 
-    /// After an Enter or a tap at `now` that may have closed the panel.
+    /// The action is not done, and the view it came from stays.
+    fn stays(&mut self, now: u64) {
+        (self.quit, self.action, self.resume, self.sent_basket) = (false, None, None, None);
+        // the Enter that sent the text may still be held
+        self.wait.start(now);
+    }
+
+    /// Hands the action of a panel that leaves to cockpit-panel, true once it has it. When a file
+    /// can't be written the panel stays, so its text and the draft in Compose are lost with neither.
+    pub fn hands_over(&mut self, to: Option<&Path>, now: u64) -> bool {
+        let done = match to {
+            Some(f) => super::action::hand_over(self, f).map_err(|e| e.to_string()),
+            None => Err("COCKPIT_ACTION is unset".into()),
+        };
+        if let Err(why) = &done {
+            self.stays(now);
+            self.say(
+                Level::Warn,
+                format!("nothing went to the pane, as its files could not be written: {why}"),
+            );
+        }
+        done.is_ok()
+    }
+
+    /// After an Enter or a tap at `now` that may have closed the panel, or opened a popup over it.
     fn shuts(&mut self, now: u64) {
+        if std::mem::take(&mut self.popped) {
+            // one that is held, or tapped twice, opens one popup
+            self.wait.start(now);
+            self.wait.guard_taps(now);
+        }
         if self.quit {
             self.wait.start(now);
             if self.action.is_some() {
@@ -1628,7 +1726,10 @@ impl App {
             return;
         }
         let dropped = match &mut self.view {
-            View::Compose => put(&mut self.draft, &mut self.cur, &pasted(s, true)),
+            View::Compose => {
+                self.lit = 0;
+                put(&mut self.draft, &mut self.cur, &pasted(s, true))
+            }
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
             View::Fill | View::Change | View::Name => match self.boxes_mut() {
                 Some(b) => b.typed(|text, cur| put(text, cur, &pasted(s, false))),
@@ -1697,11 +1798,16 @@ impl App {
 
     /// What the panel says of itself on its pane's border and the board's row (#3062, `@cockpit_panel`).
     pub fn sign(&self) -> &'static str {
-        match &self.view {
+        // More says what the screen it is for says
+        let mut view = &self.view;
+        while let View::More { back, .. } = view {
+            view = back;
+        }
+        match view {
             _ if self.req.is_some() || self.building.is_some() => "running",
             View::Error { .. } => "error",
             View::Question { .. } => "asks",
-            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::More { .. } | View::Reuse { .. } => "done",
+            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::Reuse { .. } => "done",
             View::Change | View::Name | View::Taken { .. } | View::Delete { .. } | View::Words { .. } => "done",
             _ => "open",
         }
@@ -1859,22 +1965,24 @@ impl App {
                 self.look_ahead();
                 self.view = View::ExplainAsk { sel: 0 };
             }
-            // under the tablet floor the flip would strand the user on the card
-            Tile::Mode if !self.tablet && self.size.is_some_and(|(w, h)| w < TABLET_MIN_W || h < TABLET_MIN_H) => {
-                self.say(
-                    Level::Warn,
-                    format!("the window is too small for tablet mode ({TABLET_MIN_W}x{TABLET_MIN_H})"),
-                );
-            }
-            Tile::Mode => {
-                self.tablet = !self.tablet;
-                let m = if self.tablet { "tablet" } else { "pc" };
-                self.say(Level::Info, format!("{m} mode until the panel closes"));
-            }
+            Tile::Mode => self.flip_mode(),
             Tile::History => self.open_history(),
             Tile::Templates => self.open_shelf(None),
             Tile::Close => self.exit(),
         }
+    }
+
+    fn flip_mode(&mut self) {
+        // under the tablet floor the flip would strand the user on the card
+        if !self.tablet && self.size.is_some_and(|(w, h)| w < TABLET_MIN_W || h < TABLET_MIN_H) {
+            return self.say(
+                Level::Warn,
+                format!("the window is too small for tablet mode ({TABLET_MIN_W}x{TABLET_MIN_H})"),
+            );
+        }
+        self.tablet = !self.tablet;
+        let m = if self.tablet { "tablet" } else { "pc" };
+        self.say(Level::Info, format!("{m} mode until the panel closes"));
     }
 
     /// The confirm on screen is a basket send's, which `s` sends and `i`, `y`
@@ -1883,7 +1991,7 @@ impl App {
         self.basket_body.is_some() && matches!(self.view, View::Confirm { .. })
     }
 
-    /// ^T with refs in the basket (#365 child 5): the draft and its refs as the
+    /// "Put my words in as they are" with refs in the basket (#365 child 5): the draft and its refs as the
     /// pane's agent reads them (owner's D4), always through a confirm that shows
     /// that exact text, even into a program that brackets its paste.
     fn send_basket(&mut self) {
@@ -1898,7 +2006,7 @@ impl App {
         }
     }
 
-    /// ^B's list: ↑↓ move, d or Del removes the ref, D empties the basket, esc
+    /// The list of refs: ↑↓ move, d or Del removes the ref, D empties the basket, esc
     /// is back to Compose. Each change is written to the pane's basket first.
     fn basket_key(&mut self, k: KeyEvent, sel: usize) {
         let n = self.basket.len();
@@ -2725,31 +2833,17 @@ impl App {
         self.note = None;
         match k.code {
             KeyCode::Esc => self.view = self.compose_back.take().unwrap_or(View::Home { sel: 0 }),
-            KeyCode::Char('s') if ctrl => self.write(),
-            KeyCode::F(2) => self.write(),
-            KeyCode::Char('f') if ctrl => self.fix(),
-            KeyCode::Char('t') if ctrl => {
-                if self.draft.trim().is_empty() {
-                    self.say(Level::Warn, "nothing to insert yet");
-                } else if !self.basket.is_empty() {
-                    self.send_basket();
-                } else {
-                    self.insert(self.draft.clone(), View::Compose);
-                }
-            }
-            KeyCode::Char('b') if ctrl => self.view = View::Basket { sel: 0 },
-            KeyCode::Char('n') if ctrl => self.picked = Some((self.picked.unwrap_or(self.model) + 1) % MODELS.len()),
-            KeyCode::Char('r') if ctrl => self.toggle_explore(),
+            // an Enter with Alt or Shift is a new line, as Ctrl+J is
+            KeyCode::Enter if k.modifiers.is_empty() => self.row_key(k.code, View::Compose),
+            KeyCode::Tab | KeyCode::BackTab => self.row_key(k.code, View::Compose),
+            KeyCode::Left | KeyCode::Right if self.lit > 0 => self.row_key(k.code, View::Compose),
             // by row as drawn, so the box's width as `render` wraps it; before a frame, unwrapped
             KeyCode::Up | KeyCode::Down => {
                 let w = self.size.map_or(usize::MAX, |(w, _)| usize::from(w));
                 self.cur = super::view::vertical(&self.draft, self.cur, w, k.code == KeyCode::Up);
             }
-            KeyCode::Tab => {
-                let sel = self.kinds().iter().position(|x| x.out == self.out).unwrap_or(0);
-                self.view = View::Kinds { sel };
-            }
             _ => {
+                self.lit = 0;
                 let n = edit(&mut self.draft, &mut self.cur, k, ctrl, true);
                 self.cap_note(n)
             }
@@ -2789,24 +2883,29 @@ impl App {
         self.on_claude() && out.is_some_and(|o| !matches!(o, OutType::Prompt | OutType::Auto))
     }
 
-    /// What the run's call sends, `own` the person's part of it, and costs, for the button that starts it.
-    fn costs(&self, own: &str, model: &str) -> String {
-        let Some(flow) = self.run.as_ref().map(|r| &r.flow) else {
-            return String::new();
-        };
+    /// What the run's next call sends and costs, as [`App::costs_of`] says it.
+    fn costs(&self, own: &str, model: &str) -> (String, String) {
+        let run = self.run.as_ref();
+        run.map(|r| self.costs_of(&r.flow, &r.turns, own, model)).unwrap_or_default()
+    }
+
+    /// What a call for `flow` after `turns` sends, `own` the person's part of it, and costs, for the
+    /// button that starts it: whole, and in few words.
+    fn costs_of(&self, flow: &Flow, turns: &[Turn], own: &str, model: &str) -> (String, String) {
+        let mut few = vec!["words"];
         let mut sent = vec![own.to_string()];
         if flow.sends_screen() {
             let n = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
             let (lines, hidden) = (n(self.screen_lines(), "line"), n(self.screen_hidden, "secret"));
             sent.push(format!("this pane's screen ({lines}, {hidden} hidden)"));
+            few.push("screen");
         }
-        if flow.sends_repo() && self.cap.repo.try_get().is_some_and(|r| !r.is_empty()) {
+        // git may still be reading it, and the call waits for it
+        if flow.sends_repo() && self.cap.repo.try_get().is_none_or(|r| !r.is_empty()) {
             sent.push("the git state".into());
+            few.push("git state");
         }
-        let old = self
-            .run
-            .as_ref()
-            .map_or(0, |r| r.turns.iter().filter(|t| t.text.starts_with(CHANGE)).count());
+        let old = turns.iter().filter(|t| t.text.starts_with(CHANGE)).count();
         match old {
             0 => {}
             1 => sent.push("the text before your change".into()),
@@ -2814,6 +2913,7 @@ impl App {
         }
         let refs = self.write_refs(flow);
         if !refs.is_empty() {
+            few.push("file references");
             let mut names: Vec<_> = refs.iter().take(3).map(|r| crate::pick::clean(&r.text)).collect();
             if refs.len() > 3 {
                 names.push(format!("{} more", refs.len() - 3));
@@ -2831,12 +2931,79 @@ impl App {
         } else {
             ""
         };
-        format!("Sends {what} to {model}.{reads} {}", buttons::COST)
+        let may = if self.explores(flow) { " Reads files." } else { "" };
+        (
+            format!("Sends {what} to {model}.{reads} {}", buttons::COST),
+            format!("Sends {} to {model}.{may} {}", few.join(", "), buttons::COST),
+        )
     }
 
     fn button(&self, act: Do, view: &View) -> Button<Do> {
         let steps = matches!(view, View::Steps { .. });
-        let (name, line) = match act {
+        let (mut few, mut now) = (String::new(), String::new());
+        let mut paid = |(line, short): (String, String)| {
+            few = short;
+            line
+        };
+        let (name, line): (&'static str, String) = match act {
+            Do::Write => {
+                let flow = self.write_flow();
+                (
+                    self.kind().verb,
+                    paid(self.costs_of(&flow, &[], "your words", &self.write_route().model)),
+                )
+            }
+            Do::Fix => {
+                let flow = Flow::Fix { draft: self.draft.clone() };
+                let model = route(&flow, self.chosen()).model;
+                (
+                    "Fix my spelling only",
+                    format!("No new words. {}", paid(self.costs_of(&flow, &[], "your words", &model))),
+                )
+            }
+            Do::AsIs => {
+                let place = if self.on_claude() { "Claude's box" } else { "the pane" };
+                let line = match (self.basket.len(), self.asks_first(&self.draft)) {
+                    (0, None) => format!("No model. They go into {place} and are not sent."),
+                    (0, Some(why)) => format!("No model. Asks first, as {why}."),
+                    (1, _) => "No model. Your file reference goes with them. Shows the text and asks first.".into(),
+                    (n, _) => format!("No model. Your {n} file references go with them. Shows the text and asks first."),
+                };
+                ("Put my words in as they are", line)
+            }
+            Do::Explore => {
+                now = if self.explore { "on" } else { "off" }.into();
+                ("Read the project files first", "Better file names, and a call costs more.".into())
+            }
+            Do::Kind => {
+                let name = self.kind().name;
+                let (first, rest) = name.split_at(1);
+                now = first.to_lowercase() + rest;
+                ("Write something else", "Opens the list. It holds for one text.".into())
+            }
+            Do::Model => {
+                let r = self.write_route();
+                let next = MODELS[(self.picked.unwrap_or(self.model) + 1) % MODELS.len()];
+                now = match self.chosen() {
+                    "auto" => format!("picked for you ({})", r.model),
+                    m => m.to_string(),
+                };
+                let next = if next == "auto" { "the one picked for you" } else { next };
+                let line = match &r.suggest {
+                    Some((m, why)) => format!("{m} may do better: {why}. Enter takes {next}."),
+                    None => format!("Enter takes {next}."),
+                };
+                ("Model", line)
+            }
+            Do::Refs => {
+                now = self.basket.len().to_string();
+                ("File references", "Opens the list, to see them or take one out.".into())
+            }
+            Do::Touch => {
+                now = if self.tablet { "on" } else { "off" }.into();
+                ("Big buttons for touch", "Until this panel closes.".into())
+            }
+            Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
             Do::Put => {
                 let (place, then) = if self.on_claude() {
                     ("Claude's box", "You press Enter there to send it.")
@@ -2855,7 +3022,7 @@ impl App {
                 "Puts the text in the pane and presses Enter. Shows it and asks first.".into(),
             ),
             Do::Copy => ("Copy", "Copies the text. This panel stays open.".into()),
-            Do::Prompt => ("Write it as a prompt", self.costs("your words", &self.write_route().model)),
+            Do::Prompt => ("Write it as a prompt", paid(self.costs("your words", &self.write_route().model))),
             Do::Again if matches!(view, View::Reuse { .. }) => (
                 "Try again",
                 format!(
@@ -2863,10 +3030,13 @@ impl App {
                     self.reuse_model()
                 ),
             ),
-            Do::Again => ("Write it again", self.costs("your words", self.asks())),
+            Do::Again => ("Write it again", paid(self.costs("your words", self.asks()))),
             Do::Change => {
                 let asks = "Asks what should change, then Claude writes the text again.";
-                ("Change it", format!("{asks} {}", self.costs("your words, this text", self.asks())))
+                (
+                    "Change it",
+                    format!("{asks} {}", self.costs("your words, this text", self.asks()).0),
+                )
             }
             Do::Edit => (
                 "Edit it here",
@@ -2989,16 +3159,18 @@ impl App {
                 ("Make it a place", format!("{how} {then}"))
             }
             Do::More => {
-                let names: Vec<_> = self.more(view).iter().map(|b| b.name).collect();
+                let names: Vec<_> = self.more(view).iter().map(|b| b.name.trim_end_matches('.')).collect();
                 ("More", format!("{}.", names.join(", ")))
             }
         };
-        let paid = matches!(act, Do::Prompt | Do::Again | Do::Reuse);
+        let paid = matches!(act, Do::Write | Do::Fix | Do::Prompt | Do::Again | Do::Reuse);
         let opens = act == Do::More;
         Button {
             act,
             name,
+            now,
             line,
+            short: few,
             paid,
             opens,
         }
@@ -3053,14 +3225,29 @@ impl App {
             View::Result { .. } if self.fixed().is_some() => &[Do::Put, Do::Reuse, Do::Delete, Do::More],
             View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
             View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
+            View::Compose => &[Do::Write, Do::More],
             _ => &[],
         };
         row.iter().map(|act| self.button(*act, view)).collect()
     }
 
-    /// What More on `view` holds. Send now is last: a confirm draws its yes where the first ones
+    /// What More on `view` holds. Send now is after the others: a confirm draws its yes where the first ones
     /// are, under the second half of a double tap.
     pub fn more(&self, view: &View) -> Vec<Button<Do>> {
+        if *view == View::Compose {
+            let all = [
+                Do::Fix,
+                Do::AsIs,
+                Do::Explore,
+                Do::Kind,
+                Do::Model,
+                Do::Refs,
+                Do::Touch,
+                Do::Settings,
+            ];
+            let there = all.into_iter().filter(|a| *a != Do::Refs || !self.basket.is_empty());
+            return there.map(|act| self.button(act, view)).collect();
+        }
         let picked = self.picked();
         let all = [
             (!picked).then_some(Do::Copy),
@@ -3069,6 +3256,7 @@ impl App {
             picked.then_some(Do::Change),
             self.run.is_some().then_some(Do::Again),
             (picked || self.fixed().is_some()).then_some(Do::Send),
+            Some(Do::Settings),
         ];
         all.into_iter().flatten().map(|act| self.button(act, view)).collect()
     }
@@ -3092,11 +3280,26 @@ impl App {
     }
 
     fn more_key(&mut self, k: KeyEvent) {
+        self.note = None;
         let act = self.act_lit();
         let View::More { sel, back } = &mut self.view else { return };
         if k.code == KeyCode::Enter
             && let Some(act) = act
         {
+            // a setting changes and More stays
+            match act {
+                Do::Explore => return self.toggle_explore(),
+                Do::Model => return self.picked = Some((self.picked.unwrap_or(self.model) + 1) % MODELS.len()),
+                Do::Touch => return self.flip_mode(),
+                Do::Settings => {
+                    self.popped = true;
+                    if let Err(why) = crate::settings::over_this_pane() {
+                        self.say(Level::Warn, format!("the settings did not open: {why}"));
+                    }
+                    return;
+                }
+                _ => {}
+            }
             let back = (**back).clone();
             return self.act_on(act, back);
         }
@@ -3216,6 +3419,18 @@ impl App {
                 }
             }
             Do::Edit => self.edit_here(text),
+            Do::Write => self.write(),
+            Do::Fix => self.fix(),
+            Do::AsIs if self.draft.trim().is_empty() => self.say(Level::Warn, "type something first"),
+            Do::AsIs if self.basket.is_empty() => self.insert(self.draft.clone(), View::Compose),
+            Do::AsIs => self.send_basket(),
+            Do::Kind => {
+                let sel = self.kinds().iter().position(|x| x.out == self.out).unwrap_or(0);
+                self.view = View::Kinds { sel };
+            }
+            Do::Refs => self.view = View::Basket { sel: 0 },
+            // More does these itself, as it stays open
+            Do::Explore | Do::Model | Do::Touch | Do::Settings => {}
             Do::More => {
                 self.view = View::More {
                     sel: 0,
@@ -3263,7 +3478,7 @@ impl App {
         self.view = View::Kinds { sel };
     }
 
-    /// ^R: explore first on or off. Refused for a window whose folder is not
+    /// Explore first on or off. Refused for a window whose folder is not
     /// the one it shows (#433's rule), or that has none.
     fn toggle_explore(&mut self) {
         if self.explore {
@@ -3347,7 +3562,7 @@ impl App {
 
     /// [`hint`], but for a call with caps of its own: a write's that explores and an ask's are fixed, an
     /// Explain's move only with the effort (#1666), and `@cockpit_panel_timeout` raises none. A write's
-    /// esc leads back to the draft from any view a call starts on, and ^R is there; an
+    /// esc leads back to the draft from any view a call starts on, and More is there; an
     /// Explain has no toggle, so its hint offers r alone. An ask's esc leads back to the question (#3125).
     fn fail_hint(&self, f: &Fail) -> Option<String> {
         let capped = |flow: &&Flow| matches!(flow, Flow::Ask(_)) || self.explores(flow);
@@ -3358,7 +3573,7 @@ impl App {
             return Some(match flow {
                 Flow::Explain => "reading the folder caps each call: r retries".into(),
                 Flow::Ask(_) => "no setting changes a question's limits: r retries, or esc and ask for less at once".into(),
-                _ => "explore caps each call: r retries, or esc back to the draft, where ^R turns it off".into(),
+                _ => "explore caps each call: r retries, or esc back to the draft, where More turns it off".into(),
             });
         }
         let timeout = matches!(f, Fail::Timeout).then_some("r retries; a higher @cockpit_panel_timeout gives the next panel longer");
@@ -3392,10 +3607,7 @@ impl App {
         if self.need_draft() {
             // a write is a run of its own: the thread an ask's `c` kept ends here
             self.compose_back = None;
-            let flow = Flow::Write {
-                draft: self.draft.clone(),
-                out: self.out,
-            };
+            let flow = self.write_flow();
             self.start(flow, vec![], vec![], ROUNDS_WRITE, View::Compose);
         }
     }
@@ -3545,14 +3757,14 @@ impl App {
             return vec![];
         }
         let root = self.explores(flow).then(|| self.explore_dir().ok()).flatten();
-        // named from the pane's cwd, where the agent resolves a ref, as ^T names it; the
+        // named from the pane's cwd, where the agent resolves a ref, as an insert names it; the
         // work folder is only the root a write explores (#1342 amendment 15)
         ref_items(&self.basket, Path::new(&self.cap.path), self.claude, root.as_deref())
     }
 
     /// The basket, for `.basket`, when the text acted on is a written result
     /// that names every ref the write carried: the refs went with it, so
-    /// cockpit-panel clears the basket once the paste lands, as after ^T. A
+    /// cockpit-panel clears the basket once the paste lands, as after an insert. A
     /// result that leaves one out, a step, or a failed or cancelled write
     /// carries none, and the basket stays.
     fn written_basket(&self, back: &View, text: &str) -> Option<String> {
@@ -4588,10 +4800,8 @@ pub(crate) fn edit(text: &mut String, cur: &mut usize, k: KeyEvent, ctrl: bool, 
         KeyCode::Char('w') if ctrl => (word_left(text, c), c),
         // readline's ^U: the whole text before the cursor, not its line
         KeyCode::Char('u') if ctrl => (0, c),
-        KeyCode::Enter if multi => {
-            *cur = c;
-            return put(text, cur, "\n");
-        }
+        KeyCode::Char('j') if ctrl && multi => return put(text, cur, "\n"),
+        KeyCode::Enter if multi => return put(text, cur, "\n"),
         KeyCode::Char(ch) if !ctrl => {
             *cur = c;
             // as a paste, with no direction mark: no insert sends one, and nothing shows it

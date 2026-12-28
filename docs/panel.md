@@ -9,26 +9,40 @@ asking, and the prompt basket.
 The panel asks a text-only `claude -p` about the pane you are in and pastes
 the answer back into it. It is a port of type-panel. Claude runs with
 `--tools ""`, so it sees only the screen text it is sent and can neither edit a
-file nor run a command. The one exception is opt-in: with explore on (`^R`), a
+file nor run a command. The one exception is opt-in: with
+"Read the project files first" on, a
 write may also read files in the pane's repo (or its folder outside a repo) with
 Read, Grep and Glob, and still cannot write. Its reads stop at that folder, the result notes the files it
 read, and what it reads is neither redacted nor trusted: read the result before
 you send it. The panel itself writes its system prompt to a cache
 file and the answer to a private temp file for the paste.
 
-- **Compose**: type rough words. `^S` writes a prompt, command, steps,
-  text or hint from them, `^F` fixes the spelling, `^T` inserts them as
-  typed. The title says what you write: a prompt on a Claude pane, a shell
-  command on a shell. `⇥` lists the other kinds by name. The one you pick
-  holds until its text comes back. On a Claude pane its result says
+- **Compose**: type rough words, and `Enter` writes a prompt, command, steps,
+  text or hint from them. `^J` or `Alt+Enter` makes a new line. The line under the buttons
+  says before that what goes out, to which model, and that it is one paid call, in fewer
+  words where the window has little room. The title says what you write: a prompt on a Claude
+  pane, a shell command on a shell. `Tab` goes to "More", which has the rest:
+  - "Fix my spelling only", one paid call, and "Put my words in as they are", with no model.
+  - "Write something else" lists the other kinds by name. The one you pick
+    holds until its text comes back.
+  - "Model" takes the next one on each `Enter`.
+  - "File references" is there with refs in [the prompt basket](#the-prompt-basket).
+  - "Big buttons for touch" is [tablet mode](#on-a-tablet).
+  - "Settings..." opens [the settings](reference/options.md) over the panel. The panel goes on under
+    them, so its text, its result and a call that is out stay. It is in every More.
+
+  On a Claude pane its result says
   `you picked this kind`, and its main button writes the same words as a
-  prompt instead, a new call that takes your answers along. `^N` picks the model. `^R` turns on
+  prompt instead, a new call that takes your answers along. "Read the project files first" turns on
   explore first: the write may read a few files in the pane's repo, so
   the prompt names real files and functions (local windows only, never ssh,
   `/`, your home folder or a folder whose path looks like it holds a secret;
   up to USD 0.15 and 90 s per call). The box has a
   cursor: `←` `→`, `^←` `^→` by word, `Home` `End` (`^A` `^E`) and `Del`;
   `⌫`, `^W` and `^U` delete before it.
+- A paste starts no call. Most terminals mark a paste, and its lines go in the box as they are. In
+  one with no marks each line ends with an `Enter`, so an `Enter` with another key less than 10 ms
+  before or after it, or less than 200 ms after letters that came that close, is a new line, or a space in a one-line box. One you hold after that presses nothing.
 - **Explain**: what the pane is doing, what should happen next, or your
   own question. When the next step is a message to a Claude Code agent,
   the answer ends with that message, ready to insert or send.
@@ -91,7 +105,7 @@ blanked before anything is sent (#937). The window's command is a program's
 name and is not, nor is the path of a file you added or asked about. A
 folder the panel would let Claude read, an exploring write's repo or a
 question's, cannot be sent blanked, as Claude needs its real path: when its
-path holds what looks like a secret, `^R` and the question are refused with a
+path holds what looks like a secret, explore first and the question are refused with a
 note naming it blanked, and a write reads the screen alone (#966). Rename the
 folder to read it.
 Everything the panel sends from outside itself (the screen, the window's
@@ -157,8 +171,8 @@ set -g @cockpit_panel_model auto     # the default; haiku, sonnet or opus
 set -g @cockpit_panel_timeout 120    # the default; seconds, from 1 to 3600
 ```
 
-The model is the one the panel starts on, and `^N` in Compose picks another. `auto` lets the kind of
-call pick. A panel that comes back with kept work has the model you picked with `^N`, and with none
+The model is the one the panel starts on, and "Model" in Compose's More picks another. `auto` lets the kind of
+call pick. A panel that comes back with kept work has the model you picked there, and with none
 picked it goes by the option as it is now. With any other value of these two the panel makes no call:
 the first one ends at once and names the option.
 
@@ -319,7 +333,7 @@ tmux buffer gets it as text you can read: each place's name, question and defaul
 "Reuse it" on a written text, or on one opened from the History, and "Make reusable" on a
 [template with no places](#a-template-with-no-places), asks Claude what changes
 from use to use. It makes one `claude -p` call, which costs money. The line under the button
-says before that what goes out and to which model: the one you picked with `^N` in Compose, else
+says before that what goes out and to which model: the one you picked in Compose, else
 the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 
 - It sends the text, and the folder, project and branch it was written in. No screen and no
@@ -406,7 +420,7 @@ The text changes with each letter, and what you see is what goes out. No model i
   a command stays text.
 - A button that uses the text also keeps it in the [History](#the-history-of-written-prompts), with
   each question and its answer as typed, a password too. The same answers add no second entry. When
-  "Edit it here" puts the text in Compose, `^S` and `^F` send it to the model as it is.
+  "Edit it here" puts the text in Compose, a write or a spelling fix sends it to the model as it is.
 - Answers you typed are kept when the panel closes, as a template's changes are. `Esc` asks
   before it drops them.
 - When the template was changed or deleted meanwhile, the screen goes on with the text
@@ -451,7 +465,7 @@ rig are in [docs/contributing/panel-evals.md](contributing/panel-evals.md), the 
 ## On a tablet
 
 Under Termux the panel opens in tablet mode: big tiles, a row of tap buttons
-in place of the `^S` `^F` `^T` `⇥` `^N` `^R` keys, and a big yes and no on the
+in place of the keys, and a big yes and no on the
 confirm, drawn at the top, away from the button that opened it. A tap is a
 press, so it acts once, and a tap in the first 300 ms of a new screen is
 dropped, so a double tap never confirms. The wheel or a swipe only scrolls,
@@ -462,7 +476,7 @@ keep working.
 set -g @cockpit_panel_mode auto    # the default; pc or tablet forces one
 ```
 
-The Home tile `Tablet mode` / `PC mode` flips it until the panel closes. In PC
+The Home tile `Tablet mode` / `PC mode`, or "Big buttons for touch" in Compose's More, flips it until the panel closes. In PC
 mode a plain drag selects the panel's text, as in any pane.
 [`examples/termux.properties`](../examples/termux.properties) adds a Termux
 extra-keys row with a key that opens the panel.
@@ -481,8 +495,7 @@ cluster as the buffer draws it, so `❤️` and `1️⃣` take 2 columns, not 1.
 - Moves and deletes go by grapheme cluster: a ZWJ family, a skin tone or a
   flag is one symbol, and Backspace takes it whole. A letter typed before a
   stray combining mark takes the mark, and the cursor goes past both.
-- The box keeps the cursor's line on screen. The route lines under it show
-  whenever it leaves room. A note never scrolls away behind it: when the head
+- The box keeps the cursor's line on screen. A note never scrolls away behind it: when the head
   has to scroll with the body, the note stays on top (cut with an ellipsis
   when only one row is left), so the cap note is always read.
 - An empty Compose shows a dim `type what you want…`. It is drawn, never typed.
@@ -533,11 +546,11 @@ is.
   (escape sequences, control and bidi characters out), then cut to 2000
   characters, the `…` included, on whole graphemes, backing off to a space only
   within the last 40. No model is called for it. The ask's lines go in the
-  pane's prompt basket, so `^T` sends them as a ref ([the prompt
+  pane's prompt basket, so "Put my words in as they are" sends them as a ref ([the prompt
   basket](#the-prompt-basket)). `c` reads the file's path again,
   through symlinks: if it now holds a character the text cannot carry, the ref
   stays out of the basket and a warning says why (#1886). Esc there is back at
-  the answer with its thread kept (D3); `^S` or `^F` from there is a run of its
+  the answer with its thread kept (D3); a write or a spelling fix from there is a run of its
   own and ends the thread, so esc after it goes to the board. An Explain's
   answer has the same
   `c` (#1571): its template is the question, then the answer's first
@@ -586,11 +599,11 @@ tree-sitter were turned down for the binary's size.
 
 ## Explore first
 
-`^R` on Compose lets the next write read files in the pane's repo before it
+"Read the project files first" in Compose's More lets the next write read files in the pane's repo before it
 writes, so the prompt can name the real files and functions. It is off when the
-panel opens, stays as set until the panel closes, and comes back with a kept draft. The head
-says `explore: on` (on a line of its own when narrow), Busy says `reading the
-folder, then writing`, and tablet mode has an `[ explore ]` button.
+panel opens, stays as set until the panel closes, and comes back with a kept draft. The line
+under the button says `It may read the project's files`, and Busy says `reading the
+folder, then writing`.
 
 - **The call.** `App::profile_for` is the one place a call's profile is
   picked: `Profile::TEXT`, or for an exploring write or a reading Explain
@@ -603,8 +616,8 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   caps: `low` reads nothing and sends the plain prompt; `medium` reads under a
   write's explore caps, USD 0.15 and 90 s; `high`, `xhigh` and `max` under USD
   0.50 and 300 s, the owner's caps for one ask (D7). Which question was asked,
-  a quick one or typed words, does not count. It reads the folder wherever `^R`
-  could turn on, and runs `Profile::TEXT` at every effort wherever `^R` is
+  a quick one or typed words, does not count. It reads the folder wherever a write
+  could, and runs `Profile::TEXT` at every effort wherever a write is
   refused: an ssh-like pane, one tmux gives no folder, or a folder
   `read_dir_ok` refuses. While it reads, Busy says `reading the folder`, as the
   folder is the repo or, outside one, the pane's own, and at either cap its hint
@@ -647,7 +660,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   folder or a `gitdir:` file, is the repo's git dir. Otherwise it is the
   pane's folder. A linked worktree, a submodule and a separate git dir pass.
   It is worked out once per panel, and the `explore on` note names it.
-- **Only a local window.** `^R` is refused, with a warn note, when the window
+- **Only a local window.** It is refused, with a warn note, when the window
   may be a shell on another machine: its command is not in `LOCAL_CMDS` and not
   an agent name (`capture::is_local`, #433's rule). It is also refused when tmux
   gives no folder, and for a folder `request::read_dir_ok` refuses, run on
@@ -674,7 +687,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   call's 120 s for the same reason, and `@cockpit_panel_timeout` does not raise
   it. When either cap ends a call (`Fail::Timeout`, `Fail::Budget`), the error
   line names it and the hint points back to the draft, reached by `esc` from any
-  view a call starts on, where `^R` turns explore off.
+  view a call starts on, where More turns explore off.
 - **The prompt.** `prompts/write.explore.txt` is added after the write prompt
   only for an exploring write. It has its own file, not a placeholder in
   `write.txt`: the shipped write prompt, which is the eval's baseline, stays
@@ -1149,7 +1162,7 @@ One paid call.
   the help key stay, but with buttons on screen the hints of `Enter` and the arrows
   stay before the help key, under 40 columns. `esc` names where it goes: `home`, `draft`,
   `answer`, `back`, `cancel` or `close`.
-- **`?` lists every key of the view on screen**, `^N`, `⇥` and `F2` included,
+- **`?` lists every key of the view on screen**, `^J` and `⇥` included,
   and each `esc` row says where it leads, so the way back to Home reads off the
   chain. In the Compose box and the one-line boxes `?` is text, so `F1` opens it
   there (and everywhere else). Any key closes it; `↑↓` `j` `k` `PgUp` `PgDn`
@@ -1312,7 +1325,7 @@ A panel that ends with work in it keeps that work for its pane, and the next `pr
 pane brings it back, for a day.
 
 - **Kept with the work:** the draft, with the cursor at its end, the kind of text, the model
-  picked with `^N`, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
+  picked in More, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
   agent, and the model the call went to and why. With no model picked, the option as it is now
   replaces that model.
@@ -1327,6 +1340,7 @@ pane brings it back, for a day.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
   When a text goes to the pane while Compose holds such a draft of another text, the draft is kept too.
+  When its files can't be written, nothing goes to the pane: the panel stays and says why.
   What lies on top does not matter: a confirm, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the changes to a template or the draft,
   and else on the answer or the question that came after it. Behind a draft that `c` made
@@ -1387,7 +1401,7 @@ finds it. When it cannot, the text goes to a tmux buffer.
 
 It is version 6 of the panel's state file: a `cockpit-panel-state 6` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
+`draft`, `cur`, `out`, `picked` (the model picked in More, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
 keys are there only when they say something: `asked`, when a write or a fix has had
 the draft back; `kept`, when the History has the text of the run; `reuse`, the
@@ -1601,13 +1615,13 @@ separator or paragraph separator, under C or a UTF-8 locale, #1887). It then run
 `%N`, and shows the line that prints (`added sub/n.txt (1 in the basket)`). The
 basket's contents are never logged.
 
-The panel shows the basket in Compose: `refs: N` on the head line, then a row a
-ref, three at most and a count past them, each from the pane's folder, drawn
-clean, a whole file marked `(whole file)`. `^B` lists them all: `d` or Del
+The panel shows the basket in Compose: the line under "Write prompt" names the refs that go out,
+three at most and a count past them. "File references" in More lists them all, each from the
+pane's folder, drawn clean, a whole file marked `(whole file)`: `d` or Del
 removes the selected one, `D` empties the basket, esc is back to the draft. Each
 change is written to the pane's basket before the list shows it.
 
-`^T` with refs in the basket always goes through the confirm, even into a
+"Put my words in as they are" with refs in the basket always goes through the confirm, even into a
 program that brackets its paste, and the confirm shows the exact text that goes
 out: the draft, a blank line, then one ref per line (owner's D4). For a pane
 that runs Claude Code (an agent's pane, #519's `is_agent`, whose command is
@@ -1639,7 +1653,7 @@ a basket a viewer had added to. A cut keeps the basket instead, so its refs go
 out again with the next send. A cut option name ends the command list early
 with the same result (#1450). A failed paste or `COCKPIT_READONLY` leaves it.
 
-`^S` (Write) with refs in the basket sends them to the write in a `<refs>` block
+A write with refs in the basket sends them to the write in a `<refs>` block
 before `<request>`, one `<ref>` a line in the form the pane's agent reads (D4),
 a whole file noted `whole file`, never refused. Each `<ref>` says its form,
 `form="mention"` for Claude Code's `@path#L` or `form="bare"` for a plain
@@ -1647,7 +1661,7 @@ a whole file noted `whole file`, never refused. Each `<ref>` says its form,
 model turned a bare ref into a mention when unrelated lines of the prompt
 changed). A write with a bare ref also gets the `bare-ref` example first
 (`when="refs:bare"` in `write.examples.txt`): a rename with a bare ref, kept
-bare and kept small. While the write explores (`^R`), a ref whose file is outside
+bare and kept small. While the write explores, a ref whose file is outside
 the folder it may read is noted `outside the repo, not read`, so the written
 prompt never claims a read the call could not make. It stays in the block, as
 the pane's agent can still read it. A ref is its file's canonical path, so a
@@ -1658,6 +1672,6 @@ too. A ref inside the folder that the read-only profile denies by rule (a
 in `~`, `~/.claude` or `$CLAUDE_CONFIG_DIR`, the rest of `request.rs`'s list, read by
 `request::read_denied` from that same list) is noted `a secret the write may
 not read, not read`. The written result, sent or inserted from its view, carries the basket as
-`^T` does, and cockpit-panel clears it once the paste lands, but only when the
+your own words do, and cockpit-panel clears it once the paste lands, but only when the
 result names every ref as given: a result that leaves one out, a command or
 steps, and a failed or cancelled write leave the basket as it was.

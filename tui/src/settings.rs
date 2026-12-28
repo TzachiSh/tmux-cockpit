@@ -193,7 +193,7 @@ pub static ALL: [Setting; 73] = [
 
     row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
-    row("@cockpit_panel_model", "Panel model", "The model the panel starts on. ^N in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_model", "Panel model", "The model the panel starts on. More in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
     row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
@@ -1083,6 +1083,42 @@ pub fn main(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// Opens this screen in a popup over the pane the caller runs in, as the menu's row does, on the
+/// client that shows the pane and was used last. It does not wait: tmux draws the popup over the
+/// pane, whose program goes on. What key-popup refuses it says on that client's status line.
+pub fn over_this_pane() -> Result<(), String> {
+    let set = |v: &str| std::env::var(v).ok().filter(|v| !v.is_empty());
+    let pane = set("TMUX_PANE").ok_or("this is not in a tmux pane")?;
+    let plugin = set("TMUX_COCKPIT_DIR").ok_or("TMUX_COCKPIT_DIR is not set")?;
+    let said = |args: &[&str]| crate::data::tmux_said(args).map_err(|e| e.to_string());
+    let window = said(&["display-message", "-p", "-t", &pane, "#{window_id}"])?;
+    let shows = format!("#{{==:#{{window_id}},{}}}", window.trim());
+    let fields = "#{client_activity} #{client_width} #{client_height} #{client_name}";
+    let clients = said(&["list-clients", "-f", &shows, "-F", fields])?;
+    let last = clients
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.splitn(4, ' ');
+            Some((f.next()?.parse::<u64>().ok()?, [f.next()?, f.next()?, f.next()?]))
+        })
+        .max_by_key(|c| c.0);
+    let (_, [w, h, client]) = last.ok_or("no terminal shows this panel")?;
+    let scripts = Path::new(&plugin).join("scripts");
+    let mode = set("COCKPIT_PANEL_MODE").unwrap_or_else(|| "auto".into());
+    let mut popup = std::process::Command::new(scripts.join("key-popup"))
+        .args([client, &pane, w, h, "90%", "90%", " settings "])
+        .arg(scripts.join("cockpit-settings"))
+        .arg(format!("COCKPIT_PANEL_MODE={mode}"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("key-popup: {e}"))?;
+    // it ends with the popup
+    std::thread::spawn(move || popup.wait());
+    Ok(())
 }
 
 #[cfg(test)]

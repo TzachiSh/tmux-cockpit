@@ -1,6 +1,6 @@
 //! #966: a read dir's name goes into the system prompt (`Profile::where_note`)
 //! and to `--add-dir` whole, and a redacted name would name no folder. So a
-//! folder that `redact::redact_clean` would hide part of is never read: `^R`
+//! folder that `redact::redact_clean` would hide part of is never read: More
 //! refuses it and the write runs on the screen alone, an Ask on a repo under
 //! it is refused, and no claude starts on it. Each line names the folder as
 //! redacted. Every key here is made up.
