@@ -375,7 +375,7 @@ unset suite_v
 # The other names the scripts and the board read (#1100). None names a place to write; each
 # changes what a script does, and so a row's verdict. COCKPIT_TEST_TMUX_GUARD is the tui
 # tests' own guard, set by .cargo/config.toml for cargo: dropped here for the suite alone.
-unset NO_COLOR COCKPIT_GLYPHS COCKPIT_PANEL_MODEL COCKPIT_PANEL_EFFORT COCKPIT_PANEL_TIMEOUT
+unset NO_COLOR COCKPIT_GLYPHS COCKPIT_PANEL_EFFORT
 unset COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN COCKPIT_VIEW_ASK
 unset COCKPIT_VIEW_BACK COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
 unset COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO TM_SID TM_CLIENT TM_PANE TM_POPUP
@@ -1542,7 +1542,7 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
 # cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS they got to CT_GLYPHS_OUT. The
-# stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
+# stub tmux answers @cockpit_icons with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 # TM_MENU is the menu's key: bound with its note, and recorded. A new session also writes to
 # <log>.env which of one Claude session's variables, and CLAUDE_CONFIG_DIR, reached it (#1791).
 TMR=$(mktmpd)
@@ -1558,7 +1558,7 @@ case "$1" in
                     *)         [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\0371\n' ;;
                   esac ;;
   show-option)    case $* in
-                    'show-option -gqv @cockpit_glyphs') printf '%s\n' "${TM_GLYPHS:-}" ;;
+                    'show-option -gqv @cockpit_icons') printf '%s\n' "${TM_GLYPHS:-}" ;;
                     'show-option -gqv @cockpit_menu_bound') printf '%s\n' "${TM_MENU:-}" ;;
                   esac ;;
   list-keys)      case $* in *'cockpit: menu'*) [ -z "${TM_MENU:-}" ] || printf '%s\n' "$TM_MENU" ;; esac ;;
@@ -3923,8 +3923,8 @@ case "\$*" in
 esac
 # #365 child 5: the basket option's value, as the case set it in bopt
 [ "\$1" = show-options ] && { cat "$PND/bopt" 2>/dev/null; exit 0; }
-# the @cockpit_glyphs read (#293) is not an action: unset, unrecorded
-[ "\$*" = "show-option -gqv @cockpit_glyphs" ] && exit 0
+# the @cockpit_icons read (#293) is not an action: unset, unrecorded
+[ "\$*" = "show-option -gqv @cockpit_icons" ] && exit 0
 # nor the @cockpit_panel_effort read (#623)
 [ "\$*" = "show-option -gqv @cockpit_panel_effort" ] && exit 0
 # nor the panel key's two reads (#1121): its record, and the binding noted cockpit: panel
@@ -5027,7 +5027,7 @@ qb_tm set-environment -gu COCKPIT_TUI_BIN
 qb_tm set-environment -g CLAUDECODE 1
 qb_tm set-environment -g XDG_STATE_HOME "$QBD/state"
 qb_tm set-environment -g COCKPIT_LOG "$QBD/tui.log"
-qb_tm set -g @cockpit_glyphs ascii
+qb_tm set -g @cockpit_icons ascii
 qb_got() {                    # <verb> [<window command>]: the stub's record of that verb's start
     if [ -n "${2:-}" ]; then rm -f "$QBD/ran.$1"; qb_tm new-window -d -t t: -c "$QBD/w" "$2"; fi
     until_file "$QBD/ran.$1" '?*'
@@ -5573,7 +5573,7 @@ KEE="$(ke display -p '#{socket_path},#{pid},0')"
 ke_do() { HOME="$KED" XDG_STATE_HOME="$KED/state" TMUX="$KEE" "$COCKPIT_TUI_BIN" settings "$@" 2>&1; echo "$?"; }
 ke_key() { until_out '*cockpit*' ke list-keys -T prefix "$1"; printf '%s' "$(ke show -gqv @cockpit_panel_key):$(ke list-keys -T prefix "$1" 2>/dev/null | grep -c cockpit)"; }
 rmdir "$KED/.config/tmux-cockpit"
-(for o in glyphs/ascii panel_effort/high warn_5h/30 md_view/off; do ke_do set "@cockpit_${o%/*}" "${o#*/}" >/dev/null & done; wait)
+(for o in icons/ascii panel_effort/high warn_5h/30 md_view/off; do ke_do set "@cockpit_${o%/*}" "${o#*/}" >/dev/null & done; wait)
 is "the first four changes, at once and with no folder yet, are all saved" 4 "$(grep -c '"@cockpit' "$KEF")"
 is "settings set saves a value, and its key works at once" "Panel: F9. 0|F9:1|600" \
     "$(ke_do set @cockpit_panel_key F9 | sed 's/ It counts.*//' | paste -sd' ')|$(ke_key F9)|$(stat -c %a "$KEF")"
@@ -5607,12 +5607,12 @@ ss_start() {
 ss_start
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 2*▸ Only to look at 38*'
+sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 2*▸ Only to look at 36*'
 sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
 sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" o '*1/1 of 106*'
+sso send-keys 5h; until_cap "$SSO" o '*1/1 of 105*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
@@ -5631,7 +5631,7 @@ HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
-sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 106*'; sleep 1
+sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 105*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
@@ -5639,7 +5639,7 @@ sso send-keys Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
 is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
-sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 106*Editor*'; sleep 1
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 105*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
 sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
 sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5

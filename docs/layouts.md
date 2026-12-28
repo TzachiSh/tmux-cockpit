@@ -55,7 +55,7 @@ drawn. A refusal says why with a `✕`.
 
 **Touch.** A click selects a row and a click on the selected row switches. There
 is no separate touch layout. Below 100 client columns the popup is full width
-(`set -g @cockpit_touch auto|on|off`, default `auto`). `set -g @cockpit_glyphs
+(`set -g @cockpit_touch auto|on|off`, default `auto`). `set -g @cockpit_icons
 ascii` swaps the glyphs for `! x * + .` where a terminal draws them at the wrong
 width.
 
@@ -307,7 +307,7 @@ name against `tmux display-message -p -t $N '#{session_name}'`, and refuses with
 `✕` note (on stderr, and on the client's status line when in a popup) if the
 session is gone, was renamed between the print and the act
 (`session $3 is now called 'x', not 'y'; nothing changed`), or is the one `tm` runs in. A kill or a
-rename that goes through puts the picker back, in the same popup. `@cockpit_glyphs
+rename that goes through puts the picker back, in the same popup. `@cockpit_icons
 ascii` reaches the picker as `COCKPIT_GLYPHS=ascii`; `nerd` draws the default
 there, its one glyph of its own being the board's subagent badge.
 

@@ -13,8 +13,8 @@ struct Dir(PathBuf);
 
 impl Dir {
     /// Every test here that reaches the product builds one first, so this is
-    /// where the binary takes its one environment (#957): the developer's HOME,
-    /// prompt overrides and COCKPIT_PANEL_MODEL answer no test.
+    /// where the binary takes its one environment (#957): the developer's HOME
+    /// and prompt overrides answer no test.
     fn new(tag: &str) -> Dir {
         fake::fixed_env();
         let d = std::env::temp_dir().join(format!("cockpit-panel-ask-{tag}-{}", std::process::id()));
