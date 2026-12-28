@@ -3,7 +3,7 @@
 mod fake;
 
 use cockpit_tui::panel::action::{hide_body, read_hidden, work};
-use cockpit_tui::panel::app::{App, View};
+use cockpit_tui::panel::app::{App, Tile, View};
 use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
 use crossterm::event::{KeyCode, KeyEvent};
@@ -438,4 +438,58 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     let said = b.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();
     assert!(b.view == from && b.reuse.is_none() && said.contains("cut off"), "{said}");
     assert_eq!(b.buttons(&b.view)[b.lit].name, "Reuse it", "Enter tries again, and pastes nothing");
+}
+
+/// #3164: a template saved with no places gets some, under a second name or in its own place. A name that
+/// is taken is asked about, and the file there goes only while it is the one asked about.
+#[test]
+fn a_saved_template_is_made_reusable_beside_the_old_one() {
+    let rig = Rig::new("saved", "cat > \"$D/in\"\ncat \"$D/out\"");
+    let place = "<edit kind=\"place\"><old>v3</old><new>version</new><question>Which?</question><why>w</why></edit>";
+    std::fs::write(rig.dir.join("out"), format!("<edits>{place}</edits>")).unwrap();
+    let mode = |p: &Path, m| std::fs::set_permissions(p, std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+    mode(&rig.dir, 0o700);
+    let (dir, state) = (rig.dir.join("t"), rig.dir.join("act.state"));
+    std::fs::create_dir(&dir).unwrap();
+    mode(&dir, 0o700);
+    let file = |about: &str| {
+        serde_json::json!({"schema_version": 1, "name": "ship", "description": about, "body": ["Ship v3."], "vars": []}).to_string()
+    };
+    let (old, mine) = (dir.join("ship.json"), file("mine"));
+    std::fs::write(&old, &mine).unwrap();
+    let open = || {
+        let mut a = App::new("%3", Capture::default());
+        a.templates = Some(dir.clone());
+        a
+    };
+    let press = |a: &mut App, codes: &[KeyCode]| codes.iter().for_each(|c| a.key(KeyEvent::from(*c)));
+    let mut a = open();
+    let tile = a.tiles().iter().position(|t| t.0 == Tile::Templates).unwrap();
+    press(&mut a, &[KeyCode::Char((b'1' + tile as u8) as char)]);
+    press(&mut a, &[KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
+    let lock = FORK.lock().unwrap_or_else(|e| e.into_inner());
+    a.launch(&rig.call(10));
+    drop(lock);
+    assert!(until(|| a.poll()), "no answer in 10 s");
+    // on to the name, which is the old one's, then to the question
+    press(&mut a, &[KeyCode::Enter, KeyCode::Enter]);
+    assert!(matches!(&a.view, View::Taken { free, .. } if free.name == "ship-2"), "{:?}", a.view);
+    let other = file("theirs");
+    std::fs::write(&old, &other).unwrap();
+    press(&mut a, &[KeyCode::Tab, KeyCode::Enter]);
+    assert!(matches!(a.view, View::Taken { .. }));
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), other, "it is not the file asked about");
+    // a panel that ends there has the changes and the name
+    std::fs::write(&state, hide_body(&a, 1_800_000_000).unwrap()).unwrap();
+    mode(&state, 0o600);
+    let mut b = open();
+    b.unhide_in(read_hidden(&state, "%3", 1_800_000_000).unwrap(), None);
+    press(&mut b, &[KeyCode::Enter, KeyCode::Enter]);
+    assert_eq!(b.view, View::Fill);
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), other);
+    assert!(
+        std::fs::read_to_string(dir.join("ship-2.json"))
+            .unwrap()
+            .contains("\"var\": \"version\"")
+    );
 }

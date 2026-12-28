@@ -329,11 +329,13 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
         j["form"] = a.form.as_ref()?.state();
     }
     // the form that adds a place to them leads back to them
-    if let (View::Reuse { .. } | View::Change | View::Name | View::Form, Some(r)) = (view, &a.reuse) {
+    if let (View::Reuse { .. } | View::Change | View::Name | View::Taken { .. } | View::Form, Some(r)) = (view, &a.reuse) {
         j["reuse"] = r.state(view_out(&r.back)?)?;
     }
     // a draft kept from under the boxes opens on Compose, which has no answers
-    if let (View::Fill | View::Result { .. }, Some(f)) = (view, &a.fill) {
+    // and changes to a saved template lead back to it
+    let fills = matches!(view, View::Fill | View::Result { .. }) || j.get("reuse").is_some();
+    if let Some(f) = a.fill.as_ref().filter(|_| fills) {
         j["fill"] = f.state();
     }
     Some(j)
@@ -396,7 +398,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     let from = from.filter(|v| !matches!(v, View::Busy | View::Error { .. }));
     let typed = from.filter(|v| matches!(v, View::Input { text, .. } if !text.trim().is_empty()));
     let form = app.form.as_ref().filter(|f| from == Some(&View::Form) && f.unsaved());
-    let changes = matches!(from, Some(View::Reuse { .. } | View::Change | View::Name));
+    let changes = matches!(from, Some(View::Reuse { .. } | View::Change | View::Name | View::Taken { .. }));
     let reuse = app.reuse.as_ref().filter(|r| changes && r.unsaved());
     let fill = app.fill.as_ref().filter(|f| f.touched);
     let fill = fill.zip(from.filter(|v| matches!(v, View::Fill | View::Result { .. })));
@@ -452,6 +454,9 @@ impl Work<'_> {
         if self.reuse.is_some() {
             if let v @ (View::Change | View::Name) = &self.app.view {
                 return v.clone();
+            }
+            if let View::Taken { .. } = &self.app.view {
+                return View::Name;
             }
             return View::Reuse { sel: 0, scroll: Some(0) };
         }
@@ -635,7 +640,8 @@ fn view_out(v: &View) -> Option<Value> {
         View::Fill => json!({"v": "fill"}),
         View::Reuse { sel, .. } => json!({"v": "reuse", "sel": sel}),
         View::Change => json!({"v": "change"}),
-        View::Name => json!({"v": "name"}),
+        // its file is read again by the next Save
+        View::Name | View::Taken { .. } => json!({"v": "name"}),
         // the lists are read again from their folders
         View::History | View::Templates | View::Entry { .. } => json!({"v": "home", "sel": 0}),
         View::Compose => json!({"v": "compose"}),
@@ -1109,7 +1115,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     let fill = match o.0.remove("fill") {
         None if view == View::Fill => return Err("a template to fill in, with no answers".into()),
         None => None,
-        Some(v) if matches!(view, View::Fill | View::Result { .. }) && run.is_none() => {
+        Some(v) if (matches!(view, View::Fill | View::Result { .. }) || reuse.is_some()) && run.is_none() => {
             Some(Fill::restore(v).map_err(|e| format!("its answers: {e}"))?)
         }
         Some(_) => return Err("answers under another view".into()),

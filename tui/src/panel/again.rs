@@ -30,7 +30,7 @@ pub enum About {
 }
 
 impl About {
-    /// `enter`: the question came from a Save button, which Enter presses again.
+    /// `enter`: the question came from a button, which Enter presses again.
     fn yes(&self, k: KeyEvent, enter: bool) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let is = |c| k.code == KeyCode::Char(c);
@@ -38,9 +38,10 @@ impl About {
             About::Draft(c) => k.code == *c && !ctrl,
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
             About::SendToShell => is('y') && !ctrl,
+            About::DeleteTemplate(..) if enter => k.code == KeyCode::Enter,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
-            About::FormStatic | About::FormSecret | About::FormReplace(_) if enter => k.code == KeyCode::Enter,
+            About::FormStatic | About::FormSecret if enter => k.code == KeyCode::Enter,
             About::FormStatic | About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }
     }
@@ -75,7 +76,7 @@ pub enum Press {
 
 impl Again {
     pub fn new(about: About, words: String, view: &View) -> Self {
-        let enter = *view == View::Name;
+        let enter = matches!(view, View::Name | View::Result { .. });
         let view = std::mem::discriminant(view);
         Self { about, words, view, enter }
     }

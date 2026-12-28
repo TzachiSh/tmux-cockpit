@@ -5,7 +5,7 @@ use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, QUICK, Se
 use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
-use super::template::{Field, SAME_TEXT};
+use super::template::{Field, Form};
 use crate::buttons;
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
@@ -987,6 +987,10 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             b.head.push(plain(""));
             b.lines = coded(th, text, w, value);
+            if app.fixed().is_some() {
+                b.lines.push(plain(""));
+                b.lines.extend(many("It gives this same text every time.", w, "", meta));
+            }
             b.scroll = *scroll;
             b.count = true;
             b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
@@ -1116,6 +1120,23 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let space = if back.is_empty() { "" } else { "space" };
             b.footer = row_hints(g.key_sides, &[(space, back), (ud, "pick a change")]);
         }
+        View::Taken { id, there, .. } => {
+            let places = |n: usize| match n {
+                0 => "no places".into(),
+                1 => "1 place".into(),
+                n => format!("{n} places"),
+            };
+            let old = Form::edit(id, there.clone()).map_or("cannot be read".into(), |f| format!("has {}", places(f.rows.len())));
+            let new = app.reuse.as_ref().and_then(Reuse::plan).map_or(0, |p| p.form().rows.len());
+            b.head.push(plain(""));
+            b.lines = many(
+                &format!("The saved {} {old}. The new one has {}.", id.name, places(new)),
+                w,
+                "",
+                value,
+            );
+            b.footer = row_hints(g.key_sides, &[]);
+        }
         View::Change | View::Name => {
             let Some(all) = app.boxes() else { return b };
             b.head.push(plain(""));
@@ -1190,13 +1211,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     b.sel = Some(t);
                 }
             }
-            if f.answers.is_empty() {
-                let how = if app.tablet { "" } else { "Enter shows it. " };
-                b.lines = many(&format!("{SAME_TEXT}. {how}To add a place, go back and edit it."), w, "", meta);
-            }
             let next = if f.answers.len() > 1 { g.key_tab } else { "" };
-            let enter = if f.answers.is_empty() { "show it" } else { "fill" };
-            b.footer = pills(&[(g.key_enter, enter), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
+            b.footer = pills(&[(g.key_enter, "fill"), (next, "next"), ("F1", "keys"), ("esc", "templates")]);
         }
         View::Form => {
             let Some(f) = &app.form else { return b };
@@ -1520,6 +1536,8 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
         View::Reuse { .. } => return Some(format!("Make it reusable {rule} nothing to fill in")),
         View::Change => return Some(format!("Make it reusable {rule} one change")),
         View::Name => return Some(format!("Make it reusable {rule} name it")),
+        View::Taken { id, .. } => return Some(format!("Make it reusable {rule} {} is there already", id.name)),
+        View::Result { label, .. } if app.fixed().is_some() => return Some(format!("{label} {rule} a template with no places")),
         View::Result { label, .. } | View::Steps { label, .. } if app.picked() => {
             return Some(format!("{label} {rule} you picked this kind"));
         }
@@ -1633,6 +1651,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             help,
             s("esc", &left),
             quit,
+        ],
+        View::Taken { .. } => vec![
+            row[0].clone(),
+            row[1].clone(),
+            row[2].clone(),
+            help,
+            s("esc", "back to the name"),
+            s("^C", "close the panel; the changes and the name are kept"),
         ],
         View::Steps { items, .. } => vec![
             s(&ud, "pick a step"),

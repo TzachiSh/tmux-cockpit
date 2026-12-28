@@ -299,7 +299,8 @@ project's join it.
 A project's template and a global one may have the same name. Both are listed, and each
 key acts on the row you chose, never on the other one.
 
-- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on.
+- `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on. One with no places
+  [opens on its text](#a-template-with-no-places).
 - `Tab` reads it whole: the text, then each place's question and default.
 - `^E` opens it in the same form, to change its places, its name and what it is
   for. The text around the places is not editable there. No model is called. `a` adds a place
@@ -329,7 +330,8 @@ read: each place's name, value, question and default, then the prompt.
 
 ### Reuse it
 
-"Reuse it" on a written text, or on one opened from the History, asks Claude what changes
+"Reuse it" on a written text, or on one opened from the History, and "Make reusable" on a
+[template with no places](#a-template-with-no-places), asks Claude what changes
 from use to use. It makes one `claude -p` call, which costs money. The line under the button
 says before that what goes out and to which model: the one you picked with `^N` in Compose, else
 the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
@@ -353,7 +355,10 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
   When it finds nothing that fits, the ones you had stay.
 - "Next: name it" asks for the name, what the template is for, and whether it is for every project or
   only this pane's. Blanks in the name become dashes. "Save" asks first when the template has no
-  places, holds a secret, or has the name of another one.
+  places or holds a secret.
+- When there is a template of that name already, "Keep both" saves the new one with a number after
+  the name, such as `weekly-note-2`. "Replace the old one" takes the old file's place. When that file
+  changed meanwhile, nothing is saved and the panel asks again.
 - The new template then [opens to fill in](#filling-in-a-template), and your text stays in the
   History. With no places, or when the History does not hold your text, the panel goes back to it.
 - "Add a place" opens the form above, where `^S` saves. A name that no template can have stays in
@@ -365,6 +370,17 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 
 Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or under
 `$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/reuse.txt`.
+
+### A template with no places
+
+It gives the same text every time, so it opens on that text. No model is called.
+
+- "Put in pane" puts the text in the pane, and More has "Send now", "Copy" and "Edit it here".
+- "Make reusable" is ["Reuse it"](#reuse-it) for it, one paid call. The new template starts with its
+  name, what it is for and whom. Its folder, project and branch are sent only when the text holds
+  the ones of this window, as the file does not say where it was written.
+- "Delete" asks first, and `Enter` again deletes it. One that was changed meanwhile is kept.
+- Its text is in its file, so using it adds no entry to the History.
 
 ### Filling in a template
 
