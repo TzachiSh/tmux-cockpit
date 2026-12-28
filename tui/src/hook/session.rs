@@ -139,7 +139,7 @@ pub struct Had {
     pub role_auto: bool,
     pub desc_auto: bool,
     pub title: String,
-    /// #3151: the name cockpit gave the session inside Claude Code ([`TITLED`](crate::name::TITLED)).
+    /// #3151: the session cockpit gave a name inside Claude Code, and that name ([`TITLED`](crate::name::TITLED)).
     pub titled: String,
 }
 
@@ -228,29 +228,35 @@ pub fn named(seen: &Seen, had: &Had) -> Named {
     }
 }
 
-/// #3151: the pane's name for the session inside Claude Code, when it has another one there. A title
-/// that is not the one cockpit gave last is the user's, and stays. None for a SessionStart of a
-/// source for which Claude Code takes no title, whose next prompt gives it. A name cockpit made waits for
-/// the title Claude Code generates, which ends with a name, as the pane's description comes from it (#3112).
+/// #3151: the pane's name for the session inside Claude Code, when it has another one there. A title this
+/// session did not get from cockpit is the user's and stays, one equal to the pane's name too. Claude Code
+/// takes no title at a `/clear`, whose next prompt gives it. A `/clear` and a fork give the session a new
+/// id, so a title of cockpit's is kept under that one. A name cockpit made waits for the title Claude Code
+/// generates, which ends with a name, as the pane's description comes from it (#3112).
 pub fn retitle(ev: &HookEvent<'_>, seen: &Seen, had: &Had) -> Option<crate::name::Retitle> {
-    let title = match &ev.body {
-        Body::SessionStart(e) if matches!(e.source, Some("startup" | "resume" | "fork")) => &e.title,
-        Body::UserPromptSubmit(e) => &e.title,
+    let (source, title) = match &ev.body {
+        Body::SessionStart(e) => (e.source?, &e.title),
+        Body::UserPromptSubmit(e) => ("", &e.title),
         _ => return None,
     };
-    let name = Some(&had.role).filter(|_| match named(seen, had) {
-        Named::No => false,
-        Named::Cockpits => *title != Title::No || !had.title.is_empty(),
-        _ => true,
-    })?;
-    let say = match title {
-        Title::Unread => return None,
-        Title::No => true,
-        Title::Is(t) if t == name => false,
-        Title::Is(t) if *t == had.titled => true,
-        Title::Is(_) => return None,
+    let sid = seen.sid.as_deref()?;
+    let from = if matches!(source, "clear" | "fork") {
+        had.cur.as_str()
+    } else {
+        sid
     };
-    crate::name::Retitle::of(name, say, had.titled != *name)
+    let takes = matches!(source, "" | "startup" | "resume" | "fork");
+    let name = match named(seen, had) {
+        Named::No => None,
+        Named::Cockpits if *title == Title::No && had.title.is_empty() => None,
+        _ => Some(had.role.as_str()),
+    };
+    match title {
+        Title::Unread => None,
+        Title::Is(t) if had.titled != crate::name::titled_as(from, t) => None,
+        Title::Is(t) if !takes || name.is_none_or(|n| n == t) => (from != sid).then(|| crate::name::Retitle::of(sid, t, false))?,
+        _ => crate::name::Retitle::of(sid, name.filter(|_| takes)?, true),
+    }
 }
 
 /// #3064: the pane's description once [`calls`] are made for `seen`, by its rule

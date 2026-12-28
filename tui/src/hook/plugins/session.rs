@@ -152,7 +152,7 @@ impl Plugin for Session {
             // the reminder's and the title's writes, once the line is out, and the fill's
             calls: u32::from(remind.as_ref().is_some_and(|r| r.moved.is_some()))
                 + fill.as_ref().map_or(0, Fill::calls)
-                + retitle.as_ref().map_or(0, crate::name::Retitle::calls),
+                + u32::from(retitle.is_some()),
             unnamed: !had.role.is_empty() && matches!(session::named(&seen, &had), Named::No),
             remind,
             fill,

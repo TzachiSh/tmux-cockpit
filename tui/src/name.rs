@@ -33,9 +33,14 @@ pub(crate) const DESC_BRANCH: &str = "@cockpit_desc_branch";
 pub(crate) const ROLE_AUTO: &str = "@cockpit_role_auto";
 pub(crate) const DESC_AUTO: &str = "@cockpit_desc_auto";
 
-/// The name cockpit gave the pane's session inside Claude Code last ([`Retitle`], #3151). It tells that
-/// name from one the user typed there, as Claude Code does not say who gave a title.
+/// The session cockpit gave a name inside Claude Code last, and that name ([`titled_as`], [`Retitle`],
+/// #3151). It tells that name from one the user typed there, as Claude Code does not say who gave a title.
 pub(crate) const TITLED: &str = "@cockpit_titled";
+
+/// [`TITLED`]'s value for the session `sid` that got `name` from cockpit.
+pub(crate) fn titled_as(sid: &str, name: &str) -> String {
+    format!("{sid} {name}")
+}
 
 /// What an agent sets on its pane: each mark, and the options that go with the claude it names.
 pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE, ROLE_AUTO]), (DESC_BY, &[DESC, DESC_BRANCH, DESC_AUTO])];
@@ -502,20 +507,19 @@ impl Fill {
 /// The pane's name on its way to Claude Code, as the title of the pane's session (#3151).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Retitle {
+    sid: String,
     name: String,
-    /// The hook's line gives it. Not when the session has it already.
+    /// The hook's line gives it. Not when the session has it from cockpit already, under its id before.
     say: bool,
-    /// [`TITLED`] does not hold it yet.
-    keep: bool,
 }
 
 impl Retitle {
-    /// None when there is nothing to do, and for a name set by hand that breaks the rule ([`refused`]).
-    pub(crate) fn of(name: &str, say: bool, keep: bool) -> Option<Retitle> {
-        ((say || keep) && refused(name).is_none()).then(|| Retitle {
+    /// None for a name set by hand that breaks the rule ([`refused`]).
+    pub(crate) fn of(sid: &str, name: &str, say: bool) -> Option<Retitle> {
+        refused(name).is_none().then(|| Retitle {
+            sid: sid.into(),
             name: name.into(),
             say,
-            keep,
         })
     }
 
@@ -529,17 +533,9 @@ impl Retitle {
         Some(line)
     }
 
-    /// The tmux calls [`Retitle::told`] makes.
-    pub(crate) fn calls(&self) -> u32 {
-        u32::from(self.keep)
-    }
-
     /// Keeps on `pane` that the session has the name from cockpit, once the hook's line is out.
     pub(crate) fn told(&self, pane: &str) -> Result<(), String> {
-        if !self.keep {
-            return Ok(());
-        }
-        data::tmux_write_said(&data::twice_q(pane, &[(TITLED, Some(&self.name))]))
+        data::tmux_write_said(&data::twice_q(pane, &[(TITLED, Some(&titled_as(&self.sid, &self.name)))]))
             .map(drop)
             .map_err(|e| format!("cockpit will not know the session's title as its own: {e}"))
     }

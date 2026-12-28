@@ -1350,18 +1350,24 @@ pane's name (#3151), so both say `PanelBuilder` for one session. The hook of `Us
 name counts from the next prompt on, and so does one after a `/clear`, at which Claude Code takes no title.
 
 The payload's `session_title` is there "when one is set, for example with `--name`, `/rename`, a hook's
-`sessionTitle` output", and does not say which. `@cockpit_titled` on the pane holds the name cockpit gave last:
+`sessionTitle` output", and does not say which. A title Claude Code generated "doesn't appear in
+`session_title`". `@cockpit_titled` on the pane holds the id of the session cockpit gave a name last, and that
+name. It is written only for a title the hook printed:
 
-- No `session_title`, or the one in `@cockpit_titled`: cockpit gives the pane's name.
-- The pane's name already: nothing is printed.
-- Any other title is the user's and stays, and the pane keeps its own name.
+- No `session_title`, or the one that `@cockpit_titled` names for this session: cockpit gives the pane's name,
+  when it is another one.
+- Any other title is the user's and stays, and the pane keeps its own name. So does a title that equals the
+  pane's name but did not come from cockpit, and it does not follow the pane's next name.
+- A `/clear` and a fork give the session a new id. The hook writes that id to the option while the title is still
+  cockpit's.
 - A payload that was cut before its end, or a title that is no string, does not tell. Nothing is printed.
 
 A name the agent gave and one you typed go at the next prompt. One of cockpit's own waits until
 `@cockpit_title` holds a title, as Claude Code generates none after a name, and the pane's description comes
 from it. That description then stays as it is. A pane with no name gives none, and
 taking a pane's name away leaves the title. A `claude -p` and a claude another agent started get none. A session
-that you resume by hand in another pane has a title which that pane does not know as cockpit's, so it stays.
+that comes back in another pane, resumed by hand or by a layout restore, keeps its title and follows no new name
+until you change it there, as the option is the old pane's and a layout save does not carry it.
 
 ## Session identity
 
