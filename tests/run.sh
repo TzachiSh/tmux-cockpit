@@ -5477,6 +5477,56 @@ is "and no payload ran" "none" "$(fe_ran)"
 rm -rf "$FED"
 fi
 
+echo "== settings check names each wrong value, two keys on one letter and a misspelt name (#3119) =="
+if need_tmux "settings check"; then :; else
+SEK="cockpit-set-$$"; SOCKS="$SOCKS $SEK"; SED=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SED/state"
+sek() { "$TMUX_REAL" -L "$SEK" "$@"; }
+HOME="$SED" XDG_STATE_HOME="$SED/state" COCKPIT_NO_AUTOSTART=1 \
+    fresh_server -L "$SEK" -f /dev/null -- -d -s s -x 120 -y 30 -c "$SED" 'exec sleep 300'
+sek run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+SEE="$(sek display -p '#{socket_path},#{pid},0')"
+se_check() { HOME="$SED" TMUX="$SEE" "$COCKPIT_TUI_BIN" settings check 2>&1; }
+is "a load with nothing set gives no line, so no option of cockpit's own is called misspelt" \
+    "loaded 0:" "$(sek show -gqv @cockpit_fmt_v | grep -q . && printf loaded; r=$(se_check); echo " $?:$r")"
+for se_o in 'panel_mode phone' 'trace yes' 'switch Auto' 'warn_5h 300' 'panel_key a b' 'statusbar no' \
+    'panl_key x' 'board_key s'; do sek set -g "@cockpit_${se_o%% *}" "${se_o#* }"; done
+is "each wrong value is named, the misspelt name with the nearest one, and a wrong trace word fails" \
+    "fail trace,warn panel_key,warn panel_mode,warn panl_key,warn sessions_key,warn statusbar,warn switch,warn warn_5h, 1" \
+    "$(se_check | cut -f1,2 | tr '\t' ' ' | sed 's/@cockpit_//' | sort | tr '\n' ',') \
+$(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key$')"
+# the popup's size is judged in bash and in the table
+is "and a popup size is wrong for the check just when bash refuses it" "" "$(
+    . "$DIR/scripts/lib/fmt.sh"
+    for v in 100 70% 3 2 0 007 3% 2% 100% 101% % 7a 70%% -5 '7 0' 5.5; do
+        sek set -g @cockpit_popup_width "$v"
+        popup_cells se_n "$v" 100 && a=0 || a=1
+        [ "$a" = "$(se_check | grep -c popup_width)" ] || echo "$v"
+    done)"
+sek set -gu @cockpit_popup_width
+# tui-fetch judges a pin's version, and real tags of the repo are among these
+is "and a pinned tag is wrong for the check just when tui-fetch refuses it" "" "$(
+    for v in cockpit-tui-v{0.8.4,0.8.5-rc.1,0.8.5-rc.4,99.0.0,99.1.2-rc.1.x-y,0.8,x} latest 0.8; do
+        sek set -g @cockpit_tui_version "$v"
+        HOME="$SED" TMUX="$SEE" COCKPIT_TUI_OFFLINE=1 "$DIR/scripts/tui-fetch" >/dev/null 2>&1; a=$?
+        [ "$a" = "$(se_check | grep -c tui_version)" ] || echo "$v"
+    done)"
+sek set -gu @cockpit_tui_version
+is "a colour is wrong where the bar or the screens do not draw it, and names of an older cockpit give no line" \
+    "thm_fg,thm_needs,thm_surface," "$(
+    sek set -g @cockpit_wait_after 1 \; set -g @cockpit_agents_made '' \; set -g @thm_bg Default \; \
+        set -g @thm_bg_light AliceBlue \; set -g @thm_surface ffffff \; set -g @thm_fg red \; set -g @thm_needs '#fff'
+    se_check | cut -f2 | grep -v '_mode\|trace\|switch\|warn_5h\|_key\|statusbar' | tr -d '@' | sort | tr '\n' ',')"
+# and the agents list by the load
+is "and an agents list is wrong for the check just when the load refuses it" "" "$(
+    for v in '^(claude|a.b)$' claude '^()$' '^(a*b)$'; do
+        sek set -g @cockpit_agents "$v"; sek run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+        a=$(sek show -gqv @cockpit_agents_hint | grep -c 'is not a plain')
+        [ "$a" = "$(se_check | grep -c 'cockpit_agents')" ] || echo "$v"
+    done)"
+end_block "$SED" -L "$SEK"
+unset SEK SED SEE se_o; unset -f sek se_check
+fi
+
 echo "== a claude names its own pane (#3064) =="
 # Two stand-ins, a script whose bash is a copy named claude, each in a pane of a private server. Each
 # sends its SessionStart, runs the lines of its fifo as a claude's Bash tool would, and sends its
@@ -5563,12 +5613,11 @@ ow_fill="$(ow_note 4)|$(ow_note 5)|$(ow_note 6)"
 "$TMUX_REAL" -L "$OWN" set-option -g @cockpit_agents_glob '|claude|'
 HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_TMUX="$TMUX_REAL -L $OWN" "$COCKPIT_TUI_BIN" layout save >/dev/null 2>&1
 ow_fill="$ow_fill|$(cat "$OWD"/state/tmux-cockpit/layouts/*.json | grep -o '"role":"[A-Za-z]*"\|"desc":"[A-Za-z][^"]*"' | LC_ALL=C sort | tr '\n' ' ')"
-is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are" \
-   "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" " "$ow_fill"
 # another project has a Builder: the number stays while this one has a Builder1
-ow_fill="$(ow_say 4 Builder1 w) $(ow_say 5 Builder2 w) $(ow_note 5)"; ow_say 4 Painter w >/dev/null
-is "a name keeps its number while another pane of its project has that word, and is told to drop it when none has" \
-   "Builder1+w:0 Builder2+w:0 This pane is named Builder2 d |This pane is named Builder2 d n " "$ow_fill|$(ow_note 5)"
+ow_fill="$ow_fill|$(ow_say 4 Builder1 w) $(ow_say 5 Builder2 w) $(ow_note 5)"; ow_say 4 Painter w >/dev/null
+ow_fill="$ow_fill|$(ow_note 5)"
+is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a name is told to drop its number only when no pane of its project has that word" \
+   "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" |Builder1+w:0 Builder2+w:0 This pane is named Builder2 d |This pane is named Builder2 d n " "$ow_fill"
 for ow_i in 4 5 6; do ow_say "$ow_i" end >/dev/null; done
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \

@@ -4,6 +4,7 @@
 //!
 //! An option that cockpit writes itself is state, and is not here. The defaults that bash uses stay in
 //! `cockpit.tmux` and `scripts/lib`, so a load needs no binary, and a test below holds the two together.
+use crate::panel::request::Effort;
 use std::fmt::{self, Display};
 
 /// When a changed value counts.
@@ -29,6 +30,22 @@ pub enum Change {
     Never,
 }
 
+/// The values a setting takes.
+#[derive(Clone, Copy, Debug)]
+pub enum Allowed {
+    /// These words. The reader takes any other for the default and says nothing, so the words are the rule.
+    Words(&'static [&'static str]),
+    /// In words, the rule its reader uses, and what happens with a value it refuses, empty when the
+    /// default counts.
+    Rule(&'static str, fn(&str) -> bool, &'static str),
+    /// A key, which tmux judges.
+    Key,
+    /// Accounts, judged with the folders on this computer.
+    Accounts,
+    /// A colour, in words: tmux judges it for the bar, and a screen takes only `#rrggbb`.
+    Colour(&'static str),
+}
+
 /// One setting: a global tmux option.
 #[derive(Clone, Copy, Debug)]
 pub struct Setting {
@@ -36,8 +53,7 @@ pub struct Setting {
     pub name: &'static str,
     pub group: &'static str,
     pub about: &'static str,
-    /// The allowed values, in words.
-    pub allowed: &'static str,
+    pub allowed: Allowed,
     /// Empty when unset has a meaning that no value has, which `about` says.
     pub default: &'static str,
     pub when: When,
@@ -54,29 +70,41 @@ const BACKGROUND: &str = "Hooks and background";
 const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
 
-const ON_OFF: &str = "on or off";
-const COUNT: &str = "a whole number from 1";
-const SHARE: &str = "a whole number from 0 to 100";
-const SWITCH: &str = "on, off or observe";
-const SIZE: &str = "columns or rows, as 100, or a share, as 70%";
+const ON_OFF: Allowed = Allowed::Words(&["on", "off"]);
+const SWITCH: Allowed = Allowed::Rule(
+    "on, off, or observe (off, but the trace says what it would do)",
+    |v| crate::hook::plugin::switch("", v).is_ok(),
+    NO_HOOK,
+);
+const SHARE: Allowed = Allowed::Rule(
+    "a whole number from 0 to 100",
+    |v| crate::data::warn_line(v, 0).is_ok(),
+    "nothing warns",
+);
+const SIZE: Allowed = Allowed::Rule("columns or rows from 3, as 100, or a share from 3% to 100%", size, "no popup opens");
+/// What a wrong word of the hooks' own options does: agents' states stop too.
+const NO_HOOK: &str = "no hook of cockpit works";
 const OPEN: When = When::Next("popup");
 const SCREEN: When = When::Next("opening of a screen");
 const HOOK: When = When::Next("hook call");
 
 const fn key(option: &'static str, name: &'static str, about: &'static str, default: &'static str) -> Setting {
-    let allowed = "a tmux key name, or off";
-    row(option, name, about, allowed, default, When::Reload).of(KEYS)
+    row(option, name, about, Allowed::Key, default, When::Reload).of(KEYS)
 }
 
 const fn colour(option: &'static str, name: &'static str, about: &'static str, default: &'static str, when: When) -> Setting {
-    row(option, name, about, "#rrggbb", default, when).of(COLOURS)
+    let allowed = match when {
+        When::Now => "#rrggbb, or another colour of tmux, as red or default",
+        _ => "#rrggbb",
+    };
+    row(option, name, about, Allowed::Colour(allowed), default, when).of(COLOURS)
 }
 
 const fn row(
     option: &'static str,
     name: &'static str,
     about: &'static str,
-    allowed: &'static str,
+    allowed: Allowed,
     default: &'static str,
     when: When,
 ) -> Setting {
@@ -118,10 +146,10 @@ pub const ALL: [Setting; 67] = [
     key("@cockpit_reload_key", "Reload", "Loads the tmux config and cockpit again.", "R"),
 
     row("@cockpit_statusbar", "Cockpit's bar", "Cockpit's status bar, borders and window names. Off gives you back your own.", ON_OFF, "on", When::Reload).of(LOOK),
-    row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns.", "on, off or auto", "auto", When::Now).of(LOOK),
-    row("@cockpit_icons", "Icons on the borders", "The signs of the menu and the branch on a pane's border.", "unicode, ascii or nerd", "unicode", When::Now).of(LOOK),
-    row("@cockpit_glyphs", "Icons on the screens", "The signs and borders of the board, the panel and the popups.", "unicode, ascii or nerd", "unicode", SCREEN).of(LOOK),
-    row("@cockpit_agents", "Agents", "The commands that count as an agent.", "^(a|b|c)$, each a command's name", "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
+    row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
+    row("@cockpit_icons", "Icons on the borders", "The signs of the menu and the branch on a pane's border.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Now).of(LOOK),
+    row("@cockpit_glyphs", "Icons on the screens", "The signs and borders of the board, the panel and the popups.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", SCREEN).of(LOOK),
+    row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
     row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own.", SIZE, "70%", OPEN).of(WINDOWS),
     row("@cockpit_popup_height", "Popup height", "How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most.", SIZE, "70%", OPEN).of(WINDOWS),
@@ -129,23 +157,23 @@ pub const ALL: [Setting; 67] = [
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_md_view", "Cockpit's viewer", "Shows a clicked markdown file, and any file you view in the file browser, in cockpit's viewer. Off opens it in the editor.", ON_OFF, "on", When::Next("click")).of(WINDOWS),
-    row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", "a shell command, run as it is written", "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
+    row("@cockpit_editor", "Editor", "The command that opens a file. Unset, it is VS Code when it is installed, else $VISUAL, else $EDITOR.", Allowed::Rule("a shell command, run as it is written", |_| true, ""), "", When::Next("file")).of(WINDOWS).change(Change::AfterShowing),
 
-    row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", "auto, pc or tablet", "auto", When::Reload).of(PANEL),
-    row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files.", "low, medium, high, xhigh or max", "medium", When::Next("panel")).of(PANEL),
-    row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", COUNT, "50", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::Rule("auto, pc or tablet", |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
+    row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files.", Allowed::Rule("low, medium, high, xhigh or max", |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL),
 
-    row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit, at the end of a turn.", "key or auto", "key", When::Next("end of a turn")).of(ACCOUNTS),
-    row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", "names of accounts, with spaces between", "", When::Next("switch")).of(ACCOUNTS),
+    row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::Rule("key or auto", |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
+    row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
     row("@cockpit_warn_5h", "Warn at, 5 hours", "The board and the accounts warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("opening of the board or the accounts")).of(ACCOUNTS),
     row("@cockpit_warn_7d", "Warn at, week", "The board and the accounts warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("opening of the board or the accounts")).of(ACCOUNTS),
 
-    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", "1 to 999999, or off", "15", When::Next("check of the poller")).of(LAYOUTS),
-    row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", COUNT, "50", When::Next("save")).of(LAYOUTS),
+    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", When::Next("check of the poller")).of(LAYOUTS),
+    row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS),
 
-    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", "a whole number from 1, or off", "10", When::Next("check of the poller")).of(BACKGROUND),
-    row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", "a whole number of up to 9 digits", "10", When::Next("end of a turn")).of(BACKGROUND),
-    row("@cockpit_trace", "Hook trace", "Which hook calls leave a line in the trace. Errors is only the calls that went wrong.", "on, off or errors", "errors", HOOK).of(BACKGROUND),
+    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", When::Next("check of the poller")).of(BACKGROUND),
+    row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND),
+    row("@cockpit_trace", "Hook trace", "Which hook calls leave a line in the trace. Errors is only the calls that went wrong.", Allowed::Rule("on, off or errors", |v| crate::hook::trace::named(v).is_ok(), NO_HOOK), "errors", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_pane-state", "Hook: state", "Writes what each agent does. Off, each pane keeps the state it has.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_session", "Hook: session", "Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_subagent-log", "Hook: subagents", "Keeps the list of a session's subagents, which the board shows.", SWITCH, "on", HOOK).of(BACKGROUND),
@@ -154,7 +182,7 @@ pub const ALL: [Setting; 67] = [
     row("@cockpit_plugin_writes", "Hook: files", "Keeps the list of files a session wrote, so that ◆ leaves out the files of another session.", SWITCH, "on", HOOK).of(BACKGROUND),
 
     row("@cockpit_tui_fetch", "Download at a load", "At each load, downloads cockpit's program when it is missing, old or not the chosen version. When no download fits, it builds it.", ON_OFF, "off", When::Reload).of(DOWNLOAD).change(Change::Never),
-    row("@cockpit_tui_version", "Version to download", "The release to download. Unset, it is the one this cockpit needs.", "a release tag", "", When::Next("download")).of(DOWNLOAD).change(Change::Never),
+    row("@cockpit_tui_version", "Version to download", "The release to download. Unset, it is the one this cockpit needs.", Allowed::Rule("a release tag, as cockpit-tui-v1.2.3", tag, "nothing is downloaded"), "", When::Next("download")).of(DOWNLOAD).change(Change::Never),
 
     colour("@thm_bg", "Background", "Behind the bar.", "#16181d", When::Now),
     colour("@thm_fg", "Text", "Text.", "#e6e4df", When::Drawn),
@@ -187,6 +215,18 @@ pub fn default(option: &str) -> &'static str {
     ALL.iter().find(|s| s.option == option).map_or("", |s| s.default)
 }
 
+impl Display for Allowed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Allowed::Words([rest @ .., last]) => write!(f, "{} or {last}", rest.join(", ")),
+            Allowed::Words([]) => Ok(()),
+            Allowed::Rule(words, ..) | Allowed::Colour(words) => f.write_str(words),
+            Allowed::Key => f.write_str("a tmux key name, or off"),
+            Allowed::Accounts => f.write_str("names of accounts, with spaces between"),
+        }
+    }
+}
+
 impl Display for When {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -201,11 +241,14 @@ impl Display for When {
 /// A value as it is shown: the user's text, with no control character, no secret the panel would leave out, and no
 /// name and password of an address.
 fn safe(v: &str) -> String {
-    let (text, _) = crate::panel::redact::redact_clean(&crate::pick::clean(v));
+    // the redaction needs the raw text: a key after a newline starts a word there
+    let text = crate::pick::clean(&crate::panel::redact::redact_clean(v).0);
     let mut parts = text.split("://");
     let mut out = parts.next().unwrap_or_default().to_string();
     for p in parts {
-        let host = p.find(|c: char| c == '/' || c.is_whitespace()).unwrap_or(p.len());
+        let word = p.find(char::is_whitespace).unwrap_or(p.len());
+        // after a `:` a `/` may be in a password, else it ends the host
+        let host = p[..word].find('/').filter(|&at| !p[..at].contains(':')).unwrap_or(word);
         let p = p[..host].rfind('@').map_or(p.to_string(), |at| format!("[hidden]{}", &p[at..]));
         out.push_str("://");
         out.push_str(&p);
@@ -245,22 +288,218 @@ fn text(now: &[String]) -> String {
     out
 }
 
-/// `cockpit-tui settings`: 0 with the table on stdout, 1 with tmux's words on stderr when it did not give the
-/// values, 2 for an argument.
-pub fn main(args: &[String]) -> i32 {
-    if !args.is_empty() {
-        crate::out::err_line("cockpit-tui: settings takes no argument");
-        return 2;
+/// How many to keep, by the rule of both readers.
+fn kept(v: &str) -> bool {
+    crate::store::keep_count("", "", v, 1).is_ok()
+}
+
+/// A popup's size, as `popup_cells` in scripts/lib/fmt.sh takes it: a whole number from 3, or a share from 3% to 100%.
+fn size(v: &str) -> bool {
+    let n = v.strip_suffix('%').unwrap_or(v);
+    let most = if n == v { u64::MAX } else { 100 };
+    crate::data::agents::all_digits(n) && n.parse::<u64>().is_ok_and(|n| (3..=most).contains(&n))
+}
+
+/// The agents list as `cockpit.tmux` takes it: the names between `^(` and `)$`, none for a list it refuses.
+fn agents_in(v: &str) -> Option<&str> {
+    let names = v.strip_prefix("^(")?.strip_suffix(")$")?;
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_.|-".contains(&b);
+    (!names.is_empty() && names.bytes().all(plain)).then_some(names)
+}
+
+fn agents(v: &str) -> bool {
+    agents_in(v).is_some()
+}
+
+/// The form of a release's tag, a candidate's as `cockpit-tui-v1.2.3-rc.4` too, as `semver_ge` in
+/// scripts/lib/vnum.sh reads it. Whether it is new enough is `tui-fetch`'s to say, as the floor is the plugin's.
+fn tag(v: &str) -> bool {
+    let Some(version) = v.strip_prefix("cockpit-tui-v") else {
+        return false;
+    };
+    let (core, candidate) = version.split_once('-').map_or((version, None), |(c, p)| (c, Some(p)));
+    let word = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    core.split('.').count() == 3 && core.split('.').all(crate::data::agents::all_digits) && candidate.is_none_or(|p| p.split('.').all(word))
+}
+
+/// The list the formats match, which a load makes from [`AGENTS`].
+const GLOB: &str = "@cockpit_agents_glob";
+const AGENTS: &str = "@cockpit_agents";
+
+/// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
+/// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
+fn meant(name: &str) -> Option<&'static str> {
+    // the bar's sign of a state, which the load writes
+    if name == "@cockpit_glyph" {
+        return None;
     }
-    let options = ALL.map(|s| s.option);
-    match crate::data::global_options(&options) {
-        Ok(now) => {
-            crate::out::print(text(&now));
+    let near = ALL.iter().map(|s| (apart(name, s.option), s.option)).min()?;
+    (1..=2).contains(&near.0).then_some(near.1)
+}
+
+/// How many letters to change, add or drop to make `a` of `b`.
+fn apart(a: &str, b: &str) -> usize {
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.bytes().enumerate() {
+        let mut corner = i;
+        row[0] = i + 1;
+        for (j, y) in b.bytes().enumerate() {
+            let swap = corner + usize::from(x != y);
+            corner = row[j + 1];
+            row[j + 1] = swap.min(corner + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
+}
+
+/// One thing the check found: whether the hooks stop with it, the option, what is wrong and what to do.
+struct Found {
+    fails: bool,
+    option: String,
+    wrong: String,
+    right: String,
+}
+
+/// What is wrong in `set`, every global option with its value. `refuses` is whether tmux knows no key of that
+/// name, `draws` whether it knows a colour, and `pool` why the accounts of a `@cockpit_pool` cannot be used.
+fn wrong(
+    set: &[(String, String)],
+    refuses: impl Fn(&str) -> bool,
+    draws: impl Fn(&str) -> bool,
+    pool: impl Fn(&str) -> Option<String>,
+) -> Vec<Found> {
+    let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
+    let mut found = Vec::new();
+    let mut add = |fails, option: &str, wrong: String, right: String| {
+        found.push(Found {
+            fails,
+            option: option.into(),
+            wrong,
+            right,
+        });
+    };
+    // prefix b, the branch popup, has no option
+    let mut keys = vec![("cockpit's branch popup", "b".to_string())];
+    for s in ALL {
+        let v = now(s.option);
+        let is = |then: &str| format!("is {:?}, so {then}", safe(v));
+        let default = format!("it counts as {}", s.default);
+        let use_ = || format!("use {}", s.allowed);
+        match s.allowed {
+            Allowed::Key => {
+                // `\\;` is how tmux.conf writes the key ;
+                let k = if v.is_empty() { s.default } else { v };
+                let k = k.strip_suffix("\\;").map_or(k.to_string(), |k| format!("{k};"));
+                if k != "off" && k != s.default && refuses(&k) {
+                    add(false, s.option, is("no key opens it"), use_());
+                } else if k != "off" {
+                    if let Some((other, _)) = keys.iter().find(|(_, held)| *held == k) {
+                        let wrong = format!("is on {k:?}, as {other} is, so only one of them works");
+                        add(false, s.option, wrong, "give one of them another key".into());
+                    }
+                    keys.push((s.option, k));
+                }
+            }
+            _ if v.is_empty() => {}
+            Allowed::Words(words) if !words.contains(&v) => add(false, s.option, is(&default), use_()),
+            Allowed::Rule(_, takes, then) if !takes(v) => {
+                let then = if then.is_empty() { default.as_str() } else { then };
+                add(then == NO_HOOK, s.option, is(then), use_());
+            }
+            Allowed::Accounts => {
+                if let Some(why) = pool(v) {
+                    add(false, s.option, format!("is refused, so no account is switched: {why}"), use_());
+                }
+            }
+            Allowed::Colour(_) => {
+                let bar = s.when != SCREEN && !draws(v);
+                let screens = s.when != When::Now && crate::theme::hex(v).is_none();
+                let then = match (bar, screens) {
+                    (true, true) => "the bar has no colour there and the screens draw the default",
+                    (true, false) => "the bar has no colour there",
+                    (false, true) => "the screens draw the default, and the bar alone has it",
+                    (false, false) => continue,
+                };
+                let then = if s.when == SCREEN { "the screens draw the default" } else { then };
+                add(false, s.option, is(then), use_());
+            }
+            _ => {}
+        }
+    }
+    // each load writes both, so another list in its place was set by hand. With none made yet, the load that
+    // writes them is still to come after an update
+    let (glob, made) = (now(GLOB), now("@cockpit_agents_made"));
+    if !glob.is_empty() && !made.is_empty() && glob != made {
+        add(
+            false,
+            GLOB,
+            "was set by hand, and each load overwrites it".into(),
+            format!("set {AGENTS}, and reload"),
+        );
+    }
+    for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
+        if let Some(near) = meant(name) {
+            add(
+                false,
+                &crate::pick::clean(name),
+                "is no setting of cockpit, so it does nothing".into(),
+                format!("the nearest is {near}"),
+            );
+        }
+    }
+    found
+}
+
+/// `cockpit-tui settings check`'s lines: `warn` or `fail`, the option, what is wrong and what to do, split by tabs.
+fn check() -> Result<String, String> {
+    let set = crate::data::every_global()?;
+    let refuses = |k: &str| {
+        let k = crate::branch::semi_esc(k.into());
+        // with no such key it says so. A key with nothing on it is `unknown key`, and tmux knows it
+        crate::data::tmux_said(&["list-keys", "-T", "prefix", &k]).is_err_and(|e| e.to_string().contains("invalid key"))
+    };
+    let pool = |v: &str| crate::data::accounts::pool(v, &crate::data::accounts::listed()).err();
+    let draws = |v: &str| {
+        let hex = v
+            .strip_prefix('#')
+            .is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        // a name goes into a format, so only plain letters do
+        let plain = v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ');
+        let known =
+            || crate::data::tmux_said(&["display-message", "-p", &format!("#{{c:#{{l:{v}}}}}")]).map_or(true, |rgb| !rgb.trim().is_empty());
+        hex || ["default", "terminal"].iter().any(|w| w.eq_ignore_ascii_case(v)) || plain && known()
+    };
+    let line = |f: Found| {
+        let level = if f.fails { "fail" } else { "warn" };
+        format!("{level}\t{}\t{}\t{}\n", f.option, f.wrong, f.right)
+    };
+    Ok(wrong(&set, refuses, draws, pool).into_iter().map(line).collect())
+}
+
+/// `cockpit-tui settings`: 0 with the table on stdout. `settings check`: 0 with a line for each wrong value, two
+/// keys on one letter and an option that no setting has, and none when all is right. 1 with tmux's words on stderr
+/// when it did not give the values, 2 for another argument.
+pub fn main(args: &[String]) -> i32 {
+    let out = match args {
+        [] => {
+            let options = ALL.map(|s| s.option);
+            // the error names each option asked for, and that is every one
+            crate::data::global_options(&options)
+                .map(|now| text(&now))
+                .map_err(|why| why.replace(&options.join(", "), "settings"))
+        }
+        [word] if word == "check" => check(),
+        _ => {
+            crate::out::err_line("cockpit-tui: settings takes no argument, or check");
+            return 2;
+        }
+    };
+    match out {
+        Ok(text) => {
+            crate::out::print(text);
             0
         }
         Err(why) => {
-            // it names each option asked for, and that is every one
-            let why = why.replace(&options.join(", "), "settings");
             crate::out::err_line(format_args!("cockpit-tui: {why}"));
             1
         }
@@ -270,6 +509,31 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
+    const OWN: &str = "agentview attach_line basket basket_sent bg bg_ids bill bill_file bill_mod bill_said board_wake cfg \
+        cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
+        layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by \
+        sandboxed session spent started subs transcript";
+    /// The files that write most of cockpit's own options. A name in them is cockpit's.
+    const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
+    /// How the names begin that cockpit makes while it runs.
+    const MADE: [&str; 5] = ["fmt_", "fleet_", "poll_pid_", "bar_set_", "bar_had_"];
+
+    /// Whether `name`, an option with no setting, is one that cockpit writes itself.
+    fn own(name: &str) -> bool {
+        let Some(n) = name.strip_prefix("@cockpit_") else { return false };
+        let end = |c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-';
+        let written = |t: &str| {
+            t.match_indices(name)
+                .any(|(i, _)| t[i + name.len()..].chars().next().is_none_or(end))
+        };
+        let bound = n.strip_suffix("_bound").map(|k| format!("@cockpit_{k}_key"));
+        bound.is_some_and(|k| ALL.iter().any(|s| s.option == k))
+            || MADE.iter().any(|m| n.starts_with(m))
+            || OWN.split_whitespace().any(|o| o == n)
+            || WRITERS.iter().any(|t| written(t))
+    }
 
     #[test]
     fn each_default_is_the_one_its_reader_uses() {
@@ -333,7 +597,11 @@ mod tests {
         for (o, written) in [
             (
                 "@cockpit_touch",
-                tm.contains(&format!("case ${{touch:-{}}} in", default("@cockpit_touch"))),
+                tm.contains(&format!("case ${{touch:-{}}} in", default("@cockpit_touch")))
+                    && !bar.contains(&format!("@cockpit_touch}},{}", default("@cockpit_touch")))
+                    && ["==:#{@cockpit_touch},on}", "!=:#{@cockpit_touch},off}"]
+                        .iter()
+                        .all(|t| bar.contains(t)),
             ),
             (
                 "@cockpit_icons",
@@ -373,9 +641,7 @@ mod tests {
         same("@cockpit_layout_interval", &|v| format!("{:?}", crate::layout::every(v)));
         same("@cockpit_trace", &|v| format!("{:?}", crate::hook::trace::named(v)));
         same("@cockpit_switch", &|v| format!("{:?}", crate::data::accounts::is_auto(v)));
-        same("@cockpit_panel_effort", &|v| {
-            format!("{:?}", crate::panel::request::Effort::read(v))
-        });
+        same("@cockpit_panel_effort", &|v| format!("{:?}", Effort::read(v)));
         same("@cockpit_bg_poll", &|v| {
             format!("{:?}", crate::poll::read_interval(&format!("0\u{1f}{v}\u{1f}off\u{1f}"), false))
         });
@@ -395,5 +661,33 @@ mod tests {
         for s in ALL.iter().filter(|s| !s.default.is_empty()) {
             assert!(held.contains(&s.option), "no check holds the default of {}", s.option);
         }
+    }
+    #[test]
+    fn every_option_the_code_names_is_a_setting_or_cockpits_own() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut dirs = ["scripts", "tui/src", "mods/cockpit-events/hooks"].map(|d| root.join(d)).to_vec();
+        let mut text = String::new();
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).expect("a folder of the plugin").flatten() {
+                match e.path() {
+                    p if p.is_dir() => dirs.push(p),
+                    p => text.push_str(&std::fs::read_to_string(p).unwrap_or_default()),
+                }
+            }
+        }
+        let part = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
+        for (i, _) in text.match_indices("@cockpit_") {
+            let rest = &text[i + 9..];
+            let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
+            // the start of a name made at run time, as @cockpit_plugin_<name>
+            let whole = !rest[..end].ends_with(['_', '-']) && end > 0;
+            let name = &text[i..i + 9 + end];
+            assert!(
+                !whole || name == GLOB || ALL.iter().any(|s| s.option == name) || own(name),
+                "{name}"
+            );
+            assert!(!whole || meant(name).is_none(), "{name} is taken for a misspelt {:?}", meant(name));
+        }
+        assert_eq!(meant(&format!("@cockpit_{}", "panl_key")), Some("@cockpit_panel_key"));
     }
 }

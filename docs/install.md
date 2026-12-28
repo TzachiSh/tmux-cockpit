@@ -433,7 +433,7 @@ row per thing that can be wrong (tmux, cockpit-tui, jq, revdiff, `$PATH` order, 
 config, CRLF line endings in a plugin checkout, the hooks and each account folder's,
 the cockpit-events mod, the `Stop` reconcile of the subagent log, truecolor, the popup
 border, tmux-resurrect and tmux-continuum options, why the agent view cannot poll, the last
-layout save),
+layout save, each wrong setting),
 the fix beside it, and the exit is the worst row, 0 ok or skipped, 1 warnings, 2 something
 is broken. Rows it cannot answer from where you ran it, such as truecolor outside tmux,
 come out `skip` and count as 0. `bootstrap.sh --check` runs the same thing.
@@ -457,6 +457,10 @@ as tmux-resurrect sets some on itself: its own restore and `tm -r` would make th
 The fix for both is to remove the two plugins' `@plugin` lines and their options from
 tmux.conf. The row reads the running server, which keeps those options until it restarts.
 With no server it is `skip`. `tm -r` warns of the same before it restores.
+
+A `settings` row names each wrong value of a cockpit option, two keys on one letter and a misspelt
+option (#3119), with the right value beside it. A word that stops every hook fails, and any other
+warns. The board judges them (`cockpit-tui settings check`, [cli.md](reference/cli.md#cockpit-tui-verbs)).
 
 The `poller` row shows why the agent view cannot poll, from `@cockpit_poll_err` (#1738). The
 poller and the hooks keep the reason there, and only the poller's failed reads are also said,

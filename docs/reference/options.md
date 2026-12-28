@@ -175,8 +175,8 @@ set -g @cockpit_popup_width  60%
 set -g @cockpit_popup_height 50%
 ```
 
-Anything `display-popup` accepts works, absolute columns/rows included. They are
-read each time a popup opens, so changing them needs no reload (#3114).
+Each is columns or rows from 3, or a share from 3% to 100%. With any other value no popup opens, and the
+status line says why. They are read each time a popup opens, so changing them needs no reload (#3114).
 
 The sessions screen (`prefix + s`) reads them as **ceilings**, not sizes: it
 shrinks to fit its sessions, at most 70% of the client on a desktop, 90% wide

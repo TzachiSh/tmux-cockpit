@@ -154,10 +154,13 @@ impl Files {
 /// turns the cap off, else [`CAP`], as review-gate read it: unset, a word, and 10 digits or more,
 /// which once left the cap off in bash's `[ -gt ]`, all give 10 (#52).
 fn cap(said: &str) -> u64 {
-    if said.len() >= 10 || !said.bytes().all(|b| b.is_ascii_digit()) {
-        return CAP;
-    }
-    said.parse().unwrap_or(CAP)
+    count(said).unwrap_or(CAP)
+}
+
+/// `said` as a cap: a count of 9 digits or fewer.
+pub(crate) fn count(said: &str) -> Option<u64> {
+    let whole = said.len() < 10 && said.bytes().all(|b| b.is_ascii_digit());
+    whole.then(|| said.parse().ok()).flatten()
 }
 
 /// The concession and the rewake cap of a Stop at unix second `now` (#52, #2112). With no state
