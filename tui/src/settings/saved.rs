@@ -488,16 +488,7 @@ pub(super) enum Source {
 }
 
 impl Source {
-    /// For a column of a list.
-    pub(super) fn short(&self) -> &'static str {
-        match self {
-            Source::Default => "default",
-            Source::Conf | Source::Later(_) => "tmux.conf",
-            Source::Screen(_) => "this screen",
-        }
-    }
-
-    /// In full, and empty for a default.
+    /// Empty for a default.
     pub(super) fn said(&self) -> String {
         match self {
             Source::Default => String::new(),
