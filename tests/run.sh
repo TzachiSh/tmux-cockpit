@@ -4473,8 +4473,27 @@ ams_env "$COCKPIT_TUI_BIN" accounts auto "$amsp" limit >/dev/null
 case $amsl in '0 '*'closed 2h'*|'0 '*'closed 1h59m'*) amsl=closed ;; esac
 is "#3089: auto mode moves a pane off the account whose plan limit the mod saw, and keeps its claude" \
     "|closed|$amspid|" "$amso|$amsl|$(ams_pid)|$(ams_bill | cut -d'|' -f1)"
+# #3088: whose 2's token is, by the organization an answer on it named: its own login's in capitals,
+# main's, and a value that is no UUID, which the log alone says. Each ask writes the pane's mark. The
+# token file's line holds a word for the login, which a new login changes.
+ams_org() { printf '{"oauthAccount":{"emailAddress":"a@example.com","organizationUuid":"%s"}}' "$2" > "$1"; }
+ams_org "$amsh/.claude.json" 11111111-aaaa-4aaa-8aaa-111111111111
+ams_org "$amsh/.claude-2/.claude.json" 22222222-aaaa-4aaa-8aaa-222222222222
+amso=
+for o in 22222222-AAAA-4AAA-8AAA-222222222222 11111111-aaaa-4aaa-8aaa-111111111111 org-1; do
+    amso="$amso$(ams_env env -u COCKPIT_LOG "$DIR/scripts/agent-state" account-mod "$amsp" token 2 "$o"; echo "=$?")$(ams_bill | cut -d'|' -f4)|"
+done
+(umask 077; printf 'sk-ant-oat01-fake\n' > "$amstok"); chmod 600 "$amstok"
+amsk() { ams_env "$DIR/scripts/agent-state" token-kept "$amstok" 2; }
+amsk1=$(amsk); amsk2=$(amsk)
+ams_org "$amsh/.claude-2/.claude.json" 11111111-aaaa-4aaa-8aaa-111111111111
+amsk3=$(amsk)
+is "#3088: a token of another account is refused by its organization, and one that cannot be compared is logged" \
+    "=0on 2|it belongs to the organization of main, not to 2's
+=6refused 2 it belongs to the organization of main, not to 2's|=0on 2|$amsk1|new|the same,different,not comparable" \
+    "$amso$amsk2|$([ "${amsk1% *}" = "${amsk3% *}" ] && [ "${amsk1##* }" != "${amsk3##* }" ] && echo new)|$(sed -n 's/.*organization: //p' "$amsd/state/tmux-cockpit/tui.log" | paste -sd,)"
 end_block "$amsd" -L "$AMS"
-unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone ams_env ams_login
+unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone ams_env ams_login ams_org amsk
 fi
 
 echo "== accounts switch, cut on its bill file's name, holds what it says (#2774) =="
