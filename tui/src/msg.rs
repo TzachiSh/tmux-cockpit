@@ -239,7 +239,10 @@ fn receiver(panes: &[PaneDir], to: &str) -> Result<String, String> {
     let why = match held[..] {
         [] => "no pane of this tmux server has the name or publishes the session given as <to>".to_string(),
         [p] => match sid_hex(&p.session) {
-            None => format!("the pane with that name, {}, publishes no session", p.id),
+            None => format!(
+                "the pane with that name, {}, publishes no session. If its Claude is starting, try again in a moment",
+                p.id
+            ),
             Some(s) if p.ended => format!(
                 "no Claude runs now in the pane with that name, {}. If it is restarting, try again in a moment. A message to \
                  its session id, {s}, waits until that session is resumed",

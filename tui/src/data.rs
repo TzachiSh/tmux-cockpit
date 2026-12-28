@@ -2565,6 +2565,9 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{@cockpit_role_by},1,}",
     // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
     concat!("\u{1f}", clean_option!("@cockpit_desc")),
+    // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
+    // its claude has not said its start yet. Last, so no reader of Subs to Desc moves.
+    "\u{1f}#{?#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}},1,}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2623,6 +2626,7 @@ pub enum Field {
     AgentCmd,
     RoleBy,
     Desc,
+    Restarting,
 }
 
 impl Field {
@@ -2632,7 +2636,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Desc.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Restarting.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -4050,8 +4054,9 @@ pub struct PaneDir {
     /// The pane's name and description ([`ROLE`], [`crate::name::DESC`]), empty when unset (#3064)
     pub name: String,
     pub desc: String,
-    /// The claude the pane's hooks named has ended ([`agents::claude_ended`]), or one that restarts
-    /// there has not said its start yet
+    /// No claude runs there by its hooks: they name none, as after a SessionEnd, or one that has ended
+    /// ([`agents::claude_ended`]). False while R restarts it (Field::Restarting), as the same session
+    /// goes on.
     pub ended: bool,
 }
 
@@ -4092,8 +4097,9 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf], procs_t: &mut Option<Procs
     // #3009: the session a claude left to another agent. One only stopped behind it reads its
     // messages when it is back.
     let named = f[Field::ClaudePid.i()];
-    let ended = !named.is_empty() && agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]);
-    let lent = pane.as_ref().is_some_and(|p| p.other) && (named.is_empty() || ended);
+    let ended =
+        f[Field::Restarting.i()].is_empty() && (named.is_empty() || agents::claude_ended(named, f[Field::AgentCmd.i()], f[Field::Pid.i()]));
+    let lent = ended && pane.as_ref().is_some_and(|p| p.other);
     let label = row_label(f, pane.as_ref(), agents_read()).ok();
     let dir = pane
         .and_then(|p| agent_work(p, f, roots))

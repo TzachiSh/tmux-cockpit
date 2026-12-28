@@ -1517,8 +1517,11 @@ looked up once, and the message is stored for the session it means at that momen
 a name that moves later takes no message with it. A send is refused, with nothing stored and the names
 that can receive, when no pane has the name, which an old name is too, when two panes have it, when its
 pane publishes no session or one that another pane runs too, and when no Claude runs there now. A Claude
-started again by hand is not there for a moment, so that line says to try again. While R or an account
-switch restarts it, the name still means its session. A message stored then, or for the id of a session
+that left with `/exit` runs there no more, whoever named the pane, and one started again by hand or by an
+account switch is not there for a moment, so the refusal says to try again. While R restarts it, the name still
+means its session (`@cockpit_restarted`). When the `SessionEnd` of the claude before a restart runs after
+the next one's start, it takes off the mark the next one wrote: a send by name is then refused until the next prompt in
+that pane, with nothing stored, and the id still works. A message stored then, or for the id of a session
 that ended, waits, and the session is told of it when it is resumed (below). The summary is one line of UTF-8, a final newline allowed, not
 empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph separator
 (U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for
@@ -1610,7 +1613,7 @@ list --session <id> lists them.`, with the list command in backticks. A resume i
 a resume whose hook names no process, and a `/clear` get the time and that sentence alone, and with
 nothing unread no mail sentence. `startup`, `compact` and `fork` get none of it. The count is list's: the
 same walk of the links and the same read markers, so the note counts what list shows. A sender
-is named by its pane's label, as who prints it, in double quotes with any backtick or double quote
+is named by its pane's label, in double quotes with any backtick or double quote
 dropped, as a title another session wrote can hold them, the sender of the most messages first, then of
 the oldest, three at most and the rest counted, and by its session id when no pane of that list
 publishes it or its label is unread. The dispatcher makes the note once the writes are in, so a
