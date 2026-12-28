@@ -2497,8 +2497,8 @@ fn place_of(p: &Pane) -> (String, String) {
 
 /// The pane as the board names it, in `w` cells (#3064): `name · project/folder · description`,
 /// for the row, the tile and the header, and whether the folder is in it. With no description, the
-/// title of [`Pane::full_label`] stands there, unless it says only the folder or the project
-/// again, or that there is none.
+/// title of [`Pane::full_label`] stands there, unless it says only the name, the folder or
+/// the project again, or that there is none.
 ///
 /// When it is too wide, a pane with a name has the description cut first, then it goes, then the
 /// folder, then the project. The name stays to the last, and is cut in its middle, so that two
@@ -2519,7 +2519,7 @@ fn shown_label(p: &Pane, g: &Glyphs, w: usize) -> (String, bool) {
     let name = join(&[&p.role, &job]);
     let (project, folder) = place_of(p);
     let title = p.full_label().title;
-    let known = !project.is_empty() && [crate::data::NO_TITLE, &project, &folder].contains(&title.as_str());
+    let known = title == p.role || !project.is_empty() && [crate::data::NO_TITLE, &project, &folder].contains(&title.as_str());
     let desc = if job.is_empty() && !known { title } else { String::new() };
     let whole = if folder.is_empty() {
         project.clone()

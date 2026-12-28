@@ -59,22 +59,22 @@ columns and over the list shares the body with the [right pane](#the-right-pane)
  board · 13 agents · 4 sessions · 2 needs you · 1 error
 ┌ sessions ────────────────────────────────────────────────────────────────────────────────────────┐
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│▎ 1 ▲◆ 0 server               Do you want to run npm test?                                  4m12s │
-│  2 ●  1 tests                Bash: cargo test --workspace                                  1m03s │
-│  3 ●  3 migrate              Edit src/db/migrate.rs                                          22s │
-│  4 ✓◆ 4 auth                 Pushed PR #231, waiting on review                               12m │
+│▎ 1 ▲◆ 0 api · server         Do you want to run npm test?                                  4m12s │
+│  2 ●  1 api · tests          Bash: cargo test --workspace                                  1m03s │
+│  3 ●  3 api · migrate        Edit src/db/migrate.rs                                          22s │
+│  4 ✓◆ 4 api · auth           Pushed PR #231, waiting on review                               12m │
 │  ▾ infra ───────────────────────────────────────────────────────────────────────────── ✕1 ●1 ○1  │
-│  5 ✕  0 terraform            terraform plan: state lock held                               6m02s │
-│  6 ●  1 dns                  Bash: dig +short api.internal                                    9s │
-│  7 ○  2 k8s                  idle                                                                │
+│  5 ✕  0 infra · terraform    terraform plan: state lock held                               6m02s │
+│  6 ●  1 infra · dns          Bash: dig +short api.internal                                    9s │
+│  7 ○  2 infra · k8s          idle                                                                │
 │  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  8 ▲  2 docs                 plan ready: approve?                                            38s │
-│  9 ●  0 ui                   Bash: pnpm test Board                                         3m40s◂│
-│    ✓◆ 1 checkout             Opened PR #88: card form a11y                                   25m │
-│    ○  5 a11y                 idle                                                                │
+│  8 ▲  2 web · docs           plan ready: approve?                                            38s │
+│  9 ●  0 web · ui             Bash: pnpm test Board                                         3m40s◂│
+│    ✓◆ 1 web · checkout       Opened PR #88: card form a11y                                   25m │
+│    ○  5 web · a11y           idle                                                                │
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│    ●  0 train                Bash: python train.py --epochs 40                               41m │
-│    ✓  1 eval                 Wrote eval/test_report.md                                     2h05m │
+│    ●  0 ml · train           Bash: python train.py --epochs 40                               41m │
+│    ✓  1 ml · eval            Wrote eval/test_report.md                                     2h05m │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  ↵ jump   a answer   r review   f panel   i info   space fold   ? keys   q close
 ```
@@ -131,12 +131,12 @@ folding never hides an agent waiting on you:
 
 ```
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│  1 ▲◆ 0 server               Do you want to run npm test?                                  4m12s │
+│  1 ▲◆ 0 api · server         Do you want to run npm test?                                  4m12s │
 │  …                                                                                               │
 │▎ ▸ infra ────────────────────────────────────────────────────────────────── 2 folded · ✕1 ●1 ○1  │
-│  5 ✕  0 terraform            terraform plan: state lock held                               6m02s │
+│  5 ✕  0 infra · terraform    terraform plan: state lock held                               6m02s │
 │  ▸ web ───────────────────────────────────────────────────────────────── 3 folded · ▲1 ●1 ✓1 ○1  │
-│  6 ▲  2 docs                 plan ready: approve?                                            38s │
+│  6 ▲  2 web · docs           plan ready: approve?                                            38s │
 │  ▸ ml ──────────────────────────────────────────────────────────────────────── 2 folded · ●1 ✓1  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  space unfold   l open   - fold all   = open all   n p sessions   ? keys   q close
@@ -175,12 +175,12 @@ match out of all of them:
 │ / test▏                                                                                          │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────┤
 │  ▾ api ─────────────────────────────────────────────────────────────────────────────── ▲1 ●2 ✓1  │
-│  1 ▲◆ 0 server        Do you want to run npm test?                 +42 -7 ⑂feat/rate-limit 4m12s │
-│▎ 2 ●  1 tests         Bash: cargo test --workspace                 +42 -7 ⑂feat/rate-limit 1m03s │
+│  1 ▲◆ 0 api · server  Do you want to run npm test?                 +42 -7 ⑂feat/rate-limit 4m12s │
+│▎ 2 ●  1 api · tests   Bash: cargo test --workspace                 +42 -7 ⑂feat/rate-limit 1m03s │
 │  ▾ web ──────────────────────────────────────────────────────────────────────────── ▲1 ●1 ✓1 ○1  │
-│  3 ●  0 ui             Bash: pnpm test Board                         +120 -33 ?2 new ⑂main 3m40s◂│
+│  3 ●  0 web · ui       Bash: pnpm test Board                         +120 -33 ?2 new ⑂main 3m40s◂│
 │  ▾ ml ─────────────────────────────────────────────────────────────────────────────────── ●1 ✓1  │
-│  4 ✓  1 eval             Wrote eval/test_report.md                          +15 -4 ⑂exp-40 2h05m │
+│  4 ✓  1 ml · eval        Wrote eval/test_report.md                          +15 -4 ⑂exp-40 2h05m │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
  type to filter   ↑↓ move   ⌫ edit   ^U clear   ↵ keep   esc clear
 ```
@@ -281,14 +281,14 @@ nothing and says `no room for its subagent tree` for 2 seconds:
 
 ```
 │  ▾ api ────────────────────────────────────────────────────────────────────────────────── ▲1 ●2  │
-│▎ 1 ▲  0 server             Do you want to run npm test?                            no repo 4m12s │
-│  2 ●  1 tests          Bash: cargo test --workspace                     ✦2·1✕ +42 -7 ⑂main 1m03s │
+│▎ 1 ▲  0 api · server       Do you want to run npm test?                            no repo 4m12s │
+│  2 ●  1 api · tests    Bash: cargo test --workspace                     ✦2·1✕ +42 -7 ⑂main 1m03s │
 │     ├ ✓ 2 done                                                                                   │
 │     ├ ● Explore         find auth callers in src/auth                                12.4k 2m12s │
 │     ├ ✓ Explore         map callers                                                     9k 1m35s │
 │     ├ ✕ general-purpose fix lint in tui/src                                            842 1m08s │
 │     └ ● Plan            draft the migration plan                                      3.1k   45s │
-│  3 ●  3 migrate           Edit src/db/migrate.rs                                ✦1 no repo 1m03s │
+│  3 ●  3 api · migrate     Edit src/db/migrate.rs                                ✦1 no repo 1m03s │
 ```
 
 A tree line is `├` (`|-` in ascii), the subagent's state glyph, its type, its
@@ -337,7 +337,7 @@ which leaves the pane 116. The selected agent fills the right, at 100 columns:
 
 ```
  board · 6 agents · 3 sessions · 2 needs you · 1 error                                              
-┌ sessions ─────────────────────────────┐┏ ▲◆ api:0 · server ━━━━━━━━━━━━━━━━━━━ needs you · 4m12s ┓
+┌ sessions ─────────────────────────────┐┏ ▲◆ api:0 · api · server ━━━━━━━━━━━━━ needs you · 4m12s ┓
 │  ▾ api ─────────────────────── ▲1 ●2  │┃ /src/api · ⑂feat/rate-limit   ◆ review pending          ┃
 │▎ 1 ▲◆ 0 server Do you want to … 4m12s │┃ asked  add a token-bucket rate limiter to the router    ┃
 │  2 ●  1 tests  Bash: ca…rkspace 1m03s◂│┃ said   I added the token-bucket limiter and wired it i… ┃
@@ -446,7 +446,7 @@ area, not the terminal's.
 
 ```
  board · 5 agents · 1 needs you
-┌ 1 ▲  henosis:1 · Openvpn setup ──────────────────────────┐┏▎2 ●◆ henosis:3 · Implement with test review and rig ━━ ◂ ┓
+┌ 1 ▲  henosis:1 · henosis · Openvpn setup ────────────────┐┏▎2 ●◆ henosis:3 · Implement with test review and rig ━━ ◂ ┓
 │permission: Bash(sudo openvpn --config               4m12s│┃Bash: shellcheck on cockpit.tmux and tests/run.sh      32s┃
 │/etc/openvpn/work.conf --daemon --log /var/log/ovpn.log)  │┃While the suite and rig run: shellcheck on the two script…┃
 │Bash command                                              │┃$ make check                                              ┃
@@ -455,7 +455,7 @@ area, not the terminal's.
 │❯ 1. Yes   2. Yes, don't ask again   3. No                │┃                                                          ┃
 │                                                          │┃                                                          ┃
 └──────────────────────────────────────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-┌ 3 ●  work:2 · Fleet gate review ─────────────────────────┐┌ 4 ✓↵ work:4 · Left click issue ──────────────────────────┐
+┌ 3 ●  work:2 · tmux-cockpit · Fleet gate review ──────────┐┌ 4 ✓↵ work:4 · tmux-cockpit · Left click issue ───────────┐
 │Agent: whole-branch review of phase 1                4m12s││idle · handover pending                                12m│
 │Dispatched the review agent; waiting on its report before…││Pushed PR #28 and left the branch on master.              │
 │⏺ Agent (fleet-gate-review)                               ││  ✓ pushed to origin/fix/left-click                       │
@@ -465,7 +465,7 @@ area, not the terminal's.
 │                                                          ││                                                          │
 │                                                          ││                                                          │
 └──────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
-┌ 5 ○  work:5 · (no title) ────────────────────────────────┐
+┌ 5 ○  work:5 · tmux-cockpit ──────────────────────────────┐
 │—                                                         │
 │                                                          │
 │❯                                                         │
@@ -1079,7 +1079,7 @@ the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
 line. A pane the board's agent test counts is named by its description, `@cockpit_desc` (#3064), else its session name, `@cockpit_title`,
 else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
-other pane by its window name (#2116), as the board's kill confirm and the panel's header
+other pane by its window name (#2116), or by its program beside the pane that tmux names the window after (#3064), as the board's kill confirm and the panel's header
 read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
 on stdout. Exit 1 when the pane is gone or tmux is not reachable. Exit 3 when tmux does not
 answer the read of the agent list, `@cockpit_agents_glob`, which the agent test needs, so
