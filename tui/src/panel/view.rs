@@ -1963,12 +1963,12 @@ pub fn run(app: &mut App) {
         // Ticking only while a call is out or Explain's list is being collected
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then_some(100);
-        let wait = app.looks_for(ms()).into_iter().chain(tick).min();
+        let wait = app.wait.looks_for(ms()).into_iter().chain(tick).min();
         let ev = if let Some(wait) = wait {
             match event::poll(Duration::from_millis(wait)) {
                 Ok(true) => event::read().map(Some),
                 Ok(false) => {
-                    app.no_input(ms(), crate::backend::drop_unread);
+                    app.wait.no_input(ms(), crate::backend::drop_unread);
                     Ok(None)
                 }
                 Err(e) => Err(e),

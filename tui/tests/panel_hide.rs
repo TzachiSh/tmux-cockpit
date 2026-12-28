@@ -164,14 +164,14 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     a.frame(1000);
     // the last one was read late: no look before it found the queue empty
     for (look, held) in [(1748, 1749), (2497, 2498), (3247, 9000)] {
-        a.no_input(look, || false);
+        a.wait.no_input(look, || false);
         a.key_at(KeyEvent::from(KeyCode::Enter), held);
         assert!(
             matches!(a.view, View::Steps { .. }),
             "an Enter pressed while waiting, or held, spends nothing"
         );
     }
-    a.no_input(9750, || false);
+    a.wait.no_input(9750, || false);
     a.key_at(KeyEvent::from(KeyCode::Enter), 9751);
     let flow = a.run.as_ref().map(|r| r.flow.clone());
     let (draft, out) = ("find it".to_string(), OutType::Prompt);
