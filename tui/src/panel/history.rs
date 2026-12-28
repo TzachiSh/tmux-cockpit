@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The entries kept when [`KEEP_OPTION`] is unset.
-const KEEP: usize = 50;
+pub(crate) const KEEP: usize = 50;
 /// The largest file read as an entry.
 const ENTRY_MAX: u64 = 1024 * 1024;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;

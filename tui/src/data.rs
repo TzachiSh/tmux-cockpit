@@ -1521,11 +1521,14 @@ fn warn_line_of(name: &str, read: &str, default: u8) -> Option<u8> {
     warn_line(read, default).map_err(|e| log(&format!("{name} refused: {e}"))).ok()
 }
 
+/// #1602: the two lines' defaults, the 5-hour window's and the weekly one's.
+pub(crate) const WARN_AT: (u8, u8) = (10, 3);
+
 thread_local! {
     /// #1602: the 5-hour window's line, 10 unset.
-    static WARN_5H: KeptOption<Option<u8>> = const { KeptOption::new("@cockpit_warn_5h", |name, read| warn_line_of(name, read, 10)) };
+    static WARN_5H: KeptOption<Option<u8>> = const { KeptOption::new("@cockpit_warn_5h", |name, read| warn_line_of(name, read, WARN_AT.0)) };
     /// #1602: the weekly window's line, 3 unset.
-    static WARN_7D: KeptOption<Option<u8>> = const { KeptOption::new("@cockpit_warn_7d", |name, read| warn_line_of(name, read, 3)) };
+    static WARN_7D: KeptOption<Option<u8>> = const { KeptOption::new("@cockpit_warn_7d", |name, read| warn_line_of(name, read, WARN_AT.1)) };
 }
 
 /// #1600: the pane's `@panestate_rl` (Field::Allowance) at the fetch, held against the warning
@@ -3810,7 +3813,7 @@ fn other_in_front(f: &[&str]) -> bool {
 
 /// The agents cockpit knows by name, `a|b|c`, which cockpit.tmux reads from the same file. The
 /// user's list, `@cockpit_agents`, may name a wrapper of theirs too.
-const KNOWN: &str = include_str!("../../scripts/lib/agent-names");
+pub(crate) const KNOWN: &str = include_str!("../../scripts/lib/agent-names");
 
 /// #3009: whether `cmd` is one of [`KNOWN`] other than Claude Code.
 pub(crate) fn other_agent(cmd: &str) -> bool {

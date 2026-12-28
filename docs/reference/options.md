@@ -6,7 +6,8 @@ the plugin switches. The account options are on [accounts.md](../accounts.md).
 
 ## Options
 
-Set these before the plugin's `run-shell` line, like every other cockpit option.
+Set these before the plugin's `run-shell` line, like every other cockpit option. `cockpit-tui settings`
+lists every setting with its value now, its default and what it allows ([cli.md](cli.md#cockpit-tui-verbs)).
 
 | option | default | does |
 |--------|---------|------|

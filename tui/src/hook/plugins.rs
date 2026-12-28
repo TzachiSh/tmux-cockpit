@@ -6,7 +6,7 @@
 #[cfg(feature = "hook-canary")]
 mod canary;
 mod pane_state;
-mod review_gate;
+pub(crate) mod review_gate;
 mod session;
 mod subagent_log;
 mod wake;

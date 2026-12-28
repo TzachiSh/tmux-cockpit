@@ -46,13 +46,13 @@ mod env;
 mod event;
 mod input;
 mod plan;
-mod plugin;
-mod plugins;
+pub(crate) mod plugin;
+pub(crate) mod plugins;
 mod review;
 mod session;
 mod statusline;
 pub mod subs;
-mod trace;
+pub(crate) mod trace;
 
 pub(crate) use review::queued;
 
