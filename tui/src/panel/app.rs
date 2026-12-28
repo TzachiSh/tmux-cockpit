@@ -1192,6 +1192,13 @@ impl App {
     pub fn key_at(&mut self, k: KeyEvent, now: u64, near: bool) {
         let enter = k.code == KeyCode::Enter;
         let lines = std::mem::take(&mut self.lines);
+        // an empty Compose gets no new line. An Enter held as the panel opens is read as Ctrl+J when it
+        // came before the terminal was raw
+        let ctrl_j = k.code == KeyCode::Char('j') && k.modifiers.contains(KeyModifiers::CONTROL);
+        let line = ctrl_j || enter && (near || !k.modifiers.is_empty());
+        if line && !self.quit && self.view == View::Compose && self.types().is_some() && self.draft.is_empty() {
+            return self.wait.start(now);
+        }
         if enter && near && !self.quit && self.types().is_some() {
             if lines || self.wait.over() {
                 self.paste("\n");
@@ -2940,7 +2947,7 @@ impl App {
             }
             Do::Settings => ("Settings...", "Opens over this panel, which stays as it is.".into()),
             Do::Templates => {
-                now = counted(self.counts.as_ref().map(|c| &c.0), "to fill in");
+                now = counted(self.counts.as_ref().map(|c| &c.0), "saved");
                 (
                     "Templates",
                     "Opens the list, to use, change or delete one. Your words stay in the box.".into(),

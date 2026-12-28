@@ -18,7 +18,7 @@ you send it. The panel itself writes its system prompt to a cache
 file and the answer to a private temp file for the paste.
 
 - **Compose** is the text box the panel opens on: type rough words, and `Enter` writes a prompt, command, steps,
-  text or hint from them. `^J` or `Alt+Enter` makes a new line. The line under the buttons
+  text or hint from them. `^J` or `Alt+Enter` makes a new line, but not in an empty box. The line under the buttons
   says before that what goes out, to which model, and that it is one paid call, in fewer
   words where the window has little room. The title says what you write: a prompt on a Claude
   pane, a shell command on a shell. Anywhere else, such as ssh or an editor, Claude picks the kind.
