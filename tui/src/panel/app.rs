@@ -2268,9 +2268,16 @@ impl App {
             Do::Send => self.confirm(text, true, self.view.clone()),
             Do::Copy => self.copy_out(&text),
             Do::Prompt => {
-                self.leave();
-                self.out = OutType::Prompt;
-                self.write();
+                // the answers given to Claude's questions go along, so it asks none of them again
+                if let Some(r) = self.run.as_mut() {
+                    if let Flow::Write { out, .. } = &mut r.flow {
+                        *out = OutType::Prompt;
+                    }
+                    let Route { model, why, .. } = route(&r.flow, MODELS[self.model]);
+                    (r.model, r.why) = (model, why);
+                }
+                (self.out, self.compose_back) = (OutType::Prompt, None);
+                self.busy(View::Compose);
             }
             Do::Again => self.busy(self.view.clone()),
             Do::Edit => self.edit_here(text),

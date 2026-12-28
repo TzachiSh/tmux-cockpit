@@ -22,7 +22,7 @@ file and the answer to a private temp file for the paste.
   command on a shell. `⇥` lists the other kinds by name. The one you pick
   holds until its text comes back. On a Claude pane its result says
   `you picked this kind`, and its main button writes the same words as a
-  prompt instead, a new call. `^N` picks the model. `^R` turns on
+  prompt instead, a new call that takes your answers along. `^N` picks the model. `^R` turns on
   explore first: the write may read a few files in the pane's repo, so
   the prompt names real files and functions (local windows only, never ssh,
   `/`, your home folder or a folder whose path looks like it holds a secret;
@@ -282,8 +282,8 @@ key acts on the row you chose, never on the other one.
 - `^E` opens it in the same form, to change its places, its name and what it is
   for. The text around the places is not editable there. No model is called. `a` adds a place
   there too, also to a template saved with none.
-- `^S` in that form replaces the template's own file without asking, and the
-  button names the file. If the file changed or went since the form opened on it,
+- `^S` in that form replaces the template's own file without asking, but asks first when
+  it has no places, and the button names the file. If the file changed or went since the form opened on it,
   `^S` asks first. With a new name, or after `g`, it saves a copy and says that the
   old one is still there.
 - The file does not hold what a place stood for, only its default. So a place you
@@ -1153,7 +1153,7 @@ In tablet mode:
   a fixed height: Home on a Claude Code pane (7 tiles) needs 27 rows, so an
   80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
-  `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
+  `[ verb ]` button on the bottom rows (Compose: write, spelling, insert as
   typed, kind, model, explore, keys, home), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
 - **The button row** of a result stays at the bottom, over those buttons. A tap does

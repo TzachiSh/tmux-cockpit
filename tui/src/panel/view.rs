@@ -650,7 +650,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             // with refs, ^T sends them after a confirm, and ^B lists them (#365)
             let refs = !app.basket.is_empty();
             let t = if refs { "send with refs" } else { "insert as typed" };
-            let mut pill = vec![("^S", "write"), ("^F", "fix spelling"), ("^T", t)];
+            let mut pill = vec![("^S", "write"), ("^F", "spelling"), ("^T", t)];
             if refs {
                 pill.push(("^B", "refs"));
             }
@@ -992,6 +992,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 (b.lines, at) = typed(g, text, *cur, w, value, cursor_style(th));
                 (b.scroll, b.sel) = (usize::MAX, Some((at, at + 1)));
                 if *field == Field::Value {
+                    b.scroll = 0;
                     b.lines.push(plain(""));
                     b.lines.extend(read(app, &f.marked(), w, meta));
                     b.more = true;
@@ -1700,7 +1701,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         String::new()
     };
     let name = own.unwrap_or(name);
-    let name = if app.closed { format!("{name} {d} closed") } else { name };
+    let name = if app.closed { format!("closed {d} {name}") } else { name };
     let (title, ind) = titles(th, &name, ind, w.saturating_sub(lead.width()));
     let mut block = Block::new()
         .borders(Borders::TOP | Borders::BOTTOM)
