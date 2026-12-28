@@ -23,8 +23,8 @@ restart and wins over `tmux.conf` (#3129). Every tmux server of yours reads the 
 - Take a value out, and the next load gives the option what `tmux.conf` had, or its default. Two limits: a line
   deleted from `tmux.conf` is known until tmux restarts, and when `tmux.conf` gets the very value that is
   saved, the older one comes back until the next `prefix R`.
-- A value that `cockpit-tui settings check` would call wrong, a name that is no setting, and the two download
-  settings are left out. The load names them, and the others count.
+- A value that `cockpit-tui settings check` would call wrong, one over 1000 bytes, an empty one for a setting that
+  has a default, a name that is no setting, and the two download settings are left out. The load names them, and the others count.
 - Nothing in the file counts, and the load says why, when it is no JSON, has a newer schema, is a link, belongs to
   another user or can be written by others (`chmod 600`). The options stay as they are, and cockpit never
   overwrites it.

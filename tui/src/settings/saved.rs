@@ -23,6 +23,8 @@ const MARK: &str = "@cockpit_saved";
 const FILE_MAX: u64 = 64 * 1024;
 /// The bytes after which a tmux call takes no more values: it refuses one of about 16 KB.
 const CALL_MAX: usize = 4000;
+/// So that the mark, which holds each value twice, fits in one call.
+const VALUE_MAX: usize = 1000;
 
 /// What a load set for one option, and the value before it: tmux.conf's, or None when it was unset.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -77,6 +79,13 @@ fn left_out(option: &str, v: &str, fits: &impl Fn(&super::Setting, &str) -> bool
     }
     if crate::pick::clean(v) != v {
         return Some("holds a control character".into());
+    }
+    if v.len() > VALUE_MAX {
+        return Some(format!("is longer than {VALUE_MAX} bytes"));
+    }
+    // unset, a colour gets its default from the load, and empty it would stay empty
+    if v.is_empty() && !s.default.is_empty() {
+        return Some(format!("is empty, use {}", s.allowed));
     }
     (!fits(s, v)).then(|| format!("is {:?}, use {}", safe(v), s.allowed))
 }
