@@ -1230,13 +1230,14 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back, for a day.
 
-- **Kept with the work:** the draft and its cursor, the output type, the model, the explore toggle
+- **Kept with the work:** the draft, with the cursor at its end, the output type, the model, the explore toggle
   (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
   agent, the model the call went to and why.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
-  an info note, `back where you left it`. The draft, a result or a step waits
-  for its key. The first view gets the 800 ms tap guard of a steps resume,
+  an info note, `back where you left it`. The draft or an answer waits
+  for its key. A result the panel wrote and a list of steps are not kept here: they are in the
+  [History](#the-history-of-written-prompts). The first view gets the 800 ms tap guard of a steps resume,
   and the keys typed during the reopen are dropped, as there.
 - **What is kept (#2900).** Esc at Home, q, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep a draft no write or fix has had back, the text of a one-line box
@@ -1270,11 +1271,12 @@ pane brings it back, for a day.
   keys, and with none the note says `the panel key` (#1112).
 - **Stale state is dropped, with a note.** A file older than 24 h
   (`action::HIDE_AGE`) is refused (`the kept work was dropped: it is older
-  than 24 h`), and the wrapper also deletes any older than a day. A hidden
-  panel whose pane is gone is deleted the next time the panel opens on any
-  pane of that server, which says `dropped the work kept for a pane that is gone`
-  or counts them. A corrupt file is refused whole, with the reason in the same note. What it
+  than 24 h`), and the wrapper also deletes any older than a day. A corrupt file is refused whole, with the reason in the same note. What it
   held as text goes to a tmux buffer as that panel closes, and the note names the buffer (#2922).
+- **A pane that closes after its panel** leaves work that no panel can bring back. The next panel
+  on any pane of that server puts the text into a tmux buffer and says so: `in tmux buffer
+  cockpit-unsent-…: the work kept for a pane that is gone`. The files go once tmux has the text. When
+  tmux does not take it, they stay for the next open, up to the 24 h (#3082).
 - **Too much to keep** (over 1 MiB): the text goes to a tmux buffer.
 
 **The state file.** The binary writes `$COCKPIT_ACTION.keep` as it ends with no action, and the wrapper
