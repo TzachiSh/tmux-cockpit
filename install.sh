@@ -177,16 +177,46 @@ mod_names() {
     mf="$DIR/.claude-plugin/marketplace.json"
     mk=$(jq -er .name "$mf" 2>/dev/null) && pl=$(jq -er '.plugins[0].name' "$mf" 2>/dev/null)
 }
-# A jq def over a list of marketplaces in the shape `claude plugin marketplace list --json`
-# prints: the one named $n is none, ours (a directory at $d, this checkout), or its source and
-# where it is. A marketplace's kind is a string, no_kind's rule: one whose source names none is
-# no marketplace called null, and mod_where ends with exit 7 on it (#2134).
-mod_where_jq='def no_kind: (.source | type) != "string";
-def mod_where($n; $d): [.[] | select(.name == $n)]
-    | if length == 0 then "none"
-      elif (.[0] | no_kind) then ("" | halt_error(7))
-      elif .[0].source == "directory" and .[0].path == $d then "ours"
-      else "\(.[0].source) \(.[0].path // .[0].repo // .[0].url // "")" end;'
+# mod_ask <claude plugin's args>...: its stdout in mod_out, or 1 with why in mod_why. It has MOD_BOUND
+# seconds, as a screen waits for it (#3168). It runs from /, since the folder it runs in decides which
+# project's settings count and, where no scope is given, which file it writes. No TMUX_PANE: a `claude
+# plugin` call can fire the SessionEnd hooks, and agent-state sub-end would end the pane this runs in.
+# With none, cockpit-tui's hook finds no pane and writes no state.
+MOD_BOUND=10
+mod_ask() {
+    local r at=/
+    case ${CLAUDE_CONFIG_DIR:-/} in (/*) ;; (*) at=. ;; esac    # a relative one is read from here
+    mod_out=$(cd "$at" && bound -k 1 "$MOD_BOUND" env -u TMUX_PANE claude plugin "$@" </dev/null)
+    r=$?
+    case $r in
+        0) return 0 ;;
+        124|137) mod_why="gave no answer within $MOD_BOUND s" ;;
+        125) mod_why="was not run, $BOUND_MISS" ;;
+        *) mod_why="failed (exit $r)" ;;
+    esac
+    mod_why="claude plugin $* $mod_why: run it by hand to see why"
+    return 1
+}
+# mod_look: what claude says of the mod, for the row, the preview and the repair alike (#3168). mod_at
+# is the marketplace named $mk: none, ours (a directory at this checkout), or its source and where it
+# is. mod_on is none when the plugin is not installed for the user, else whether it is on: true or
+# false. settings.json does not say it: `claude plugin enable` writes true there for a plugin that is
+# not installed, and exits 0 (measured on 2.1.358). 1 with why in mod_why. A marketplace's kind is a
+# string: one with none may be this checkout or not (#2134).
+mod_look() {
+    mod_ask marketplace list --json 2>/dev/null || return 1
+    mod_at=$(jq -er --arg n "$mk" --arg d "$DIR" '[.[] | select(.name == $n)]
+        | if length == 0 then "none"
+          elif (.[0].source | type) != "string" then error("no kind")
+          elif .[0].source == "directory" and .[0].path == $d then "ours"
+          else "\(.[0].source) \(.[0].path // .[0].repo // .[0].url // "")" end' \
+        2>/dev/null <<< "$mod_out") || {
+        mod_why='claude plugin marketplace list --json printed no list cockpit can read'; return 1; }
+    mod_ask list --json 2>/dev/null || return 1
+    mod_on=$(jq -er --arg p "$pl@$mk" '[.[] | select(.id == $p and .scope == "user")]
+        | if length == 0 then "none" else .[0].enabled | tostring end' 2>/dev/null <<< "$mod_out") || {
+        mod_why='claude plugin list --json printed no list cockpit can read'; return 1; }
+}
 
 # The line a merge or a removal prints names what it changed (#1813).
 # A statusLine changed w is the wrap of the user's own, put on or taken off (#2115).
@@ -205,7 +235,7 @@ changed() {                   # <hooks changed: 0|1> <statusLine changed: 0|1|w>
 # start with <prefix> (#2062).
 one="does not hold one JSON value"
 claude_rows() {               # <suffix> <prefix>
-    local slst mst mrc mfix jqv
+    local slst jqv
     jqv=$(jq --version 2>/dev/null)
     # claude_hooks_read (lib/claudedir.sh) reads settings.json against the example, and
     # hooks_row says what it found. The statusline row reads the ch_set it sets, and the mod
@@ -230,49 +260,20 @@ claude_rows() {               # <suffix> <prefix>
         0:none) row warn "statusline$1" 'not set' "$2install.sh --hooks" statusline ;;
         *) row fail "statusline$1" "cannot read $ch_set" "jq . $ch_set says why" ;;
     esac
-    # The mod, from what claude's plugin CLI wrote to the same file: no claude starts. It
-    # waits for cockpit hooks, so the hooks row speaks first: a hooks count jq could not give,
+    # The mod waits for cockpit hooks, so the hooks row speaks first: a hooks count jq could not give,
     # from a filter it rejected or a file it could not read, leaves it a skip.
     if [ "$ch_rc" != 0 ]; then row skip "mod$1" 'hooks count unreadable'
     elif [ "${ch_n:-0}" = 0 ]; then row skip "mod$1" 'no cockpit hooks yet'
     elif ! mod_names; then row fail "mod$1" "cannot read $mf" 'restore the checkout from git'
+    elif ! command -v claude >/dev/null 2>&1; then row skip "mod$1" 'no claude on PATH'
+    elif ! mod_look; then row warn "mod$1" 'not checked' "$mod_why"
     else
-        # <where>:<enabled>, the marketplaces put in the shape claude's list prints. The types
-        # come first: what the row reads is as Claude Code's settings reference gives it
-        # (docs/mod.md), marketplaces that are objects with a source object that names its
-        # kind (#2134), and plugins whose value for the mod is a boolean. Of these keys only
-        # an entry's source and its kind are required:
-        # any other that is absent is no fault, while one that is there and null is a wrong
-        # type like any other. On a fault the filter prints the first such key and ends with
-        # exit 7. Here 7 means that alone: jq's own exits stop at 5, and 6 is one_value's,
-        # which this filter does not call. A read that fails any other way is a failed read,
-        # not a mod that is not there (#2034).
-        mst=$(jq -r --arg n "$mk" --arg d "$DIR" --arg p "$pl@$mk" "$mod_where_jq"'
-                def wrong: (select(has("extraKnownMarketplaces")) | .extraKnownMarketplaces
-                    | if type != "object" then "extraKnownMarketplaces"
-                      else to_entries[] | "extraKnownMarketplaces.\(.key)" as $k | .value
-                        | if type != "object" then $k
-                          elif (.source | type) != "object" then "\($k).source"
-                          elif (.source | no_kind) then "\($k).source.source"
-                          else empty end end),
-                  (select(has("enabledPlugins")) | .enabledPlugins
-                    | if type != "object" then "enabledPlugins"
-                      else select(has($p) and (.[$p] | type) != "boolean")
-                        | "enabledPlugins.\($p)" end);
-                (first(wrong) | ., ("" | halt_error(7))),
-                ([.extraKnownMarketplaces // {} | to_entries[]
-                  | .value.source + {name: .key}] | mod_where($n; $d))
-                + ":" + (.enabledPlugins // {} | .[$p] | tostring)' \
-              "$ch_set" 2>/dev/null); mrc=$?
-        case $mrc:$mst in
-            3:*) row fail "mod$1" "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
-            7:*) row fail "mod$1" "$ch_set: $mst has the wrong type" 'fix or remove it' ;;
-            0:ours:true) row ok "mod$1" "$pl from this checkout" ;;
-            0:ours:false) row warn "mod$1" "$pl disabled" "$2claude plugin enable $pl@$mk" mod ;;
-            0:ours:null|0:none:*) row warn "mod$1" "$pl not installed" "$2install.sh --hooks" mod ;;
-            0:*) mfix="not this checkout; $2claude plugin marketplace remove $mk,"
-                 row warn "mod$1" "$mk is ${mst%:*}" "$mfix then $2install.sh --hooks" ;;
-            *) row fail "mod$1" "cannot read $ch_set" "jq . $ch_set says why" ;;
+        case $mod_at:$mod_on in
+            ours:true) row ok "mod$1" "$pl from this checkout" ;;
+            ours:false) row warn "mod$1" "$pl disabled" "$2install.sh --hooks" mod ;;
+            ours:none|none:*) row warn "mod$1" "$pl not installed" "$2install.sh --hooks" mod ;;
+            *) row warn "mod$1" "$mk is $mod_at" \
+                   "not this checkout; $2claude plugin marketplace remove $mk, then $2install.sh --hooks" ;;
         esac
     fi
 }
@@ -516,7 +517,7 @@ set*\ @catppuccin_window_current_text\ *)
     else
         for ca_k in "${!ca_dirs[@]}"; do
             claude_cfg=${ca_dirs[$ca_k]}
-            claude_rows "/${ca_names[$ca_k]}" "CLAUDE_CONFIG_DIR=$(shq "$claude_cfg") "
+            CLAUDE_CONFIG_DIR=$claude_cfg claude_rows "/${ca_names[$ca_k]}" "CLAUDE_CONFIG_DIR=$(shq "$claude_cfg") "
         done
     fi
 
@@ -800,10 +801,13 @@ show_change() {               # <settings.json after the change> <merged|... rem
         diff -u -L "$settings" -L "$settings ($2)" <(printf '%s\n' "$a") <(printf '%s\n' "$b")
         [ $? -le 1 ] || printf 'diff failed; hooks and statusLine would be:\n%s\n' "$b"
     fi
-    [ "$fresh" -eq 0 ] || return 0
-    printf 'dry-run: would first copy the file to %s.bak-<date>\n' "$settings"
-    [ "$(jq . <<< "$orig")" = "$orig" ] ||
+    copy_said
+    [ "$fresh" -eq 1 ] || [ "$(jq . <<< "$orig")" = "$orig" ] ||
         printf 'dry-run: every other value stays, and the file gets the spacing of jq\n'
+}
+
+copy_said() {
+    [ "$fresh" -eq 1 ] || printf 'dry-run: would first copy the file to %s.bak-<date>\n' "$settings"
 }
 
 # The sum of the text a run read, by which --seen knows the file the user saw.
@@ -829,8 +833,15 @@ settings_copy() {
     bak="$settings.bak-$(date +%Y%m%d-%H%M%S)"
     while [ -e "$bak" ] || [ -L "$bak" ]; do bak=$bak.1; done
     cp -p -- "$real" "$bak" || {
+        rm -f -- "$bak"
         printf 'cannot write the backup %s; %s untouched\n' "$bak" "$settings" >&2; exit 1; }
     bak_note=" (backup: $bak)"
+}
+# A write that failed changed nothing, so its copy, the same file once more, goes too.
+settings_failed() {           # [why]
+    [ -z "$bak" ] || rm -f -- "$bak"
+    printf 'write failed; %s untouched%s\n' "$settings" "${1:+ ($1)}" >&2
+    exit 1
 }
 # A sibling temp file renamed over $real, so an interrupted write never truncates it. cp -p keeps
 # the mode mktemp would tighten to 0600, and a new file gets the mode the umask gives one. Its
@@ -838,99 +849,64 @@ settings_copy() {
 settings_write() {            # <the new text>
     settings_copy
     [ "$fresh" -eq 0 ] || mkdir -p "${settings%/*}" || exit 1
-    own_tmpfile tmp "$real.XXXXXX" || {
-        printf 'write failed; %s untouched (own_tmpfile: %s)\n' "$settings" \
-            "$own_tmpfile_why" >&2
-        exit 1; }
+    own_tmpfile tmp "$real.XXXXXX" || settings_failed "own_tmpfile: $own_tmpfile_why"
     if [ "$fresh" -eq 1 ]; then
         chmod "$(printf '%o' "$((0666 & ~0$(umask)))")" "$tmp"
     else
         cp -p -- "$real" "$tmp"
     fi && printf '%s\n' "$1" > "$tmp" && mv -- "$tmp" "$real" \
-        || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
+        || settings_failed
     tmp=''
 }
 
 # The cockpit-events mod (docs/mod.md), through claude's own plugin CLI. The marketplace is this
 # checkout, a local folder, so Claude Code loads the mod in place, beside the core it runs. A
 # marketplace of that name is ours only when it is this folder: another one is named and left.
-# No TMUX_PANE: a `claude plugin` call can fire the SessionEnd hooks, and agent-state sub-end would
-# end the pane this runs in. With none, cockpit-tui's hook finds no pane and writes no state.
-mod_call() {                  # <claude args>...: its stdout in mod_out, else FAILED and rc=1
-    local r
-    mod_out=$(env -u TMUX_PANE claude "$@") && return 0
-    r=$?
-    printf 'FAILED   claude %s (exit %s)\n' "$*" "$r" >&2
+mod_call() {                  # <claude plugin's args>...: runs one that writes, else FAILED and rc=1
+    if [ "$dry" -eq 1 ]; then printf 'dry-run: would run claude plugin %s\n' "$*"; return 0; fi
+    mod_ask "$@" && return 0
+    printf 'FAILED   %s\n' "$mod_why" >&2
     [ -z "$mod_out" ] || printf '%s\n' "$mod_out" >&2
     rc=1
     return 1
 }
 mod_step() {                  # install | remove
-    local mf mk pl at on=''
+    local mf mk pl
     mod_names || { printf 'FAILED   cannot read the mod marketplace %s\n' "$mf" >&2; rc=1; return; }
     if ! command -v claude >/dev/null 2>&1; then
         printf 'mod       no claude on PATH; %s@%s skipped (docs/mod.md)\n' "$pl" "$mk"
         [ -z "$only" ] || rc=1
         return
     fi
-    # The repair of the mod alone turns on one that is off, and leaves one that is right.
-    [ "$only" != mod ] || on=$(jq -r --arg p "$pl@$mk" '.enabledPlugins[$p]?' <<< "$orig")
-    if [ "$dry" -eq 1 ] && [ "$1" = install ]; then
-        printf 'dry-run: would run claude plugin marketplace add %s --scope user,' "$DIR"
-        printf ' unless a %s marketplace is there\n' "$mk"
-        if [ "$on" = false ]; then
-            printf 'dry-run: would run claude plugin enable %s@%s --scope user\n' "$pl" "$mk"
-        else
-            printf 'dry-run: would run claude plugin install %s@%s --scope user\n' "$pl" "$mk"
-        fi
-        return
-    elif [ "$dry" -eq 1 ]; then
-        printf 'dry-run: would run claude plugin marketplace remove %s --scope user,' "$mk"
-        printf ' if it is this checkout\n'
-        return
-    fi
-    mod_call plugin marketplace list --json || return
-    # none, ours, or the other marketplace's source and where it is
-    at=$(printf '%s' "$mod_out" |
-            jq -er --arg n "$mk" --arg d "$DIR" "$mod_where_jq"' mod_where($n; $d)' 2>/dev/null)
-    case $? in
-        0) ;;
-        # mod_where's exit for a marketplace of no kind: this may be the checkout or not.
-        7) printf 'FAILED   claude %s gives the %s marketplace no source kind\n' \
-               'plugin marketplace list --json' "$mk" >&2
-           rc=1; return ;;
-        *) printf 'FAILED   claude plugin marketplace list --json printed no list\n' >&2
-           rc=1; return ;;
-    esac
-    case $1:$at in
-        install:none)
-            [ -z "$only" ] || settings_copy
-            mod_call plugin marketplace add "$DIR" --scope user || return ;;
-        install:ours)
-            [ "$on" != true ] || {
-                printf 'mod       already installed, nothing to do\n'; return; }
-            [ -z "$only" ] || settings_copy ;;
+    mod_look || { printf 'FAILED   %s\n' "$mod_why" >&2; rc=1; return; }
+    case $1:$mod_at:$mod_on in
+        install:ours:true) printf 'mod       already installed, nothing to do\n' ;;
+        # install turns on a plugin that is installed and off, too
+        install:ours:*|install:none:*)
+            [ -z "$only" ] || if [ "$dry" -eq 1 ]; then copy_said; else settings_copy; fi
+            [ "$mod_at" = ours ] || mod_call marketplace add "$DIR" --scope user || return
+            mod_call install "$pl@$mk" --scope user || return
+            [ "$dry" -eq 0 ] || return 0
+            # claude's exit is no proof, so look again
+            mod_look && [ "$mod_at:$mod_on" = ours:true ] || {
+                printf 'FAILED   claude said it installed %s@%s, but does not list it as on: %s\n' \
+                    "$pl" "$mk" "look at enabledPlugins in $settings" >&2
+                rc=1; return; }
+            printf 'mod       %s@%s from %s (run /reload-plugins in a session already open)%s\n' \
+                "$pl" "$mk" "$DIR" "${bak:+ (backup: $bak)}" ;;
         install:*)
             printf 'SKIP     the %s marketplace is %s, not this checkout; %s@%s not installed\n' \
-                "$mk" "$at" "$pl" "$mk" >&2
-            [ -z "$only" ] || rc=1
-            return ;;
-        remove:none) printf 'mod       no %s marketplace, nothing to remove\n' "$mk"; return ;;
-        remove:ours)
-            mod_call plugin marketplace remove "$mk" --scope user &&
-                printf 'removed   the %s marketplace and %s@%s\n' "$mk" "$pl" "$mk"
-            return ;;
+                "$mk" "$mod_at" "$pl" "$mk" >&2
+            [ -z "$only" ] || rc=1 ;;
+        remove:none:*) printf 'mod       no %s marketplace, nothing to remove\n' "$mk" ;;
+        remove:ours:*)
+            mod_call marketplace remove "$mk" --scope user && [ "$dry" -eq 0 ] &&
+                printf 'removed   the %s marketplace and %s@%s\n' "$mk" "$pl" "$mk" ;;
         *)
             printf 'SKIP     the %s marketplace is %s, not this checkout; left alone\n' \
-                "$mk" "$at" >&2
-            return ;;
+                "$mk" "$mod_at" >&2 ;;
     esac
-    if [ "$on" = false ]; then set -- enable; else set -- install; fi
-    mod_call plugin "$1" "$pl@$mk" --scope user &&
-        printf 'mod       %s@%s from %s (run /reload-plugins in a session already open)%s\n' \
-            "$pl" "$mk" "$DIR" "${bak:+ (backup: $bak)}"
 }
-
 
 # The last lines of a merge, after the mod's would-run lines. A run of one part ends here, and its
 # preview gives the sum that --seen takes.

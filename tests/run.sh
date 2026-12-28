@@ -1996,12 +1996,23 @@ fi
 echo "== install.sh --hooks merges additively =="
 # --hooks also installs the mod through claude's plugin CLI (#1420), and the suite's own claude
 # fails every call. A row that reads the exit of a run about the hooks puts this claude first on
-# PATH: it knows no marketplace and takes every call. Prints its folder.
+# PATH: it knows no marketplace until one is added, and lists the plugin once it is installed.
+# Prints its folder.
 hk_claude() {
     local d
     d=$(mktmpd) || return 1
-    printf '#!/bin/sh\n[ "$*" = "plugin marketplace list --json" ] && echo "[]"\nexit 0\n' \
-        > "$d/claude" && chmod +x "$d/claude" && printf '%s' "$d"
+    echo '[]' | tee "$d/at" > "$d/on"
+    cat > "$d/claude" <<EOF
+#!/bin/sh
+case "\$*" in
+    "plugin marketplace list --json") cat "$d/at" ;;
+    "plugin list --json") cat "$d/on" ;;
+    "plugin marketplace add "*) printf '[{"name":"tmux-cockpit","source":"directory","path":"%s"}]' "\$4" > "$d/at" ;;
+    "plugin marketplace remove "*) echo '[]' | tee "$d/at" > "$d/on" ;;
+    "plugin install "*) echo '[{"id":"cockpit-events@tmux-cockpit","scope":"user","enabled":true}]' > "$d/on" ;;
+esac
+EOF
+    chmod +x "$d/claude" && printf '%s' "$d"
 }
 HK=$(mktmpd); mkdir -p "$HK/.claude"
 cat > "$HK/.claude/settings.json" <<'EOF'

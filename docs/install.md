@@ -412,7 +412,7 @@ reports a turn ended by Esc or an API error: it adds this checkout as the
 mod from it at user scope. With no `claude` on PATH it skips the mod and says
 so. A session already open loads it after `/reload-plugins`. The calls it
 makes and why: [mod.md](mod.md#installing-it). `install.sh --check` reports it
-on its `mod` row, read from that `settings.json` without starting `claude`.
+on its `mod` row, as `claude plugin list` gives it.
 
 ### Uninstall
 
