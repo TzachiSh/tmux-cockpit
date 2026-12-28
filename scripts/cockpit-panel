@@ -97,8 +97,13 @@ is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exi
 # and its end mark: a format that tmux cut (#3008) opens nothing. The board's client is on
 # another pane, so the client always goes to the panel.
 if [ -n "$open" ]; then
-    name=$(marked_read display-message -p -t "$PANE" '#{E:@cockpit_label}') || {
+    name=$(marked_read display-message -p -t "$PANE" '#{@cockpit_for} #{E:@cockpit_label}') || {
         tell "cockpit: could not read the pane, so no panel opened; try again"; exit 0; }
+    # a panel on a panel would send its text into the first one
+    case $name in
+        ' '*) name=${name# } ;;
+        *) tell "cockpit: $PANE is itself a panel, so none opens for it"; exit 0 ;;
+    esac
     run=$(popup_cmd "$DIR/scripts/cockpit-panel" -p "$PANE" -c "$CLIENT" ${ask[@]+"${ask[@]}"})
     new=$(tmux if-shell -F -t "$PANE" \
         "#{==:#{S:#{W:#{P:#{?#{==:#{@cockpit_for},$PANE},x,}}}}#{?pane_id,.,},.}" \
@@ -630,8 +635,7 @@ while :; do
         exit 0
     }
     rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
-    # No action line and a state file: ^Z hid the panel. From the board the note
-    # is the board's, and the board loop goes on as after esc.
+    # No action line and a state file: ^Z hid the panel.
     if [ ! -s "$f" ] && [ -s "$f.state" ]; then
         # never over a panel already hidden here (a binary that missed the env)
         if [ -e "$saved" ] || [ -L "$saved" ]; then

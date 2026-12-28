@@ -246,7 +246,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
-| panel | `#3062: two presses open one panel, floating over its pane, and keys act on that pane` | tests/run.sh, the cockpit-panel hide block |
+| panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the cockpit-panel hide block |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/past.rs |
 | panel | `a_prompt_of_another_project_shows_its_window_under_see_all` | tui/tests/panel_hide.rs |
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |

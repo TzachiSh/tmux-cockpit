@@ -1,7 +1,7 @@
 //! `cockpit-tui hook` (epic #1618): `--abi` and the closed exit set (#1620), and the `sub-*`
 //! verbs read back by the board's reader (#1621). A hook's exit 2 blocks Claude Code on
 //! PreToolUse, UserPromptSubmit and Stop, so no outcome may map to it. The `sub-*` rows touch no
-//! tmux but the trace's, which run a stub tmux in pane %5 (#2119). The `acct-note` and `accounts`
+//! tmux but the trace's, which run a stub tmux in pane %5 (#2119). The `accounts`
 //! rows (#1603) and the `session` row (#1624) run a stub tmux. Each row writes only under a
 //! fixture dir of its own.
 mod fake;

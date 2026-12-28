@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # tmux-open-path — pick a path off the line you clicked, and open it.
-#   tmux-open-path <client> <pane-id>          picker for that pane's @cockpit_click_line
+#   tmux-open-path <client> <pane-id> <clicked-pane-id>
+#       picker for the clicked pane's @cockpit_click_line. The two are one pane but in the panel,
+#       whose files, basket and questions are the agent's (#3062).
 #   tmux-open-path --dry-run <dir> <line>     what a click on <line> would open
 #
 #   tmux-open-path --folder <client> <pane-id>   browse that pane's folder (cockpit-tui files)
@@ -453,16 +455,17 @@ browse_folder() {
 if [ "$DRY" -eq 1 ]; then
     dir=${1:-$PWD}; line=${2:-}; pane=""; win="" client=""
 else
-    client=${1:-} pane=${2:-}
+    client=${1:-} pane=${2:-} clicked=${3:-} line=''
     # Both are required: a note or a popup with no client would go to another device (#2630).
-    [ -n "$client" ] && [ -n "$pane" ] || {
-        printf 'usage: tmux-open-path [--pick | --folder | --browse] <client> <pane-id>\n' >&2
+    [ -n "$client" ] && [ -n "$pane" ] && { [ "$FOLDER$BROWSE$VIEW" != 000 ] || [ -n "$clicked" ]; } || {
+        printf 'usage: tmux-open-path [--pick] <client> <pane-id> <clicked-pane-id>\n' >&2
+        printf '       tmux-open-path --folder | --browse <client> <pane-id>\n' >&2
         printf '       tmux-open-path --view <client> <pane-id> <file> <line>\n' >&2
         printf '       tmux-open-path --dry-run <dir> <line>\n' >&2
         exit 2
     }
     # Left set: the popup re-derives the list from it, and each click rewrites it.
-    line=$(tmux show-options -p -t "$pane" -qv @cockpit_click_line)
+    [ "$FOLDER$BROWSE$VIEW" != 000 ] || line=$(tmux show-options -p -t "$clicked" -qv @cockpit_click_line)
     # The tree the board's row shows, not the launch folder: an agent's declared
     # @cockpit_dir, else pane_current_path (#1345). Nothing for a pane that is gone.
     # shellcheck source=lib/workdir.sh
@@ -645,7 +648,7 @@ if [ "$PICK" -eq 0 ]; then
     ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
     # A refusal is said on the client, as browse_folder's is (#2629). 0, as above.
     popup_open "$client" "$pane" "$pw" "$ph" "$(fesc " open path · $dirlast ")" -- \
-        "$0" --pick "$client" "$pane" || note "cockpit: $REPLY"
+        "$0" --pick "$client" "$pane" "$clicked" || note "cockpit: $REPLY"
     exit 0
 fi
 
