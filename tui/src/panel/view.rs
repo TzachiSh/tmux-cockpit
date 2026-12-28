@@ -1155,9 +1155,14 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let lit = Style::new().fg(th.accent).add_modifier(Modifier::BOLD | Modifier::REVERSED);
             let (lines, cells) = p.draw(&read(app, &p.shown, w, value), (*from, *to), value, lit);
             // both ends of a pick are on screen when there is room, the end the keys are on in any case
-            let row = |i: &usize| cells.get(*i).map_or(0, |c| c.0);
-            b.sel = Some((row(from).min(row(to)), row(from).max(row(to)) + 1));
-            b.cursor = Some(row(to));
+            let rows = |i: &usize| {
+                let mut own = cells.iter().filter(|c| c.word == *i).map(|c| c.row);
+                let first = own.next().unwrap_or(0);
+                (first, own.next_back().unwrap_or(first))
+            };
+            let (one, other) = (rows(from), rows(to));
+            b.sel = Some((one.0.min(other.0), one.1.max(other.1) + 1));
+            b.cursor = Some(other.0);
             if let Some(top) = scroll {
                 (b.scroll, b.sel, b.cursor) = (*top, None, None);
             }
@@ -1885,7 +1890,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         for ((s, e), _) in &mut b.taps {
             (*s, *e) = (*s + n, *e + n);
         }
-        b.cells.iter_mut().for_each(|c| c.0 += n);
+        b.cells.iter_mut().for_each(|c| c.row += n);
     }
     let mut room = rows.saturating_sub(b.head.len());
     let mut total = b.lines.len();
@@ -2019,11 +2024,16 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         }
         (total, room) = (0, at.height as usize);
     }
-    for (i, (row, from, to)) in b.cells.into_iter().enumerate() {
+    for Cell {
+        word,
+        row,
+        cols: (from, to),
+    } in b.cells
+    {
         if (top..last).contains(&row) {
             hits.push(Hit {
                 at: Rect::new(inner.x + from as u16, inner.y + (head + row - top) as u16, (to - from) as u16, 1),
-                tap: Tap::Select(i),
+                tap: Tap::Select(word),
             });
         }
     }
