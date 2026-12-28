@@ -32,15 +32,64 @@ const VALUES_TIMEOUT: Duration = Duration::from_secs(60);
 /// a terminal repeats a key and does not say when it is let go.
 const HELD: Duration = Duration::from_secs(1);
 pub const MODELS: [&str; 4] = ["auto", "haiku", "sonnet", "opus"];
-pub const OUT_CYCLE: [OutType; 7] = [
-    OutType::Auto,
-    OutType::Prompt,
-    OutType::Command,
-    OutType::Steps,
-    OutType::Text,
-    OutType::Format,
-    OutType::Hint,
+/// A kind of text a write can make, in the words the panel uses for it.
+#[derive(Clone, Copy)]
+pub struct Kind {
+    pub out: OutType,
+    /// Its row in the list Tab opens.
+    pub name: &'static str,
+    pub note: &'static str,
+    /// What comes after "Write".
+    pub what: &'static str,
+}
+
+const fn kind(out: OutType, name: &'static str, note: &'static str, what: &'static str) -> Kind {
+    Kind { out, name, note, what }
+}
+
+pub const KINDS: [Kind; 7] = [
+    kind(OutType::Prompt, "A prompt for Claude", "a task for Claude Code", "a prompt"),
+    kind(
+        OutType::Command,
+        "A shell command",
+        "one command to run in a terminal",
+        "a shell command",
+    ),
+    kind(
+        OutType::Steps,
+        "Commands in steps",
+        "several commands, one at a time",
+        "commands in steps",
+    ),
+    kind(
+        OutType::Text,
+        "A message",
+        "text for a person: a reply, a note, an answer",
+        "a message",
+    ),
+    kind(
+        OutType::Format,
+        "A config or data file",
+        "JSON, YAML, a script and the like",
+        "a file",
+    ),
+    kind(OutType::Hint, "A short answer", "a few lines for you to read", "a short answer"),
+    kind(
+        OutType::Auto,
+        "Let Claude pick",
+        "the kind that fits your words and this screen",
+        "anything",
+    ),
 ];
+
+/// What a write makes in this window until another kind is picked.
+fn usual(cap: &Capture) -> OutType {
+    match window_kind(&cap.cmd, cap.agent.is_some()) {
+        "claude" => OutType::Prompt,
+        "shell" => OutType::Command,
+        _ => OutType::Auto,
+    }
+}
 pub const MAX_DRAFT: usize = 8000;
 /// An ask's `c` prefills at most this many characters, the `…` included, cut
 /// on whole graphemes (#365 child 5): a quarter of the draft, so the user has
@@ -153,6 +202,10 @@ pub enum View {
         sel: usize,
     },
     Compose,
+    /// Tab from Compose (#3108): [`App::kinds`], one a row.
+    Kinds {
+        sel: usize,
+    },
     Busy,
     Question {
         sel: usize,
@@ -500,11 +553,11 @@ impl App {
         App {
             pane: pane.into(),
             session: session_state(&cap.screen, &cap.cmd, cap.agent.is_some()),
+            out: usual(&cap),
             cap,
             view: View::Home { sel: 0 },
             draft: String::new(),
             cur: 0,
-            out: OutType::Auto,
             model: 0,
             explore: false,
             local,
@@ -783,9 +836,9 @@ impl App {
     /// Compose itself, it is not listed twice.
     pub fn tiles(&self) -> Vec<(Tile, &'static str, &'static str)> {
         const COMPOSE: (Tile, &str, &str) = (Tile::Compose, "Compose", "type once: fix spelling, write, or insert");
-        let star = match window_kind(&self.cap.cmd, self.cap.agent.is_some()) {
-            "claude" => Some((Tile::WritePrompt, "Write a prompt", "a task for Claude Code from your rough words")),
-            "shell" => Some((Tile::WriteCommand, "Write a command", "describe it, Claude writes the command")),
+        let star = match usual(&self.cap) {
+            OutType::Prompt => Some((Tile::WritePrompt, "Write a prompt", "a task for Claude Code from your rough words")),
+            OutType::Command => Some((Tile::WriteCommand, "Write a command", "describe it, Claude writes the command")),
             _ => None,
         };
         let mode = if self.tablet {
@@ -857,7 +910,7 @@ impl App {
         }
         match &mut self.view {
             View::Home { sel } | View::ExplainAsk { sel } => *sel = i,
-            View::Steps { sel, .. } | View::Basket { sel } => *sel = i,
+            View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
             View::Question { sel, scroll } => (*sel, *scroll) = (i, None),
             View::History => match self.past.as_mut() {
                 Some(p) => p.pick.sel = i,
@@ -1046,10 +1099,12 @@ impl App {
         if self.tiny && !(k.code == KeyCode::Esc || (k.code == KeyCode::Char('q') && !boxed)) {
             return;
         }
-        // q in a confirm is "no" and on an answer is esc: a reflex q must not lose the answer
+        // q in a confirm is "no" and on an answer is esc: a reflex q must not lose the answer.
+        // Words typed on after Tab reach the list of kinds, so no letter acts there
         let typing = matches!(
             self.view,
             View::Compose
+                | View::Kinds { .. }
                 | View::Input { .. }
                 | View::Confirm { .. }
                 | View::Answer { .. }
@@ -1074,6 +1129,7 @@ impl App {
         match &self.view {
             View::Home { sel } => self.home_key(k, *sel),
             View::Compose => self.compose_key(k, ctrl),
+            View::Kinds { sel } => self.kinds_key(k, *sel),
             View::Basket { sel } => self.basket_key(k, *sel),
             View::History => self.history_key(k, ctrl),
             View::Templates => self.shelf_key(k, ctrl),
@@ -1242,7 +1298,7 @@ impl App {
     /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
     /// window can close. Else it stays, and refuses each send ([`App::stays_closed`]).
     pub fn pane_closed(&mut self) {
-        let empty = matches!(self.view, View::Home { .. } | View::Compose) && super::action::work(self).is_none();
+        let empty = matches!(self.view, View::Home { .. } | View::Compose | View::Kinds { .. }) && super::action::work(self).is_none();
         if empty && self.req.is_none() {
             return self.exit();
         }
@@ -1974,14 +2030,69 @@ impl App {
                 self.cur = super::view::vertical(&self.draft, self.cur, w, k.code == KeyCode::Up);
             }
             KeyCode::Tab => {
-                let i = OUT_CYCLE.iter().position(|o| *o == self.out).unwrap_or(0);
-                self.out = OUT_CYCLE[(i + 1) % OUT_CYCLE.len()];
+                let sel = self.kinds().iter().position(|x| x.out == self.out).unwrap_or(0);
+                self.view = View::Kinds { sel };
             }
             _ => {
                 let n = edit(&mut self.draft, &mut self.cur, k, ctrl, true);
                 self.cap_note(n)
             }
         }
+    }
+
+    /// The kinds a write can make, this window's usual one first.
+    pub fn kinds(&self) -> [Kind; 7] {
+        let (usual, mut all) = (usual(&self.cap), KINDS);
+        for x in &mut all {
+            if x.out == OutType::Command && self.on_claude() {
+                x.note = "you run it yourself, Claude here does not run it";
+            }
+            if x.out == usual && usual != OutType::Auto {
+                x.note = if self.on_claude() {
+                    "the usual choice, as this pane runs Claude"
+                } else {
+                    "the usual choice, as this pane runs a shell"
+                };
+            }
+        }
+        all.sort_by_key(|x| x.out != usual);
+        all
+    }
+
+    pub fn on_claude(&self) -> bool {
+        usual(&self.cap) == OutType::Prompt
+    }
+
+    /// A text on a Claude pane that is no prompt because its kind was picked from the list
+    /// (#3108): the title says so, and `p` writes the same words as a prompt.
+    pub fn picked(&self) -> bool {
+        let out = self.run.as_ref().and_then(|r| match r.flow {
+            Flow::Write { out, .. } => Some(out),
+            _ => None,
+        });
+        self.on_claude() && out.is_some_and(|o| !matches!(o, OutType::Prompt | OutType::Auto))
+    }
+
+    fn prompt_instead(&mut self) {
+        self.leave();
+        self.out = OutType::Prompt;
+        self.write();
+    }
+
+    /// Only the arrows, Tab and Enter act: a list a slip of Tab opened changes nothing by itself.
+    fn kinds_key(&mut self, k: KeyEvent, sel: usize) {
+        let all = self.kinds();
+        let sel = match k.code {
+            KeyCode::Esc => return self.view = View::Compose,
+            KeyCode::Enter => {
+                self.out = all[sel].out;
+                return self.view = View::Compose;
+            }
+            KeyCode::Up | KeyCode::BackTab => (sel + all.len() - 1) % all.len(),
+            KeyCode::Down | KeyCode::Tab => (sel + 1) % all.len(),
+            _ => sel,
+        };
+        self.view = View::Kinds { sel };
     }
 
     /// ^R: explore first on or off. Refused for a window whose folder is not
@@ -2679,13 +2790,15 @@ impl App {
             // a question is not text to paste: no Result, so no insert or send
             Reply::Question { text, .. } => self.write_now(text, carried),
             Reply::Answer { text, ready } => self.answer(out.trim().into(), text, ready),
-            Reply::Prompt(t) => self.result("Prompt for Claude Code", t),
-            Reply::Text(t) if matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Fix { .. })) => self.result("Fixed text", t),
-            Reply::Text(t) => self.result("Text", t),
-            Reply::Hint(t) => self.result("Hint", t),
+            Reply::Prompt(t) => self.result("Your prompt", t),
+            Reply::Text(t) if matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Fix { .. })) => {
+                self.result("Your text, spelling fixed", t)
+            }
+            Reply::Text(t) => self.result("Your message", t),
+            Reply::Hint(t) => self.result("Your short answer", t),
             Reply::Format { lang, body } => {
                 let lang = if lang.is_empty() { "text".into() } else { lang };
-                self.result(&format!("Format ({lang})"), body)
+                self.result(&format!("Your file ({lang})"), body)
             }
             Reply::Steps { steps, command } => {
                 let lang = steps
@@ -2694,9 +2807,9 @@ impl App {
                     .map_or("bash", |s| s.lang.as_str())
                     .to_string();
                 let label = if command || steps.len() == 1 {
-                    format!("Command ({lang})")
+                    format!("Your shell command ({lang})")
                 } else {
-                    format!("Steps ({lang})")
+                    format!("Your commands in steps ({lang})")
                 };
                 let r = Resume {
                     label,
@@ -2716,7 +2829,7 @@ impl App {
                     done: r.done,
                 };
             }
-            Reply::Untagged(t) => self.result("Result (unlabelled)", t),
+            Reply::Untagged(t) => self.result("Your text", t),
             Reply::Unsupported(tag) => {
                 crate::out::err_line(format_args!("cockpit-tui: claude answered with <{tag}>"));
                 // no answer: the line is back in its box, so leaving drops its turn
@@ -2735,6 +2848,9 @@ impl App {
             && let Some(Flow::Write { draft, .. } | Flow::Fix { draft }) = self.run.as_ref().map(|r| &r.flow)
         {
             self.draft_asked = draft.clone();
+            if matches!(self.run.as_ref().map(|r| &r.flow), Some(Flow::Write { .. })) {
+                self.out = usual(&self.cap);
+            }
             match self.view.clone() {
                 View::Result { label, text, .. } => self.remember(&Wrote::Text(&label, &text)),
                 View::Steps { label, items, .. } => self.remember(&Wrote::Steps(&label, &items)),
@@ -2791,7 +2907,7 @@ impl App {
         // a prompt a later answer offers again as it was is kept once
         let offered = ready.filter(|t| self.run.as_ref().is_some_and(|r| r.ready.as_ref() != Some(t)));
         if let Some(t) = offered {
-            self.remember(&Wrote::Text("Prompt for Claude Code", &t));
+            self.remember(&Wrote::Text("Your prompt", &t));
             if let Some(r) = self.run.as_mut() {
                 r.ready = Some(t);
             }
@@ -3075,6 +3191,7 @@ impl App {
                 self.copy_out(&text);
                 self.view = View::Result { label, text, scroll };
             }
+            KeyCode::Char('p') if self.picked() => self.prompt_instead(),
             KeyCode::Char('r') => self.retry_from(View::Result { label, text, scroll }),
             KeyCode::Char('a') if self.correctable(&text) => {
                 let back = Box::new(View::Result { label, text, scroll });
@@ -3181,6 +3298,7 @@ impl App {
                 }
                 return self.confirm(cmd, true, here);
             }
+            KeyCode::Char('p') if self.picked() => return self.prompt_instead(),
             KeyCode::Char('r') => return self.retry_from(View::Steps { label, items, sel, done }),
             KeyCode::Esc => return self.leave(),
             _ => {}
