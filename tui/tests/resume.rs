@@ -238,6 +238,68 @@ fn restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit() {
     assert_eq!(r.tmux(&["show-options", "-pv", "-t", &pane, "@cockpit_restarted"]), r.pid(&pane));
 }
 
+/// #3070: `resume restart` ends a claude whose `SessionEnd` hook comes late, after the new claude's
+/// start: a copy of bash named claude, which runs the real `agent-state sub-end` 1 s after the
+/// respawn hung it up. What the new claude wrote on the pane stays.
+#[test]
+fn a_late_end_of_the_claude_a_restart_ended_leaves_the_new_claudes_pane() {
+    let Some(r) = Rig::start("lateend") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let d = r.dir.display().to_string();
+    let state = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/agent-state");
+    let pane = claude_pane(&r, ID);
+    let hold = r.dir.join("late.sh");
+    let end = r.dir.join("end.json");
+    std::fs::write(
+        &end,
+        format!(r#"{{"hook_event_name":"SessionEnd","session_id":"{ID}","reason":"other"}}"#),
+    )
+    .unwrap();
+    std::fs::write(
+        &hold,
+        format!(
+            concat!(
+                "trap 'sleep 1; CLAUDE_PID=$$ CLAUDE_CONFIG_DIR=\"{d}/.claude-2\" COCKPIT_TMUX=\"{own}\" COCKPIT_TUI_BIN=\"{tui}\" ",
+                "\"{state}\" sub-end < \"{end}\" > \"{d}/said\" 2>&1; : > \"{d}/ended\"; exit' HUP\n",
+                "while :; do sleep 0.1; done\n"
+            ),
+            d = d,
+            tui = env!("CARGO_BIN_EXE_cockpit-tui"),
+            state = state.display(),
+            end = end.display(),
+            own = r.own()
+        ),
+    )
+    .unwrap();
+    let (b, h) = (r.dir.join("claude").display().to_string(), hold.display().to_string());
+    r.tmux(&["respawn-pane", "-k", "-t", &pane, "-c", &d, &format!("exec {b} {h}")]);
+    fake::settle(&r.sock, &pane, "claude", &[&b, &h]);
+    r.mark(&pane, &r.pid(&pane), "0");
+    let (code, _, err) = r.restart(&[&pane]);
+    assert_eq!(code, Some(0), "{err}");
+    // as the new claude's first prompt and its folder do
+    r.tmux(&["set-option", "-p", "-t", &pane, "@panestate", "running"]);
+    r.tmux(&["set-option", "-p", "-t", &pane, "@cockpit_dir", &d]);
+    for _ in 0..200 {
+        if r.dir.join("ended").exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(r.dir.join("ended").exists(), "the old claude's end hook ran");
+    let has = r.tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        &pane,
+        "#{@cockpit_claude_pid}|#{@panestate}|#{@cockpit_dir}",
+    ]);
+    let said = std::fs::read_to_string(r.dir.join("said")).unwrap_or_default();
+    assert_eq!(has, format!("9:99|running|{d}"), "the end hook said {said:?}");
+}
+
 /// #2671: the board's R passes the claude its row showed, `--seen <pid>/<session>/<claude>`: the same claude
 /// restarts, and a pane that runs another claude by the last read before the write, as one
 /// restarted since the key press, or quit and resumed in the same shell (#2986), is left as it is, in

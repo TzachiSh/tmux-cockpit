@@ -4104,6 +4104,27 @@ is "the switch runs a new claude under 3, in the pane's folder, with no login va
     "$aswh/.claude-3|$aswf||none" "$(cat "$aswd/out" 2>/dev/null)"
 is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" \
     "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
+# #3070: a claude under 2 whose SessionEnd comes 1 s after the switch ended it, by the real
+# agent-state, and a new claude under main that runs no hook of cockpit's. What the switch and the
+# new claude wrote on the pane stays: the state the stub sets, and no config dir of 2's.
+printf '%s\n' "trap 'sleep 1; printf %s \"\$ASWEND\" | CLAUDE_PID=\$\$ CLAUDE_CONFIG_DIR=\"\$ASWCFG\" \"\$ASWSTATE\" sub-end; : > \"\$ASWOUT.end\"; exit' HUP" \
+    'while :; do sleep 0.1; done' > "$aswd/late.sh"
+cp /bin/bash "$aswd/late-claude"; mkdir -p "$aswd/late"; mv "$aswd/late-claude" "$aswd/late/claude"
+"$TMUX_REAL" -L "$ASW" set-environment -g ASWEND '{"hook_event_name":"SessionEnd","session_id":"3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5f","reason":"other"}' \; \
+    set-environment -g ASWCFG "$aswh/.claude-2" \; set-environment -g ASWSTATE "$DIR/scripts/agent-state" \; \
+    set-environment -g COCKPIT_TUI_BIN "$COCKPIT_TUI_BIN" >/dev/null 2>&1
+aswl=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
+    "exec $(tq "$aswd/late/claude") $(tq "$aswd/late.sh")" 2>/dev/null)
+until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswl" '#{pane_current_command}' >/dev/null
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswl" @panestate done \; set -p -t "$aswl" @cockpit_cfg "$aswh/.claude-2" \; \
+    set -p -t "$aswl" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5f >/dev/null 2>&1
+aswhold=$aswp aswp=$aswl; asw_own 0; aswp=$aswhold
+rm -f "$aswd/out"; asw_run "$aswl" >/dev/null
+until_file "$aswd/out" '?*'
+until_out yes sh -c '[ -e "$1" ] && echo yes' sh "$aswd/out.end"
+is "#3070: a late SessionEnd of the claude a switch ended leaves the new claude's pane" "ended|running||" \
+    "$([ -e "$aswd/out.end" ] && echo ended)|$("$TMUX_REAL" -L "$ASW" display -p -t "$aswl" '#{@panestate}|#{@cockpit_cfg}|#{@cockpit_session}' 2>/dev/null)"
+"$TMUX_REAL" -L "$ASW" kill-pane -t "$aswl" >/dev/null 2>&1
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/3"
 "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $aswpane" \; \
