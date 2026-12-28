@@ -957,9 +957,11 @@ alone, and exits 1 where a plain `--hooks` skips the mod (#3168). A failed call,
 answer within 10 s, prints a FAILED
 line naming the command to run by hand, and `install.sh` exits 1. `--dry-run` asks for the two
 lists alone and prints the other calls it would make. Each call runs from `/`, as the settings of
-a project it runs in would count too, and without
-`TMUX_PANE`: a `claude plugin` call can fire the SessionEnd hooks, and their
-`agent-state sub-end` would otherwise end the pane `install.sh` runs in.
+a project it runs in would count too, and without `TMUX` and
+`TMUX_PANE`: `claude plugin install` runs the SessionEnd hooks, and their
+`agent-state sub-end` would otherwise end the state of the pane `install.sh` runs in, whatever the
+session. A copy that `--only=mod` made goes when nothing changed, and the FAILED line names it when
+something did.
 
 A new session loads the mod at start, and a session already open loads it
 after `/reload-plugins`. Edits to the checkout, a `git pull` among them,
@@ -968,7 +970,8 @@ reach the next session or `/reload-plugins` with no reinstall.
 `install.sh --uninstall --hooks` and `install.sh --hooks --remove` remove it
 with `claude plugin marketplace remove tmux-cockpit --scope user`, which also
 uninstalls the plugin. They run it only when the marketplace is this checkout,
-and name any other one and leave it.
+and name any other one and leave it. When claude does not give the lists, they say that the mod
+stays and how to take it out by hand.
 
 `install.sh --check` reports the mod on its `mod` row, from the same two lists. The row is ok
 when the marketplace is this checkout's folder and the plugin is on. It warns when the mod is not

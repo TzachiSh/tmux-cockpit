@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 
+mod claude;
 mod saved;
 mod screen;
 

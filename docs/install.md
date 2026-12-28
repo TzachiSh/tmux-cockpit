@@ -394,13 +394,15 @@ you logged in by hand, run it with `CLAUDE_CONFIG_DIR` set to that folder.
 To put one part right and nothing else, add `--only=hooks`, `--only=statusline` or `--only=mod`
 (#3168). Such a run makes no link and downloads nothing, and exits 1 when it could not do its
 part, as with a `tmux-cockpit` marketplace that is not this checkout. `--only=mod` also turns on
-a mod that is off. Its `--dry-run` ends with a line `seen <sum>`, the sum of the `settings.json`
-it read. A run with `--seen=<sum>` writes only while the file is still that one.
+a mod that is off, and its `--dry-run` says so. A `--dry-run` with something to do ends with a line
+`seen <sum>`, the sum of the `settings.json` it read. A run with `--seen=<sum>` writes only while the file is still that one.
 `install.sh --check --entries` is for a program: the `hooks`, `statusline` and `mod` rows of the
 one config folder, each a line of five fields split by tabs, which are the level, the row, what it
 found, the fix, and what a repair takes: `hooks`, `statusline`, `wrap`
-(`--only=statusline --wrap-statusline`), `mod`, or nothing when no run of `install.sh` can put it
-right. It exits 0 whatever the rows say.
+(`--only=statusline --wrap-statusline`), `mod`, `mod-off` (`--only=mod` for a mod that you turned
+off), or nothing when no run of `install.sh` can put it
+right. It exits 0 whatever the rows say. The settings screen shows these rows for the main folder and
+each account's in its group "Claude Code", and its buttons make these runs.
 
 The hooks and the state each one writes: [reference/states.md](reference/states.md#hooks).
 

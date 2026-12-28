@@ -1,6 +1,7 @@
 //! `cockpit-tui settings screen` (#3130): every setting in a tree of groups to search, with its value, its
 //! default and where the value comes from. A button row changes the chosen one, resets it, or resets all (#3133),
 //! checks every value again and puts one problem right at a time (#3137).
+use super::claude::{self, Part, Preview};
 use super::saved::{self, Undo};
 use super::{Change, Entry, Fix, Found, Setting};
 use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
@@ -14,6 +15,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use unicode_width::UnicodeWidthStr;
 
 /// The list keeps this many rows, whatever the lines below it need.
@@ -22,6 +24,8 @@ const LIST_MIN: usize = 3;
 const TALL: u16 = 30;
 /// The lines below the list for most settings, so the list moves only for a long value.
 const BELOW: usize = 5;
+/// How often the loop looks whether `install.sh` answered, in ms.
+const LOOK_MS: u64 = 100;
 /// The most columns of a name, its indent with it.
 const NAME: usize = 40;
 
@@ -41,8 +45,12 @@ const CHANGED: Group = group(
     "Changed by you",
     "Every setting with another value than its default. Each is in its own group too.",
 );
+const CLAUDE: Group = group(
+    "Claude Code",
+    "Cockpit's own entries in Claude Code, for each of its config folders.",
+);
 /// The groups as they are shown.
-const TREE: [Group; 9] = [
+const TREE: [Group; 10] = [
     group(super::KEYS, "The keys after the prefix that open cockpit's screens."),
     group(super::LOOK, "Cockpit's status bar, its icons and its places to tap."),
     group(super::WINDOWS, "How large the popups are, and what opens a file."),
@@ -50,6 +58,7 @@ const TREE: [Group; 9] = [
     group(super::ACCOUNTS, "When cockpit switches to another account, and when it warns."),
     group(super::LAYOUTS, "How often cockpit saves your windows, and how many saves it keeps."),
     group(super::TMUX, "The two options of tmux itself that cockpit needs."),
+    CLAUDE,
     Group {
         name: "Advanced",
         about: "Settings that few people need: the hooks, the colours and the download.",
@@ -87,6 +96,8 @@ enum Node {
     Setting(usize, usize),
     /// An index into `wrong`, for an option that is no setting.
     Stray(usize, usize),
+    /// An index into `parts`.
+    Part(usize, usize),
     /// The group of what a search found under it: the group it is in, if any, and its own name.
     Found(&'static str, &'static str),
     Gap,
@@ -95,7 +106,7 @@ enum Node {
 impl Node {
     fn depth(self) -> usize {
         match self {
-            Node::Group(_, d) | Node::Setting(_, d) | Node::Stray(_, d) => d,
+            Node::Group(_, d) | Node::Setting(_, d) | Node::Stray(_, d) | Node::Part(_, d) => d,
             Node::Found(..) | Node::Gap => 0,
         }
     }
@@ -140,6 +151,8 @@ enum View {
     Answer(Result<String, String>),
     /// What a reset of all changes.
     All(Vec<Undo>),
+    /// What a repair of cockpit's entries in Claude Code changes.
+    Repair(Box<Preview>),
 }
 
 /// A change that the loop makes once the screen says so.
@@ -148,6 +161,10 @@ enum Do {
     /// A misspelt option, the setting it means and its value.
     Meant(String, &'static str, String),
     Reset(Vec<String>),
+    /// Asks `install.sh` what a repair would change, and shows it.
+    Preview(Part, claude::Fix),
+    /// The repair of the open view.
+    Repair,
 }
 
 fn cancel() -> Button<Act> {
@@ -171,6 +188,12 @@ struct Screen {
     wrong: Vec<Found>,
     /// What `all` was made from, so that a button changes nothing the user did not see.
     saw: saved::Saw,
+    /// Cockpit's entries in Claude Code, and what gives them while `install.sh` is asked.
+    parts: Vec<Part>,
+    look: Option<Receiver<Vec<Part>>>,
+    /// What a check said while `install.sh` was asked, and the row it left the light on: it is said again with
+    /// the answer, unless the user went on by then.
+    asked: Option<(String, Place)>,
     /// Places to tap in place of keys.
     tablet: bool,
     view: View,
@@ -215,6 +238,11 @@ fn cell(th: &Theme, text: &str, w: usize) -> String {
     text + &" ".repeat(gap)
 }
 
+fn whole_text() -> Button<Act> {
+    let line = "Shows all of its text. Nothing here changes it.";
+    button(Act::Show(View::Whole), "Show whole", line.into())
+}
+
 fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
     Button {
         act,
@@ -244,6 +272,9 @@ impl Screen {
             all,
             wrong,
             saw,
+            parts: vec![],
+            look: None,
+            asked: None,
             tablet,
             view: View::List,
             light: None,
@@ -254,6 +285,8 @@ impl Screen {
             tries: 0,
             wait: Wait::default(),
         };
+        let (parts, look) = claude::look();
+        (s.parts, s.look) = (parts, Some(look));
         s.list();
         s
     }
@@ -266,7 +299,7 @@ impl Screen {
     fn held(&self) -> Option<&'static Setting> {
         match self.view {
             View::Both(s) | View::Words(s, _) | View::Box(s, ..) | View::Command(s, ..) => Some(s),
-            View::List | View::Whole | View::Answer(_) | View::All(_) => None,
+            View::List | View::Whole | View::Answer(_) | View::All(_) | View::Repair(_) => None,
         }
     }
 
@@ -283,7 +316,10 @@ impl Screen {
     }
 
     fn spot(&self) -> Spot {
-        let place = self.held().map_or_else(|| self.place(self.pick.sel), |s| ("", s.name.into()));
+        let place = match &self.view {
+            View::Repair(p) => ("", p.part.name.clone()),
+            _ => self.held().map_or_else(|| self.place(self.pick.sel), |s| ("", s.name.into())),
+        };
         (std::mem::discriminant(&self.view), place)
     }
 
@@ -358,11 +394,7 @@ impl Screen {
                         // without a saved value it would do what the fix does
                         all.extend(self.reset(e).filter(|_| !fixes || e.back.is_some()));
                     }
-                    _ => all.push(button(
-                        Act::Show(View::Whole),
-                        "Show whole",
-                        "Shows all of its text. Nothing here changes it.".into(),
-                    )),
+                    _ => all.push(whole_text()),
                 }
                 all.push(self.check());
                 self.reset_all(&mut all);
@@ -374,6 +406,16 @@ impl Screen {
                     }
                     Some(Node::Group(g, d)) => all.push(button(Act::Turn(g, d), "Open", format!("Shows what is in {}.", g.name))),
                     Some(Node::Stray(i, _)) => all.extend(fix(&self.wrong[i])),
+                    Some(Node::Part(i, _)) => {
+                        let p = &self.parts[i];
+                        all.push(match p.fix {
+                            Some(fix) => {
+                                let act = Act::Make(Do::Preview(p.clone(), fix));
+                                button(act, "Show the change", "Shows what would change first. Nothing is written.".into())
+                            }
+                            None => whole_text(),
+                        });
+                    }
                     _ => {}
                 }
                 all.push(self.check());
@@ -412,6 +454,11 @@ impl Screen {
                 all.push(button(Act::Back, "Back", "Read to its end first: PgDn shows more.".into()));
             }
             (View::Command(s, text, from), ..) => all.extend(self.sure(s, text, from.as_ref())),
+            (View::Repair(p), ..) => {
+                let (name, line) = p.fix.button();
+                all.push(button(Act::Make(Do::Repair), name, line.into()));
+                all.push(cancel());
+            }
             (View::All(list), ..) => {
                 let n = list.len();
                 let s = if n == 1 { "" } else { "s" };
@@ -516,17 +563,93 @@ impl Screen {
             self.said = Some(Err(why));
             return;
         }
-        let n = self.wrong.len();
-        if n == 0 {
-            self.said = Some(Ok(format!("All {} settings are fine.", super::ALL.len())));
-            return self.light_check();
-        }
+        self.look = Some(claude::look().1);
+        self.tell();
+    }
+
+    /// Says what is wrong and shows it.
+    fn tell(&mut self) {
+        let n = self.wrong.len() + self.parts.iter().filter(|p| is_wrong(p)).count();
         let fine = super::ALL.iter().filter(|s| !self.wrong.iter().any(|f| f.option == s.option));
-        let s = if n == 1 { "" } else { "s" };
-        self.said = Some(Ok(format!("{n} problem{s}, {} settings are fine.", fine.count())));
-        self.go_into(PROBLEMS.name);
-        self.go_back(&("", PROBLEMS.name.into()));
+        let mut said = match n {
+            0 => format!("All {} settings are fine.", super::ALL.len()),
+            1 => format!("1 problem, {} settings are fine.", fine.count()),
+            _ => format!("{n} problems, {} settings are fine.", fine.count()),
+        };
+        if n > 0 {
+            self.go_into(PROBLEMS.name);
+            self.go_back(&("", PROBLEMS.name.into()));
+        }
         self.light_check();
+        self.asked = self.look.is_some().then(|| {
+            said.push_str(" Claude Code is still being checked.");
+            (said.clone(), self.place(self.pick.sel))
+        });
+        self.said = Some(Ok(said));
+    }
+
+    /// Takes what `install.sh` said of cockpit's entries, once it did.
+    fn take_look(&mut self) {
+        let Some(look) = &self.look else { return };
+        match look.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => self.look = None,
+            Ok(parts) => {
+                self.look = None;
+                let place = self.place(self.pick.sel);
+                self.parts = parts;
+                self.list();
+                self.go_back(&place);
+            }
+        }
+        let asked = self.asked.take();
+        let still = |(text, at): (String, Place)| {
+            let same = matches!(&self.said, Some(Ok(t)) if *t == text);
+            same && matches!(self.view, View::List) && self.place(self.pick.sel) == at
+        };
+        if asked.is_some_and(still) {
+            self.tell();
+        }
+    }
+
+    /// Asks `install.sh` again about the folder of `of`.
+    fn look_again(&mut self, of: &Part) {
+        let place = self.place(self.pick.sel);
+        for p in of.folder.look() {
+            if let Some(row) = self.parts.iter_mut().find(|old| old.name == p.name) {
+                *row = p;
+            }
+        }
+        // what was asked before the change may be of the file before it
+        if self.look.is_some() {
+            self.look = Some(claude::look().1);
+        }
+        self.list();
+        self.go_back(&place);
+    }
+
+    /// Shows what a repair would change.
+    fn preview(&mut self, part: &Part, fix: claude::Fix) {
+        self.said = match Preview::of(part, fix) {
+            Ok(p) if p.has_work() => {
+                self.said = None;
+                self.show(View::Repair(Box::new(p)));
+                return;
+            }
+            Ok(p) => Some(Ok(p.said())),
+            Err(why) => Some(Err(why)),
+        };
+        self.look_again(part);
+    }
+
+    /// Makes the repair that is shown.
+    fn repair(&mut self) {
+        let View::Repair(p) = std::mem::replace(&mut self.view, View::List) else {
+            return;
+        };
+        self.show(View::List);
+        self.said = Some(p.make());
+        self.look_again(&p.part);
     }
 
     /// The light stays on the button that was pressed, on whatever row it is now.
@@ -558,8 +681,11 @@ impl Screen {
 
     /// Makes the change that a button asked for, and reads every value again.
     fn run(&mut self) {
+        self.tries += 1;
         let done = match self.todo.take() {
             None => return,
+            Some(Do::Preview(part, fix)) => return self.preview(&part, fix),
+            Some(Do::Repair) => return self.repair(),
             // each button that leads here showed the whole value
             Some(Do::Set(option, v)) => saved::set(option, &v, true, Some(&self.saw)).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
@@ -569,7 +695,6 @@ impl Screen {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
         };
-        self.tries += 1;
         match &self.view {
             // the box shows the value of now, and what it saves is no longer what the misspelt option has
             View::Command(s, text, _) if done.is_err() => self.show(View::Box(s, text.clone(), text.len(), None)),
@@ -613,7 +738,11 @@ impl Screen {
                 Some(at) => Node::Setting(at, depth),
                 None => Node::Stray(i, depth),
             };
-            self.wrong.iter().enumerate().map(row).collect()
+            let parts = (0..self.parts.len()).filter(|&i| is_wrong(&self.parts[i]));
+            let rows = self.wrong.iter().enumerate().map(row);
+            rows.chain(parts.map(|i| Node::Part(i, depth))).collect()
+        } else if g.name == CLAUDE.name {
+            (0..self.parts.len()).map(|i| Node::Part(i, depth)).collect()
         } else if g.name == CHANGED.name {
             of(&changed)
         } else {
@@ -659,11 +788,15 @@ impl Screen {
         let mut out = vec![];
         let mut add = |of: &'static str, g: &'static Group| {
             let rows = self.under(g, 0).into_iter().filter(|n| {
-                let Node::Setting(i, _) = *n else { return false };
-                let e = &self.all[i];
-                format!("{} {} {} {}", e.name, e.option, g.name, e.about)
-                    .to_lowercase()
-                    .contains(&q)
+                let text = match *n {
+                    Node::Setting(i, _) => {
+                        let e = &self.all[i];
+                        format!("{} {} {} {}", e.name, e.option, g.name, e.about)
+                    }
+                    Node::Part(i, _) => format!("{} {} {}", self.parts[i].name, g.name, self.parts[i].about),
+                    _ => return false,
+                };
+                text.to_lowercase().contains(&q)
             });
             let rows: Vec<Node> = rows.collect();
             if !rows.is_empty() {
@@ -710,6 +843,7 @@ impl Screen {
             Some(Node::Group(g, _)) => g.name.into(),
             Some(Node::Setting(i, _)) => self.all[*i].name.into(),
             Some(Node::Stray(i, _)) => self.wrong[*i].option.clone(),
+            Some(Node::Part(i, _)) => self.parts[*i].name.clone(),
             Some(Node::Found(..) | Node::Gap) | None => String::new(),
         };
         (around, own)
@@ -747,7 +881,7 @@ impl Screen {
     fn list_key(&mut self, k: KeyEvent, area: Rect) -> bool {
         let was = self.pick.sel;
         let searched = !self.pick.query.is_empty();
-        if k.code == KeyCode::Right && matches!(self.chosen(), Some(Node::Setting(..) | Node::Stray(..))) {
+        if k.code == KeyCode::Right && matches!(self.chosen(), Some(Node::Setting(..) | Node::Stray(..) | Node::Part(..))) {
             self.show(View::Whole);
             return false;
         }
@@ -801,6 +935,18 @@ impl Screen {
                 out.extend(many(&format!("Now: {}", super::or_unset(&f.now)), w, "", value));
                 return out;
             }
+            (_, Some(Node::Part(i, _))) => {
+                let p = &self.parts[i];
+                let mut out = many(&format!("{}: {}", p.name, p.about), w, "", value);
+                // what a button does needs no command to run by hand
+                let right = Some(&p.right).filter(|r| p.fix.is_none() && !r.is_empty());
+                let now = right.map_or(p.now.clone(), |r| format!("{}: {r}", p.now));
+                out.extend(match is_wrong(p) {
+                    true => many(&format!("! {now}."), w, "", needs),
+                    false => many(&format!("Now: {now}"), w, "", value),
+                });
+                return out;
+            }
             _ => return vec![],
         };
         let mut out = many(&format!("{}: {}", e.name, e.about), w, "", value);
@@ -848,8 +994,8 @@ impl Screen {
         self.pick.below = need.min(room) as u16;
         self.pick.header = "\n".repeat(gaps(area) - 1);
         self.pick.help_len = help(th).len();
-        let settings = |of: &[Node]| of.iter().filter(|n| matches!(n, Node::Setting(..))).count();
-        let all = self.all.len();
+        let settings = |of: &[Node]| of.iter().filter(|n| matches!(n, Node::Setting(..) | Node::Part(..))).count();
+        let all = self.all.len() + self.parts.len();
         self.pick.count = Some(match (self.pick.query.is_empty(), self.nodes.get(..=self.pick.sel)) {
             (true, _) => format!("{all} in all"),
             (false, Some(to)) => format!("{}/{} of {all}", settings(to), settings(&self.nodes)),
@@ -894,7 +1040,10 @@ impl Screen {
                 let own = [PROBLEMS.name, CHANGED.name].contains(&g.name);
                 let mark = match open || own {
                     true => self.mark(th, false, false),
-                    false => self.mark(th, any(&|e| self.wrong(e).is_some()), any(&changed)),
+                    false => {
+                        let part = holds.iter().any(|n| matches!(n, Node::Part(i, _) if is_wrong(&self.parts[*i])));
+                        self.mark(th, part || any(&|e| self.wrong(e).is_some()), any(&changed))
+                    }
                 };
                 let mut st = Style::new().fg(if g.name == PROBLEMS.name { th.needs } else { th.accent });
                 if chosen {
@@ -915,6 +1064,15 @@ impl Screen {
                 let wrong = self.wrong(e).is_some();
                 let colour = if wrong { th.needs } else { th.value };
                 (self.mark(th, wrong, changed(e)), e.name.to_string(), e.now.clone(), colour)
+            }
+            Node::Part(i, _) => {
+                let p = &self.parts[i];
+                let colour = match p.state {
+                    claude::State::Wrong => th.needs,
+                    claude::State::Looking => th.meta,
+                    claude::State::Fine => th.value,
+                };
+                (self.mark(th, is_wrong(p), false), p.name.clone(), p.now.clone(), colour)
             }
             Node::Stray(i, _) => (
                 self.mark(th, true, false),
@@ -989,6 +1147,19 @@ impl Screen {
         let mut info = match &self.view {
             View::All(_) => vec![],
             View::Answer(said) => answer(th, said, w),
+            View::Repair(p) => {
+                let mut out: Vec<_> = p.notes.iter().flat_map(|n| many(n, w, "", value)).collect();
+                out.push(Line::default());
+                for l in &p.diff {
+                    let st = match l.as_bytes().first() {
+                        Some(b'+') => Style::new().fg(th.done),
+                        Some(b'-') => Style::new().fg(th.needs),
+                        _ => meta,
+                    };
+                    out.extend(many(l, w, "", st));
+                }
+                out
+            }
             View::Command(_, text, _) if text.is_empty() => {
                 let now = e.map_or("", |e| &e.now);
                 many(
@@ -1040,7 +1211,7 @@ impl Screen {
                     info.extend(many(&line, w, "", value));
                 }
             }
-            View::List | View::Whole | View::Answer(_) | View::Command(..) => {}
+            View::List | View::Whole | View::Answer(_) | View::Command(..) | View::Repair(_) => {}
         }
         (info, main)
     }
@@ -1110,10 +1281,11 @@ impl Screen {
             ..area
         };
         let said = self.said_lines(th, area);
-        let title = match self.view {
+        let title = match &self.view {
             View::List => String::new(),
             View::All(_) => "Reset all: what would change".into(),
             View::Answer(_) => "What it did".into(),
+            View::Repair(p) => format!("{}: what would change", p.part.name),
             _ => self.held().map_or_else(|| self.place(self.pick.sel).1, |s| s.name.into()),
         };
         f.render_widget(Line::styled(th.g.trunc(&format!(" {title}"), w), bold), Rect { height: 1, ..area });
@@ -1314,6 +1486,10 @@ fn help(th: &Theme) -> Vec<(&'static str, &'static str)> {
     ]
 }
 
+fn is_wrong(p: &Part) -> bool {
+    p.state == claude::State::Wrong
+}
+
 /// The button that puts `f` right, and what it does.
 fn fix(f: &Found) -> Option<Button<Act>> {
     let line = |s: &Setting, v: &str| format!("Sets {} to {}. The others stay.", s.name, s.shown(v));
@@ -1400,8 +1576,14 @@ pub(super) fn main() -> i32 {
     let code = loop {
         let size = term.size().unwrap_or_default();
         let area = Rect::new(0, 0, size.width, size.height);
-        if s.todo.is_some() {
-            s.said = Some(Ok(format!("Saving{}", th.g.ellipsis)));
+        s.take_look();
+        if let Some(todo) = &s.todo {
+            let what = match todo {
+                Do::Preview(..) => "Looking what would change",
+                Do::Repair => "Repairing",
+                _ => "Saving",
+            };
+            s.said = Some(Ok(format!("{what}{}", th.g.ellipsis)));
         }
         s.fit(&th, area);
         s.forget_light();
@@ -1418,7 +1600,8 @@ pub(super) fn main() -> i32 {
             crate::backend::flush_input();
             continue;
         }
-        if let Some(wait) = s.wait.looks_for(ms()) {
+        let look = s.look.is_some().then_some(LOOK_MS);
+        if let Some(wait) = s.wait.looks_for(ms()).into_iter().chain(look).min() {
             let unread = crate::backend::wake_unread();
             match event::poll(std::time::Duration::from_millis(wait)) {
                 Ok(true) => {}

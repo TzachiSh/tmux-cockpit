@@ -2770,21 +2770,27 @@ fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
     }
 }
 
-/// #1815: the plugin's `install.sh --hooks` for the account at `dir`, CLAUDE_CONFIG_DIR set to it,
-/// found by the plugin's folder that cockpit.tmux puts in TMUX_COCKPIT_DIR. Its lines go to the
-/// window, and it reads no answer.
-fn install_hooks(dir: &std::path::Path) -> Result<(), String> {
-    let plugin = std::env::var_os("TMUX_COCKPIT_DIR").filter(|v| !v.is_empty()).ok_or(
-        "TMUX_COCKPIT_DIR is not set, so the hooks were not installed: run install.sh --hooks with CLAUDE_CONFIG_DIR set to the folder",
-    )?;
+/// The plugin's `install.sh`, found by the plugin's folder that cockpit.tmux puts in
+/// TMUX_COCKPIT_DIR, with CLAUDE_CONFIG_DIR set to `dir` when there is one, and its path as shown.
+/// It reads no answer.
+pub(crate) fn installer(dir: Option<&std::path::Path>) -> Result<(std::process::Command, String), String> {
+    let plugin = std::env::var_os("TMUX_COCKPIT_DIR")
+        .filter(|v| !v.is_empty())
+        .ok_or("TMUX_COCKPIT_DIR is not set, so install.sh is not found")?;
     let script = std::path::Path::new(&plugin).join("install.sh");
-    let shown = crate::store::shown(&script);
-    let st = std::process::Command::new(&script)
-        .arg("--hooks")
-        .env("CLAUDE_CONFIG_DIR", dir)
-        .stdin(std::process::Stdio::null())
-        .status()
-        .map_err(|e| format!("cannot run {shown}: {e}"))?;
+    let mut c = std::process::Command::new(&script);
+    c.stdin(std::process::Stdio::null());
+    if let Some(dir) = dir {
+        c.env("CLAUDE_CONFIG_DIR", dir);
+    }
+    Ok((c, crate::store::shown(&script).to_string()))
+}
+
+/// #1815: [`installer`]'s `--hooks` for the account at `dir`. Its lines go to the window.
+fn install_hooks(dir: &std::path::Path) -> Result<(), String> {
+    let (mut c, shown) = installer(Some(dir))
+        .map_err(|e| format!("{e}, and the hooks were not installed: run install.sh --hooks with CLAUDE_CONFIG_DIR set to the folder"))?;
+    let st = c.arg("--hooks").status().map_err(|e| format!("cannot run {shown}: {e}"))?;
     if st.success() {
         Ok(())
     } else {
