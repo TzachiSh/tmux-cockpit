@@ -65,6 +65,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A name or path never runs as a tmux format (shell `fesc`) | `a name, path or error line never runs as a tmux format (#289)` | tests/run.sh |
 | 4 | A folder name never runs through a shell in the status job (since tmux 3.8, `#{q:}` escapes newline and tab too) | `a directory name can no longer run code through the status job` | tests/run.sh |
 | 4 | A folder name never runs as tmux commands through the menu | `the menu is not a way for a directory name to run tmux commands` | tests/run.sh |
+| 4 | A setting's key that tmux would read as an option or a format is refused, and runs nowhere | `a key that tmux would read as a format is refused by an import, set, the load and the check, and runs nowhere` | tests/run.sh, the #3129 block |
 | 4 | A clicked file name with a quote reaches the editor's command as data | `tmux-open-path: the editor command survives odd filenames` | tests/run.sh |
 | 4 | A plugin folder's name is data where a shell reads it | `the board binary starts from a plugin under a folder holding = and a quote (#1808)` | tests/run.sh |
 | 4 | `semi_esc` and `branch::fesc` (tmux command text written in Rust) | `a_session_window_and_folder_that_end_in_a_semicolon_come_back` | tui/tests/layout.rs |

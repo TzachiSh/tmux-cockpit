@@ -301,12 +301,12 @@ give_back() {                 # <key> -> 1 when tmux's own binding could not be 
         rm -rf -- "$d"
         IFS=$'\037' read -r r note cmd <<< "$out"
         [ "$r" = 1 ] && r=-r || r=""
-        tmux bind-key ${r:+"$r"} -N "$note" -T prefix "$k" "$cmd"
+        tmux bind-key ${r:+"$r"} -N "$note" -T prefix -- "$k" "$cmd"
         return 0
     else
         read -r err < "$d/err"
         rm -rf -- "$d"
-        case "$err" in "unknown key: "*) tmux unbind-key -T prefix "$k"; return 0 ;; esac
+        case "$err" in "unknown key: "*) tmux unbind-key -T prefix -- "$k"; return 0 ;; esac
     fi
     err="tmux-cockpit: could not read tmux's own binding for $key (${err:-no answer})"
     dmsg "$err; left it bound, the next load tries again"
@@ -322,7 +322,7 @@ give_back() {                 # <key> -> 1 when tmux's own binding could not be 
 owned() {                     # <name> <key> -> 0 ours, 1 the user's
     local f
     f="#{?#{==:#{key_note},$(cockpit_key_note "$1")},noted,}"
-    [ "$(tmux -N list-keys -T prefix -F "$f" "$(cockpit_key_arg "$2")" 2>/dev/null)" = noted ]
+    [ "$(tmux -N list-keys -T prefix -F "$f" -- "$(cockpit_key_arg "$2")" 2>/dev/null)" = noted ]
 }
 
 # Lowercase keys: a Shift-letter chord dies under Caps Lock or a non-Latin layout.
@@ -358,7 +358,7 @@ refused() {                   # <name> <tmux's error> -> 1
 # ends in ; goes in escaped, or tmux reads that ; as the end of the command (#1152).
 ckey() {                      # <name> <key> <command...> -> 1 when tmux refused the key
     local n=$1 k err; k=$(cockpit_key_arg "$2"); shift 2
-    if ! err=$(tmux bind-key -N "$(cockpit_key_note "$n")" "$k" "$@" 2>&1); then
+    if ! err=$(tmux bind-key -N "$(cockpit_key_note "$n")" -- "$k" "$@" 2>&1); then
         refused "$n" "$err"; return 1
     fi
     tmux set-option -g "@cockpit_${n}_bound" "$k"
@@ -637,7 +637,7 @@ if [ -n "$rlk" ]; then
         set +f
         IFS=$old_ifs
         [ "$#" -gt 0 ] || set -- "${HOME:-}/.tmux.conf"
-        printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: reload')" "$(shq "$rlk")"
+        printf 'bind-key -N %s -- %s {\n' "$(shq 'cockpit: reload')" "$(shq "$rlk")"
         for f in "$@"; do
             # -q: a listed but missing /etc/tmux.conf would abort the whole chain.
             printf '    source-file -q %s\n' "$(shq "$f")"
@@ -663,7 +663,7 @@ fi
 if [ -n "$mk" ]; then
     tmux set-option -g @cockpit_move_cmd "$(shq "$DIR/scripts/tmux-move")"
     {
-        printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: move')" "$(shq "$mk")"
+        printf 'bind-key -N %s -- %s {\n' "$(shq 'cockpit: move')" "$(shq "$mk")"
         cat <<'EOF'
     set -gF @cockpit_move_src "#{window_id}"
     set -gF @cockpit_move_pane "#{E:@cockpit_at}"
@@ -688,7 +688,7 @@ if [ -n "$fsk" ]; then
     tmux set-option -g @cockpit_fs_hint \
         "tmux-cockpit: full screen · prefix $fsk brings the status line back"
     {
-        printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
+        printf 'bind-key -N %s -- %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
         cat <<'EOF'
     if -F "#{@cockpit_fs}" {
         run-shell -C "#{W:set -quw -t #{window_id} pane-border-status ; set -quw -t #{window_id} pane-border-status ;}"

@@ -475,12 +475,15 @@ fn change(at: Place, saved: Values, live: &Values, new: &[(&Setting, &str)]) -> 
     let any = |is: &dyn Fn(&Setting) -> bool| new.iter().any(|(s, _)| is(s));
     let loaded = if any(&|s| needs_load(s, poll)) { Some(reload()?) } else { None };
     let woke = any(&|s| s.when == super::CHECK) && wake();
+    let after = new.iter().find(|(s, _)| s.option == POLL).map_or(poll, |(_, v)| *v);
     let line = |(s, v): &(&Setting, &str)| {
         let loaded = if s.when == super::CHECK && woke {
             loaded.or(Some("now"))
         } else {
             loaded
         };
+        // the timed save goes by the background check after the change, the check itself by the one before it
+        let poll = if s.option == POLL { poll } else { after };
         format!("{}: {}. It counts {}.", s.name, s.shown(v), counts(s, loaded, poll))
     };
     Ok(new.iter().map(line).collect::<Vec<_>>().join("\n") + &note + "\n")

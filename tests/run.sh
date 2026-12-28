@@ -5629,8 +5629,17 @@ ke send-keys -t "$KEI" y Enter; until_out '*Import 2 settings*' ke capture-pane 
 ke send-keys -t "$KEI" y Enter; until_out '*It counts*' ke capture-pane -p -t "$KEI"
 is "an import of the exported settings gives them back after a reset, the command by its own yes, and nothing before both" \
     "h|| h|| h|| h|off|code --wait" "$ke_v $(ke_is)"
+# list-keys takes this value as its -F, whose format runs the job (#3173)
+ke_bad="-F#(touch $KED/ran)"; printf '{"schema":1,"set":{"@cockpit_panel_key":"%s"}}' "$ke_bad" > "$KED/bad.json"
+ke_v=$(ke_do import "$KED/bad.json" | grep -c 'left out: @cockpit_panel_key is'); sleep 0.5; ke_v="$ke_v$(ls "$KED/ran" 2>/dev/null)"
+ke_v="$ke_v $(ke_do set @cockpit_panel_key "$ke_bad" | tail -1)"; sleep 0.5; ke_v="$ke_v$(ls "$KED/ran" 2>/dev/null)"
+ke_save "$(cat "$KED/bad.json")"; ke run-shell "$DIR/cockpit.tmux"; sleep 0.5; ke_v="$ke_v load$(ls "$KED/ran" 2>/dev/null)"
+ke set -g @cockpit_panel_key "$ke_bad"; ke_v="$ke_v $(ke_do check | grep -c '@cockpit_panel_key.*is ')"; sleep 0.5
+ke run-shell "$DIR/cockpit.tmux"; sleep 0.5
+is "a key that tmux would read as a format is refused by an import, set, the load and the check, and runs nowhere" \
+    "1 1 load 1|" "$ke_v|$(ls "$KED/ran" 2>/dev/null)"
 end_block "$KED" -L "$KEP"
-unset KEP KED KEF KEE KEI ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
+unset KEP KED KEF KEE KEI ke_ed ke_bad ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
 fi
 
 echo "== the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137) =="

@@ -773,7 +773,13 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
     match s.allowed {
         Allowed::Key => {
             let k = key_of(s, v);
-            (k != "off" && k != s.default && tmux_refuses(&k)).then(|| (false, is("no key opens it")))
+            if k == "off" || k == s.default {
+                None
+            } else if !plain_key(&k) {
+                Some((false, is("the settings do not take it as a key")))
+            } else {
+                tmux_refuses(&k).then(|| (false, is("no key opens it")))
+            }
         }
         _ if v.is_empty() => None,
         Allowed::Words(words) => (!words.contains(&v)).then(|| (false, is(&default))),
@@ -923,11 +929,16 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
     found
 }
 
-/// Whether tmux knows no such key.
+/// Whether `k` has the form of a key, so that it can be neither an option nor a format where tmux gets it.
+fn plain_key(k: &str) -> bool {
+    k == "-" || !k.starts_with('-') && !k.contains(|c: char| c == '#' || c.is_whitespace() || c.is_control())
+}
+
+/// Whether tmux knows no such key. `k` is a [`plain_key`].
 fn tmux_refuses(k: &str) -> bool {
     let k = crate::branch::semi_esc(k.into());
     // a key with nothing on it is `unknown key`, and tmux knows it
-    crate::data::tmux_said(&["list-keys", "-T", "prefix", &k]).is_err_and(|e| e.to_string().contains("invalid key"))
+    crate::data::tmux_said(&["list-keys", "-T", "prefix", "--", &k]).is_err_and(|e| e.to_string().contains("invalid key"))
 }
 
 /// Whether tmux knows the colour `v`.
