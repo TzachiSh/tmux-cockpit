@@ -821,7 +821,7 @@ impl Screen {
         }
         let mut was = vec![e.was.as_str()];
         if !e.option.is_empty() && !e.changed {
-            was.push("the default");
+            was.insert(0, "the default");
         }
         was.retain(|w| !w.is_empty());
         let was = if was.is_empty() {
