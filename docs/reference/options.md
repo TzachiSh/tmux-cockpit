@@ -150,7 +150,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar, and on a screen when it opens again |
 | `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar, and on a screen when it opens again |
 | `@thm_sel` | `#3a4252` | **Selected row.** Behind the selected row of a list. | #rrggbb | at the next opening of a screen |
-| `@thm_faint` | `#717885` | **Lines.** Frames and lines, never text. | #rrggbb | at the next opening of a screen |
+| `@thm_faint` | `#717885` | **Lines.** Frames, lines and the fill of small buttons, never text. | #rrggbb | at the next opening of a screen |
 | `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
 | `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
 | `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
