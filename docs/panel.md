@@ -59,11 +59,13 @@ file and the answer to a private temp file for the paste.
 - "Change it" on a text or steps that Claude wrote opens a box, "What should
   change?". The text is under it, any `Assumed:` lines first. Enter sends your words
   with the text, one paid call, and the new text takes its place. That takes one of
-  the 3 questions, but a change is still sent when none are left. For a small change
+  the 3 questions, but a change is still sent when none are left. If Claude asks
+  something first, `esc` goes back to the box with your words, and from there to the
+  text. "Write it again" and "Write it as a prompt" go back to the text. For a small change
   without a call, "Edit it here" under More puts the text in Compose.
 - On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
-  (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next.
+  (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next or change them.
 - `↑↓` and `PgUp` `PgDn` scroll a long result, answer or confirm. `esc` or `q`
   on an Explain answer asks once before it drops the conversation.
 - `?` lists every key of the screen you are on (`F1` inside a text box, where

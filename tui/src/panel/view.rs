@@ -1663,14 +1663,22 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     let mut room = rows.saturating_sub(b.head.len());
     let mut total = b.lines.len();
-    let mut top = b.scroll.min(total.saturating_sub(room));
-    if let Some((s, e)) = b.sel {
-        top = top.min(s).max(e.saturating_sub(room).min(s));
-    }
-    if let Some(c) = b.cursor {
-        top = top.max((c + 1).saturating_sub(room));
-    }
+    let first = |room: usize| {
+        let mut top = b.scroll.min(total.saturating_sub(room));
+        if let Some((s, e)) = b.sel {
+            top = top.min(s).max(e.saturating_sub(room).min(s));
+        }
+        if let Some(c) = b.cursor {
+            top = top.max((c + 1).saturating_sub(room));
+        }
+        top
+    };
+    let mut top = first(room);
     let cut = b.more && room > 1 && top + room < total;
+    if cut {
+        // the line that counts the rest has a row of its own, never the cursor's
+        top = first(room - 1);
+    }
     let last = top + if cut { room - 1 } else { room.min(total - top) };
     // the board's "N-M of T" (board.rs header), arrows only where it can go
     let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
@@ -1838,8 +1846,8 @@ pub fn mouse(app: &mut App, hits: &[Hit], m: MouseEvent, now: u64) {
                 app.tap(t, now);
             }
         }
-        MouseEventKind::ScrollUp if app.tablet => app.wheel(true),
-        MouseEventKind::ScrollDown if app.tablet => app.wheel(false),
+        MouseEventKind::ScrollUp if app.tablet && !app.quit => app.wheel(true),
+        MouseEventKind::ScrollDown if app.tablet && !app.quit => app.wheel(false),
         _ => {}
     }
 }
@@ -1972,7 +1980,7 @@ pub fn run(app: &mut App) {
         match ev {
             Ok(Some(Event::Key(k))) => app.key_at(k, ms()),
             Ok(Some(Event::Paste(s))) => app.paste(&s),
-            Ok(Some(Event::Mouse(m))) if app.tablet && !app.quit => mouse(app, &page.2, m, ms()),
+            Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
             Ok(_) => {}
             Err(e) if transient(&e) => {}
             Err(_) => break,
