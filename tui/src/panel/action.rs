@@ -1,6 +1,6 @@
 //! The action, text, cmd and state files the panel hands its wrapper, and the
 //! `--resume` state read back: the Steps after an action (version 1), and a
-//! hidden panel (version 5, #278).
+//! hidden panel (version 6, #278).
 use super::app::{Action, App, Before, InputKind, KINDS, MAX_DRAFT, MODELS, Resume, Run, Shown, View, boundary};
 use super::envelope::{Flow, OutType, Role, Turn};
 use super::fill::Fill;
@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 5";
+const HIDE_HEAD: &str = "cockpit-panel-state 6";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -270,7 +270,7 @@ pub struct Hidden {
     pub kept: bool,
     pub run: Option<Run>,
     pub before: Option<Before>,
-    /// The answers to a template, which [`View::Fill`] shows and its result goes back to (#2923).
+    /// The answers to a template, which [`View::Fill`] shows (#2923), or one with no places under its text.
     pub fill: Option<Fill>,
     /// The changes that make a text reusable, which [`View::Reuse`] shows (#3124).
     pub reuse: Option<Reuse>,
@@ -372,7 +372,7 @@ pub struct Work<'a> {
     typed: Option<&'a View>,
     /// The changes Claude found for a template (#3124), or those to a saved one.
     reuse: Option<&'a Reuse>,
-    /// The answers typed for a template (#2923), and the boxes or the result they are shown on.
+    /// The answers typed for a template (#2923), and the view they are shown on.
     fill: Option<(&'a Fill, &'a View)>,
     /// A draft no write or fix has had back (#2900).
     draft: &'a str,
@@ -398,8 +398,8 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         Some(View::Reuse { .. } | View::Change | View::Name | View::Taken { .. } | View::Words { .. })
     );
     let reuse = app.reuse.as_ref().filter(|r| changes && r.unsaved());
-    let fill = app.fill.as_ref().filter(|f| f.touched);
-    let fill = fill.zip(from.filter(|v| matches!(v, View::Fill | View::Result { .. })));
+    let fill = app.fill.as_ref().filter(|f| f.boxes.touched());
+    let fill = fill.zip(from.filter(|v| matches!(v, View::Fill)));
     let draft = if app.unsent_draft() { app.draft.as_str() } else { "" };
     let shown = match from.map(under_box) {
         Some(View::Compose) => app.compose_back.as_ref(),
@@ -423,6 +423,22 @@ pub fn work(app: &App) -> Option<Work<'_>> {
     };
     let none = typed.is_none() && reuse.is_none() && fill.is_none() && draft.is_empty() && w.talk.is_none();
     (!none).then_some(w)
+}
+
+/// What a panel that ends with an action keeps for the next one: a draft that is not the text it was
+/// about. From Compose the action was about the draft itself.
+pub fn left(app: &App) -> Option<Work<'_>> {
+    let used = under(&app.view) == &View::Compose || app.action.as_ref().is_some_and(|a| a.text == app.draft);
+    (app.has_draft() && !used).then_some(Work {
+        app,
+        typed: None,
+        reuse: None,
+        fill: None,
+        draft: &app.draft,
+        run: None,
+        before: None,
+        talk: None,
+    })
 }
 
 impl Work<'_> {
@@ -1027,7 +1043,7 @@ fn run_in(v: Value) -> Result<Run, String> {
 }
 
 /// A [`hide_body`] file read back at `now`, refused unless it is a small regular
-/// file of version 5 for this very pane, at most [`HIDE_AGE`] old, every key in
+/// file of version 6 for this very pane, at most [`HIDE_AGE`] old, every key in
 /// it known and every value in range.
 pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> {
     let body = read_small(path, HIDE_MAX)?;
@@ -1035,7 +1051,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         return Err("cut short".into());
     };
     let Some((HIDE_HEAD, j)) = body.split_once('\n') else {
-        return Err("not a version 5 state file".into());
+        return Err("not a version 6 state file".into());
     };
     if j.contains('\n') {
         return Err("more than one body line".into());
@@ -1115,7 +1131,11 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         None if view == View::Fill => return Err("a template to fill in, with no answers".into()),
         None => None,
         Some(v) if (matches!(view, View::Fill | View::Result { .. }) || reuse.is_some()) && run.is_none() => {
-            Some(Fill::restore(v).map_err(|e| format!("its answers: {e}"))?)
+            let f = Fill::restore(v).map_err(|e| format!("its answers: {e}"))?;
+            if f.fixed().is_some() == (view == View::Fill) {
+                return Err("answers under another view".into());
+            }
+            Some(f)
         }
         Some(_) => return Err("answers under another view".into()),
     };

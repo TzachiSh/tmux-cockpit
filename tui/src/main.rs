@@ -108,10 +108,6 @@ fn panel(args: &[String]) {
         a.watch = cockpit_tui::push::watch_pane(pane.into(), own);
     }
     view::run(&mut a);
-    // #2900: an action takes the draft with it, so a late hangup keeps nothing
-    if a.action.is_some() {
-        action::keep_set(None);
-    }
     // borrowed, as the view's body is read below for the .back file
     let Some(act) = a.action.as_ref() else { return keep_draft(&a) };
     // The text needs a file beside the action line; stdout has nowhere to put it.
@@ -123,6 +119,9 @@ fn panel(args: &[String]) {
         std::process::exit(1);
     };
     let f = std::path::Path::new(&f);
+    // #2900: from here on a hangup keeps what the action does not take with it
+    let left = action::left(&a);
+    action::keep_set(left.as_ref().map(|w| w.keep(f.into())));
     if let Some(r) = &a.resume
         && let Err(e) = action::write_state(f, pane, &a.cap.cmd, r)
     {
@@ -149,10 +148,11 @@ fn panel(args: &[String]) {
         out::err_line(format_args!("cockpit-tui: cannot write the action: {e}"));
         // #2900: its text is kept as a draft, unless the same folder refuses that too
         if !act.text.is_empty() {
+            let draft = left.map(|w| format!("\n\n{}", w.text())).unwrap_or_default();
             action::keep_set(Some(action::Keep {
                 path: f.to_path_buf(),
                 body: None,
-                text: act.text.clone(),
+                text: act.text.clone() + &draft,
                 words: String::new(),
             }));
             if let Some(Err(e)) = action::keep_once() {
@@ -160,6 +160,9 @@ fn panel(args: &[String]) {
             }
         }
         std::process::exit(1);
+    }
+    if let Some(Err(e)) = action::keep_once() {
+        out::err_line(format_args!("cockpit-tui: the draft could not be kept, so it is lost: {e}"));
     }
 }
 

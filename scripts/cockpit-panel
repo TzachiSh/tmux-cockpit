@@ -198,28 +198,14 @@ pane_gone() {
 # <from> <to>: moved whole, or <from> as it was and no <to> (#3008): between two disks mv copies, and
 # a full one leaves a cut copy
 move_whole() { mv -f -- "$1" "$2" 2>/dev/null || { rm -f -- "$2"; return 1; }; }
-panel_rm() {
-    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest dline='' hk what drops
-    # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
-    [ -n "$d" ] || return 0
-    # #3008: the binary deletes the hidden state once it holds what it read, so one still here belongs
-    # to a panel that never came up. It goes back for the next try. When it cannot, or another panel
-    # was hidden on the pane since, its text goes the way of an unsent one.
-    if [ -e "$d/hidden" ]; then
-        if ! { [ -e "$saved" ] || [ -L "$saved" ]; } && move_whole "$d/hidden" "$saved"; then
-            for x in text wd claude; do
-                [ ! -e "$d/hidden.$x" ] || move_whole "$d/hidden.$x" "${saved%.state}.$x"
-            done
-        else
-            log "could not put the hidden panel of $PANE back at [$saved]"
-            [ ! -e "$d/hidden.text" ] || mv -f -- "$d/hidden.text" "$d/unsent.0"
-        fi
-    fi
-    # #2900: a draft the binary kept as it left with no action (Esc at Home, q, ^C, a hangup).
-    # Its hidden body goes to the pane's hidden slot, which the next panel key brings back, and
-    # the text beside it goes. When the slot cannot take the body, or there is none, as another
-    # panel holds the slot, or the pane is gone, so nothing can bring it back, the text
-    # is kept as an unsent text below.
+# #2900: what the binary kept as it left: all of it with no action (Esc at Home, q, ^C, a hangup), or
+# a draft beside an action on another text. Its hidden body goes to the pane's hidden slot, which the next panel
+# key brings back, and the text beside it goes. When the slot cannot take the body, or there is none, as another
+# panel holds the slot, or the pane is gone, so nothing can bring it back, the text is kept as an
+# unsent text.
+dline=''
+keep_work() {
+    local hk what drops
     if [ -n "${f:-}" ] && [ -s "$f.keep" ] && ! pane_gone "$PANE" &&
         ! { [ -e "$saved" ] || [ -L "$saved" ]; } && mkdir -p "$HDIR" 2>/dev/null &&
         chmod 700 "$HDIR" 2>/dev/null && mv -f -- "$f.keep" "$saved"; then
@@ -235,6 +221,25 @@ panel_rm() {
         mv -f -- "$f.draft" "$d/unsent.$unsent_k" &&
             unsent_why[unsent_k]="a draft, a template or a conversation the panel could not keep for its next open"
     fi
+}
+panel_rm() {
+    local x k name rc why='' wk=0 bufs=() keeps=() silent='' where='' dest
+    # no folder yet (own_tmpdir refused): nothing to keep, and "$d"/* would be /*
+    [ -n "$d" ] || return 0
+    # #3008: the binary deletes the hidden state once it holds what it read, so one still here belongs
+    # to a panel that never came up. It goes back for the next try. When it cannot, or another panel
+    # was hidden on the pane since, its text goes the way of an unsent one.
+    if [ -e "$d/hidden" ]; then
+        if ! { [ -e "$saved" ] || [ -L "$saved" ]; } && move_whole "$d/hidden" "$saved"; then
+            for x in text wd claude; do
+                [ ! -e "$d/hidden.$x" ] || move_whole "$d/hidden.$x" "${saved%.state}.$x"
+            done
+        else
+            log "could not put the hidden panel of $PANE back at [$saved]"
+            [ ! -e "$d/hidden.text" ] || mv -f -- "$d/hidden.text" "$d/unsent.0"
+        fi
+    fi
+    keep_work
     for x in "$d"/unsent.* ${textkeep:+"$textkeep"}; do
         [ -s "$x" ] || continue
         k=${x##*.}; [ "$x" != "$textkeep" ] || k=$unsent_k
@@ -647,10 +652,15 @@ while :; do
     rm -f "$d/resume" "$d/hidden" "$d/hidden.text"; dropped='' ask=()
     act || exit 0
     if [ -n "$reopen" ]; then
+        # the view it reopens on holds the draft too
+        rm -f "$f.keep" "$f.draft" "$f.words"
         resume=(--resume "$d/back" --last "$reopen")
         continue
     fi
     [ -s "$f.state" ] || exit 0
     mv -f "$f.state" "$d/resume" || exit 0
+    # the steps do not hold the draft
+    keep_work
+    rm -f "$f.keep" "$f.words"
     resume=(--resume "$d/resume" --last "$last")
 done
