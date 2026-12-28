@@ -222,7 +222,8 @@ tmux tells no hook that a pane's command changed. Behind a shell the bar shows n
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most
 agents but Claude leave it at the host name. A name too long for its tab is cut at
-the end, so it keeps its start.
+the end, so it keeps its start. The agents popup and the messages say the program of a pane beside
+the active one, in a window tmux names after that one.
 
 tmux names a window after the pane's own name (`@cockpit_role`), as `Builder`, and as
 it did before when the pane has none (#3064). The plugin sets tmux's

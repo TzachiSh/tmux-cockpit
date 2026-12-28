@@ -1606,10 +1606,12 @@ pub fn heal() -> Vec<String> {
         Err(e) => return vec![format!("tmux refused a call: list-panes: {e}")],
     };
     let mut refused = Vec::new();
-    for c in l.lines().filter_map(|r| r.split_once(' ')).filter_map(|(p, r)| gone(p, named(r)?)) {
+    for (p, r) in l.lines().filter_map(|r| r.split_once(' ')) {
+        let Some(c) = named(r).and_then(|r| gone(p, r)) else { continue };
         if let Err(e) = tmux_write_said(&c.iter().map(String::as_str).collect::<Vec<_>>()) {
             refused.push(e.refused_as(|said| format!("tmux refused a call: {said}")));
         }
+        crate::name::window_looks(p);
     }
     refused
 }

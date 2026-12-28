@@ -2573,6 +2573,9 @@ const FIELDS: &str = concat!(
     // #3064: Restarting, 1 while [`RESTARTED`] names the pane's process and that one runs: R started it, and
     // its claude has not said its start yet. Last, so no reader of Subs to Desc moves.
     "\u{1f}#{?#{&&:#{==:#{@cockpit_restarted},#{pane_pid}},#{?pane_dead,0,1}},1,}",
+    // #3064: Beside, 1 for a pane behind the active one of a window tmux names: Name then says what the active
+    // one is, not this one. Last, so no reader of Subs to Restarting moves.
+    "\u{1f}#{?#{&&:#{automatic-rename},#{!:#{pane_active}}},1,}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2632,6 +2635,7 @@ pub enum Field {
     RoleBy,
     Desc,
     Restarting,
+    Beside,
 }
 
 impl Field {
@@ -2641,7 +2645,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Restarting.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Beside.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -4791,7 +4795,8 @@ pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
 }
 
 /// [`Pane::full_label`] of one FIELDS row, `pane` the row's [`row_pane`] verdict: an agent's
-/// carries its name, any other pane is named by its window (#2116). `read` is [`agents_read`]'s
+/// carries its name, any other pane is named by its window (#2116), or by its program when the window
+/// is named after another pane (Field::Beside), as the plugin's `@cockpit_label`. `read` is [`agents_read`]'s
 /// answer, and [`NoLabel::ListUnread`] stands for a label while the list is unread, as the window
 /// would stand in for an agent's name. The one rule of [`label_of`] and of [`pane_dirs`]' labels,
 /// which a start note's mail prints (#2683).
@@ -4801,7 +4806,7 @@ fn row_label(f: &[&str], pane: Option<&Pane>, read: Result<(), &str>) -> Result<
         Some(p) => p.full_label(),
         None => Pane {
             wher: f[Field::Wher.i()].into(),
-            name: f[Field::Name.i()].into(),
+            name: f[if f[Field::Beside.i()].is_empty() { Field::Name } else { Field::Cmd }.i()].into(),
             role: role_of(f),
             ..Default::default()
         }

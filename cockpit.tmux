@@ -197,19 +197,27 @@ fi
 wn=$(tmux show-options -gv automatic-rename-format 2>/dev/null)
 if [ "$(tmux show-option -gqv @cockpit_statusbar)" = off ]; then
     case "$wn" in *@cockpit_window_name*) tmux set-option -gu automatic-rename-format ;; esac
-elif [ -n "$wn" ]; then       # an old one that was not read is not put back, so nothing is touched
+elif [ -n "$wn" ]; then       # an old one that was not read is never put back
     stock=$(tmux show-options -gqv @cockpit_rename_stock)
-    if [ -z "$stock" ]; then
-        stock=$(tmux set-option -gu automatic-rename-format ';' show-options -gv automatic-rename-format ';' \
-            set-option -g automatic-rename-format "$(cockpit_key_arg "$wn")" 2>/dev/null)
-        tmux set-option -g @cockpit_rename_stock "$(cockpit_key_arg "$stock")"
-    fi
+    # tmux's format time limit cuts one option name in a call at most, and that command then does
+    # nothing: so each write goes twice with -q, and a read that came back empty is asked again.
+    wo=$(cockpit_key_arg "$wn")
+    for _ in 1 2; do
+        [ -z "$stock" ] || break
+        stock=$(tmux set-option -gqu automatic-rename-format ';' set-option -gqu automatic-rename-format ';' \
+            show-options -gqv automatic-rename-format ';' \
+            set-option -gq automatic-rename-format "$wo" ';' set-option -gq automatic-rename-format "$wo" 2>/dev/null)
+        [ -z "$stock" ] || tmux set-option -g @cockpit_rename_stock "$(cockpit_key_arg "$stock")"
+    done
+fi
+if [ -n "${stock-}" ]; then   # one that was not read is left to the next load, so nothing is touched
     # The active pane's own name, else tmux's stock format. With the panel in front, its agent's pane
     # is asked: @cockpit_at_name spells the loop that finds it, as a loop's inside cannot see
-    # @cockpit_for. A border or a tab must not read it: it walks the window's panes.
+    # @cockpit_for. It finds none for a panel moved to a window of its own, which gets tmux's. A
+    # border or a tab must not read it: it walks the window's panes.
     tmux set-option -g @cockpit_pane_name '#{?#{!=:#{@cockpit_role},},#{@cockpit_role},#{E:@cockpit_rename_stock}}' ';' \
         set-option -g @cockpit_at_name '##{P:##{?##{==:##{pane_id},#{@cockpit_for}},##{E:@cockpit_pane_name},}}' ';' \
-        set-option -g @cockpit_window_name '#{?#{@cockpit_for},#{E:#{E:@cockpit_at_name}},#{E:@cockpit_pane_name}}'
+        set-option -g @cockpit_window_name '#{?#{&&:#{@cockpit_for},#{!=:#{E:#{E:@cockpit_at_name}},}},#{E:#{E:@cockpit_at_name}},#{E:@cockpit_pane_name}}'
     ours='#{E:@cockpit_window_name}'
     case "$wn" in
         "$ours") ;;

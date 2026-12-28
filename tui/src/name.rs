@@ -171,10 +171,13 @@ pub(crate) fn restored(pane: &str, name: &str, agents: bool) -> Result<(), Write
 /// Has tmux work out the name of `pane`'s window, by the format cockpit.tmux sets: it looks only after
 /// the active pane has printed, and a pane named from outside may be idle. An `automatic-rename` set
 /// to on marks the window. It is set and taken off in one call, and only while it is on and the
-/// window has none of its own: tmux refuses `-o` on one that has, and drops the unset after it. A
+/// window has none of its own: tmux refuses `-o` on one that has, and drops the unset after it. The
+/// unset goes twice with `-q`, as a cut one would leave the `on` ([`data::twice_q`], #2774). A
 /// call that fails leaves the old name until the pane prints, and the pane has its name all the same.
-fn window_looks(pane: &str) {
-    let mark = format!("set-option -wo -t {pane} automatic-rename on ; set-option -wu -t {pane} automatic-rename");
+/// It is a call of its own, as that refusal would fail the call it is part of.
+pub(crate) fn window_looks(pane: &str) {
+    let off = format!("set-option -wqu -t {pane} automatic-rename");
+    let mark = format!("set-option -wo -t {pane} automatic-rename on ; {off} ; {off}");
     let _ = data::tmux_write_said(&["if-shell", "-F", "-t", pane, "#{automatic-rename}", &mark]);
 }
 
