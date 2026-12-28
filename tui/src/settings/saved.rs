@@ -2,7 +2,6 @@
 //! folder, `{"schema":1,"set":{"@cockpit_panel_key":"g"}}`. `cockpit-tui settings load`, which
 //! `cockpit.tmux` runs before it reads an option, sets each value there, so a saved value wins over
 //! tmux.conf and every reader still asks tmux alone. docs/reference/options.md, "Saved settings".
-use super::carry::Taken;
 use super::{ALL, Change, Setting, When, or_unset, refused, safe};
 use crate::branch::semi_esc;
 use crate::data::{WriteError, every_global, readonly, tmux_write_said};
@@ -33,7 +32,7 @@ const VALUE_MAX: usize = 1000;
 /// What a load set for one option, and the value before it: tmux.conf's, or None when it was unset.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub(super) struct Was {
-    set: String,
+    pub(super) set: String,
     before: Option<String>,
 }
 pub(super) type Marks = BTreeMap<String, Was>;
@@ -95,6 +94,9 @@ fn read(at: &Place) -> Result<Values, String> {
 
 /// Why the load leaves `v` out, or None when it counts.
 pub(super) fn left_out(option: &str, v: &str) -> Option<String> {
+    if option == super::RETIRED.0 {
+        return Some(format!("does nothing any more: {}", super::retired()));
+    }
     let Some(s) = ALL.iter().find(|s| s.option == option) else {
         return Some("is no setting of cockpit".into());
     };
@@ -166,12 +168,68 @@ fn place(path: PathBuf, wait: Duration) -> Result<Place, String> {
     Ok(Place { path, name, held, open })
 }
 
+/// The options that [`every_global`] gave, which reads a newline in a value as \x1f.
+fn values(read: Vec<(String, String)>) -> Values {
+    read.into_iter().map(|(n, v)| (n, v.replace('\u{1f}', "\n"))).collect()
+}
+
+/// What a screen showed: every option as it was read, the marks among them, and the saved values.
+pub struct Saw {
+    pub(super) live: Values,
+    pub(super) was: Marks,
+    /// Or why no value of the file counts.
+    pub(super) saved: Result<Values, String>,
+}
+
+/// What a screen shows that read the options `set`.
+pub(super) fn saw(set: Vec<(String, String)>) -> Saw {
+    let saved = servers().and_then(|path| place(path, Duration::ZERO)).and_then(|at| read(&at));
+    let live = values(set);
+    Saw {
+        was: marks_in(&live),
+        saved,
+        live,
+    }
+}
+
+/// Why nothing is written: one of `options` is not what the user [`Saw`], as another client changed it. For a
+/// `reset` that is the value it goes back to as well.
+fn moved<'a>(
+    saw: Option<&Saw>,
+    now: (&Values, &Marks, &Values),
+    mut options: impl Iterator<Item = &'a str>,
+    reset: bool,
+) -> Option<String> {
+    let saw = saw?;
+    let (live, was, saved) = now;
+    let to = |o: &str, live: &Values, was: &Marks| back(o, live.get(o).map_or("", String::as_str), was).0;
+    let (o, how) = options.find_map(|o| {
+        let how = if saw.live.get(o) != live.get(o) {
+            "has another value".into()
+        } else if saw.saved.as_ref().map_or(None, |s| s.get(o)) != saved.get(o) {
+            let v = saved.get(o).map_or_else(|| "nothing".into(), |v| format!("{:?}", safe(v)));
+            format!("has {v} saved in the settings file")
+        } else if reset && to(o, &saw.live, &saw.was) != to(o, live, was) {
+            format!("goes back to {}", to(o, live, was))
+        } else {
+            return None;
+        };
+        Some((o, how))
+    })?;
+    let setting = ALL.iter().find(|s| s.option == o);
+    let name = setting.map_or_else(|| crate::pick::clean(o), |s| s.name.into());
+    Some(format!("nothing changed: {name} {how} by now, so look at it first"))
+}
+
 /// Every global option now, and the mark of the last load.
 pub(super) fn live() -> Result<(Values, Marks), String> {
-    // a newline in a value is read as \x1f
-    let live: Values = every_global()?.into_iter().map(|(n, v)| (n, v.replace('\u{1f}', "\n"))).collect();
-    let was = live.get(MARK).map_or_else(Marks::new, |m| marks(m));
+    let live = values(every_global()?);
+    let was = marks_in(&live);
     Ok((live, was))
+}
+
+fn marks_in(live: &Values) -> Marks {
+    live.get(MARK).map_or_else(Marks::new, |m| marks(m))
 }
 
 pub(super) fn marks(mark: &str) -> Marks {
@@ -235,27 +293,11 @@ fn no_clash(saved: &Values, live: &Values, was: &Marks) -> Result<(), String> {
     })
 }
 
-/// The file and tmux as they are now, for a change that is only planned.
-pub(super) struct Now {
-    saved: Values,
-    pub live: Values,
-    was: Marks,
-}
-
-pub(super) fn now() -> Result<Now, String> {
-    let at = place(servers()?, Duration::ZERO)?;
-    let saved = read(&at).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
-    let (live, was) = live()?;
-    Ok(Now { saved, live, was })
-}
-
-impl Now {
-    /// The two settings on one key that `more` over the saved values would bring.
-    pub fn clash_with(&self, more: &Values) -> Option<super::Clash> {
-        let mut saved = self.saved.clone();
-        saved.extend(more.clone());
-        clash(&saved, &self.live, &self.was)
-    }
+/// The two settings on one key that `new` would bring to what [`Saw`] holds, its saved values `saved`.
+pub(super) fn clash_with(saw: &Saw, saved: &Values, new: &Values) -> Option<super::Clash> {
+    let mut saved = saved.clone();
+    saved.extend(new.clone());
+    clash(&saved, &saw.live, &saw.was)
 }
 
 /// Gives tmux the values of the file `name`, and says what it left out.
@@ -393,8 +435,13 @@ pub(super) fn not_taken(option: &str, v: &str) -> Option<String> {
 }
 
 /// `settings set`: one line that says what counts now. `seen` is the caller's word that the user saw the
-/// whole value.
-pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
+/// whole value. `saw` is what the screen showed: see [`moved`].
+pub fn set(option: &str, v: &str, seen: bool, saw: Option<&Saw>) -> Result<String, No> {
+    give(option, v, seen, saw, None)
+}
+
+/// [`set`], for the value of the misspelt option `from` when there is one.
+fn give(option: &str, v: &str, seen: bool, saw: Option<&Saw>, from: Option<&str>) -> Result<String, No> {
     if let Some(why) = not_taken(option, v) {
         return Err(No::Because(why));
     }
@@ -412,8 +459,11 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
         return Err(No::ShowFirst(why));
     }
     let (at, mut saved) = open(true)?;
-    saved.insert(option.into(), v.into());
     let (live, was) = live()?;
+    if let Some(why) = moved(saw, (&live, &was, &saved), from.into_iter().chain([option]), false) {
+        return Err(No::Because(why));
+    }
+    saved.insert(option.into(), v.into());
     no_clash(&saved, &live, &was)?;
     Ok(change(at, saved, &live, &[(s, v)])?)
 }
@@ -436,21 +486,18 @@ fn change(at: Place, saved: Values, live: &Values, new: &[(&Setting, &str)]) -> 
     Ok(new.iter().map(line).collect::<Vec<_>>().join("\n") + &note + "\n")
 }
 
-/// The changes of an import, all or none. The user saw each old and new value.
-pub(super) fn take(new: &[Taken]) -> Result<String, String> {
+/// The changes of an import, all or none. `saw` is what the list was made from.
+pub(super) fn take(new: &[(&Setting, &str)], saw: &Saw) -> Result<String, String> {
     let (at, mut saved) = open(true)?;
     let (live, was) = live()?;
-    if let Some(t) = new.iter().find(|t| live.get(t.s.option) != t.old.as_ref()) {
-        return Err(format!("nothing changed: {} has another value by now, so import again", t.s.option));
-    }
-    // a key or an account can be gone since the list was made
-    if let Some(why) = new.iter().find_map(|t| not_taken(t.s.option, &t.new)) {
+    // the value itself too: a key or an account can be gone since the list was made
+    let why = moved(Some(saw), (&live, &was, &saved), new.iter().map(|(s, _)| s.option), false);
+    if let Some(why) = why.or_else(|| new.iter().find_map(|(s, v)| not_taken(s.option, v))) {
         return Err(why);
     }
-    saved.extend(new.iter().map(|t| (t.s.option.into(), t.new.clone())));
+    saved.extend(new.iter().map(|(s, v)| (s.option.into(), v.to_string())));
     no_clash(&saved, &live, &was)?;
-    let new: Vec<_> = new.iter().map(|t| (t.s, t.new.as_str())).collect();
-    change(at, saved, &live, &new)
+    change(at, saved, &live, new)
 }
 
 /// The value `option` has without its saved one, and where that comes from.
@@ -468,6 +515,18 @@ pub(super) fn back(option: &str, now: &str, was: &Marks) -> (String, &'static st
     )
 }
 
+/// Gives the value `v` of the misspelt option `name` to the setting `option` that it means. The user saw it whole.
+pub(super) fn meant(name: &str, option: &str, v: &str, saw: &Saw) -> Result<String, No> {
+    let said = give(option, v, true, Some(saw), Some(name))?;
+    // the plugin reads it nowhere, so without it only the name in tmux.conf is left
+    tmux_write_said(&["set-option", "-gu", name])
+        .map_err(|e| No::Because(format!("{said}{} is still set: {e}", crate::pick::clean(name))))?;
+    Ok(format!(
+        "{said}Take {} out of tmux.conf too, as cockpit never writes that file.\n",
+        crate::pick::clean(name)
+    ))
+}
+
 /// One saved value, and what a reset gives in its place.
 pub(super) struct Undo {
     pub option: String,
@@ -479,7 +538,9 @@ pub(super) struct Undo {
 
 /// What a reset of all would change.
 pub(super) fn undo() -> Result<Vec<Undo>, String> {
-    let Now { saved, live, was } = now()?;
+    let at = place(servers()?, Duration::ZERO)?;
+    let saved = read(&at).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
+    let (live, was) = live()?;
     let one = |(o, v): (&String, &String)| {
         let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
         Undo {
@@ -498,13 +559,16 @@ pub fn changed() -> Result<String, String> {
     Ok(undo()?.into_iter().map(line).collect())
 }
 
-/// `settings reset` of the options named, all or none of them.
-pub fn reset(options: &[String]) -> Result<String, String> {
+/// `settings reset` of the options named, all or none of them. `saw` is as for [`set`].
+pub fn reset(options: &[String], saw: Option<&Saw>) -> Result<String, String> {
     let (at, mut saved) = open(false)?;
     if let Some(o) = options.iter().find(|o| !saved.contains_key(*o)) {
         return Err(format!("nothing changed: {} has no saved value", crate::pick::clean(o)));
     }
     let (live, was) = live()?;
+    if let Some(why) = moved(saw, (&live, &was, &saved), options.iter().map(String::as_str), true) {
+        return Err(why);
+    }
     saved.retain(|o, _| !options.contains(o));
     no_clash(&saved, &live, &was)?;
     let poll = live.get(POLL).map_or("", String::as_str);

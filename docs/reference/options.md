@@ -89,7 +89,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 |--------|---------|------|---------|-----------------|
 | `@cockpit_statusbar` | `on` | **Cockpit's bar.** Cockpit's status bar, borders and window names. Off gives you back your own. | on or off | after a reload |
 | `@cockpit_touch` | `auto` | **Touch.** Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns. | on, off or auto | at once |
-| `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. | unicode, ascii or nerd | at once on the bar, and on a screen when it opens again |
+| `@cockpit_icons` | `unicode` | **Icons.** The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border. | unicode, ascii or nerd | at once on the bar and the borders, and on a screen when it opens again |
 | `@cockpit_agents` | `^(claude\|codex\|aider\|cursor\|opencode\|gemini\|crush)$` | **Agents.** The commands that count as an agent. | ^(a\|b\|c)$, each a command's name | after a reload |
 
 ### Popups and files
@@ -156,27 +156,27 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@thm_bg` | `#16181d` | **Background.** Behind the bar. | #rrggbb, or another colour of tmux, as red or default | at once |
-| `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_fg` | `#e6e4df` | **Text.** Text. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_surface` | `#2a2f3a` | **Raised.** The current tab, menus and popups. | #rrggbb, or another colour of tmux, as red or default | at once |
-| `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, and keys on a screen. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_error` | `#ff9e3d` | **Error.** An agent that failed. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_dim` | `#9097a3` | **Quiet text.** Other tabs, the path, idle, and quiet text on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_accent` | `#6cb6ff` | **Accent.** The session's name, the branch, the active border, and keys on a screen. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_needs` | `#ff5f6d` | **Needs you.** An agent that waits for you. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_error` | `#ff9e3d` | **Error.** An agent that failed. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_running` | `#e6c84f` | **Running.** An agent that works. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_done` | `#5fd38d` | **Done.** An agent that is done. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_review` | `#5fd3d3` | **Review.** A review that waits. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_sel` | `#3a4252` | **Selected row.** Behind the selected row of a list. | #rrggbb | at the next opening of a screen |
-| `@thm_faint` | `#717885` | **Lines.** Frames and lines, never text. | #rrggbb | at the next opening of a screen |
+| `@thm_faint` | `#717885` | **Lines.** Frames, lines and the fill of small buttons, never text. | #rrggbb | at the next opening of a screen |
 | `@thm_bg_light` | `#f7f7f5` | **Background, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
-| `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_fg_light` | `#1b1e24` | **Text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_surface_light` | `#e1e5ec` | **Raised, light.** The same on a light terminal. | #rrggbb, or another colour of tmux, as red or default | at once |
-| `@thm_dim_light` | `#5c626c` | **Quiet text, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_accent_light` | `#0a5fc2` | **Accent, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_needs_light` | `#c4122f` | **Needs you, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_error_light` | `#9a4c00` | **Error, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_running_light` | `#806200` | **Running, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_done_light` | `#1d7439` | **Done, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
-| `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once on the bar, and on a screen when it opens again |
+| `@thm_dim_light` | `#5c626c` | **Quiet text, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_accent_light` | `#0a5fc2` | **Accent, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_needs_light` | `#c4122f` | **Needs you, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_error_light` | `#9a4c00` | **Error, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_running_light` | `#806200` | **Running, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_done_light` | `#1d7439` | **Done, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
+| `@thm_review_light` | `#00737a` | **Review, light.** The same on a light terminal. | #rrggbb | at once on the bar and the borders, and on a screen when it opens again |
 | `@thm_sel_light` | `#c8d1df` | **Selected row, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 | `@thm_faint_light` | `#7c828c` | **Lines, light.** The same on a light terminal. | #rrggbb | at the next opening of a screen |
 

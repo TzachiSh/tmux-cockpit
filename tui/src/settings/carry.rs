@@ -1,8 +1,8 @@
 //! `settings export` and `settings import` (#3166): the changed settings in one file, of the form of
 //! settings.json, to take to another computer or to get back after a reset. An import shows each change and
 //! asks, and [`saved::take`] writes it. docs/reference/options.md, "Export and import".
-use super::saved::{self, Values};
-use super::{ALL, Change, Setting, safe};
+use super::saved::{self, Saw, Values};
+use super::{ALL, Change, Setting, hides};
 use crate::store::shown;
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, IsTerminal, Read, Write};
@@ -11,7 +11,7 @@ use std::path::Path;
 
 /// Why `v` goes into no file and comes from none, or None. What a screen hides, the user can't check.
 fn why_not(option: &str, v: &str) -> Option<String> {
-    saved::left_out(option, v).or_else(|| (safe(v) != v).then(|| "looks like a secret".into()))
+    saved::left_out(option, v).or_else(|| hides(v).then(|| "looks like a secret".into()))
 }
 
 /// `settings export`: each setting with a value that is not its default, wherever it comes from, and each
@@ -51,26 +51,24 @@ pub fn export(file: &Path) -> Result<String, String> {
     Ok(format!("{out}{without}{n} setting{s} written to {name}, {} left out\n", left.len()))
 }
 
-/// One change that an import makes.
-pub(super) struct Taken {
-    pub s: &'static Setting,
-    /// The option's value when the list was made, which was shown as the old one.
-    pub old: Option<String>,
-    pub new: String,
+/// What the import of a file would change, and a text for each thing it leaves out.
+struct Offer {
+    changes: Vec<(&'static Setting, String)>,
+    left: Vec<String>,
+    /// What was there when the list was made, for the old values.
+    saw: Saw,
 }
 
-impl Taken {
-    /// The old and the new value, as they are shown.
-    fn both(&self) -> [String; 2] {
-        let old = self.old.as_deref().filter(|v| !v.is_empty()).unwrap_or(self.s.default);
-        [old, &self.new].map(|v| self.s.shown(v))
+impl Offer {
+    /// The old value of `s`, as it is shown.
+    fn old(&self, s: &Setting) -> String {
+        s.shown(has(s, &self.saw.live))
     }
 }
 
-/// What the import of a file would change, and a text for each thing it leaves out.
-struct Offer {
-    changes: Vec<Taken>,
-    left: Vec<String>,
+/// The value of `s` that counts.
+fn has<'a>(s: &Setting, live: &'a Values) -> &'a str {
+    live.get(s.option).filter(|v| !v.is_empty()).map_or(s.default, String::as_str)
 }
 
 /// The values of an exported file, and what in it is none. A newer cockpit's file gives what this one knows.
@@ -100,33 +98,28 @@ fn values(file: &Path) -> Result<(Values, Vec<String>), String> {
 }
 
 fn offer(file: &Path) -> Result<Offer, String> {
-    let (mut all, mut left) = values(file)?;
+    let (mut all, mut left) = values(file).map_err(|why| format!("{}: {why}", shown(file)))?;
     all.retain(|o, v| {
         let why = why_not(o, v);
         left.extend(why.iter().map(|why| format!("{} {why}", crate::pick::clean(o))));
         why.is_none()
     });
-    let now = saved::now()?;
-    let has = |s: &Setting| now.live.get(s.option).filter(|v| !v.is_empty()).map_or(s.default, String::as_str);
-    all.retain(|o, v| ALL.iter().any(|s| s.option == o && has(s) != v));
+    let saw = saved::saw(crate::data::every_global()?);
+    let kept = saw.saved.as_ref();
+    let kept = kept.map_err(|why| format!("no value in the settings file counts: {why}"))?;
+    all.retain(|o, v| ALL.iter().any(|s| s.option == o && has(s, &saw.live) != v));
     // judged together, so that two keys can change places
-    while let Some((this, other, k)) = now.clash_with(&all) {
+    while let Some((this, other, k)) = saved::clash_with(&saw, kept, &all) {
         let (ours, held) = if all.contains_key(this) { (this, other) } else { (other, this) };
         if all.remove(ours).is_none() {
             break;
         }
         left.push(format!("{ours} {}", super::on_one_key(held, &k)));
     }
-    let one = |s: &'static Setting| {
-        Some(Taken {
-            s,
-            old: now.live.get(s.option).cloned(),
-            new: all.remove(s.option)?,
-        })
-    };
     Ok(Offer {
-        changes: ALL.iter().filter_map(one).collect(),
+        changes: ALL.iter().filter_map(|s| Some((s, all.remove(s.option)?))).collect(),
         left,
+        saw,
     })
 }
 
@@ -139,27 +132,24 @@ fn yes(question: &str) -> bool {
 
 /// `settings import`. The file is read once, so what was shown is what is written.
 pub fn import(file: &Path) -> Result<String, String> {
-    let mut offer = offer(file).map_err(|why| format!("nothing changed: {}: {why}", shown(file)))?;
+    let offer = offer(file).map_err(|why| format!("nothing changed: {why}"))?;
     for why in &offer.left {
         crate::out::line(format_args!("left out: {why}"));
     }
     let asks = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
-    let command = |t: &Taken| t.s.change == Change::AfterShowing && !t.new.is_empty();
-    for t in offer.changes.iter().filter(|t| !command(t)) {
-        let [old, new] = t.both();
-        crate::out::line(format_args!("{}: {old} to {new}", t.s.name));
+    let all = offer.changes.iter().map(|(s, v)| (*s, v.as_str()));
+    let (commands, mut changes): (Vec<_>, Vec<_>) = all.partition(|(s, v)| s.change == Change::AfterShowing && !v.is_empty());
+    for (s, v) in &changes {
+        crate::out::line(format_args!("{}: {} to {}", s.name, offer.old(s), s.shown(v)));
     }
-    offer.changes.retain(|t| {
-        let [old, new] = t.both();
-        !command(t) || {
-            crate::out::line(format_args!(
-                "{}: {old} to a command that cockpit runs as it is:\n    {new}",
-                t.s.name
-            ));
-            !asks || yes("Take this command?")
+    for (s, v) in commands {
+        let old = offer.old(s);
+        crate::out::line(format_args!("{}: {old} to a command that cockpit runs as it is:\n    {v}", s.name));
+        if !asks || yes("Take this command?") {
+            changes.push((s, v));
         }
-    });
-    let n = offer.changes.len();
+    }
+    let n = changes.len();
     if n == 0 {
         return Err("nothing changed: there is no change to import".into());
     }
@@ -170,5 +160,5 @@ pub fn import(file: &Path) -> Result<String, String> {
     if !yes(&format!("Import {n} setting{s}?")) {
         return Err("nothing changed".into());
     }
-    saved::take(&offer.changes)
+    saved::take(&changes, &offer.saw)
 }

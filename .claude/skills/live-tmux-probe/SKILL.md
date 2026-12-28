@@ -15,18 +15,21 @@ Run it in one tool-shell call. Each call is a new shell, so `$$` differs and
 
 ```sh
 d=$(mktemp -d); t=$(mktemp -d)
-env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR TMUX_TMPDIR="$t" \
-    tmux -L probe$$ -f /dev/null new-session -d -c "$d" ...
-# ... then:
-env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR TMUX_TMPDIR="$t" \
-    tmux -L probe$$ kill-server; rm -r "$d" "$t"
+h="HOME=$d XDG_CONFIG_HOME=$d/config XDG_STATE_HOME=$d/state XDG_CACHE_HOME=$d/cache XDG_DATA_HOME=$d/data"
+T() { env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR -u CLAUDE_CONFIG_DIR $h TMUX_TMPDIR="$t" tmux -L probe$$ "$@"; }
+T -f /dev/null new-session -d -c "$d" "env $h <command>"
+if [ "$(T display -p '#{HOME}')" = "$d" ]; then
+    # ... the probe
+else echo "the server has another HOME, no probe"; fi
+T kill-server; rm -r "$d" "$t"
 ```
 
 ## Why each part is there
 
 - **The unsets.** With `TMUX` set, a bare `tmux` talks to the live server.
   With `TMUX_COCKPIT_DIR` set, a server whose plugin load stops early keeps
-  the live plugin's folder, and the probe then runs the live scripts.
+  the live plugin's folder, and the probe then runs the live scripts. A set
+  `CLAUDE_CONFIG_DIR` wins over the scratch `HOME`, and names real files.
 - **`TMUX_TMPDIR`.** After the unset, a bare `tmux` still uses
   `/tmp/tmux-<uid>/default`, the live server's socket. An existing empty
   folder of your own gives it no server to find.
@@ -41,8 +44,13 @@ env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR TMUX_TMPDIR="$t" \
 - **`-c` on the server and on every `new-window` and `split-window`.**
   Without it the panes start in your shell's folder, often the checkout, and a
   probe of a broken command writes files there.
-- **A scratch `HOME`** in front of a command that starts an agent or loads
-  the plugin, never exported. With `TMUX_COCKPIT_DIR` unset, the hooks in
+- **A scratch `HOME` and four XDG folders, on the command that starts the
+  server and inside each window's command**, never exported. Cockpit asks the
+  server for them, not only its own environment: the settings screen in a
+  window with a scratch `HOME` wrote the owner's `settings.json`, since the
+  server had the real one. So ask the server for its `HOME` before the first
+  key, and stop when it is not your folder.
+- **The hooks need that `HOME` too.** With `TMUX_COCKPIT_DIR` unset, those in
   `examples/claude-hooks.json` fall back to `$HOME/.tmux/plugins/tmux-cockpit`,
   which under the real `HOME` is the live plugin.
 - **A whole copy of the plugin, loaded on the private server.** A piece of
