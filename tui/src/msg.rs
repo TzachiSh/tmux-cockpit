@@ -235,7 +235,7 @@ fn receiver(panes: &[PaneDir], to: &str) -> Result<String, String> {
         .iter()
         .filter(|p| !want.is_empty() && crate::name::same(&p.name) == want)
         .collect();
-    let ids = || receivers(&panes).filter(|(_, p)| held.iter().any(|h| h.id == p.id)).map(|(s, _)| s);
+    let ids = || receivers(panes).filter(|(_, p)| held.iter().any(|h| h.id == p.id)).map(|(s, _)| s);
     let why = match held[..] {
         [] => "no pane of this tmux server has the name or publishes the session given as <to>".to_string(),
         [p] => match sid_hex(&p.session) {
