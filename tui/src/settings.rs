@@ -662,7 +662,7 @@ mod tests {
             assert!(held.contains(&s.option), "no check holds the default of {}", s.option);
         }
     }
-    /// The table as docs/reference/options.md has it, between the heading and the next one.
+    /// The table as docs/reference/options.md has it, between its two `settings` markers.
     fn page() -> String {
         let cell = |v: &str| v.replace('|', "\\|");
         let mut out = String::new();
