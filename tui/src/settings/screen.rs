@@ -202,7 +202,7 @@ impl Screen {
             return;
         }
         let mut title = format!("Settings: {} changed", self.all.iter().filter(|e| e.changed).count());
-        match self.wrong.len() {
+        match self.all.iter().filter(|e| self.wrong(e).is_some()).count() {
             0 => {}
             1 => title += ", 1 problem",
             n => title += &format!(", {n} problems"),

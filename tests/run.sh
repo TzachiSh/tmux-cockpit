@@ -5588,6 +5588,27 @@ end_block "$KED" -L "$KEP"
 unset KEP KED KEF KEE ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
 fi
 
+echo "== the menu's Settings row opens every setting, and typing finds one (#3130) =="
+if need_tmux "the settings screen"; then :; else
+SST="cockpit-sst-$$"; SSO="cockpit-sso-$$"; SOCKS="$SOCKS $SST $SSO"; SSD=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SSD/state"
+sst() { "$TMUX_REAL" -L "$SST" "$@"; }
+sso() { "$TMUX_REAL" -L "$SSO" "$@"; }
+HOME="$SSD" XDG_STATE_HOME="$SSD/state" COCKPIT_NO_AUTOSTART=1 \
+    fresh_server -L "$SST" -f /dev/null -- -d -s s -x 100 -y 34 -c "$SSD" 'exec sleep 300'
+sst set -g @cockpit_warn_5h 20 \; set -g @cockpit_panel_mode tablet
+sst run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+attach_client "$SSO" 100 34 "$SST" s
+sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
+sso send-keys s; until_cap "$SSO" s '*Settings: 2 changed*'
+sso send-keys 5h; until_cap "$SSO" s '*of 105*'
+is "the row found shows its value, its default and where it comes from, and the lines below what it does" "1,1,1," "$( {
+    ss_c=$(sso capture-pane -p)
+    grep -cE '● Warn at, 5 hours +20 +10 +tmux.conf' <<<"$ss_c"
+    grep -c 'Option: @cockpit_warn_5h' <<<"$ss_c"; grep -c 'Allowed: a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
+end_block "$SSD" -L "$SST" -L "$SSO"
+unset SST SSO SSD ss_c; unset -f sst sso
+fi
+
 echo "== a claude names its own pane (#3064) =="
 # Two stand-ins, a script whose bash is a copy named claude, each in a pane of a private server. Each
 # sends its SessionStart, runs the lines of its fifo as a claude's Bash tool would, and sends its
