@@ -4,6 +4,7 @@
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
 use crate::data::tmux_write;
+use crate::name::TITLED;
 use crate::poll::tick::job_mark;
 use serde_json::Value;
 
@@ -135,9 +136,12 @@ impl Seen {
         }
         let (held, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
         // a title set by hand may hold any byte
-        let (rl, title) = held.split_once(US).unwrap_or((held, ""));
-        if whole == "1" && title != self.title {
-            let name = crate::branch::semi_esc(self.title.clone());
+        let (rl, held) = held.split_once(US).unwrap_or((held, ""));
+        let (titled, title) = held.split_once(US).unwrap_or_default();
+        // #3151: the pane's own name, given back, is no title: a pane with no description would show it twice
+        let new = if self.title == titled { "" } else { &self.title };
+        if whole == "1" && title != new {
+            let name = crate::branch::semi_esc(new.to_string());
             match name.is_empty() {
                 true => tmux_write(&["set-option", "-pu", "-t", pane, "@cockpit_title"]),
                 false => tmux_write(&["set-option", "-p", "-t", pane, "@cockpit_title", &name]),
@@ -153,7 +157,7 @@ impl Seen {
     /// and is tested again after it. The session's gauge cells, which the bar's tab budget takes off,
     /// are summed here, so no redraw walks the windows.
     fn call(&self, pane: &str) -> Vec<String> {
-        let read = format!("#{{@panestate_rl}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}");
+        let read = format!("#{{@panestate_rl}}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}");
         let mut c = ["display-message", "-p", "-t", pane, &read].map(String::from).to_vec();
         let Some(pct) = self.pct else { return c };
         let mut put = |test: &str, set: &str, then: &str| {

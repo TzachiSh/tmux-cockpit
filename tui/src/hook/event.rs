@@ -300,9 +300,11 @@ pub struct SessionStart<'a> {
     pub transcript_path: Option<&'a str>,
     #[serde(borrow, deserialize_with = "id")]
     pub source: Option<&'a str>,
+    #[serde(skip)]
+    pub title: Title,
 }
 
-/// UserPromptSubmit, as `session` reads it: the folder and the transcript, read as
+/// UserPromptSubmit, as `session` reads it: the folder, the transcript and the title, read as
 /// [`SessionStart`] reads them.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -311,6 +313,20 @@ pub struct UserPromptSubmit<'a> {
     pub cwd: Option<&'a str>,
     #[serde(borrow, deserialize_with = "lenient")]
     pub transcript_path: Option<&'a str>,
+    #[serde(skip)]
+    pub title: Title,
+}
+
+/// `session_title`, the name a session was given inside Claude Code, by `/rename`, `--name` or a
+/// hook (#3151). It is read from the walk ([`title`]), not by serde.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Title {
+    /// The payload does not tell: it was cut or broke before its end, or the value is no string.
+    /// It never counts as [`Title::No`], which would let a name the user typed be replaced.
+    #[default]
+    Unread,
+    No,
+    Is(String),
 }
 
 /// CwdChanged, as `session` reads it: the folder, the one the agent moved to, and the
@@ -439,14 +455,29 @@ const SESSION: [Event; 3] = [Event::SessionStart, Event::UserPromptSubmit, Event
 /// (#1331, #2112), in the order its error names them.
 const FAILURE: [Event; 2] = [Event::PostToolUseFailure, Event::StopFailure];
 
+/// The payload's [`Title`], its escapes read, as a title may hold any letter.
+fn title(m: &Members<'_>) -> Title {
+    match m.get("session_title") {
+        Some(v) => serde_json::from_str(v.get()).map_or(Title::Unread, Title::Is),
+        None if m.whole() => Title::No,
+        None => Title::Unread,
+    }
+}
+
 /// The struct of a verb that takes several events, `session` ([`SESSION`]) or `error`
 /// ([`FAILURE`]): the one of `events` its `hook_event_name` names, from the walk `m` and its head.
 /// A payload that names no event, or one that is no plain id ([`Head`]), or another event, is the
 /// error: no event is guessed (#2112).
 fn named<'a>(m: &Members<'a>, head: &Head<'a>, events: &[Event]) -> Result<Body<'a>, String> {
     Ok(match events.iter().copied().find(|e| head.hook_event_name == Some(e.name())) {
-        Some(Event::SessionStart) => Body::SessionStart(typed(m).map_err(fault)?),
-        Some(Event::UserPromptSubmit) => Body::UserPromptSubmit(typed(m).map_err(fault)?),
+        Some(Event::SessionStart) => Body::SessionStart(SessionStart {
+            title: title(m),
+            ..typed(m).map_err(fault)?
+        }),
+        Some(Event::UserPromptSubmit) => Body::UserPromptSubmit(UserPromptSubmit {
+            title: title(m),
+            ..typed(m).map_err(fault)?
+        }),
         Some(Event::CwdChanged) => Body::CwdChanged(typed(m).map_err(fault)?),
         Some(Event::PostToolUseFailure) => Body::PostToolUseFailure(PostToolUseFailure {
             caller: caller(m),

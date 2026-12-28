@@ -159,6 +159,11 @@ impl<'a> Members<'a> {
         Members { text, list, stop }
     }
 
+    /// Whether the read got to the object's end, so a member that is not here is not in the payload.
+    pub fn whole(&self) -> bool {
+        self.stop.is_none()
+    }
+
     /// The first member named `key`.
     pub fn get(&self, key: &str) -> Option<&'a RawValue> {
         self.list.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
