@@ -1195,8 +1195,12 @@ In tablet mode:
 - **The wheel only scrolls.** `App::wheel` moves the window by one row where there
   is more than fits, in a list, a text box and `?` too. It never moves the selection,
   the box you type in or the lit button. A key goes back to what is picked, and a tap
-  leaves the window where it is. When the wheel has moved what is picked off the
-  screen, an Enter, or a tap on a button, only shows it again, and the next one acts.
+  leaves the window where it is.
+- **What acts on the picked row needs it on the screen.** Every frame records whether it
+  had that row. When it had not, `App::shows_picked` shows it and nothing more happens,
+  for a key as for a button. The next press acts. `App::on_picked` names the keys that do
+  not act on it, such as the arrows, `esc` and what is typed. Any other key does, so a new
+  screen has this rule without a line of its own.
 - **Hit map.** Every frame `render()` records a rect per tappable element: the
   tiles, the options, the steps, each button, Confirm's yes and no. A tap runs
   the key the element stands for, through the same `App::key()`. A tile or an
