@@ -79,6 +79,8 @@ struct Screen {
     lit: usize,
     /// The first line of a text that is longer than its room.
     top: usize,
+    /// Whether the last line of the command was on screen: before that it cannot be saved.
+    read: bool,
     /// What the last change did, or why it did not, until the next key.
     said: Option<Result<String, String>>,
     todo: Option<Do>,
@@ -182,6 +184,7 @@ impl Screen {
             view: View::List,
             lit: 0,
             top: 0,
+            read: false,
             said: None,
             todo: None,
             tries: 0,
@@ -199,7 +202,7 @@ impl Screen {
     }
 
     fn open(&mut self, view: View, lit: usize) {
-        (self.view, self.lit, self.top) = (view, lit, 0);
+        (self.view, self.lit, self.top, self.read) = (view, lit, 0, false);
     }
 
     fn buttons(&self) -> Vec<Button<Act>> {
@@ -250,6 +253,9 @@ impl Screen {
             (View::Box(..), ..) => {
                 all.push(button(Act::Save, "Save", format!("Saves it. It counts {when}.")));
                 all.push(back());
+            }
+            (View::Command(_), ..) if !self.read => {
+                all.push(button(Act::Back, "Cancel", "Read to its end first: PgDn shows more.".into()));
             }
             (View::Command(_), ..) => {
                 all.push(button(
@@ -419,6 +425,20 @@ impl Screen {
         let list = under_title(area);
         let w = usize::from(area.width).saturating_sub(2);
         let feet = buttons::draw(th, &self.buttons(), self.lit, w, FEET).0.len();
+        if let View::Command(text) = &self.view {
+            let n = whole(text, w, Style::new()).len();
+            // the room it has with the most rows of buttons, as Save adds one
+            let room = usize::from(area.height).saturating_sub(4 + FEET + self.said_lines(th, area).len());
+            let seen = if self.top == 0 {
+                room
+            } else {
+                self.top + self.page_room(th, area).1
+            };
+            if !self.read && room > 0 && seen >= n {
+                self.read = true;
+                self.top = n.saturating_sub(room);
+            }
+        }
         let need = self.about(th, w).len().max(BELOW) + gaps(area) + feet.max(2);
         // the search, the columns and the footer have a row each
         let room = usize::from(list.height).saturating_sub(2 + gaps(area) + LIST_MIN);
@@ -476,8 +496,9 @@ impl Screen {
         let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
         let bold = Style::new().fg(th.accent).add_modifier(Modifier::BOLD);
         let e = self.chosen();
-        let mut info = match self.view {
+        let mut info = match &self.view {
             View::All(_) => vec![],
+            View::Command(text) => whole(text, w, value),
             _ => self.about(th, w),
         };
         let mut main = vec![];
@@ -509,7 +530,6 @@ impl Screen {
                 }
                 main.extend(typed(&th.g, text, *cur, w, value, cursor_style(th)).0);
             }
-            View::Command(text) => main.extend(many(text, w, "", value)),
             View::All(list) => {
                 for u in list {
                     let name = super::ALL
@@ -521,7 +541,7 @@ impl Screen {
                     info.extend(many(&line, w, "", value));
                 }
             }
-            View::List | View::Whole => {}
+            View::List | View::Whole | View::Command(_) => {}
         }
         (info, main)
     }
@@ -610,8 +630,15 @@ impl Screen {
             lines.extend(cut(th, text, 0, room));
             f.render_widget(Paragraph::new(lines), pad(g.below));
         } else {
-            let (info, main) = self.page(th, w);
+            let (info, mut main) = self.page(th, w);
             let (_, room) = self.page_room(th, area);
+            if let View::Box(text, cur) = &self.view {
+                // a text longer than its room is shown up to the cursor's line
+                let at = typed(&th.g, text, *cur, w, Style::new(), Style::new()).1;
+                let most = usize::from(area.height).saturating_sub(4 + feet.len() + said.len()).max(1);
+                let first = (at + 1).saturating_sub(most);
+                main = main.into_iter().skip(first).take(most).collect();
+            }
             let mut lines = vec![Line::default()];
             lines.extend(cut(th, info, self.top, room));
             if !main.is_empty() {
@@ -756,6 +783,11 @@ impl Screen {
             put(to, cur, &pasted(text, false));
         }
     }
+}
+
+/// A command as it runs, with a character that would not show as its code.
+fn whole(text: &str, w: usize, st: Style) -> Vec<Line<'static>> {
+    many(&crate::layout::restore::escaped(text), w, "", st)
 }
 
 /// `text` from its line `top` on in `room` rows, the last one saying how much is left.
