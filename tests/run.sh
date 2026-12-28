@@ -4393,8 +4393,21 @@ is "#2984: a switch of a claude behind a launcher named claude goes through the 
     "$amspid|2|cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
     "$(ams_pid)|$(ams_bill | cut -d'|' -f1)|$amso"
 rm -f "$amsd/auth.out"
+# #3089: the mod saw 2's plan limit, so 2 is closed for every pane, with no reading of its own, and
+# auto mode moves this one on at its failed turn's end: to main, its login, which drops the bill.
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate error \; set -g @cockpit_switch auto >/dev/null 2>&1
+ams_env() {
+    HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" COCKPIT_CLAUDE="$amsd/zzclaude" \
+        AMSAUTH="$amsd/auth" TMUX="$SOCKDIR/$AMS,0,0" TMUX_PANE="$amsp" "$@" 2>&1
+}
+amso=$(ams_env "$DIR/scripts/agent-state" account-mod "$amsp" closed 2 7200)
+amsl=$(ams_env "$COCKPIT_TUI_BIN" accounts)
+ams_env "$COCKPIT_TUI_BIN" accounts auto "$amsp" limit >/dev/null
+case $amsl in *'closed 2h'*|*'closed 1h59m'*) amsl=closed ;; esac
+is "#3089: auto mode moves a pane off the account whose plan limit the mod saw, and keeps its claude" \
+    "|closed|$amspid|" "$amso|$amsl|$(ams_pid)|$(ams_bill | cut -d'|' -f1)"
 end_block "$amsd" -L "$AMS"
-unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone
+unset -f ams_proc ams_done ams_run ams_pid ams_bill ams_board ams_board_gone ams_env
 fi
 
 echo "== accounts switch, cut on its bill file's name, holds what it says (#2774) =="

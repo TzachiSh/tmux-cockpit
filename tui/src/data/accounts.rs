@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 
 pub(crate) mod due;
+pub(crate) mod limit;
 pub(crate) mod trust;
 
 /// The account of `~/.claude`, Claude Code's default config folder.
@@ -753,13 +754,16 @@ pub(crate) enum Said {
     NotReading(String),
     /// Every window has reset since the reading.
     Reset,
-    /// The windows still open, and how long the account stays closed ([`closed_for`]). One of
+    /// The windows still open, and how long the account stays closed, by [`closed_for`] or its
+    /// plan limit. One of
     /// the two at least: in its grace a closed account has no window open.
     Open(Option<super::Allowance>, Option<u64>),
 }
 
-pub(crate) fn said(kept: Kept, now: u64, lines: super::Lines) -> Said {
-    match kept {
+/// `limit` is how long the account's plan limit still closes it ([`limit::left`], #3089), which
+/// holds whatever the reading says: windows that read open then are out of date, and are not said.
+pub(crate) fn said(kept: Kept, limit: Option<u64>, now: u64, lines: super::Lines) -> Said {
+    let read = match kept {
         Err(e) => Said::Unreadable(e),
         Ok(None) => Said::Nothing,
         Ok(Some(r)) if super::reading_fields(&r).is_none() => Said::NotReading(r),
@@ -767,6 +771,11 @@ pub(crate) fn said(kept: Kept, now: u64, lines: super::Lines) -> Said {
             (None, None) => Said::Reset,
             (open, closed) => Said::Open(open, closed),
         },
+    };
+    match (limit, read) {
+        (None, s) => s,
+        (l, Said::Open(open, closed @ Some(_))) => Said::Open(open, closed.max(l)),
+        (l, _) => Said::Open(None, l),
     }
 }
 

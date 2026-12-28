@@ -255,6 +255,11 @@ none, but the reading is still kept under it, so the accounts picker shows it. A
 keeps nothing there. Nor does any pane while `accounts/` is a link, another user's folder or one
 open to others (`store::own_leaf`, #1921).
 
+`accounts/<name>.closed` beside it is the account's plan limit, which the account mod saw answered on
+a billed pane (#3089): the unix second it opens again, on one line, 0600 and written whole. A time
+past, or more than 8 days ahead, closes nothing. Nor does a file that cannot be read or holds no
+time, and the log says so. Nothing removes it, and the next limit writes it again.
+
 Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
 `statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has
 none. One that is there stays, and the run says so. Only `scripts/agent-context`
@@ -1505,6 +1510,8 @@ send or a list names cockpit-msg in each command it prints (#1751). No shared re
 save (lower case, `board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every
 contract id is written. A pane whose value has another form publishes no session. The command runs
 in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
+The mod's tool that sends one is in [mod.md, Send tool](../mod.md#send-tool), and when a session
+takes the wake of one in [mod.md, Wake limit](../mod.md#wake-limit).
 
 `cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>` sends from
 the pane `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` is a
