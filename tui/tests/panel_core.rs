@@ -50,6 +50,9 @@ fn a_named_secret_keeps_its_name() {
     );
     assert_eq!(hid("API-KEY = s3cr3t!"), "API-KEY = [hidden]");
     assert_eq!(hid("héllo ✓ token=ñandú42 ok"), "héllo ✓ token=[hidden] ok");
+    assert_eq!(hid("x --db-password hunter2 -v"), "x --db-password [hidden] -v");
+    let plain = "the password field, --token --verbose, --password\nnext";
+    assert_eq!(hid(plain), plain);
 }
 
 #[test]

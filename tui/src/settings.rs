@@ -72,7 +72,11 @@ const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
 
 const ON_OFF: Allowed = Allowed::Words(&["on", "off"]);
-const SWITCH: Allowed = Allowed::Rule("on, off or observe", |v| crate::hook::plugin::switch("", v).is_ok(), NO_HOOK);
+const SWITCH: Allowed = Allowed::Rule(
+    "on, off, or observe (off, but the trace says what it would do)",
+    |v| crate::hook::plugin::switch("", v).is_ok(),
+    NO_HOOK,
+);
 const SHARE: Allowed = Allowed::Rule(
     "a whole number from 0 to 100",
     |v| crate::data::warn_line(v, 0).is_ok(),
@@ -161,7 +165,7 @@ pub const ALL: [Setting; 67] = [
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files.", Allowed::Rule("low, medium, high, xhigh or max", |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL),
 
-    row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit, at the end of a turn.", Allowed::Rule("key or auto", |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("end of a turn")).of(ACCOUNTS),
+    row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::Rule("key or auto", |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
     row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
     row("@cockpit_warn_5h", "Warn at, 5 hours", "The board and the accounts warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("opening of the board or the accounts")).of(ACCOUNTS),
     row("@cockpit_warn_7d", "Warn at, week", "The board and the accounts warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("opening of the board or the accounts")).of(ACCOUNTS),
@@ -392,11 +396,14 @@ fn there(path: &Path) -> String {
 /// A value as it is shown: the user's text, with no control character, no secret the panel would leave out, and no
 /// name and password of an address.
 fn safe(v: &str) -> String {
-    let (text, _) = crate::panel::redact::redact_clean(&crate::pick::clean(v));
+    // the redaction needs the raw text: a key after a newline starts a word there
+    let text = crate::pick::clean(&crate::panel::redact::redact_clean(v).0);
     let mut parts = text.split("://");
     let mut out = parts.next().unwrap_or_default().to_string();
     for p in parts {
-        let host = p.find(|c: char| c == '/' || c.is_whitespace()).unwrap_or(p.len());
+        let word = p.find(char::is_whitespace).unwrap_or(p.len());
+        // after a `:` a `/` may be in a password, else it ends the host
+        let host = p[..word].find('/').filter(|&at| !p[..at].contains(':')).unwrap_or(word);
         let p = p[..host].rfind('@').map_or(p.to_string(), |at| format!("[hidden]{}", &p[at..]));
         out.push_str("://");
         out.push_str(&p);
@@ -571,7 +578,7 @@ fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn
     let mut keys = vec![("cockpit's branch popup", "b".to_string())];
     for s in ALL {
         let v = now(s.option);
-        let is = |then: &str| format!("is {v:?}, so {then}");
+        let is = |then: &str| format!("is {:?}, so {then}", safe(v));
         let default = format!("it counts as {}", s.default);
         let use_ = || format!("use {}", s.allowed);
         match s.allowed {
@@ -740,7 +747,11 @@ mod tests {
         for (o, written) in [
             (
                 "@cockpit_touch",
-                tm.contains(&format!("case ${{touch:-{}}} in", default("@cockpit_touch"))),
+                tm.contains(&format!("case ${{touch:-{}}} in", default("@cockpit_touch")))
+                    && !bar.contains(&format!("@cockpit_touch}},{}", default("@cockpit_touch")))
+                    && ["==:#{@cockpit_touch},on}", "!=:#{@cockpit_touch},off}"]
+                        .iter()
+                        .all(|t| bar.contains(t)),
             ),
             (
                 "@cockpit_icons",
