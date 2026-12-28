@@ -428,7 +428,7 @@ pub const SHOWN: [Shown; 38] = [
     fixed("Explain at high effort", || caps(app::EXPLAIN_DEEP_BUDGET_USD, app::EXPLAIN_DEEP_TIMEOUT), "The same, for the efforts high, xhigh and max."),
     fixed("Question about code", || caps(ask::BUDGET_USD, ask::TIMEOUT), "The same, for a question from the file viewer."),
     fixed("Code sent with a question", || format!("{} lines and {} KiB", ask::MAX_LINES, ask::MAX_BYTES >> 10), "Claude reads the rest itself."),
-    fixed("Filling in a template", || format!("{} s", app::VALUES_TIMEOUT.as_secs()), "How long the panel's call for a template's values may take."),
+    fixed("Making a text reusable", || format!("{} s", app::REUSE_TIMEOUT.as_secs()), "How long the panel's call for \"Reuse it\" may take."),
     fixed("Panel text", || format!("{} characters", app::MAX_DRAFT), "The longest text you can type in the panel."),
     fixed("Hidden panel", || format!("{} hours", crate::panel::action::HIDE_AGE / 3600), "How long a panel you hid keeps its text."),
     fixed("File viewer", || mib(crate::mdview::MAX_FILE), "The largest file it opens."),
