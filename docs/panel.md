@@ -1343,6 +1343,7 @@ pane brings it back, for a day.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
   When a text goes to the pane while Compose holds such a draft of another text, the draft is kept too.
+  When its files can't be written, nothing goes to the pane: the panel stays and says why.
   What lies on top does not matter: a confirm, the basket list, a refused send, the
   help or a window too small. The next panel opens on the typed line, the changes to a template or the draft,
   and else on the answer or the question that came after it. Behind a draft that `c` made

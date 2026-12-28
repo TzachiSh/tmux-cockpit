@@ -3708,7 +3708,7 @@ pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PN
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" 1
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l "$2"
     # an Enter that comes with other keys is a paste's line end
-    sleep 0.2
+    until_cap "$PN" "$PNB" "*$2*" >/dev/null; sleep 0.2
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
     until_cap "$PN" "$PNB" '*Put in pane*'
 }

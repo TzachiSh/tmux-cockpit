@@ -77,6 +77,47 @@ pub fn write_action(path: &Path, pane: &str, cmd: &str, a: &Action) -> std::io::
     fresh(path, &format!("{} {pane}\n", a.verb))
 }
 
+/// The panel's action for cockpit-panel at `f`, the action line last, and beside it what the action does
+/// not take along ([`left`]). An error leaves none of it, so the panel can go on and try again.
+pub fn hand_over(a: &App, f: &Path) -> std::io::Result<()> {
+    let Some(act) = &a.action else { return Ok(()) };
+    let mut made = vec!["", ".text", ".cmd", ".state", ".basket", ".back"];
+    if let Some(w) = left(a) {
+        w.keep(f.into()).write()?;
+        made.extend([".draft", ".words", ".keep"]);
+    }
+    let done = {
+        // each of these is only a way back: the action goes without it
+        let said = |what: &str, r: std::io::Result<()>| {
+            if let Err(e) = r {
+                crate::out::err_line(format_args!("cockpit-tui: {what}: {e}"));
+            }
+        };
+        if let Some(r) = &a.resume {
+            said("cannot write the steps to resume", write_state(f, &a.pane, &a.cap.cmd, r));
+        }
+        // before the action line: cockpit-panel clears the basket only when this says
+        // the send carried it, and only after the paste lands
+        if let Some(b) = &a.sent_basket {
+            said("the basket will not be cleared after the send", write_basket(f, b));
+        }
+        // #2875: the view the send came from, for cockpit-panel to reopen on if it refuses the send
+        match hide_body(a, clock()) {
+            Some(b) => said("a refused send could not come back", write_back(f, &b)),
+            None => crate::out::err_line("cockpit-tui: a refused send could not come back: too much to keep"),
+        }
+        write_action(f, &a.pane, &a.cap.cmd, act)
+    };
+    match done {
+        // from here on a hangup writes none of it again
+        Ok(()) => keep_set(None),
+        Err(_) => made.iter().for_each(|x| {
+            let _ = std::fs::remove_file(format!("{}{x}", f.display()));
+        }),
+    }
+    done
+}
+
 /// `<path>.basket` (#365 child 5): the pane's basket as the send carried it, for
 /// the wrapper to clear once the paste lands and only while the option still
 /// holds this. Written fresh, never followed, mode 0600, as `.text` is.
@@ -584,6 +625,35 @@ pub struct Keep {
     /// [`Work::line`], written before `body`.
     pub words: String,
 }
+
+impl Keep {
+    /// `<action>.draft`, the text, `<action>.words`, then `<action>.keep`, the body stamped with the time of
+    /// this write, when it fits [`HIDE_MAX`], each created fresh at 0600. The text failing is the error.
+    fn write(self) -> std::io::Result<()> {
+        let keep = format!("{}.keep", self.path.display());
+        let now = clock();
+        let body = self.body.map(|mut j| {
+            j["saved"] = json!(now);
+            format!("{HIDE_HEAD}\n{j}\n")
+        });
+        let body = body.filter(|b| b.len() as u64 <= HIDE_MAX);
+        // the text first, so a folder with little room left keeps what the person typed; a body
+        // that does not fit then leaves the text to the wrapper's buffer
+        write_text(&self.path, &self.text)?;
+        if let Some(b) = body {
+            // no body with no words beside it: the text then goes to the wrapper's buffer too
+            let words = fresh(Path::new(&format!("{}.words", self.path.display())), &self.words);
+            let _ = words.and_then(|()| fresh(Path::new(&keep), &b));
+        }
+        Ok(())
+    }
+}
+
+/// The time now, in seconds.
+fn clock() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs())
+}
+
 static KEEP: std::sync::Mutex<Option<Keep>> = std::sync::Mutex::new(None);
 static KEEPING: AtomicBool = AtomicBool::new(false);
 static KEPT: AtomicBool = AtomicBool::new(false);
@@ -600,10 +670,7 @@ pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
     fresh(Path::new(&format!("{}.draft", path.display())), text)
 }
 
-/// #2900: writes what [`keep_set`] holds, once: `<action>.draft`, the text, `<action>.words`, then
-/// `<action>.keep`, the body stamped with the time of this write, when it fits [`HIDE_MAX`], each
-/// created fresh at 0600. A write that fails removes what it made, so nothing half written counts
-/// as kept; the text failing is the error. The exit
+/// #2900: writes what [`keep_set`] holds, once. The exit
 /// with no action and the terminal's hangup watch both call it; the second waits at most a second
 /// for the first, then returns `None`, as does a call with nothing to keep.
 pub fn keep_once() -> Option<std::io::Result<()>> {
@@ -617,26 +684,7 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
         return None;
     }
     let k = KEEP.lock().ok().and_then(|mut g| g.take());
-    let r = k.map(|k| -> std::io::Result<()> {
-        let keep = format!("{}.keep", k.path.display());
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let body = k.body.map(|mut j| {
-            j["saved"] = json!(now);
-            format!("{HIDE_HEAD}\n{j}\n")
-        });
-        let body = body.filter(|b| b.len() as u64 <= HIDE_MAX);
-        // the text first, so a folder with little room left keeps what the person typed; a body
-        // that does not fit then leaves the text to the wrapper's buffer
-        write_text(&k.path, &k.text)?;
-        if let Some(b) = body {
-            // no body with no words beside it: the text then goes to the wrapper's buffer too
-            let words = fresh(Path::new(&format!("{}.words", k.path.display())), &k.words);
-            let _ = words.and_then(|()| fresh(Path::new(&keep), &b));
-        }
-        Ok(())
-    });
+    let r = k.map(Keep::write);
     KEPT.store(true, Ordering::SeqCst);
     r
 }

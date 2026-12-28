@@ -603,7 +603,7 @@ pub struct App {
     /// The watch on the pane this panel is for, which takes [`App::sign`]; None with no tmux.
     pub watch: Option<std::sync::mpsc::Sender<crate::push::Look>>,
     /// The hidden panel's state file, until [`App::unhid_held`] deletes it.
-    unhid: Option<std::path::PathBuf>,
+    unhid: Vec<PathBuf>,
     /// Set with an action taken from Steps: what `<action>.state` carries.
     pub resume: Option<Resume>,
     /// A panel's draft is kept on this pane already (an ask left it so), and the pane keeps one.
@@ -772,7 +772,7 @@ impl App {
             templates: super::template::dir(),
             reopened: false,
             closed: false,
-            unhid: None,
+            unhid: vec![],
             watch: None,
             quit: false,
             last_step: None,
@@ -846,7 +846,7 @@ impl App {
     /// the text's line count, then the box's lines, at most five. A shell in front, none named, or
     /// a multi-line text the program may run line by line ([`line_hazard`]) makes y
     /// ask twice.
-    pub fn refused_file(&mut self, back: &Path, last: &str, now: u64) {
+    pub fn refused_file(&mut self, back: &Path, last: &str, now: u64, action: &Path) {
         let pane = self.pane.clone();
         match super::action::read_hidden(back, &pane, now) {
             Ok(h) => {
@@ -857,8 +857,13 @@ impl App {
                 let f = back.display();
                 crate::out::err_line(format_args!("cockpit-tui: cannot bring the refused send back from {f}: {e}"));
                 self.say(Level::Warn, format!("the draft could not come back, c still copies it: {e}"));
+                // the one that was kept beside the send, as text
+                self.draft = std::fs::read_to_string(action.with_extension("draft")).unwrap_or_default();
             }
         }
+        // both are held here now
+        let kept = ["keep", "draft", "words"].map(|x| action.with_extension(x));
+        self.unhid.extend(kept.into_iter().filter(|f| f.exists()));
         let (head, why) = last.split_once('\n').unwrap_or((last, ""));
         let mut head = head.split('\t');
         let (verb, front) = (head.next().unwrap_or(""), head.next().unwrap_or(""));
@@ -931,7 +936,7 @@ impl App {
         match super::action::read_hidden(state, &pane, now) {
             Ok(h) => {
                 self.unhide_in(h, was.as_deref());
-                self.unhid = Some(state.into());
+                self.unhid.push(state.into());
             }
             Err(e) => {
                 let f = state.display();
@@ -951,12 +956,10 @@ impl App {
         }
     }
 
-    /// #3008: the state [`App::unhide_file`] read goes, once [`keep_set`](super::action::keep_set)
+    /// #3008: the state [`App::unhide_file`] read goes, as does the draft a refused send left, once [`keep_set`](super::action::keep_set)
     /// holds what it brought back.
     pub fn unhid_held(&mut self) {
-        if let Some(f) = self.unhid.take() {
-            drop_state(&f);
-        }
+        self.unhid.drain(..).for_each(|f| drop_state(&f));
     }
 
     /// Back where it was, `was` being the work folder the panel was hidden on, as
@@ -1270,13 +1273,35 @@ impl App {
         if k.code != KeyCode::Esc && !ctrl_c {
             return;
         }
-        if self.action.take().is_none() {
+        if self.action.is_none() {
             return self.wait.end();
         }
-        (self.quit, self.resume, self.sent_basket) = (false, None, None);
+        self.stays(now);
+        self.say(Level::Info, "stopped: nothing went to the pane");
+    }
+
+    /// The action is not done, and the view it came from stays.
+    fn stays(&mut self, now: u64) {
+        (self.quit, self.action, self.resume, self.sent_basket) = (false, None, None, None);
         // the Enter that sent the text may still be held
         self.wait.start(now);
-        self.say(Level::Info, "stopped: nothing went to the pane");
+    }
+
+    /// Hands the action of a panel that leaves to cockpit-panel, true once it has it. When a file
+    /// can't be written the panel stays, so its text and the draft in Compose are lost with neither.
+    pub fn hands_over(&mut self, to: Option<&Path>, now: u64) -> bool {
+        let done = match to {
+            Some(f) => super::action::hand_over(self, f).map_err(|e| e.to_string()),
+            None => Err("COCKPIT_ACTION is unset".into()),
+        };
+        if let Err(why) = &done {
+            self.stays(now);
+            self.say(
+                Level::Warn,
+                format!("nothing went to the pane, as its files could not be written: {why}"),
+            );
+        }
+        done.is_ok()
     }
 
     /// After an Enter or a tap at `now` that may have closed the panel.

@@ -2133,8 +2133,8 @@ fn transient(e: &std::io::Error) -> bool {
 /// is read with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
 pub const NEAR_MS: u64 = 10;
 
-/// The panel's event loop; what to paste or send is left in `app.action`.
-pub fn run(app: &mut App) {
+/// The panel's event loop. True: it left with an action, which cockpit-panel has.
+pub fn run(app: &mut App) -> bool {
     if app.reopened {
         // before the probe: its first poll already reads the tty into crossterm's queue
         crate::backend::flush_input();
@@ -2175,7 +2175,7 @@ pub fn run(app: &mut App) {
     let keep_to = std::env::var_os("COCKPIT_ACTION")
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
-    let mut sign = "";
+    let (mut sign, mut handed) = ("", false);
     // when the last key was read, none yet
     let mut key_was = 0;
     loop {
@@ -2200,7 +2200,10 @@ pub fn run(app: &mut App) {
         super::action::keep_set(keep_to.clone().zip(work).map(|(path, w)| w.keep(path)));
         app.unhid_held();
         if app.leaves() {
-            break;
+            handed = app.action.is_some() && app.hands_over(keep_to.as_deref(), ms());
+            if app.quit {
+                break;
+            }
         }
         let tick = app.started.map_or(0, |t| (t.elapsed().as_millis() / 100) as u64);
         let (mut page, mut tiny, mut size) = ((0, 0, vec![]), false, (0, 0));
@@ -2274,11 +2277,12 @@ pub fn run(app: &mut App) {
             app.say(Level::Warn, format!("could not switch the mouse: {e}"));
         }
     }
-    if !app.quit || STOP.load(Ordering::SeqCst) {
+    if !handed && (!app.quit || STOP.load(Ordering::SeqCst)) {
         app.stop();
     }
     // the SIGHUP/SIGTERM path breaks out of the loop above and lands here too
     crate::backend::restore(crate::backend::Screen::Stdout, true);
+    handed
 }
 
 /// One row of the list of refs: the ref from the pane's folder,
