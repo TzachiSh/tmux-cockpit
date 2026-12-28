@@ -497,19 +497,12 @@ act() {
     while [ "$i" -lt 20 ] && [ "$(tmux capture-pane -p -t "$target" 2>/dev/null)" = "$before" ]; do
         sleep 0.05; i=$((i + 1))
     done
-    # A menu may have opened since the paste (#3198): the text is out of the panel then, so a copy goes
-    # to a buffer, as the menu may have dropped it.
+    # A menu may have opened since the paste (#3198), and may have dropped the text: it stays among the
+    # unsent, so the way out puts it in a buffer and says so, with a draft it keeps in the same note.
     if ! off_menu "$target" "send-keys -t $target Enter"; then
         last="failed:the text is in the pane, but Enter was not pressed" sent_ok=''
-        unsent_why[${txt##*.}]="it was pasted, but Enter was not pressed"
-        if name=$(unsent_load "$target" "$txt") && [ -n "$name" ]; then
-            rm -f -- "$txt"
-            name=", a copy is in tmux buffer $name"
-        else
-            name=''
-        fi
+        unsent_why[${txt##*.}]="pasted with no Enter into $(label_ask "$target"), as Claude is on a menu or tmux did not answer"
         log "send $target: Enter held back"
-        said "cockpit: pasted but not sent, as Claude is on a menu or tmux did not answer: look at $(label_ask "$target")$name"
         return 0
     fi
     rm -f -- "$txt"
