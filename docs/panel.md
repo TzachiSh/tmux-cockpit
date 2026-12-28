@@ -388,28 +388,27 @@ It gives the same text every time, so it opens on that text. No model is called.
 
 ### Filling in a template
 
-`Enter` on a template shows all its questions on one screen, each with a box. No
-model is called.
+`Enter` on a template shows all its questions, each with a box, and below them the text they make.
+The text changes with each letter, and what you see is what goes out. No model is called.
 
 - A place named `folder`, `project` or `branch` fills itself with what this window has,
   and you can type over it. What the window does not have leaves the box empty. An empty
   folder says why: the pane may run on another machine, or tmux gives no folder.
-- Every other box holds the template's default. The line under a box says where its
-  answer comes from: `from this window`, `the template's default` or `typed`. A
-  default can be a path or a name of the project the template was made in.
-- `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
-  first `Enter` goes to it and names it, and the next one leaves it empty.
-- The text then opens as a written prompt does, so its buttons put,
-  send, copy and edit it. `Esc` goes back to the boxes.
+- Every other box holds the template's default. Beside each answer the screen says where it
+  comes from: `this pane`, `the template's`, `typed` or `empty`. The template's can be a path or a
+  name of the project it was made in. In a narrow window the answer is under its question.
+- `Tab` and the arrows go through the boxes and then the buttons. `PgUp` and `PgDn` scroll a long text.
+- "Put in pane" and "Send now" do what they do for a written prompt, and `Enter` in a box
+  presses the first. "More" has "Copy" and "Edit it here".
+- When a box is empty, the first press goes to it and names it, and the next one leaves it empty.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
-- The filled text is kept in the [History](#the-history-of-written-prompts), with
-  each question and its answer as typed, a password too, and when "Edit it here" puts that text
-  in Compose, `^S` and `^F` send it to the model as it is. `Esc` and then `Enter`
-  with the same answers adds no second entry.
-- Answers you typed are kept when the panel closes, as a template's changes are. `Esc` in
-  the boxes asks before it drops them.
-- When the template was changed or deleted meanwhile, the boxes go on with the text
+- A button that uses the text also keeps it in the [History](#the-history-of-written-prompts), with
+  each question and its answer as typed, a password too. The same answers add no second entry. When
+  "Edit it here" puts the text in Compose, `^S` and `^F` send it to the model as it is.
+- Answers you typed are kept when the panel closes, as a template's changes are. `Esc` asks
+  before it drops them.
+- When the template was changed or deleted meanwhile, the screen goes on with the text
   it had when you opened it, and the panel says so.
 
 ### What a template holds
@@ -1195,8 +1194,12 @@ In tablet mode:
 - **The wheel only scrolls.** `App::wheel` moves the window by one row where there
   is more than fits, in a list, a text box and `?` too. It never moves the selection,
   the box you type in or the lit button. A key goes back to what is picked, and a tap
-  leaves the window where it is. When the wheel has moved what is picked off the
-  screen, an Enter, or a tap on a button, only shows it again, and the next one acts.
+  leaves the window where it is.
+- **What acts on the picked row needs it on the screen.** Every frame records whether it
+  had that row. When it had not, `App::shows_picked` shows it and nothing more happens,
+  for a key as for a button. The next press acts. `App::on_picked` names the keys that do
+  not act on it, such as the arrows, `esc` and what is typed. Any other key does, so a new
+  screen has this rule without a line of its own.
 - **Hit map.** Every frame `render()` records a rect per tappable element: the
   tiles, the options, the steps, each button, Confirm's yes and no. A tap runs
   the key the element stands for, through the same `App::key()`. A tile or an
@@ -1377,7 +1380,7 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 5 of the panel's state file: a `cockpit-panel-state 5` line,
+It is version 6 of the panel's state file: a `cockpit-panel-state 6` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
 `busy_back` and `run`. Five more
@@ -1385,8 +1388,8 @@ keys are there only when they say something: `asked`, when a write or a fix has 
 the draft back; `kept`, when the History has the text of the run; `reuse`, the
 changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
-template that is filled in, its file's text and the answers, when the view is its
-boxes or the text they made, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
+template that is filled in, its file's text, what the window had for its own places and the answers,
+when the view is its screen or the text of one with no places, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
 `before`, while a further round on a written text has no new text yet: the text, or
 the box of "Change it" with its words, and the conversation as it was.
 Version 1 is the steps resume, read by `--last ok|failed:<why>`. It holds the run

@@ -630,14 +630,14 @@ pub struct App {
     pub cells: RefCell<Vec<words::Cell>>,
     /// The first line of the body that the last frame drew.
     pub top: Cell<usize>,
-    /// The view the wheel was turned on, and the first line on screen since then.
+    /// The view the wheel or a tap was on, and the first line on screen since then.
     wheeled: Option<(std::mem::Discriminant<View>, usize)>,
-    /// The last frame had nothing of what is picked, as the wheel had moved on.
-    pub hid: Cell<bool>,
+    /// The last frame had the picked row, or its screen has none.
+    pub seen: Cell<bool>,
     /// "Reuse it" (#3124), from its button until the template is saved.
     pub reuse: Option<Reuse>,
-    /// The template being filled in (#2923), from the list until the way back to it: its result goes
-    /// back to it.
+    /// The template being filled in (#2923), from the list until the way back to it. One with no
+    /// places shows its text as a result.
     pub fill: Option<Fill>,
     /// The entry of a text just written or filled in, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
@@ -714,7 +714,7 @@ impl App {
             cells: RefCell::default(),
             top: Cell::default(),
             wheeled: None,
-            hid: Cell::default(),
+            seen: Cell::new(true),
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -1027,12 +1027,15 @@ impl App {
         if k.kind != KeyEventKind::Press {
             return;
         }
-        let (was, said) = (std::mem::discriminant(&self.view), self.said);
-        // Enter acts on what is picked, so it shows that first when the wheel left it off the screen.
-        // In a box it ends what was typed
-        if self.unwheel() && k.code == KeyCode::Enter && self.types().is_none() {
-            return;
+        if !self.shows_picked(&k) {
+            self.press(k);
         }
+    }
+
+    /// `k` with the picked row on the screen, or one that needs none.
+    fn press(&mut self, k: KeyEvent) {
+        let (was, said) = (std::mem::discriminant(&self.view), self.said);
+        self.unwheel();
         self.handle(k);
         self.settle(was, said);
     }
@@ -1073,8 +1076,10 @@ impl App {
         if self.again.take().is_some_and(|q| q.about.spends()) {
             return;
         }
-        // what is tapped is on the screen, and is what is picked now
-        self.hid.set(false);
+        // what is tapped is on the screen and stays where it is, for a second tap on it
+        if self.list().is_none() {
+            self.window(self.top.get());
+        }
         let was = match &self.view {
             View::More { sel, back } => Some((*sel, self.more(back))),
             _ => None,
@@ -1083,7 +1088,7 @@ impl App {
         match &mut self.view {
             View::Home { sel } | View::ExplainAsk { sel } | View::More { sel, .. } => *sel = i,
             View::Steps { sel, .. } | View::Basket { sel } | View::Kinds { sel } => *sel = i,
-            View::Question { sel, scroll } => (*sel, *scroll) = (i, None),
+            View::Question { sel, .. } => *sel = i,
             View::History => match self.past.as_mut() {
                 Some(p) => p.pick.sel = i,
                 None => return,
@@ -1128,7 +1133,7 @@ impl App {
             _ => return,
         }
         if matches!(t, Tap::Pick(_)) && !reads {
-            self.key(KeyEvent::from(KeyCode::Enter));
+            self.press(KeyEvent::from(KeyCode::Enter));
         }
     }
 
@@ -1304,6 +1309,11 @@ impl App {
         let Some(top) = self.scrolled(code, self.top.get()).filter(|_| self.bottom > 0) else {
             return;
         };
+        self.window(top);
+    }
+
+    /// Puts the first line on screen at `top`, wherever the picked row is.
+    fn window(&mut self, top: usize) {
         match &mut self.view {
             View::Result { scroll, .. } | View::Answer { scroll, .. } | View::Confirm { scroll, .. } | View::Entry { scroll } => {
                 *scroll = top
@@ -1313,9 +1323,13 @@ impl App {
         }
     }
 
-    /// The first line on screen where the wheel or a page key left it, until a key.
-    pub fn wheeled(&self) -> Option<usize> {
-        self.wheeled.filter(|w| w.0 == std::mem::discriminant(&self.view)).map(|w| w.1)
+    /// The first line on screen where the wheel, a tap or a page key left it. None, the window follows
+    /// the picked row.
+    pub fn window_at(&self) -> Option<usize> {
+        match self.view {
+            View::Question { scroll, .. } | View::Reuse { scroll, .. } => scroll,
+            _ => self.wheeled.filter(|w| w.0 == std::mem::discriminant(&self.view)).map(|w| w.1),
+        }
     }
 
     /// The list on screen, and its area.
@@ -1327,16 +1341,49 @@ impl App {
         }
     }
 
-    /// Ends what the wheel did, and whether it had left the selection off the screen.
-    fn unwheel(&mut self) -> bool {
-        let on = self.wheeled().is_some();
+    /// Ends what the wheel did: the window follows what is picked again.
+    fn unwheel(&mut self) {
         self.wheeled = None;
-        let hid = self.hid.take();
-        on && self.list().map_or(hid, |(p, area)| {
-            let top = p.top;
+        if let Some((p, area)) = self.list() {
             p.clamp(area);
-            p.top != top
-        })
+        }
+    }
+
+    /// The one rule for what acts on the picked row (#3176): it does so only when the last frame had that
+    /// row. Else it is shown, true, and nothing more happens.
+    fn shows_picked(&mut self, k: &KeyEvent) -> bool {
+        if self.seen.get() || !self.on_picked(k) {
+            return false;
+        }
+        self.unwheel();
+        if let View::Question { scroll, .. } | View::Reuse { scroll, .. } = &mut self.view {
+            *scroll = None;
+        }
+        true
+    }
+
+    /// Whether `k` acts on the picked row. A key not named here does, so a new one is safe by itself.
+    fn on_picked(&self, k: &KeyEvent) -> bool {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let list = matches!(self.view, View::History | View::Templates);
+        if self.help.is_some() || self.types().is_some() {
+            return false;
+        }
+        match (&self.view, k.code) {
+            // these move, go back or read
+            (_, KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::BackTab) => false,
+            (_, KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End | KeyCode::Esc | KeyCode::F(_)) => false,
+            (_, KeyCode::Tab) => list,
+            (_, KeyCode::Char('c')) if ctrl => false,
+            // letters filter a list. Elsewhere a digit names its own row
+            (_, KeyCode::Char(_) | KeyCode::Backspace) if list && !ctrl => false,
+            (_, KeyCode::Char('j' | 'k' | 'q' | '?' | '1'..='9')) if !ctrl => false,
+            // about all of them, or none
+            (View::History, KeyCode::Char('e')) | (View::Basket { .. }, KeyCode::Char('D')) => false,
+            (View::Question { .. }, KeyCode::Char('o' | 'g')) => false,
+            (View::Reuse { .. }, KeyCode::Enter) => self.act_lit() == Some(Do::Correct),
+            _ => true,
+        }
     }
 
     /// Queues `text` for the event loop, which copies it and says so.
@@ -1594,7 +1641,7 @@ impl App {
         if let (View::Templates, Some(s), Some((w, _))) = (&self.view, &mut self.shelf, self.size) {
             s.area = Rect::new(0, 0, w, room as u16);
         }
-        let wheeled = self.wheeled();
+        let wheeled = self.window_at();
         if let Some((p, area)) = self.list() {
             match wheeled {
                 Some(top) => p.slide(top, area),
@@ -4207,14 +4254,12 @@ impl App {
                 let scroll = Some(scroll.map_or(0, |s| s.saturating_sub(page)));
                 self.view = View::Question { sel, scroll }
             }
-            // at the bottom it follows the selection again: Enter must not need a second press
+            // at the bottom it follows the selection again
             KeyCode::PageDown => {
                 let scroll = scroll.map(|s| s + page).filter(|&s| s < self.bottom);
                 self.view = View::Question { sel, scroll }
             }
             KeyCode::Char(c @ '1'..='4') if (c as usize - '1' as usize) < n => self.pick_option(c as usize - '1' as usize),
-            // after PgUp the selection may be off screen: Enter shows it before it answers
-            KeyCode::Enter if n > 0 && scroll.is_some() => self.view = View::Question { sel, scroll: None },
             KeyCode::Enter if n > 0 => self.pick_option(sel.min(n - 1)),
             KeyCode::Char('o') | KeyCode::Enter => {
                 self.view = View::Input {

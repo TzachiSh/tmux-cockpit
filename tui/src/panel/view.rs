@@ -925,7 +925,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.more = true;
             b.footer = pills(&[help, ("esc", "cancel")]);
         }
-        View::Question { sel, scroll } => {
+        View::Question { sel, .. } => {
             let Some(r) = run else { return b };
             let (k, n) = r.place();
             let rows: Vec<crate::chrome::Row> = r
@@ -960,9 +960,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 _ => format!("{} of at most {} questions asked", r.rounds, r.max),
             };
             b.lines.extend(many(&left, w, "", meta));
-            if let Some(s) = scroll {
-                (b.scroll, b.sel) = (*s, None);
-            }
             b.count = true;
             let n = digits(r.options.len().min(4));
             b.footer = pills(&[
@@ -1126,16 +1123,13 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.count = true;
             b.footer = pills(&[(open, "open"), (g.key_updown, "scroll"), help, ("esc", list)]);
         }
-        View::Reuse { sel, scroll } => {
+        View::Reuse { sel, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
                 return b;
             };
             b.head.push(plain(""));
             changes(&mut b, app, th, plan, *sel, w);
             b.count = true;
-            if let Some(top) = scroll {
-                (b.scroll, b.sel) = (*top, None);
-            }
             let (ud, back) = match plan.edits.get(*sel) {
                 Some(e) if !e.on => (g.key_updown, "put back in"),
                 Some(_) => (g.key_updown, "take back"),
@@ -1261,8 +1255,8 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 b.head.push(styled(th.g.trunc(f.about(), w), meta));
             }
             b.head.push(plain(""));
-            let (window, no_folder) = (app.here(), app.pane_folder().err());
-            let from: Vec<_> = (0..f.rows().len()).map(|i| f.source(i, &window)).collect();
+            let no_folder = app.pane_folder().err();
+            let from: Vec<_> = (0..f.rows().len()).map(|i| f.source(i)).collect();
             let ask = f.boxes.all.iter().map(|l| l.label.width()).max().unwrap_or(0) + 2;
             let src = from.iter().map(|s| s.width()).max().unwrap_or(0) + 2;
             // three columns, or the answer under its question with little room
@@ -1933,7 +1927,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         b.cells.iter_mut().for_each(|c| c.row += n);
     }
     let picked = b.sel;
-    if let Some(top) = app.wheeled() {
+    if let Some(top) = app.window_at() {
         (b.scroll, b.sel, b.cursor) = (top, None, None);
     }
     let mut room = rows.saturating_sub(b.head.len());
@@ -1956,8 +1950,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     app.top.set(top);
     let last = top + if cut { room - 1 } else { room.min(total - top) };
-    app.hid
-        .set(app.wheeled().is_some() && picked.is_some_and(|(s, e)| e <= top || s >= last));
+    app.seen.set(last == top || picked.is_none_or(|(s, e)| s < last && e > top));
     // the board's "N-M of T" (board.rs header), arrows only where it can go
     let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
         let bare = format!(" {}-{last} of {total} ", top + 1);
@@ -2061,6 +2054,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
             _ => {}
         }
         let rows = crate::pick::geo(at, pick).list;
+        let drawn = pick.top..pick.top + rows.height as usize;
+        app.seen.set(rows.height == 0 || pick.shown.is_empty() || drawn.contains(&pick.sel));
         // the first tap selects a row, one on the selected row opens it
         for (y, i) in (pick.top..pick.shown.len()).take(rows.height as usize).enumerate() {
             hits.push(Hit {

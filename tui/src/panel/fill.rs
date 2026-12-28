@@ -89,11 +89,11 @@ impl Fill {
     }
 
     /// Where the answer `i` comes from, for the person to see which may be another project's.
-    pub fn source(&self, i: usize, here: &Here) -> &'static str {
+    pub fn source(&self, i: usize) -> &'static str {
         let (r, a) = (&self.rows()[i], &self.boxes.all[i].text);
         match self.form.own(r) {
             _ if a.is_empty() => "empty",
-            Some(own) if a == here.get(own) => "this pane",
+            Some(own) if a == self.here.get(own) => "this pane",
             None if *a == r.default => "the template's",
             _ => "typed",
         }
