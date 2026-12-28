@@ -3779,7 +3779,7 @@ until_cap "$PN" "$PNB" '*as typed here*' ||
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*as typed here*'
 is "#2875: a draft kept and brought back pastes into its claude, its folder moved meanwhile" "1" \
-    "$(pn_count "$PNA" 'as typed here')"
+    "$(pn_count "$PNA" 'say hi as typed here')"
 PNENV=$PNENV0
 # #2875: a text the panel did not send is kept. Every way out of the panel loads each text left
 # into a tmux buffer of its own name.
