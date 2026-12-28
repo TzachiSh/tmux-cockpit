@@ -327,10 +327,10 @@ pub fn write_back(path: &Path, body: &str) -> std::io::Result<()> {
 }
 
 /// The view a box or a list lies over: where the person goes back to. A confirm and a refused send
-/// lie over the view they came from, the lists of the basket and of the kinds over the draft.
+/// lie over the view they came from, as More does, the lists of the basket and of the kinds over the draft.
 pub fn under(v: &View) -> &View {
     match v {
-        View::Confirm { back, .. } | View::Refused { back, .. } => under(back),
+        View::Confirm { back, .. } | View::Refused { back, .. } | View::More { back, .. } => under(back),
         View::Basket { .. } | View::Kinds { .. } => &View::Compose,
         v => v,
     }
@@ -385,7 +385,7 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         View::Question { .. } => app.run.is_some(),
         _ => false,
     });
-    let run = app.run.clone().map(|mut r| {
+    let run = app.first.clone().or(app.run.clone()).map(|mut r| {
         super::app::drop_pending_in(&mut r, app.busy_back.as_ref());
         r
     });
@@ -583,8 +583,10 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
 
 fn view_out(v: &View) -> Option<Value> {
     Some(match under(v) {
-        // `under` gives none of the last three
-        View::Busy | View::Confirm { .. } | View::Refused { .. } | View::Basket { .. } | View::Kinds { .. } => return None,
+        // `under` gives none of these
+        View::Busy | View::More { .. } | View::Confirm { .. } | View::Refused { .. } | View::Basket { .. } | View::Kinds { .. } => {
+            return None;
+        }
         View::Home { sel } => json!({"v": "home", "sel": sel}),
         View::Form => json!({"v": "form"}),
         View::Fill => json!({"v": "fill"}),

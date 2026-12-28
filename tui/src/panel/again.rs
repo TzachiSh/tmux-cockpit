@@ -10,7 +10,7 @@ use std::mem::Discriminant;
 #[derive(Clone, Debug, PartialEq)]
 pub enum About {
     /// This key replaces or leaves a draft typed into Compose and never sent (#2921).
-    Draft(char),
+    Draft(KeyCode),
     /// Esc drops Explain's conversation, whose answers were paid calls.
     Discard,
     /// `y` sends a refused text to a pane with a shell in front (#2875).
@@ -34,7 +34,7 @@ impl About {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let is = |c| k.code == KeyCode::Char(c);
         match self {
-            About::Draft(c) => is(*c) && !ctrl,
+            About::Draft(c) => k.code == *c && !ctrl,
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
             About::SendToShell => is('y') && !ctrl,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
@@ -130,7 +130,7 @@ mod tests {
         let k = match name {
             "draft" => {
                 (a.draft, a.view) = ("my words".into(), result);
-                KeyEvent::from(KeyCode::Char('c'))
+                KeyEvent::from(KeyCode::Enter)
             }
             "discard" => {
                 a.view = View::Answer { scroll: 0 };
@@ -175,7 +175,7 @@ mod tests {
 
     fn went_on(name: &str, a: &App, d: &Path) -> bool {
         match name {
-            "draft" => a.draft != "my words",
+            "draft" => a.action.is_some(),
             "discard" => a.view == View::Home { sel: 0 },
             "shell" => a.action.is_some(),
             "delete" => !d.join("1000000000001-7.json").exists(),
