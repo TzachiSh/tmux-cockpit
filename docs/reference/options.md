@@ -46,6 +46,7 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@cockpit_role_by` (the claude that set it, unset for a name the user set, #3064),
 `@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
 it) and `@cockpit_desc_branch` (a sum of the branch's name then, #3064),
+`@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),
@@ -167,16 +168,15 @@ set -g @cockpit_popup_height   70%
 
 ## Popup size
 
-One pair of options sizes both popups (default `70%` × `70%`). Set them
-**before** the `run-shell` line, like `@cockpit_agents`:
+One pair of options sizes the popups (default `70%` × `70%`):
 
 ```tmux
 set -g @cockpit_popup_width  60%
 set -g @cockpit_popup_height 50%
 ```
 
-Anything `display-popup` accepts works, absolute columns/rows included. The
-path picker re-reads them on every click, so changing them needs no reload.
+Anything `display-popup` accepts works, absolute columns/rows included. They are
+read each time a popup opens, so changing them needs no reload (#3114).
 
 The sessions screen (`prefix + s`) reads them as **ceilings**, not sizes: it
 shrinks to fit its sessions, at most 70% of the client on a desktop, 90% wide
@@ -195,11 +195,10 @@ The name compared is the last part of the command's path, as tmux's `#{b:}` give
 `./claude`, `bin/claude` and `/opt/x/claude` are all `claude`, as on the board (#840).
 So an entry that holds a `/`, such as `x/claude`, never matches.
 
-Entries are command names, not patterns. When `@cockpit_agents_glob` is unset, an
-entry with any character other than letters, digits, `_` and `-` (a `*`, `[0-9]` or
-`.`) makes the plugin show a message and use the default list instead of yours. In
-an `@cockpit_agents_glob` you set yourself, such characters are plain text, not
-wildcards. Some places count a version-shaped command such as `2.1.318`, which
+Entries are command names, not patterns. An entry with any character other than
+letters, digits, `_`, `-` and `.` (a `*` or `[0-9]`) makes the plugin show a message
+and use the default list instead of yours. A `.` is a plain dot, as in `python3.12`.
+Some places count a version-shaped command such as `2.1.318`, which
 some installs of Claude Code show, as an agent on their own, among them the board
 (and its resume key), the info screen, the panel, the background-job poller and the
 work dir. Others, such as the status bar, review delivery and the sessions screen,

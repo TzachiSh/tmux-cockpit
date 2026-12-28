@@ -249,6 +249,13 @@ popup_client_size() {         # <client width> <client height>
   return 1
 }
 
+# The size the user gives cockpit's popups, into pw and ph. Asked when a popup opens, never at the
+# load, so a new size counts at once (#3114). tm reads the two as ceilings, with none by default.
+popup_size() {
+  pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
+  ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
+}
+
 # The cells a popup's -w or -h of VALUE gives on WHOLE cells, read as tmux reads it (#2627):
 # N% is WHOLE * N / 100, rounded down, and N is N (tmux 3.8 arguments.c:997-1040,
 # args_string_percentage, which cmd-display-menu.c:602 and :612 call with the client's size).

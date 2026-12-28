@@ -39,6 +39,7 @@ pub struct Run {
     pub reminders: Vec<(&'static str, crate::msg::Reminder)>,
     pub calls: u32,
     pub unnamed: bool,
+    pub fill: Option<crate::name::Fill>,
     pub ran: Vec<Ran>,
 }
 
@@ -134,6 +135,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch], s
                     run.out.extend(fx.out.map(|o| (p.name(), o)));
                     run.notes.extend(fx.note.map(|n| (p.name(), n)));
                     run.reminders.extend(fx.remind.map(|n| (p.name(), n)));
+                    run.fill = run.fill.or(fx.fill);
                 }
                 run.wake |= woke;
                 run.state.extend(stated);
@@ -390,6 +392,11 @@ pub fn sub(
         Some(pane) if printed.is_ok() && noted.is_ok() => r.reminders.iter().try_for_each(|(_, m)| m.told(pane)),
         _ => Ok(()),
     };
+    // #3112: after the state and the hook's line, so a wait for the names holds up neither
+    let filled = match (cx.pane, &r.fill) {
+        (Some(pane), Some(fill)) if sent.is_ok() => fill.write(pane),
+        _ => Ok(()),
+    };
     let said = if r.said.is_empty() { Ok(()) } else { Err(r.said.join("; ")) };
     // a /clear's link no later event makes (#2676), said after the pane writes that save the new id
     let made = if unmade.is_empty() { Ok(()) } else { Err(unmade.join("; ")) };
@@ -399,6 +406,7 @@ pub fn sub(
         .and(noted)
         .and(printed)
         .and(told)
+        .and(filled)
         .and(said)
         .map_err(crate::data::Fault::from)
 }
