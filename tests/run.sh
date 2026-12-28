@@ -5520,11 +5520,56 @@ is "a colour is wrong where the bar or the screens do not draw it, and names of 
 is "and an agents list is wrong for the check just when the load refuses it" "" "$(
     for v in '^(claude|a.b)$' claude '^()$' '^(a*b)$'; do
         sek set -g @cockpit_agents "$v"; sek run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-        a=$(sek show -gqv @cockpit_agents_hint | grep -c 'is not a plain')
+        a=$(sek show -gqv @cockpit_fix_hint | grep -c 'is not a plain')
         [ "$a" = "$(se_check | grep -c 'cockpit_agents')" ] || echo "$v"
     done)"
 end_block "$SED" -L "$SEK"
 unset SEK SED SEE se_o; unset -f sek se_check
+fi
+
+echo "== a saved setting wins over tmux.conf after a reload and a restart, and a broken file changes nothing (#3129) =="
+if need_tmux "a saved setting"; then :; else
+KEP="cockpit-kep-$$"; SOCKS="$SOCKS $KEP"; KED=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$KED/state" "$KED/.config/tmux-cockpit"
+KEF="$KED/.config/tmux-cockpit/settings.json"
+ke() { "$TMUX_REAL" -L "$KEP" "$@"; }
+ke_conf() { printf 'set -g @cockpit_panel_key %s\nrun-shell "%s"\n' "$1" "$DIR/cockpit.tmux" > "$KED/conf"; }
+ke_save() { (umask 077; printf '%s' "$1" > "$KEF"); }
+ke_start() {
+    HOME="$KED" XDG_STATE_HOME="$KED/state" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$KEP" -f "$KED/conf" -- -d -s s -x 120 -y 30 -c "$KED" 'exec sleep 300'
+    until_out '?*' ke show -gqv @cockpit_fmt_v
+}
+ke_is() { printf '%s|%s|%s' "$(ke show -gqv @cockpit_panel_key)" "$(ke show -gqv @cockpit_md_view)" "$(ke show -gqv @cockpit_editor)"; }
+# shellcheck disable=SC2016  # the editor's value is text, which nothing may run
+ke_ed='ed #(touch '"$KED"'/ran) $(touch '"$KED"'/ran);'
+ke_conf g
+ke_save '{"schema":1,"set":{"@cockpit_panel_key":"F9","@cockpit_md_view":"off","@cockpit_editor":"'"$ke_ed"'",
+    "@cockpit_panel_mode":"phone","@cockpit_tui_fetch":"on","@cockpit_panl_key":"x"}}'
+ke_start
+is "a start gives each saved value, as text that nothing runs, and binds the saved key" "F9|off|$ke_ed|1|" \
+    "$(ke_is)|$(ke list-keys -T prefix F9 | grep -c cockpit)|$(ls "$KED/ran" 2>/dev/null)"
+is "and leaves out and names a wrong value, a download setting and a misspelt name" \
+    "@cockpit_panel_mode is \"phone\", use auto, pc or tablet · @cockpit_panl_key is no setting of cockpit · @cockpit_tui_fetch is only for tmux.conf|||" \
+    "$(ke show -gqv @cockpit_fix_hint | sed 's/.*settings.json: //')|$(for o in panel_mode tui_fetch panl_key; do ke show -gqv "@cockpit_$o"; printf '|'; done | tr -d '\n' | cut -c2-)"
+ke_conf h; ke source-file "$KED/conf"
+is "a reload of a changed tmux.conf keeps them" "F9|off|$ke_ed" "$(ke_is)"
+ke_start
+is "and so does a restart" "F9|off|$ke_ed" "$(ke_is)"
+ke source-file "$KED/conf"
+ke_save '{"schema":1,"set":{}}'; ke run-shell "$DIR/cockpit.tmux"
+is "a value taken out of the file gives tmux.conf's back, or none" "h|||" "$(ke_is)|$(ke show -gqv @cockpit_saved)"
+ke_save '{"schema":1,"set":{"@cockpit_panel_key":"F9"}}'; ke run-shell "$DIR/cockpit.tmux"
+for ke_v in '{"schema":1,"set":{"@cockpit_panel_key":"F8"}|it is no JSON, line 1' \
+    '{"schema":2,"set":{"@cockpit_panel_key":"F8"}}|a newer cockpit wrote it'; do
+    ke_save "${ke_v%|*}"; ke run-shell "$DIR/cockpit.tmux"
+    is "a file that does not count changes nothing, stays as it is, and the load says why: ${ke_v##*|}" \
+        "F9|${ke_v##*|}|${ke_v%|*}" "$(ke show -gqv @cockpit_panel_key)|$(ke show -gqv @cockpit_fix_hint | sed 's/.* counts: //')|$(cat "$KEF")"
+done
+ke_save '{"schema":1,"set":{"@cockpit_panel_key":"F8"}}'; chmod 620 "$KEF"; ke run-shell "$DIR/cockpit.tmux"
+is "nor does one that others can write" "F9|1" \
+    "$(ke show -gqv @cockpit_panel_key)|$(ke show -gqv @cockpit_fix_hint | grep -c 'other users can write it')"
+end_block "$KED" -L "$KEP"
+unset KEP KED KEF ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is
 fi
 
 echo "== a claude names its own pane (#3064) =="
