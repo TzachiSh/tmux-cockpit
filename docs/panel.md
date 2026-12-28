@@ -158,8 +158,9 @@ set -g @cockpit_panel_timeout 120    # the default; seconds, from 1 to 3600
 ```
 
 The model is the one the panel starts on, and `^N` in Compose picks another. `auto` lets the kind of
-call pick. A hidden panel comes back on the model it had. With any other value of these two the panel
-makes no call: the first one ends at once and names the option.
+call pick. A panel that comes back with kept work has the model you picked with `^N`, and with none
+picked it goes by the option as it is now. With any other value of these two the panel makes no call:
+the first one ends at once and names the option.
 
 It needs the `cockpit-tui` binary, like the board. The binary never writes to
 the pane: it leaves `paste %N` or `send %N` and the text in the action files,
@@ -329,8 +330,8 @@ read: each place's name, value, question and default, then the prompt.
 ### Asking the model for the values
 
 `p` in the form of a new template makes one `claude -p` call, which costs money. A line
-in the form says before that what goes out and to which model: `haiku`, or the model you
-picked with `^N` in Compose.
+in the form says before that what goes out and to which model: the one you
+picked with `^N` in Compose, else the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 
 - It sends the entry's text and the folder it was written in, and nothing else: no
   screen, no file, no question or answer. The call has no tools.
@@ -1270,10 +1271,11 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back, for a day.
 
-- **Kept with the work:** the draft, with the cursor at its end, the kind of text, the model, the explore toggle
-  (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
+- **Kept with the work:** the draft, with the cursor at its end, the kind of text, the model
+  picked with `^N`, the explore toggle (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
-  agent, the model the call went to and why.
+  agent, and the model the call went to and why. With no model picked, the option as it is now
+  replaces that model.
 - **Nothing is sent on the way back.** The panel opens on the kept view with
   an info note, `back where you left it`. The draft or an answer waits
   for its key. A result the panel wrote and a list of steps are not kept here: they are in the
@@ -1341,9 +1343,10 @@ The binary deletes the file once it holds what the file brought back, for its ow
 it refuses at once. When the panel ends before that, the wrapper puts the file back, and the next run
 finds it. When it cannot, the text goes to a tmux buffer.
 
-It is version 2 of the panel's state file: a `cockpit-panel-state 2` line,
+It is version 3 of the panel's state file: a `cockpit-panel-state 3` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
-`draft`, `cur`, `out`, `model`, `explore`, `view`, `busy_back` and `run`. Five more
+`draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
+`busy_back` and `run`. Five more
 keys are there only when they say something: `asked`, when a write or a fix has had
 the draft back; `form`, the template form, when the view is one; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its

@@ -1,4 +1,4 @@
-//! What a panel keeps for the next one on its pane (#278, #2900): a version 2 state file, which `--resume <file> --last hidden` brings back as it was.
+//! What a panel keeps for the next one on its pane (#278, #2900): a version 3 state file, which `--resume <file> --last hidden` brings back as it was.
 #[allow(dead_code)] // for its Scratch guard and fixed environment, not write_exec
 mod fake;
 
@@ -7,6 +7,7 @@ use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, read_hidden, wo
 use cockpit_tui::panel::app::{App, Do, InputKind, Tile, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
+use cockpit_tui::panel::request::Fail;
 use cockpit_tui::panel::template::{Form, Id, Owner};
 use cockpit_tui::panel::view::render;
 use cockpit_tui::theme::Theme;
@@ -262,7 +263,16 @@ fn compose_comes_back_with_its_draft_cursor_type_and_model() {
     ctrl(&mut a, 'n');
     let b = round(&mut a, "compose");
     assert_eq!((b.draft.as_str(), b.cur), ("fix the tests", 11));
-    assert_eq!((b.out, b.model), (OutType::Prompt, 1));
+    assert_eq!((b.out, b.picked), (OutType::Prompt, Some(1)));
+    // with no ^N the option as it is now counts, for the draft and for a conversation
+    a.picked = None;
+    ctrl(&mut a, 's');
+    a.reply(Err(Fail::Timeout));
+    let (_d, p) = saved(&a, "option");
+    let mut b = app("bash");
+    b.model = 3;
+    b.unhide_in(read_hidden(&p, "%3", NOW + 5).unwrap(), None);
+    assert_eq!((b.write_route().model.as_str(), b.run.unwrap().model.as_str()), ("opus", "opus"));
 }
 
 #[test]
@@ -316,7 +326,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 2\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 3\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -471,7 +481,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 let mut j = k.body.expect("kept");
                 j["saved"] = serde_json::json!(NOW);
-                let body = format!("cockpit-panel-state 2\n{j}\n");
+                let body = format!("cockpit-panel-state 3\n{j}\n");
                 let d = dir("work");
                 put(&d, &body);
                 let mut b = app("bash");
@@ -564,7 +574,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let mut j = k.body.unwrap();
             j["saved"] = serde_json::json!(NOW);
             let d = dir("sent");
-            put(&d, &format!("cockpit-panel-state 2\n{j}\n"));
+            put(&d, &format!("cockpit-panel-state 3\n{j}\n"));
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -655,7 +665,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 2\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 3\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();

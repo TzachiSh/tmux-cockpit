@@ -27,8 +27,10 @@ pub enum Fail {
     },
     /// The first line claude printed, stderr first, or why it could not start.
     Failed(String),
-    /// No call was made: an option has a value the panel refuses, or could not be read.
+    /// No call was made: an option has a value the panel refuses.
     Setting(String),
+    /// No call was made: tmux did not give the panel's options.
+    Unread(String),
 }
 
 impl std::fmt::Display for Fail {
@@ -36,7 +38,7 @@ impl std::fmt::Display for Fail {
         match self {
             Fail::Timeout => f.write_str("took too long"),
             Fail::Budget { limit_usd } => write!(f, "stopped at its budget of USD {limit_usd}"),
-            Fail::Failed(s) | Fail::Setting(s) => f.write_str(s),
+            Fail::Failed(s) | Fail::Setting(s) | Fail::Unread(s) => f.write_str(s),
         }
     }
 }

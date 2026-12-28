@@ -458,7 +458,10 @@ pub struct App {
     /// The draft's cursor, as [`View::Input`]'s `cur`.
     pub cur: usize,
     pub out: OutType,
+    /// The model the panel starts on, from `@cockpit_panel_model`, as an index of [`MODELS`].
     pub model: usize,
+    /// The one picked over it with `^N`, which alone is kept with the work: the option stands otherwise.
+    pub picked: Option<usize>,
     /// ^R on Compose: a write may read the pane's folder first (#416). Kept
     /// for the panel's life and across a hide, never on a file of its own.
     pub explore: bool,
@@ -472,8 +475,9 @@ pub struct App {
     effort: Effort,
     /// The time limit of a call with none of its own, from `@cockpit_panel_timeout`.
     pub limit: Duration,
-    /// Why the panel makes no call: one of its options is wrong or could not be read.
-    pub refused: Option<String>,
+    /// Why the panel makes no call: one of its options is wrong ([`Fail::Setting`]) or could not be read
+    /// ([`Fail::Unread`]).
+    pub refused: Option<Fail>,
     pub run: Option<Run>,
     /// Set by a transition, cleared by [`App::launch`], which owns the fork.
     pub pending: bool,
@@ -618,6 +622,7 @@ impl App {
             draft: String::new(),
             cur: 0,
             model: 0,
+            picked: None,
             explore: false,
             local,
             explore_root: OnceCell::new(),
@@ -854,7 +859,16 @@ impl App {
         if let Some(f) = &mut self.form {
             f.tablet = self.tablet;
         }
-        (self.draft, self.cur, self.out, self.model) = (h.draft, h.cur, h.out, h.model);
+        (self.draft, self.cur, self.out, self.picked) = (h.draft, h.cur, h.out, h.picked);
+        if self.picked.is_none() {
+            // no model was picked, so the next call of a kept conversation goes by the option as it is now
+            let first = self.chosen();
+            let before = self.before.iter_mut().map(|b| &mut b.run);
+            for r in self.run.iter_mut().chain(before) {
+                let Route { model, why, .. } = route(&r.flow, first);
+                (r.model, r.why) = (model, why);
+            }
+        }
         self.draft_asked = if h.asked { self.draft.clone() } else { String::new() };
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
@@ -930,13 +944,18 @@ impl App {
         }
     }
 
+    /// The model a call is asked for, `auto` for the panel's own rules.
+    pub fn chosen(&self) -> &'static str {
+        MODELS[self.picked.unwrap_or(self.model)]
+    }
+
     pub fn write_route(&self) -> Route {
         route(
             &Flow::Write {
                 draft: self.draft.clone(),
                 out: self.out,
             },
-            MODELS[self.model],
+            self.chosen(),
         )
     }
 
@@ -2011,7 +2030,7 @@ impl App {
 
     /// The model the template form's `p` asks.
     pub fn values_model(&self) -> String {
-        for_values(MODELS[self.model]).model
+        for_values(self.chosen()).model
     }
 
     /// The answer to the template form's `p`, or why there is none: either way back on the form.
@@ -2230,7 +2249,7 @@ impl App {
                 }
             }
             KeyCode::Char('b') if ctrl => self.view = View::Basket { sel: 0 },
-            KeyCode::Char('n') if ctrl => self.model = (self.model + 1) % MODELS.len(),
+            KeyCode::Char('n') if ctrl => self.picked = Some((self.picked.unwrap_or(self.model) + 1) % MODELS.len()),
             KeyCode::Char('r') if ctrl => self.toggle_explore(),
             // by row as drawn, so the box's width as `render` wraps it; before a frame, unwrapped
             KeyCode::Up | KeyCode::Down => {
@@ -2455,12 +2474,13 @@ impl App {
             Do::Copy => self.copy_out(&text),
             Do::Prompt => {
                 self.round(self.view.clone());
+                let chosen = self.chosen();
                 // the answers given to Claude's questions go along, so it asks none of them again
                 if let Some(r) = self.run.as_mut() {
                     if let Flow::Write { out, .. } = &mut r.flow {
                         *out = OutType::Prompt;
                     }
-                    let Route { model, why, .. } = route(&r.flow, MODELS[self.model]);
+                    let Route { model, why, .. } = route(&r.flow, chosen);
                     (r.model, r.why) = (model, why);
                 }
                 (self.out, self.compose_back) = (OutType::Prompt, None);
@@ -2676,7 +2696,7 @@ impl App {
     }
 
     fn start(&mut self, flow: Flow, turns: Vec<Turn>, log: Vec<(bool, String)>, max: usize, back: View) {
-        let Route { model, why, .. } = route(&flow, MODELS[self.model]);
+        let Route { model, why, .. } = route(&flow, self.chosen());
         self.before = None;
         self.run = Some(Run {
             flow,
@@ -2901,9 +2921,9 @@ impl App {
         if !self.pending {
             return;
         }
-        if let Some(why) = self.refused.clone() {
+        if let Some(f) = self.refused.clone() {
             (self.pending, self.list_wait, self.building) = (false, false, None);
-            return self.reply(Err(Fail::Setting(why)));
+            return self.reply(Err(f));
         }
         if self.asks_values() {
             self.pending = false;
@@ -3175,7 +3195,7 @@ impl App {
 
     /// Logs why a call failed, and gives it as a line to show.
     fn failed(&self, f: &Fail) -> String {
-        if let Fail::Setting(why) = f {
+        if let Fail::Setting(why) | Fail::Unread(why) = f {
             return why.clone();
         }
         crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
@@ -3962,6 +3982,7 @@ pub fn hint(f: &Fail) -> Option<&'static str> {
     let t = match f {
         Fail::Timeout | Fail::Budget { .. } => return None,
         Fail::Setting(_) => return Some("a changed setting counts when you open the panel again"),
+        Fail::Unread(_) => return Some("close the panel and open it again"),
         Fail::Failed(t) => t.to_ascii_lowercase(),
     };
     let has = |ws: &[&str]| ws.iter().any(|w| t.contains(w));

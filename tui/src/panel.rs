@@ -76,21 +76,27 @@ pub fn open(pane: &str) -> Result<app::App, String> {
     let _pass = crate::data::ReadPass::begin();
     let cap = capture::capture(pane)?;
     let mut a = app::App::new(pane, cap);
-    match call_options() {
-        Ok((limit, model)) => (a.limit, a.model) = (limit, model),
-        Err(why) => a.refused = Some(why),
-    }
+    call_options(&mut a);
     Ok(a)
 }
 
-/// `@cockpit_panel_timeout` and `@cockpit_panel_model` as the panel uses them, or what is wrong.
-fn call_options() -> Result<(std::time::Duration, usize), String> {
+/// Sets `a`'s time limit and first model from `@cockpit_panel_timeout` and `@cockpit_panel_model`, each
+/// judged apart, or why no call can be made.
+fn call_options(a: &mut app::App) {
     let (limit, model) = ("@cockpit_panel_timeout", "@cockpit_panel_model");
-    let now = crate::data::global_options(&[limit, model])?;
-    Ok((
-        request::time_limit(&now[0]).ok_or_else(|| crate::settings::no(limit, &now[0]))?,
-        app::first_model(&now[1]).ok_or_else(|| crate::settings::no(model, &now[1]))?,
-    ))
+    let now = match crate::data::global_options(&[limit, model]) {
+        Ok(now) => now,
+        Err(why) => return a.refused = Some(request::Fail::Unread(why)),
+    };
+    let no = |option, v| Some(request::Fail::Setting(crate::settings::no(option, v)));
+    match app::first_model(&now[1]) {
+        Some(m) => a.model = m,
+        None => a.refused = no(model, &now[1]),
+    }
+    match request::time_limit(&now[0]) {
+        Some(l) => a.limit = l,
+        None => a.refused = no(limit, &now[0]),
+    }
 }
 
 /// Android under Termux: TERMUX_VERSION is set, or PREFIX is Termux's own tree.
