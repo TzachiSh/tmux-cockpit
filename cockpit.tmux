@@ -204,6 +204,12 @@ elif [ -n "$wn" ]; then       # an old one that was not read is not put back, so
             set-option -g automatic-rename-format "$(cockpit_key_arg "$wn")" 2>/dev/null)
         tmux set-option -g @cockpit_rename_stock "$(cockpit_key_arg "$stock")"
     fi
+    # The active pane's own name, else tmux's stock format. With the panel in front, its agent's pane
+    # is asked: @cockpit_at_name spells the loop that finds it, as a loop's inside cannot see
+    # @cockpit_for. A border or a tab must not read it: it walks the window's panes.
+    tmux set-option -g @cockpit_pane_name '#{?#{!=:#{@cockpit_role},},#{@cockpit_role},#{E:@cockpit_rename_stock}}' ';' \
+        set-option -g @cockpit_at_name '##{P:##{?##{==:##{pane_id},#{@cockpit_for}},##{E:@cockpit_pane_name},}}' ';' \
+        set-option -g @cockpit_window_name '#{?#{@cockpit_for},#{E:#{E:@cockpit_at_name}},#{E:@cockpit_pane_name}}'
     ours='#{E:@cockpit_window_name}'
     case "$wn" in
         "$ours") ;;
