@@ -64,10 +64,11 @@ pub(super) fn write(file: &Path, set: Values) -> Result<String, String> {
 /// `settings export`.
 pub fn export(file: &Path) -> Result<String, String> {
     let out = gather(&saved::saw(crate::data::every_global()?));
-    let all: Vec<_> = out.lines.iter().chain(&out.left).map(|l| format!("{l}\n")).collect();
+    let text = |all: &[String]| all.iter().map(|l| format!("{l}\n")).collect::<String>();
+    let left = text(&out.left);
     match write(file, out.set) {
-        Ok(said) => Ok(format!("{}{said}, {} left out\n", all.concat(), out.left.len())),
-        Err(why) => Err(why),
+        Ok(said) => Ok(format!("{}{left}{said}, {} left out\n", text(&out.lines), out.left.len())),
+        Err(why) => Err(format!("{left}{why}")),
     }
 }
 

@@ -5692,9 +5692,20 @@ sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*▸ Write it*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*settings written*'; sleep 1
+sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
 sso send-keys Tab Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
 is "Reset them works with the light on a group" "" "$(sst show -gqv @cockpit_warn_7d)"
+sleep 1; sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Go on*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*Warn at, week: 3% to 25%*▸ Cancel*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 3*'
+is "More exports the changed settings and imports them again after a reset of all" 25 "$(sst show -gqv @cockpit_warn_7d)"
+sleep 1; sso send-keys Tab Tab Enter; until_cap "$SSO" o '*▸ Export*'; sleep 1
+sso send-keys Tab Tab Enter; until_cap "$SSO" o '*Reset them*'; sleep 1
+sso send-keys Tab Enter; until_cap "$SSO" o '*▸ Changed by you 2*'
 sst set -g @cockpit_trace yes \; set -g @cockpit_panl_key g \; set -g @cockpit_switch Auto
 sleep 1; sso send-keys Tab Enter; until_cap "$SSO" o '*▾ Problems 3*'
 is "Check all names each problem and changes nothing" "3 problems,yes" \
