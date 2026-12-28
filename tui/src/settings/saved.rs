@@ -250,7 +250,7 @@ fn reload() -> Result<&'static str, String> {
 }
 
 /// When a change that this command made counts: the command makes the reload itself.
-fn counts(when: When, loaded: &str) -> String {
+pub(super) fn counts(when: When, loaded: &str) -> String {
     match when {
         When::Now | When::Reload => loaded.into(),
         later => later.to_string(),
@@ -312,32 +312,50 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
 }
 
 /// The value `option` has without its saved one, and where that comes from.
-fn back(option: &str, live: &Values, was: &Marks) -> (String, &'static str) {
-    let now = live.get(option);
+pub(super) fn back(option: &str, now: &str, was: &Marks) -> (String, &'static str) {
     let v = match was.get(option) {
-        Some(w) if now == Some(&w.set) => w.before.as_ref(),
-        _ => now,
+        Some(w) if now == w.set => w.before.as_deref(),
+        _ => Some(now),
     };
     let s = ALL.iter().find(|s| s.option == option);
     let default = s.map_or("", |s| s.default);
-    let v = v.filter(|v| !v.is_empty()).map_or(default, String::as_str);
+    let v = v.filter(|v| !v.is_empty()).unwrap_or(default);
     (
         s.map_or_else(|| or_unset(v), |s| s.shown(v)),
         if v == default { "default" } else { "tmux.conf" },
     )
 }
 
-/// `settings reset` with no option: what a reset of all would change, a line each, by tabs the option, its
-/// saved value, the one it goes back to and where that comes from.
-pub fn changed() -> Result<String, String> {
+/// One saved value, and what a reset gives in its place.
+pub(super) struct Undo {
+    pub option: String,
+    pub saved: String,
+    pub then: String,
+    /// `default` or `tmux.conf`.
+    pub from: &'static str,
+}
+
+/// What a reset of all would change.
+pub(super) fn undo() -> Result<Vec<Undo>, String> {
     let at = place(Duration::ZERO)?;
     let saved = read(&at.path).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
     let (live, was) = live()?;
-    let line = |(o, v): (&String, &String)| {
-        let (then, from) = back(o, &live, &was);
-        format!("{}\t{}\t{then}\t{from}\n", crate::pick::clean(o), safe(v))
+    let one = |(o, v): (&String, &String)| {
+        let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
+        Undo {
+            option: o.clone(),
+            saved: safe(v),
+            then,
+            from,
+        }
     };
-    Ok(saved.iter().map(line).collect())
+    Ok(saved.iter().map(one).collect())
+}
+
+/// `settings reset` with no option: [`undo`], a line each, by tabs.
+pub fn changed() -> Result<String, String> {
+    let line = |u: Undo| format!("{}\t{}\t{}\t{}\n", crate::pick::clean(&u.option), u.saved, u.then, u.from);
+    Ok(undo()?.into_iter().map(line).collect())
 }
 
 /// `settings reset` of the options named, all or none of them.
@@ -352,7 +370,7 @@ pub fn reset(options: &[String]) -> Result<String, String> {
     // the load gives an unset colour its default, and what else counts by a load
     let loaded = reload()?;
     let one = |o: &String| {
-        let (then, from) = back(o, &live, &was);
+        let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
         let s = ALL.iter().find(|s| s.option == o);
         let when = s.map_or(loaded.into(), |s| counts(s.when, loaded));
         let name = s.map_or_else(|| crate::pick::clean(o), |s| s.name.into());
