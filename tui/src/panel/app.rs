@@ -2127,9 +2127,9 @@ impl App {
         match k.code {
             KeyCode::Esc if asks => {
                 let how = if self.tablet {
-                    "tap that button again, or esc, to drop them, anything else stays"
+                    "tap that button again, or esc, to drop it, anything else stays"
                 } else {
-                    "esc again drops them, any other key stays"
+                    "esc again drops it, any other key stays"
                 };
                 self.ask_first(About::FormLeave, format!("this is not saved: {how}"));
             }

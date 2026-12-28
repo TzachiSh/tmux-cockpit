@@ -345,12 +345,13 @@ in Compose.
   only this pane's. Blanks in the name become dashes. "Save" asks first when the template has no
   places, holds a secret, or has the name of another one.
 - The new template then [opens to fill in](#filling-in-a-template), and your text stays in the
-  History. With no places, or with the History off, the panel goes back to your text.
-- "Add a place" opens the form above, where `^S` saves.
+  History. With no places, or when the History does not hold your text, the panel goes back to it.
+- "Add a place" opens the form above, where `^S` saves. A name that no template can have stays in
+  its box, and the panel says so.
 - `Esc` ends the call, and after 60 s it ends by itself. When it fails, or its answer is cut
   off, nothing is changed and `Enter` tries again.
-- `Esc` on the changes asks before it drops them. A panel that closes keeps them, with what
-  you typed in an open change or for the name.
+- `Esc` on the changes asks before it drops them, or a name you typed. A panel that closes keeps
+  all of it, and what you typed in an open change.
 
 Your own prompt for it goes in `~/.config/tmux-cockpit/prompts/reuse.txt`, or under
 `$XDG_CONFIG_HOME`. The shipped one is `tui/prompts/reuse.txt`.
