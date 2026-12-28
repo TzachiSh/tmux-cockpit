@@ -8,7 +8,8 @@ popup size, agent names, the hook trace and the plugin switches. The account opt
 
 Set these before the plugin's `run-shell` line, like every other cockpit option. `cockpit-tui settings`
 lists every setting with its value now, its default and what it allows ([cli.md](cli.md#cockpit-tui-verbs)).
-The menu's `Settings…` row (`prefix + a s`) shows the same in groups, and typing searches them all.
+The menu's `Settings…` row (`prefix + a s`) shows the same in groups, searches them as you
+type, and changes and resets them.
 
 ### Saved settings
 
@@ -93,7 +94,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@cockpit_panel_mode` | `auto` | **Panel layout.** Pc has keys, tablet has places to tap. Auto is tablet under Termux. | auto, pc or tablet | after a reload |
-| `@cockpit_panel_effort` | `medium` | **Panel effort.** How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files. | low, medium, high, xhigh or max | at the next panel |
+| `@cockpit_panel_effort` | `medium` | **Panel effort.** How hard the panel's Claude thinks. More costs more. | low (an explanation reads no files), medium, high, xhigh or max | at the next panel |
 | `@cockpit_panel_history_keep` | `50` | **Prompts kept.** How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest. | a whole number from 1 | at the next panel |
 
 ### Accounts
@@ -119,12 +120,12 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_bg_poll` | `10` | **Background check.** The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload. | a whole number from 1, or off | at the next check of the poller |
 | `@cockpit_rewake_cap` | `10` | **Goal turns.** How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook. | a whole number of up to 9 digits | at the next end of a turn |
 | `@cockpit_trace` | `errors` | **Hook trace.** Which hook calls leave a line in the trace. Errors is only the calls that went wrong. | on, off or errors | at the next hook call |
-| `@cockpit_plugin_pane-state` | `on` | **Hook: state.** Writes what each agent does. Off, each pane keeps the state it has. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_session` | `on` | **Hook: session.** Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_subagent-log` | `on` | **Hook: subagents.** Keeps the list of a session's subagents, which the board shows. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_wake` | `on` | **Hook: wake.** Starts the next look at background agents at once when a session starts, takes a prompt or stops. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_pane-state` | `on` | **Hook: state.** Writes what each agent does. Off, each pane keeps the state it has. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_session` | `on` | **Hook: session.** Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_subagent-log` | `on` | **Hook: subagents.** Keeps the list of a session's subagents, which the board shows. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_wake` | `on` | **Hook: wake.** Starts the next look at background agents at once when a session starts, takes a prompt or stops. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 
 ### Download
 
@@ -206,7 +207,7 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
 it) and `@cockpit_desc_branch` (a sum of the branch's name then, #3064),
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
-`@cockpit_titled` (the session cockpit gave a name inside Claude Code last, and that name, #3151),
+`@cockpit_titled` (the session, and its title inside Claude Code as cockpit left it last, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),
