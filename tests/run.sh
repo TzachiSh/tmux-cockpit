@@ -3676,34 +3676,57 @@ pn_go() {                     # <target-cmd> <draft> [<wait>]  -> PNA target, PN
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" 1
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l "$2"
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-s
-    until_cap "$PN" "$PNB" '*i insert*'
+    until_cap "$PN" "$PNB" '*Put in pane*'
+}
+pn_enter() {                  # <keys before it>  Enter in PNB, pressed again if the screen stays as it is
+    local i j was
+    [ $# -eq 0 ] || "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" "$@"
+    for i in 1 2 3 4 5 6 7 8; do
+        # a new screen takes no Enter for 0.75 s, by the panel's clock
+        sleep 0.85
+        was=$(pn_cap)
+        "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
+        for j in 1 2 3 4 5; do
+            sleep 0.1
+            [ "$(pn_cap)" = "$was" ] || return 0
+        done
+    done
 }
 pn_count() { "$TMUX_REAL" -L "$PN" capture-pane -p -t "$1" | grep -cxF "$2"; }
 pn_cap() { "$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNB" 2>/dev/null; }
 
 printf '<text>panel says hi</text>' > "$PND/reply"
 pn_go 'exec cat' 'say hi' ||
-    bad "the panel reaches its result view" "i insert" \
+    bad "the panel reaches its result view" "Put in pane" \
     "$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNB")"
-# #3012: x says "copied" only of a text tmux has, under set-clipboard's default
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" x
+# #3012: Copy says "copied" only of a text tmux has, under set-clipboard's default
+pn_enter Tab Tab
+until_cap "$PN" "$PNB" '*Edit it here*'
+pn_enter
 until_cap "$PN" "$PNB" '*copied 13 chars to tmux only*'
-is "x copies the answer into a tmux buffer, and says that the panel's client is gone" "panel says hi" \
+is "Copy copies the answer into a tmux buffer, and says that the panel's client is gone" "panel says hi" \
     "$("$TMUX_REAL" -L "$PN" show-buffer 2>/dev/null)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_enter
+# more of them, as from a double press or a held key, go to whichever pane is in front by then
+front=$PNB
+for _ in 1 2 3; do
+    sleep 0.2
+    "$TMUX_REAL" -L "$PN" list-panes -a -F '#{pane_id}' | grep -qx "$PNB" || front=$PNA
+    "$TMUX_REAL" -L "$PN" send-keys -t "$front" Enter
+done
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*'
 # cat echoes a pasted line once and prints it again only after Enter.
-is "i inserts the answer into the target pane without Enter" "1" \
+is "Put in pane puts the answer into the target pane without Enter, though Enter comes again" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
 
-pn_go 'exec cat' 'say hi' || bad "the panel reaches its result view (send)" "i insert" "$(pn_cap)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" s
+pn_go 'exec cat' 'say hi' || bad "the panel reaches its result view (send)" "Put in pane" "$(pn_cap)"
+pn_enter Tab
 until_cap "$PN" "$PNB" '*confirm*'
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Enter
+pn_enter
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*panel says hi*panel says hi*'
-is "s, after its confirm, sends the answer and presses Enter" "2" \
+is "Send now, after its confirm, sends the answer and presses Enter" "2" \
     "$(pn_count "$PNA" 'panel says hi')"
 
 # #2875: a claude moves its folder all the time, as with a cd in a Bash call. The panel opened on
@@ -3736,15 +3759,15 @@ pn_hooked() {                 # PNA as a claude its hooks named, working in PNF1
 pn_hooked_go() {              # <flip file>  -> PNA such a claude, PNB the panel
     local t="exec bash -c 'exec -a claude \"\$0\" \"\$1\" \"\$2\"'"
     pn_go "$t $(tq "$PNTG/claude") $(tq "$PND/hold.py") $(tq "$1")" 'say hi' pn_hooked ||
-        bad "the panel reaches its result view (a claude its hooks named)" "i insert" "$(pn_cap)"
+        bad "the panel reaches its result view (a claude its hooks named)" "Put in pane" "$(pn_cap)"
 }
 pn_set() { "$TMUX_REAL" -L "$PN" set -p -t "$PNA" "$@" >/dev/null 2>&1; }
-pn_insert() {                 # i, then the panel gone
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_insert() {                 # Put in pane, then the panel gone
+    pn_enter
     pn_gone "$PNB"
 }
-pn_refuse() {                 # i on a send the panel refuses: its box closed with ^C, and the log's line
-    "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_refuse() {                 # Put in pane on a send the panel refuses: its box closed with ^C, and the log's line
+    pn_enter
     until_cap "$PN" "$PNB" '*not sent*' >/dev/null
     "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
     pn_gone "$PNB"
@@ -3754,7 +3777,7 @@ pn_hooked_go "$PND/flip-a"
 pn_set @cockpit_dir "$PNF2"
 pn_insert
 until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: i pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
+is "#2875: Put in pane pastes into the claude its hooks named, its folder moved since the panel opened" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
 pn_hooked_go "$PND/flip-b"
 : > "$PND/flip-b"
@@ -3782,7 +3805,7 @@ pn_jobbed() {                 # PNA: an interactive bash running such a claude a
         set -p -t "$PNA" @cockpit_claude_pid "$c:$(cut -d' ' -f22 "/proc/$c/stat")"
 }
 pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
-    bad "the panel reaches its result view (a claude run as a job)" "i insert" "$(pn_cap)"
+    bad "the panel reaches its result view (a claude run as a job)" "Put in pane" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' ||
     bad "#2875: ^Z stops the claude and its shell comes in front" "bash" \
@@ -3821,7 +3844,7 @@ pn_unsent() {                 # the unsent buffers of PNA, one name a line
 }
 # a send refused as the folder moved
 pn_go 'exec cat' 'say hi' pn_plain ||
-    bad "the panel reaches its result view (a refused send)" "i insert" "$(pn_cap)"
+    bad "the panel reaches its result view (a refused send)" "Put in pane" "$(pn_cap)"
 pn_set @cockpit_dir "$PNF2"
 pn_refuse >/dev/null
 PNU=$(pn_unsent)
@@ -3836,7 +3859,7 @@ rm -f "$PND/asked"
 PNENV="$PNENV0 COCKPIT_TUI_BIN=$(tq "$PND/heldtui")"
 pn_hooked_go "$PND/flip-u"
 PNENV=$PNENV0
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_enter
 until_out '?*' ls -- "$PND/asked" >/dev/null
 "$TMUX_REAL" -L "$PN" kill-pane -t "$PNB"
 until_out '?*' pn_unsent >/dev/null
@@ -3847,10 +3870,10 @@ is "#2875: a popup torn down while the send is checked keeps the text in a tmux 
 # #2875: a refused send opens a box over its text. With a shell in front of the claude,
 # the first y only arms the box, and the second sends.
 pn_go "exec bash --norc --noprofile -i" 'say hi' pn_jobbed ||
-    bad "the panel reaches its result view (a shell in front, the box)" "i insert" "$(pn_cap)"
+    bad "the panel reaches its result view (a shell in front, the box)" "Put in pane" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-z
 until_out bash "$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}' >/dev/null
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_enter
 until_cap "$PN" "$PNB" '*not sent*y*send anyway*' >/dev/null
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" y
 until_cap "$PN" "$PNB" '*y again sends it all the same*' >/dev/null
@@ -3862,8 +3885,8 @@ is "#2875: a shell in front asks twice: the first y sends nothing, the second se
     "$PNC|$("$TMUX_REAL" -L "$PN" capture-pane -p -t "$PNA" | grep -c 'panel says hi')"
 
 printf '<text>ab\033[31mcd\007ef</text>' > "$PND/reply"
-pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "i insert" "$(pn_cap)"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" i
+pn_go 'exec cat' 'colour' || bad "the panel reaches its result view (colour)" "Put in pane" "$(pn_cap)"
+pn_enter
 pn_gone "$PNB"
 until_cap "$PN" "$PNA" '*cdef*'
 # An ESC that got through would echo as ^[ and the BEL would vanish silently.
@@ -3873,7 +3896,7 @@ is "control characters never reach the pane" "ab[31mcdef" \
 # The answer is held while you read it, and the pane can move on meanwhile.
 printf '<text>panel says hi</text>' > "$PND/reply"
 pn_go "sh -c 'cat; exec sleep 300'" 'say hi' ||
-    bad "the panel reaches its result view (pane moves on)" "i insert" "$(pn_cap)"
+    bad "the panel reaches its result view (pane moves on)" "Put in pane" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNA" C-d
 for i in $(seq 1 "$POLLS"); do
     [ "$("$TMUX_REAL" -L "$PN" display -p -t "$PNA" '#{pane_current_command}')" = sleep ] && break

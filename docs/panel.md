@@ -21,8 +21,8 @@ file and the answer to a private temp file for the paste.
   typed. The title says what you write: a prompt on a Claude pane, a shell
   command on a shell. `⇥` lists the other kinds by name. The one you pick
   holds until its text comes back. On a Claude pane its result says
-  `you picked this kind`, and `p` writes the same words as a prompt
-  instead, a new call. `^N` picks the model. `^R` turns on
+  `you picked this kind`, and its main button writes the same words as a
+  prompt instead, a new call that takes your answers along. `^N` picks the model. `^R` turns on
   explore first: the write may read a few files in the pane's repo, so
   the prompt names real files and functions (local windows only, never ssh,
   `/`, your home folder or a folder whose path looks like it holds a secret;
@@ -40,8 +40,15 @@ file and the answer to a private temp file for the paste.
   write that still asks with no questions left is told once to write it
   anyway, leaving that point to Claude Code's options or a placeholder. The
   error shows only if it asks again.
-- On a result, `i` inserts it into the pane without Enter, and `s` sends it
-  with Enter after a confirm. The paste is bracketed only when the program
+- A result has a row of buttons with one lit. `Tab` lights the next one,
+  `Shift+Tab` the one before, and `Enter` does the lit one. The line under the row
+  says what it does, what it sends and what it costs. "Put in pane" does not press
+  Enter there, and "Send now" does, after a confirm. More holds Copy, "Write it
+  again", a new call, and "Edit it here", which puts the text in Compose. A
+  result, More and a confirm take an `Enter` only after 0.75 seconds without one,
+  so one pressed while you waited, or held down, does nothing. A panel that `Enter`
+  or a tap closes stays that long too, so a second `Enter` never lands in the pane.
+  The paste is bracketed only when the program
   asked for that, so a multi-line insert into a program that may run each
   line (python3, sh, psql) asks first too. A multi-line send takes `y`,
   not Enter. `n`, `q` or `esc` cancels it.
@@ -49,7 +56,7 @@ file and the answer to a private temp file for the paste.
   corrects one: `⇥` picks which, and Enter writes it again with your
   correction. That takes one of the 3 questions, but a correction is still
   sent when none are left.
-- On steps, `1`-`9` or `↑↓` pick one, `i` inserts it and `s` sends it. The
+- On steps, `1`-`9` or `↑↓` pick one, and the buttons act on it. The
   panel comes back on the steps with that one marked `✓ inserted` or `✓ sent`
   (`+` with `COCKPIT_GLYPHS=ascii`), so you can go on to the next.
 - `↑↓` and `PgUp` `PgDn` scroll a long result, answer or confirm. `esc` or `q`
@@ -141,7 +148,7 @@ and `scripts/cockpit-panel` does the paste and says what it did. Options and
 variables are in [docs/reference/options.md](reference/options.md), and the action file in
 [docs/reference/cli.md](reference/cli.md#the-action-file).
 
-`x` on a result, a step or an answer copies it to a tmux buffer and to your
+Copy on a result or a step, and `x` on an answer, copies it to a tmux buffer and to your
 terminal's clipboard, whatever `set-clipboard` is. `prefix ]` pastes the buffer.
 A drag over the panel's text copies it too, while Claude writes as well. See
 [Copying with the mouse](pickers-and-menus.md#copying-with-the-mouse).
@@ -169,14 +176,14 @@ entry written before the panel kept the window's name shows its project alone.
 - `Tab` reads the whole entry under its project and window: the request, each
   question with your answer, and the text. On a wide screen the list shows its
   first lines beside it.
-- `Enter` opens it as when it was written, so `i`, `s`, `x` and `c` insert, send,
+- `Enter` opens it as when it was written, so its buttons put, send,
   copy and edit it. `Esc` goes back to the list. An insert or a send goes to the
   pane the panel was opened on, also for an entry of another project.
-- `c`, `i` and `s` on it can lose a draft you typed into Compose and did not send.
-  The first press then says so, and the same key again goes on. Another key asks
-  anew. It is the same on any result, steps or answer of the panel. A text
+- Putting, sending or editing it can lose a draft you typed into Compose and did not
+  send. The first `Enter` then says so, and `Enter` again goes on. Another key asks
+  anew. It is the same on any result or steps, and for `c`, `i` and `s` on an answer. A text
   written from that very draft does not ask. A filled [template](#templates) that
-  `c` put in Compose is such a draft when you typed an answer in it.
+  "Edit it here" put in Compose is such a draft when you typed an answer in it.
 - `^K` pins the entry, or unpins it. The count never deletes a pinned one. An
   unpinned one can go at the next write.
 - `^X` asks, and a second `^X` deletes the entry, a pinned one too. Any other key
@@ -277,8 +284,8 @@ key acts on the row you chose, never on the other one.
 - `^E` opens it in the same form, to change its places, its name and what it is
   for. The text around the places is not editable there. No model is called. `a` adds a place
   there too, also to a template saved with none.
-- `^S` in that form replaces the template's own file without asking, and the
-  button names the file. If the file changed or went since the form opened on it,
+- `^S` in that form replaces the template's own file without asking, but asks first when
+  it has no places, and the button names the file. If the file changed or went since the form opened on it,
   `^S` asks first. With a new name, or after `g`, it saves a copy and says that the
   old one is still there.
 - The file does not hold what a place stood for, only its default. So a place you
@@ -337,12 +344,12 @@ model is called.
   default can be a path or a name of the project the template was made in.
 - `Tab` and the arrows move, and `Enter` takes every answer. On an empty box the
   first `Enter` goes to it and names it, and the next one leaves it empty.
-- The text then opens as a written prompt does, so `i`, `s`, `x` and `c` insert,
+- The text then opens as a written prompt does, so its buttons put,
   send, copy and edit it. `Esc` goes back to the boxes.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
 - The filled text is kept in the [History](#the-history-of-written-prompts), with
-  each question and its answer as typed, a password too, and when `c` puts that text
+  each question and its answer as typed, a password too, and when "Edit it here" puts that text
   in Compose, `^S` and `^F` send it to the model as it is. `Esc` and then `Enter`
   with the same answers adds no second entry.
 - Answers you typed are kept when the panel closes, as an unsaved form is. `Esc` in
@@ -483,7 +490,7 @@ is.
   `c` (#1571): its template is the question, then the answer's first
   paragraph, and it puts nothing in the basket. Nothing is pasted or sent. The
   footer's `c` sits after a prompt's `i` and `s` and after `f`, so a narrow
-  footer drops `c` before those. On a Result, `c` is still edit.
+  footer drops `c` before those.
 - **The prompt** is `ask-code.txt`, overridden like the others.
 
 ## Code in the panel
@@ -606,7 +613,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   `EXPLORE_TIMEOUT`, each call. One write can make up to five exploring calls
   on its own: the first, one per round of answered questions (three at most,
   fewer when a reply asks several at once), and the retry when it still asks
-  with none left. Each `r` and each `a` correction is
+  with none left. Each "Write it again" and each `a` correction is
   one more. The budget covers the write prompt's cache and three to five
   reads on sonnet. Reading past that is the agent's job, so the call ends instead
   of keeping the user on Busy. The budget is also the turn limit: `--max-turns`
@@ -1071,17 +1078,18 @@ border, and a drag over several lines would copy the bars (#3062).
 At 40x12 (a phone in portrait), Steps:
 
 ```
-── Your commands in steps (bash) ── fo…
+── Your commands in step… ─ 3-4 of 4 ▲2
+Run it yourself in a terminal: this pane
+runs Claude, not a shell.
 
- 1 Remove the old build
-     $ rm -rf target
 ▎2 Build again
      $ cargo build --release
- 3 Tap Allow in the app
-
-
-
- i insert  s send  ? keys  esc draft ───
+[▸ Write it as a prompt ] [  Copy ]
+[  Put in pane ] [  More ]
+Sends your words, this pane's screen (3
+lines, 0 secrets hidden) to sonnet. One
+paid call.
+ Tab moves on  ? keys  esc goes back ───
 ```
 
 - **Footers drop whole hints**, lowest priority first, never cut one. `esc` and
@@ -1147,9 +1155,12 @@ In tablet mode:
   a fixed height: Home on a Claude Code pane (7 tiles) needs 27 rows, so an
   80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
-  `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
+  `[ verb ]` button on the bottom rows (Compose: write, spelling, insert as
   typed, kind, model, explore, keys, home), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
+- **The button row** of a result stays at the bottom, over those buttons. A tap does
+  what a button says. A paid one that is not lit takes two taps: the first lights it,
+  so you read its line. More's list works the same.
 - **Confirm** gets a big `yes` and `no` pair at the top, 3 rows tall while the
   body keeps half the rows. `yes` is `y`, never Enter, so a multi-line send
   still takes an explicit yes. An armed Answer gets a big `discard it`
@@ -1170,7 +1181,7 @@ In tablet mode:
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
     paste and the reopen fit inside a slow double tap, and the reopened Steps
-    put `[ insert ]` back under the same finger. The state file is unchanged.
+    put "Put in pane" back under the same finger. The state file is unchanged.
 
 At 40x20, a phone in portrait, a send:
 
@@ -1197,8 +1208,8 @@ Enter?
 ────────────────────────────────────────
 ```
 
-**Copy, in both modes.** `x` on a Result copies it, on Steps the selected
-step's command (its note when it has none), on an Answer the prompt for the
+**Copy, in both modes.** Copy on a Result copies it, on Steps the selected
+step's command (its note when it has none), and `x` on an Answer the prompt for the
 agent (the last answer when there is none). `y` was not free: it is Confirm's
 yes. The text is cleaned like a paste (control characters out, tabs and
 newlines kept): an ESC copied out would be a keystroke wherever it is pasted.
