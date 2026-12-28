@@ -19,21 +19,20 @@ pub enum About {
     Delete(String),
     /// `^X` deletes this template, whose file held this (#2922).
     DeleteTemplate(Id, String),
-    /// Esc leaves a changed template form (#2922).
-    FormLeave,
+    /// Esc leaves what was typed or changed for a template (#2922).
+    Leave,
     /// The button takes back a change with something typed in it (#3164).
     TakeBack,
-    /// `^S` saves a template with no places, and `a` adds one (#3109).
-    FormStatic,
-    /// `^S` saves a template with a secret in it.
-    FormSecret,
-    /// `^S` replaces the template of the same name, whose file held this.
-    FormReplace(String),
+    /// Save, on a template with no places (#3109).
+    Static,
+    /// Save, on a template with a secret in it.
+    Secret,
+    /// "Replace the old one", on a template whose file held this. The screen it is on is the question.
+    Replace(String),
 }
 
 impl About {
-    /// `enter`: the question came from a button, which Enter presses again.
-    fn yes(&self, k: KeyEvent, enter: bool) -> bool {
+    fn yes(&self, k: KeyEvent) -> bool {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let is = |c| k.code == KeyCode::Char(c);
         match self {
@@ -41,20 +40,14 @@ impl About {
             About::Discard => k.code == KeyCode::Esc || is('q') && !ctrl,
             About::SendToShell => is('y') && !ctrl,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
-            About::FormLeave => k.code == KeyCode::Esc,
-            About::TakeBack => k.code == KeyCode::Enter,
-            About::FormStatic | About::FormSecret if enter => k.code == KeyCode::Enter,
-            About::FormStatic | About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
+            About::Leave => k.code == KeyCode::Esc,
+            About::TakeBack | About::Static | About::Secret | About::Replace(_) => k.code == KeyCode::Enter,
         }
     }
 
-    /// Whether a no is all that `k` does. Else it also does what it does with no question.
-    pub fn spends(&self, k: KeyEvent) -> bool {
-        match self {
-            About::Draft(_) | About::Discard | About::SendToShell => false,
-            About::FormStatic => k.code != KeyCode::Char('a') || k.modifiers.contains(KeyModifiers::CONTROL),
-            _ => true,
-        }
+    /// Whether a no is all that the key does. Else it also does what it does with no question.
+    pub fn spends(&self) -> bool {
+        !matches!(self, About::Draft(_) | About::Discard | About::SendToShell)
     }
 }
 
@@ -64,7 +57,6 @@ pub struct Again {
     pub words: String,
     /// It is a question of this view: in another one it is neither drawn nor answered.
     view: Discriminant<View>,
-    enter: bool,
 }
 
 /// What a key was to the question that was open.
@@ -78,9 +70,8 @@ pub enum Press {
 
 impl Again {
     pub fn new(about: About, words: String, view: &View) -> Self {
-        let enter = matches!(view, View::Name);
         let view = std::mem::discriminant(view);
-        Self { about, words, view, enter }
+        Self { about, words, view }
     }
 
     pub fn here(&self, view: &View) -> bool {
@@ -89,9 +80,9 @@ impl Again {
 
     /// What `k` is to it.
     pub fn answer(self, k: KeyEvent) -> Press {
-        if self.about.yes(k, self.enter) {
+        if self.about.yes(k) {
             Press::Yes(self.about)
-        } else if self.about.spends(k) {
+        } else if self.about.spends() {
             Press::Spent
         } else {
             Press::Free
@@ -103,11 +94,13 @@ impl Again {
 mod tests {
     use crate::panel::app::{App, Tap, Tile, View};
     use crate::panel::capture::Capture;
-    use crate::panel::template::tests::opened;
+    use crate::panel::fill::Here;
+    use crate::panel::reuse::Reuse;
+    use crate::panel::template::{Id, Owner};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use std::path::Path;
 
-    const NAMES: [&str; 8] = ["draft", "discard", "shell", "delete", "leave", "static", "secret", "replace"];
+    const NAMES: [&str; 7] = ["draft", "discard", "shell", "delete", "leave", "static", "secret"];
 
     fn ctrl(c: char) -> KeyEvent {
         KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
@@ -124,16 +117,24 @@ mod tests {
             text: "theirs".into(),
             scroll: 0,
         };
-        let mut form = |about: &str, file: &str| {
-            let mut f = opened("another", "v3 now");
-            (f.name, f.about) = ("t".into(), about.into());
-            f.key(KeyEvent::from(KeyCode::Char('a')), false, None);
-            for k in [KeyCode::Char('v'), KeyCode::Char('3'), KeyCode::Enter, KeyCode::Esc] {
-                f.key(KeyEvent::from(k), false, None);
-            }
-            std::fs::write(d.join(file), "old").unwrap();
-            (a.view, a.form) = (View::Form, Some(f));
+        // the saved template `t`, with `about` typed for it, on its changes
+        let edit = |a: &mut App, about: &str, vars: &str| {
+            let body = if vars.is_empty() {
+                r#""the same""#
+            } else {
+                r#""now ",{"var":"v"}"#
+            };
+            let file = format!(r#"{{"schema_version":1,"name":"t","description":"","body":[{body}],"vars":[{vars}]}}"#);
+            let id = Id {
+                owner: Owner::Every,
+                name: "t".into(),
+            };
+            std::fs::write(d.join("t.json"), &file).unwrap();
+            let mut r = Reuse::edit_saved(&id, file, Here::default()).unwrap();
+            r.name.all[1].text = about.into();
+            (a.view, a.reuse) = (View::Reuse { sel: 0, scroll: None }, Some(r));
         };
+        let place = r#"{"name":"v","question":"Which?","default":"v3","folder":false}"#;
         let k = match name {
             "draft" => {
                 (a.draft, a.view) = ("my words".into(), result);
@@ -159,22 +160,19 @@ mod tests {
                 ctrl('x')
             }
             "leave" => {
-                form("", "t.json");
+                edit(&mut a, "", place);
+                a.key(KeyEvent::from(KeyCode::Char(' ')));
                 KeyEvent::from(KeyCode::Esc)
             }
             "static" => {
-                let mut f = opened("another", "the same");
-                f.name = "t".into();
-                (a.view, a.form) = (View::Form, Some(f));
-                ctrl('s')
-            }
-            "secret" => {
-                form("AKIAABCDEFGHIJKLMNOP", "other.json");
-                ctrl('s')
+                edit(&mut a, "new", "");
+                a.view = View::Name;
+                KeyEvent::from(KeyCode::Enter)
             }
             _ => {
-                form("", "t.json");
-                ctrl('s')
+                edit(&mut a, "AKIAABCDEFGHIJKLMNOP", place);
+                a.view = View::Name;
+                KeyEvent::from(KeyCode::Enter)
             }
         };
         (a, k)
@@ -186,9 +184,8 @@ mod tests {
             "discard" => a.view == View::Home { sel: 0 },
             "shell" => a.action.is_some(),
             "delete" => !d.join("1000000000001-7.json").exists(),
-            "leave" => a.form.is_none(),
-            "static" | "secret" => d.join("t.json").exists(),
-            _ => std::fs::read_to_string(d.join("t.json")).unwrap() != "old",
+            // a paste goes into the name, so the file saved may have another one
+            _ => a.reuse.is_none(),
         }
     }
 

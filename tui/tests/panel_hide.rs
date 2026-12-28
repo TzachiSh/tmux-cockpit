@@ -7,8 +7,10 @@ use cockpit_tui::panel::action::{hide_body, keep_once, keep_set, read_hidden, wo
 use cockpit_tui::panel::app::{App, Do, InputKind, Tile, View};
 use cockpit_tui::panel::capture::{Capture, Repo};
 use cockpit_tui::panel::envelope::{Flow, OutType};
+use cockpit_tui::panel::fill::Here;
 use cockpit_tui::panel::request::Fail;
-use cockpit_tui::panel::template::{Form, Id, Owner};
+use cockpit_tui::panel::reuse::Reuse;
+use cockpit_tui::panel::template::{Id, Owner};
 use cockpit_tui::panel::view::render;
 use cockpit_tui::theme::Theme;
 
@@ -70,23 +72,6 @@ fn dir(tag: &str) -> Scratch {
     Scratch::fresh(std::env::temp_dir().join(name))
 }
 
-/// The form of a saved template with the text `text`, whose `/w` is the project's folder, to be saved
-/// under a name of its own.
-fn opened(text: &str) -> Form {
-    let place = serde_json::json!({"var": "folder"});
-    let (body, vars) = match text.strip_suffix("/w") {
-        Some(t) => (
-            serde_json::json!([t, place]),
-            serde_json::json!([{"name": "folder", "question": "Which?", "default": "/w", "folder": true}]),
-        ),
-        None => (serde_json::json!([text]), serde_json::json!([])),
-    };
-    let file = serde_json::json!({"schema_version": 1, "name": "saved", "description": "", "body": body, "vars": vars});
-    let mut f = Form::edit(&global("saved"), file.to_string()).unwrap();
-    f.name.clear();
-    f
-}
-
 fn global(name: &str) -> Id {
     Id {
         owner: Owner::Every,
@@ -126,7 +111,7 @@ fn round(a: &mut App, tag: &str) -> App {
         b.action.is_none() && !b.pending && b.req.is_none() && !b.quit,
         "{tag}: nothing is sent, inserted or asked on the way back"
     );
-    assert_eq!(note(&b), Some("back where you left it"));
+    assert!(note(&b).unwrap().starts_with("back where you left it"), "{tag}");
     b
 }
 
@@ -319,12 +304,15 @@ fn the_state_is_per_pane_private_and_never_overwritten() {
 fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let d = dir("form");
     std::fs::set_permissions(&*d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let file = d.join("mine.json");
+    std::fs::write(&file, template("mine", "3")).unwrap();
     let mut a = app("bash");
-    (a.view, a.form) = (View::Form, Some(opened("Deploy v3 now")));
-    // `~` is ^U: a place's name and question come filled in
-    for c in "nmine\nabout it\nav3\n~version\n~איזו גרסה\u{200f} \"one\"?\u{200f}".chars() {
+    (a.view, a.reuse) = (View::Reuse { sel: 0, scroll: None }, Some(edit(&template("mine", "3"))));
+    act(&mut a, Do::Correct);
+    // `~` is ^U: the place's name and question come filled in
+    for c in "~version\t~איזו גרסה\u{200f} \"one\"?\u{200f}".chars() {
         match c {
-            '\n' => key(&mut a, KeyCode::Enter),
+            '\t' => key(&mut a, KeyCode::Tab),
             '~' => ctrl(&mut a, 'u'),
             c => key(&mut a, KeyCode::Char(c)),
         }
@@ -333,13 +321,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     assert!(a.quit, "^C asks nothing");
     let k = work(&a).unwrap().keep("x".into());
     let (body, text) = (k.body, k.text);
-    for part in [
-        "name: mine",
-        "place: version",
-        "  value: v3",
-        "איזו גרסה \"one\"?",
-        "Deploy <<version>> now",
-    ] {
+    for part in ["name: mine", "place: rel", "Place: version", "איזו גרסה \"one\"?", "v<<rel>>beta"] {
         assert!(text.contains(part), "{part} in {text}");
     }
     let mut body = body.unwrap();
@@ -353,54 +335,79 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let mut b = app("bash");
     b.templates = Some(d.to_path_buf());
     b.unhide_in(read(&body).unwrap(), None);
-    assert_eq!(b.form.as_ref().unwrap().state(), a.form.as_ref().unwrap().state());
-    assert!(note(&b).unwrap().contains("with the template; Esc to the list drops it"));
-    std::fs::write(d.join("mine.json"), "old").unwrap();
-    key(&mut b, KeyCode::Esc);
-    ctrl(&mut b, 's');
-    assert_eq!(std::fs::read_to_string(d.join("mine.json")).unwrap(), "old");
-    // a cursor that is off costs nothing, also beside a mark that is dropped on the way in
-    for (at, typed) in [("/form/typing/1", "/form/typing/2"), ("/draft", "/cur")] {
-        let mut j = body.clone();
-        *j.pointer_mut(at).unwrap() = serde_json::json!("איזו\u{200f}");
-        *j.pointer_mut(typed).unwrap() = serde_json::json!(999);
-        assert!(read(&j).is_ok(), "{at}");
-    }
+    assert_eq!(work(&b).unwrap().text(), text);
+    assert!(note(&b).unwrap().contains("with the changed template; Esc until the list drops it"));
+    std::fs::write(&file, "old").unwrap();
+    act(&mut b, Do::Keep);
+    act(&mut b, Do::Name);
+    act(&mut b, Do::Save);
+    assert!(matches!(b.view, View::Taken { .. }), "{:?}", b.view);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "old");
     for (at, odd) in [
-        ("/form/name", serde_json::json!("../mine")),
-        ("/form/rows/0/1", serde_json::json!("a b")),
-        ("/form/sel", serde_json::json!(7)),
-        ("/form", serde_json::json!(null)),
-        ("/busy_back", serde_json::json!({"v": "form"})),
+        ("/reuse/from/0/1", serde_json::json!("../mine")),
+        ("/reuse/from/1", serde_json::json!("{}")),
+        ("/reuse/edits/0/1", serde_json::json!("1 b")),
+        ("/reuse/mine", serde_json::json!([[[0, 9999]]])),
+        ("/reuse/one/0", serde_json::json!(7)),
+        ("/reuse", serde_json::json!(null)),
+        ("/busy_back", serde_json::json!({"v": "change"})),
     ] {
         let mut j = body.clone();
-        *j.pointer_mut(at).unwrap() = odd;
+        *j.pointer_mut(at).unwrap_or_else(|| panic!("{at} in {body}")) = odd;
         assert!(read(&j).is_err(), "{at}");
     }
-    // whatever its keys leave of a saved one comes back (`<` is Up, `!` Esc): a value a dropped
-    // place joined to its neighbour, a default longer than a box takes, a question of marks alone
+    // whatever its keys leave of a saved one comes back: a value a place that was taken back joined to
+    // its neighbour, a default longer than a box takes, a question of marks alone, a name with `_` and
+    // a place picked in a `[hidden]` that the file has as text (#3179)
     let long = "x".repeat(9000);
-    for (default, keys) in [("3", "abeta\n!<d"), (long.as_str(), "\n\n\n"), ("3", "\n\n~\u{200f}\n")] {
-        let file = serde_json::json!({
-            "schema_version": 1, "name": "t", "description": "", "body": ["v", {"var": "rel"}, "beta"],
-            "vars": [{"name": "rel", "question": "Which?", "default": default, "folder": false}],
-        });
+    for (default, keys) in [
+        ("3", " "),
+        ("a password: [hidden] b", " "),
+        (long.as_str(), " "),
+        ("3", "\n\t~\u{200f}"),
+        (long.as_str(), "\n~n\n"),
+    ] {
         let mut a = app("bash");
-        (a.view, a.form) = (View::Form, Some(Form::edit(&global("t"), file.to_string()).unwrap()));
+        (a.view, a.reuse) = (View::Reuse { sel: 0, scroll: None }, Some(edit(&template("my_t", default))));
         for c in keys.chars() {
             match c {
-                '\n' => key(&mut a, KeyCode::Enter),
-                '<' => key(&mut a, KeyCode::Up),
-                '!' => key(&mut a, KeyCode::Esc),
+                '\n' if matches!(a.view, View::Reuse { .. }) => act(&mut a, Do::Correct),
+                '\n' => act(&mut a, Do::Keep),
+                '\t' => key(&mut a, KeyCode::Tab),
                 '~' => ctrl(&mut a, 'u'),
                 c => key(&mut a, KeyCode::Char(c)),
             }
         }
+        if let Some(at) = default.find("hidden") {
+            let r = a.reuse.as_mut().unwrap();
+            r.pick(&(1 + at..1 + at + 6)).unwrap();
+            r.one.as_mut().unwrap().boxes.all[0].text = "what".into();
+            r.close(true).unwrap();
+            assert!(r.plain().contains("password: [<<what>>]"), "{}", r.plain());
+        }
         let j = hide_body(&a, NOW).unwrap();
         let j = serde_json::from_str(j.split_once('\n').unwrap().1).unwrap();
-        let back = read(&j).unwrap_or_else(|e| panic!("{keys:?}: {e}")).form.unwrap();
-        assert_eq!(back.marked(), a.form.unwrap().marked(), "{keys:?}");
+        let back = read(&j).unwrap_or_else(|e| panic!("{keys:?}: {e}")).reuse.unwrap();
+        assert_eq!(back.plain(), a.reuse.unwrap().plain(), "{keys:?}");
     }
+}
+
+/// A saved template's file: `rel` is a place in `v<<rel>>beta`.
+fn template(name: &str, default: &str) -> String {
+    serde_json::json!({
+        "schema_version": 1, "name": name, "description": "", "body": ["v", {"var": "rel"}, "beta"],
+        "vars": [{"name": "rel", "question": "Which?", "default": default, "folder": false}],
+    })
+    .to_string()
+}
+
+/// The changes to the saved template `file`, as `^E` opens it.
+fn edit(file: &str) -> Reuse {
+    let name = serde_json::from_str::<serde_json::Value>(file).unwrap()["name"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    Reuse::edit_saved(&global(&name), file.into(), Here::default()).unwrap()
 }
 
 /// #2979: what a panel holds comes back whatever lies on top as it ends: a draft made from an
@@ -452,9 +459,8 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 let at = format!("{top} over {held}, {out}");
                 let mut a = app("bash");
                 if held == "form" {
-                    (a.view, a.form) = (View::Form, Some(opened("Deploy v3 now")));
-                    typ(&mut a, "n");
-                    typ(&mut a, "mine");
+                    (a.view, a.reuse) = (View::Reuse { sel: 0, scroll: Some(0) }, Some(edit(&template("mine", "3"))));
+                    typ(&mut a, " ");
                 } else {
                     if held.ends_with("older draft") {
                         key(&mut a, KeyCode::Char('2'));
@@ -483,7 +489,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     ("draft", _) => "draft and conversation",
                     ("answer", "typed") => "typed line and conversation",
                     ("answer", _) => "conversation",
-                    ("form", _) => "template",
+                    ("form", _) => "changed template",
                     (_, "typed") => "typed line, draft and conversation",
                     _ => "draft and conversation",
                 };
@@ -494,7 +500,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     "{at}: {how}"
                 );
                 assert_eq!(words, want, "{at}");
-                let whole = if held == "form" { "Deploy v3 now" } else { shown };
+                let whole = if held == "form" { "v3beta" } else { shown };
                 assert!(k.text.contains(whole) && k.text.contains(&draft), "{at}: {}", k.text);
                 if out == "taken" {
                     assert!(k.body.is_none(), "{at}");
@@ -510,7 +516,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 assert!(note(&b).unwrap().contains(&format!("with the {want}; ")), "{at}: {:?}", note(&b));
                 assert_eq!(work(&b).unwrap().text(), k.text, "{at}");
                 if held == "form" {
-                    assert_eq!(b.form.as_ref().unwrap().state(), a.form.as_ref().unwrap().state(), "{at}");
+                    assert!(matches!(b.view, View::Reuse { .. }), "{at}");
                     continue;
                 }
                 if held == "draft" {
@@ -797,13 +803,23 @@ fn a_template_is_for_every_project_or_for_one() {
     };
     let save = |p: &mut App, name: &str, text: &str, only: bool| {
         // the folder is a place, so the save asks nothing (#3109)
-        (p.view, p.form) = (View::Form, Some(opened(&format!("{text} in /w"))));
-        typ(p, if only { "gn" } else { "n" });
+        let here = Here {
+            folder: "/w".into(),
+            ..Here::default()
+        };
+        let text = format!("{text} in /w");
+        let mut r = Reuse::new(&text, here, p.view.clone(), false).by_hand().unwrap();
+        r.pick(&(text.len() - 2..text.len())).unwrap();
+        r.close(true).unwrap();
+        (p.view, p.reuse) = (View::Name, Some(r));
         typ(p, name);
+        if only {
+            key(p, KeyCode::Tab);
+            key(p, KeyCode::Tab);
+            typ(p, " ");
+        }
         key(p, KeyCode::Enter);
-        key(p, KeyCode::Esc);
-        ctrl(p, 's');
-        p.again().is_none() && p.form.is_none()
+        p.again().is_none() && p.reuse.is_none()
     };
     let result = |p: &App| match &p.view {
         View::Result { text, .. } => text.clone(),
@@ -839,12 +855,11 @@ fn a_template_is_for_every_project_or_for_one() {
     let mut p = pane(&a);
     list(&mut p);
     ctrl(&mut p, 'e');
+    act(&mut p, Do::Name);
+    key(&mut p, KeyCode::Tab);
+    typ(&mut p, "edited");
     let mut back = round(&mut p, "owner-form");
-    typ(&mut back, "n");
     key(&mut back, KeyCode::Enter);
-    typ(&mut back, "edited");
-    key(&mut back, KeyCode::Enter);
-    ctrl(&mut back, 's');
     let global = std::fs::read_to_string(t.join("plan.json")).unwrap();
     assert!(global.contains("for all") && !global.contains("edited"), "{global}");
     list(&mut p);
@@ -862,10 +877,12 @@ fn a_template_is_for_every_project_or_for_one() {
     p.cap.repo = Repo::ready("");
     assert_eq!(list(&mut p), ["global old", "global plan"]);
     assert!(note(&p).unwrap().contains("only the global templates are listed"));
-    (p.view, p.form) = (View::Form, Some(opened("x")));
-    typ(&mut p, "g");
+    (p.view, p.reuse) = (View::Name, Some(edit(&template("t", "3"))));
+    key(&mut p, KeyCode::Tab);
+    key(&mut p, KeyCode::Tab);
+    typ(&mut p, " ");
     assert!(note(&p).unwrap().starts_with("still for every project"), "{:?}", note(&p));
-    assert_eq!(p.form.as_ref().unwrap().owner, Owner::Every);
+    assert_eq!(p.reuse.as_ref().unwrap().owner, Owner::Every);
     // each project has its own private folder
     let all: Vec<_> = std::fs::read_dir(t.join("projects")).unwrap().map(|f| f.unwrap().path()).collect();
     assert_eq!(all.len(), 2);

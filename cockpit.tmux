@@ -712,13 +712,13 @@ fi
 # folder and Switch branch show when the border has no room for the path or the
 # branch. A row replays its action's key (send-keys -K), so a rebound key moves
 # its row and an off key drops it. ##: display-menu expands an item's command
-# once, so a quote in a path or name reaches the command as data. A key that ends in ;
-# is quoted: the row ending in it cut the menu's bind-key short there, and an escape is
-# spent before the row runs (#1152).
+# once, so a quote in a path or name reaches the command as data. A key is quoted: a #, a
+# quote or a $ means something else there, and a row ending in ; cut the menu's bind-key
+# short, as an escape is spent before the row runs (#1152).
 rows=()
 row() {
     local k=$3
-    case $k in *';') k="'$k'" ;; esac
+    case $k in *\'*) k="\"$k\"" ;; *) k="${k:+"'$k'"}" ;; esac
     [ -z "$k" ] || rows+=("$1" "$2" "switch-client -T prefix ; send-keys -K $k")
 }
 row 'Board of every agent'        w "$bk"

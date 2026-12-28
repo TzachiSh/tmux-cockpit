@@ -9,7 +9,8 @@ use super::fill::Here;
 use super::is_word;
 use super::parse::{self, Change};
 use super::redact::{self, HIDDEN};
-use super::template::{Form, Owner, Row, SLOTS, at, place_name, slot, template_name};
+use super::template::Part as saved;
+use super::template::{Form, Id, Owner, Row, SLOTS, at, place_name, slot, template_name};
 use serde_json::{Value, json};
 use std::ops::Range;
 
@@ -47,6 +48,11 @@ pub struct Edit {
     pub on: bool,
     /// A person picked its words (#3164), so no reply of Claude's takes it away.
     pub mine: bool,
+    /// Which place of the saved template that is edited it is, in its file's order (#3164). Off, what
+    /// it starts with stands there.
+    pub saved: Option<usize>,
+    /// It stands for the project's folder, also under another name.
+    pub folder: bool,
     /// Where the old words are, more than once only for a place.
     at: Vec<Range<usize>>,
     /// The words it names, without the blanks around them: where a person's own new words go.
@@ -61,6 +67,11 @@ impl Edit {
 
     pub fn is_place(&self) -> bool {
         self.kind != Kind::Wording
+    }
+
+    /// Taken back, it still puts words of its own in the text: what it starts with was changed.
+    fn reworded(&self) -> bool {
+        !self.on && self.saved.is_some() && self.first != self.old
     }
 
     fn has(&self, r: &Range<usize>) -> bool {
@@ -78,6 +89,8 @@ impl Edit {
             why: String::new(),
             on: true,
             mine: true,
+            saved: None,
+            folder: false,
             words: at[0].clone(),
             at,
         }
@@ -88,6 +101,8 @@ impl Edit {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part<'a> {
     Kept(&'a str),
+    /// A saved template's place that was taken back, with other words than the text has there.
+    Back(&'a Edit),
     New(&'a Edit),
 }
 
@@ -202,6 +217,8 @@ impl Plan {
                 why: "a secret is never saved".into(),
                 on: true,
                 mine: false,
+                saved: None,
+                folder: false,
                 words: h.clone(),
                 at: vec![h],
             });
@@ -247,9 +264,10 @@ impl Plan {
     /// The edit that is on and has words of the edit `i`, or its name: only one of them can be on.
     pub fn clash(&self, i: usize) -> Option<&Edit> {
         let e = &self.edits[i];
-        let same = |o: &Edit| e.is_place() && o.is_place() && o.new == e.new || e.at.iter().any(|r| o.has(r));
-        let mut others = self.edits.iter().enumerate().filter(|(j, o)| *j != i && o.on);
-        others.find(|(_, o)| same(o)).map(|(_, o)| o)
+        let name = |o: &Edit| o.on && e.is_place() && o.is_place() && o.new == e.new;
+        let words = |o: &Edit| (o.on || o.reworded()) && e.at.iter().any(|r| o.has(r));
+        let mut others = self.edits.iter().enumerate().filter(|(j, _)| *j != i);
+        others.find(|(_, o)| name(o) || words(o)).map(|(_, o)| o)
     }
 
     /// Where the words at `r` become a place when a person picks them: there, and wherever else they
@@ -259,7 +277,7 @@ impl Plan {
         if !at.contains(r) {
             at = vec![r.clone()];
         }
-        at.retain(|a| !self.edits.iter().any(|e| e.on && e.has(a)));
+        at.retain(|a| !self.edits.iter().any(|e| (e.on || e.reworded()) && e.has(a)));
         at
     }
 
@@ -284,9 +302,29 @@ impl Plan {
         Ok(self.edits.iter().position(there).unwrap_or(0))
     }
 
+    /// A person's own place read back from where its words are. As in [`Plan::picks`], only the place of
+    /// a secret keeps its words: `[hidden]` in a saved template is text.
+    fn mine(&self, v: Value) -> Result<Edit, String> {
+        let at = ranges(v)?;
+        let taken = |r: &Range<usize>| self.edits.iter().any(|e| e.kind == Kind::Hidden && e.has(r));
+        let words = at.first().and_then(|r| self.text.get(r.clone())).filter(|w| !w.trim().is_empty());
+        let fits = |i: usize| {
+            let r = &at[i];
+            self.text.get(r.clone()) == words && !taken(r) && (i == 0 || at[i - 1].end <= r.start)
+        };
+        if words.is_none() || !(0..at.len()).all(fits) {
+            return Err("a place whose words are not in the text".into());
+        }
+        Ok(Edit::picked(&self.text, at, String::new(), String::new(), String::new()))
+    }
+
     /// Whether the text is the same again with the old words of every edit that is on.
     fn fits(&self) -> bool {
-        self.build(|e| e.old.clone()) == self.text
+        let old = |(_, p)| match p {
+            Part::Kept(t) => t,
+            Part::Back(e) | Part::New(e) => e.old.as_str(),
+        };
+        self.parts().into_iter().map(old).collect::<String>() == self.text
     }
 
     /// `name`, or with a number when a place that is on has it.
@@ -356,6 +394,8 @@ impl Plan {
             why: c.why.replace('\n', " "),
             on: true,
             mine: false,
+            saved: None,
+            folder: false,
             at,
             words,
         })
@@ -406,51 +446,42 @@ impl Plan {
         Ok(p)
     }
 
-    /// The text in pieces, with the edits that are on.
-    fn parts(&self) -> Vec<Part<'_>> {
+    /// The text in pieces, with the edits that are on, and where in the text each begins.
+    fn parts(&self) -> Vec<(usize, Part<'_>)> {
         let mut all: Vec<_> = self
             .edits
             .iter()
-            .filter(|e| e.on)
+            .filter(|e| e.on || e.reworded())
             .flat_map(|e| e.at.iter().map(move |r| (r, e)))
             .collect();
         all.sort_by_key(|(r, _)| r.start);
         let (mut out, mut from) = (vec![], 0);
         for (r, e) in all {
             if from < r.start {
-                out.push(Part::Kept(&self.text[from..r.start]));
+                out.push((from, Part::Kept(&self.text[from..r.start])));
             }
-            out.push(Part::New(e));
+            out.push((r.start, if e.on { Part::New(e) } else { Part::Back(e) }));
             from = r.end;
         }
         if from < self.text.len() {
-            out.push(Part::Kept(&self.text[from..]));
+            out.push((from, Part::Kept(&self.text[from..])));
         }
         out
     }
 
-    /// [`Plan::parts`] with the edits that are on, and where in the text each begins.
+    /// The text as it is now, in the same way.
     pub fn pieces(&self) -> Vec<(usize, Part<'_>)> {
-        let mut from = 0;
-        let one = |p: Part<'_>| match p {
-            Part::Kept(t) => t.len(),
-            Part::New(e) => e.at[0].len(),
-        };
-        let mut all = vec![];
-        for p in self.parts() {
-            all.push((from, p));
-            from += one(p);
-        }
-        all
+        self.parts()
     }
 
     /// The text with `f` for each edit that is on.
     fn build(&self, f: impl Fn(&Edit) -> String) -> String {
         let one = |p: Part| match p {
             Part::Kept(t) => t.to_string(),
+            Part::Back(e) => e.first.clone(),
             Part::New(e) => f(e),
         };
-        self.parts().into_iter().map(one).collect()
+        self.parts().into_iter().map(|(_, p)| one(p)).collect()
     }
 
     /// The new text, each place between `marks`.
@@ -463,23 +494,57 @@ impl Plan {
 
     /// The form that names and saves it.
     pub fn form(&self) -> Form {
-        let places = self.edits.iter().filter(|e| e.on && e.kind != Kind::Wording);
+        let mut places: Vec<_> = self.edits.iter().filter(|e| e.on && e.is_place()).collect();
+        // a saved template keeps its order, and a new place goes after its own
+        places.sort_by_key(|e| e.saved.unwrap_or(usize::MAX));
+        let folder = places
+            .iter()
+            .position(|e| e.folder)
+            .or(places.iter().position(|e| e.saved.is_none() && e.new == "folder"));
         let rows: Vec<Row> = places
+            .into_iter()
             .zip(SLOTS)
             .map(|(e, c)| Row {
-                on: true,
                 name: e.new.clone(),
                 question: e.question.clone(),
                 value: c.into(),
                 default: e.first.clone(),
-                slot: true,
             })
             .collect();
         let text = self.build(|e| match e.kind {
             Kind::Wording => e.new.clone(),
             _ => rows.iter().find(|r| r.name == e.new).map_or(String::new(), |r| r.value.clone()),
         });
-        Form::reused(text, rows)
+        Form::new(text, rows, folder)
+    }
+
+    /// The saved template `f`: its text with what each place starts with, and an edit for each place.
+    /// One that starts with nothing has its own mark of [`SLOTS`] there.
+    fn saved(f: &Form) -> Self {
+        let (mut text, mut edits): (String, Vec<Edit>) = (String::new(), vec![]);
+        for p in f.parts() {
+            let r = match p {
+                saved::Text(t) => {
+                    text.push_str(t);
+                    continue;
+                }
+                saved::Place(r) => r,
+            };
+            let from = text.len();
+            text.push_str(if r.default.is_empty() { &r.value } else { &r.default });
+            let at = from..text.len();
+            if let Some(e) = edits.iter_mut().find(|e| e.new == r.name) {
+                e.at.push(at);
+                continue;
+            }
+            edits.push(Edit {
+                mine: false,
+                saved: f.rows().iter().position(|q| q.name == r.name),
+                folder: f.is_folder(r),
+                ..Edit::picked(&text, vec![at], r.name.clone(), r.question.clone(), r.default.clone())
+            });
+        }
+        Self { text, edits, left: vec![] }
     }
 
     /// Whether Claude has a change in it. The places of secrets are the panel's own.
@@ -492,6 +557,9 @@ impl Plan {
         let Some(e) = self.edits.get(i) else { return Ok(()) };
         if e.kind == Kind::Hidden {
             return Err("a secret is never saved, so its place stays".into());
+        }
+        if e.saved.is_some() && e.on && e.first.is_empty() {
+            return Err("fill in \"Starts with\" first: those are the words that go in its place".into());
         }
         if !e.on
             && let Some(o) = self.clash(i)
@@ -506,6 +574,10 @@ impl Plan {
             } else {
                 "this name"
             };
+            // no way out by taking it back, as it is
+            if !o.on {
+                return Err(format!("{what} was taken back with other words there: put that in as it was first"));
+            }
             return Err(format!("{what} has {has} now: take that back first"));
         }
         self.edits[i].on ^= true;
@@ -537,6 +609,8 @@ pub struct Reuse {
     pub back: View,
     /// The history holds the text.
     pub kept: bool,
+    /// The saved template it edits, and its file as it was read (#3164).
+    pub from: Option<(Id, String)>,
     /// The call is out.
     pub asking: bool,
     /// Claude's reply, none when only a person made changes, and what it became.
@@ -560,11 +634,12 @@ impl Reuse {
             },
             back,
             kept,
+            from: None,
             asking: true,
             done: None,
             one: None,
             name: Boxes::new(&[
-                ("Name", "letters, digits and dashes", ""),
+                ("Name", "letters, digits, - and _", ""),
                 ("What for", "one line, for you", ""),
                 ("For", "", &Owner::Every.whom()),
             ]),
@@ -582,6 +657,21 @@ impl Reuse {
         ]);
         self.owner = f.owner.clone();
         self
+    }
+
+    /// The saved template `id`, whose file holds `file`, to edit. One with a secret in it is not opened:
+    /// what is typed and kept here is redacted, so a save could lose it.
+    pub fn edit_saved(id: &Id, file: String, here: Here) -> Result<Self, String> {
+        let f = Form::read(id, &file)?;
+        let found = f.secrets();
+        if !found.is_empty() {
+            return Err(format!("it holds {}, and these screens can't keep a secret", found.join(", ")));
+        }
+        let plan = Plan::saved(&f);
+        let mut r = Self::new("", here, View::Templates, false).of(&f);
+        (r.text, r.asking) = (plan.text.clone(), false);
+        (r.done, r.from) = (Some((None, plan)), Some((id.clone(), file)));
+        Ok(r)
     }
 
     pub fn sent(&self) -> String {
@@ -684,7 +774,7 @@ impl Reuse {
     /// The template's name as it was typed, its blanks as dashes. `Err` says why it is none. The name
     /// leaves its box only through here.
     pub fn named(&self) -> Result<String, String> {
-        let name = sanitize(self.name.text(0)).replace([' ', '_'], "-");
+        let name = sanitize(self.name.text(0)).replace(' ', "-");
         template_name(&name).map(|()| name)
     }
 
@@ -694,6 +784,7 @@ impl Reuse {
         f.name = self.named().unwrap_or_default();
         f.about = sanitize(self.name.text(1));
         f.owner = self.owner.clone();
+        f.from = self.from.clone();
         Some(f)
     }
 
@@ -716,8 +807,20 @@ impl Reuse {
 
     /// Leaving it would lose something: changes that were paid for, or what was typed on any of its screens.
     pub fn unsaved(&self) -> bool {
-        let made = |p: &Plan| p.edits.iter().any(|e| self.asked() || e.mine);
+        let mine = |p: &Plan| p.edits.iter().any(|e| self.asked() || e.mine);
+        let made = |p: &Plan| {
+            // what a save would write, by what the file says
+            let other =
+                |(id, file): &(Id, String)| Form::read(id, file).is_ok_and(|f| self.form().is_some_and(|now| now.json() != f.json()));
+            mine(p) || self.from.as_ref().is_some_and(other)
+        };
         self.plan().is_some_and(made) || self.name.touched() || self.one.as_ref().is_some_and(|o| o.boxes.touched())
+    }
+
+    /// The saved template it edits, when a save goes over its own file.
+    pub fn over(&self) -> Option<&Id> {
+        let (id, _) = self.from.as_ref()?;
+        (id.owner == self.owner && self.named().as_ref() == Ok(&id.name)).then_some(id)
     }
 
     /// For a hidden panel's state, with `back` as its writer gives it. [`Reuse::restore`] reads it.
@@ -731,23 +834,9 @@ impl Reuse {
         let Here { folder, project, branch } = &self.here;
         Some(json!({
             "text": self.text, "folder": folder, "project": project, "branch": branch, "back": back, "kept": self.kept, "reply": reply,
+            "from": self.from.as_ref().map(|(id, file)| json!([id.state(), file])),
             "mine": mine, "edits": edits, "one": one, "name": self.name.state(), "for": self.owner.state(),
         }))
-    }
-
-    /// A person's own place read back from where its words are.
-    fn mine(&self, v: Value) -> Result<Edit, String> {
-        let at = ranges(v)?;
-        let taken: Vec<_> = self.text.match_indices(HIDDEN).map(|(i, h)| i..i + h.len()).collect();
-        let words = at.first().and_then(|r| self.text.get(r.clone())).filter(|w| !w.trim().is_empty());
-        let fits = |i: usize| {
-            let r = &at[i];
-            self.text.get(r.clone()) == words && !taken.iter().any(|t| meet(r, t)) && (i == 0 || at[i - 1].end <= r.start)
-        };
-        if words.is_none() || !(0..at.len()).all(fits) {
-            return Err("a place whose words are not in the text".into());
-        }
-        Ok(Edit::picked(&self.text, at, String::new(), String::new(), String::new()))
     }
 
     /// The reply is checked again as when it came, so no odd state gets an edit past the checks.
@@ -759,20 +848,27 @@ impl Reuse {
             branch: o.text("branch")?,
         };
         let (text, back) = (o.text("text")?, view(o.take("back")?)?);
-        if !matches!(back, View::Result { .. }) {
-            return Err("a text from no result".into());
-        }
-        let mut r = Self::new(&text, here, back, o.flag("kept")?);
+        let kept = o.flag("kept")?;
+        let mut r = match o.take("from")? {
+            Value::Null if matches!(back, View::Result { .. }) => Self::new(&text, here, back, kept),
+            Value::Null => return Err("a text from no result".into()),
+            v => {
+                let [id, file] = tuple(v)?;
+                Self::edit_saved(&Id::restore(id)?, text_of(file)?, here)?
+            }
+        };
         r.asking = false;
-        let mut mine = vec![];
-        for v in o.list("mine")? {
-            mine.push(r.mine(v)?);
-        }
+        let mine = o.list("mine")?;
         let reply = match o.take("reply")? {
             Value::Null => None,
             v => Some(text_of(v)?),
         };
-        let mut plan = Plan::new(r.text.clone(), &r.here, reply.as_deref().unwrap_or(NO_EDITS))?;
+        let mut plan = match (r.plan(), &reply) {
+            (Some(p), None) => p.clone(),
+            (Some(_), _) => return Err("a reply on a saved template".into()),
+            (None, _) => Plan::new(r.text.clone(), &r.here, reply.as_deref().unwrap_or(NO_EDITS))?,
+        };
+        let mine: Vec<_> = mine.into_iter().map(|v| plan.mine(v)).collect::<Result<_, _>>()?;
         plan.edits.extend(mine);
         plan.sort();
         let edits = o.list("edits")?;
@@ -876,5 +972,37 @@ mod tests {
         p.edits.iter_mut().for_each(|e| e.on = false);
         assert_eq!(p.marked(["<<", ">>"]), shown(text));
         assert!(Plan::new(shown(text), &here, out.strip_suffix("</edits>").unwrap()).is_err());
+    }
+
+    /// Picked words are a place only where they stand as whole words, words that a place has are not
+    /// taken again, and text that looks like a mark stays text (#2922).
+    #[test]
+    fn a_template_holds_the_text_with_its_values_cut_out() {
+        let text = "in /w/app and /w/app-2, 3 of 13 at 3.5: {{x}} app main app.";
+        let here = Here {
+            folder: "/w/app".into(),
+            ..Here::default()
+        };
+        let mut r = Reuse::new(text, here, View::Home { sel: 0 }, true).by_hand().unwrap();
+        for (v, name) in [("/w/app", ""), ("3", "n"), ("app main", "both"), ("app", "one")] {
+            let at = if v == "3" {
+                text.find("3 of")
+            } else {
+                text.rfind(v).filter(|_| v != "/w/app").or(text.find(v))
+            }
+            .unwrap();
+            r.pick(&(at..at + v.len())).unwrap();
+            if !name.is_empty() {
+                r.one.as_mut().unwrap().boxes.all[0].text = name.into();
+            }
+            r.close(true).unwrap();
+        }
+        let body = json!([
+            "in ", {"var": "folder"}, " and /w/app-2, ", {"var": "n"}, " of 13 at 3.5: {{x}} ",
+            {"var": "both"}, " ", {"var": "one"}, "."
+        ]);
+        assert_eq!(r.form().unwrap().json()["body"], body);
+        r.done.as_mut().unwrap().1.edits.iter_mut().for_each(|e| e.on = false);
+        assert_eq!(r.form().unwrap().marked(), text);
     }
 }

@@ -1,6 +1,6 @@
 //! The panel's Templates view (#2922): the saved templates on `pick`'s list and filter, this
 //! project's first, then the global ones (#3030), each by name.
-//! `^E` opens one in the form, `^X` deletes it, Tab reads it whole.
+//! `^E` opens one to edit it, `^X` deletes it, Tab reads it whole.
 use super::past::draw_list;
 use super::template::{FILE_MAX, Form, Id, Owner};
 use crate::board::read_small;
@@ -53,7 +53,7 @@ fn of(templates: &Path, owner: &Owner) -> Result<Vec<Saved>, String> {
             owner: owner.clone(),
             name: name.into(),
         };
-        let form = seen.clone().and_then(|s| Form::edit(&id, s));
+        let form = seen.clone().and_then(|s| Form::read(&id, &s));
         all.push(Saved { id, seen, form });
     }
     all.sort_by(|a, b| a.id.name.cmp(&b.id.name));
@@ -149,7 +149,7 @@ impl Shelf {
         let Some(s) = self.of(r) else { return Line::default() };
         let (value, meta) = (Style::new().fg(th.value), Style::new().fg(th.meta));
         let (about, places) = match &s.form {
-            Ok(f) => match f.rows.len() {
+            Ok(f) => match f.rows().len() {
                 0 => (f.about.clone(), "no places".to_string()),
                 1 => (f.about.clone(), "1 place".into()),
                 n => (f.about.clone(), format!("{n} places")),

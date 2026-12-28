@@ -238,12 +238,11 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | The panel history's count never removes a pinned entry, the newest ones or the one just written | `a_prune_keeps_the_pinned_the_newest_and_its_own` | tui/src/panel/history.rs |
 | lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
 | lost work | Each question that a second press answers goes on only at that very next key, never after the help, a paste, another key, the card or another view | `a_question_is_answered_only_by_the_next_key` | tui/src/panel/again.rs |
-| lost work | A changed template form comes back after the panel ends, an odd state of one is refused, and neither replaces a template | `a_changed_template_form_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
-| lost work | A draft, an answer with its conversation and a form are kept whatever view is on top, each way a panel ends, and a line sent from a box is back in it when its call has no answer | `the_work_under_any_view_is_kept_each_way_out` | tui/tests/panel_hide.rs |
-| lost work | A double tap drops no row of a template form | `a_double_tap_drops_no_row_of_a_form` | tui/src/panel/template.rs |
+| lost work | A changed template comes back after the panel ends, an odd state of one is refused, and neither replaces a template | `a_changed_template_form_is_kept_when_the_panel_ends` | tui/tests/panel_hide.rs |
+| lost work | A draft, an answer with its conversation and a changed template are kept whatever view is on top, each way a panel ends, and a line sent from a box is back in it when its call has no answer | `the_work_under_any_view_is_kept_each_way_out` | tui/tests/panel_hide.rs |
+| lost work | A double tap drops no place of a template | `a_double_tap_drops_no_place_of_a_template` | tui/src/panel/template.rs |
 | lost work | A saved template gets places under a second name, and the old file goes only while it is the one asked about | `a_saved_template_is_made_reusable_beside_the_old_one` | tui/tests/panel_request.rs |
-| lost work | A template is replaced only on a second key, and only while it is the file asked about | `a_template_is_replaced_only_on_a_second_key` | tui/src/panel/template.rs |
-| lost work | An edit or a delete of a saved template never touches a file that changed since it was read, nor the global or project one of the same name | `a_saved_template_is_edited_and_deleted_only_as_it_was_read` | tui/src/panel/template.rs |
+| lost work | An edit or a delete of a saved template never touches a file that changed since it was read, nor the global or project one of the same name, and one with a secret in it is not opened to edit | `a_saved_template_is_edited_and_deleted_only_as_it_was_read` | tui/src/panel/template.rs |
 | lost work | A template is filled in for another project, its answers as text, the history keeps the result once, they come back after the panel ends, and in Compose they are lost only on a second key | `a_template_is_filled_in_for_another_project` | tui/tests/panel_hide.rs |
 | lost work | A template for one project lists in all its worktrees and in no other project, a global one in each, and none is saved under a project that is not known | `a_template_is_for_every_project_or_for_one` | tui/tests/panel_hide.rs |
 | calculation | A compare that tmux cuts never clears a changed basket (`basket_clear`) | `basket_clear (#736): a compare that tmux cuts never clears a changed basket` | tests/run.sh |
@@ -251,7 +250,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | calculation | The budget cap read from claude's line | `a_text_budget_stop_is_typed` | tui/tests/panel_request.rs |
 | calculation | A diff git cannot read is said, never shown as no changes, in the popup and to --request | `a diff that cannot be read is said, not shown as a clean tree (#944)` | tests/run.sh |
 | calculation | `fmt_dur` (beyond the countdown above), `fmt_tokens`, `ctx_text` and `fold::context` | none yet |  |
-| calculation | A template's text with its values cut out | `a_template_holds_the_text_with_its_values_cut_out` | tui/src/panel/template.rs |
+| calculation | A template's text with its values cut out | `a_template_holds_the_text_with_its_values_cut_out` | tui/src/panel/reuse.rs |
 | mod | The send tool (a stored message, a notice by session id) and the wake limit of 3 | none yet: its tests go |  |
 
 | Flow | Check | Where |
@@ -283,6 +282,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `tmux's mouse, status bar and window names are named when off, the last two only while cockpit has them` | tests/run.sh |
 | settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, a broken file changes nothing, and an import gives back what was exported (#3129, #3166)` | tests/run.sh |
 | settings | `the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137)` | tests/run.sh |
+| settings | `More exports the changed settings and imports them again after a reset of all` | tests/run.sh, the settings screen's block |
 | settings | `one press puts it back, keeps a copy, and leaves every entry of the user's own` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |
