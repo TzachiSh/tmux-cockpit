@@ -5655,8 +5655,10 @@ SST="cockpit-sst-$$"; SSO="cockpit-sso-$$"; SSP="cockpit-ssp-$$"; SOCKS="$SOCKS 
 sst() { "$TMUX_REAL" -L "$SST" "$@"; }
 sso() { "$TMUX_REAL" -L "$SSO" "$@"; }
 printf 'set -g @cockpit_warn_5h 20\nset -g @cockpit_panel_mode tablet\nrun-shell "%s"\n' "$DIR/cockpit.tmux" > "$SSD/conf"
+# no real claude is asked about its mods
+mkdir "$SSD/bin"; printf '#!/bin/sh\nexit 1\n' > "$SSD/bin/claude"; chmod +x "$SSD/bin/claude"
 ss_start() {
-    HOME="$SSD" XDG_STATE_HOME="$SSD/state" COCKPIT_NO_AUTOSTART=1 \
+    HOME="$SSD" XDG_STATE_HOME="$SSD/state" PATH="$SSD/bin:$PATH" COCKPIT_NO_AUTOSTART=1 \
         fresh_server -L "$SST" -f "$SSD/conf" -- -d -s s -x 100 -y 34 -c "$SSD" 'exec sleep 300'
     until_out '?*' sst show -gqv @cockpit_menu_bound
 }
@@ -5668,7 +5670,7 @@ sso send-keys Down; until_cap "$SSO" o '*▎  ▸ Keys 12*'
 sso send-keys Right; until_cap "$SSO" o '*▾ Keys 12*Menu *'
 is "→ opens the group with the light on it" 1 "$(sso capture-pane -p | grep -c '▾ Keys 12')"
 sso send-keys Left; until_cap "$SSO" o '*▸ Keys 12*'
-sso send-keys 5h; until_cap "$SSO" o '*1/1 of 108*'
+sso send-keys 5h; until_cap "$SSO" o '*1/1 of 111*'
 is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
     grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
@@ -5687,7 +5689,7 @@ HOME="$SSD" XDG_STATE_HOME="$SSD/state" TMUX="$(sst display-message -p '#{socket
 attach_client "$SSO" 40 24 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
 sso send-keys s; until_cap "$SSO" o '*▸ Changed by you 3*'
-sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 108*'; sleep 1
+sso send-keys _warn_5h; until_cap "$SSO" o '*1/1 of 111*'; sleep 1
 sso send-keys Tab Enter; until_cap "$SSO" o '*back to*'
 is "and Reset gives back the one of tmux.conf" 20 "$(sst show -gqv @cockpit_warn_5h)"
 sso send-keys C-u; until_cap "$SSO" o '*▎  ▸ Changed by you 3*'; sleep 1
@@ -5728,14 +5730,31 @@ sso send-keys Enter; until_cap "$SSO" o '*Panel effort: low*'
 is "a second Enter after a refused one saves the setting of the open view, not the next one" "low,Auto" \
     "$(sst show -gqv @cockpit_panel_effort),$(sst show -gqv @cockpit_switch)"
 # the Enter with the PgDn that shows the end of a command was not meant for the Save that comes there
-sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 108*Editor*'; sleep 1
+sleep 1; sso send-keys cockpit_editor; until_cap "$SSO" o '*1/1 of 111*Editor*'; sleep 1
 sso send-keys Enter; until_cap "$SSO" o '*▸ Go on*'
 sso send-keys -l "vim $(printf '%0700d' 7)"; sso send-keys Enter; until_cap "$SSO" o '*Read to its end first*'; sleep 1
 sso send-keys PageDown PageDown PageDown Enter; until_cap "$SSO" o '*▸ Save this command*'; sleep 0.5
 is "Save comes at the end of a command, and an Enter sent before it was seen saves nothing" "1," \
     "$(sso capture-pane -p | grep -c 'Save this command'),$(sst show -gqv @cockpit_editor)"
+# Claude Code's settings.json with one hook of cockpit gone, beside a hook and a status line of the user's own
+mkdir "$SSD/.claude"; SSF="$SSD/.claude/settings.json"
+printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine --token sk-ant-api03-madeupmadeupmadeupmadeup"}]}]},"statusLine":{"type":"command","command":"my-line"}}\n' > "$SSF"
+HOME="$SSD" CLAUDE_CONFIG_DIR='' "$DIR/install.sh" --hooks --only=hooks >/dev/null 2>&1
+ss_all=$(jq -cS . "$SSF"); jq 'del(.hooks.SubagentStop)' "$SSF" > "$SSD/less"; cat "$SSD/less" > "$SSF"; rm -f "$SSF".bak-*
+for _ in 1 2 3 4 5 6; do
+    sso capture-pane -p | grep -q '─ settings ─' || break
+    sso send-keys Escape; sleep 0.7
+done
+sso send-keys C-b a; until_cap "$SSO" o '*Settings…*(s)*'
+sso send-keys s; until_cap "$SSO" o '*Find: *in all*'
+sso send-keys hooks; until_cap "$SSO" o '*! Hooks *▸ Show the change*'; sleep 1
+sso send-keys Enter; until_cap "$SSO" o '*▸ Repair it*'
+is "a hook of cockpit that is gone from Claude Code is named, and the look at its repair writes nothing" "$(cat "$SSD/less")" "$(cat "$SSF")"
+sleep 1; sso send-keys Enter; until_cap "$SSO" o '*backup: *'
+is "one press puts it back, keeps a copy, and leaves every entry of the user's own" "$ss_all|1" \
+    "$(jq -cS . "$SSF")|$(find "$SSD/.claude" -name 'settings.json.bak-*' | wc -l)"
 end_block "$SSD" -L "$SST" -L "$SSO"
-unset SST SSO SSP SSD ss_c; unset -f sst sso ss_start
+unset SST SSO SSP SSD SSF ss_c ss_all; unset -f sst sso ss_start
 fi
 
 echo "== a claude names its own pane (#3064) =="

@@ -510,8 +510,9 @@ fn fact_sets(v: Option<&Value>) -> Result<Vec<Facts>, Off> {
         .collect()
 }
 
-/// A line diff by longest common subsequence; [`LINES_MAX`] bounds the table.
-fn diff(old: &str, new: &str) -> Diff {
+/// A line diff by longest common subsequence. The table is of the lines of one times those of the other, so a
+/// caller bounds them, as [`LINES_MAX`] does here.
+pub(crate) fn diff(old: &str, new: &str) -> Diff {
     let a: Vec<&str> = old.lines().collect();
     let b: Vec<&str> = new.lines().collect();
     let (n, m) = (a.len(), b.len());

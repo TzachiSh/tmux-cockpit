@@ -706,7 +706,7 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
 - **Install.** The entries come with `install.sh --hooks`. An update needs it rerun
   (the TaskStop row and `sub-reconcile` came with #403), and `install.sh --check`'s `hooks` row warns
   when any is missing. It names, sorted, each event of examples/claude-hooks.json that lacks one of
-  its (event, command) pairs ("none for: Stop", "re-run install.sh --hooks"), and a checkout
+  its (event, command) pairs ("none for: Stop", "re-run '<checkout>/install.sh' --hooks"), and a checkout
   without that file, or with one that is not a sound hooks file, is a fail row that names it. A
   sound one has events that are lists of entries, each entry's hooks a list of hooks with a
   command, and one hook at least, in its first JSON value. It counts a hook as cockpit's only when
