@@ -17,8 +17,10 @@ use unicode_width::UnicodeWidthStr;
 const WIDE: usize = 60;
 /// The list keeps this many rows, whatever the lines below it need.
 const LIST_MIN: usize = 5;
+/// From this height on there is a blank line above the columns and one above the lines below the list.
+const TALL: u16 = 30;
 /// The lines below the list for most settings, so the list moves only for a long value.
-const BELOW: usize = 6;
+const BELOW: usize = 5;
 
 struct Screen {
     pick: Pick,
@@ -26,6 +28,11 @@ struct Screen {
     wrong: Vec<Found>,
     /// Places to tap in place of keys.
     tablet: bool,
+}
+
+/// A variable that is set is no change of a setting, and its source says that it is set.
+fn changed(e: &Entry) -> bool {
+    e.changed && !e.option.is_empty()
 }
 
 /// The title's row is over the list's area.
@@ -36,6 +43,11 @@ fn under_title(area: Rect) -> Rect {
         height: area.height - title,
         ..area
     }
+}
+
+/// The rows between the list and the lines below it: "more below", and a blank one with room for it.
+fn gaps(area: Rect) -> usize {
+    1 + usize::from(area.height >= TALL)
 }
 
 /// `text` in `w` columns, cut or filled up.
@@ -81,12 +93,9 @@ impl Screen {
             preview: None,
             copy: false,
         };
-        Self {
-            pick: Pick::new(rows, &opts, None),
-            all,
-            wrong,
-            tablet,
-        }
+        let mut pick = Pick::new(rows, &opts, None);
+        pick.mark = ":";
+        Self { pick, all, wrong, tablet }
     }
 
     fn entry(&self, row: &Row) -> Option<&Entry> {
@@ -121,16 +130,16 @@ impl Screen {
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
         let list = under_title(area);
-        let need = self.about(th, usize::from(area.width).saturating_sub(2)).len().max(BELOW) + 1;
+        let need = self.about(th, usize::from(area.width).saturating_sub(2)).len().max(BELOW) + gaps(area);
         // the search, the columns and the footer have a row each
-        let room = usize::from(list.height).saturating_sub(3 + LIST_MIN);
+        let room = usize::from(list.height).saturating_sub(2 + gaps(area) + LIST_MIN);
         self.pick.below = need.min(room) as u16;
         let [name, now, default, from] = columns(usize::from(area.width).saturating_sub(2));
         let mut head = format!("  {}{}", cell(th, "Setting", name), cell(th, "Now", now));
         if from > 0 {
             head += &format!("{}From", cell(th, "Default", default));
         }
-        self.pick.header = head;
+        self.pick.header = "\n".repeat(gaps(area) - 1) + &head;
         self.pick.clamp(list);
     }
 
@@ -140,7 +149,7 @@ impl Screen {
             return Line::styled(format!(" {}", th.g.trunc(&row.text, w)), st);
         };
         let wrong = self.wrong(e).is_some();
-        let mark = match (wrong, e.changed, th.g.ascii) {
+        let mark = match (wrong, changed(e), th.g.ascii) {
             (true, ..) => "!",
             (_, true, true) => "*",
             (_, true, false) => "●",
@@ -201,7 +210,7 @@ impl Screen {
             pick::render_with(f, if pick::too_small(list) { area } else { list }, &self.pick, th, &look);
             return;
         }
-        let mut title = format!("Settings: {} changed", self.all.iter().filter(|e| e.changed).count());
+        let mut title = format!("Settings: {} changed", self.all.iter().filter(|e| changed(e)).count());
         match self.all.iter().filter(|e| self.wrong(e).is_some()).count() {
             0 => {}
             1 => title += ", 1 problem",
@@ -216,7 +225,8 @@ impl Screen {
         let more = self.pick.top + usize::from(g.list.height) < self.pick.shown.len();
         let mut lines = vec![Line::styled(if more { "more below" } else { "" }, Style::new().fg(th.meta)).right_aligned()];
         let about = self.about(th, w);
-        let room = usize::from(g.below.height).saturating_sub(1);
+        let room = usize::from(g.below.height).saturating_sub(gaps(area));
+        lines.resize(gaps(area), Line::default());
         if about.len() > room && room > 0 {
             let cut = about.len() - (room - 1);
             lines.extend(about.into_iter().take(room - 1));

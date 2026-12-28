@@ -65,6 +65,8 @@ pub struct Pick {
     pub top: usize,
     pub help: Option<usize>,
     pub prompt: String,
+    /// What ends the prompt, before the query.
+    pub mark: &'static str,
     /// One row for each of its lines, each cut to the width.
     pub header: String,
     pub preview: Option<String>,
@@ -291,6 +293,7 @@ impl Pick {
             top: 0,
             help: None,
             prompt: clean(&o.prompt),
+            mark: ">",
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
             copy: o.copy,
@@ -630,7 +633,7 @@ fn prompt_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     let room = (left.width as usize).saturating_sub(prompt.width() + 4);
     let mut spans = vec![Span::raw(" ")];
     if p.filter {
-        spans.extend([Span::styled(format!("{prompt}>"), accent), Span::raw(" ")]);
+        spans.extend([Span::styled(format!("{prompt}{}", p.mark), accent), Span::raw(" ")]);
         spans.push(Span::styled(th.g.trunc_left(p.entry.as_deref().unwrap_or(&p.query), room), value));
         spans.push(Span::styled(th.g.cursor, accent));
     } else {

@@ -519,9 +519,9 @@ case "$pmode" in
     *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
-# The menu's Settings… row (#3130), at the popup size of the info screen. key-popup reads it at the press.
+# The menu's Settings… row (#3130). It takes 90% of the client, so 80 columns hold a row's four texts.
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
-'#{client_height}' - - ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
+'#{client_height}' 90% 90% ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
 if [ -n "$pk" ]; then
     ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""

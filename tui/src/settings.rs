@@ -157,8 +157,8 @@ pub const ALL: [Setting; 67] = [
     row("@cockpit_glyphs", "Icons on the screens", "The signs and borders of the board, the panel and the popups.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", SCREEN).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
-    row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own.", SIZE, "70%", OPEN).of(WINDOWS),
-    row("@cockpit_popup_height", "Popup height", "How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most.", SIZE, "70%", OPEN).of(WINDOWS),
+    row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and this list have a width of their own.", SIZE, "70%", OPEN).of(WINDOWS),
+    row("@cockpit_popup_height", "Popup height", "How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. This list has a height of its own.", SIZE, "70%", OPEN).of(WINDOWS),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
@@ -682,7 +682,7 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
         });
     };
     // prefix b, the branch popup, has no option
-    let mut keys = vec![("cockpit's branch popup", "b".to_string())];
+    let mut keys = vec![("cockpit's branch popup", "b".to_string(), true)];
     for s in &ALL {
         let v = now(s.option);
         if let Some((fails, wrong)) = refused(s, v) {
@@ -692,11 +692,18 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             if k == "off" {
                 continue;
             }
-            if let Some((other, _)) = keys.iter().find(|(_, held)| *held == k) {
+            let changed = k != s.default;
+            if let Some((other, _, theirs)) = keys.iter().find(|(_, held, _)| *held == k) {
+                // the changed one is named, and the later one when both are
+                let (this, other) = if changed || !theirs {
+                    (s.option, *other)
+                } else {
+                    (*other, s.option)
+                };
                 let wrong = format!("is on {k:?}, as {other} is, so only one of them works");
-                add(false, s.option, wrong, "give one of them another key".into());
+                add(false, this, wrong, "give one of them another key".into());
             }
-            keys.push((s.option, k));
+            keys.push((s.option, k, changed));
         }
     }
     // each load writes both, so another list in its place was set by hand. With none made yet, the load that

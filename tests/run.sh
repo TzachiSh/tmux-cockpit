@@ -5491,7 +5491,7 @@ is "a load with nothing set gives no line, so no option of cockpit's own is call
 for se_o in 'panel_mode phone' 'trace yes' 'switch Auto' 'warn_5h 300' 'panel_key a b' 'statusbar no' \
     'panl_key x' 'board_key s'; do sek set -g "@cockpit_${se_o%% *}" "${se_o#* }"; done
 is "each wrong value is named, the misspelt name with the nearest one, and a wrong trace word fails" \
-    "fail trace,warn panel_key,warn panel_mode,warn panl_key,warn sessions_key,warn statusbar,warn switch,warn warn_5h, 1" \
+    "fail trace,warn board_key,warn panel_key,warn panel_mode,warn panl_key,warn statusbar,warn switch,warn warn_5h, 1" \
     "$(se_check | cut -f1,2 | tr '\t' ' ' | sed 's/@cockpit_//' | sort | tr '\n' ',') \
 $(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key$')"
 # the popup's size is judged in bash and in the table
