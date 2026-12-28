@@ -427,6 +427,8 @@ the pane that is current when you press Enter. No pane has a name by default, an
 numbered. `cockpit-tui pane <name>` finds it again, and `cockpit-tui pane <project>/<name>` one of
 another project (#3110).
 The board and the pane's border then show the name before the title, and its window's tab the name alone.
+A `/rename` inside Claude Code gives the pane a name the same way, at the next prompt (#3151,
+[states.md](reference/states.md#a-session-has-its-panes-name)).
 
 Each Claude names its own pane too (#3064, #3112): cockpit asks it at each prompt until it has, with the
 cockpit-events mod's name tool or `<plugin>/scripts/cockpit-msg name <Name> "<description>"`. The name is a role such as

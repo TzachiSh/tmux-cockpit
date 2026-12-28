@@ -1,5 +1,6 @@
 //! A saved template filled in for this pane (#2923): every question on one screen, each with its
-//! default, the folder's with the pane's own. No model is called, and nothing here writes a file.
+//! default. The places named folder, project and branch start with this pane's own. No model is
+//! called, and nothing here writes a file.
 use super::action::{Obj, num, sanitize, text, tuple};
 use super::again::About;
 use super::app::{boundary, edit};
@@ -50,13 +51,12 @@ pub struct Here {
 
 impl Here {
     /// Its value for the place that stands for `own` ([`Form::own`]).
-    fn get(&self, own: &str) -> &str {
-        match own {
-            "folder" => &self.folder,
-            "project" => &self.project,
-            "branch" => &self.branch,
-            _ => "",
-        }
+    pub fn get(&self, own: &str) -> &str {
+        self.all().into_iter().find(|(k, _)| *k == own).map_or("", |(_, v)| v)
+    }
+
+    pub fn all(&self) -> [(&'static str, &str); 3] {
+        [("folder", &self.folder), ("project", &self.project), ("branch", &self.branch)]
     }
 }
 
