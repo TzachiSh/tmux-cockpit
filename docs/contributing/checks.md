@@ -272,6 +272,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | branches | `tmux-branch (#246): the popup's keys switch, track and create` | tests/run.sh |
 | layouts | `tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5)` | tests/run.sh |
 | settings | `each_default_is_the_one_its_reader_uses` | tui/src/settings.rs |
+| settings | `the_options_page_has_the_table` | tui/src/settings.rs |
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
 | settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |

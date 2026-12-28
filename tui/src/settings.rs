@@ -520,6 +520,60 @@ mod tests {
             assert_eq!(default(o), n, "{o}");
         }
     }
+    /// The table as docs/reference/options.md has it, between the heading and the next one.
+    fn page() -> String {
+        let cell = |v: &str| v.replace('|', "\\|");
+        let mut out = String::new();
+        let mut group = "";
+        for s in ALL {
+            if s.group != group {
+                group = s.group;
+                out.push_str(&format!(
+                    "\n### {group}\n\n| option | default | does | allowed | a change counts |\n"
+                ));
+                out.push_str("|--------|---------|------|---------|-----------------|\n");
+            }
+            let default = if s.default.is_empty() {
+                "unset".into()
+            } else {
+                format!("`{}`", cell(s.default))
+            };
+            let (about, allowed) = (cell(s.about), cell(&s.allowed.to_string()));
+            out.push_str(&format!(
+                "| `{}` | {default} | **{}.** {about} | {allowed} | {} |\n",
+                s.option, s.name, s.when
+            ));
+        }
+        out + "\n"
+    }
+
+    /// `COCKPIT_WRITE_DOCS=1` writes the table into the page.
+    #[test]
+    fn the_options_page_has_the_table() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/reference/options.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (before, rest) = text.split_once("<!-- settings -->\n").unwrap();
+        let (has, after) = rest.split_once("<!-- /settings -->\n").unwrap();
+        if std::env::var_os("COCKPIT_WRITE_DOCS").is_some() {
+            std::fs::write(&path, format!("{before}<!-- settings -->\n{}<!-- /settings -->\n{after}", page())).unwrap();
+        } else {
+            assert!(
+                has == page(),
+                "the page is behind the table: COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml the_options_page"
+            );
+        }
+        // the rows on what an option does in full name its default too
+        for row in before.lines().chain(after.lines()).filter(|l| l.starts_with("| `@cockpit_")) {
+            let cells: Vec<_> = row.split(" | ").collect();
+            for (o, d) in cells[0].trim_start_matches("| ").split(", ").zip(cells[1].split(", ")) {
+                if let Some(s) = ALL.iter().find(|s| s.option == o.trim_matches('`')) {
+                    let d = if d == "unset" { "" } else { d.trim_matches('`') };
+                    assert_eq!(d, s.default, "{o}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn every_option_the_code_names_is_a_setting_or_cockpits_own() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
