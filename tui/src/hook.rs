@@ -70,8 +70,9 @@ pub(crate) use review::queued;
 /// 11 until the session plugin wrote `@cockpit_sandboxed` on the pane (#3043), and 12 until it kept
 /// or took off the name an agent gave the pane, and said it in the start note (#3064). It was 13 until
 /// it did so with the pane's description too, and a prompt after a branch change said so (#3064). It was
-/// 14 until `statusline` drew agent-context's line and made its writes, in place of `acct-note`, gone (#1627).
-pub const ABI: u32 = 15;
+/// 14 until `statusline` drew agent-context's line and made its writes, in place of `acct-note`, gone (#1627). It was
+/// 15 until `launch` printed the test that agent-state's own writes start with (#3070).
+pub const ABI: u32 = 16;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,7 +101,8 @@ pub enum Exit {
     Refused,
     /// The hook is a nested claude's: one that another Claude Code started, as a claude -p that
     /// the pane's claude runs from its Bash tool, whose hooks name the pane too (#1750, #1992). The
-    /// verb did nothing, and the thin entry writes nothing on the pane.
+    /// verb did nothing, and the thin entry writes nothing on the pane. Or it is that of a claude
+    /// that a restart or an account switch replaced, and tmux refused its write ([`crate::data::replaced`], #3070).
     Nested,
 }
 
@@ -254,7 +256,13 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
             };
             match v {
                 Ok(v) => match gate(v, crate::data::launch) {
-                    Ok(true) => ends(verb, edge(v, None, out)),
+                    Ok(true) => {
+                        if let Some(pane) = env::read().ok().as_ref().and_then(env::Env::tmux_pane) {
+                            crate::data::speaks_for(pane);
+                        }
+                        let done = edge(v, None, out);
+                        if crate::data::replaced() { Exit::Nested } else { ends(verb, done) }
+                    }
                     Ok(false) => Exit::Nested,
                     Err(why) => ends(verb, edge(v, Some(why), out)),
                 },
@@ -316,7 +324,8 @@ fn hook_read(names: &[&str], pane: Option<&str>, reads: &[&str]) -> Result<(Vec<
 /// ([`plugins::FAULTED`]), whose concession and rewake cap need no board, as an uncapped /goal
 /// chain is the costly failure (#1992, #2112). Its own error follows the walk's. A TMUX_PANE that
 /// is set, not empty, and no pane id fails the verb there, before any work ([`env::read`], #2358).
-/// `launch` has none and reads no stdin: its answer is the gate's. A sub verb's payload,
+/// `launch` has none and reads no stdin: its answer is the gate's, and in a tmux pane it prints the
+/// test agent-state's own writes start with ([`crate::data::spoken_test`], #3070). A sub verb's payload,
 /// `session`'s too, is typed ([`event::read`]), `session`'s by the event it names, and one that
 /// names another event is the verb's error. Then the dispatcher runs it ([`dispatch::sub`]), and
 /// its trace line counts its time from the edge's start, so the payload read is in it. The session
@@ -329,7 +338,12 @@ fn edge(c: Call, fault: Option<String>, out: &mut dyn Write) -> Result<(), Fault
     let (wait, max) = match (c, &fault) {
         (Call::Sub(v @ Verb::SubReconcile), Some(_)) => input::bounds(Some(v)),
         (_, Some(why)) => return Err(why.clone().into()),
-        (Call::Launch, None) => return Ok(()),
+        (Call::Launch, None) => {
+            if let Some(test) = crate::data::spoken_test() {
+                say(out, &format!("{test}\n"));
+            }
+            return Ok(());
+        }
         (Call::Sub(v), None) => input::bounds(Some(v)),
         (Call::Statusline | Call::JobMark, None) => input::bounds(None),
     };

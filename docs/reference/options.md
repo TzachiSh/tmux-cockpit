@@ -55,6 +55,9 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 `@cockpit_agent_cmd` (the command tmux named the pane by then, or at the last prompt, #3009),
 `@cockpit_made` (the mark the board's resume sets on the pane it splits, and unsets once
 `cockpit-tui panes` finds it, #2746),
+`@cockpit_started` (the process a restart or an account switch started in the pane, set in the
+respawn's own call: while it is the pane's process, tmux refuses every write of a hook, of the status
+line or of the account mod whose claude does not run under it, #3070),
 `@cockpit_restarted` (the process `cockpit-tui resume restart` started in the pane, which the
 next `SessionStart` reads for its start note and unsets, #2671; until then a name still means the pane's
 session, #3064),
