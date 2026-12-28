@@ -1,13 +1,15 @@
 //! The panel's screens and its event loop. Every body is wrapped by hand: a
 //! ratatui `Wrap` panics on double-width graphemes (#2679).
 use super::again::About;
-use super::app::{App, DRAFT_COUNT, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written};
+use super::app::{
+    App, DRAFT_COUNT, Do, InputKind, KINDS, Level, MAX_DRAFT, QUICK, SentHidden, Tap, View, assumed, boundary, needs_y, written,
+};
 use super::envelope::{Flow, OutType};
 use super::request::Call;
 use super::reuse::{Edit, Kind, Plan, Reuse, spaced};
 use super::template::Form;
 use super::words::{Cell, Picks};
-use crate::buttons;
+use crate::buttons::{self, Button};
 use crate::highlight::{self, Role};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -515,7 +517,7 @@ fn row_hints(keys: &str, own: &[(&str, &str)]) -> Vec<(String, String)> {
 fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool, button: bool) {
     let tw = if tall { w.saturating_sub(4) } else { w };
     let meta = Style::new().fg(th.meta);
-    let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0);
+    let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0).min(tw.saturating_sub(2));
     for (i, (name, note)) in all.iter().enumerate() {
         let on = i == sel;
         let (mark, st) = if on {
@@ -683,7 +685,7 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
 }
 
 /// `tall` boxes the tappable entries, three rows each, for tablet mode.
-fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
+fn body(app: &App, th: &Theme, w: usize, high: usize, tick: u64, tall: bool) -> Body {
     let star = th.g.star;
     let g = &th.g;
     let meta = Style::new().fg(th.meta);
@@ -747,80 +749,31 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = pills(&[(&n, "pick"), help, ("esc", "close")]);
         }
         View::Compose => {
-            let r = app.write_route();
-            let head = format!("model: {}", app.chosen());
-            let mut top = styled(th.g.trunc(&head, w), label);
             let n = app.draft.chars().count();
-            // each on the head line while it fits, else on a line of its own
-            let mut extra = vec![];
-            if app.explore {
-                extra.push(Span::styled("explore: on", Style::new().fg(th.accent)));
-            }
             if n > DRAFT_COUNT {
                 let fg = if n >= MAX_DRAFT { th.needs } else { th.meta };
-                extra.push(Span::styled(format!("{n}/{MAX_DRAFT}"), Style::new().fg(fg)));
-            }
-            if !app.basket.is_empty() {
-                let refs = format!("refs: {}", app.basket.len());
-                extra.push(Span::styled(refs, Style::new().fg(th.accent)));
-            }
-            for x in extra {
-                if top.width() + 3 + x.width() <= w {
-                    top.spans.extend([Span::raw("   "), x]);
-                } else {
-                    b.head.push(top);
-                    top = Line::from(x);
-                }
-            }
-            b.head.push(top);
-            // the prompt basket's refs (#365 child 5): three rows, then a count
-            for (i, r) in app.basket.iter().take(3).enumerate() {
-                b.head.push(styled(th.g.trunc(&basket_row(app, r, i), w), meta));
-            }
-            if app.basket.len() > 3 {
-                let more = format!("+{} more {d} ^B lists them", app.basket.len() - 3);
-                b.head.push(styled(th.g.trunc(&more, w), meta));
+                b.head.push(styled(format!("{n}/{MAX_DRAFT}"), Style::new().fg(fg)));
             }
             let at;
+            // with another button lit the keys are not in the box
+            let cursor = if app.lit == 0 { cursor_style(th) } else { meta };
             if app.draft.is_empty() {
                 // drawn, never typed: the draft stays empty
                 let hint = th.g.trunc(&format!("type what you want{}", g.ellipsis), w.saturating_sub(1));
                 let dim = meta.add_modifier(Modifier::DIM);
-                (b.lines, at) = (
-                    vec![Line::from(vec![Span::styled(g.cursor, cursor_style(th)), Span::styled(hint, dim)])],
-                    0,
-                );
+                (b.lines, at) = (vec![Line::from(vec![Span::styled(g.cursor, cursor), Span::styled(hint, dim)])], 0);
             } else {
-                (b.lines, at) = typed(g, &app.draft, app.cur, w, value, cursor_style(th));
+                (b.lines, at) = typed(g, &app.draft, app.cur, w, value, cursor);
             }
-            // the cursor's line, over the route lines under it
             b.sel = Some((at, at + 1));
-            b.lines.push(plain(""));
-            b.lines.extend(many(&format!("{} {} {d} {}", g.arrow, r.model, r.why), w, "", meta));
-            if let Some((m, why)) = &r.suggest {
-                b.lines.extend(many(
-                    &format!("{star} suggest stronger: {m} {d} {why}"),
-                    w,
-                    "",
-                    Style::new().fg(th.accent),
-                ));
-            }
             b.scroll = usize::MAX;
-            // with refs, ^T sends them after a confirm, and ^B lists them (#365)
-            let refs = !app.basket.is_empty();
-            let t = if refs { "send with refs" } else { "insert as typed" };
-            let mut pill = vec![("^S", "write"), ("^F", "spelling"), ("^T", t)];
-            if refs {
-                pill.push(("^B", "refs"));
-            }
-            pill.extend([
-                (g.key_tab, "kind"),
-                ("^N", "model"),
-                ("^R", "explore"),
+            b.footer = pills(&[
+                ("Enter", "press"),
+                ("^J", "new line"),
+                (g.key_tab, "next"),
                 ("F1", "keys"),
                 ("esc", "home"),
             ]);
-            b.footer = pills(&pill);
         }
         View::Kinds { sel } => {
             let rows: Vec<_> = app.kinds().iter().map(|x| (x.name, x.note.to_string())).collect();
@@ -1060,7 +1013,25 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.footer = row_hints(g.key_sides, &[(ud, "pick a step")]);
         }
         View::More { sel, back } => {
-            let rows: Vec<_> = app.more(back).into_iter().map(|x| (x.name, x.line)).collect();
+            let name = |x: &Button<Do>| {
+                if x.now.is_empty() {
+                    x.name.into()
+                } else {
+                    format!("{}: {}", x.name, x.now)
+                }
+            };
+            let all = app.more(back);
+            // the short words where the whole ones do not fit under their name
+            let long = |x: &Button<Do>| many(&x.line, w.saturating_sub(4), "    ", meta).len() + 3 > high;
+            let line = |x: &Button<Do>| {
+                if long(x) && !x.short.is_empty() {
+                    x.short.clone()
+                } else {
+                    x.line.clone()
+                }
+            };
+            let rows: Vec<(String, String)> = all.iter().map(|x| (name(x), line(x))).collect();
+            let rows: Vec<_> = rows.iter().map(|(n, l)| (n.as_str(), l.clone())).collect();
             choices(&mut b, th, &rows, *sel, w, tall, true);
             b.footer = row_hints(g.key_updown, &[]);
         }
@@ -1522,6 +1493,7 @@ fn heads(app: &App, th: &Theme) -> Option<String> {
             kind: InputKind::Change, ..
         } => "What should change?".into(),
         View::More { back, .. } if matches!(**back, View::Steps { .. }) => "More for this step".into(),
+        View::More { back, .. } if **back == View::Compose => "More for what you write".into(),
         View::More { .. } => "More for this text".into(),
         View::Busy if app.asks_reuse() => return Some(format!("Make it reusable {rule} Claude is looking for what changes")),
         // the name in the title is the file's, also when another one is typed
@@ -1611,13 +1583,6 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             help,
             s("esc q ^C", "close the panel"),
         ],
-        View::Compose if !app.basket.is_empty() => {
-            // with refs (#365 child 5): ^T sends them after a confirm, ^B lists them
-            let mut v = compose_help(g, ret, bksp, &lr);
-            v[2] = s("^T", "send the draft with its refs, after a confirm");
-            v.insert(3, s("^B", "the prompt basket: list and remove its refs"));
-            v
-        }
         View::Compose => compose_help(g, ret, bksp, &lr),
         View::Kinds { .. } => vec![
             s(&format!("{} {}", g.key_updown, g.key_tab), "move"),
@@ -1889,7 +1854,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         let low = chips(th, b, w);
         (bigs(th, b, w, low.0.len() + 3 <= all / 2), low)
     };
-    let mut b = body(app, th, w, tick, app.tablet);
+    let mut b = body(app, th, w, all, tick, app.tablet);
     let (mut up, mut btn) = pad(&b);
     let row = |text: usize, up: usize, low: usize| {
         let btns = app.buttons(&app.view);
@@ -1898,7 +1863,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     };
     // tall tiles only while every row of the view fits: never a scroll they caused
     if app.tablet && b.head.len() + b.lines.len() + up.0.len() + btn.0.len() > all {
-        b = body(app, th, w, tick, false);
+        b = body(app, th, w, all, tick, false);
         (up, btn) = pad(&b);
     }
     let (mut acts, act_at) = row(b.head.len() + b.lines.len(), up.0.len(), btn.0.len());
@@ -2164,6 +2129,10 @@ fn transient(e: &std::io::Error) -> bool {
     matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock)
 }
 
+/// Two keys closer than this are not typed by a person. In a paste that comes with no marks, each Enter
+/// is read with the keys beside it, 0 ms apart. A fast typist leaves 60 ms.
+pub const NEAR_MS: u64 = 10;
+
 /// The panel's event loop; what to paste or send is left in `app.action`.
 pub fn run(app: &mut App) {
     if app.reopened {
@@ -2207,6 +2176,8 @@ pub fn run(app: &mut App) {
         .filter(|f| !f.is_empty())
         .map(std::path::PathBuf::from);
     let mut sign = "";
+    // when the last key was read, none yet
+    let mut key_was = 0;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
@@ -2265,6 +2236,8 @@ pub fn run(app: &mut App) {
         // (#1000), so an idle panel costs no wakeups.
         let tick = app.ticks().then_some(100);
         let unread = crate::backend::wake_unread();
+        // it came while the last one was handled and drawn, however long that took
+        let waited = matches!(event::poll(Duration::ZERO), Ok(true));
         let wait = app.wait.looks_for(ms()).into_iter().chain(tick).min();
         let ev = if let Some(wait) = wait {
             match event::poll(Duration::from_millis(wait)) {
@@ -2279,7 +2252,13 @@ pub fn run(app: &mut App) {
             event::read().map(Some)
         };
         match ev {
-            Ok(Some(Event::Key(k))) => app.key_at(k, ms()),
+            Ok(Some(Event::Key(k))) => {
+                let now = ms();
+                let after = k.code == KeyCode::Enter && matches!(event::poll(Duration::from_millis(NEAR_MS)), Ok(true));
+                let near = waited || after || now < key_was + NEAR_MS;
+                key_was = now;
+                app.key_at(k, now, near);
+            }
             Ok(Some(Event::Paste(s))) => app.paste(&s),
             Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
             Ok(_) => {}
@@ -2302,7 +2281,7 @@ pub fn run(app: &mut App) {
     crate::backend::restore(crate::backend::Screen::Stdout, true);
 }
 
-/// One basket row as Compose and ^B draw it: the ref from the pane's folder,
+/// One row of the list of refs: the ref from the pane's folder,
 /// bare, drawn clean (a bidi mark or a control character in a name is not
 /// drawn), a whole file marked.
 fn basket_row(app: &App, r: &crate::refs::Ref, i: usize) -> String {
@@ -2312,17 +2291,13 @@ fn basket_row(app: &App, r: &crate::refs::Ref, i: usize) -> String {
     format!("[{}] {text}{whole}", i + 1)
 }
 
-/// Compose's help rows, the ones with an empty basket.
+/// Compose's help rows.
 fn compose_help(g: &Glyphs, ret: &str, bksp: &str, lr: &str) -> Vec<(String, String)> {
     let s = |k: &str, v: &str| (k.to_string(), v.to_string());
     vec![
-        s("^S F2", "write it with Claude"),
-        s("^F", "fix the spelling"),
-        s("^T", "insert as typed"),
-        s(g.key_tab, "write another kind, picked from a list"),
-        s("^N", "next model"),
-        s("^R", "explore first: the write may read this folder"),
-        s(ret, "new line"),
+        s(ret, "press the lit button: it writes the text"),
+        s("^J", "new line, as Alt+Enter does"),
+        s(g.key_tab, "the next button: More has the rest"),
         s(&format!("{bksp} ^W ^U"), "delete a char, a word, all before"),
         s(lr, &format!("move; ^{} ^{} by a word", g.key_left, g.key_right)),
         s(g.key_updown, "the row above, below"),

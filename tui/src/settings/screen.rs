@@ -298,7 +298,9 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
     Button {
         act,
         name,
+        now: String::new(),
         line,
+        short: String::new(),
         paid: false,
         opens: false,
     }

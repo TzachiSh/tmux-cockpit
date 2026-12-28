@@ -21,7 +21,11 @@ pub const COST: &str = "One paid call.";
 pub struct Button<A> {
     pub act: A,
     pub name: &'static str,
+    /// What it is set to now, for a setting in a list.
+    pub now: String,
     pub line: String,
+    /// The same in few words, for a window with no room for all of `line`. Empty: `line` is cut.
+    pub short: String,
     /// A tap on it while it is not lit only lights it, so its line is read first.
     pub paid: bool,
     /// It opens a list, which a mark after its name says.
@@ -228,6 +232,9 @@ pub fn draw<A>(th: &Theme, all: &[Button<A>], lit: usize, w: usize, text: usize,
     }
     let most = most.max(rows.len() + 1);
     let room = most - rows.len();
+    if said.len() > room && !on.short.is_empty() {
+        said = many(&on.short, w, "", Style::new().fg(th.meta));
+    }
     if on.line.ends_with(COST) && said.len() > room {
         said.truncate(room.saturating_sub(1));
         said.push(Line::styled(format!("{} {COST}", th.g.ellipsis), Style::new().fg(th.meta)));

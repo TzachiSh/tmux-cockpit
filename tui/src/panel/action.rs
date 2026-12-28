@@ -260,7 +260,7 @@ pub struct Hidden {
     pub draft: String,
     pub cur: usize,
     pub out: OutType,
-    /// The model picked with `^N`, none when the option's stands.
+    /// The model picked in More, none when the option's stands.
     pub picked: Option<usize>,
     /// Explore first (#416); [`App::unhide_in`] drops it for a pane that is no longer local.
     pub explore: bool,

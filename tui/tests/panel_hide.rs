@@ -152,9 +152,9 @@ fn act(a: &mut App, what: Do) {
     tabs(there(n), a);
 }
 
-/// Another kind of text, from the list Tab opens over Compose (#3108).
+/// Another kind of text, from the list in More on Compose (#3108).
 fn pick(a: &mut App, out: OutType) {
-    key(a, KeyCode::Tab);
+    act(a, Do::Kind);
     let at = a.kinds().iter().position(|k| k.out == out).unwrap();
     while a.view != (View::Kinds { sel: at }) {
         key(a, KeyCode::Down);
@@ -163,19 +163,27 @@ fn pick(a: &mut App, out: OutType) {
     assert_eq!((&a.view, a.out), (&View::Compose, out));
 }
 
-/// #3108: Tab changes no kind by itself, a picked one holds for one text, and on a Claude pane
+/// #3108: the list changes no kind by itself, a picked one holds for one text, and on a Claude pane
 /// the main button on what it gave writes the same words as a prompt.
 #[test]
 fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     let mut a = app("claude");
     key(&mut a, KeyCode::Char('1'));
     typ(&mut a, "find it");
-    key(&mut a, KeyCode::Tab);
+    act(&mut a, Do::Kind);
     typ(&mut a, "quick 2");
     key(&mut a, KeyCode::Esc);
     assert_eq!((a.out, a.draft.as_str(), a.quit), (OutType::Prompt, "find it", false));
+    // a pasted line's end, which comes with the keys beside it, and an Enter held after it write nothing
+    a.frame(100);
+    a.wait.end();
+    for (at, near, draft) in [(200, true, "find it\n"), (240, false, "find it\n"), (250, true, "find it\n")] {
+        a.key_at(KeyEvent::from(KeyCode::Enter), at, near);
+        assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, draft), "at {at}");
+    }
+    key(&mut a, KeyCode::Backspace);
     pick(&mut a, OutType::Command);
-    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Enter);
     a.reply(Ok("<command lang=\"bash\">grep -rn it .</command>".into()));
     assert!(matches!(a.view, View::Steps { .. }) && a.picked(), "{:?}", a.view);
     assert_eq!(a.out, OutType::Prompt, "the next text is a prompt again");
@@ -183,14 +191,14 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     // the last one was read late: no look before it found the queue empty
     for (look, held) in [(1748, 1749), (2497, 2498), (3247, 9000)] {
         a.wait.no_input(look, false);
-        a.key_at(KeyEvent::from(KeyCode::Enter), held);
+        a.key_at(KeyEvent::from(KeyCode::Enter), held, false);
         assert!(
             matches!(a.view, View::Steps { .. }),
             "an Enter pressed while waiting, or held, spends nothing"
         );
     }
     a.wait.no_input(9750, false);
-    a.key_at(KeyEvent::from(KeyCode::Enter), 9751);
+    a.key_at(KeyEvent::from(KeyCode::Enter), 9751, false);
     let flow = a.run.as_ref().map(|r| r.flow.clone());
     let (draft, out) = ("find it".to_string(), OutType::Prompt);
     assert_eq!((&a.view, flow), (&View::Busy, Some(Flow::Write { draft, out })));
@@ -198,13 +206,13 @@ fn a_picked_kind_holds_for_one_text_and_offers_a_prompt() {
     assert!(matches!(a.view, View::Result { .. }) && !a.picked(), "{:?}", a.view);
 }
 
-/// Compose, a draft, then ^S, and the reply the fake claude gave.
+/// Compose, a draft, then Enter, and the reply the fake claude gave.
 fn replied(draft: &str, reply: &str) -> App {
     let mut a = app("bash");
     key(&mut a, KeyCode::Char('2'));
     assert_eq!(a.view, View::Compose);
     typ(&mut a, draft);
-    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Enter);
     assert_eq!(a.view, View::Busy);
     a.reply(Ok(reply.into()));
     a
@@ -217,7 +225,7 @@ fn a_failed_call_leaves_the_draft_unsent() {
     let mut a = app("bash");
     key(&mut a, KeyCode::Char('2'));
     typ(&mut a, "list the files");
-    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Enter);
     assert_eq!(a.view, View::Busy);
     a.reply(Err(cockpit_tui::panel::request::Fail::Timeout));
     assert!(a.unsent_draft(), "a failed write leaves the draft unsent");
@@ -297,13 +305,14 @@ fn compose_comes_back_with_its_draft_cursor_type_and_model() {
     key(&mut a, KeyCode::Left);
     key(&mut a, KeyCode::Left);
     pick(&mut a, OutType::Prompt);
-    ctrl(&mut a, 'n');
+    act(&mut a, Do::Model);
+    key(&mut a, KeyCode::Esc);
     let b = round(&mut a, "compose");
     assert_eq!((b.draft.as_str(), b.cur), ("fix the tests", 11));
     assert_eq!((b.out, b.picked), (OutType::Prompt, Some(1)));
-    // with no ^N the option as it is now counts, for the draft and for a conversation
+    // with no model picked the option as it is now counts, for the draft and for a conversation
     a.picked = None;
-    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Enter);
     a.reply(Err(Fail::Timeout));
     let (_d, p) = saved(&a, "option");
     let mut b = app("bash");
@@ -473,8 +482,8 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                     back,
                 }
             }
-            "basket" => ctrl(a, 'b'),
-            "kinds" => key(a, KeyCode::Tab),
+            "basket" => a.view = View::Basket { sel: 0 },
+            "kinds" => act(a, Do::Kind),
             "help" => key(a, KeyCode::F(1)),
             "small" => a.shrunk(true),
             "typed" => typ(a, "fwhy"),
@@ -937,7 +946,7 @@ fn a_prompt_of_another_project_shows_its_window_under_see_all() {
     (a.history, a.cap.history_keep) = (Some(Ok(d.to_path_buf())), Some(String::new()));
     key(&mut a, KeyCode::Char('2'));
     typ(&mut a, "x");
-    ctrl(&mut a, 's');
+    key(&mut a, KeyCode::Enter);
     a.reply(Ok("<text>the new one</text>".into()));
     assert!(!a.keep_written(), "{:?}", note(&a));
     let new = std::fs::read_dir(&*d).unwrap().next().unwrap().unwrap().path();
