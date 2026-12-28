@@ -1880,31 +1880,36 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         }
         b.cells.iter_mut().for_each(|c| c.row += n);
     }
-    let picked = b.sel;
+    let follows = (b.scroll, b.sel, b.cursor);
     if let Some(top) = app.window_at() {
         (b.scroll, b.sel, b.cursor) = (top, None, None);
     }
     let mut room = rows.saturating_sub(b.head.len());
     let mut total = b.lines.len();
-    let first = |room: usize| {
-        let mut top = b.scroll.min(total.saturating_sub(room));
-        if let Some((s, e)) = b.sel {
+    let first = |room: usize, (scroll, sel, cursor): (usize, Option<(usize, usize)>, Option<usize>)| {
+        let mut top = scroll.min(total.saturating_sub(room));
+        if let Some((s, e)) = sel {
             top = top.min(s).max(e.saturating_sub(room).min(s));
         }
-        if let Some(c) = b.cursor {
+        if let Some(c) = cursor {
             top = top.max((c + 1).saturating_sub(room));
         }
         top
     };
-    let mut top = first(room);
+    let at = (b.scroll, b.sel, b.cursor);
+    let mut top = first(room, at);
     let cut = b.more && room > 1 && top + room < total;
     if cut {
         // the line that counts the rest has a row of its own, never the cursor's
-        top = first(room - 1);
+        top = first(room - 1, at);
     }
     app.top.set(top);
     let last = top + if cut { room - 1 } else { room.min(total - top) };
-    app.seen.set(last == top || picked.is_none_or(|(s, e)| s < last && e > top));
+    // all of an entry, or its first rows at the top when it is longer than the window
+    let whole = |s: usize, e: usize| s >= top && (e <= last || s == top);
+    // where the window follows the picked row, there is no more of it to show
+    let there = last == top || first(last - top, follows) == top;
+    app.seen.set(there || follows.1.is_none_or(|(s, e)| whole(s, e)));
     // the board's "N-M of T" (board.rs header), arrows only where it can go
     let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
         let bare = format!(" {}-{last} of {total} ", top + 1);
@@ -2033,6 +2038,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         }
     }
     for ((s, e), tap) in b.taps {
+        let tap = match tap {
+            Tap::Pick(i) | Tap::Select(i) if !whole(s, e) => Tap::Show(i),
+            tap => tap,
+        };
         let (s, e) = (s.max(top), e.min(last));
         if s < e {
             let y = inner.y + (head + s - top) as u16;
