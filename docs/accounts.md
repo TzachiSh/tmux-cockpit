@@ -435,8 +435,10 @@ picker say `closed 2h10m`. At the end of its failed turn auto mode moves the pan
 opens the account again: one still at its limit then costs one failed turn, which closes it again.
 Another login in the account's folder opens it too, as the limit was the old login's. So does
 deleting `tmux-cockpit/accounts/<name>.closed` under the state folder. When the answer names another
-organization than the login in the folder, the token is another account's: its limit closes nothing.
-One that cannot be compared closes the account all the same. A limit on one model closes the whole account for that time. You can still start a claude
+organization than the login in the folder, the token is another account's: its limit closes nothing,
+and the transcript says so. One that cannot be compared closes the account all the same. An account
+whose folder's login names no organization is never marked closed, and the transcript says that too.
+A limit on one model closes the whole account for that time. You can still start a claude
 under it from the picker. A 429 without that header is a short throttle, which closes nothing.
 Claude Code gets every such answer unchanged, and a mark that cannot be kept is said once on the
 transcript. An answer of 403 goes on unchanged too, and refuses no token by itself: Anthropic's API also
@@ -450,7 +452,8 @@ pane's bill at a turn's end and says so on the transcript, in a line that starts
 `so they go on its login.`
 
 The bill and the mod's marks go with the claude they were written for. A `SessionEnd` whose reason
-is not `clear` or `resume` unsets them, and so does a switch's restart. A claude killed or crashed
+is not `clear` or `resume` unsets them, and so does a restart, after which `R` alone writes the bill
+again ([R on a billed pane](#r-on-a-billed-pane)). A claude killed or crashed
 fires no `SessionEnd`, so the next claude's `SessionStart` unsets them (#2290). The session hook
 writes `@cockpit_claude_pid` at a `SessionStart` from Claude Code's `CLAUDE_PID` and that
 process's start time, and a `SessionStart` of another process, or one that names none, drops the
@@ -473,6 +476,21 @@ and its pane restarts at a switch by hand, and auto mode leaves it. With no `CLA
 none, the pane gets no `loaded` mark: `agent-state account-mod` says
 `CLAUDE_PID is not set, or names no claude that /proc shows above this process, so loaded was not written`, and the mod says it as it says a write that
 failed.
+
+### R on a billed pane
+
+`R` on a pane the account mod bills restarts it and bills it to the same account again (#2868). The new
+claude's `SessionStart` drops the old bill, so the new one is written after it, and only once the
+account mod shows in that claude: its draft mark, `@cockpit_draft`, names it. It waits for
+the mark up to 10 s, also after the board's popup is closed. Until the bill is written, a request goes out on the pane's login account, and
+the board shows that account.
+
+- With no mark in 10 s the pane stays on its login account, and the note says so and names `m`. When tmux
+  did not answer the last look, the note says that the account is not known.
+- When no new claude shows in 30 s, the pane is no longer billed to `<b>`, and the note says so and names `m`.
+- A switch in that time stands: `R` bills the pane only while it still runs that claude with no bill.
+- `R` restarts nothing when the account is gone, or when the mod would refuse its token file.
+- An account whose token was answered 401 is billed again as it was, and the mod still refuses it at the next prompt.
 
 ### A claude that `m`, `R` and a save leave
 
@@ -607,7 +625,7 @@ request, and the switch then keeps the conversation. The log says `its account m
 has no loaded mark of it yet`. `m` restarts such a claude.
 
 A pane auto mode leaves on its closed account by another agent in its shell, by its draft mark, as unsent or queued text may be
-lost, by a turn that ended in an error (#2838, above), or by its claude's sandbox (#3037, above), says so: its tile reads
+lost, by a turn that ended in an error (#2838, above), by a conversation the restart would lose (#2902, above), or by its claude's sandbox (#3037, above), says so: its tile reads
 `spent · m switches` after the account's name, and its list row `spent` (#2673). The tab gets no
 word. Auto mode writes `@cockpit_spent` on the pane: the closed window's end as a unix second and
 the claude it read the draft mark for, or after an error the claude its

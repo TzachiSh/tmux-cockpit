@@ -269,13 +269,15 @@ impl From<String> for Unrestarted {
 
 /// #2671: `cockpit-tui resume restart %N`, after `--seen <pid>/<session-id>/<claude>` if given
 /// ([`pressed_claude`]), with a plain `--yes`, or any of `--yes=text`, `--yes=background` and
-/// `--yes=dropped`: exit 0 restarted, with [`restart`]'s line on stdout, 1 refused with nothing
+/// `--yes=dropped`: exit 0 restarted, 1 refused with nothing
 /// written, 3 did not resume (the old claude ended, and the new one ended before it showed), 4 not
-/// known, each with one line on stderr.
+/// known, or resumed and not billed as before (#2868), each with one line on stderr,
+/// whose failed write changes no exit ([`out::err_line`](crate::out::err_line)), so a terminal closed
+/// during the restart leaves the exit true. Nothing goes to stdout.
 fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
     match restart(pane, seen, yes) {
         Ok(said) => {
-            crate::out::line(said);
+            crate::out::err_line(said);
             0
         }
         Err(Unrestarted::Refused(why)) => {
@@ -305,7 +307,7 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// sandbox ([`data::agents::mark_apart`], #3037), whose claude is not the one
 /// its hooks named in `@cockpit_claude_pid` (one started with its hooks off may hold another
 /// conversation), whose shell holds another agent too ([`data::alone`], #2975), that the one idle rule holds, that the
-/// account mod bills, and whose session [`resuming`] can't resume, in that order. Then, after
+/// account mod bills to an account it could not bill again ([`bill_again`](crate::fleet::bill_again), #2868), and whose session [`resuming`] can't resume, in that order. Then, after
 /// all that no yes moves, one that may lose what `yes` does not cover
 /// ([`hand_yes`](crate::fleet::hand_yes)), in one refusal: a background command, unsent or queued
 /// text, and what its resume would go without that changes its session, a flag, bypassPermissions
@@ -326,7 +328,8 @@ fn restart_main(pane: &str, seen: Option<&str>, yes: data::Yes) -> i32 {
 /// SessionStart names in `@cockpit_claude_pid` (hook/session.rs): set, and not the claude the pane
 /// ran. `@cockpit_session` is no sign, as the resume keeps it. Then it unsets `remain-on-exit`, so
 /// a later exit of that claude closes the pane as before. A pane that died first failed, and says
-/// claude's exit status or signal, and one that closed did not resume ([`awaited`]). `Ok` says what
+/// claude's exit status or signal, and one that closed did not resume ([`awaited`]). A pane the account
+/// mod billed is then billed to the same account again ([`billed_again`]). `Ok` says what
 /// was done, and what the resume left out.
 fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unrestarted> {
     use data::{Asker, Seen, Verdict};
@@ -361,9 +364,12 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         Verdict::Ask(doubt) => Some(doubt),
         Verdict::Free => None,
     };
-    if !read.bill.is_empty() {
-        return Err(refused(&bill_why(&read.bill)).into());
-    }
+    // #2868: the new claude's SessionStart drops the bill, so it is written again after it, and a pane
+    // whose bill could not be is left as it is
+    let bill = match read.bill.as_str() {
+        "" => None,
+        to => Some((to, crate::fleet::bill_again(to, &found.accounts).map_err(|why| refused(&why))?)),
+    };
     let config = read.layout.as_ref().and_then(|l| l.cfg.as_deref());
     let resuming = resuming(pane, &read, config).map_err(|why| refused(&why))?;
     // #2673: a yes to each thing the restart may lose, the switch's own rule, and to what changes
@@ -387,12 +393,82 @@ fn restart(pane: &str, seen: Option<&str>, yes: data::Yes) -> Result<String, Unr
         ],
     )?;
     let args = resuming.args(pane);
+    let login = read.login.as_deref().unwrap_or("account");
+    // the respawn's call unsets the bill, so an end that does not reach billed_again says so
+    let unsure = |why: String| {
+        Unrestarted::Unsure(match &bill {
+            None => why,
+            Some((to, _)) => {
+                format!("{why}. A claude this restart started runs on its login {login} and is no longer billed to {to}: m switches it")
+            }
+        })
+    };
     crate::fleet::gated_launch(pane, by, args, state_seen.as_deref(), "", "restart").map_err(|e| match e.exit() {
-        4 => Unrestarted::Unsure(e.to_string()),
+        4 => unsure(e.to_string()),
         _ => Unrestarted::Refused(e.to_string()),
     })?;
-    awaited(pane, &id, &p.claude)?;
-    Ok(format!("cockpit: {pane} restarted and {}", resuming.did()))
+    // from here to the last write nothing is printed: a failed print would end the run
+    let shown = awaited(pane, &id, &p.claude).map_err(|e| match e {
+        Unrestarted::Unsure(why) => unsure(why),
+        e => e,
+    })?;
+    let billed = match &bill {
+        None => String::new(),
+        Some((to, file)) => billed_again(pane, to, file, &shown.claude, login)
+            .map_err(|why| Unrestarted::Unsure(format!("{pane} resumed {}, but {why}", short(&id))))?,
+    };
+    if let Some(why) = shown.stays {
+        return Err(Unrestarted::Unsure(format!("{pane} resumed {}{billed}, but {why}", short(&id))));
+    }
+    Ok(format!("cockpit: {pane} restarted{billed} and {}", resuming.did()))
+}
+
+/// #2868: how long R of a billed pane waits for the new claude's account mod, once that claude
+/// showed. The mod writes its draft mark as its session starts, so the wait is most often over at the first
+/// look. A mod that does not load never writes one.
+const MOD_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// #2868: bills `pane` to `to` again, its token file `file`, once the account mod shows in `claude`, the
+/// one a restart started there: its draft mark ([`DRAFT`](data::DRAFT)) names it. A claude with no mod
+/// would show `to` while its requests go out on `login`. Up to [`MOD_WAIT`]. It prints
+/// nothing: [`out::line`](crate::out::line) ends the process when its terminal is gone, and the pane
+/// would stay on its login. `Ok` is what the
+/// restart's line says of the bill, a switch that billed the pane meanwhile included, and `Err` why
+/// the pane is not billed to `to`, or that it is not known.
+fn billed_again(pane: &str, to: &str, file: &str, claude: &str, login: &str) -> Result<String, String> {
+    use crate::layout::restore::START_POLL;
+    let gone = || format!("its claude ended before it was billed to {to} again");
+    let end = std::time::Instant::now() + MOD_WAIT;
+    loop {
+        let look = crate::layout::pane_read("restart mod wait", pane, &format!("#{{{}}}", data::DRAFT));
+        match &look {
+            Ok(Some(mark)) if mark.split_once(' ').is_some_and(|(_, c)| c == claude) => break,
+            Ok(None) => return Err(gone()),
+            // no mark yet, or cut or not answered: read again
+            _ => {}
+        }
+        if std::time::Instant::now() >= end {
+            let secs = MOD_WAIT.as_secs();
+            return Err(match look {
+                Ok(_) => format!("it runs on its login {login}, not on {to}: its claude showed no account mod in {secs} s. m switches it"),
+                Err(why) => format!(
+                    "which account it runs on is not known, and it was not billed to {to} again: whether its account mod loaded could not be read in {secs} s: {why}"
+                ),
+            });
+        }
+        std::thread::sleep(START_POLL);
+    }
+    if crate::fleet::write_bill(pane, to, file, Some(claude)).map_err(|e| e.to_string())? {
+        return Ok(format!(", billed to {to} again"));
+    }
+    match crate::layout::pane_read("bill read", pane, data::clean_option!("@cockpit_bill")) {
+        Ok(Some(now)) if !now.is_empty() => Ok(format!(", billed to {now} by a switch since")),
+        Ok(Some(_)) => Err(format!(
+            "it runs on its login {login}, not on {to}: another claude is there now. m switches it"
+        )),
+        Ok(None) => Err(gone()),
+        Err(why) => Err(format!("which account it is billed to is not known: {why}")),
+    }
 }
 
 /// A session [`resuming`] found it can resume in its own pane, and what the resume leaves out.
@@ -491,9 +567,12 @@ impl Resuming {
     /// [`awaited`] for the switch (#2902), `claude` the pane's `@cockpit_claude_pid` before the
     /// restart: `Err` in words that say themselves what became of the pane.
     pub(crate) fn shown(&self, pane: &str, claude: &str) -> Result<(), String> {
-        awaited(pane, &self.id, claude).map_err(|e| match e {
+        let shown = awaited(pane, &self.id, claude).map_err(|e| match e {
             Unrestarted::Refused(why) | Unrestarted::Ended(why) | Unrestarted::Unsure(why) => why,
-        })
+        })?;
+        shown
+            .stays
+            .map_or(Ok(()), |why| Err(format!("{pane} resumed {}, but {why}", short(&self.id))))
     }
 
     /// What the restart did, for the switch's line.
@@ -564,6 +643,14 @@ pub(crate) fn conversation_under(pane: &str, read: &data::Restarting, next: &str
     }
 }
 
+/// The claude [`awaited`] saw start in a pane.
+struct Shown {
+    /// its `@cockpit_claude_pid`
+    claude: String,
+    /// why the pane may stay open after it, when tmux did not unset `remain-on-exit`
+    stays: Option<String>,
+}
+
 /// #2671: [`restart`]'s wait for pane `pane`'s new claude after the respawn, `claude` the
 /// `@cockpit_claude_pid` it read before: every [`START_POLL`](crate::layout::restore::START_POLL)
 /// for up to [`START_WAIT`](crate::layout::restore::START_WAIT), one read of whether the pane is
@@ -571,10 +658,11 @@ pub(crate) fn conversation_under(pane: &str, read: &data::Restarting, next: &str
 /// that is gone ends the wait: `remain-on-exit failed` closes it when claude exits 0, so the
 /// session did not resume there. A dead pane is a resume that failed: it stays, with claude's
 /// words. A mark set and not `claude` is the new claude, and `remain-on-exit` is unset: an unset
-/// tmux did not answer in 2 s is said as not known, as it may still land (#2695). An unset
-/// mark, or the old one, is no start yet: the old one stays until the new claude's SessionStart
-/// writes its own, as the old claude's SessionEnd is refused after the respawn (#3070). A read tmux cut or did not answer is read again.
-fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
+/// tmux did not answer in 2 s is said as not known, as it may still land (#2695), and either way the
+/// claude is handed back ([`Shown`]). An unset mark, or the old one, is no start yet: the old one
+/// stays until the new claude's SessionStart writes its own, as the old claude's SessionEnd is
+/// refused after the respawn (#3070). A read tmux cut or did not answer is read again.
+fn awaited(pane: &str, id: &str, claude: &str) -> Result<Shown, Unrestarted> {
     use crate::layout::restore::{START_POLL, START_WAIT};
     let reads = START_WAIT.as_millis() / START_POLL.as_millis();
     for _ in 0..reads {
@@ -605,15 +693,16 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
             )));
         }
         if !now.is_empty() && now != claude {
-            return data::tmux_write_said(&["set-option", "-pu", "-t", pane, "remain-on-exit"])
-                .map(drop)
-                .map_err(|e| {
-                    let said = e.named_as(
+            let unset = data::tmux_write_said(&["set-option", "-pu", "-t", pane, "remain-on-exit"]);
+            return Ok(Shown {
+                claude: now.to_string(),
+                stays: unset.err().map(|e| {
+                    e.named_as(
                         "whether tmux unset its remain-on-exit is not known, so a later exit of its claude may leave the pane open",
                         |e| format!("tmux did not unset its remain-on-exit, so a later exit of its claude leaves the pane open: {e}"),
-                    );
-                    Unrestarted::Unsure(format!("{pane} resumed {}, but {said}", short(id)))
-                });
+                    )
+                }),
+            });
         }
     }
     let secs = START_WAIT.as_secs();
@@ -621,11 +710,6 @@ fn awaited(pane: &str, id: &str, claude: &str) -> Result<(), Unrestarted> {
         "{pane} showed no new claude in {secs} s, so whether it resumed {} is not known. Look at the pane: claude's own screen means it resumed. An error there means it did not, and the pane stays open with it until you close it with x on the board",
         short(id)
     )))
-}
-
-/// #2671: why [`restart`] refuses a pane the account mod bills to `bill`, and the board's R too.
-pub(crate) fn bill_why(bill: &str) -> String {
-    format!("the account mod bills it to {bill}, and a restart would end that bill, so it would run on its login account")
 }
 
 /// #2671: whether `s`, `resume restart`'s `--seen`, is a claude as [`claude_id`](data::claude_id)

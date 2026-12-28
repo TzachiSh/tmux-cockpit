@@ -125,22 +125,40 @@ pane_as() {
     printf '%s' "$out$s"
 }
 
+# moved <word>...: the board's verb <word>..., which restarts a pane's claude, its stderr in WHY and its
+# exit returned. It runs with HUP, INT and TERM ignored, which an exec keeps, so neither Ctrl-C
+# nor a closed popup cuts a restart between the respawn and its wait (#2671, #2902). What it prints on
+# stdout goes to this popup as it runs (#2696).
+moved() { { WHY=$(trap '' HUP INT TERM; exec "$BIN" "$@" 2>&1 >&3); } 3>&1; }
+
+# A HUP, INT or TERM that comes between hold and release waits in sig, so what moved did is logged first.
+# release then ends the board with it.
+hold() {
+    sig=''
+    trap 'sig=${sig:-HUP}' HUP
+    trap 'sig=${sig:-INT}' INT
+    trap 'sig=${sig:-TERM}' TERM
+}
+release() {
+    cleanup_traps board_rm
+    [ -z "$sig" ] || kill -s "$sig" "$BASHPID"
+}
+
 # #2671: resume restart of pane $1, checked against claude $2, with the yes words $3, $4 its
 # label. RLINE is its last line for a note: cockpit: or cockpit-tui: resume: dropped, the pane
-# by its label. Returns resume restart's exit. It runs with HUP, INT and TERM ignored, which an
-# exec keeps, so a closed popup never cuts a restart between the respawn and its wait.
+# by its label. Returns resume restart's exit.
 restart_one() {
-    local pane=$1 want=$2 lbl=$4 w why rc yes=()
+    local pane=$1 want=$2 lbl=$4 w rc yes=()
     for w in $3; do yes+=("--yes=$w"); done
-    why=$(trap '' HUP INT TERM; exec "$BIN" resume restart "$pane" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1)
+    moved resume restart "$pane" --seen "$want" ${yes[@]+"${yes[@]}"}
     rc=$?
-    RLINE=${why##*$'\n'}
+    RLINE=${WHY##*$'\n'}
     if [ "$rc" = 0 ]; then
         RLINE=${RLINE#cockpit: }
-        log "restarted $pane ($lbl): $why"
+        log "restarted $pane ($lbl): $WHY"
     else
         RLINE=${RLINE#cockpit-tui: resume: }
-        log "not restarted $pane ($lbl): $why"
+        log "not restarted $pane ($lbl): $WHY"
     fi
     RLINE=$(pane_as "$RLINE" "$pane" "$lbl")
     return "$rc"
@@ -182,14 +200,12 @@ join_cut() {
 # #2671: restart_one on each of tgs, with wants, ywd and lbls, in order, then one note for all. It
 # goes on only after exit 1, a refusal with nothing written. Exit 3 (the old claude ended and the
 # new one did not start, as a claude that cannot start would end every claude after it), exit 4 (not
-# known, as tmux may be stuck) or any other stops it, and the rest are not tried. A HUP, INT or TERM
+# known, as tmux may be stuck, or resumed and not billed as before, #2868) or any other stops it, and the rest are not tried. A HUP, INT or TERM
 # (a closed popup, Ctrl-C) waits for the running restart, tries no other, logs the rest and ends
 # the board. The failure that stopped the loop goes first in the note, so a cut past five keeps it.
 restart_all() {
     local k t lbl rest sig='' halt='' ok=() failed=() left=() lost=() nref=0 nend=0 nunk=0 counts='' wo=''
-    trap 'sig=${sig:-HUP}' HUP
-    trap 'sig=${sig:-INT}' INT
-    trap 'sig=${sig:-TERM}' TERM
+    hold
     for ((k = 0; k < n; k++)); do
         t=${tgs[k]}
         lbl=${lbls[k]}
@@ -213,14 +229,13 @@ restart_all() {
                 ;;
             1) failed+=("$RLINE") nref=$((nref + 1)) ;;
             3) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nend=$((nend + 1)) halt="it did not resume" ;;
-            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nunk=$((nunk + 1)) halt="whether it resumed is not known" ;;
+            *) failed=("$RLINE" ${failed[@]+"${failed[@]}"}) nunk=$((nunk + 1)) halt="whether it resumed, or is billed as before, is not known" ;;
         esac
     done
-    cleanup_traps board_rm
     if [ -n "$sig" ]; then
         log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: the popup closed.${left[0]+ Not tried: $(join_by ', ' "${left[@]}")}"
-        kill -s "$sig" "$BASHPID"
     fi
+    release
     # the note on one row may not reach the panes not tried, so the log names them too
     if [ -n "$halt" ] && [ "${#left[@]}" != 0 ]; then
         log "stopped after $((${#ok[@]} + ${#failed[@]})) of $n: $halt. Not tried: $(join_by ', ' "${left[@]}")"
@@ -545,12 +560,13 @@ while :; do
                 [ -n "$YWORDS" ] || yesbad=1
                 for w in $YWORDS; do yes+=("--yes=$w"); done
             fi
+            hold
             if [ -n "$yesbad" ]; then
                 printf 'cockpit: not switched: the board wrote a yes the switch does not know\n' > "$failed_f"
             elif [ -z "$want" ]; then
                 printf 'cockpit: not switched: the board named no account and claude to check\n' > "$failed_f"
-            elif { why=$("$BIN" accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"} 2>&1 >&3); } 3>&1; then
-                did=${why##*$'\n'}
+            elif moved accounts switch "$target" --seen "$want" ${yes[@]+"${yes[@]}"}; then
+                did=${WHY##*$'\n'}
                 did=${did#cockpit-tui: accounts: }
                 did=$(pane_as "$did" "$target" "$lbl")
                 case $did in
@@ -559,10 +575,10 @@ while :; do
                             "${did#*, not through the account mod: }" > "$said_f" ;;
                     *) printf '✓ cockpit: %s\n' "$did" > "$said_f" ;;
                 esac
-                log "switched $target ($lbl): $why"
+                log "switched $target ($lbl): $WHY"
             else
                 swrc=$?
-                why=${why##*$'\n'}
+                why=${WHY##*$'\n'}
                 why=$(pane_as "$why" "$target" "$lbl")
                 why=${why#cockpit-tui: accounts: }
                 # #2695, #2774: exit 4 is a write tmux did not answer or a bill it could not read
@@ -573,6 +589,7 @@ while :; do
                     printf 'cockpit: not switched: %s\n' "$why" > "$failed_f"
                 fi
             fi
+            release
             ;;
         # #2671: the board's `R`. `cockpit-tui resume restart` restarts the pane's claude in the
         # same pane and resumes its session there. $f.expect is the claude the row showed, its pane's
@@ -582,8 +599,8 @@ while :; do
         # (a background command claude would lose track of), each passed as --yes=<word>, in the
         # order the board wrote them. A .yes that is a link, or holds another word or one twice, is
         # refused. It says "restarting <label>..." (or "restarting 2 of 3: <label>..." for several)
-        # in the popup before each restart, as one may take 30 s (#2696). Its line on success, on
-        # stdout, and its last line on stderr otherwise, are the note, as switch passes on the
+        # in the popup before each restart, as one may take 30 s (#2696). Its last line on stderr
+        # is the note, as switch passes on the
         # switch's, the pane named by its label; every line is logged.
         restart)
             # #2671: one resume restart per target, in the board's order, each checked against the

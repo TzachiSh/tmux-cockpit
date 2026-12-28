@@ -113,6 +113,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | A switch through the account mod loses no session | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | 6 | A claude back in front after another one in its shell gets its loaded mark again, so its switch loses no session | `a loaded mark that was lost is written again at a model request, by the claude the hooks named alone` | mods/cockpit-events/tests/account.test.ts |
 | 6 | A new claude after a crash drops the old bill | `a_session_start_of_another_claude_drops_the_bill_and_writes_its_claude` | tui/src/hook/session.rs (inline) |
+| 6 | R on a billed pane bills it to the same account again, and leaves one whose token file the mod would refuse | `a_restart_bills_the_pane_to_the_account_it_billed_before` | tui/tests/resume.rs |
 | 6 | R restart resumes the session in its own pane | `restart_resumes_the_session_in_its_own_pane_and_unsets_remain_on_exit` | tui/tests/resume.rs |
 | 6 | A late hook of the claude R ended changes nothing on the pane (#3070) | `a_late_end_of_the_claude_a_restart_ended_leaves_the_new_claudes_pane` | tui/tests/resume.rs |
 | 6 | Nor does a late hook or account mark of the claude a switch ended (#3070) | `#3070: a late SessionEnd of the claude a switch ended leaves the new claude's pane` | tests/run.sh |
@@ -125,7 +126,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 6 | The draft mark the switch reads is written | `register() starts the draft mark at the session start and hooks the edits` | mods/cockpit-events/tests/register.test.ts |
 | 6 | Account-mod held marks the mod held and unsets the pane's bill | `agent-state account-mod held marks the mod held and unsets the pane's bill (#2331)` | tests/run.sh |
 | 6 | R on a header restarts the idle claudes, each on its own session, and leaves the busy and the typed one | `R on a session header restarts its idle claudes, and leaves a busy one and one with typed text (#2671)` | tests/run.sh |
-| 6 | A switch without the account mod resumes the conversation under the new account's name, or asks, and auto mode leaves the pane | `the switch resumes the pane's session under 3, in its folder, with no login variable, and the pane names 3 (#1725, #2902)` | tests/run.sh |
+| 6 | A switch without the account mod resumes the conversation under the new account's name, or asks, and auto mode leaves the pane | `the switch resumes the pane's session under 3, in its folder, with no login variable, and the pane names 3 (#1725, #2902)`, `#2902: a hand switch that would lose the conversation asks first`, `#2902: auto mode leaves a pane whose conversation a restart would lose, and logs why` | tests/run.sh |
 | 6 | A single pane's R restart from the board keeps the old session resumable and asks before typed text, seen from the outside | none yet: the R header block holds a header's R, and a single pane's R has only the Rust tests in tui/tests/resume.rs |  |
 | 6 | Which account Anthropic bills, and Claude Code's own guard against the account mod | none yet: outside cockpit |  |
 | 6 | A second restore does not resume a conversation that already runs | `a_second_restore_finds_a_claude_its_hook_has_not_marked_by_its_resume_flag` | tui/tests/layout.rs |

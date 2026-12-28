@@ -4493,11 +4493,6 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 /// single quotes, each `'` in it as `'\''`. A key pressed after this call's test and before its
 /// respawn is not seen: the mark's write is one call of the mod's after the key.
 pub(crate) fn when_no_draft(pane: &str, args: &[String], claude: &str, state: Option<&str>) -> Option<Vec<String>> {
-    let word = |a: &str| {
-        let a = a.strip_suffix("\\;").map_or_else(|| a.to_string(), |s| format!("{s};"));
-        format!("'{}'", a.replace('\'', "'\\''"))
-    };
-    let body: Vec<String> = args.iter().map(|a| if a == ";" { a.clone() } else { word(a) }).collect();
     let mine = match agents::split_key(claude) {
         Some(_) => format!("#{{&&:#{{==:#{{@cockpit_claude_pid}},{claude}}},#{{==:#{{{DRAFT}}},0 {claude}}}}}"),
         None => "0".to_string(),
@@ -4511,13 +4506,34 @@ pub(crate) fn when_no_draft(pane: &str, args: &[String], claude: &str, state: Op
     // -l prints the word as it is, never read as a format
     let left = format!("display-message -p -l {LEFT}");
     Some(
-        ["if-shell", "-F", "-t", pane, test.as_str(), body.join(" ").as_str(), left.as_str()]
-            .map(String::from)
-            .to_vec(),
+        [
+            "if-shell",
+            "-F",
+            "-t",
+            pane,
+            test.as_str(),
+            branch_body(args).as_str(),
+            left.as_str(),
+        ]
+        .map(String::from)
+        .to_vec(),
     )
 }
 
-/// #2673: what [`when_no_draft`]'s other branch prints: the pane's draft mark did not read `0`.
+/// `args`, tmux's own arguments, as the one command string an if-shell's branch is, by
+/// [`when_no_draft`]'s rule for them.
+pub(crate) fn branch_body(args: &[String]) -> String {
+    let word = |a: &String| {
+        if a == ";" {
+            return a.clone();
+        }
+        let a = a.strip_suffix("\\;").map_or_else(|| a.clone(), |s| format!("{s};"));
+        format!("'{}'", a.replace('\'', "'\\''"))
+    };
+    args.iter().map(word).collect::<Vec<_>>().join(" ")
+}
+
+/// #2673: what the other branch of [`when_no_draft`], and of a bill written again (#2868), prints: its test did not hold.
 pub(crate) const LEFT: &str = "cockpit-draft-left";
 
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
