@@ -291,7 +291,8 @@ model is called.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
 - The filled text is kept in the [History](#the-history-of-written-prompts), with
-  each question and its answer as typed, a password too. `Esc` and then `Enter`
+  each question and its answer as typed, a password too, and when `c` puts that text
+  in Compose, `^S` and `^F` send it to the model as it is. `Esc` and then `Enter`
   with the same answers adds no second entry.
 - Answers you typed are kept when the panel closes, as an unsaved form is. `Esc` in
   the boxes asks before it drops them.
