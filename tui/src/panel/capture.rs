@@ -1,7 +1,7 @@
 //! The target pane as the panel sees it, and what a Claude Code session on it
 //! is doing, read off its own UI text.
 use crate::data::agentid::is_claude;
-use crate::data::gitsafe::{FILTER_CONFIG, PATHSPEC, REDIRECT, SAFE, filters_read};
+use crate::data::gitsafe::{BRANCH, FILTER_CONFIG, OnBranch, PATHSPEC, REDIRECT, SAFE, branch_said, filters_read};
 use crate::data::tmux;
 use crate::data::workdir::WorkDir;
 use std::io::Read;
@@ -146,6 +146,9 @@ struct RepoCell {
     /// The repo's common git folder, resolved: one for the repo's own checkout and all its
     /// worktrees (#2920). Set by the worker once git answers.
     common: Arc<OnceLock<String>>,
+    /// The branch that is checked out, unset on a detached HEAD. The worker sets it
+    /// first, so a slow `status` does not hold it up.
+    branch: Arc<OnceLock<String>>,
 }
 
 /// The worker's channel, the time past which its sends are not waited for, and
@@ -182,9 +185,9 @@ impl Repo {
         let end = Instant::now() + budget;
         let (tx, rx) = channel();
         let (dir, screen) = (dir.to_string(), screen.to_string());
-        let common = Arc::new(OnceLock::new());
-        let found = common.clone();
-        std::thread::spawn(move || repo_work(&dir, &screen, end, &|b| drop(tx.send(b)), &found));
+        let (common, branch) = (Arc::new(OnceLock::new()), Arc::new(OnceLock::new()));
+        let found = (common.clone(), branch.clone());
+        std::thread::spawn(move || repo_work(&dir, &screen, end, &|b| drop(tx.send(b)), &found.0, &found.1));
         let p = Pending {
             rx,
             end: end + REPO_SLACK,
@@ -194,6 +197,7 @@ impl Repo {
             pending: Mutex::new(Some(p)),
             done: OnceLock::new(),
             common,
+            branch,
         };
         Repo(Arc::new(c))
     }
@@ -201,6 +205,11 @@ impl Repo {
     /// The repo's common git folder, when git gave it by now. Never waits.
     pub fn common(&self) -> Option<&str> {
         self.0.common.get().map(String::as_str)
+    }
+
+    /// The branch that is checked out, when git gave it by now. Never waits.
+    pub fn branch(&self) -> Option<&str> {
+        self.0.branch.get().map(String::as_str)
     }
 
     /// The block, or the last part of it the worker sent before the deadline.
@@ -387,6 +396,20 @@ impl Ran {
     }
 }
 
+/// How a call of [`BRANCH`] ended, by gitsafe's one reading of it. [`Ran`] keeps no stderr, so a
+/// failure is its exit code alone.
+pub(crate) fn on_branch(r: Ran) -> Ran<OnBranch> {
+    let said = match r {
+        Ran::Ok(s) => Ok(s),
+        Ran::Failed(code) => Err((code, String::new())),
+        Ran::TimedOut => return Ran::TimedOut,
+    };
+    match branch_said(said) {
+        Ok(b) => Ran::Ok(b),
+        Err((code, _)) => Ran::Failed(code),
+    }
+}
+
 /// Its stdout if it exited 0 by `end`; killed with its group otherwise
 /// ([`ended`]). A wait that failed is a call with no exit code, never a timeout (#2459).
 /// Prints nothing.
@@ -564,7 +587,7 @@ pub fn repo_state_within(dir: &str, screen: &str, budget: Duration) -> String {
 
 /// The block, sent once git is done and again with the screen's paths: a
 /// stat that hangs (NFS, an automount) costs the paths, not the git part.
-fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String), common: &OnceLock<String>) {
+fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String), common: &OnceLock<String>, on: &OnceLock<String>) {
     if dir.is_empty() {
         return;
     }
@@ -576,9 +599,15 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String), commo
         &[],
         &["rev-parse", "--show-toplevel", "--git-common-dir", "--absolute-git-dir"],
     );
+    let config = spawn_git(dir, &[], &FILTER_CONFIG);
+    // it runs no filter either, and what comes next may end this early
+    let branch = on_branch(finish(spawn_git(dir, &[], &BRANCH), end, "symbolic-ref"));
+    if let Ran::Ok(OnBranch::Named(b)) = &branch {
+        let _ = on.set(b.clone());
+    }
     // A timeout, or any end filters_read does not take as read, leaves the filters and hooks
     // unknown, so no git that could run one starts.
-    let (code, cfg) = match finish_raw(spawn_git(dir, &[], &FILTER_CONFIG), end, "config") {
+    let (code, cfg) = match finish_raw(config, end, "config") {
         Ran::Ok(b) => (Some(0), b),
         Ran::Failed(code) => (code, vec![]),
         Ran::TimedOut => return,
@@ -614,20 +643,25 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String), commo
     let (status, log, diff) = (finish(status, end, "status"), finish(log, end, "log"), finish(diff, end, "diff"));
     let log = log.ok().filter(|l| !l.trim().is_empty());
     let sha = log.as_deref().and_then(|l| l.split_whitespace().next());
+    let name = match (&branch, sha) {
+        (Ran::Ok(OnBranch::Named(b)), _) => b.clone(),
+        (Ran::Ok(OnBranch::Detached), Some(sha)) => format!("detached at {sha}"),
+        (Ran::Ok(OnBranch::Detached), None) => "detached".into(),
+        _ => "unknown".into(),
+    };
     let mut b = String::new();
     match status {
         Ran::Ok(status) => {
             let mut lines = status.lines();
             let head = lines.next().and_then(|l| l.strip_prefix("## ")).unwrap_or("");
-            let branch = match (head, sha) {
-                ("HEAD (no branch)", Some(sha)) => format!("detached at {sha}"),
-                ("HEAD (no branch)", None) => "detached".into(),
-                (h, _) => match h.strip_prefix("No commits yet on ") {
-                    Some(b) => format!("{b} (no commits yet)"),
-                    None => h.into(),
-                },
+            let (head, new) = match head.strip_prefix("No commits yet on ") {
+                Some(h) => (h, " (no commits yet)"),
+                None => (head, ""),
             };
-            b.push_str(&format!("branch: {branch}\nroot: {top}\n{checkout}"));
+            // status writes the upstream onto the branch's name, which goes to the model on its own
+            let upstream = head.strip_prefix(&name).and_then(|h| h.strip_prefix("..."));
+            let upstream = upstream.map(|u| format!("upstream: {u}\n")).unwrap_or_default();
+            b.push_str(&format!("branch: {name}{new}\n{upstream}root: {top}\n{checkout}"));
             let changed: Vec<&str> = lines.collect();
             if changed.is_empty() {
                 b.push_str("status: clean\n");
@@ -635,7 +669,7 @@ fn repo_work(dir: &str, screen: &str, end: Instant, send: &dyn Fn(String), commo
                 section(&mut b, "status:", &changed, STATUS_CAP);
             }
         }
-        Ran::TimedOut => b.push_str(&format!("branch: unknown\nroot: {top}\n{checkout}status: timed out\n")),
+        Ran::TimedOut => b.push_str(&format!("branch: {name}\nroot: {top}\n{checkout}status: timed out\n")),
         Ran::Failed(_) => return,
     }
     if let Some(log) = log {
