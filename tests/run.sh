@@ -3572,7 +3572,7 @@ mkdir -p "$RHD/state" "$RHD/managed" "$RHD/w" "$RHD/.claude-2"
 cp /bin/bash "$RHD/claude"
 printf '%s\n' 'sleep 3600; :' > "$RHD/hold.sh"
 printf '%s\n' '#!/bin/sh' "printf '%s\\n' \"\$*\" > $(tq "$RHD")/resumed-\"\${TMUX_PANE#%}\"" \
-    "$(tq "$TMUX_REAL") -S \"\${TMUX%%,*}\" set-option -p -t \"\$TMUX_PANE\" @cockpit_claude_pid 9:99" \
+    "$(tq "$TMUX_REAL") -S \"\${TMUX%%,*}\" set-option -p -t \"\$TMUX_PANE\" @cockpit_claude_pid 0:9" \
     'exec sleep 3600' > "$RHD/zzclaude"
 chmod +x "$RHD/zzclaude"
 rhslug=$(printf '%s' "$RHD/w" | sed 's/[^A-Za-z0-9-]/-/g')
@@ -4206,12 +4206,12 @@ until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_cu
 # would restart it: a mark of 1, as a key pressed after a check made before that call, or a
 # @panestate running, as a prompt sent then. Each pane keeps its process, and the log's last line
 # says why.
-# <mark|->: the pane done on 3 with that mark, or none for -, its claude 7:7, which runs
-# nowhere. For `<0|1> own` both name the pane's own claude.
+# <mark|->: the pane done on 3 with that mark, or none for -, its claude 0:7, which runs
+# nowhere, as no process has pid 0. For `<0|1> own` both name the pane's own claude.
 asw_mark() {
     "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" || exit; $aswpane" \; \
         set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
-        set -p -t "$aswp" @cockpit_claude_pid 7:7 \; \
+        set -p -t "$aswp" @cockpit_claude_pid 0:7 \; \
         set -p -t "$aswp" @cockpit_bill_mod loaded \; \
         set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' >/dev/null 2>&1
     if [ "$1" = - ]; then "$TMUX_REAL" -L "$ASW" set -pu -t "$aswp" @cockpit_draft >/dev/null 2>&1
@@ -4311,10 +4311,10 @@ is "#2986: a yes to m's question leaves a claude that came after the question" \
     "kept|cockpit-tui: accounts: $aswp runs another claude than when it was read: nothing changed" \
     "$(asw_kept "$aswn")$aswo"
 # #2983: a 0 of a claude killed in the same shell, which @cockpit_claude_pid still names, as no
-# SessionEnd ran. 7:7 is no process of the pane, whose own claude never wrote a mark.
+# SessionEnd ran. 0:7 is no process of the pane, whose own claude never wrote a mark.
 is "#2983: a hand switch does not take the empty box of a killed claude for that of the one in front" \
     "kept|rc=1|cockpit-tui: accounts: $aswp was not restarted under main: the claude its hooks last named has ended: send the one in front a prompt first" \
-    "$(asw_hand '0 7:7')"
+    "$(asw_hand '0 0:7')"
 # #2952: the reading that closes account 3 comes once, and tmux can lose the start of the switch it
 # asks for with no error, as a format cut to "" runs an empty command. The stub loses the first
 # run-shell so: takes it, exits 0 and starts nothing. The pane idle on 3 is still restarted, by one
