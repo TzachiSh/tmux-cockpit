@@ -30,6 +30,11 @@ fn tiered(g: &Glyphs, s: &str) -> String {
     s.replace(u.warn, g.warn).replace(u.ndash, g.ndash)
 }
 
+/// The columns `s` takes, per grapheme cluster, as the buffer draws it.
+pub fn width(s: &str) -> usize {
+    s.graphemes(true).map(|g| g.width()).sum()
+}
+
 /// Word wrap to `w` columns, splitting a word longer than the line. Widths are
 /// per grapheme cluster, as the buffer draws them: ❤️ is 2 columns, not 1.
 /// Each word is measured once and the line's width kept as it grows, and a
@@ -38,7 +43,6 @@ fn tiered(g: &Glyphs, s: &str) -> String {
 /// answer tens of milliseconds a frame, and one long word seconds (#352).
 pub fn wrap(text: &str, w: usize) -> Vec<String> {
     let w = w.max(4);
-    let width = |s: &str| s.graphemes(true).map(|g| g.width()).sum::<usize>();
     let mut out = Vec::new();
     for para in text.split('\n') {
         // Indentation is meaning in code and YAML: the first line keeps it.
@@ -595,8 +599,15 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
     let split = places.count();
     for (i, e) in plan.edits.iter().enumerate() {
         if i == 0 && split > 0 {
-            b.lines
-                .extend(many(&format!("Differs each time: {}", count(split, "place")), w, "", heading));
+            b.lines.extend(many(
+                &format!(
+                    "Differs each time: {}",
+                    count(plan.edits[..split].iter().filter(|e| e.on).count(), "place")
+                ),
+                w,
+                "",
+                heading,
+            ));
         }
         if i == split {
             if i > 0 {
@@ -621,7 +632,8 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
         let rows = if e.kind == Kind::Wording {
             let old = flat(&e.old);
             let now = match flat(&e.new) {
-                _ if !e.on => "stays".to_string(),
+                _ if !e.on && plan.clash(i).is_some() => "is taken back".to_string(),
+                _ if !e.on => "stays".into(),
                 n if n.is_empty() => "is gone".into(),
                 n => format!("is now \"{n}\""),
             };
@@ -633,6 +645,7 @@ fn changes(b: &mut Body, app: &App, th: &Theme, plan: &Plan, sel: usize, w: usiz
                 (true, false) => ("was:", flat(&e.old)),
                 (true, true) if e.first.is_empty() => ("starts empty", String::new()),
                 (true, true) => ("starts with:", flat(&e.first)),
+                (false, _) if plan.clash(i).is_some() => ("taken back:", flat(&e.old)),
                 (false, true) => ("taken back, stays:", flat(&e.first)),
                 (false, false) => ("taken back, stays:", flat(&e.old)),
             };
@@ -1131,7 +1144,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let space = if back.is_empty() { "" } else { "space" };
             b.footer = row_hints(g.key_sides, &[(space, back), (ud, "pick a change")]);
         }
-        View::Words { from, to, .. } => {
+        View::Words { from, to, scroll, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
                 return b;
             };
@@ -1145,6 +1158,9 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let row = |i: &usize| cells.get(*i).map_or(0, |c| c.0);
             b.sel = Some((row(from).min(row(to)), row(from).max(row(to)) + 1));
             b.cursor = Some(row(to));
+            if let Some(top) = scroll {
+                (b.scroll, b.sel, b.cursor) = (*top, None, None);
+            }
             (b.lines, b.count) = (lines, true);
             b.cells.clone_from(&cells);
             *app.cells.borrow_mut() = cells;
@@ -1889,6 +1905,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         // the line that counts the rest has a row of its own, never the cursor's
         top = first(room - 1);
     }
+    app.top.set(top);
     let last = top + if cut { room - 1 } else { room.min(total - top) };
     // the board's "N-M of T" (board.rs header), arrows only where it can go
     let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {

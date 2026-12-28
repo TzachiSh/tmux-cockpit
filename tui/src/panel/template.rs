@@ -1,6 +1,5 @@
-//! A template made from an entry of the panel's History (#2922, epic #2919): the entry's text with
-//! named places, and a question and a default for each. The form picks the places, and [`save`]
-//! writes one 0600 JSON file. docs/panel.md, "Templates", holds the format.
+//! A template (#2922, epic #2919): a text with named places, and a question and a default for each.
+//! reuse.rs makes and changes them, and [`save`] writes one 0600 JSON file. docs/panel.md, "Templates", holds the format.
 use super::action::{Obj, sanitize, text, tuple};
 use super::again::About;
 use super::changes::repo_key;

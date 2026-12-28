@@ -1996,12 +1996,23 @@ fi
 echo "== install.sh --hooks merges additively =="
 # --hooks also installs the mod through claude's plugin CLI (#1420), and the suite's own claude
 # fails every call. A row that reads the exit of a run about the hooks puts this claude first on
-# PATH: it knows no marketplace and takes every call. Prints its folder.
+# PATH: it knows no marketplace until one is added, and lists the plugin once it is installed.
+# Prints its folder.
 hk_claude() {
     local d
     d=$(mktmpd) || return 1
-    printf '#!/bin/sh\n[ "$*" = "plugin marketplace list --json" ] && echo "[]"\nexit 0\n' \
-        > "$d/claude" && chmod +x "$d/claude" && printf '%s' "$d"
+    echo '[]' | tee "$d/at" > "$d/on"
+    cat > "$d/claude" <<EOF
+#!/bin/sh
+case "\$*" in
+    "plugin marketplace list --json") cat "$d/at" ;;
+    "plugin list --json") cat "$d/on" ;;
+    "plugin marketplace add "*) printf '[{"name":"tmux-cockpit","source":"directory","path":"%s"}]' "\$4" > "$d/at" ;;
+    "plugin marketplace remove "*) echo '[]' | tee "$d/at" > "$d/on" ;;
+    "plugin install "*) echo '[{"id":"cockpit-events@tmux-cockpit","scope":"user","enabled":true}]' > "$d/on" ;;
+esac
+EOF
+    chmod +x "$d/claude" && printf '%s' "$d"
 }
 HK=$(mktmpd); mkdir -p "$HK/.claude"
 cat > "$HK/.claude/settings.json" <<'EOF'
@@ -2025,6 +2036,27 @@ is "the user's other settings are untouched" "opus" \
 before=$(cat "$HK/.claude/settings.json")
 HOME="$HK" "$DIR/install.sh" --hooks >/dev/null 2>&1
 is "a second run changes nothing (idempotent)" "$before" "$(cat "$HK/.claude/settings.json")"
+# #3168: one part put right alone, from the file the preview read.
+mkdir -p "$HK/no"
+printf '#!/bin/sh\necho ran >> "%s/claude-ran"\n' "$HK" > "$HK/no/claude" && chmod +x "$HK/no/claude"
+hko() {
+    HOME="$HK" XDG_BIN_HOME="$HK/only" PATH="$HK/no:$PATH" \
+        "$DIR/install.sh" --hooks --only=hooks "$@" 2>/dev/null
+}
+jq 'del(.hooks.SessionEnd, .statusLine)' "$HK/.claude/settings.json" > "$HK/cut"
+cp "$HK/cut" "$HK/.claude/settings.json"
+hk_seen=$(hko --dry-run | sed -n 's/^seen  *//p')
+jq '.model = "sonnet"' "$HK/cut" > "$HK/.claude/settings.json"
+hko --seen="$hk_seen" >/dev/null
+is "--only=hooks --seen writes nothing in a file that changed since the preview" "1|sonnet false" \
+   "$?|$(jq -r '"\(.model) \(.hooks | has("SessionEnd"))"' "$HK/.claude/settings.json")"
+cp "$HK/cut" "$HK/.claude/settings.json"
+hko --seen="$hk_seen" >/dev/null
+is "--only=hooks puts back the missing hook alone, with no link, status line or mod" \
+   "0|$(jq -S 'del(.statusLine)' <<< "$before")|" \
+   "$?|$(jq -S . "$HK/.claude/settings.json")|$(ls -d "$HK/only" "$HK/claude-ran" 2>/dev/null)"
+unset -f hko
+unset hk_seen
 
 # M5: a dangling settings.json symlink used to pass the file-exists guard,
 # and the seed write followed it -- writing outside ~/.claude entirely, at

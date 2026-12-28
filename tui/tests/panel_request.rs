@@ -449,6 +449,23 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     press(&mut b, &[KeyCode::Enter]);
     call(&mut b);
     assert_eq!(new(&b), "In <folder> run <check command>, token <secret>. Do <rule>.");
+    // words of a change that was taken back can be picked, and it can't come back over them, nor can a new
+    // answer's
+    press(&mut b, &[KeyCode::Down, KeyCode::Char(' '), KeyCode::Tab, KeyCode::Enter]);
+    press(&mut b, &[KeyCode::Home, KeyCode::Right]);
+    (0..2).for_each(|_| b.key(KeyEvent::new(KeyCode::Right, KeyModifiers::SHIFT)));
+    press(&mut b, &[KeyCode::Enter]);
+    write(&mut b, "job");
+    press(&mut b, &[KeyCode::Enter]);
+    let longer = "In <folder> <job>, token <secret>. Do <rule>.";
+    assert_eq!(new(&b), longer);
+    press(&mut b, &[KeyCode::Down, KeyCode::Char(' ')]);
+    assert!(b.note.as_ref().unwrap().text.contains("the place job has these words"));
+    let mut b = again(&b);
+    assert_eq!(new(&b), longer);
+    press(&mut b, &[KeyCode::BackTab, KeyCode::Enter]);
+    call(&mut b);
+    assert_eq!(new(&again(&b)), longer);
     press(&mut b, &[KeyCode::Esc]);
     assert!(b.again().is_some(), "a paid answer is not dropped unasked");
     press(&mut b, &[KeyCode::Esc]);
