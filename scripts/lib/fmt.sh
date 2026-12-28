@@ -260,12 +260,14 @@ popup_size() {
 # N% is WHOLE * N / 100, rounded down, and N is N (tmux 3.8 arguments.c:997-1040,
 # args_string_percentage, which cmd-display-menu.c:602 and :612 call with the client's size).
 # 10#: a leading 0 would read as octal, so 010 would be 8 and 08 an error (#2551). 1 for a
-# value that is not one or more digits with at most one trailing %, which tmux refuses too.
+# value that is not one or more digits with at most one trailing %, which tmux refuses too, and for
+# one that opens no popup on any client: under 3, or over 100% (#3119).
 popup_cells() {               # <var> <value> <whole>
   local n=${2%\%}
-  [[ $n =~ ^[0123456789]+$ ]] || return 1
+  [[ $n =~ ^[0123456789]+$ ]] && [ "$((10#$n))" -ge 3 ] || return 1
   case $2 in
-    *%) printf -v "$1" '%d' "$((10#$n * $3 / 100))" ;;
+    *%) [ "$((10#$n))" -le 100 ] || return 1
+         printf -v "$1" '%d' "$((10#$n * $3 / 100))" ;;
     *)  printf -v "$1" '%d' "$((10#$n))" ;;
   esac
 }
