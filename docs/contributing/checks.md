@@ -90,6 +90,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the panel's state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the template road: the call for "Reuse it" gets no secret, only words the text holds become places, and its changes and the places picked by hand come back after the panel ends | `a_text_is_made_reusable_with_its_secrets_hidden` | tui/tests/panel_request.rs |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
+| 5 | Redaction on the road of a repair's preview: a secret in the user's own hooks and status line, after a line break, in quotes, by its key and by the flag before it | `a_secret_in_a_shown_change_is_hidden` | tui/src/settings/claude.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
 | 5 | Redaction on the changes road: folder names come out redacted on one line | `folder_names_come_out_redacted_on_one_line` | tui/tests/panel_changes.rs |
 | 5 | Redaction on the wrapper env note written to disk | `layout save: a claude that a wrapper started is saved by the first agent in its pane's tree (#2169)` | tests/run.sh |
@@ -282,5 +283,6 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `tmux's mouse, status bar and window names are named when off, the last two only while cockpit has them` | tests/run.sh |
 | settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, a broken file changes nothing, and an import gives back what was exported (#3129, #3166)` | tests/run.sh |
 | settings | `the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137)` | tests/run.sh |
+| settings | `one press puts it back, keeps a copy, and leaves every entry of the user's own` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
 | install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |
