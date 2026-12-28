@@ -24,6 +24,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | Panel text reaches only its own pane | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
 | 1 | Another agent in front of a stopped claude gets its own review, and the claude's stays queued | `#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued` | tests/run.sh |
+| 1 | The notice of a message to a name goes to the session that name means, looked up once | `a name is asked for its session once, and the count, the send and the wake take that id` | mods/cockpit-events/tests/send.test.ts |
 | 1 | A queued review is handed over once, at the next Stop | `review-gate plugin: a queued review is the Stop's whole additionalContext` | tests/run.sh |
 | 1 | Each delivered batch stays in delivered.md until the next approve | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 1 | A delivery cut on the older review's queue mark is handed over once | `a review delivery cut on the older review's queue mark delivers once, never handed over twice (#2774)` | tests/run.sh |
@@ -34,6 +35,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A kill's question, the board's, the sessions popup's and the menu's, names or counts every agent it ends, and a yes to an old question asks again; the menu's kill goes to the pane it was asked about, and a click on a floating pane's `[x]` to that pane, at once for an idle shell | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
+| 2 | A close of the pane in front ends the open panel, not the pane it is for | `#3062: a close of the pane in front ends the panel, not the pane it is for` | tests/run.sh, the cockpit-panel hide block |
 | 2 | A session kill re-checks the id and the name at that moment | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | tests/run.sh |
 | 2 | A window too small to show the question calls off a session kill, and a tap after a kill is called off selects the row drawn | `a_window_too_small_calls_off_an_armed_kill` | tui/src/sessions.rs |
 | 2 | A session kill stops when tmux cuts the read of the session tm runs in | `#2840: a cut read of the session tm runs in kills nothing, and tm says so` | tests/run.sh, the tm re-checks block |
@@ -133,6 +135,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 7 | No state stays stuck when its claude is gone, and a claude that waits behind a shell counts | `a sweep ends the state of a pane whose claude is gone (#2711)` | tests/run.sh |
 | 7 | A turn end never lands before its start | `a turn.start waits for its run, and the turn.complete line waits behind it` | mods/cockpit-events/tests/register.test.ts |
 | 7 | Needs-you is never hidden: a Stop cannot demote a blocked pane | `needs-input outranks done` | tests/run.sh |
+| 7 | Needs-you is never hidden: an agent you go to is not covered by its open panel | `#3062: an open panel is in view only while it is the active pane` | tests/run.sh, the block of the board's and the menu's kill |
 | 7 | Needs-you is never hidden: a fold never hides an urgent row | `a_fold_never_hides_an_urgent_row_and_never_opens_by_itself` | tui/tests/board.rs |
 | 7 | A claude stopped behind codex keeps its needs-you, by name, and lends codex no state, text or session, and one in a sandbox keeps its own | `a_claude_behind_codex_lends_it_no_state_and_its_needs_you_stays` | tui/tests/data.rs |
 | 7 | The bar and the board tell by one rule whose state a pane holds | `the_format_and_the_board_agree_on_whose_state_a_pane_holds` | tui/tests/resume.rs |
@@ -241,10 +244,12 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 |---|---|---|
 | states | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
+| messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
+| panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the cockpit-panel hide block |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/past.rs |
 | panel | `a_prompt_of_another_project_shows_its_window_under_see_all` | tui/tests/panel_hide.rs |
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |

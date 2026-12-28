@@ -26,10 +26,11 @@ The board renders and decides. It never acts. It writes one line,
 `cockpit-tui resume restart`. `x` is the script's own checks and tmux calls. So is `o`, with
 the [resume rules](layouts.md#resume-rules) from `cockpit-tui resume`.
 
-After `r` review or `f` panel the board comes back on the same pane. The panel's outcome is a
-note in its footer. A review leaves none: the client's status line says its outcome. A failure
+After `r` review the board comes back on the same pane. A review leaves no note: the client's
+status line says its outcome. `f` ends the board: the client goes to the pane, and the panel opens
+there (#3062). A failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the board.
-`@cockpit_board_return off` makes every action that comes back one-way (review, panel, kill,
+`@cockpit_board_return off` makes every action that comes back one-way (review, kill,
 resume, switch, restart and a cancelled `L`, the layout saves), except that a `✕` note brings the
 board back once to show it (#2583). The last selection, the folds and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
@@ -703,26 +704,23 @@ itself with the note `✕ nothing done: api:2 is gone, kill not sent`. Step 6's
 
 **No mouse on the board.** It is a screen you hold for seconds, and its keys do
 all of it. With tmux's `mouse off`, capture would also take your terminal's text
-selection away while the board is open. The panel captures the mouse in tablet mode,
-and in PC mode only for the click on `x copy`, in a popup with `mouse on`: see
+selection away while the board is open. The panel captures the mouse in tablet mode: see
 [The panel in tablet mode](panel.md#the-panel-in-tablet-mode).
 
 ## The return trip
 
-`scripts/cockpit-board` is a loop. After `review`, `panel`, `kill`, `switch`, `restart`, a refused
+`scripts/cockpit-board` is a loop. After `review`, `kill`, `switch`, `restart`, a refused
 `resume` and a cancelled `layouts` it runs the board again in the same popup, as
 `cockpit-tui board --select %N`, with `--said <file>` or `--failed <file>` when the action left a
 note: the selection is back on the pane just acted on, and the footer row shows the note. `jump`,
-`q`, `deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
+`panel`, `q`, `deliver` (still reserved), a verb the plugin does not know (from an older or a newer binary), a
 board that exits non-zero, and
 `@cockpit_board_return off` end the loop. With the option off, an action that left a failure
 still runs the board once more to show it, and the next action is one-way again.
 
-The note is the action's last line. For `panel` it is what `cockpit-panel`
-would have put in the status line (`cockpit: sent to api:0 · server`, the pane by its
-label, #1407); `review` writes
+The note is the action's last line. `review` writes
 none, except when the board was opened with no client, where it runs no review and its `✕`
-note says so, as `jump` does. The review's own lines go to the board's client
+note says so, as `jump` and `panel` do. The review's own lines go to the board's client
 (#2630). `i` never leaves the board: it draws the info card in-process. `--failed` marks a
 failure or a refusal (#2613): the board draws its `✕` and keeps it until the next key, which also
 does its job, except `esc`, which only dismisses it. The note ends with
@@ -736,7 +734,7 @@ pressed where it is not offered, or `a` on an agent it does not apply to, leaves
 a 2 s note.
 
 ```
- ✕ cockpit: not sent, text in tmux buffer cockpit-unsent-5-1798300000-4242-1: the pane now runs bash, not claude · esc dismiss
+ ✕ cockpit: the pane is gone, nothing killed · esc dismiss
 ```
 
 The note file is read like the panel's state file: no symlink, a regular file
@@ -1082,7 +1080,7 @@ past its bound. A board `tui_state` refuses is not asked, and a caller that says
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, **`cockpit-tui msg list`** prints a
 session's unread messages (#2670), and **`cockpit-tui msg who`** lists the sessions that can
-receive one. A send runs only as `scripts/cockpit-msg send`, which names
+receive one, by name (#3064). A send runs only as `scripts/cockpit-msg send`, which names
 cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
 [Messages between sessions](reference/states.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
@@ -1135,7 +1133,7 @@ Which repo it is in, and whether it is a linked worktree, are then not known, so
 the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and no
 diff scan runs for it. The next read of the folder, within 10 s, or later for a
 slow repo (below), looks again. `no repo` is a folder
-with no `.git` on the way up, the rule the info screen, the branch popup and `msg who` share.
+with no `.git` on the way up, the rule the info screen and the branch popup share.
 In a bare repo git finds no work tree, so its folder reads `unresolved` when a `.git` is on the way
 up, as where `.git` itself is the bare repo, and `no repo` when none is.
 

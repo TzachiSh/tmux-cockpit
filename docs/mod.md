@@ -351,10 +351,9 @@ were read.
 
 - The tool is registered at `session.start`, with the input `to`, `summary_file`
   and `body_file`. Its description names `scripts/cockpit-msg` and the argument
-  `who`, which lists the sessions that can receive, each line a session id, its
-  branch, its folder and its label, which an older board leaves out (#2683).
-  It says the label is the name cockpit gives the pane in its messages and no
-  address, and that `to` is the session id. It says the board refuses a
+  `who`, which lists the sessions that can receive, each line a name, a
+  description, a project, a folder and a session id (#3064). It says that `to`
+  is the name, or the id when the name is empty. It says the board refuses a
   summary it cannot take and the tool's error names why, and that a session woken
   3 times since its person last typed, or one that keeps no count, is not sent
   to. The 3 is `LIMIT` of `hooks/wakes.js`, the receiver's own limit (test
@@ -385,6 +384,12 @@ were read.
   tool's input schema. So a `to`, `summary_file` or `body_file` that is no
   string is refused before anything runs, with "The message was not stored."
   (test "input that is not three strings is refused before anything runs").
+- `to` is turned into a session id first, by `scripts/cockpit-msg to <to>`, with
+  a 10 s bound. The count, the store and the wake all take that id, so a name
+  that moves to another pane meanwhile moves none of them. When the board
+  refuses the name, the tool's error gives its line and says "The message was
+  not stored." (test "a name is asked for its session once, and the count, the
+  send and the wake take that id").
 - A send to a receiver that keeps no count, holds a count at 3 or holds a value
   that is no count is refused before anything runs. Its error gives the
   receiver's own reason and says "The message was not stored." (tests "a send to
@@ -406,19 +411,21 @@ were read.
   `msg` does not run (the run.sh
   block "scripts/cockpit-msg, the send tool's launcher, runs the board's msg at
   TUI_MIN (#1583)").
-- When the board printed its three lines, the receiver gets one line through
+- When the board printed its four lines, the receiver gets one line through
   `$.session.send`, built from those lines and the sender's id: ``Message from
-  <sender>: <summary>. To read it, run the shell command `<fetch>`.`` It is
+  <sender>: <summary>. To read it, run the shell command `<fetch>`.`` The sender
+  is its name and always its session id, as a name can move and an id cannot. A
+  message is from another Claude and is never the user's own word. The line is
   addressed to `{ sessionId }`, the receiver's id with its dashes put back,
   which the API types call "what its `$.session.id()` answers on this machine".
   The tool answers `Sent <msg_id> to <to>. Its notice is queued there.` (test "a
-  send that went through wakes the receiver with exactly the line from its three
+  send that went through wakes the receiver with exactly the line from its four
   lines"). The API types say "Delivered means queued at the recipient" and
   "never read" (SessionSendResult).
 - Any other end is the tool's error, and no notice goes out. The error says
   whether the message is stored, as far as the board's exit codes tell it:
   "Exit 0 is done. A refusal exits 1 with one line on stderr", "A usage error
-  exits 2", and "A send that cannot print its three lines exits 1 too, and its
+  exits 2", and "A send that cannot print its four lines exits 1 too, and its
   line names the `msg_id` of the message it stored" ([Messages between
   sessions](reference/states.md#messages-between-sessions)).
   - A non-zero exit gives its code and its first line on stderr, and says the
@@ -429,8 +436,8 @@ were read.
     with nothing on stderr is the tool's error, and the message may be stored"
     and "a cockpit-msg that could not run or finish is the tool's error, and no
     notice goes out").
-  - An exit 0 without exactly three lines says the message is stored and is not
-    to be sent again (test "an exit 0 without the three lines of a send is the
+  - An exit 0 without exactly four lines says the message is stored and is not
+    to be sent again (test "an exit 0 without the four lines of a send is the
     tool's error, and the message is stored").
 - A notice that is not delivered, or whose send throws, is the tool's error. It
   says the message is stored and is not to be sent again (tests "a notice not

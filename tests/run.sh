@@ -352,7 +352,7 @@ unset TMUX_COCKPIT_DIR
 unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME
 unset COCKPIT_LOG VISUAL EDITOR
 # Switches: each changes what a script does, and so a row's verdict.
-unset COCKPIT_READONLY COCKPIT_PANEL_NOTES COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
+unset COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_MANAGED_DIR COCKPIT_POLL_KEY
 unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR
 # The tmux the board runs. A board a block starts without its own value would send its
 # commands, set-option among them, to whatever the caller's names: "tmux -L work" is a
@@ -1517,7 +1517,7 @@ LOG="$ETMUX/log"
 : > "$LOG"
 env COCKPIT_TUI_BIN="$OPTUI" PATH="$ETMUX" TMUX_LOG="$LOG" CLICK_DIR="$EQ" \
     CLICK_LINE="it's.txt:12" \
-    OPEN_EDITOR=nvim "$DIR/scripts/tmux-open-path" --pick c1 %1 </dev/null >/dev/null 2>&1
+    OPEN_EDITOR=nvim "$DIR/scripts/tmux-open-path" --pick c1 %1 %1 </dev/null >/dev/null 2>&1
 cmd=$(sed -n 's/^NEWWIN //p' "$LOG")
 if eval "set -- $cmd" 2>/dev/null; then
     is "a quote in the name reaches the editor intact" "$EQ/it's.txt" "${*: -1}"
@@ -3515,6 +3515,14 @@ KBS=$KBF; until_cap "$KB" "$KBS" '*P>*'; kbs_run codex; kbs_stop; kb_close 3
 is "and asks first about a shell with a stopped agent in it, which it names" "0 $KBX $KBF" \
     "$(until_cap "$KBO" o '*Kill pane 1, and codex, stopped in its shell? (y/n)*'; echo $?) \
 $("$TMUX_REAL" -L "$KB" list-panes -t two -F '#{pane_id}' | xargs)"
+# #3062: a jump to an agent that waits must not land under its open panel, which is KBF here.
+kb_side() { "$TMUX_REAL" -L "$KB" display -p -t "$KBF" '#{?#{e|<:#{pane_left},#{window_width}},shown,out}'; }
+"$TMUX_REAL" -L "$KB" set -p -t "$KBF" @cockpit_for "$KBX" \; select-pane -t "$KBF"
+until_out shown kb_side; kbs=$(kb_side); "$TMUX_REAL" -L "$KB" select-pane -t "$KBX"
+until_out out kb_side; kbs="$kbs $(kb_side)"; "$TMUX_REAL" -L "$KB" select-pane -t "$KBF"
+until_out shown kb_side
+is "#3062: an open panel is in view only while it is the active pane" "shown out shown" "$kbs $(kb_side)"
+unset -f kb_side
 "$TMUX_REAL" -L "$KBO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$KB" kill-server >/dev/null 2>&1
 fi
@@ -3968,7 +3976,26 @@ else
     bad "#2900: a panel killed from outside keeps its draft, and the next run brings it back" \
         "back where you left it ... keep this draft" "$(ph_cap)"
 fi
-unset -f ph_open ph_gone ph_cap
+"$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
+ph_gone "$PHB"
+# #3062: what prefix f runs. The panel is a floating pane in its pane's window, one per pane, keys
+# act on the pane it is for, and closing it leaves that pane.
+"$TMUX_REAL" -L "$PH" set-environment -g XDG_STATE_HOME "$PHD/state" \; \
+    set-environment -g COCKPIT_LOG "$PHD/tui.log"
+ph_new() {
+    "$TMUX_REAL" -L "$PH" run-shell \
+        "$PHENV $(tq "$DIR/scripts/cockpit-panel") --open -p $1 -c ph-client >/dev/null 2>&1"
+}
+ph_new "$PHA"; ph_new "$PHA"
+ph_new "$("$TMUX_REAL" -L "$PH" list-panes -a -f '#{@cockpit_for}' -F '#{pane_id}')"
+is "#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel" "$PHA 1 $PHA" \
+    "$("$TMUX_REAL" -L "$PH" list-panes -a -f '#{@cockpit_for}' \
+        -F '#{@cockpit_for} #{pane_floating_flag} #{E:@cockpit_at}')"
+PHB=$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -f '#{pane_active}' -F '#{pane_id}')
+"$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
+is "#3062: a close of the pane in front ends the panel, not the pane it is for" "$PHA" \
+    "$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -F '#{pane_id}')"
+unset -f ph_open ph_new ph_gone ph_cap
 "$TMUX_REAL" -L "$PH" kill-server >/dev/null 2>&1
 fi
 
@@ -5305,6 +5332,7 @@ hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
+    [ "\$c" = msg ] && { $(tq "$DIR/scripts/cockpit-msg") \$d > "$OWD/said.\$n" 2>&1; echo \$? > "$OWD/out.\$n"; continue; }
     [ "\$c" = end ] && { hk sub-end SessionEnd ',"reason":"prompt_input_exit"' >/dev/null 2>&1; echo ended > "$OWD/out.\$n"; }
     [ "\$c" = end ] || { r=\$(CLAUDE_PID=\$\$ $(tq "$DIR/scripts/cockpit-msg") name "\$c" \${d:+"\$d"} 2>/dev/null); echo "\${r/\$'\n'/+}:\$?" > "$OWD/out.\$n"; }
 done <> "$OWD/in.\$n"
@@ -5325,12 +5353,23 @@ ow_got="$ow_got $(ow_say 0 prompt)"; git -C "$OWD/w" symbolic-ref HEAD refs/head
 ow_got="$ow_got$(ow_say 0 prompt)$(ow_say 0 prompt)"
 TMUX=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name %1 api >/dev/null 2>&1
 ow_got="$ow_got $(ow_say 1 Work) $(ow_names)"
-ow_say 0 end >/dev/null; ow_say 1 end >/dev/null
+OWI=0b5e7c1a3f2d4e8b9a6c1d2e3f4a5b6; echo hi > "$OWD/sum"; echo body > "$OWD/body"
+ow_msg="$(ow_say 1 msg send --session ${OWI}1 BUILD-er "$OWD/sum" "$OWD/body")"
+ow_msg="$ow_msg $(tail -n 1 "$OWD/said.1")|$(ow_say 0 msg list --session ${OWI}0) $(cut -f2,3 "$OWD/said.0" | tr '\t' ,)"
+ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 nobody "$OWD/sum" "$OWD/body") $(grep -c 'can receive: Builder, api$' "$OWD/said.1")"
+"$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role Builder
+ow_msg="$ow_msg|$(ow_say 1 msg send --session ${OWI}1 Builder "$OWD/sum" "$OWD/body") $(grep -c "2 panes have that name: give a session id, ${OWI}0 or ${OWI}1" "$OWD/said.1")"
+"$TMUX_REAL" -L "$OWN" set-option -p -t %1 @cockpit_role api
+ow_say 1 end >/dev/null
+ow_msg="$ow_msg|$(ow_say 0 msg send --session ${OWI}0 api "$OWD/sum" "$OWD/body") $(grep -c 'no Claude runs now in the pane with that name, %1.*can receive: Builder$' "$OWD/said.0")"
+is "a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored" \
+   "0 api (${OWI}1)|0 ${OWI}1,hi|1 1|1 1|1 1|1" "$ow_msg|$(find "$OWD/state/tmux-cockpit/msg" -name '*.json' | wc -l | tr -d ' ')"
+ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2:0 010 :1 Builderafgredb (touch ran),api, ,api,|1" \
    "$ow_got $(ow_names)|$(grep -c 'This pane has no name' "$OWD/note.0")"
 end_block "$OWD" -L "$OWN"
-unset ow_got
+unset ow_got ow_msg
 fi
 
 echo "== git.sh refusal is shown by tmux-review (#330) =="
@@ -5974,7 +6013,7 @@ OXP=$("$TMUX_REAL" -L "$OX" list-panes -t t -F '#{pane_id}')
 "$TMUX_REAL" -L "$OX" set -g @cockpit_editor true
 "$TMUX_REAL" -L "$OX" set -g remain-on-exit on    # the editor (true) exits at once
 "$TMUX_REAL" -L "$OX" set -p -t "$OXP" @cockpit_click_line "error in $oxf:3"
-"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP $OXP" >/dev/null 2>&1
 until_out '*.txt' "$TMUX_REAL" -L "$OX" list-windows -t t -F '#{window_name}'
 sleep 0.5    # a #() job, had one started, runs in the background
 is "a click opens a window named for the file, literally, and nothing in the name ran" \
@@ -5998,9 +6037,9 @@ chmod +x "$OXD/bin/tmux" "$OXD/bin/code"
 "$TMUX_REAL" -L "$OX" set-environment -g PATH "$OXD/bin:$PATH"
 "$TMUX_REAL" -L "$OX" set -gu @cockpit_editor
 "$TMUX_REAL" -L "$OX" set -p -t "$OXP" @cockpit_click_line "see $oxm"
-"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP $OXP" >/dev/null 2>&1
 "$TMUX_REAL" -L "$OX" set -g @cockpit_md_view off
-"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP" >/dev/null 2>&1
+"$TMUX_REAL" -L "$OX" run-shell "$(printf %q "$DIR/scripts/tmux-open-path") c1 $OXP $OXP" >/dev/null 2>&1
 until_out '?*' cat "$OXD/code.argv" >/dev/null
 sleep 0.5    # a #() job, had one started, runs in the background
 oxt=$(sed 's/##//g' "$OXD/title" 2>/dev/null)

@@ -1206,11 +1206,11 @@ impl App {
             *top = (*top).min(self.bottom);
         }
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
-            p.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
+            p.area = Rect::new(0, 0, w, room as u16);
             p.pick.clamp(p.area);
         }
         if let (View::Templates, Some(s), Some((w, _))) = (&self.view, &mut self.shelf, self.size) {
-            s.area = Rect::new(0, 0, w.saturating_sub(4), room as u16);
+            s.area = Rect::new(0, 0, w, room as u16);
             s.pick.clamp(s.area);
         }
         // a resize that fits it all unpins: nothing is left to read from the start
@@ -1958,7 +1958,7 @@ impl App {
             KeyCode::Char('r') if ctrl => self.toggle_explore(),
             // by row as drawn, so the box's width as `render` wraps it; before a frame, unwrapped
             KeyCode::Up | KeyCode::Down => {
-                let w = self.size.map_or(usize::MAX, |(w, _)| usize::from(w).saturating_sub(4));
+                let w = self.size.map_or(usize::MAX, |(w, _)| usize::from(w));
                 self.cur = super::view::vertical(&self.draft, self.cur, w, k.code == KeyCode::Up);
             }
             KeyCode::Tab => {
@@ -2520,7 +2520,17 @@ impl App {
             Ok(d) => history::keep(d, e, self.cap.history_keep.as_deref()),
             Err(why) => Err(format!("not kept in the history: {why}")),
         };
-        let Err(why) = kept else { return false };
+        let why = match kept {
+            Ok(None) => return false,
+            Ok(Some(why)) => why,
+            Err(why) => {
+                // the next Enter on the same answers tries again
+                if let Some(f) = &mut self.fill {
+                    f.kept = None;
+                }
+                why
+            }
+        };
         self.say_too(Level::Warn, why);
         true
     }
@@ -3027,7 +3037,7 @@ impl App {
                     back,
                 };
             }
-            // a filled text is in no history, so a cut one would lose the answers
+            // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
             KeyCode::Char('c') if self.fill.is_some() && text.chars().count() > MAX_DRAFT => {
                 let n = text.chars().count();
                 self.say(
@@ -3037,7 +3047,8 @@ impl App {
                 self.view = View::Result { label, text, scroll };
             }
             KeyCode::Char('c') => {
-                // answers typed into a template are in no history: the draft made of them is unsent text
+                // the history may not have the answers typed into a template, as its write can fail and old
+                // entries go: the draft made of them is unsent text
                 let typed = self.fill.take().is_some_and(|f| f.touched);
                 (self.past, self.shelf) = (None, None);
                 (self.draft, self.cur) = (String::new(), 0);
