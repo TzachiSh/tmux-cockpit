@@ -4,8 +4,9 @@
 //! prints or logs an entry's text.
 use super::action::sanitize;
 use super::app::{Run, WRITE_NOW};
+use super::boxes::Line;
 use super::envelope::{Flow, Role};
-use super::fill::{Answer, Fill};
+use super::fill::Fill;
 use super::parse::Step;
 use super::template::Row;
 use crate::board::read_small;
@@ -63,15 +64,8 @@ pub fn entry(r: &Run, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str
 
 /// The entry of the text the answers `f` make of their template, for a pane as [`entry`]'s.
 pub fn filled(f: &Fill, wrote: &Wrote, dir: &str, repo: Option<&str>, window: &str) -> Value {
-    let ask = |r: &Row| {
-        if r.question.is_empty() {
-            r.name.clone()
-        } else {
-            r.question.clone()
-        }
-    };
-    let one = |(r, a): (&Row, &Answer)| json!({"question": ask(r), "answer": a.text});
-    let answers = f.rows().iter().zip(&f.answers).map(one).collect();
+    let one = |(r, l): (&Row, &Line)| json!({"question": r.asks(), "answer": l.text});
+    let answers = f.rows().iter().zip(&f.boxes.all).map(one).collect();
     let request = format!("fill in the template {}", f.id().title());
     record(("template", None, &request), answers, wrote, dir, repo, window)
 }

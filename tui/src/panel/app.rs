@@ -1092,10 +1092,6 @@ impl App {
                 Some(s) => s.pick.sel = i,
                 None => return,
             },
-            View::Fill => match self.fill.as_mut() {
-                Some(f) => f.sel = i,
-                None => return,
-            },
             // the first tap picks a word, and the next one takes all up to it
             View::Words { from, tapped, .. } => {
                 let (a, more) = (*from, *tapped);
@@ -1121,7 +1117,7 @@ impl App {
                 self.lit = 1;
                 self.wait.guard_taps(now);
             }
-            View::Change | View::Name => {
+            View::Fill | View::Change | View::Name => {
                 let Some(b) = self.boxes_mut() else { return };
                 b.pick(i);
                 self.lit = 0;
@@ -1174,8 +1170,8 @@ impl App {
     /// The box on screen that takes text, by its view.
     fn types(&self) -> Option<std::mem::Discriminant<View>> {
         let boxed = match self.view {
-            View::Compose | View::Input { .. } | View::Fill => true,
-            View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
+            View::Compose | View::Input { .. } => true,
+            View::Fill | View::Change | View::Name => self.boxes().is_some_and(|b| b.on().is_some()),
             _ => false,
         };
         let covered = self.tiny || self.help.is_some() || self.again.is_some();
@@ -1300,6 +1296,11 @@ impl App {
             let top = p.top;
             return self.wheeled = Some((std::mem::discriminant(&self.view), top));
         }
+        self.slide(code);
+    }
+
+    /// Scrolls the text on screen by `code` from where it was drawn, and leaves what is picked.
+    fn slide(&mut self, code: KeyCode) {
         let Some(top) = self.scrolled(code, self.top.get()).filter(|_| self.bottom > 0) else {
             return;
         };
@@ -1312,7 +1313,7 @@ impl App {
         }
     }
 
-    /// The first line on screen where the wheel left it, until a key.
+    /// The first line on screen where the wheel or a page key left it, until a key.
     pub fn wheeled(&self) -> Option<usize> {
         self.wheeled.filter(|w| w.0 == std::mem::discriminant(&self.view)).map(|w| w.1)
     }
@@ -1363,7 +1364,7 @@ impl App {
     /// drops it, unless the move itself said something.
     fn settle(&mut self, was: std::mem::Discriminant<View>, said: u64) {
         if std::mem::discriminant(&self.view) != was {
-            self.lit = 0;
+            self.lit = self.boxes().map_or(0, Boxes::lit);
             if self.said == said {
                 self.note = None;
             }
@@ -1391,9 +1392,8 @@ impl App {
     pub fn esc_asks(&self) -> bool {
         match self.view {
             View::Answer { .. } => true,
-            View::Fill => self.fill.as_ref().is_some_and(|f| f.touched),
             View::Reuse { .. } => self.reuse.as_ref().is_some_and(Reuse::unsaved),
-            View::Change => self.boxes().is_some_and(Boxes::touched),
+            View::Fill | View::Change => self.boxes().is_some_and(Boxes::touched),
             _ => false,
         }
     }
@@ -1480,9 +1480,8 @@ impl App {
             View::History => self.history_key(k, ctrl),
             View::Templates => self.shelf_key(k, ctrl),
             View::Entry { scroll } => self.entry_key(k, *scroll),
-            View::Fill => self.fill_key(k, ctrl),
             View::Reuse { sel, scroll } => self.reuse_key(k, *sel, *scroll),
-            View::Change | View::Name => self.box_key(k, ctrl),
+            View::Fill | View::Change | View::Name => self.box_key(k, ctrl),
             View::Words { from, to, .. } => self.words_key(k, *from, *to),
             View::Taken { .. } | View::Delete { .. } => match k.code {
                 KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
@@ -1566,11 +1565,7 @@ impl App {
         let dropped = match &mut self.view {
             View::Compose => put(&mut self.draft, &mut self.cur, &pasted(s, true)),
             View::Input { text, cur, .. } => put(text, cur, &pasted(s, false)),
-            View::Fill => match self.fill.as_mut() {
-                Some(f) => f.typed(|text, cur| put(text, cur, &pasted(s, false))),
-                None => return,
-            },
-            View::Change | View::Name => match self.boxes_mut() {
+            View::Fill | View::Change | View::Name => match self.boxes_mut() {
                 Some(b) => b.typed(|text, cur| put(text, cur, &pasted(s, false))),
                 None => return,
             },
@@ -2098,8 +2093,7 @@ impl App {
                     },
                     None => View::Fill,
                 };
-                // its text goes out from here. With places, the Enter that fills them says this
-                let stale = f.fixed().and_then(|_| f.stale(self.templates.as_deref()));
+                let stale = f.stale(self.templates.as_deref());
                 self.fill = Some(f);
                 if let Some(why) = stale {
                     self.say(Level::Warn, why);
@@ -2128,33 +2122,21 @@ impl App {
         }
     }
 
-    fn fill_key(&mut self, k: KeyEvent, ctrl: bool) {
-        let Some(f) = &mut self.fill else {
-            return self.view = View::Home { sel: 0 };
-        };
-        self.note = None;
-        if k.code == KeyCode::Enter {
-            if let Some(empty) = f.enter() {
-                return self.say(Level::Warn, empty);
-            }
-            let (label, text) = (format!("from the template {}", f.id().name), f.text());
-            let stale = f.stale(self.templates.as_deref());
-            if self.history.is_some() && f.kept.as_ref() != Some(&text) {
-                f.kept = Some(text.clone());
-                let (repo, window) = (self.cap.repo.common(), &self.cap.name);
-                self.written = Some(history::filled(f, &Wrote::Text(&label, &text), &self.cap.work.dir, repo, window));
-            }
-            self.view = View::Result { label, text, scroll: 0 };
-            if let Some(why) = stale {
-                self.say(Level::Warn, why);
-            }
-            return;
+    /// The filled text is about to be used. False when an empty answer is to be seen first. The history
+    /// gets it once for the same answers.
+    fn uses_fill(&mut self) -> bool {
+        let Some(f) = &mut self.fill else { return false };
+        if let Some(empty) = f.gap() {
+            self.say(Level::Warn, empty);
+            return false;
         }
-        match f.key(k, ctrl) {
-            Ok(left_out) => self.cap_note(left_out),
-            Err(Some(words)) => self.ask_first(About::Leave, words),
-            Err(_) => self.leave_fill(),
+        let (label, text) = (format!("from the template {}", f.id().name), f.text());
+        if self.history.is_some() && f.kept.as_ref() != Some(&text) {
+            f.kept = Some(text.clone());
+            let (repo, window) = (self.cap.repo.common(), &self.cap.name);
+            self.written = Some(history::filled(f, &Wrote::Text(&label, &text), &self.cap.work.dir, repo, window));
         }
+        true
     }
 
     fn leave_fill(&mut self) {
@@ -2313,21 +2295,21 @@ impl App {
         self.view = r.map_or(View::Home { sel: 0 }, |r| r.back);
     }
 
-    /// The boxes of the change that is open, or of the name.
+    /// The boxes on screen: of the change that is open, of the name, or of a template's answers.
     pub fn boxes(&self) -> Option<&Boxes> {
-        let r = self.reuse.as_ref()?;
         match self.view {
-            View::Change => r.one.as_ref().map(|o| &o.boxes),
-            View::Name => Some(&r.name),
+            View::Fill => self.fill.as_ref().map(|f| &f.boxes),
+            View::Change => self.reuse.as_ref()?.one.as_ref().map(|o| &o.boxes),
+            View::Name => self.reuse.as_ref().map(|r| &r.name),
             _ => None,
         }
     }
 
     fn boxes_mut(&mut self) -> Option<&mut Boxes> {
-        let r = self.reuse.as_mut()?;
         match self.view {
-            View::Change => r.one.as_mut().map(|o| &mut o.boxes),
-            View::Name => Some(&mut r.name),
+            View::Fill => self.fill.as_mut().map(|f| &mut f.boxes),
+            View::Change => self.reuse.as_mut()?.one.as_mut().map(|o| &mut o.boxes),
+            View::Name => self.reuse.as_mut().map(|r| &mut r.name),
             _ => None,
         }
     }
@@ -2340,6 +2322,7 @@ impl App {
     fn box_key(&mut self, k: KeyEvent, ctrl: bool) {
         self.note = None;
         let (n, whom, asks) = (self.buttons(&self.view).len(), self.on_whom(), self.esc_asks());
+        let fills = self.view == View::Fill;
         let Some(b) = self.boxes_mut() else {
             return self.leave_reuse();
         };
@@ -2352,8 +2335,10 @@ impl App {
                 };
                 self.ask_first(About::Leave, format!("what you typed is not kept yet: {how}"));
             }
+            KeyCode::Esc if fills => self.leave_fill(),
             KeyCode::Esc => self.back_to_changes(),
             KeyCode::Enter => self.row_key(k.code, self.view.clone()),
+            KeyCode::PageUp | KeyCode::PageDown => self.slide(k.code),
             KeyCode::Left | KeyCode::Right | KeyCode::Char(' ') if whom => self.switch_whom(),
             c if b.moved(c, n) => self.lit = b.lit(),
             _ if whom => {}
@@ -2816,7 +2801,7 @@ impl App {
                     ("the pane", "Nothing runs until you press Enter there.")
                 };
                 let ends = if steps { "comes back here" } else { "closes this panel" };
-                let line = match self.asks_first(&acted(view)) {
+                let line = match self.asks_first(&self.acted(view)) {
                     Some(why) => format!("Asks first, as {why}."),
                     None => format!("Puts the text in {place} and {ends}. {then}"),
                 };
@@ -2997,8 +2982,7 @@ impl App {
 
     /// The buttons under `view`, the main one first, none on a view without a row.
     pub fn buttons(&self, view: &View) -> Vec<Button<Do>> {
-        // a filled template is one already
-        let one = matches!(view, View::Result { .. }) && self.fill.is_none();
+        let one = matches!(view, View::Result { .. });
         let row: &[Do] = match view {
             View::Reuse { .. } if self.edits().is_some() && !self.reuse.as_ref().is_some_and(Reuse::changes) => &[Do::Place, Do::Name],
             // nobody asked Claude, so there is no second try
@@ -3025,7 +3009,7 @@ impl App {
             View::Result { .. } | View::Steps { .. } if self.changes() => &[Do::Put, Do::Send, Do::Change, Do::More],
             View::Result { .. } if self.fixed().is_some() => &[Do::Put, Do::Reuse, Do::Delete, Do::More],
             View::Result { .. } if one => &[Do::Put, Do::Send, Do::Reuse, Do::More],
-            View::Result { .. } | View::Steps { .. } => &[Do::Put, Do::Send, Do::More],
+            View::Result { .. } | View::Steps { .. } | View::Fill => &[Do::Put, Do::Send, Do::More],
             _ => &[],
         };
         row.iter().map(|act| self.button(*act, view)).collect()
@@ -3037,8 +3021,8 @@ impl App {
         let picked = self.picked();
         let all = [
             (!picked).then_some(Do::Copy),
-            matches!(view, View::Result { .. }).then_some(Do::Edit),
-            (matches!(view, View::Result { .. }) && !picked && (self.fill.is_none() || self.fixed().is_some())).then_some(Do::Place),
+            matches!(view, View::Result { .. } | View::Fill).then_some(Do::Edit),
+            (matches!(view, View::Result { .. }) && !picked).then_some(Do::Place),
             picked.then_some(Do::Change),
             self.run.is_some().then_some(Do::Again),
             (picked || self.fixed().is_some()).then_some(Do::Send),
@@ -3081,12 +3065,21 @@ impl App {
         self.view = View::More { sel, back };
     }
 
-    /// Does `act` on the text or the step of `here`, a result or its steps.
+    /// The text a button on `view` acts on.
+    fn acted(&self, view: &View) -> String {
+        match (view, &self.fill) {
+            (View::Fill, Some(f)) => f.text(),
+            _ => acted(view),
+        }
+    }
+
+    /// Does `act` on the text or the step of `here`: a result, its steps, or a template's answers.
     fn act_on(&mut self, act: Do, here: View) {
-        let text = acted(&here);
+        let text = self.acted(&here);
         let no_cmd = matches!(&here, View::Steps { items, sel, .. } if items[*sel].cmd.is_empty());
         self.view = here;
         match act {
+            Do::Put | Do::Send | Do::Copy | Do::Edit if self.view == View::Fill && !self.uses_fill() => {}
             Do::Put | Do::Send if no_cmd => self.say(Level::Info, "this step is done outside the terminal"),
             Do::Put => self.insert(text, self.view.clone()),
             Do::Send => self.confirm(text, true, self.view.clone()),
@@ -3193,15 +3186,15 @@ impl App {
     fn edit_here(&mut self, text: String) {
         // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
         let n = text.chars().count();
-        if self.fill.is_some() && self.fixed().is_none() && n > MAX_DRAFT {
+        if self.view == View::Fill && n > MAX_DRAFT {
             return self.say(
                 Level::Warn,
-                format!("not edited: Compose holds {MAX_DRAFT} characters and this text has {n}; esc goes back to its answers"),
+                format!("not edited: Compose holds {MAX_DRAFT} characters and this text has {n}"),
             );
         }
         // the history may not have the answers typed into a template, as its write can fail and old
         // entries go: the draft made of them is unsent text
-        let typed = self.fill.take().is_some_and(|f| f.touched);
+        let typed = self.fill.take().is_some_and(|f| f.boxes.touched());
         (self.past, self.shelf) = (None, None);
         (self.draft, self.cur) = (String::new(), 0);
         let n = put(&mut self.draft, &mut self.cur, &text);
@@ -3829,7 +3822,7 @@ impl App {
             Ok(None) => return false,
             Ok(Some(why)) => why,
             Err(why) => {
-                // the next Enter on the same answers tries again
+                // the next use of the same answers tries again
                 if let Some(f) = &mut self.fill {
                     f.kept = None;
                 }
@@ -4161,7 +4154,6 @@ impl App {
             Some(f) if f.is_qa() && self.explain_answered() => "answer",
             Some(f) if f.is_qa() => "home",
             None if self.fixed().is_some() => "templates",
-            None if self.fill.is_some() => "form",
             None if self.past.is_some() => "history",
             None => "home",
             Some(_) => "draft",
@@ -4183,7 +4175,6 @@ impl App {
             }
             "history" => self.view = View::History,
             "templates" => self.leave_fill(),
-            "form" => self.view = View::Fill,
             "home" => {
                 self.run = None;
                 self.view = View::Home { sel: 0 };
@@ -4486,7 +4477,7 @@ fn listed(code: KeyCode, sel: usize, n: usize) -> usize {
     }
 }
 
-/// The text a button on `view` acts on: the result, or the selected step's command, else its note.
+/// The text that `view` holds for its buttons: the result, or the selected step's command, else its note.
 fn acted(view: &View) -> String {
     match view {
         View::Result { text, .. } => text.clone(),

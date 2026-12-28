@@ -117,24 +117,28 @@ fn round(a: &mut App, tag: &str) -> App {
 
 /// A button of the row on a result, or of its More, and Enter on it (#3117).
 fn act(a: &mut App, what: Do) {
-    let tabs = |n: Option<usize>, lit: usize, a: &mut App| {
-        let n = n.unwrap_or_else(|| panic!("{what:?} is not there"));
-        (lit..n).for_each(|_| key(a, KeyCode::Tab));
+    let there = |n: Option<usize>| n.unwrap_or_else(|| panic!("{what:?} is not there"));
+    // boxes above the row come before its second button
+    let tabs = |n: usize, a: &mut App| {
+        while a.lit != n {
+            key(a, KeyCode::Tab);
+        }
         key(a, KeyCode::Enter);
     };
     let row = a.buttons(&a.view);
     let n = row.iter().position(|b| b.act == what);
     if n.is_none() {
-        let (more, lit) = (row.iter().position(|b| b.act == Do::More), a.lit);
-        let held = a.more(&a.view).iter().position(|b| b.act == what);
-        tabs(more, lit, a);
-        return tabs(held, 0, a);
+        let more = row.iter().position(|b| b.act == Do::More);
+        let held = there(a.more(&a.view).iter().position(|b| b.act == what));
+        tabs(there(more), a);
+        (0..held).for_each(|_| key(a, KeyCode::Tab));
+        return key(a, KeyCode::Enter);
     }
     // round to the first, then on: a Tab also ends a question
     while a.lit != 0 {
         key(a, KeyCode::BackTab);
     }
-    tabs(n, 0, a);
+    tabs(there(n), a);
 }
 
 /// Another kind of text, from the list Tab opens over Compose (#3108).
@@ -329,7 +333,7 @@ fn a_changed_template_form_is_kept_when_the_panel_ends() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 5\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 6\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     let mut b = app("bash");
@@ -508,7 +512,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
                 }
                 let mut j = k.body.expect("kept");
                 j["saved"] = serde_json::json!(NOW);
-                let body = format!("cockpit-panel-state 5\n{j}\n");
+                let body = format!("cockpit-panel-state 6\n{j}\n");
                 let d = dir("work");
                 put(&d, &body);
                 let mut b = app("bash");
@@ -601,7 +605,7 @@ fn the_work_under_any_view_is_kept_each_way_out() {
             let mut j = k.body.unwrap();
             j["saved"] = serde_json::json!(NOW);
             let d = dir("sent");
-            put(&d, &format!("cockpit-panel-state 5\n{j}\n"));
+            put(&d, &format!("cockpit-panel-state 6\n{j}\n"));
             let mut b = app("bash");
             b.unhide_in(read_hidden(&d.join("act.state"), "%3", NOW).unwrap(), None);
             assert!(
@@ -692,7 +696,7 @@ fn a_template_is_filled_in_for_another_project() {
     let read = |j: &serde_json::Value| {
         let p = d.join("act.state");
         let _ = std::fs::remove_file(&p);
-        put(&d, &format!("cockpit-panel-state 5\n{j}\n"));
+        put(&d, &format!("cockpit-panel-state 6\n{j}\n"));
         read_hidden(&p, "%3", NOW)
     };
     std::fs::write(&file, "another").unwrap();
@@ -700,10 +704,9 @@ fn a_template_is_filled_in_for_another_project() {
     b.templates = Some(d.to_path_buf());
     b.unhide_in(read(&body).unwrap(), None);
     assert!(note(&b).unwrap().contains("changed"), "{:?}", note(&b));
-    key(&mut b, KeyCode::Enter);
     let filled = "פרוס <<check>>$(x) גרסה ב /new עם make<<check>>$(x) גרסה";
-    assert!(matches!(&b.view, View::Result { text, .. } if text == filled), "{:?}", b.view);
-    // under the send's question too, the answers are kept on their result
+    assert_eq!((&b.view, b.fill.as_ref().unwrap().text().as_str()), (&View::Fill, filled));
+    // under the send's question too, the answers are kept
     act(&mut b, Do::Send);
     let kept = work(&b).unwrap();
     assert!(
@@ -714,17 +717,16 @@ fn a_template_is_filled_in_for_another_project() {
     let mut over = kept.keep("x".into()).body.unwrap();
     over["saved"] = serde_json::json!(NOW);
     let back = read(&over).unwrap();
-    assert!(matches!(back.view, View::Result { .. }) && back.fill.is_some());
+    assert!(back.view == View::Fill && back.fill.is_some());
     key(&mut b, KeyCode::Char('n'));
-    key(&mut b, KeyCode::Esc);
     assert_eq!(b.view, View::Fill);
     // an answer longer than a box takes, as a template's own default may be, comes back
     let mut j = body.clone();
-    j["fill"]["answers"][1][0] = serde_json::json!("x".repeat(9000));
+    j["fill"]["boxes"]["texts"][1] = serde_json::json!("x".repeat(9000));
     assert!(read(&j).is_ok());
     for (at, odd) in [
-        ("/fill/answers", serde_json::json!([])),
-        ("/fill/sel", serde_json::json!(3)),
+        ("/fill/boxes/texts", serde_json::json!([])),
+        ("/fill/boxes/at", serde_json::json!(3)),
         ("/fill/template/0/0", serde_json::json!("../plan")),
         ("/fill/template/0/1", serde_json::json!("plan")),
         ("/view", serde_json::json!({"v": "compose"})),
@@ -743,11 +745,9 @@ fn a_template_is_filled_in_for_another_project() {
     a.cap.history_keep = Some("many".into());
     for (mode, says) in [(0o755, true), (0o700, true), (0o700, false)] {
         std::fs::set_permissions(&history, std::fs::Permissions::from_mode(mode)).unwrap();
-        key(&mut a, KeyCode::Enter);
+        act(&mut a, Do::Copy);
         assert_eq!(a.keep_written(), says, "{:?}", note(&a));
-        key(&mut a, KeyCode::Esc);
     }
-    key(&mut a, KeyCode::Enter);
     let kept = cockpit_tui::panel::history::list(&history).unwrap();
     let e = kept[0].entry.as_ref().unwrap();
     assert_eq!((kept.len(), e.text.as_str(), e.answers.len()), (1, filled, 3), "{e:?}");
@@ -755,7 +755,6 @@ fn a_template_is_filled_in_for_another_project() {
     assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, filled));
     key(&mut a, KeyCode::Esc);
     open(&mut a, Tile::Templates);
-    key(&mut a, KeyCode::Enter);
     act(&mut a, Do::Edit);
     assert!(
         note(&a).unwrap().ends_with("Enter again goes on") && a.draft == filled,
@@ -823,6 +822,7 @@ fn a_template_is_for_every_project_or_for_one() {
     };
     let result = |p: &App| match &p.view {
         View::Result { text, .. } => text.clone(),
+        View::Fill => p.fill.as_ref().unwrap().text(),
         v => panic!("{v:?}"),
     };
     let mut p = pane(&a);
@@ -840,15 +840,13 @@ fn a_template_is_for_every_project_or_for_one() {
     ctrl(&mut q, 'u');
     key(&mut q, KeyCode::Down);
     key(&mut q, KeyCode::Enter);
-    key(&mut q, KeyCode::Enter);
     assert_eq!(result(&q), format!("for all in {}", b.display()));
     assert!(save(&mut q, "plan", "for B", true));
     for (at, own) in [(&a, "for A"), (&lane, "for A"), (&b, "for B")] {
         let mut p = pane(at);
         assert_eq!(list(&mut p), ["project plan", "global old", "global plan"], "{at:?}");
         key(&mut p, KeyCode::Enter);
-        let mut back = round(&mut p, "owner-fill");
-        key(&mut back, KeyCode::Enter);
+        let back = round(&mut p, "owner-fill");
         assert_eq!(result(&back), format!("{own} in {}", at.display()), "{at:?}");
     }
     // an edit that came back saves over the one it was opened on

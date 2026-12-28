@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const STATE_HEAD: &str = "cockpit-panel-state 1";
 const STATE_STEPS: usize = 64;
-const HIDE_HEAD: &str = "cockpit-panel-state 5";
+const HIDE_HEAD: &str = "cockpit-panel-state 6";
 /// A panel's state carries the draft, the reply and the conversation: an 8000
 /// character draft is 32 KiB at most, so this is far over a real one.
 pub const HIDE_MAX: u64 = 1024 * 1024;
@@ -270,7 +270,7 @@ pub struct Hidden {
     pub kept: bool,
     pub run: Option<Run>,
     pub before: Option<Before>,
-    /// The answers to a template, which [`View::Fill`] shows and its result goes back to (#2923).
+    /// The answers to a template, which [`View::Fill`] shows (#2923), or one with no places under its text.
     pub fill: Option<Fill>,
     /// The changes that make a text reusable, which [`View::Reuse`] shows (#3124).
     pub reuse: Option<Reuse>,
@@ -372,7 +372,7 @@ pub struct Work<'a> {
     typed: Option<&'a View>,
     /// The changes Claude found for a template (#3124), or those to a saved one.
     reuse: Option<&'a Reuse>,
-    /// The answers typed for a template (#2923), and the boxes or the result they are shown on.
+    /// The answers typed for a template (#2923), and the view they are shown on.
     fill: Option<(&'a Fill, &'a View)>,
     /// A draft no write or fix has had back (#2900).
     draft: &'a str,
@@ -398,8 +398,8 @@ pub fn work(app: &App) -> Option<Work<'_>> {
         Some(View::Reuse { .. } | View::Change | View::Name | View::Taken { .. } | View::Words { .. })
     );
     let reuse = app.reuse.as_ref().filter(|r| changes && r.unsaved());
-    let fill = app.fill.as_ref().filter(|f| f.touched);
-    let fill = fill.zip(from.filter(|v| matches!(v, View::Fill | View::Result { .. })));
+    let fill = app.fill.as_ref().filter(|f| f.boxes.touched());
+    let fill = fill.zip(from.filter(|v| matches!(v, View::Fill)));
     let draft = if app.unsent_draft() { app.draft.as_str() } else { "" };
     let shown = match from.map(under_box) {
         Some(View::Compose) => app.compose_back.as_ref(),
@@ -1115,7 +1115,11 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         None if view == View::Fill => return Err("a template to fill in, with no answers".into()),
         None => None,
         Some(v) if (matches!(view, View::Fill | View::Result { .. }) || reuse.is_some()) && run.is_none() => {
-            Some(Fill::restore(v).map_err(|e| format!("its answers: {e}"))?)
+            let f = Fill::restore(v).map_err(|e| format!("its answers: {e}"))?;
+            if f.fixed().is_some() == (view == View::Fill) {
+                return Err("answers under another view".into());
+            }
+            Some(f)
         }
         Some(_) => return Err("answers under another view".into()),
     };
