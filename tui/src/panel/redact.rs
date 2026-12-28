@@ -249,7 +249,8 @@ fn quoted_len(body: &str, q: char) -> usize {
 /// `bearer x` and `token = x` style pairs: the name stays, the value goes. A key
 /// word starts at a word boundary, after a `_` that joins it to a prefix, or at
 /// a camelCase hump; `=` or `:` must follow it, a closing quote between allowed
-/// (JSON's `"password":`), so `password_hint` and `passwordHint` stay. A quoted
+/// (JSON's `"password":`), so `password_hint` and `passwordHint` stay. After a
+/// command's flag, `--password x`, blanks are enough (#3119). A quoted
 /// value is hidden inside its quotes, whole, to the line's end if unclosed.
 ///
 /// The tradeoff (#593, #600): recall over precision. A name in code that is
@@ -268,11 +269,14 @@ fn key_value(s: &str, i: usize) -> Option<(usize, usize)> {
     } else {
         let j = KEYS.iter().find_map(|k| ci(s, i, k))?;
         let j = if s[j..].starts_with(['"', '\'']) { j + 1 } else { j };
-        let j = skip_ws(s, j);
-        if !s[j..].starts_with(['=', ':']) {
-            return None;
+        let k = skip_ws(s, j);
+        if s[k..].starts_with(['=', ':']) {
+            skip_ws(s, k + 1)
+        } else {
+            let flag = s[..i].rsplit(char::is_whitespace).next().is_some_and(|w| w.starts_with("--"));
+            let k = j + run(s, j, |b| b == b' ');
+            (flag && k > j && !s[k..].starts_with('-')).then_some(k)?
         }
-        skip_ws(s, j + 1)
     };
     let (from, to) = match s[keep..].chars().next() {
         // a quoted value: inside its quotes, whole
