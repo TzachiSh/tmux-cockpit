@@ -40,14 +40,15 @@ shift 8
 # Each script's words are built here, the one place that builds them. cockpit-board takes the
 # client alone, as -c, for its outcome line (#2619). tmux-branch takes the client as --client, since its -c is the pane's command: renaming
 # that flag would put a rename inside this change. cockpit-info takes the pane alone, and its
-# popup still opens on the client with -c. cockpit-agents lists every pane and takes neither.
+# popup still opens on the client with -c. cockpit-agents lists every pane and
+# cockpit-settings every setting, so they take neither.
 case ${script##*/} in
     cockpit-board) words=("$script" -c "$client") ;;
     tmux-branch) words=("$script" -p "$pane" --client "$client") ;;
     cockpit-info) words=("$script" -p "$pane") ;;
-    cockpit-agents) words=("$script") ;;
-    *) say "cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info or cockpit-agents,\
- not $script"
+    cockpit-agents|cockpit-settings) words=("$script") ;;
+    *) say "cockpit: key-popup opens cockpit-board, tmux-branch, cockpit-info, cockpit-agents\
+ or cockpit-settings, not $script"
        exit 0 ;;
 esac
 # The popup's size in cells, as tmux reads -w and -h (#2627). tmux opens nothing under 3 cells

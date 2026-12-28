@@ -8,6 +8,8 @@ popup size, agent names, the hook trace and the plugin switches. The account opt
 
 Set these before the plugin's `run-shell` line, like every other cockpit option. `cockpit-tui settings`
 lists every setting with its value now, its default and what it allows ([cli.md](cli.md#cockpit-tui-verbs)).
+The menu's `Settings…` row (`prefix + a s`) shows the same in groups, searches them as you
+type, and changes and resets them.
 
 ### Saved settings
 
@@ -78,8 +80,8 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
-| `@cockpit_popup_width` | `70%` | **Popup width.** How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
-| `@cockpit_popup_height` | `70%` | **Popup height.** How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_width` | `70%` | **Popup width.** How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and the settings screen have a width of their own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
+| `@cockpit_popup_height` | `70%` | **Popup height.** How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. The settings screen has a height of its own. | columns or rows from 3, as 100, or a share from 3% to 100% | at the next popup |
 | `@cockpit_board_window` | `off` | **Board in a window.** Opens the board of the board key in a window, not in a popup. | on or off | after a reload |
 | `@cockpit_board_return` | `on` | **Back to the board.** Brings the board back after an action that left it. Off, only a refused action does. | on or off | at the next action |
 | `@cockpit_review_window` | `off` | **Board, second key, in a window.** Opens the board of the second key in a window, not in a popup. | on or off | after a reload |
@@ -91,7 +93,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
 | `@cockpit_panel_mode` | `auto` | **Panel layout.** Pc has keys, tablet has places to tap. Auto is tablet under Termux. | auto, pc or tablet | after a reload |
-| `@cockpit_panel_effort` | `medium` | **Panel effort.** How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files. | low, medium, high, xhigh or max | at the next panel |
+| `@cockpit_panel_effort` | `medium` | **Panel effort.** How hard the panel's Claude thinks. More costs more. | low (an explanation reads no files), medium, high, xhigh or max | at the next panel |
 | `@cockpit_panel_history_keep` | `50` | **Prompts kept.** How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest. | a whole number from 1 | at the next panel |
 
 ### Accounts
@@ -103,7 +105,7 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_warn_5h` | `10` | **Warn at, 5 hours.** The board and the accounts warn when this percent of the 5-hour limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
 | `@cockpit_warn_7d` | `3` | **Warn at, week.** The board and the accounts warn when this percent of the weekly limit is left, or less. | a whole number from 0 to 100 | at the next opening of the board or the accounts |
 
-### Layout saves
+### Saved layouts
 
 | option | default | does | allowed | a change counts |
 |--------|---------|------|---------|-----------------|
@@ -117,12 +119,12 @@ the page with `COCKPIT_WRITE_DOCS=1 cargo test --manifest-path tui/Cargo.toml th
 | `@cockpit_bg_poll` | `10` | **Background check.** The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload. | a whole number from 1, or off | at the next check of the poller |
 | `@cockpit_rewake_cap` | `10` | **Goal turns.** How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook. | a whole number of up to 9 digits | at the next end of a turn |
 | `@cockpit_trace` | `errors` | **Hook trace.** Which hook calls leave a line in the trace. Errors is only the calls that went wrong. | on, off or errors | at the next hook call |
-| `@cockpit_plugin_pane-state` | `on` | **Hook: state.** Writes what each agent does. Off, each pane keeps the state it has. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_session` | `on` | **Hook: session.** Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_subagent-log` | `on` | **Hook: subagents.** Keeps the list of a session's subagents, which the board shows. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_wake` | `on` | **Hook: wake.** Starts the next look at background agents at once when a session starts, takes a prompt or stops. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
-| `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off, or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_pane-state` | `on` | **Hook: state.** Writes what each agent does. Off, each pane keeps the state it has. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_session` | `on` | **Hook: session.** Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_subagent-log` | `on` | **Hook: subagents.** Keeps the list of a session's subagents, which the board shows. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_wake` | `on` | **Hook: wake.** Starts the next look at background agents at once when a session starts, takes a prompt or stops. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_review-gate` | `on` | **Hook: review.** Hands a waiting review to Claude at the end of a turn, marks changes to review with ◆, and holds the limit of goal turns. Off does none of these. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
+| `@cockpit_plugin_writes` | `on` | **Hook: files.** Keeps the list of files a session wrote, so that ◆ leaves out the files of another session. | on, off or observe (off, but the trace says what it would do) | at the next hook call |
 
 ### Download
 
@@ -204,6 +206,7 @@ Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@cockpit_desc` (what the pane's claude says it does now), `@cockpit_desc_by` (the claude that set
 it) and `@cockpit_desc_branch` (a sum of the branch's name then, #3064),
 `@cockpit_role_auto` and `@cockpit_desc_auto` (`1` beside a name or a description cockpit gave, #3112),
+`@cockpit_titled` (the session cockpit gave a name inside Claude Code last, and that name, #3151),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_panel` (what the pane's open panel does, `open`, `running`, `done`, `asks` or `error`, which the
 panel writes, and `cockpit.tmux` again from each panel's own `@cockpit_panel_is` as a pane closes),
@@ -254,6 +257,14 @@ describes.
 | `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the panes, space-separated, whose kept work it just took away because the pane is gone: `%N=<buffer>` when the text is now in that tmux buffer, `%N` when there was no text. The panel's note names the buffers and counts the panes, since a gone pane has no label. A word that is neither is ignored. A text that tmux did not take stays in its file for the next open, and the log says so |
 | `COCKPIT_CLIENT` | set by `scripts/cockpit-panel` and `scripts/tmux-open-path` for the binary: the tmux client the panel or the viewer was opened from. A copy goes to its terminal. Unset or empty, tmux picks the client |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
+| `COCKPIT_TUI_BIN` | the full path of the `cockpit-tui` the scripts run. Unset, it is `bin/cockpit-tui` in the plugin's folder |
+| `COCKPIT_TUI_REPO` | the GitHub repo that `scripts/tui-fetch` gives `gh` for a download. Unset, it is the project's own |
+| `COCKPIT_TUI_RELEASES` | the address that `scripts/tui-fetch` downloads a release from, with `curl` alone. Unset, it is this repo's releases |
+| `COCKPIT_TUI_OFFLINE` | any non-empty value: `scripts/tui-fetch` downloads and builds nothing |
+| `COCKPIT_GITHUB` | the host that `bootstrap.sh` downloads tmux, libevent and revdiff from. Unset or empty is `https://github.com` |
+| `NO_COLOR` | any non-empty value: no colours, on the screens and the bar |
+| `VISUAL`, `EDITOR` | the editor for a file when `@cockpit_editor` names none and VS Code is not installed, `VISUAL` first |
+| `REVDIFF_CONFIG`, `REVDIFF_EXCLUDE` | revdiff's config file, and the files it leaves out of a review ([review.md](../review.md)) |
 
 Each wrapper execs the binary by its path, never as `env`'s command: env reads a
 path that holds `=` as a setting. A launch whose verb can start a Claude

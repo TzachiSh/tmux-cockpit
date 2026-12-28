@@ -438,7 +438,7 @@ Q_BRANCH=$(shq "$DIR/scripts/tmux-branch")
 Q_OPEN=$(shq "$DIR/scripts/tmux-open-path")
 # The board, review, branch, info and agents (t) keys run scripts/key-popup by run-shell
 # -b, which expands '#{client_name}' and '#{E:@cockpit_at}' at the press. The launcher hands the
-# popup's script its words: the pane to every script but cockpit-board and cockpit-agents, and
+# popup's script its words: the pane to every script but cockpit-board, cockpit-agents and cockpit-settings, and
 # the client to cockpit-board and tmux-branch (#2566). A width or height of - is the size option's,
 # which the launcher reads then (#3114).
 Q_KEYPOP=$(fesc "$(shq "$DIR/scripts/key-popup")")
@@ -523,6 +523,9 @@ case "$pmode" in
     *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
+# The menu's Settings… row (#3130). It takes 90% of the client, so 80x24 holds each closed group.
+tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
+'#{client_height}' 90% 90% ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
 if [ -n "$pk" ]; then
     ckey panel "$pk" run-shell -b "COCKPIT_PANEL_MODE=${pmode:-auto} \
 $(fesc "$(shq "$DIR/scripts/cockpit-panel")") --open -p '#{E:@cockpit_at}' -c '#{client_name}'" || pk=""
@@ -721,7 +724,6 @@ row() {
 row 'Board of every agent'        w "$bk"
 row 'Panel for this pane'         f "$pk"
 rows+=('What is each agent doing?' t 'switch-client -T cockpit ; send-keys -K t')
-rows+=('')
 rows+=('#{?#{E:@cockpit_path_shown},,Browse folder}' o 'switch-client -T cockpit ; send-keys -K o')
 rows+=('#{?#{E:@cockpit_branch_shown},,#{?#{E:@cockpit_where_branch},Switch branch,}}' b 'switch-client -T cockpit ; send-keys -K b')
 rows+=('')
@@ -768,6 +770,7 @@ rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
        "switch-client -T cockpit ; send-keys -K $COCKPIT_SAVES_LETTER")
 rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
 rows+=('Detach' d detach-client)
+rows+=('Settings…' s 'switch-client -T cockpit ; send-keys -K s')
 row 'Reload config'               R "$rlk"
 rows+=('Kill session' Q "$kill_sess")
 tmux bind-key -T cockpit m display-menu -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"

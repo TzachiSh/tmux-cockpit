@@ -2347,7 +2347,14 @@ impl App {
             }
         };
         let paid = matches!(act, Do::Prompt | Do::Again);
-        Button { act, name, line, paid }
+        let opens = act == Do::More;
+        Button {
+            act,
+            name,
+            line,
+            paid,
+            opens,
+        }
     }
 
     /// The model of the call on screen.
@@ -3608,7 +3615,9 @@ impl App {
             return self.view = View::Result { label, text, scroll };
         }
         match k.code {
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => self.row_key(k.code, View::Result { label, text, scroll }),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                self.row_key(k.code, View::Result { label, text, scroll })
+            }
             KeyCode::Esc => self.leave(),
             _ => self.view = View::Result { label, text, scroll },
         }
@@ -3650,7 +3659,9 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => sel = (sel + 1).min(last),
             KeyCode::Char(c @ '1'..='9') if (c as usize - '1' as usize) < items.len() => sel = c as usize - '1' as usize,
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Enter => return self.row_key(k.code, View::Steps { label, items, sel, done }),
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
+                return self.row_key(k.code, View::Steps { label, items, sel, done });
+            }
             KeyCode::Esc => return self.leave(),
             _ => {}
         }
@@ -3786,7 +3797,7 @@ pub fn assumed(text: &str) -> Vec<&str> {
 
 /// The shared text-box keys, at the cursor `cur`. `multi` makes Enter a
 /// newline. Returns how many characters the MAX_DRAFT cap turned away.
-pub(super) fn edit(text: &mut String, cur: &mut usize, k: KeyEvent, ctrl: bool, multi: bool) -> usize {
+pub(crate) fn edit(text: &mut String, cur: &mut usize, k: KeyEvent, ctrl: bool, multi: bool) -> usize {
     let c = boundary(text, *cur);
     let home = text[..c].rfind('\n').map_or(0, |i| i + 1);
     let end = text[c..].find('\n').map_or(text.len(), |i| c + i);
@@ -3872,7 +3883,7 @@ fn word_right(text: &str, i: usize) -> usize {
 
 /// Inserts at the cursor the clusters that fit under MAX_DRAFT; the cursor goes
 /// after them and past a mark they joined. Returns the count left out.
-fn put(text: &mut String, cur: &mut usize, s: &str) -> usize {
+pub(crate) fn put(text: &mut String, cur: &mut usize, s: &str) -> usize {
     let mut room = MAX_DRAFT.saturating_sub(text.chars().count());
     let kept: String = s
         .graphemes(true)
@@ -3897,7 +3908,7 @@ fn put(text: &mut String, cur: &mut usize, s: &str) -> usize {
 
 /// A bracketed paste, cleaned like the action file. Terminals send a pasted
 /// newline as CR, so a lone `\r` is a line break too.
-fn pasted(s: &str, multi: bool) -> String {
+pub(crate) fn pasted(s: &str, multi: bool) -> String {
     let t = sanitize(&s.replace("\r\n", "\n").replace('\r', "\n"));
     if multi { t } else { t.split('\n').collect::<Vec<_>>().join(" ") }
 }

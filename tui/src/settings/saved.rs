@@ -2,7 +2,7 @@
 //! folder, `{"schema":1,"set":{"@cockpit_panel_key":"g"}}`. `cockpit-tui settings load`, which
 //! `cockpit.tmux` runs before it reads an option, sets each value there, so a saved value wins over
 //! tmux.conf and every reader still asks tmux alone. docs/reference/options.md, "Saved settings".
-use super::{ALL, Change, Setting, When, refused, safe};
+use super::{ALL, Change, Setting, When, or_unset, refused, safe};
 use crate::branch::semi_esc;
 use crate::data::{WriteError, every_global, readonly, tmux_write_said};
 use crate::store::{Held, hold, shown};
@@ -221,8 +221,11 @@ fn clash(saved: &Values, live: &Values, was: &Marks) -> Option<String> {
         };
     }
     let before = said(live);
-    let new = said(&then).into_iter().find(|c| !before.contains(c));
-    new.map(|(option, wrong)| format!("nothing changed: {option} {wrong}"))
+    let new = said(&then).into_iter().find(|(this, other, k)| {
+        let same = |(a, b, held): &super::Clash| held == k && ((a, b) == (this, other) || (b, a) == (this, other));
+        !before.iter().any(same)
+    });
+    new.map(|(option, other, k)| format!("nothing changed: {option} {}", super::on_one_key(other, &k)))
 }
 
 /// Gives tmux the values of the file `name`, and says what it left out.
@@ -315,21 +318,27 @@ fn reload() -> Result<&'static str, String> {
     }
 }
 
-const POLL: &str = "@cockpit_bg_poll";
+pub(super) const POLL: &str = "@cockpit_bg_poll";
 
-/// Whether `option` counts only after a load: its off value ended what reads it, or a load alone reads it.
-fn needs_load(s: &Setting, live: &Values) -> bool {
-    s.when == When::Reload || s.option == POLL && live.get(POLL).is_some_and(|v| v == "off")
+/// Whether `s` counts only after a load: a load alone reads it, or the background check, which was `poll`, ended.
+fn needs_load(s: &Setting, poll: &str) -> bool {
+    s.when == When::Reload || s.option == POLL && poll == "off"
 }
 
-/// When a change that this command made counts, `loaded` by the reload the command made itself, if any. `live` is
-/// what tmux had before it, and `then` the background check's value after it.
-fn counts(s: &Setting, loaded: Option<&str>, live: &Values, then: &str) -> String {
+/// Has the poller read its options now, whatever wait it is in. The server runs it, as its environment has the
+/// poller's folder.
+fn wake() -> bool {
+    tmux_write_said(&["run-shell", "#{@cockpit_tui_cmd} poke >/dev/null 2>&1"]).is_ok()
+}
+
+/// When a change of `s` counts, `loaded` by the reload or the poke that comes with it, if any. The background check is `poll`
+/// before it.
+pub(super) fn counts(s: &Setting, loaded: Option<&str>, poll: &str) -> String {
     match (s.when, loaded) {
         (When::Now, loaded) => loaded.unwrap_or("now").into(),
-        (_, Some(loaded)) if needs_load(s, live) => loaded.into(),
         // the poller makes the timed saves, and off ended it
-        _ if s.option == "@cockpit_layout_interval" && then == "off" => "once the background check is on".into(),
+        _ if s.option == "@cockpit_layout_interval" && poll == "off" => "once the background check is on".into(),
+        (_, Some(loaded)) if s.when == super::CHECK || needs_load(s, poll) => loaded.into(),
         (later, _) => later.to_string(),
     }
 }
@@ -347,15 +356,22 @@ impl From<String> for No {
     }
 }
 
+/// The line that says why `v` is no value to save for `option`, or None.
+pub(super) fn not_taken(option: &str, v: &str) -> Option<String> {
+    left_out(option, v).map(|why| format!("nothing changed: {} {why}", crate::pick::clean(option)))
+}
+
 /// `settings set`: one line that says what counts now. `seen` is the caller's word that the user saw the
 /// whole value.
 pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
-    let no = |why: String| No::Because(format!("nothing changed: {} {why}", crate::pick::clean(option)));
-    if let Some(why) = left_out(option, v) {
-        return Err(no(why));
+    if let Some(why) = not_taken(option, v) {
+        return Err(No::Because(why));
     }
     let Some(s) = ALL.iter().find(|s| s.option == option) else {
-        return Err(no("is no setting of cockpit".into()));
+        return Err(No::Because(format!(
+            "nothing changed: {} is no setting of cockpit",
+            crate::pick::clean(option)
+        )));
     };
     if s.change == Change::AfterShowing && !seen {
         let why = format!(
@@ -371,39 +387,63 @@ pub fn set(option: &str, v: &str, seen: bool) -> Result<String, No> {
         return Err(No::Because(why));
     }
     let note = write(at, saved)?;
-    let loaded = if needs_load(s, &live) { Some(reload()?) } else { None };
     let poll = live.get(POLL).map_or("", String::as_str);
-    let when = counts(s, loaded, &live, poll);
-    let v = if v.is_empty() { "unset".into() } else { safe(v) };
+    let loaded = if needs_load(s, poll) { Some(reload()?) } else { None };
+    let loaded = if s.when == super::CHECK && wake() {
+        loaded.or(Some("now"))
+    } else {
+        loaded
+    };
+    let when = counts(s, loaded, poll);
+    let v = s.shown(v);
     Ok(format!("{}: {v}. It counts {when}.{note}\n", s.name))
 }
 
 /// The value `option` has without its saved one, and where that comes from.
-fn back(option: &str, live: &Values, was: &Marks) -> (String, &'static str) {
-    let now = live.get(option);
+pub(super) fn back(option: &str, now: &str, was: &Marks) -> (String, &'static str) {
     let v = match was.get(option) {
-        Some(w) if now == Some(&w.set) => w.before.as_ref(),
-        _ => now,
+        Some(w) if now == w.set => w.before.as_deref(),
+        _ => Some(now),
     };
-    let default = super::ALL.iter().find(|s| s.option == option).map_or("", |s| s.default);
-    let v = v.filter(|v| !v.is_empty()).map_or(default, String::as_str);
+    let s = ALL.iter().find(|s| s.option == option);
+    let default = s.map_or("", |s| s.default);
+    let v = v.filter(|v| !v.is_empty()).unwrap_or(default);
     (
-        if v.is_empty() { "unset".into() } else { safe(v) },
+        s.map_or_else(|| or_unset(v), |s| s.shown(v)),
         if v == default { "default" } else { "tmux.conf" },
     )
 }
 
-/// `settings reset` with no option: what a reset of all would change, a line each, by tabs the option, its
-/// saved value, the one it goes back to and where that comes from.
-pub fn changed() -> Result<String, String> {
+/// One saved value, and what a reset gives in its place.
+pub(super) struct Undo {
+    pub option: String,
+    pub saved: String,
+    pub then: String,
+    /// `default` or `tmux.conf`.
+    pub from: &'static str,
+}
+
+/// What a reset of all would change.
+pub(super) fn undo() -> Result<Vec<Undo>, String> {
     let at = place(servers()?, Duration::ZERO)?;
     let saved = read(&at).map_err(|why| format!("no value in {} counts: {why}", at.name))?;
     let (live, was) = live()?;
-    let line = |(o, v): (&String, &String)| {
-        let (then, from) = back(o, &live, &was);
-        format!("{}\t{}\t{then}\t{from}\n", crate::pick::clean(o), safe(v))
+    let one = |(o, v): (&String, &String)| {
+        let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
+        Undo {
+            option: o.clone(),
+            saved: ALL.iter().find(|s| s.option == o).map_or_else(|| safe(v), |s| s.shown(v)),
+            then,
+            from,
+        }
     };
-    Ok(saved.iter().map(line).collect())
+    Ok(saved.iter().map(one).collect())
+}
+
+/// `settings reset` with no option: [`undo`], a line each, by tabs.
+pub fn changed() -> Result<String, String> {
+    let line = |u: Undo| format!("{}\t{}\t{}\t{}\n", crate::pick::clean(&u.option), u.saved, u.then, u.from);
+    Ok(undo()?.into_iter().map(line).collect())
 }
 
 /// `settings reset` of the options named, all or none of them.
@@ -417,18 +457,16 @@ pub fn reset(options: &[String]) -> Result<String, String> {
     if let Some(why) = clash(&saved, &live, &was) {
         return Err(why);
     }
-    let poll = if options.iter().any(|o| o == POLL) {
-        back(POLL, &live, &was).0
-    } else {
-        live.get(POLL).cloned().unwrap_or_default()
-    };
+    let poll = live.get(POLL).map_or("", String::as_str);
     let note = write(at, saved)?;
     // the load gives an unset colour its default, and what else counts by a load
     let loaded = reload()?;
+    let polled = |o: &String| ALL.iter().any(|s| s.option == o && s.when == super::CHECK);
+    let woke = !options.iter().any(polled) || wake();
     let one = |o: &String| {
-        let (then, from) = back(o, &live, &was);
+        let (then, from) = back(o, live.get(o).map_or("", String::as_str), &was);
         let s = ALL.iter().find(|s| s.option == o);
-        let when = s.map_or(loaded.into(), |s| counts(s, Some(loaded), &live, &poll));
+        let when = s.map_or(loaded.into(), |s| counts(s, woke.then_some(loaded), poll));
         let name = s.map_or_else(|| crate::pick::clean(o), |s| s.name.into());
         let whose = if from == "default" {
             "the default"
@@ -446,17 +484,37 @@ pub fn reset(options: &[String]) -> Result<String, String> {
     })
 }
 
-/// Where the value `now` of `option` comes from, for the list of all settings. Empty for a plain default.
-pub(super) fn source(s: &Setting, now: &str, was: &Marks) -> String {
-    let or_unset = |v: &str| if v.is_empty() { "unset".to_string() } else { safe(v) };
-    let set = !now.is_empty() && now != s.default;
+/// Where a value comes from. Its texts are [`safe`].
+pub(super) enum Source {
+    Default,
+    Conf,
+    /// The settings file, and what tmux.conf says when that is another value.
+    Screen(Option<String>),
+    /// tmux.conf or a later command, and what the settings file says.
+    Later(String),
+}
+
+impl Source {
+    /// Empty for a default.
+    pub(super) fn said(&self) -> String {
+        match self {
+            Source::Default => String::new(),
+            Source::Conf => "from tmux.conf".into(),
+            Source::Screen(None) => "from the screen".into(),
+            Source::Screen(Some(conf)) => format!("from the screen, tmux.conf says {conf}"),
+            Source::Later(saved) => format!("from tmux.conf after the load, the screen says {saved}"),
+        }
+    }
+}
+
+pub(super) fn source(s: &Setting, now: &str, was: &Marks) -> Source {
     match was.get(s.option) {
-        Some(w) if w.set == now => match &w.before {
-            Some(b) if !b.is_empty() && b != s.default && b != now => format!("from the screen, tmux.conf says {}", safe(b)),
-            _ => "from the screen".into(),
-        },
-        Some(w) => format!("from tmux.conf after the load, the screen says {}", or_unset(&w.set)),
-        None if set => "from tmux.conf".into(),
-        None => String::new(),
+        Some(w) if w.set == now => Source::Screen(match &w.before {
+            Some(b) if !b.is_empty() && b != s.default && b != now => Some(s.shown(b)),
+            _ => None,
+        }),
+        Some(w) => Source::Later(s.shown(&w.set)),
+        None if !now.is_empty() && now != s.default => Source::Conf,
+        None => Source::Default,
     }
 }

@@ -316,7 +316,7 @@ fn painted(th: &Theme, spans: &[(Role, &str)], w: usize, indent: &str, st: Style
 
 /// A text box's lines with the cursor drawn in at `cur`, and the cursor's line.
 /// The text may hold the cursor glyph itself, so those are counted past.
-fn typed(g: &Glyphs, text: &str, cur: usize, w: usize, st: Style, cs: Style) -> (Vec<Line<'static>>, usize) {
+pub(crate) fn typed(g: &Glyphs, text: &str, cur: usize, w: usize, st: Style, cs: Style) -> (Vec<Line<'static>>, usize) {
     let c = boundary(text, cur);
     let mut before = text[..c].matches(g.cursor).count();
     let mut lines = many(&format!("{}{}{}", &text[..c], g.cursor, &text[c..]), w, "", st);
@@ -342,7 +342,7 @@ fn typed(g: &Glyphs, text: &str, cur: usize, w: usize, st: Style, cs: Style) -> 
 }
 
 /// The text box's cursor: accent and reversed, so it is never read as a typed char.
-fn cursor_style(th: &Theme) -> Style {
+pub(crate) fn cursor_style(th: &Theme) -> Style {
     Style::new().fg(th.accent).add_modifier(Modifier::REVERSED)
 }
 
@@ -498,11 +498,15 @@ fn chips(th: &Theme, b: &Body, w: usize) -> (Vec<Line<'static>>, Vec<Hit>) {
     (lines, hits)
 }
 
-/// The hints of a screen with a button row (#3117), the page's words.
-const ROW: [(&str, &str); 3] = [("Tab", "moves on"), ("Enter", "does what is lit"), ("esc", "goes back")];
+/// The footer of a screen with buttons (#3117): Enter first, then `keys` to move the light, then `own`.
+fn row_hints(keys: &str, own: &[(&str, &str)]) -> Vec<(String, String)> {
+    let (first, last) = ([("Enter", "press"), (keys, "move")], [("?", "keys"), ("esc", "back")]);
+    pills(&[&first, own, &last].concat())
+}
 
 /// A list to pick from: each name, with its note beside it while that fits whole, else under it.
-fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool) {
+/// `button`: the lit entry is filled as a lit button is.
+fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usize, tall: bool, button: bool) {
     let tw = if tall { w.saturating_sub(4) } else { w };
     let meta = Style::new().fg(th.meta);
     let wide = all.iter().map(|x| x.0.width()).max().unwrap_or(0);
@@ -513,11 +517,19 @@ fn choices(b: &mut Body, th: &Theme, all: &[(&str, String)], sel: usize, w: usiz
         } else {
             (" ", Style::new().fg(th.value))
         };
+        let fill = on && button;
+        let (mark, st) = if fill { (th.g.lit, th.lit()) } else { (mark, st) };
+        let note_st = if fill { st.remove_modifier(Modifier::BOLD) } else { meta };
         let mut rows = vec![styled(th.g.trunc(&format!("{mark} {name:<wide$}"), tw), st)];
         if rows[0].width() + 3 + note.width() <= tw {
-            rows[0].spans.push(Span::styled(format!("   {note}"), meta));
+            rows[0].spans.push(Span::styled(format!("   {note}"), note_st));
         } else {
-            rows.extend(many(note, tw, "    ", meta));
+            rows.extend(many(note, tw, "    ", note_st));
+        }
+        if fill {
+            for l in &mut rows {
+                l.spans.push(Span::styled(" ".repeat(tw.saturating_sub(l.width())), note_st));
+            }
         }
         let r = push_entry(b, th, tall, on, rows, w, Tap::Pick(i));
         if on {
@@ -667,7 +679,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
         }
         View::Kinds { sel } => {
             let rows: Vec<_> = app.kinds().iter().map(|x| (x.name, x.note.to_string())).collect();
-            choices(&mut b, th, &rows, *sel, w, tall);
+            choices(&mut b, th, &rows, *sel, w, tall, false);
             b.lines.push(plain(""));
             b.lines.extend(many(
                 "This choice is for one text. The next one is the usual kind again.",
@@ -845,7 +857,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             b.lines = coded(th, text, w, value);
             b.scroll = *scroll;
             b.count = true;
-            b.footer = pills(&[ROW[0], ROW[1], (g.key_updown, "scroll"), help, ROW[2]]);
+            b.footer = row_hints(g.key_sides, &[(g.key_updown, "scroll")]);
         }
         View::Steps { items, sel, done, .. } => {
             if app.on_claude() {
@@ -887,12 +899,12 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             }
             b.count = true;
             let ud = if items.len() > 1 { g.key_updown } else { "" };
-            b.footer = pills(&[ROW[0], ROW[1], (ud, "pick a step"), help, ROW[2]]);
+            b.footer = row_hints(g.key_sides, &[(ud, "pick a step")]);
         }
         View::More { sel, back } => {
             let rows: Vec<_> = app.more(back).into_iter().map(|x| (x.name, x.line)).collect();
-            choices(&mut b, th, &rows, *sel, w, tall);
-            b.footer = pills(&[ROW[0], ROW[1], help, ROW[2]]);
+            choices(&mut b, th, &rows, *sel, w, tall, true);
+            b.footer = row_hints(g.key_updown, &[]);
         }
         View::Basket { sel } => {
             let n = app.basket.len();
@@ -1345,7 +1357,8 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         x => format!("back to the {x}"),
     };
     let row = [
-        s("Tab Shift+Tab", "the next button, the one before"),
+        s(&format!("Tab {}", g.key_right), "the next button"),
+        s(&format!("Shift+Tab {}", g.key_left), "the button before"),
         s("Enter", "do what the lit button says, not in the first 0.75 seconds"),
     ];
     let ud = format!("{} j k", g.key_updown);
@@ -1408,6 +1421,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
         View::Result { .. } => vec![
             row[0].clone(),
             row[1].clone(),
+            row[2].clone(),
             s(&ud, "scroll"),
             scroll,
             help,
@@ -1419,13 +1433,14 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             s(&digits(items.len()), "pick a step by number"),
             row[0].clone(),
             row[1].clone(),
+            row[2].clone(),
             help,
             s("esc", &left),
             quit,
         ],
         View::More { .. } => vec![
             s(&format!("{} {}", g.key_updown, g.key_tab), "move"),
-            row[1].clone(),
+            row[2].clone(),
             help,
             s("esc", "back to the text"),
             quit,
@@ -1617,29 +1632,17 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     };
     let mut b = body(app, th, w, tick, app.tablet);
     let (mut up, mut btn) = pad(&b);
-    let row = |up: usize, low: usize| {
+    let row = |text: usize, up: usize, low: usize| {
         let btns = app.buttons(&app.view);
         let room = all.saturating_sub(up + low);
-        // the words on what a paid button sends come before the text, of which a row stays
-        let paid = btns.get(app.lit).is_some_and(|b| b.paid);
-        let half = room / 2;
-        let most = if paid { half.max(room.saturating_sub(1).min(7)) } else { half };
-        if btns.is_empty() {
-            return (vec![], vec![]);
-        }
-        let (mut rows, mut at) = buttons::draw(th, &btns, app.lit, w, most.max(1));
-        if rows.len() < most {
-            rows.insert(0, plain(""));
-            at.iter_mut().for_each(|(r, _)| r.y += 1);
-        }
-        (rows, at)
+        buttons::draw(th, &btns, app.lit, w, text, room)
     };
     // tall tiles only while every row of the view fits: never a scroll they caused
     if app.tablet && b.head.len() + b.lines.len() + up.0.len() + btn.0.len() > all {
         b = body(app, th, w, tick, false);
         (up, btn) = pad(&b);
     }
-    let (mut acts, act_at) = row(up.0.len(), btn.0.len());
+    let (mut acts, act_at) = row(b.head.len() + b.lines.len(), up.0.len(), btn.0.len());
     let rows = all.saturating_sub(btn.0.len() + up.0.len() + acts.len());
     // short of a body row: the head's spacer goes, then the head scrolls with the body
     if b.head.len() >= rows && b.head.last().is_some_and(|l| l.width() == 0) {
