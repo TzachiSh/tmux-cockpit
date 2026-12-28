@@ -1542,7 +1542,7 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
 # cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS they got to CT_GLYPHS_OUT. The
-# stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
+# stub tmux answers @cockpit_icons with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 # TM_MENU is the menu's key: bound with its note, and recorded. A new session also writes to
 # <log>.env which of one Claude session's variables, and CLAUDE_CONFIG_DIR, reached it (#1791).
 TMR=$(mktmpd)
@@ -1558,7 +1558,7 @@ case "$1" in
                     *)         [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\0371\n' ;;
                   esac ;;
   show-option)    case $* in
-                    'show-option -gqv @cockpit_glyphs') printf '%s\n' "${TM_GLYPHS:-}" ;;
+                    'show-option -gqv @cockpit_icons') printf '%s\n' "${TM_GLYPHS:-}" ;;
                     'show-option -gqv @cockpit_menu_bound') printf '%s\n' "${TM_MENU:-}" ;;
                   esac ;;
   list-keys)      case $* in *'cockpit: menu'*) [ -z "${TM_MENU:-}" ] || printf '%s\n' "$TM_MENU" ;; esac ;;
@@ -3923,8 +3923,8 @@ case "\$*" in
 esac
 # #365 child 5: the basket option's value, as the case set it in bopt
 [ "\$1" = show-options ] && { cat "$PND/bopt" 2>/dev/null; exit 0; }
-# the @cockpit_glyphs read (#293) is not an action: unset, unrecorded
-[ "\$*" = "show-option -gqv @cockpit_glyphs" ] && exit 0
+# the @cockpit_icons read (#293) is not an action: unset, unrecorded
+[ "\$*" = "show-option -gqv @cockpit_icons" ] && exit 0
 # nor the @cockpit_panel_effort read (#623)
 [ "\$*" = "show-option -gqv @cockpit_panel_effort" ] && exit 0
 # nor the panel key's two reads (#1121): its record, and the binding noted cockpit: panel
@@ -5027,7 +5027,7 @@ qb_tm set-environment -gu COCKPIT_TUI_BIN
 qb_tm set-environment -g CLAUDECODE 1
 qb_tm set-environment -g XDG_STATE_HOME "$QBD/state"
 qb_tm set-environment -g COCKPIT_LOG "$QBD/tui.log"
-qb_tm set -g @cockpit_glyphs ascii
+qb_tm set -g @cockpit_icons ascii
 qb_got() {                    # <verb> [<window command>]: the stub's record of that verb's start
     if [ -n "${2:-}" ]; then rm -f "$QBD/ran.$1"; qb_tm new-window -d -t t: -c "$QBD/w" "$2"; fi
     until_file "$QBD/ran.$1" '?*'

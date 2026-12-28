@@ -504,7 +504,7 @@ tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --lay
     || jk=""
 
 # The info screen is cockpit-tui's own (#252); esc or q closes it, so no `read`.
-# scripts/cockpit-info passes @cockpit_glyphs on, read at open, so setting the option needs no
+# scripts/cockpit-info passes @cockpit_icons on, read at open, so setting the option needs no
 # reload (#293, #2107).
 [ -z "$ik" ] || ckey info "$ik" run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' \
 '#{client_width}' '#{client_height}' - - ' info ' \

@@ -138,7 +138,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub const ALL: [Setting; 67] = [
+pub const ALL: [Setting; 66] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -153,8 +153,7 @@ pub const ALL: [Setting; 67] = [
 
     row("@cockpit_statusbar", "Cockpit's bar", "Cockpit's status bar, borders and window names. Off gives you back your own.", ON_OFF, "on", When::Reload).of(LOOK),
     row("@cockpit_touch", "Touch", "Bigger places to tap on the bar and the borders, and lists of the full width. Auto is on a terminal under 100 columns.", Allowed::Words(&["on", "off", "auto"]), "auto", When::Now).of(LOOK),
-    row("@cockpit_icons", "Icons on the borders", "The signs of the menu and the branch on a pane's border.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Now).of(LOOK),
-    row("@cockpit_glyphs", "Icons on the screens", "The signs and borders of the board, the panel and the popups.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", SCREEN).of(LOOK),
+    row("@cockpit_icons", "Icons", "The signs and borders of the board, the panel and the popups, and the signs of the menu and the branch on a pane's border.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", When::Drawn).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
     row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own.", SIZE, "70%", OPEN).of(WINDOWS),
@@ -566,10 +565,6 @@ const AGENTS: &str = "@cockpit_agents";
 /// The setting whose name is up to two letters away from `name`, which is none, or None. A name farther away
 /// may be one that an older cockpit wrote, which stays on the server until tmux restarts.
 fn meant(name: &str) -> Option<&'static str> {
-    // the bar's sign of a state, which the load writes
-    if name == "@cockpit_glyph" {
-        return None;
-    }
     let near = ALL.iter().map(|s| (apart(name, s.option), s.option)).min()?;
     (1..=2).contains(&near.0).then_some(near.1)
 }
@@ -888,11 +883,8 @@ mod tests {
             ),
             (
                 "@cockpit_icons",
-                !bar.contains(&format!("@cockpit_icons}},{}", default("@cockpit_icons"))),
-            ),
-            (
-                "@cockpit_glyphs",
-                theme.contains(&format!("_ => Self::{}(),", default("@cockpit_glyphs"))),
+                !bar.contains(&format!("@cockpit_icons}},{}", default("@cockpit_icons")))
+                    && theme.contains(&format!("_ => Self::{}(),", default("@cockpit_icons"))),
             ),
         ] {
             assert!(written, "{o}");

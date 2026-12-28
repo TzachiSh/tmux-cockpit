@@ -65,13 +65,14 @@ The layout is the same on every device. A touch client
 
 Set these before the plugin's `run-shell` line. `@cockpit_statusbar` and
 `@cockpit_menu_key` are read when the plugin loads. `@cockpit_touch` and
-`@cockpit_icons` are read on every redraw, so a change shows at once.
+`@cockpit_icons` are read on every redraw, so a change shows at once. A screen
+reads the icons when it opens.
 
 | option | values |
 |---|---|
 | `@cockpit_statusbar` | `off` leaves your status line, borders and window names alone. After a change, a reload puts back what each option held before cockpit set it, but for one you set since (#3114). When an older cockpit drew the bar, or a first load was killed midway, there is no record of the old values, and `off` needs a tmux restart |
 | `@cockpit_touch` | `on`, `off`, or unset (auto: under 100 columns) |
-| `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. The state glyphs are the same in every tier: the shape carries the state |
+| `@cockpit_icons` | the menu and branch icons: unset `≡` `⎇`, `ascii` `=` `git:`, `nerd` U+F0C9 U+E0A0. It sets the signs and borders of the board, the panel and the popups too. The state glyphs on the bar are the same in every tier: the shape carries the state |
 | `@cockpit_menu_key` | the menu's key, `a` by default. `off` binds none |
 
 ## Colours
