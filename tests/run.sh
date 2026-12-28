@@ -5491,7 +5491,7 @@ is "a load with nothing set gives no line, so no option of cockpit's own is call
 for se_o in 'panel_mode phone' 'trace yes' 'switch Auto' 'warn_5h 300' 'panel_key a b' 'statusbar no' \
     'panl_key x' 'board_key s'; do sek set -g "@cockpit_${se_o%% *}" "${se_o#* }"; done
 is "each wrong value is named, the misspelt name with the nearest one, and a wrong trace word fails" \
-    "fail trace,warn panel_key,warn panel_mode,warn panl_key,warn sessions_key,warn statusbar,warn switch,warn warn_5h, 1" \
+    "fail trace,warn board_key,warn panel_key,warn panel_mode,warn panl_key,warn statusbar,warn switch,warn warn_5h, 1" \
     "$(se_check | cut -f1,2 | tr '\t' ' ' | sed 's/@cockpit_//' | sort | tr '\n' ',') \
 $(se_check | grep -c 'panl_key.*the nearest is @cockpit_panel_key$')"
 # the popup's size is judged in bash and in the table
@@ -5591,6 +5591,30 @@ is "with a name it gives that one tmux.conf's value back, and its key works" "Pa
     "$(ke_do reset @cockpit_panel_key | sed 's/ It counts.*//' | paste -sd' ')|$(ke_key h)|$(grep -c '"@cockpit' "$KEF")"
 end_block "$KED" -L "$KEP"
 unset KEP KED KEF KEE ke_ed ke_v; unset -f ke ke_conf ke_save ke_start ke_is ke_do ke_key
+fi
+
+echo "== the menu's Settings row opens every setting, and typing finds one (#3130) =="
+if need_tmux "the settings screen"; then :; else
+SST="cockpit-sst-$$"; SSO="cockpit-sso-$$"; SOCKS="$SOCKS $SST $SSO"; SSD=$(cd -P "$(mktmpd)" && pwd); mkdir -p "$SSD/state"
+sst() { "$TMUX_REAL" -L "$SST" "$@"; }
+sso() { "$TMUX_REAL" -L "$SSO" "$@"; }
+HOME="$SSD" XDG_STATE_HOME="$SSD/state" COCKPIT_NO_AUTOSTART=1 \
+    fresh_server -L "$SST" -f /dev/null -- -d -s s -x 100 -y 34 -c "$SSD" 'exec sleep 300'
+sst set -g @cockpit_warn_5h 20 \; set -g @cockpit_panel_mode tablet
+sst run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+attach_client "$SSO" 100 34 "$SST" s
+sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
+sso send-keys s; until_cap "$SSO" s '*▸ Changed by you 2*▸ Only to look at 38*'
+sso send-keys Down Down; until_cap "$SSO" s '*▎*▸ Keys 12*'
+sso send-keys Enter; until_cap "$SSO" s '*▾ Keys 12*Menu *'
+sso send-keys Enter; until_cap "$SSO" s '*▸ Keys 12*'
+sso send-keys 5h; until_cap "$SSO" s '*of 106*'
+is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
+    ss_c=$(sso capture-pane -p)
+    grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
+    grep -c 'Option: @cockpit_warn_5h' <<<"$ss_c"; grep -c 'Allowed: a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
+end_block "$SSD" -L "$SST" -L "$SSO"
+unset SST SSO SSD ss_c; unset -f sst sso
 fi
 
 echo "== a claude names its own pane (#3064) =="
