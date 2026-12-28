@@ -21,6 +21,8 @@ pub enum About {
     DeleteTemplate(Id, String),
     /// Esc leaves a changed template form (#2922).
     FormLeave,
+    /// The button takes back a change with something typed in it (#3164).
+    TakeBack,
     /// `^S` saves a template with no places, and `a` adds one (#3109).
     FormStatic,
     /// `^S` saves a template with a secret in it.
@@ -41,6 +43,7 @@ impl About {
             About::DeleteTemplate(..) if enter => k.code == KeyCode::Enter,
             About::Delete(_) | About::DeleteTemplate(..) => is('x') && ctrl,
             About::FormLeave => k.code == KeyCode::Esc,
+            About::TakeBack => k.code == KeyCode::Enter,
             About::FormStatic | About::FormSecret if enter => k.code == KeyCode::Enter,
             About::FormStatic | About::FormSecret | About::FormReplace(_) => is('s') && ctrl,
         }

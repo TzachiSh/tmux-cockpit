@@ -348,7 +348,7 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - `↑` and `↓` pick a change, and `space` takes it back or puts it in again. No new call is made.
 - `Enter` on a picked change, or a second tap, opens it. A place has a name, a question and
   "Starts with", its first answer. For new wording you type the words, and with none your old
-  ones go. "Keep" puts it in the text. `Esc` asks before it drops what you typed.
+  ones go. "Keep" puts it in the text. `Esc` and "Take back" ask before they drop what you typed.
 - A change that does not fit your text is left out, and the screen says which and why. So is a
   place that goes on past the end of a sentence or a line, as a rule could go with it.
 - "Try again" is one more paid call, and its changes replace those on screen, corrected ones too.
@@ -1376,9 +1376,9 @@ finds it. When it cannot, the text goes to a tmux buffer.
 It is version 4 of the panel's state file: a `cockpit-panel-state 4` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
-`busy_back` and `run`. Five more
+`busy_back` and `run`. Six more
 keys are there only when they say something: `asked`, when a write or a fix has had
-the draft back; `form`, the template form, when the view is one; `reuse`, a text's
+the draft back; `kept`, when the History has the text of the run; `form`, the template form, when the view is one; `reuse`, a text's
 changes with Claude's reply, each as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its

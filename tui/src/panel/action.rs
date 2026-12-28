@@ -267,6 +267,8 @@ pub struct Hidden {
     pub explore: bool,
     /// A write or a fix has had the draft back (#2900), so a panel leaving keeps it no more.
     pub asked: bool,
+    /// The history has the text of the run.
+    pub kept: bool,
     pub run: Option<Run>,
     pub before: Option<Before>,
     /// The template being made, which [`View::Form`] shows (#2970).
@@ -320,6 +322,9 @@ fn hide_json(a: &App, view: &View, (run, before): (Option<&Run>, Option<&Before>
     // #2900: written only when true, so a draft no write or fix has had back has no key
     if a.draft_is_asked() {
         j["asked"] = json!(true);
+    }
+    if a.kept && run.is_some() {
+        j["kept"] = json!(true);
     }
     // the answer a draft was made from, which Esc goes back to
     if let (View::Compose, Some(b)) = (view, &a.compose_back) {
@@ -1062,6 +1067,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
     let explore = o.opt_flag("explore")?;
     // #2900: a write or a fix has had this draft back; the writer leaves the key out when not
     let asked = o.opt_flag("asked")?;
+    let kept = o.opt_flag("kept")?;
     let view = view_in(o.take("view")?, false)?;
     let busy_back = match o.take("busy_back")? {
         Value::Null => None,
@@ -1152,6 +1158,7 @@ pub fn read_hidden(path: &Path, pane: &str, now: u64) -> Result<Hidden, String> 
         picked,
         explore,
         asked,
+        kept,
         run,
         before,
         form,

@@ -623,7 +623,7 @@ pub struct App {
     /// The entry of a text just written or filled in, until [`App::keep_written`] writes it.
     written: Option<serde_json::Value>,
     /// The history has what the run wrote last.
-    kept: bool,
+    pub kept: bool,
     /// A panel on a real pane, set by main after [`App::new`] (#1354): it reads its
     /// pane again before each call, off the UI thread. A fixture's is false.
     pub live: bool,
@@ -908,6 +908,7 @@ impl App {
                 (r.model, r.why) = (model, why);
             }
         }
+        self.kept = h.kept;
         self.draft_asked = if h.asked { self.draft.clone() } else { String::new() };
         // the pane may run ssh by now: its folder is then the client's, never read
         self.explore = h.explore && self.explore_dir().is_ok();
@@ -1476,6 +1477,7 @@ impl App {
             About::FormLeave if self.view == View::Fill => self.leave_fill(),
             About::FormLeave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
             About::FormLeave if self.view == View::Change => self.back_to_changes(),
+            About::TakeBack => self.close_change(false),
             About::FormStatic | About::FormSecret if self.view == View::Name => self.save_named(Some(&about)),
             About::FormLeave => self.form_did(Act::Leave(None)),
             About::FormStatic | About::FormSecret | About::FormReplace(_) => {
@@ -2301,6 +2303,16 @@ impl App {
         }
     }
 
+    /// Closes the open change as its boxes have it, or taken back.
+    fn close_change(&mut self, keep: bool) {
+        let Some(r) = &mut self.reuse else { return };
+        let sel = r.one.as_ref().map_or(0, |(i, _)| *i);
+        match r.close(keep) {
+            Ok(()) => self.view = View::Reuse { sel, scroll: None },
+            Err(why) => self.say(Level::Warn, why),
+        }
+    }
+
     /// Back to the changes, on the one that was open.
     fn back_to_changes(&mut self) {
         let one = self.reuse.as_mut().and_then(|r| r.one.take());
@@ -2934,14 +2946,15 @@ impl App {
                     self.say(Level::Info, "this was left out, so there is nothing to correct");
                 }
             }
-            Do::Keep | Do::Drop => {
-                let Some(r) = &mut self.reuse else { return };
-                let sel = r.one.as_ref().map_or(0, |(i, _)| *i);
-                match r.close(act == Do::Keep) {
-                    Ok(()) => self.view = View::Reuse { sel, scroll: None },
-                    Err(why) => self.say(Level::Warn, why),
-                }
+            Do::Drop if self.boxes().is_some_and(Boxes::touched) => {
+                let how = if self.tablet {
+                    "tap that button again, or Enter, to drop it, anything else stays"
+                } else {
+                    "Enter again drops it, any other key stays"
+                };
+                self.ask_first(About::TakeBack, format!("what you typed is not kept yet: {how}"));
             }
+            Do::Keep | Do::Drop => self.close_change(act == Do::Keep),
             Do::Name => self.view = View::Name,
             Do::Save => self.save_named(None),
             Do::Both | Do::Over => {

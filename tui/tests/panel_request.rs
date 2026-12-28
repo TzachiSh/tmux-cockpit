@@ -403,6 +403,12 @@ fn a_text_is_made_reusable_with_its_secrets_hidden() {
     press(&mut b, &[KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
     write(&mut b, " x");
     let mut b = again(&b);
+    press(&mut b, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    assert!(
+        b.view == View::Change && b.again().is_some(),
+        "Take back drops no typed word unasked"
+    );
+    press(&mut b, &[KeyCode::Char('n'), KeyCode::Tab]);
     assert!(b.view == View::Change && work(&b).unwrap().text().contains("Place: check command x"));
     press(&mut b, &[KeyCode::Backspace, KeyCode::Char('2'), KeyCode::Enter]);
     let kept = kept.replace("check command", "check command 2");
