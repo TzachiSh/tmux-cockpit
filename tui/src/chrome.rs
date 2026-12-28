@@ -11,9 +11,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
-/// The way out and the way to the help: never dropped while anything else can be.
+/// The way out, the way to the help, and what Enter and the arrows do on a row of buttons: never dropped while
+/// anything else can be.
 fn kept(k: &str) -> bool {
-    k.starts_with("esc") || matches!(k, "?" | "F1" | "q")
+    k.starts_with("esc") || matches!(k, "?" | "F1" | "q" | "Enter" | "←→" | "left/right")
 }
 
 /// Drawn as ` k v` hints `gap` apart with a space at each end.
@@ -23,13 +24,13 @@ fn width(ps: &[(String, String)], gap: usize) -> usize {
 }
 
 /// The hints that fit `w`, whole, lowest priority (rightmost) dropped first:
-/// half a hint is unreadable. The help key goes before the way out.
+/// half a hint is unreadable. The help key goes before those of a row of buttons.
 pub fn fit(mut ps: Vec<(String, String)>, w: usize, gap: usize) -> Vec<(String, String)> {
     while width(&ps, gap) > w {
         let Some(i) = ps
             .iter()
             .rposition(|(k, _)| !kept(k))
-            .or_else(|| ps.iter().position(|(k, _)| !k.starts_with("esc") && k != "q"))
+            .or_else(|| ps.iter().rposition(|(k, _)| !k.starts_with("esc") && k != "q"))
         else {
             break;
         };

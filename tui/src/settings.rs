@@ -12,6 +12,7 @@ use std::fmt::{self, Display};
 use std::path::{Path, PathBuf};
 
 mod saved;
+mod screen;
 
 /// When a changed value counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +65,8 @@ pub struct Setting {
     pub default: &'static str,
     pub when: When,
     pub change: Change,
+    /// What a bare number counts, or empty.
+    pub unit: &'static str,
 }
 
 const KEYS: &str = "Keys";
@@ -71,7 +74,7 @@ const LOOK: &str = "Bar and look";
 const WINDOWS: &str = "Popups and files";
 const PANEL: &str = "Panel";
 const ACCOUNTS: &str = "Accounts";
-const LAYOUTS: &str = "Layout saves";
+const LAYOUTS: &str = "Saved layouts";
 const BACKGROUND: &str = "Hooks and background";
 const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
@@ -125,12 +128,26 @@ const fn row(
         default,
         when,
         change: Change::Free,
+        unit: "",
     }
 }
 
 impl Setting {
     const fn of(self, group: &'static str) -> Setting {
         Setting { group, ..self }
+    }
+
+    const fn unit(self, unit: &'static str) -> Setting {
+        Setting { unit, ..self }
+    }
+
+    /// `v` as it is shown.
+    fn shown(&self, v: &str) -> String {
+        match (self.unit, crate::data::agents::all_digits(v)) {
+            ("", _) | (_, false) => or_unset(v),
+            ("%", true) => format!("{v}%"),
+            (unit, true) => format!("{v} {unit}"),
+        }
     }
 
     const fn change(self, change: Change) -> Setting {
@@ -160,8 +177,8 @@ pub const ALL: [Setting; 70] = [
     row("@cockpit_glyphs", "Icons on the screens", "The signs and borders of the board, the panel and the popups.", Allowed::Words(&["unicode", "ascii", "nerd"]), "unicode", SCREEN).of(LOOK),
     row("@cockpit_agents", "Agents", "The commands that count as an agent.", Allowed::Rule("^(a|b|c)$, each a command's name", agents, "cockpit's own list counts"), "^(claude|codex|aider|cursor|opencode|gemini|crush)$", When::Reload).of(LOOK),
 
-    row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board has a width of its own.", SIZE, "70%", OPEN).of(WINDOWS),
-    row("@cockpit_popup_height", "Popup height", "How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most.", SIZE, "70%", OPEN).of(WINDOWS),
+    row("@cockpit_popup_width", "Popup width", "How wide a popup is. The sessions, layouts and accounts fit their size to the screen, and this is their most. The board and the settings screen have a width of their own.", SIZE, "70%", OPEN).of(WINDOWS).unit("columns"),
+    row("@cockpit_popup_height", "Popup height", "How high a popup is. The sessions, layouts and accounts fit their size to the rows, and this is their most. The settings screen has a height of its own.", SIZE, "70%", OPEN).of(WINDOWS).unit("rows"),
     row("@cockpit_board_window", "Board in a window", "Opens the board of the board key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
     row("@cockpit_board_return", "Back to the board", "Brings the board back after an action that left it. Off, only a refused action does.", ON_OFF, "on", When::Next("action")).of(WINDOWS),
     row("@cockpit_review_window", "Board, second key, in a window", "Opens the board of the second key in a window, not in a popup.", ON_OFF, "off", When::Reload).of(WINDOWS),
@@ -171,19 +188,19 @@ pub const ALL: [Setting; 70] = [
     row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::Rule("auto, pc or tablet", |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more. With low, an explanation reads no files.", Allowed::Rule("low, medium, high, xhigh or max", |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
     row("@cockpit_panel_model", "Panel model", "The model the panel starts on. ^N in the panel picks another. Auto is haiku or sonnet, by the kind of call.", Allowed::Rule("auto, haiku, sonnet or opus", |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
-    row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and the values of a template have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL),
-    row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and the values of a template have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
+    row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::Rule("key or auto", |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
     row("@cockpit_pool", "Accounts to switch to", "The accounts a switch may use, the first one first. Unset, no pane is switched.", Allowed::Accounts, "", When::Next("switch")).of(ACCOUNTS),
-    row("@cockpit_warn_5h", "Warn at, 5 hours", "The board and the accounts warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("opening of the board or the accounts")).of(ACCOUNTS),
-    row("@cockpit_warn_7d", "Warn at, week", "The board and the accounts warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("opening of the board or the accounts")).of(ACCOUNTS),
+    row("@cockpit_warn_5h", "Warn at, 5 hours", "The board and the accounts warn when this percent of the 5-hour limit is left, or less.", SHARE, "10", When::Next("opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
+    row("@cockpit_warn_7d", "Warn at, week", "The board and the accounts warn when this percent of the weekly limit is left, or less.", SHARE, "3", When::Next("opening of the board or the accounts")).of(ACCOUNTS).unit("%"),
 
-    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", When::Next("check of the poller")).of(LAYOUTS),
-    row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS),
+    row("@cockpit_layout_interval", "Save every", "The minutes between two timed saves of the layout.", Allowed::Rule("1 to 999999, or off", |v| crate::layout::every(v).is_ok(), "no timed save runs"), "15", When::Next("check of the poller")).of(LAYOUTS).unit("minutes"),
+    row("@cockpit_layout_keep", "Saves kept", "How many of the newest layout saves stay. Of the older ones, one an hour for a day and one a day for a week stay too. A lower number deletes the others.", Allowed::Rule("a whole number from 1", kept, "no layout is saved"), "50", When::Next("save")).of(LAYOUTS).unit("saves"),
 
-    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", When::Next("check of the poller")).of(BACKGROUND),
-    row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND),
+    row("@cockpit_bg_poll", "Background check", "The seconds between two looks at background agents. Off also stops the timed layout saves. After off, a number counts once a pane closes or at a reload.", Allowed::Rule("a whole number from 1, or off", |v| crate::poll::every(v).is_some(), ""), "10", When::Next("check of the poller")).of(BACKGROUND).unit("seconds"),
+    row("@cockpit_rewake_cap", "Goal turns", "How many times in a row the end of a turn may send Claude on, as an active goal does. 0 is no limit. It needs the review hook.", Allowed::Rule("a whole number of up to 9 digits", |v| crate::hook::plugins::review_gate::count(v).is_some(), ""), "10", When::Next("end of a turn")).of(BACKGROUND).unit("turns"),
     row("@cockpit_trace", "Hook trace", "Which hook calls leave a line in the trace. Errors is only the calls that went wrong.", Allowed::Rule("on, off or errors", |v| crate::hook::trace::named(v).is_ok(), NO_HOOK), "errors", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_pane-state", "Hook: state", "Writes what each agent does. Off, each pane keeps the state it has.", SWITCH, "on", HOOK).of(BACKGROUND),
     row("@cockpit_plugin_session", "Hook: session", "Keeps each pane's session, folder and transcript, and gives Claude cockpit's note at a start.", SWITCH, "on", HOOK).of(BACKGROUND),
@@ -459,71 +476,124 @@ fn asked() -> Vec<&'static str> {
     SHOWN.iter().filter_map(of).chain(PLACES).collect()
 }
 
-/// [`SHOWN`] as `cockpit-tui settings` prints it below the table, `passed` tmux's answer for each of [`asked`].
-fn shown(passed: &[String]) -> String {
-    let mut out = String::new();
-    let mut head = "";
+const ENVIRONMENT: Group = (
+    "Environment",
+    ", as tmux passes it on. `tmux set-environment -g NAME value` sets one. Only shown on a screen.",
+);
+const FILES: Group = ("Files", ". Only shown on a screen, and never what is in them.");
+const FIXED: Group = ("Fixed limits", ", with no setting");
+/// A group's heading, and what the text says after it.
+type Group = (&'static str, &'static str);
+
+/// One row of the text and of the screen, its values [`safe`].
+struct Entry {
+    group: Group,
+    name: &'static str,
+    /// Empty for what is no setting.
+    option: &'static str,
+    now: String,
+    changed: bool,
+    /// Where the value comes from, and the default when the value is another. It can be empty.
+    was: String,
+    about: &'static str,
+    /// The allowed values, and when a change counts.
+    rule: String,
+}
+
+fn or_unset(v: &str) -> String {
+    if v.is_empty() { "unset".to_string() } else { safe(v) }
+}
+
+fn setting(s: &Setting, now: &str, marks: &saved::Marks) -> Entry {
+    let changed = !now.is_empty() && now != s.default;
+    let from = saved::source(s, now, marks);
+    let mut was = vec![from.said()];
+    if changed {
+        was.push(format!("default {}", s.shown(s.default)));
+    }
+    was.retain(|w| !w.is_empty());
+    let change = match s.change {
+        Change::Free => "",
+        Change::AfterShowing => " A screen changes it only after it showed the whole command.",
+        Change::Never => " Only shown on a screen.",
+    };
+    Entry {
+        group: (s.group, ""),
+        name: s.name,
+        option: s.option,
+        now: s.shown(if changed { now } else { s.default }),
+        changed,
+        was: was.join(", "),
+        about: s.about,
+        rule: format!("Allowed: {}. A change counts {}.{change}", s.allowed, s.when),
+    }
+}
+
+/// `passed` holds tmux's answer for each of [`asked`].
+fn shown(passed: &[String]) -> Vec<Entry> {
     let env = Env(asked().into_iter().zip(passed.iter().cloned()).collect());
     let mut passed = passed.iter().map(|v| safe(v));
-    for s in SHOWN {
-        let (group, mark, value) = match s.kind {
-            Kind::Environment(unset) => {
-                let v = passed.next().unwrap_or_default();
-                let group = "Environment, as tmux passes it on. `tmux set-environment -g NAME value` sets one. Only shown on a screen.";
-                match v.is_empty() {
-                    true => (group, " ", format!("unset or empty ({unset})")),
-                    false => (group, "*", v),
-                }
+    let of = |s: &Shown| {
+        let (group, changed, now, default) = match s.kind {
+            Kind::Environment(unset) => match passed.next().unwrap_or_default() {
+                v if v.is_empty() => (ENVIRONMENT, false, "unset or empty".to_string(), unset),
+                v => (ENVIRONMENT, true, v, unset),
+            },
+            Kind::Loaded(_) => {
+                let v = passed.next().filter(|v| !v.is_empty());
+                (FILES, false, v.unwrap_or_else(|| "none".into()), "")
             }
-            Kind::Loaded(_) => (FILES, " ", passed.next().filter(|v| !v.is_empty()).unwrap_or_else(|| "none".into())),
-            Kind::File(path) => (FILES, " ", path(&env).map_or_else(|| "no home folder".into(), |p| there(&p))),
-            Kind::Fixed(value) => ("Fixed limits, with no setting", " ", value()),
+            Kind::File(path) => (FILES, false, path(&env).map_or_else(|| "no home folder".into(), |p| there(&p)), ""),
+            Kind::Fixed(value) => (FIXED, false, value(), ""),
         };
-        if group != head {
-            out.push_str(&format!("\n{group}\n"));
-            head = group;
+        Entry {
+            group,
+            name: s.name,
+            option: "",
+            now,
+            changed,
+            was: match (default, changed) {
+                ("", _) => String::new(),
+                (unset, true) => format!("unset, it is {unset}"),
+                (unset, false) => unset.into(),
+            },
+            about: s.about,
+            rule: String::new(),
         }
-        out.push_str(&format!("{mark} {}: {value}\n    {}\n", s.name, s.about));
-    }
-    out
+    };
+    SHOWN.iter().map(of).collect()
 }
-const FILES: &str = "Files. Only shown on a screen, and never what is in them.";
 
-/// The table as `cockpit-tui settings` prints it, `now` each setting's value as tmux has it, in the order of
-/// [`ALL`], empty when unset. A `*` marks a value that is not the default. A value is the user's text, so it is
-/// drawn as [`safe`] leaves it.
-fn text(now: &[String], marks: &saved::Marks) -> String {
+/// Every row as it is now: the settings, then what is only shown.
+fn entries() -> Result<Vec<Entry>, String> {
+    let mut options = ALL.map(|s| s.option).to_vec();
+    options.push(saved::MARK);
+    // the error names each option asked for, and that is every one
+    let now = crate::data::global_options(&options).map_err(|why| why.replace(&options.join(", "), "settings"))?;
+    let marks = saved::marks(&now[ALL.len()]);
+    let mut all: Vec<Entry> = ALL.iter().zip(&now).map(|(s, now)| setting(s, now, &marks)).collect();
+    all.extend(shown(&crate::data::passed_on(&asked())?));
+    Ok(all)
+}
+
+fn text(all: &[Entry]) -> String {
     let mut out = String::new();
     let mut group = "";
-    for (s, now) in ALL.iter().zip(now) {
-        if s.group != group {
+    for e in all {
+        if e.group.0 != group {
             let gap = if group.is_empty() { "" } else { "\n" };
-            out.push_str(&format!("{gap}{}\n", s.group));
-            group = s.group;
+            out.push_str(&format!("{gap}{}{}\n", e.group.0, e.group.1));
+            group = e.group.0;
         }
-        let or_unset = |v: &str| if v.is_empty() { "unset".to_string() } else { safe(v) };
-        let changed = !now.is_empty() && now != s.default;
-        let mut was = vec![saved::source(s, now, marks)];
-        if changed {
-            was.push(format!("default {}", or_unset(s.default)));
-        }
-        was.retain(|w| !w.is_empty());
-        let was = if was.is_empty() {
+        let mark = if e.changed { "*" } else { " " };
+        let was = if e.was.is_empty() { String::new() } else { format!(" ({})", e.was) };
+        let option = if e.option.is_empty() {
             String::new()
         } else {
-            format!(" ({})", was.join(", "))
+            format!("    {}\n", e.option)
         };
-        let mark = if changed { "*" } else { " " };
-        let value = or_unset(if changed { now } else { s.default });
-        let change = match s.change {
-            Change::Free => "",
-            Change::AfterShowing => " A screen changes it only after it showed the whole command.",
-            Change::Never => " Only shown on a screen.",
-        };
-        out.push_str(&format!(
-            "{mark} {}: {value}{was}\n    {}\n    {} Allowed: {}. A change counts {}.{change}\n",
-            s.name, s.option, s.about, s.allowed, s.when
-        ));
+        let rule = if e.rule.is_empty() { String::new() } else { format!(" {}", e.rule) };
+        out.push_str(&format!("{mark} {}: {}{was}\n{option}    {}{rule}\n", e.name, e.now, e.about));
     }
     out
 }
@@ -649,19 +719,26 @@ fn refused_key(option: &str, v: &str) -> bool {
     ALL.iter().any(|s| s.option == option && refused(s, v).is_some())
 }
 
-/// The settings on a key that one before them has, with `now` the value of each option, and what is wrong.
+/// The settings on a key that another one has, with `now` the value of each option, and what is wrong.
 fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<(&'static str, String)> {
-    let mut keys: Vec<(&str, String)> = Vec::new();
+    let mut keys: Vec<(&str, String, bool)> = Vec::new();
     let mut found = Vec::new();
     for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
         let k = key_of(s, now(s.option));
         if k == "off" {
             continue;
         }
-        if let Some((other, _)) = keys.iter().find(|(_, held)| *held == k) {
-            found.push((s.option, format!("is on {k:?}, as {other} is, so only one of them works")));
+        let changed = k != s.default;
+        if let Some((other, _, theirs)) = keys.iter().find(|(_, held, _)| *held == k) {
+            // the changed one is named, and the later one when both are
+            let (this, other) = if changed || !theirs {
+                (s.option, *other)
+            } else {
+                (*other, s.option)
+            };
+            found.push((this, format!("is on {k:?}, as {other} is, so only one of them works")));
         }
-        keys.push((s.option, k));
+        keys.push((s.option, k, changed));
     }
     found
 }
@@ -747,20 +824,14 @@ fn check() -> Result<String, String> {
     Ok(wrong(&set).into_iter().map(line).collect())
 }
 
-/// `cockpit-tui settings`: 0 with the table on stdout. `settings check`: 0 with a line for each wrong value, two
+/// `cockpit-tui settings`: 0 with the table on stdout. `settings screen` draws it. `settings check`: 0 with a line for each wrong value, two
 /// keys on one letter and an option that no setting has, and none when all is right. 1 with tmux's words on stderr
 /// when it did not give the values, 2 for another argument.
 pub fn main(args: &[String]) -> i32 {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = match words[..] {
-        [] => {
-            let mut options = ALL.map(|s| s.option).to_vec();
-            options.push(saved::MARK);
-            // the error names each option asked for, and that is every one
-            crate::data::global_options(&options)
-                .map_err(|why| why.replace(&options.join(", "), "settings"))
-                .and_then(|now| Ok(text(&now, &saved::marks(&now[ALL.len()])) + &shown(&crate::data::passed_on(&asked())?)))
-        }
+        [] => entries().map(|all| text(&all)),
+        ["screen"] => return screen::main(),
         ["check"] => check(),
         ["load"] => saved::load(),
         ["set", option, value] | ["set", "--shown", option, value] => match saved::set(option, value, words.len() == 4) {
@@ -775,7 +846,7 @@ pub fn main(args: &[String]) -> i32 {
         ["reset", ..] => saved::reset(&args[1..]),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: settings takes no argument, check, load, set [--shown] <option> <value> or reset [<option>...]",
+                "cockpit-tui: settings takes no argument, screen, check, load, set [--shown] <option> <value> or reset [<option>...]",
             );
             return 2;
         }

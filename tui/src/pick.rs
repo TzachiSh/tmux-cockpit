@@ -64,6 +64,10 @@ pub struct Pick {
     pub top: usize,
     pub help: Option<usize>,
     pub prompt: String,
+    /// What ends the prompt, before the query.
+    pub mark: &'static str,
+    /// Shown in place of the count of the rows, for a caller with rows that are nothing to find.
+    pub count: Option<String>,
     /// One row for each of its lines, each cut to the width.
     pub header: String,
     pub preview: Option<String>,
@@ -79,6 +83,8 @@ pub struct Pick {
     /// Whether printable keys type a filter. A picker whose letters are commands sets it off: its
     /// prompt row then draws no cursor, and letters, ⌫ and ^U reach no query.
     pub filter: bool,
+    /// Rows between the list and the footer that the caller draws in, [`Geo::below`].
+    pub below: u16,
 }
 
 /// Characters that reorder what is drawn: the direction marks and the bidi
@@ -234,15 +240,17 @@ pub struct Geo {
     pub header: Rect,
     pub list: Rect,
     pub preview: Option<Rect>,
+    pub below: Rect,
     pub footer: Rect,
 }
 
 pub fn geo(area: Rect, p: &Pick) -> Geo {
     let hh = p.header.lines().count() as u16;
-    let [prompt, header, body, footer] = Layout::vertical([
+    let [prompt, header, body, below, footer] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(hh),
         Constraint::Min(0),
+        Constraint::Length(p.below),
         Constraint::Length(1),
     ])
     .areas(area);
@@ -253,6 +261,7 @@ pub fn geo(area: Rect, p: &Pick) -> Geo {
             header,
             list,
             preview: Some(pv),
+            below,
             footer,
         };
     }
@@ -261,6 +270,7 @@ pub fn geo(area: Rect, p: &Pick) -> Geo {
         header,
         list: body,
         preview: None,
+        below,
         footer,
     }
 }
@@ -276,6 +286,8 @@ impl Pick {
             top: 0,
             help: None,
             prompt: clean(&o.prompt),
+            mark: ">",
+            count: None,
             header: clean(&o.header.replace('\n', " ")),
             preview: preview_text.map(|t| clean_lines(&t)),
             copy: o.copy,
@@ -283,6 +295,7 @@ impl Pick {
             entry: None,
             list_pct: 40,
             filter: true,
+            below: 0,
         }
     }
 
@@ -588,7 +601,9 @@ fn pad(r: Rect) -> Rect {
 
 fn prompt_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     let (accent, value) = (Style::new().fg(th.accent), Style::new().fg(th.value));
-    let count = if p.shown.is_empty() {
+    let count = if let Some(count) = &p.count {
+        count.clone()
+    } else if p.shown.is_empty() {
         "0/0".to_string()
     } else if p.query.is_empty() {
         format!("{}/{}", p.sel + 1, p.shown.len())
@@ -600,7 +615,7 @@ fn prompt_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     let room = (left.width as usize).saturating_sub(prompt.width() + 4);
     let mut spans = vec![Span::raw(" ")];
     if p.filter {
-        spans.extend([Span::styled(format!("{prompt}>"), accent), Span::raw(" ")]);
+        spans.extend([Span::styled(format!("{prompt}{}", p.mark), accent), Span::raw(" ")]);
         spans.push(Span::styled(th.g.trunc_left(p.entry.as_deref().unwrap_or(&p.query), room), value));
         spans.push(Span::styled(th.g.cursor, accent));
     } else {
