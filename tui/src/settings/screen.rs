@@ -217,7 +217,7 @@ impl Screen {
             .find(|e| e.option == saved::POLL)
             .and_then(|e| e.raw.as_deref())
             .unwrap_or("");
-        saved::counts(s, Some("at once"), poll, poll)
+        saved::counts(s, Some("at once"), poll)
     }
 
     fn buttons(&self) -> Vec<Button<Act>> {
