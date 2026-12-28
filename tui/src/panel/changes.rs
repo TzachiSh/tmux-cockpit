@@ -778,17 +778,13 @@ fn touched(out: &str) -> (Vec<String>, usize) {
 
 /// The branch the CI call asks about, by gitsafe's one reading of [`gitsafe::BRANCH`]: `None`
 /// on a detached HEAD, and the note saying why when the read failed or ran past the budget
-/// (#2605). [`Ran`] keeps no stderr, so a failure is its exit code alone.
+/// (#2605).
 fn ci_branch(r: Ran) -> Result<Option<String>, Note> {
-    let said = match r {
-        Ran::Ok(s) => Ok(s),
-        Ran::Failed(code) => Err((code, String::new())),
-        Ran::TimedOut => return Err(Note::BranchTimedOut),
-    };
-    match gitsafe::branch_said(said) {
-        Ok(OnBranch::Named(b)) => Ok(Some(b)),
-        Ok(OnBranch::Detached) => Ok(None),
-        Err(_) => Err(Note::BranchFailed),
+    match capture::on_branch(r) {
+        Ran::Ok(OnBranch::Named(b)) => Ok(Some(b)),
+        Ran::Ok(OnBranch::Detached) => Ok(None),
+        Ran::Failed(_) => Err(Note::BranchFailed),
+        Ran::TimedOut => Err(Note::BranchTimedOut),
     }
 }
 

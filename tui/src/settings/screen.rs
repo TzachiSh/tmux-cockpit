@@ -514,6 +514,8 @@ impl Screen {
     /// Gives the lines below the list their room, and keeps the selection on the screen.
     fn fit(&mut self, th: &Theme, area: Rect) {
         let list = under_title(area);
+        // off a heading, so that the lines measured are those of a setting
+        self.pick.clamp(list);
         let w = usize::from(area.width).saturating_sub(2);
         let feet = buttons::draw(th, &self.buttons(), self.lit, w, FEET).0.len();
         if let View::Command(text) = &self.view {
