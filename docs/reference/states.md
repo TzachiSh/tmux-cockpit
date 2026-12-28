@@ -269,8 +269,8 @@ none. One that is there stays, and the run says so. Only `scripts/agent-context`
 writes the usage reading and the title, so a status line of your own writes them only if it runs
 that script. `install.sh --hooks --wrap-statusline` makes it do so: `agent-context --pass` runs
 first and hands the payload on to your command's stdin (#2115, [install.md](../install.md)).
-`install.sh --check` warns on a folder with no `statusLine` or with one of your own that is not
-wrapped, and `--hooks --remove` takes cockpit's out again, or the wrap (#1813). Once wired,
+`install.sh --check` warns on a folder with no `statusLine`, and its row is a skip, no fault, for
+one of your own that is not wrapped. `--hooks --remove` takes cockpit's out again, or the wrap (#1813). Once wired,
 both example configs show a `◔NN%` warning on a window's tab once its active
 pane crosses 80% fill, ahead of the compaction that would otherwise land
 unannounced.

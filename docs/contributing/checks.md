@@ -281,4 +281,4 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, and a broken file changes nothing (#3129)` | tests/run.sh |
 | settings | `the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137)` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
-| install (merge, a foreign hook kept, a killed write, a dangling link, a race) | `install.sh --hooks merges additively` | tests/run.sh |
+| install (merge, a foreign hook kept, a killed write, a dangling link, a race, one part alone) | `install.sh --hooks merges additively` | tests/run.sh |

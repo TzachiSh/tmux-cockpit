@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tui-fetch — put the required cockpit-tui binary in the plugin's own bin/.
 #
-#   scripts/tui-fetch [--required] [--version <tag>]   --required: exit 1 if none works
+#   scripts/tui-fetch [--required] [--version <tag>] [--dry-run]
+#   --required: exit 1 if none works. --dry-run: say what a run would get, and get nothing
 # Run by install.sh, by hand, or with @cockpit_tui_fetch on in the background of
 # every config load (start, prefix R, prefix U), which a dead network must not stall.
 # Env: COCKPIT_TUI_RELEASES (release host, curl only), COCKPIT_TUI_REPO (for gh),
@@ -42,13 +43,14 @@ auth_path() {
     then printf 'via gh'; else printf 'unauthenticated'; fi
 }
 
-USAGE="usage: tui-fetch [--required] [--version <tag>]"
-TAG='' REQUIRED=0
+USAGE="usage: tui-fetch [--required] [--version <tag>] [--dry-run]"
+TAG='' REQUIRED=0 DRY=0
 while [ $# -gt 0 ]; do
     case $1 in
         --version)  TAG=${2:-}; [ -n "$TAG" ] || { say "$USAGE" >&2; exit 2; }; shift ;;
         --required) REQUIRED=1 ;;
-        -h|--help)  sed -n '2,4p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        --dry-run)  DRY=1 ;;
+        -h|--help)  sed -n '2,5p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *)          say "$USAGE" >&2; exit 2 ;;
     esac
     shift
@@ -235,6 +237,10 @@ fi
 if [ -n "${COCKPIT_TUI_OFFLINE:-}" ]; then
     say "skip: COCKPIT_TUI_OFFLINE is set, nothing fetched or built"
     finish offline
+fi
+if [ "$DRY" -eq 1 ]; then
+    say "dry-run: would download $TAG from GitHub, or build cockpit-tui from $DIR/tui when no release runs here"
+    exit 0
 fi
 mkdir -p "$BIN" || exit 1
 VIA=$(auth_path)
