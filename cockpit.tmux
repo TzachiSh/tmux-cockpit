@@ -519,7 +519,7 @@ case "$pmode" in
     *) dmsg "tmux-cockpit: @cockpit_panel_mode is [$pmode]; use auto, pc or tablet (auto for now)"
        pmode=auto ;;
 esac
-# The menu's Settings… row (#3130). It takes 90% of the client, so 80 columns hold a row's four texts.
+# The menu's Settings… row (#3130). It takes 90% of the client, so 80x24 holds each closed group.
 tmux bind-key -T cockpit s run-shell -b "$Q_KEYPOP '#{client_name}' '#{E:@cockpit_at}' '#{client_width}' \
 '#{client_height}' 90% 90% ' settings ' $(fesc "$(shq "$DIR/scripts/cockpit-settings")") COCKPIT_PANEL_MODE=${pmode:-auto}"
 if [ -n "$pk" ]; then

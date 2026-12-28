@@ -74,7 +74,7 @@ const LOOK: &str = "Bar and look";
 const WINDOWS: &str = "Popups and files";
 const PANEL: &str = "Panel";
 const ACCOUNTS: &str = "Accounts";
-const LAYOUTS: &str = "Layout saves";
+const LAYOUTS: &str = "Saved layouts";
 const BACKGROUND: &str = "Hooks and background";
 const DOWNLOAD: &str = "Download";
 const COLOURS: &str = "Colours";
@@ -489,12 +489,8 @@ struct Entry {
     /// Empty for what is no setting.
     option: &'static str,
     now: String,
-    /// Empty for what has none.
-    default: String,
     changed: bool,
-    /// Where the value comes from, for a column.
-    from: &'static str,
-    /// The same in full, and the default when the value is another. It can be empty.
+    /// Where the value comes from, and the default when the value is another. It can be empty.
     was: String,
     about: &'static str,
     /// The allowed values, and when a change counts.
@@ -523,9 +519,7 @@ fn setting(s: &Setting, now: &str, marks: &saved::Marks) -> Entry {
         name: s.name,
         option: s.option,
         now: s.shown(if changed { now } else { s.default }),
-        default: s.shown(s.default),
         changed,
-        from: from.short(),
         was: was.join(", "),
         about: s.about,
         rule: format!("Allowed: {}. A change counts {}.{change}", s.allowed, s.when),
@@ -537,32 +531,24 @@ fn shown(passed: &[String]) -> Vec<Entry> {
     let env = Env(asked().into_iter().zip(passed.iter().cloned()).collect());
     let mut passed = passed.iter().map(|v| safe(v));
     let of = |s: &Shown| {
-        let (group, changed, from, now, default) = match s.kind {
+        let (group, changed, now, default) = match s.kind {
             Kind::Environment(unset) => match passed.next().unwrap_or_default() {
-                v if v.is_empty() => (ENVIRONMENT, false, "default", "unset or empty".to_string(), unset),
-                v => (ENVIRONMENT, true, "environment", v, unset),
+                v if v.is_empty() => (ENVIRONMENT, false, "unset or empty".to_string(), unset),
+                v => (ENVIRONMENT, true, v, unset),
             },
             Kind::Loaded(_) => {
                 let v = passed.next().filter(|v| !v.is_empty());
-                (FILES, false, "file", v.unwrap_or_else(|| "none".into()), "")
+                (FILES, false, v.unwrap_or_else(|| "none".into()), "")
             }
-            Kind::File(path) => (
-                FILES,
-                false,
-                "file",
-                path(&env).map_or_else(|| "no home folder".into(), |p| there(&p)),
-                "",
-            ),
-            Kind::Fixed(value) => (FIXED, false, "fixed", value(), ""),
+            Kind::File(path) => (FILES, false, path(&env).map_or_else(|| "no home folder".into(), |p| there(&p)), ""),
+            Kind::Fixed(value) => (FIXED, false, value(), ""),
         };
         Entry {
             group,
             name: s.name,
             option: "",
             now,
-            default: default.into(),
             changed,
-            from,
             was: match (default, changed) {
                 ("", _) => String::new(),
                 (unset, true) => format!("unset, it is {unset}"),

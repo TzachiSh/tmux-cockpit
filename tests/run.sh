@@ -5604,11 +5604,14 @@ sst set -g @cockpit_warn_5h 20 \; set -g @cockpit_panel_mode tablet
 sst run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 attach_client "$SSO" 100 34 "$SST" s
 sso send-keys C-b a; until_cap "$SSO" s '*Settings…*(s)*'
-sso send-keys s; until_cap "$SSO" s '*Settings: 2 changed*'
+sso send-keys s; until_cap "$SSO" s '*▸ Changed by you 2*▸ Only to look at 38*'
+sso send-keys Down Down; until_cap "$SSO" s '*▎*▸ Keys 11*'
+sso send-keys Enter; until_cap "$SSO" s '*▾ Keys 11*Menu *'
+sso send-keys Enter; until_cap "$SSO" s '*▸ Keys 11*'
 sso send-keys 5h; until_cap "$SSO" s '*of 105*'
-is "the row found shows its value, its default and where it comes from, and the lines below what it does" "1,1,1," "$( {
+is "the row found shows its value, and the lines below its default, where it comes from and what it does" "1,1,1,1," "$( {
     ss_c=$(sso capture-pane -p)
-    grep -cE '● Warn at, 5 hours +20% +10% +tmux.conf' <<<"$ss_c"
+    grep -cE '● Warn at, 5 hours +20%' <<<"$ss_c"; grep -c 'Now: 20% (from tmux.conf, default 10%)' <<<"$ss_c"
     grep -c 'Option: @cockpit_warn_5h' <<<"$ss_c"; grep -c 'Allowed: a whole number from 0 to 100' <<<"$ss_c"; } | tr '\n' ',')"
 end_block "$SSD" -L "$SST" -L "$SSO"
 unset SST SSO SSD ss_c; unset -f sst sso

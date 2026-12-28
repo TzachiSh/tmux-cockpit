@@ -129,7 +129,12 @@ tui_glyphs_export() { [ -z "$TUI_GLYPHS" ] || export COCKPIT_GLYPHS="$TUI_GLYPHS
 
 # any_key keeps a popup's last lines on screen until a key: the popup closes when its script exits,
 # taking any error with it.
-any_key() { printf '\n[any key]'; read -rsn1; }
+any_key() {
+    printf '\n[any key]\033[?1000h\033[?1006h'
+    read -rs -d '' -n 9999 -t 0.1 _
+    read -rsn1 _
+    printf '\033[?1006l\033[?1000l'
+}
 
 # pinned_fields <answer>: cockpit-tui layout pinned's answer, its save's layout list line, as
 # $(...) leaves it (#1827): one line of four tab-separated fields, none empty. Sets PIN_SAVE,
