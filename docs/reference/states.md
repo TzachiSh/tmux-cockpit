@@ -1425,12 +1425,11 @@ verb itself, as a sub verb does. Claude Code sets the variable in "status line c
 nested claude's status line, should one run, writes no context figure, allowance or title on the
 pane and prints nothing (#2091). It reads its payload first, so that `--pass` hands the payload on
 to the user's own status line before any guard (#2115). #2091's run on Claude Code 2.1.337 saw a
-`claude -p` run no status line at all. The question starts cockpit-tui once at each render, as
-each hook does. On the box that
-took a render's median from 18.94 ms to 21.90 ms, 20 renders each with one payload and each tree's
-release board (#2091). What the render adds is that start, for `hook launch`, which #2112's S0 slot
-timed at 2.08 ms at the median as a hook runs it, and the load of `lib/tui.sh` with `vnum.sh` and
-`fmt.sh`. An unset or relative `COCKPIT_TUI_BIN`, as a pane has it, adds one subshell more, the
+`claude -p` run no status line at all. A render starts cockpit-tui
+once, for the question, the writes and the line together (#1627). Three rounds of 30 renders each, with
+one payload that changes nothing and each tree's release board, took 8.7, 10.4 and 13.1 ms a render,
+against 12.9, 14.1 and 23.1 ms when the script ran `jq` and asked the question in a start of its own.
+An unset or relative `COCKPIT_TUI_BIN`, as a pane has it, adds one subshell more, the
 `cd -P` in `lib/tui.sh` that finds the board. #2121's probe measured it at fd4499cb, with the
 variable unset against absolute: 0.434 ms of the 22.411 ms render median, and 0.669 ms per load of
 `lib/tui.sh`. That is about 2% of a render, so the lib keeps it (#2121). A pane whose cockpit-tui is
