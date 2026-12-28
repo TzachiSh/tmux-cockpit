@@ -36,6 +36,8 @@ pub struct Fill {
     pub touched: bool,
     /// The words of a question name the button to tap.
     pub tablet: bool,
+    /// The text the history has from these answers: Enter on the same ones adds no second entry.
+    pub kept: Option<String>,
 }
 
 impl Fill {
@@ -55,6 +57,7 @@ impl Fill {
             sel: 0,
             touched: false,
             tablet: false,
+            kept: None,
         })
     }
 
