@@ -422,8 +422,9 @@ opens the account again: one still at its limit then costs one failed turn, whic
 Another login in the account's folder opens it too, as the limit was the old login's. So does
 deleting `tmux-cockpit/accounts/<name>.closed` under the state folder. When the answer names another
 organization than the login in the folder, the token is another account's: its limit closes nothing,
-and the transcript says so. A limit on one model closes the whole account for that time. You can still start a claude
-under it from the picker. A 429 without that header is a short throttle, which closes nothing.
+and the transcript says so. An account whose folder's login names no organization is never marked
+closed, and the transcript says that too. A limit on one model closes the whole account for that
+time. You can still start a claude under it from the picker. A 429 without that header is a short throttle, which closes nothing.
 Claude Code gets every such answer unchanged, and a mark that cannot be kept is said once on the
 transcript. An answer of 403 goes on unchanged too, and refuses no token: Anthropic's API also
 answers one for [a conversation begun in another
