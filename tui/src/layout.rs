@@ -98,6 +98,8 @@ trait World {
     fn write(&self, args: &[&str]) -> Result<String, WriteError>;
     /// The saved name of a pane just made ([`crate::name::restored`]).
     fn name_pane(&self, pane: &str, name: &str, agents: bool) -> Result<(), WriteError>;
+    /// The same of its saved description ([`crate::name::restored_desc`]).
+    fn describe_pane(&self, pane: &str, desc: &str) -> Result<(), WriteError>;
     /// `COCKPIT_READONLY` ([`crate::data::readonly`]).
     fn readonly(&self) -> bool;
     /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
@@ -152,6 +154,10 @@ impl World for Os {
 
     fn name_pane(&self, pane: &str, name: &str, agents: bool) -> Result<(), WriteError> {
         crate::name::restored(pane, name, agents)
+    }
+
+    fn describe_pane(&self, pane: &str, desc: &str) -> Result<(), WriteError> {
+        crate::name::restored_desc(pane, desc)
     }
 
     fn readonly(&self) -> bool {
@@ -266,6 +272,10 @@ impl World for Serverless<'_> {
 
     fn name_pane(&self, pane: &str, name: &str, agents: bool) -> Result<(), WriteError> {
         self.0.name_pane(pane, name, agents)
+    }
+
+    fn describe_pane(&self, pane: &str, desc: &str) -> Result<(), WriteError> {
+        self.0.describe_pane(pane, desc)
     }
     fn readonly(&self) -> bool {
         self.0.readonly()
@@ -660,7 +670,9 @@ fn sessions(panes: &[LayoutPane]) -> Result<Value, String> {
             }));
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
-            panes.push(json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "role_agent": p.role_agent, "run": run_of(p) }));
+            panes.push(
+                json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "role_agent": p.role_agent, "desc": p.desc, "run": run_of(p) }),
+            );
         }
     }
     Ok(Value::Array(out))
@@ -1847,6 +1859,9 @@ mod tests {
         fn name_pane(&self, _: &str, _: &str, _: bool) -> Result<(), WriteError> {
             Ok(())
         }
+        fn describe_pane(&self, _: &str, _: &str) -> Result<(), WriteError> {
+            Ok(())
+        }
         /// New windows and panes get ids `@n` and `%n`, n counting the writes.
         fn write(&self, args: &[&str]) -> Result<String, WriteError> {
             if let Some((at, go_on)) = self.stall.borrow_mut().take() {
@@ -2024,6 +2039,7 @@ mod tests {
             cfg: None,
             role: String::new(),
             role_agent: false,
+            desc: String::new(),
             resume_dir: None,
         }
     }

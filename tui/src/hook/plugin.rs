@@ -137,7 +137,8 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
 /// a grant of the pane's options, with pane writes planned or none, and dropped under any other
 /// grant or when observed. The dispatcher prints it once the writes are made, whatever they
 /// returned ([`super::dispatch::sub`]). `note` is the start note the dispatcher makes for it then, once
-/// the writes are in, and prints as its line, kept by the same rule (#2672). `calls` counts the tmux calls the plugin made itself that
+/// the writes are in, and prints as its line, kept by the same rule (#2672). `remind` is a prompt's
+/// reminder, made, printed and kept the same way, whose own write follows the print (#3064). `calls` counts the tmux calls the plugin made itself that
 /// the trace line counts: review-gate's drain, the one write a plugin makes ([`Plugin`], #2112), its
 /// take and its release (#2817).
 #[derive(Default)]
@@ -149,6 +150,7 @@ pub struct Effects {
     pub say: Option<String>,
     pub out: Option<serde_json::Value>,
     pub note: Option<crate::msg::Note>,
+    pub remind: Option<crate::msg::Reminder>,
     pub calls: u32,
 }
 

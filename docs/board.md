@@ -1067,7 +1067,7 @@ the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
-line. A pane the board's agent test counts is named by its session name, `@cockpit_title`,
+line. A pane the board's agent test counts is named by its description, `@cockpit_desc` (#3064), else its session name, `@cockpit_title`,
 else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
 other pane by its window name (#2116), as the board's kill confirm and the panel's header
 read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing

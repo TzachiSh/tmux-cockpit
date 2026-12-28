@@ -34,6 +34,8 @@ happening.
   - the path;
   - the branch;
   - on a split window, `[z]` (`[u]` while zoomed).
+- **On its left, after the corner, it shows the pane's name and description** when it has one of
+  them (#3064), in what the path and the branch leave, and nothing under 8 columns.
 - **A floating pane's border ends in `[x]`,** active or not, and a click on it closes that pane
   (#3011). An idle shell, or a pane whose program has ended, closes at once. Anything else asks
   first, as the menu's [Kill pane](pickers-and-menus.md#prefix--a-the-menu) does. On a narrow pane
@@ -193,7 +195,11 @@ tabs all reading `claude`:
  Color scheme for code … ●     Openvpn setup with voi… ○     build ○
 ```
 
-An agent with no session name yet shows its **folder's name**: `@cockpit_folder`,
+A Claude that described its work with `cockpit-msg name` (#3064) shows that text, `@cockpit_desc`, in
+place of the session's name, after the pane's name
+([reference/states.md](reference/states.md#a-pane-an-agent-named)).
+
+An agent with neither shows its **folder's name**: `@cockpit_folder`,
 which the session hook publishes from the folder `cockpit-tui workdir` names, else
 the last part of the pane's current path. A linked worktree shows its own folder's
 name, not its main checkout's. The hook publishes it when the agent moves or a
