@@ -1127,6 +1127,8 @@ pub struct Pane {
     pub queued: String,
     pub pid: String,
     pub review: String,
+    /// What its open panel does, empty with none (Field::Panel)
+    pub panel: String,
     pub doing: String,
     pub said: String,
     pub asked: String,
@@ -1487,6 +1489,7 @@ impl Hash for Pane {
             queued,
             pid,
             review,
+            panel,
             doing,
             said,
             asked,
@@ -1515,8 +1518,8 @@ impl Hash for Pane {
             other,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, doing, said, asked, loc, pm, win, job,
-            agent_name, model, role,
+            id, wher, name, cmd, title, msg, sess, claude, path, dir, root, queued, pid, review, panel, doing, said, asked, loc, pm, win,
+            job, agent_name, model, role,
         ]
         .hash(h);
         (state, subs_n, ended, doing_failed, ctx, account).hash(h);
@@ -2564,6 +2567,9 @@ const FIELDS: &str = concat!(
     "\u{1f}#{?#{@cockpit_role_by},1,}",
     // #3064: Desc the pane's description, for a layout save. Last, so no reader of Subs to RoleBy moves.
     concat!("\u{1f}", clean_option!("@cockpit_desc")),
+    // #3062: Panel what the pane's open panel does ([`crate::panel::app::App::sign`]). Last, so no
+    // reader of Subs to Desc moves.
+    concat!("\u{1f}", clean_option!("@cockpit_panel")),
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -2622,6 +2628,7 @@ pub enum Field {
     AgentCmd,
     RoleBy,
     Desc,
+    Panel,
 }
 
 impl Field {
@@ -2631,7 +2638,7 @@ impl Field {
     }
 }
 
-const _: () = assert!(Field::Desc.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
+const _: () = assert!(Field::Panel.i() + 1 == FIELDS_N, "Field names every FIELDS slot, in order");
 
 /// #1248, #3062: `1` for every pane but cockpit's own (`@cockpit_own`, scripts/lib/statusbar.conf):
 /// the first field of [`pane_listing`]'s rows, not a `list-panes -f` filter, which tmux expands
@@ -2904,6 +2911,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         path: f[Field::Path.i()].into(),
         pid: f[Field::Pid.i()].into(),
         review: unsentinel(f[Field::Review.i()]),
+        panel: f[Field::Panel.i()].into(),
         queued: unsentinel(f[Field::Queued.i()]),
         win: f[Field::Win.i()].into(),
         ended: want_ended && ended(&raw, live, listed == Some(true)),

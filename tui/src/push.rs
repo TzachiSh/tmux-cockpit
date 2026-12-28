@@ -185,6 +185,16 @@ pub fn watch_pane(pane: String, own: &str) {
     });
 }
 
+/// #3062: `sign` ([`crate::panel::app::App::sign`]) on the panel's own pane, and on the pane it is for,
+/// whose border and board row show it. As any pane closes, cockpit.tmux writes the second one again from the
+/// first of each open panel, so a panel that was killed leaves none.
+pub fn panel_sign(pane: &str, sign: &str) {
+    if let Ok(own) = std::env::var("TMUX_PANE") {
+        crate::data::tmux_set(&["set-option", "-p", "-t", &own, "@cockpit_panel_is", sign]);
+        crate::data::tmux_set(&["set-option", "-p", "-t", pane, "@cockpit_panel", sign]);
+    }
+}
+
 /// Blocks in `tmux wait-for` until a hook signals the channel, sets the flag,
 /// and waits again. Returns once `stop_waiter()` has run.
 fn wait_loop(argv: Vec<String>, chan: String) {

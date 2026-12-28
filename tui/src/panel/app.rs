@@ -1275,6 +1275,16 @@ impl App {
         self.exit();
     }
 
+    /// What the panel says of itself on its pane's border and the board's row (#3062, `@cockpit_panel`).
+    pub fn sign(&self) -> &'static str {
+        match &self.view {
+            _ if self.req.is_some() || self.building.is_some() => "running",
+            View::Error { .. } => "error",
+            View::Result { .. } | View::Answer { .. } | View::Steps { .. } | View::Question { .. } => "done",
+            _ => "open",
+        }
+    }
+
     /// The pane this panel is for has closed (#3062): with nothing to lose the panel goes too, so its
     /// window can close. Else it stays, and cockpit-panel sends nothing to a pane that is gone.
     pub fn pane_closed(&mut self) {
