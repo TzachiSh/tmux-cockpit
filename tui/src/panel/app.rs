@@ -405,10 +405,12 @@ pub enum Do {
 
 const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
 
-/// What a frame showed that a tap must not answer unread: the view, the question that is
-/// open by its number, the form's shape, the empty answers it was told of, and the help.
+/// What a frame showed that a tap or an Enter must not answer unread: the view, Claude's question
+/// and the panel's own by their numbers, the form's shape, the empty answers it was told of, and
+/// the help.
 type Seen = (
     std::mem::Discriminant<View>,
+    Option<usize>,
     Option<usize>,
     Option<super::template::Shape>,
     usize,
@@ -520,17 +522,20 @@ pub struct App {
     pub copy: Option<String>,
     /// Under Termux, whose OSC limit is lower: see [`COPY_TERMUX`].
     pub termux: bool,
-    /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
+    /// What the last frame showed.
     seen: Option<Seen>,
-    seen_at: u64,
-    /// Since when the panel waits for a time with no Enter ([`App::quiet_in`]): from the frame that
-    /// first drew this screen, or the last Enter that came too soon. `None` once it is over.
+    /// When the tap guard ends, in the loop's milliseconds. `None` once it is over.
+    taps_at: Option<u64>,
+    /// Since when the panel waits for a time with no Enter ([`App::looks_for`]): from the frame that
+    /// first drew this screen, or the last Enter that came too soon. `None` once it is over, or
+    /// another key came: one that is held down stops then.
     since: Option<u64>,
+    /// What a key other than Enter led to: that screen takes an Enter at once.
+    led_to: Option<Seen>,
     /// The run as it was before "Write it as a prompt", which a call with no answer goes back to.
     pub first: Option<Run>,
     /// The guard for the first view: longer after a resume.
     first_guard: u64,
-    guard: u64,
     /// What changed since the user last looked (#1000, #935): Explain's list,
     /// from the collector the panel holds for its life. `None` collects nothing:
     /// [`App::new`] installs none, the panel's `main` does.
@@ -636,11 +641,11 @@ impl App {
             copy: None,
             termux: false,
             seen: None,
-            seen_at: 0,
+            taps_at: None,
             since: None,
+            led_to: None,
             first: None,
             first_guard: TAP_GUARD_MS,
-            guard: TAP_GUARD_MS,
             changes: None,
             history: None,
             past: None,
@@ -933,7 +938,7 @@ impl App {
 
     fn tapped(&mut self, t: Tap, now: u64) {
         // under the floor too: the card shows nothing a tap could be meant for
-        if now.saturating_sub(self.seen_at) < self.guard || self.tiny {
+        if self.taps_at.is_some() || self.tiny {
             return;
         }
         let i = match t {
@@ -993,20 +998,16 @@ impl App {
         (self.lit, self.again) = (i, None);
         let paid = all.get(i).is_some_and(|b| b.paid);
         if paid {
-            (self.seen_at, self.guard) = (now, TAP_GUARD_MS);
+            self.taps_at = Some(now + TAP_GUARD_MS);
         }
         paid
     }
 
-    /// A key at `now`, the loop's clock. A screen with buttons, and the confirm one of them opens,
-    /// takes no Enter that comes too soon. One held down keeps coming, so each starts the wait again.
+    /// A key at `now`, the loop's clock. No screen takes an Enter that comes too soon after it was
+    /// drawn. One held down keeps coming, so each starts the wait again.
     pub fn key_at(&mut self, k: KeyEvent, now: u64) {
         let enter = k.code == KeyCode::Enter;
-        let rows = matches!(
-            self.view,
-            View::Result { .. } | View::Steps { .. } | View::More { .. } | View::Confirm { .. }
-        );
-        if self.quit || rows && enter && self.since.is_some() {
+        if self.quit || enter && self.since.is_some() {
             if enter {
                 self.since = Some(now);
             }
@@ -1015,7 +1016,14 @@ impl App {
         self.key(k);
         if enter {
             self.shuts(now);
+        } else {
+            self.typed();
         }
+    }
+
+    /// A key other than Enter, or a paste, was taken.
+    fn typed(&mut self) {
+        (self.since, self.led_to) = (None, Some(self.shown()));
     }
 
     /// After an Enter or a tap at `now` that may have closed the panel.
@@ -1028,17 +1036,26 @@ impl App {
         }
     }
 
-    /// How long the loop still looks for keys before an Enter is a new press. `None`: it is one.
-    pub fn quiet_in(&self, now: u64) -> Option<u64> {
-        self.since.map(|at| buttons::quiet_in(at, now))
+    /// How long the loop still looks for input before the next wait can end. `None`: an Enter is a
+    /// new press, and a tap was meant for this screen.
+    pub fn looks_for(&self, now: u64) -> Option<u64> {
+        let enter = self.since.map(|at| buttons::quiet_in(at, now));
+        let tap = self.taps_at.map(|at| at.saturating_sub(now));
+        enter.into_iter().chain(tap).min()
     }
 
-    /// The loop looked at `now` and found no key. Only this ends the wait: an Enter that came too
-    /// soon may be read late, by a panel that was stopped or on a slow disk.
-    pub fn no_key(&mut self, now: u64) {
-        if self.quiet_in(now) == Some(0) {
-            self.since = None;
+    /// The loop looked at `now` and found no input. Only this ends a wait: what came too soon may be
+    /// read late, by a panel that was stopped or on a slow disk. `unread` drops input that the loop
+    /// was not told of and says whether there was any: that may be an Enter, so the wait starts again.
+    pub fn no_input(&mut self, now: u64, unread: impl FnOnce() -> bool) {
+        if self.looks_for(now) != Some(0) {
+            return;
         }
+        if unread() {
+            self.since = Some(now);
+        }
+        self.since = self.since.filter(|&at| buttons::quiet_in(at, now) > 0);
+        self.taps_at = self.taps_at.filter(|&at| at > now);
     }
 
     /// Whether a panel that is closing ends now. After an Enter it stays until the wait is over, and
@@ -1047,18 +1064,27 @@ impl App {
         self.quit && self.since.is_none()
     }
 
-    /// Called after each frame is drawn: a view that differs from the last
-    /// frame's starts the tap guard. The selection moving is not a new view.
-    pub fn frame(&mut self, now: u64) {
+    fn shown(&self) -> Seen {
+        let run = self.run.as_ref().filter(|_| matches!(self.view, View::Question { .. }));
         // a double tap never answers the question its first tap asked
         let asked = self.again().map(|_| self.asks);
         let form = self.form.as_ref().map(Form::shape);
         let gaps = self.fill.as_ref().map_or(0, Fill::gaps);
-        let seen = Some((std::mem::discriminant(&self.view), asked, form, gaps, self.help.is_some()));
+        let view = std::mem::discriminant(&self.view);
+        (view, run.map(|r| r.qstack.len()), asked, form, gaps, self.help.is_some())
+    }
+
+    /// Called after each frame is drawn: a view that differs from the last
+    /// frame's starts the tap guard, and the wait for an Enter unless a key led to it. The
+    /// selection moving is not a new view.
+    pub fn frame(&mut self, now: u64) {
+        let seen = Some(self.shown());
         if seen != self.seen {
-            self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
-            (self.seen, self.seen_at, self.since) = (seen, now, Some(now));
+            let guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
+            self.since = (seen != self.led_to).then_some(now);
+            (self.seen, self.taps_at) = (seen, Some(now + guard));
         }
+        self.led_to = None;
         // the list is the body's first rows: a frame at the top with it drawn has shown it
         let top = matches!(self.view, View::Answer { scroll: 0, .. });
         // the floor card and the help overlay are drawn in the body's place (#1269)
@@ -1345,6 +1371,7 @@ impl App {
             _ => return,
         };
         self.cap_note(dropped);
+        self.typed();
     }
 
     /// The last frame's body rows and line count, so a stored offset is always
