@@ -1283,8 +1283,14 @@ pub fn request(pane: &str, r: Req) -> Result<Sent, String> {
         }
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs());
+    let left = !rs.is_empty();
     rs.push(r);
-    send_with(pane, &[], rs, now, None)?.map_or(Ok(Sent::Written), Err)
+    let sent = send_with(pane, &[], rs, now, None);
+    // the name went with the claude left behind, and a panel may be in front (#3064)
+    if left {
+        crate::name::window_looks(pane);
+    }
+    sent?.map_or(Ok(Sent::Written), Err)
 }
 
 /// The pane writes `writes`, each a tmux command, then [`request_call`] for each state of `rs` on
