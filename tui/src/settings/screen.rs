@@ -111,7 +111,7 @@ enum Act {
     Turn(&'static Group, usize),
     Show(View),
     /// Shows the command typed for the setting, before it is saved.
-    GoOn(&'static Setting, String),
+    GoOn(&'static Setting, String, Option<String>),
     Make(Do),
     /// Lists what a reset of all changes.
     ResetAll,
@@ -134,7 +134,7 @@ enum View {
     /// The words of a setting, and the chosen one.
     Words(usize),
     /// A box, and its cursor.
-    Box(String, usize),
+    Box(String, usize, Option<String>),
     /// A command, before it is saved, and the misspelt option that has it now, if one does.
     Command(String, Option<String>),
     /// What a button said, whole.
@@ -170,6 +170,8 @@ struct Screen {
     opened: bool,
     all: Vec<Entry>,
     wrong: Vec<Found>,
+    /// Every option as it was read for `all`, so that a button changes nothing the user did not see.
+    now: saved::Values,
     /// Places to tap in place of keys.
     tablet: bool,
     view: View,
@@ -225,7 +227,7 @@ fn button(act: Act, name: &'static str, line: String) -> Button<Act> {
 }
 
 impl Screen {
-    fn new(all: Vec<Entry>, wrong: Vec<Found>, tablet: bool) -> Self {
+    fn new(all: Vec<Entry>, wrong: Vec<Found>, now: saved::Values, tablet: bool) -> Self {
         let opts = Opts {
             prompt: "Find".into(),
             header: String::new(),
@@ -242,6 +244,7 @@ impl Screen {
             opened: false,
             all,
             wrong,
+            now,
             tablet,
             view: View::List,
             light: None,
@@ -300,7 +303,7 @@ impl Screen {
     /// To the list, or from a command to the box with its text.
     fn back(&mut self) {
         let to = match &self.view {
-            View::Command(text, _) => View::Box(text.clone(), text.len()),
+            View::Command(text, from) => View::Box(text.clone(), text.len(), from.clone()),
             _ => View::List,
         };
         self.show(to);
@@ -385,15 +388,15 @@ impl Screen {
                 }));
                 all.push(cancel());
             }
-            (View::Box(text, _), _, Some(s)) if s.change == Change::AfterShowing => {
+            (View::Box(text, _, from), _, Some(s)) if s.change == Change::AfterShowing => {
                 all.push(button(
-                    Act::GoOn(s, text.clone()),
+                    Act::GoOn(s, text.clone(), from.clone()),
                     "Go on",
                     "Shows the whole command before it is saved.".into(),
                 ));
                 all.push(cancel());
             }
-            (View::Box(text, _), _, Some(s)) => {
+            (View::Box(text, ..), _, Some(s)) => {
                 let make = Act::Make(Do::Set(s.option, text.clone()));
                 all.push(button(make, "Save", format!("Saves it. It counts {when}.")));
                 all.push(cancel());
@@ -448,7 +451,7 @@ impl Screen {
         } else if words.is_empty() {
             let text = e.raw.clone().unwrap_or_default();
             let end = text.len();
-            View::Box(text, end)
+            View::Box(text, end, None)
         } else {
             View::Words(words.iter().position(|(w, _)| Some(*w) == e.raw.as_deref()).unwrap_or(0))
         }
@@ -490,12 +493,12 @@ impl Screen {
             Act::Check => self.check_all(),
             Act::ShowMeant(s, from, command) => self.show_meant(s, from, command),
             Act::Make(change) => self.todo = Some(change),
-            Act::GoOn(s, text) => match saved::not_taken(s.option, &text) {
+            Act::GoOn(s, text, from) => match saved::not_taken(s.option, &text) {
                 Some(why) => {
                     self.said = Some(Err(why));
                     self.tries += 1;
                 }
-                None => self.show(View::Command(text, None)),
+                None => self.show(View::Command(text, from)),
             },
         }
         false
@@ -552,7 +555,7 @@ impl Screen {
     }
 
     fn list_all(&mut self) {
-        match saved::undo() {
+        match self.read().and_then(|()| saved::undo()) {
             Ok(list) => self.show(View::All(list)),
             Err(why) => self.said = Some(Err(why)),
         }
@@ -563,16 +566,17 @@ impl Screen {
         let done = match self.todo.take() {
             None => return,
             // each button that leads here showed the whole value
-            Some(Do::Set(option, v)) => saved::set(option, &v, true).map_err(|no| match no {
+            Some(Do::Set(option, v)) => saved::set(option, &v, true, Some(&self.now)).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
-            Some(Do::Reset(options)) => saved::reset(&options),
-            Some(Do::Meant(name, option, v)) => saved::meant(&name, option, &v).map_err(|no| match no {
+            Some(Do::Reset(options)) => saved::reset(&options, Some(&self.now)),
+            Some(Do::Meant(name, option, v)) => saved::meant(&name, option, &v, &self.now).map_err(|no| match no {
                 saved::No::ShowFirst(why) | saved::No::Because(why) => why,
             }),
         };
         self.tries += 1;
-        if done.is_ok() {
+        // the list of a reset of all is of the values from before
+        if done.is_ok() || matches!(self.view, View::All(_)) {
             self.show(View::List);
         }
         let done = done.map(|t| t.trim_end().to_string());
@@ -590,7 +594,7 @@ impl Screen {
     fn read(&mut self) -> Result<(), String> {
         let place = self.place(self.pick.sel);
         let after = self.parent(self.pick.sel).map_or(0, |p| self.pick.sel - p);
-        (self.all, self.wrong) = read()?;
+        (self.all, self.wrong, self.now) = read()?;
         self.list();
         self.go_back(&place);
         if self.place(self.pick.sel) != place {
@@ -1032,7 +1036,7 @@ impl Screen {
                     main.push(Line::styled(th.g.trunc(line.trim_end(), w), st));
                 }
             }
-            View::Box(text, cur) => {
+            View::Box(text, cur, _) => {
                 if e.is_some_and(|e| e.raw.is_none()) {
                     info.extend(many("A part of the value now is hidden, so the box starts empty.", w, "", meta));
                 }
@@ -1144,7 +1148,7 @@ impl Screen {
         } else {
             let (info, mut main) = self.page(th, w);
             let (_, room) = self.page_room(th, area);
-            if let View::Box(text, cur) = &self.view {
+            if let View::Box(text, cur, _) = &self.view {
                 // a text longer than its room is shown up to the cursor's line
                 let at = typed(&th.g, text, *cur, w, Style::new(), Style::new()).1;
                 let most = usize::from(area.height).saturating_sub(4 + feet.len() + said.len()).max(1);
@@ -1208,7 +1212,7 @@ impl Screen {
         match (&mut self.view, k.code) {
             (View::Words(at), KeyCode::Up) => *at = at.saturating_sub(1),
             (View::Words(at), KeyCode::Down) => *at = (*at + 1).min(words.saturating_sub(1)),
-            (View::Box(text, cur), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
+            (View::Box(text, cur, _), c) if !matches!(c, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown) => {
                 edit(text, cur, k, ctrl, false);
                 // an Enter after it is meant for the text
                 self.light = None;
@@ -1300,7 +1304,7 @@ impl Screen {
     }
 
     fn paste(&mut self, text: &str) {
-        if let View::Box(to, cur) = &mut self.view {
+        if let View::Box(to, cur, _) = &mut self.view {
             self.said = None;
             put(to, cur, &pasted(text, false));
             self.light = None;
@@ -1369,17 +1373,18 @@ fn cut(th: &Theme, text: Vec<Line<'static>>, top: usize, room: usize) -> Vec<Lin
     out
 }
 
-fn read() -> Result<(Vec<Entry>, Vec<Found>), String> {
-    let mut wrong = super::wrong(&crate::data::every_global()?);
+fn read() -> Result<(Vec<Entry>, Vec<Found>, saved::Values), String> {
+    let now = crate::data::every_global()?;
+    let mut wrong = super::wrong(&now);
     // what stops the hooks comes first
     wrong.sort_by_key(|f| !f.fails);
-    Ok((super::entries()?, wrong))
+    Ok((super::entries()?, wrong, saved::values(now)))
 }
 
 pub(super) fn main() -> i32 {
     let mode = std::env::var("COCKPIT_PANEL_MODE").ok();
     let made = crate::panel::tablet_mode(mode.as_deref(), crate::panel::is_termux())
-        .and_then(|tablet| read().map(|(all, wrong)| Screen::new(all, wrong, tablet)));
+        .and_then(|tablet| read().map(|(all, wrong, now)| Screen::new(all, wrong, now, tablet)));
     let mut s = match made {
         Ok(s) => s,
         Err(why) => {
