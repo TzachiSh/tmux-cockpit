@@ -65,6 +65,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 4 | A name or path never runs as a tmux format (shell `fesc`) | `a name, path or error line never runs as a tmux format (#289)` | tests/run.sh |
 | 4 | A folder name never runs through a shell in the status job (since tmux 3.8, `#{q:}` escapes newline and tab too) | `a directory name can no longer run code through the status job` | tests/run.sh |
 | 4 | A folder name never runs as tmux commands through the menu | `the menu is not a way for a directory name to run tmux commands` | tests/run.sh |
+| 4 | A setting's key that tmux would read as an option or a format is refused, and runs nowhere | `a key that tmux would read as a format is refused by an import, set, the load and the check, and runs nowhere` | tests/run.sh, the #3129 block |
 | 4 | A clicked file name with a quote reaches the editor's command as data | `tmux-open-path: the editor command survives odd filenames` | tests/run.sh |
 | 4 | A plugin folder's name is data where a shell reads it | `the board binary starts from a plugin under a folder holding = and a quote (#1808)` | tests/run.sh |
 | 4 | `semi_esc` and `branch::fesc` (tmux command text written in Rust) | `a_session_window_and_folder_that_end_in_a_semicolon_come_back` | tui/tests/layout.rs |
@@ -279,7 +280,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | settings | `every_option_the_code_names_is_a_setting_or_cockpits_own` | tui/src/settings.rs |
 | settings | `settings check names each wrong value, two keys on one letter and a misspelt name (#3119)` | tests/run.sh |
 | settings | `tmux's mouse, status bar and window names are named when off, the last two only while cockpit has them` | tests/run.sh |
-| settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, and a broken file changes nothing (#3129)` | tests/run.sh |
+| settings | `a saved setting wins over tmux.conf after a reload and a restart, set and reset change one, a broken file changes nothing, and an import gives back what was exported (#3129, #3166)` | tests/run.sh |
 | settings | `the menu's Settings row opens every setting, typing finds one, Enter changes and resets it, and Check all fixes one at a time (#3130, #3133, #3137)` | tests/run.sh |
 | settings | `one press puts it back, keeps a copy, and leaves every entry of the user's own` | tests/run.sh |
 | accounts | `accounts switch hands a pane with the account mod to the mod (#1817)` | tests/run.sh |
