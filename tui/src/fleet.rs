@@ -347,7 +347,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["claude", pane] if crate::board::is_pane_id(pane) => return claude_main(Some(pane)),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=text|=background]] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude [%N]]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N [--seen <account>:<claude>] [--yes[=conversation|=dropped|=text|=background]...] | auto %N [limit] | auto-all <name> | add %N | login <dir> [<dev>:<ino>] | dirs | token <name> | kept <file> | claude [%N]]",
             );
             return 2;
         }
@@ -619,7 +619,9 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 
 /// #1725: `pane`'s claude moved to the next open account of `@cockpit_pool`
 /// ([`next_open`](crate::data::accounts::next_open), fill-first), through the account mod (#1817,
-/// below) or restarted as a new session with no resume.
+/// below) or restarted, which resumes its conversation when both accounts read it from one file
+/// (#2902, [`conversation_under`]), else starts a new session, only for a claude with no conversation
+/// yet or on a person's yes to its loss.
 /// [`switch_args`] respawns the pane, so it keeps its id and runs claude directly, as an
 /// `accounts start` window does: whatever ran in the pane before ends with the restart, a shell
 /// included. Only a claude between turns for `by` moves ([`Pane::busy`], #2671): the hand switch
@@ -636,9 +638,10 @@ fn accounts_start(name: &str, pane: &str, managed: &Path) -> Result<(), String> 
 /// pool or one that leaves the pane's account out, no other
 /// open account or a reading it cannot read, a restart onto an account whose settings set an
 /// `apiKeyHelper` ([`api_key_helper`](crate::data::accounts::api_key_helper), #2606), and a folder
-/// tmux could not enter ([`folder_refused`]). [`launch`] restarts it, and the same tmux call then
-/// unsets what the hooks wrote about the claude it ends ([`forget_claude`](crate::data::forget_claude), #1604), so the
-/// tile shows no state and names no account until the new claude's hooks run.
+/// tmux could not enter ([`folder_refused`]). [`launch`] restarts it. For a new session the
+/// same tmux call then unsets what the hooks wrote about the claude it ends
+/// ([`forget_claude`](crate::data::forget_claude), #1604), so the tile shows no state and names no
+/// account until the new claude's hooks run. For a resume it names the new account ([`moved_to`]).
 ///
 /// #1817: a claude whose account mod is loaded is not restarted. [`switch_way`] decides from the
 /// pane's `@cockpit_bill_mod` and `@cockpit_bill_said`, which the mod writes through agent-state's
@@ -738,9 +741,17 @@ fn accounts_switch(
     // #2673: the claude for the spent mark of a pane that auto mode leaves, as the board shows the
     // mark for that claude alone
     let named = || Some(read.named.clone()).filter(|c| crate::data::agents::names_claude(c));
+    // #2902: how a restart starts the claude, and a new session's folder refused
+    let start_of = |talk| match talk {
+        Conversation::Resumes(r) => Ok(Start::Resume(r)),
+        Conversation::None | Conversation::Lost(_) => {
+            let path = crate::data::pane_work(pane, &cwd, &at).map_err(String::from)?.0.dir;
+            folder_refused(&path).map_or(Ok(Start::New(path)), Err)
+        }
+    };
     // #2673: the @panestate a hand restart's draft gate holds it to, as the look below read it
     let mut state_seen = None;
-    let (next, go) = loop {
+    let (next, mut go) = loop {
         let (next, way) = read.pick(pane, &passed)?;
         let (why, marked) = match way {
             Way::Mod => break (next, Go::Mod),
@@ -775,16 +786,7 @@ fn accounts_switch(
         }
         state_seen = hand_yes(pane, by, doubt, loses.conversation.as_deref(), &loses.dropped)?;
         let none = profiles_none().map_err(|why| refused(&why))?;
-        let start = match talk {
-            Conversation::Resumes(r, own) => Start::Resume(r, own),
-            Conversation::None | Conversation::Lost(_) => {
-                let path = crate::data::pane_work(pane, &cwd, &at).map_err(refused)?.0.dir;
-                if let Some(why) = folder_refused(&path) {
-                    return Err(refused(&why).into());
-                }
-                Start::New(path)
-            }
-        };
+        let start = start_of(talk).map_err(|why| refused(&why))?;
         match logged_in(asked, &next, set, &none, checking) {
             Ok(true) => {
                 break (
@@ -795,6 +797,7 @@ fn accounts_switch(
                         set,
                         none,
                         start,
+                        loses,
                     },
                 );
             }
@@ -813,8 +816,24 @@ fn accounts_switch(
     if let Go::Restart { dir, set: Some(_), .. } = &go {
         trust_said(&next, dir, note);
     }
-    if matches!(go, Go::Restart { .. }) {
+    if let Go::Restart { set, start, loses, .. } = &mut go {
         seen.push(crate::data::Seen::Alone);
+        // #2902: a restart that loses no conversation is asked again of the pane as it is now, since a
+        // claude with none may have got one during the login check, or the file may be another. A pane
+        // that changed says that instead
+        if loses.conversation.is_none() {
+            let changed = |why: String| match crate::data::unchanged(pane, act, &seen) {
+                Ok(()) => format!("{pane} was not restarted under {next}: {why}"),
+                Err(said) => said,
+            };
+            let now = crate::data::claude_of_read(pane, crate::data::restart_read(pane, &found.accounts), |r| &r.pane).map_err(changed)?;
+            let talk = conversation_under(pane, &now, &next, set.unwrap_or_default());
+            let now = Loses::of(&talk);
+            if let Some(why) = now.words().filter(|_| now != *loses) {
+                return Err(changed(why).into());
+            }
+            *start = start_of(talk).map_err(changed)?;
+        }
     }
     crate::data::unchanged(pane, act, &seen)?;
     match go {
@@ -869,13 +888,12 @@ fn accounts_switch(
                     args.extend(crate::data::forget_claude(pane));
                     args
                 }
-                Start::Resume(r, _) => r.args(pane),
+                Start::Resume(r) => {
+                    let mut args = r.args(pane);
+                    args.extend(moved_to(pane, set));
+                    args
+                }
             };
-            // #2902: looked at again, as the login check above can take 10 s
-            if let Start::Resume(r, own) = &start {
-                r.shared(own, &next)
-                    .map_err(|why| format!("{pane} was not restarted under {next}: {}", conversation_why(&why)))?;
-            }
             // #2838: auto mode leaves a claude that may still run a background command, read from
             // /proc right before the restart, after a turn that ended in an error alone: after a
             // Stop its hooks' count of background shells holds it (Pane::busy). The claude is the one
@@ -889,7 +907,7 @@ fn accounts_switch(
             gated_launch(pane, by, args, state_seen.as_deref(), &format!(" under {next}"), "switch")?;
             let why = match &start {
                 Start::New(_) => why,
-                Start::Resume(r, _) => {
+                Start::Resume(r) => {
                     r.shown(pane, &p.claude)
                         .map_err(|why| Unswitched::Unsure(format!("restarted under {next}, but {why}")))?;
                     format!("{why}; it {}", r.did())
@@ -1042,7 +1060,7 @@ fn bill_held(pane: &str, want: &str, rest: Option<(&str, &[&str])>, next: &str, 
 
 /// #2696: how [`accounts_switch`] moves a pane to the account it picked, each refusal made: [`Way`]
 /// with what a restart runs under, the account's `dir`, the dir its claude runs under, `set`
-/// ([`account_run`]), the empty folder `none` ([`profiles_none`]) and how its claude starts.
+/// ([`account_run`]), the empty folder `none` ([`profiles_none`]), how its claude starts, and what that loses.
 enum Go<'a> {
     Mod,
     Clear,
@@ -1052,19 +1070,41 @@ enum Go<'a> {
         set: Option<&'a str>,
         none: std::path::PathBuf,
         start: Start,
+        loses: Loses,
     },
 }
 
 /// #2902: how a restart starts the pane's claude: a new session in the pane's folder, or its
-/// conversation resumed, with the file of it the pane's own account reads.
+/// conversation resumed.
 enum Start {
     New(String),
-    Resume(Box<crate::resume::Resuming>, std::path::PathBuf),
+    Resume(Box<crate::resume::Resuming>),
+}
+
+/// #2902: tmux's arguments that name on `pane` the account a resume moved it to, `set` the dir its
+/// claude runs under ([`account_run`]), as the hooks record it, for `accounts switch` to put after its
+/// `respawn-pane` in the same call: a respawn tmux refuses ends the list, and the pane keeps its
+/// account. A claude with no cockpit hooks never records it itself. The allowance and the spent mark
+/// were the old account's. Twice, as [`twice_q`](crate::data::twice_q) says.
+fn moved_to(pane: &str, set: Option<&str>) -> Vec<String> {
+    let dir = set.map(|d| crate::branch::semi_esc(d.to_string()));
+    let sets = [
+        ("@cockpit_cfg", dir.as_deref()),
+        ("@cockpit_cfg_unseen", None),
+        ("@panestate_rl", None),
+        (crate::data::SPENT, None),
+    ];
+    let mut args = vec![";".to_string()];
+    args.extend(crate::data::twice_q(pane, &sets).into_iter().map(String::from));
+    if set.is_some() {
+        args.extend([";", "set-option", "-gq", "@cockpit_cfg_any", "1"].map(String::from));
+    }
+    args
 }
 
 /// #2902: what a restart under another account loses of the pane's session, which a person says yes
 /// to and auto mode never does: the conversation, with why, or what its resume starts it without.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct Loses {
     pub(crate) conversation: Option<String>,
     pub(crate) dropped: Vec<String>,
@@ -1074,7 +1114,7 @@ impl Loses {
     fn of(talk: &Conversation) -> Loses {
         let (conversation, dropped) = match talk {
             Conversation::None => (None, Vec::new()),
-            Conversation::Resumes(r, _) => (None, r.changes.clone()),
+            Conversation::Resumes(r) => (None, r.changes.clone()),
             Conversation::Lost(why) => (Some(why.clone()), Vec::new()),
         };
         Loses { conversation, dropped }

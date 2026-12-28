@@ -4096,8 +4096,10 @@ is "a pane whose claude has not loaded the account mod restarts, and stderr says
 cockpit-tui: accounts: $aswp restarts under 3, not through the account mod: its claude has not loaded the account mod; it resumed session 3f2a9c0d" \
     "$(asw_run "$aswp")"
 until_file "$aswd/out" '?*'
-is "the switch resumes the pane's session under 3, in its folder, with no login variable (#1725, #2902)" \
-    "$aswh/.claude-3|$aswf|--resume $aswsid|none" "$(cat "$aswd/out" 2>/dev/null)"
+# the stub writes no @cockpit_cfg, as an account with no cockpit hooks: the switch's own call names it
+is "the switch resumes the pane's session under 3, in its folder, with no login variable, and the pane names 3 (#1725, #2902)" \
+    "$aswh/.claude-3|$aswf|--resume $aswsid|none|$aswh/.claude-3" \
+    "$(cat "$aswd/out" 2>/dev/null)|$("$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @cockpit_cfg)"
 is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" \
     "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \

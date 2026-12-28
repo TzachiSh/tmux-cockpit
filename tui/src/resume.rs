@@ -458,7 +458,7 @@ fn resuming(pane: &str, read: &data::Restarting, config: Option<&str>) -> Result
 impl Resuming {
     /// The one tmux call that restarts `pane` and resumes the session, as [`restart`] says. What the
     /// hooks wrote of the old claude stays until the new one's do, so a resume that fails leaves the
-    /// session for the board's `o`, under the account it was on.
+    /// session for the board's `o`. The switch adds the account it moves to.
     pub(crate) fn args(&self, pane: &str) -> Vec<String> {
         let mut args: Vec<String> = ["set-option", "-p", "-t", pane, "remain-on-exit", "failed", ";"]
             .map(String::from)
@@ -496,16 +496,6 @@ impl Resuming {
         })
     }
 
-    /// #2902: `Err` with why, unless the resume under account `next` reads `own`, the file the pane's
-    /// own account reads ([`one_file`](data::transcript::one_file)).
-    pub(crate) fn shared(&self, own: &std::path::Path, next: &str) -> Result<(), String> {
-        match data::transcript::one_file(own, &self.transcript) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(own_folder(next)),
-            Err(e) => Err(format!("the conversation's file under {next} cannot be read: {e}")),
-        }
-    }
-
     /// What the restart did, for the switch's line.
     pub(crate) fn did(&self) -> String {
         let left = if self.left_out.is_empty() {
@@ -526,8 +516,8 @@ fn own_folder(next: &str) -> String {
 pub(crate) enum Conversation {
     /// it has none yet, so a new session loses nothing
     None,
-    /// the restart resumes it, and the pane's own account reads the same file, at this path
-    Resumes(Box<Resuming>, std::path::PathBuf),
+    /// the restart resumes it, from the file that the pane's own account reads
+    Resumes(Box<Resuming>),
     /// a new session would start without it, or cockpit cannot tell, and why
     Lost(String),
 }
@@ -536,7 +526,7 @@ pub(crate) enum Conversation {
 /// whose recorded config dir is `config`, `""` for Claude Code's default. `None` only when the pane
 /// had no turn its hooks saw and its own account's folder, read whole, holds no transcript of its
 /// session. [`Resumes`](Conversation::Resumes) when [`resuming`] can resume it there from the file its
-/// own account reads ([`Resuming::shared`]), so a switch back resumes it too. Anything else is
+/// own account reads ([`one_file`](data::transcript::one_file)), so a switch back resumes it too. Anything else is
 /// [`Lost`](Conversation::Lost).
 pub(crate) fn conversation_under(pane: &str, read: &data::Restarting, next: &str, config: &str) -> Conversation {
     let (id, layout) = (&read.pane.sess, read.layout.as_ref());
@@ -565,12 +555,12 @@ pub(crate) fn conversation_under(pane: &str, read: &data::Restarting, next: &str
     if theirs.is_some_and(|d| data::transcript::never_written(&d, id).is_ok_and(|none| none)) {
         return Conversation::Lost(own_folder(next));
     }
-    let resumes = resuming(pane, read, Some(config))
-        .and_then(|r| Ok((crate::layout::restore::resumable(&own, id, &r.folder)?, r)))
-        .map_err(|why| format!("it does not go on under {next}: {why}"));
-    match resumes.and_then(|(mine, r)| r.shared(&mine, next).map(|()| (mine, r))) {
-        Ok((mine, r)) => Conversation::Resumes(Box::new(r), mine),
-        Err(why) => Conversation::Lost(why),
+    let resumes = resuming(pane, read, Some(config)).and_then(|r| Ok((crate::layout::restore::resumable(&own, id, &r.folder)?, r)));
+    match resumes.map(|(mine, r)| (data::transcript::one_file(&mine, &r.transcript), r)) {
+        Ok((Ok(true), r)) => Conversation::Resumes(Box::new(r)),
+        Ok((Ok(false), _)) => Conversation::Lost(own_folder(next)),
+        Ok((Err(e), _)) => Conversation::Lost(format!("the conversation's file under {next} cannot be read: {e}")),
+        Err(why) => Conversation::Lost(format!("it does not go on under {next}: {why}")),
     }
 }
 

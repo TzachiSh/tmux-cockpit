@@ -301,8 +301,11 @@ tmux stops a command list at a command that fails, so a respawn it refuses unset
 folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, stay,
 and the new claude starts in that folder. Until the new claude's hooks run, the tile shows no state
 and names no account, and a layout save records no config dir for the pane. A restart that resumes
-unsets only what the account mod wrote, as `R` does: the rest stays until the new claude's hooks
-write theirs, so after a resume that failed `o` can bring the session back under its old account.
+names the new account at once: right after `respawn-pane`, in the same call, it writes that account's
+folder in `@cockpit_cfg`, so the tile is right for a claude with no cockpit hooks too. It unsets what
+the account mod wrote, the old account's allowance and the spent mark. The rest stays until the new
+claude's hooks write theirs, so after a resume that failed `o` can bring the session back, under the
+new account.
 
 It moves only a claude between turns, and none of whose background subagents still runs, since
 a restart would lose a turn still running and end those subagents, and through the account mod
