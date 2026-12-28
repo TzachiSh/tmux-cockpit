@@ -4699,7 +4699,8 @@ av_hook() {                   # av_hook <type>: a front end's relayed notificati
         env -u COCKPIT_NO_AUTOSTART TMUX="$AVT" TMUX_PANE="$AVP" PATH="$AVREC:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
-av_runs() { grep -c '^-u run-shell -b ' "$AVLOG"; }
+# a hook's call starts with the test of its claude (#3070), and run-shell comes after it
+av_runs() { grep -c '^-u .*; run-shell -b ' "$AVLOG"; }
 av_published() {              # the published pid is a live poller
     local p; p=$(av_tm show-option -gqv @cockpit_poll_pid)
     [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = cockpit-poll ]
