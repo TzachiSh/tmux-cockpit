@@ -232,7 +232,7 @@ stays until you press a key. A reload shows it in place of "config reloaded".
 The save to restore and the Claude Code hooks hint below wait the same way. A
 load shows one of these hints at most: the binary's first, then the save, then
 the hooks, the config dir's before the account folders'. The plugin's other
-messages, such as the one about `set -g mouse on`, show only to a client
+messages, such as the one about the mouse, show only to a client
 attached during the load, as on a reload.
 
 ### tui-fetch's pins and `COCKPIT_TUI_BIN`

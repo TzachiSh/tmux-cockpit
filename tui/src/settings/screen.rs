@@ -42,13 +42,14 @@ const CHANGED: Group = group(
     "Every setting with another value than its default. Each is in its own group too.",
 );
 /// The groups as they are shown.
-const TREE: [Group; 8] = [
+const TREE: [Group; 9] = [
     group(super::KEYS, "The keys after the prefix that open cockpit's screens."),
     group(super::LOOK, "Cockpit's status bar, its icons and its places to tap."),
     group(super::WINDOWS, "How large the popups are, and what opens a file."),
     group(super::PANEL, "How the panel looks, how hard its Claude thinks and what it keeps."),
     group(super::ACCOUNTS, "When cockpit switches to another account, and when it warns."),
     group(super::LAYOUTS, "How often cockpit saves your windows, and how many saves it keeps."),
+    group(super::TMUX, "The two options of tmux itself that cockpit needs."),
     Group {
         name: "Advanced",
         about: "Settings that few people need: the hooks, the colours and the download.",
@@ -1378,7 +1379,8 @@ fn read() -> Result<(Vec<Entry>, Vec<Found>, saved::Values), String> {
     let mut wrong = super::wrong(&now);
     // what stops the hooks comes first
     wrong.sort_by_key(|f| !f.fails);
-    Ok((super::entries()?, wrong, saved::values(now)))
+    let now = saved::values(now);
+    Ok((super::entries(&now)?, wrong, now))
 }
 
 pub(super) fn main() -> i32 {
