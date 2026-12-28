@@ -1,5 +1,5 @@
 //! The panel's History view (#2921): the entries [`super::history`] keeps, on `pick`'s list and
-//! filter. Pins come first, then this project's, newest first. Tab reads a whole entry, and Enter
+//! filter. This project's come first, then the others, newest first. Tab reads a whole entry, and Enter
 //! opens it in the Result or Steps view, whose keys insert, send and copy it.
 use super::history::{Entry, Kept};
 use super::project::{self, Project};
@@ -20,7 +20,7 @@ const NAME_MAX: usize = 20;
 const TITLE_MAX: usize = 40;
 
 pub struct Past {
-    /// Pins, then this project's entries, then the others, each newest first.
+    /// This project's entries, then the others, each newest first.
     kept: Vec<Kept>,
     /// The first of `kept` that is another project's.
     others: usize,
@@ -133,9 +133,8 @@ impl Past {
 
     fn sort(&mut self) {
         let mut kept = std::mem::take(&mut self.kept);
-        let rank = |k: &Kept| if k.pinned { 0 } else { 2 - u8::from(self.ours(k)) };
-        kept.sort_by_key(|k| (rank(k), Reverse(k.ms)));
-        self.others = kept.iter().take_while(|k| rank(k) < 2).count();
+        kept.sort_by_key(|k| (!self.ours(k), Reverse(k.ms)));
+        self.others = kept.iter().take_while(|k| self.ours(k)).count();
         self.kept = kept;
         self.fill();
     }
@@ -150,14 +149,10 @@ impl Past {
         self.pick.set_rows(self.kept[..n].iter().map(row).collect(), self.area);
     }
 
-    /// The folder's entries read again, the one named `select` selected, else the row that was.
-    pub fn reload(&mut self, kept: Vec<Kept>, select: &str) {
+    /// The folder's entries read again.
+    pub fn reload(&mut self, kept: Vec<Kept>) {
         self.kept = kept;
         self.sort();
-        if let Some(i) = self.pick.shown.iter().position(|&r| self.pick.rows[r].key == select.as_bytes()) {
-            self.pick.sel = i;
-            self.pick.clamp(self.area);
-        }
     }
 
     pub fn widen(&mut self) {
@@ -197,7 +192,7 @@ impl Past {
         let Some(k) = self.of(r) else { return Line::default() };
         let (value, meta, accent) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.accent));
         let lead = format!("{:>4} ", self.age(k));
-        // a list of one project names no window, also on a pin of another: the text gets the room
+        // a list of one project names no window: the text gets the room
         let from = |e: &Entry| match self.all {
             true => origin(e, &th.g, (2 * NAME_MAX + 3).min(w * 2 / 5)),
             false => th.g.trunc(&project(e), NAME_MAX.min(w / 3)),
@@ -206,13 +201,11 @@ impl Past {
             Ok(e) => (first_line(e), from(e)),
             Err(_) => ("cannot be read".into(), String::new()),
         };
-        let mark = if k.pinned { th.g.star } else { " " };
-        let used = 1 + mark.width() + lead.width() + 1 + from.width();
+        let used = 1 + lead.width() + 1 + from.width();
         let what = th.g.trunc(&what, w.saturating_sub(used));
         let pad = " ".repeat(w.saturating_sub(used + what.width()) + 1);
         Line::from(vec![
             if sel { Span::styled(th.g.active, accent) } else { Span::raw(" ") },
-            Span::styled(mark, accent),
             Span::styled(lead, meta),
             Span::styled(what, if sel { value.add_modifier(Modifier::BOLD) } else { value }),
             Span::raw(pad),
@@ -306,7 +299,7 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     /// `^X` deletes only on its second press, and only the entry it named: any other key keeps it, and
-    /// one that another panel pinned meanwhile is never said to be deleted (#2921).
+    /// one that another panel deleted meanwhile is said to be gone (#2921).
     #[test]
     fn a_delete_in_the_history_needs_its_second_key() {
         let d = std::env::temp_dir().join(format!("cockpit-past-{}", std::process::id()));
@@ -326,9 +319,9 @@ mod tests {
             a.key(k);
             seen.push(there());
         }
-        // another panel pins the other one between the two keys: its text is still on disk
+        // another panel deletes the other one between the two keys
         a.key(ctrl('x'));
-        std::fs::rename(&old, d.join("1000000000001-7.pin.json")).unwrap();
+        std::fs::remove_file(&old).unwrap();
         a.key(ctrl('x'));
         let said = a.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();
         std::fs::remove_dir_all(&d).unwrap();
@@ -337,14 +330,13 @@ mod tests {
         assert_eq!(seen, [both, both, both, both, both, (false, true)]);
     }
 
-    /// Pins first, then this project's by its repo, newest first. An entry nobody can read is
+    /// This project's first, by its repo, newest first. An entry nobody can read is
     /// listed, and another project's only after the widen key (#2921).
     #[test]
     fn this_projects_entries_come_first_and_an_unreadable_one_is_listed() {
         let kept = |name: &str, ms, repo: Option<&str>| Kept {
             name: name.into(),
             ms,
-            pinned: name == "pin",
             entry: repo.map_or(Err("broken".into()), |r| {
                 Ok(Entry {
                     dir: "/gone".into(),
@@ -358,7 +350,6 @@ mod tests {
             kept("old", 1, here),
             kept("other", 9, there),
             kept("broken", 2, None),
-            kept("pin", 0, there),
             kept("new", 3, here),
         ];
         let mut p = Past::new(all, "/here/lane", here, 9);
@@ -369,8 +360,8 @@ mod tests {
                 .map(|r| String::from_utf8_lossy(&r.key).into_owned())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(&p), ["pin", "new", "broken", "old"]);
+        assert_eq!(names(&p), ["new", "broken", "old"]);
         p.widen();
-        assert_eq!(names(&p), ["pin", "new", "broken", "old", "other"]);
+        assert_eq!(names(&p), ["new", "broken", "old", "other"]);
     }
 }

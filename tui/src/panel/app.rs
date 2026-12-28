@@ -1604,7 +1604,7 @@ impl App {
                     self.send_anyway(verb, *back);
                 }
             }
-            About::Delete(name) => self.change_entry(&name, |d| history::delete(d, &name).map(|()| (name.clone(), "deleted"))),
+            About::Delete(name) => self.delete_entry(&name),
             About::DeleteTemplate(id, seen) => self.delete_template(&id, &seen),
             About::Leave if self.view == View::Fill => self.leave_fill(),
             About::Leave if matches!(self.view, View::Reuse { .. }) => self.leave_reuse(),
@@ -1962,25 +1962,14 @@ impl App {
         match k.code {
             KeyCode::Char('x') if ctrl => {
                 let Some(e) = p.selected() else { return };
-                let (name, pinned) = (e.name.clone(), if e.pinned { "the pinned " } else { "" });
+                let name = e.name.clone();
                 let how = if self.tablet {
                     "tap delete again, or ^X, to delete it, anything else keeps it"
                 } else {
                     "^X again deletes it, any other key keeps it"
                 };
-                let ask = format!("delete {pinned}\"{}\"? {how}", Past::title(e));
+                let ask = format!("delete \"{}\"? {how}", Past::title(e));
                 return self.ask_first(About::Delete(name), ask);
-            }
-            KeyCode::Char('k') if ctrl => {
-                let Some(e) = p.selected() else { return };
-                let (name, said) = match e.pinned {
-                    true => (e.name.clone(), "unpinned: the next write can delete it"),
-                    false => (e.name.clone(), "pinned: the count never deletes it"),
-                };
-                if !e.pinned && e.entry.is_err() {
-                    return self.say(Level::Warn, "an entry that cannot be read is not pinned");
-                }
-                return self.change_entry(&name, |d| Ok((history::flip_pin(d, &name)?, said)));
             }
             KeyCode::Char('e') if ctrl => return p.widen(),
             KeyCode::Tab if p.selected().is_some() => return self.view = View::Entry { scroll: 0 },
@@ -1996,20 +1985,18 @@ impl App {
         }
     }
 
-    /// Runs `f` on the history's folder, reads it again, and says what was done or why not. `f`
-    /// gives the name to select after it.
-    fn change_entry(&mut self, name: &str, f: impl Fn(&Path) -> Result<(String, &'static str), String>) {
+    /// Deletes the entry named `name`, reads the folder again, and says what was done or why not.
+    fn delete_entry(&mut self, name: &str) {
         let Some(Ok(d)) = &self.history else { return };
-        let done = f(d);
+        let done = history::delete(d, name);
         let read = history::list(d);
-        let select = done.as_ref().map_or(name, |(n, _)| n).to_string();
         if let (Ok(kept), Some(p)) = (&read, &mut self.past) {
-            p.reload(kept.clone(), &select);
+            p.reload(kept.clone());
         }
         match (done, read) {
             (Err(why), _) => self.say(Level::Warn, format!("not done: {why}")),
-            (Ok((_, said)), Ok(_)) => self.say(Level::Info, said),
-            (Ok((_, said)), Err(why)) => self.say(Level::Warn, format!("{said}, but the history cannot be read again: {why}")),
+            (Ok(()), Ok(_)) => self.say(Level::Info, "deleted"),
+            (Ok(()), Err(why)) => self.say(Level::Warn, format!("deleted, but the history cannot be read again: {why}")),
         }
     }
 
