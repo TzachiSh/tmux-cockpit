@@ -223,6 +223,8 @@ pub struct Glyphs {
     pub active: &'static str,
     /// The lit button's mark.
     pub lit: &'static str,
+    /// Around the name of a place in a text.
+    pub place: [&'static str; 2],
     /// After the name of a button that opens a list.
     pub opens: &'static str,
     pub enter: &'static str,
@@ -328,6 +330,7 @@ impl Glyphs {
             sub: "\u{2726}",
             active: "▎",
             lit: "▸",
+            place: ["‹", "›"],
             opens: "▾",
             enter: "↵",
             ellipsis: "…",
@@ -398,6 +401,7 @@ impl Glyphs {
             sub: "&",
             active: ">",
             lit: ">",
+            place: ["<", ">"],
             opens: "v",
             enter: "<",
             ellipsis: "...",

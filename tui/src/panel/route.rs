@@ -34,9 +34,9 @@ pub fn route(flow: &Flow, choice: &str) -> Route {
     choose(rule(flow), choice)
 }
 
-/// [`route`] for the template form's `p`, which has no flow.
-pub fn for_values(choice: &str) -> Route {
-    choose(("haiku", "finds the values of a text"), choice)
+/// [`route`] for "Reuse it", which has no flow.
+pub fn for_reuse(choice: &str) -> Route {
+    choose(("haiku", "finds what changes in a text"), choice)
 }
 
 fn choose((rm, rwhy): (&str, &str), choice: &str) -> Route {

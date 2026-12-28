@@ -17,6 +17,7 @@ pub mod project;
 pub mod prompts;
 pub mod redact;
 pub mod request;
+pub mod reuse;
 pub mod route;
 pub mod shelf;
 pub mod stream;
