@@ -10,6 +10,7 @@
 import { account, accountStart, accountTurn } from './account.js'
 import { draft, draftEnd, draftStart, draftTurn, draftWait } from './draft.js'
 import { toEvent } from './map.js'
+import { name, nameTool } from './name.js'
 import { send, sendTool } from './send.js'
 import { countAtStart, wakes } from './wakes.js'
 
@@ -29,7 +30,7 @@ const NOT_RUNNING = 'cockpit: the turn.start line did not run, so the pane may r
 // call, and a start whose line did not run says so (NOT_RUNNING). The account mod's mark for a
 // main turn's end lands before the end goes on (account.js, accountTurn), which says its own
 // failures. The wake limit's other hooks, and its queue, are wakes.js's, and the send tool's
-// tool.run hook is send.js's. A main turn's start, with its text, and end also go to the draft
+// tool.run hook is send.js's, the name tool's name.js's. A main turn's start, with its text, and end also go to the draft
 // mark's count of queued prompts (draft.js): draftTurn as the start's line is pushed, with that
 // line's run, so its 0 lands only once the line wrote running, draftEnd before the end's account
 // mark, and draftWait once the end's hooks beneath it ran.
@@ -59,8 +60,8 @@ export const register = on => {
   })
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
   // throws" (API types, On). The session's wake count starts in the queue and nothing waits for it
-  // (wakes.js). The send tool is registered before the start goes on, as the API types'
-  // example does, so it is listed by turn one (send.js). The account mod forgets the pane's engine
+  // (wakes.js). The send and name tools are registered before the start goes on, as the API types'
+  // example does, so they are listed by turn one (send.js, name.js). The account mod forgets the pane's engine
   // requests and marks nothing (account.js). The draft mark starts as the box stands, and nothing
   // waits for it, as its write may take up to a run's bound; it never rejects, and says its own
   // failures (draft.js).
@@ -68,6 +69,7 @@ export const register = on => {
     void countAtStart($)
     void draftStart($)
     await sendTool($, MSG)
+    await nameTool($)
     await accountStart($)
     return next(e)
   })
@@ -75,6 +77,7 @@ export const register = on => {
   draft(on)
   wakes(on)
   send(on, MSG)
+  name(on, MSG)
 }
 
 // The core's runs, one after another: each line changes the pane's state, so a turn's end must

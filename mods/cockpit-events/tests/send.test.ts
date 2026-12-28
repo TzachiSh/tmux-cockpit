@@ -120,7 +120,7 @@ function world($: Engine, on: On, more: Partial<How> = {}) {
   on('tool.register', async (_, e) => {
     registered.push(e)
     if (how.refuse) throw new Error('the tool cannot be registered')
-    if (how.hold) {
+    if (how.hold && e.name === 'send') {
       reach()
       await new Promise<void>(done => (letGo = done))
     }
@@ -167,6 +167,7 @@ test('session start registers the send tool, with how to list who can receive', 
       inputSchema: SCHEMA,
       isDeferred: true,
     },
+    expect.objectContaining({ name: 'name', isDeferred: false }),
   ])
 })
 

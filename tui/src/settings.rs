@@ -503,8 +503,8 @@ const AGENTS: &str = "@cockpit_agents";
 
 /// Options that cockpit writes itself and that [`WRITERS`] do not name: a test finds each one the code names.
 const OWN: &str = "agentview attach_line basket basket_sent bg bg_ids bill bill_file bill_mod bill_said board_wake cfg \
-    cfg_any cfg_unseen cwd desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
-    layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_by \
+    cfg_any cfg_unseen cwd desc_auto desc_branch desc_by dir dir_before draft fg fmt_v job job_name job_session job_state \
+    layout_last made poll_dir poll_err poll_pid restarted resume_dir review review_err review_queued role_auto role_by \
     sandboxed session spent started subs transcript";
 /// The files that write most of cockpit's own options. A name in them is cockpit's.
 const WRITERS: [&str; 2] = [include_str!("../../cockpit.tmux"), include_str!("../../scripts/lib/statusbar.conf")];
@@ -598,11 +598,15 @@ fn wrong(set: &[(String, String)], refuses: impl Fn(&str) -> bool, pool: impl Fn
             _ => {}
         }
     }
-    let list = agents_in(now(AGENTS)).unwrap_or(crate::data::KNOWN.trim());
-    let glob = now(GLOB);
-    if !glob.is_empty() && glob != format!("|{list}|") {
-        let wrong = format!("is not the list of {AGENTS}, and each load overwrites it");
-        add(false, GLOB, wrong, format!("set {AGENTS} alone, and reload"));
+    // each load writes both, so another list in its place was set by hand
+    let (glob, made) = (now(GLOB), now("@cockpit_agents_made"));
+    if !glob.is_empty() && glob != made {
+        add(
+            false,
+            GLOB,
+            "was set by hand, and each load overwrites it".into(),
+            format!("set {AGENTS}, and reload"),
+        );
     }
     for (name, _) in set.iter().filter(|(n, _)| n.starts_with("@cockpit_")) {
         if name != GLOB && !ALL.iter().any(|s| s.option == name) && !own(name) {
@@ -674,6 +678,7 @@ mod tests {
         // the defaults that bash and tmux use, as the plugin's files write them
         let load = include_str!("../../cockpit.tmux");
         let bar = include_str!("../../scripts/lib/statusbar.conf");
+        let fmt = include_str!("../../scripts/lib/fmt.sh");
         for s in ALL {
             let (o, d) = (s.option, s.default);
             let written = match s.group {
@@ -694,12 +699,12 @@ mod tests {
             bar.matches("set -goq @thm_").count(),
             ALL.iter().filter(|s| s.group == COLOURS).count()
         );
-        for (o, var) in [
-            ("@cockpit_popup_width", "PW"),
-            ("@cockpit_popup_height", "PH"),
-            ("@cockpit_panel_mode", "pmode"),
+        for (o, var, file) in [
+            ("@cockpit_popup_width", "pw", fmt),
+            ("@cockpit_popup_height", "ph", fmt),
+            ("@cockpit_panel_mode", "pmode", load),
         ] {
-            assert!(load.contains(&format!("${{{var}:-{}}}", default(o))), "{o}");
+            assert!(file.contains(&format!("${{{var}:-{}}}", default(o))), "{o}");
         }
         assert!(bar.contains(&format!("#{{@panestate_ctx}},{CONTEXT_FROM}}}")));
         assert!(bar.contains(&format!("#{{client_width}},{TOUCH_UNDER}}}")));

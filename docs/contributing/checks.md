@@ -25,6 +25,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 1 | A busy pane gets nothing pasted, and its review is queued | `tmux-review: a delivery into a busy pane still archives the comment store` | tests/run.sh |
 | 1 | Another agent in front of a stopped claude gets its own review, and the claude's stays queued | `#2976: codex in front of a claude stopped mid-turn gets the review, and the claude's own stays queued` | tests/run.sh |
 | 1 | The notice of a message to a name goes to the session that name means, looked up once | `a name is asked for its session once, and the count, the send and the wake take that id` | mods/cockpit-events/tests/send.test.ts |
+| 1 | A bare name means the sender's own project, `project/Name` another one, and an unclear name reaches nobody | `each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices` | tests/run.sh |
 | 1 | A queued review is handed over once, at the next Stop | `review-gate plugin: a queued review is the Stop's whole additionalContext` | tests/run.sh |
 | 1 | Each delivered batch stays in delivered.md until the next approve | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | 1 | A delivery cut on the older review's queue mark is handed over once | `a review delivery cut on the older review's queue mark delivers once, never handed over twice (#2774)` | tests/run.sh |
@@ -255,13 +256,16 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | states | `agent-state: recorded hook payloads walk the state by event table (#1566)` | tests/run.sh |
 | board | `cockpit-board: r reviews a tile's pane, the return trip lands on the same pane, and jump ends the loop` | tests/run.sh |
 | messages between claudes | `a message to a name is stored for the session of the one pane that has it, and a name with no pane, two or an ended Claude is refused with nothing stored` | tests/run.sh |
-| 1 | A bare name means the sender's own project, `project/Name` another one, and an unclear name reaches nobody | `each of two projects has a pane of one name: a bare name reaches the sender's own project's, project/Name the other's, a name of one other project alone reaches it and says so, and an unclear one lists the choices` | tests/run.sh |
 | a claude names its pane | `a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's` | tests/run.sh |
+| each claude has a name | `a claude that gave no name or description is asked at each prompt and has both from cockpit after one turn, by its title or folder with no secret, until it gives its own, and a typed name stays` | tests/run.sh |
+| each claude has a name, and cockpit's own is taken for nobody's | `cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a name is told to drop its number only when no pane of its project has that word` | tests/run.sh |
+| each claude has a name, by the tool | `the name tool runs cockpit-msg name for its own claude, and a refusal names why` | mods/cockpit-events/tests/name.test.ts |
 | a window shows its agent's name | `a window has its agent's name, one named by hand keeps its own, and so does the user's own format` | tests/run.sh |
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
+| panel | `a_picked_kind_holds_for_one_text_and_offers_a_prompt` | tui/tests/panel_hide.rs |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/past.rs |
 | panel | `a_prompt_of_another_project_shows_its_window_under_see_all` | tui/tests/panel_hide.rs |
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |

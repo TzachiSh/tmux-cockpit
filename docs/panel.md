@@ -18,7 +18,11 @@ file and the answer to a private temp file for the paste.
 
 - **Compose**: type rough words. `^S` writes a prompt, command, steps,
   text or hint from them, `^F` fixes the spelling, `^T` inserts them as
-  typed. `⇥` picks the output type and `^N` the model. `^R` turns on
+  typed. The title says what you write: a prompt on a Claude pane, a shell
+  command on a shell. `⇥` lists the other kinds by name. The one you pick
+  holds until its text comes back. On a Claude pane its result says
+  `you picked this kind`, and `p` writes the same words as a prompt
+  instead, a new call. `^N` picks the model. `^R` turns on
   explore first: the write may read a few files in the pane's repo, so
   the prompt names real files and functions (local windows only, never ssh,
   `/`, your home folder or a folder whose path looks like it holds a secret;
@@ -219,7 +223,7 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `repo` | the git folder all the repo's worktrees share, or `null` when the panel read none |
 | `window` | the window's name when the panel opened. Entries from before this field have none |
 | `flow` | `write`, `fix`, `explain`, `ask` or `template` |
-| `out` | a write's type as picked in the box: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
+| `out` | the kind a write was asked for: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
 | `request` | what you typed, the question of the Explain tile you picked, or for a filled template the line `fill in the template <name> for ...`, which says the project it is for |
 | `answers` | each question the panel or the template asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
@@ -1067,8 +1071,7 @@ border, and a drag over several lines would copy the bars (#3062).
 At 40x12 (a phone in portrait), Steps:
 
 ```
- panel · t:1 · work ────────────────────
-Steps (bash)
+── Your commands in steps (bash) ── fo…
 
  1 Remove the old build
      $ rm -rf target
@@ -1145,7 +1148,7 @@ In tablet mode:
   80x27 popup gets tall tiles, and an 80x24 one and a 40x20 phone in portrait do not.
 - **Buttons replace the footer.** Each footer hint that names one key becomes a
   `[ verb ]` button on the bottom rows (Compose: write, fix spelling, insert as
-  typed, type, model, explore, keys, home), wrapped to more rows when narrow. Ranges and
+  typed, kind, model, explore, keys, home), wrapped to more rows when narrow. Ranges and
   arrows (`1-5`, `↑↓`) become no button. Keys keep working in both modes.
 - **Confirm** gets a big `yes` and `no` pair at the top, 3 rows tall while the
   body keeps half the rows. `yes` is `y`, never Enter, so a multi-line send
@@ -1235,7 +1238,7 @@ sends `prefix + f`.
 A panel that ends with work in it keeps that work for its pane, and the next `prefix f` on the same
 pane brings it back, for a day.
 
-- **Kept with the work:** the draft, with the cursor at its end, the output type, the model, the explore toggle
+- **Kept with the work:** the draft, with the cursor at its end, the kind of text, the model, the explore toggle
   (dropped, with a note, if the pane is no longer local), and the run: the flow, the turns, the
   question rounds, a batch's questions still to come, the options, Explain's log, the prompt for the
   agent, the model the call went to and why.
