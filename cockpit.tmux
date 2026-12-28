@@ -206,9 +206,6 @@ elif [ -n "$stock" ]; then
             set-option -g automatic-rename-format "$ours" ;;
     esac
 fi
-# the windows whose panes print nothing now look too, as `windows_look` in tui/src/name.rs has it
-wn=$(tmux show-options -gv automatic-rename 2>/dev/null)
-[ -z "$wn" ] || tmux set-option -g automatic-rename "$wn"
 
 # --- keys ---------------------------------------------------------------------
 # A key the plugin lets go of gets its stock binding back, or is unbound if stock

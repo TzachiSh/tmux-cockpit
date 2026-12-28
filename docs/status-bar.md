@@ -227,9 +227,10 @@ the end, so it keeps its start.
 tmux names a window after the pane's own name (`@cockpit_role`), as `Builder`, and as
 it did before when the pane has none (#3064). The plugin sets tmux's
 `automatic-rename-format` for it. With a panel in front, the name is that of the pane under it.
+tmux works a name out when the window's active pane prints, so a load shows in an idle window at its next output.
 
 - A window you named, with `rename-window` or `new-window -n`, keeps its name, as tmux
-  names no such window. `set -w automatic-rename on` gives it back to tmux.
+  names no such window. `set -wu automatic-rename` gives it back to tmux.
 - A format of your own is left alone.
 - With `@cockpit_statusbar off` cockpit sets none, and a load takes its own out.
 

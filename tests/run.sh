@@ -3525,7 +3525,7 @@ is "#3062: an open panel is in view only while it is the active pane" "shown out
 unset -f kb_side
 # #3064: the panel is still in front of KBX, and none of these panes prints anything.
 kb_wins() { "$TMUX_REAL" -L "$KB" list-windows -a -F '#{window_name}' | grep -cx "$1"; }
-kbs=$(kb_wins claude); "$TMUX_REAL" -L "$KB" set -w -t "$KBX" automatic-rename on
+kbs=$(kb_wins claude); "$TMUX_REAL" -L "$KB" set -wu -t "$KBX" automatic-rename
 for p in "$KBX Builder" "${KBP[0]} Third"; do
     TMUX=$("$TMUX_REAL" -L "$KB" display -p '#{socket_path},#{pid},0') "$COCKPIT_TUI_BIN" name ${p% *} "${p#* }" >/dev/null 2>&1
 done
