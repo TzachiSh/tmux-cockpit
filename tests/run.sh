@@ -380,8 +380,6 @@ unset COCKPIT_PANEL_MODE COCKPIT_PANEL_DROPPED COCKPIT_PANEL_HIDE_TAKEN COCKPIT_
 unset COCKPIT_VIEW_BACK COCKPIT_BASKET_PANE COCKPIT_FILES_STATE COCKPIT_TEST_TMUX_GUARD
 unset COCKPIT_GITHUB COCKPIT_TUI_RELEASES COCKPIT_TUI_REPO TM_SID TM_CLIENT TM_PANE TM_POPUP
 unset TM_NEEDS MD_EDIT REVIEW_PANE_ID REVIEW_CLIENT
-# The key cockpit-panel tells the binary (#1121): a caller's would name a key in the help.
-unset COCKPIT_PANEL_KEY
 # The board's Termux test (#1115): a TERMUX_VERSION, or a PREFIX in Termux's own tree, opens
 # the panel as a tablet's, and a panel row reads another screen.
 unset TERMUX_VERSION PREFIX
@@ -3763,20 +3761,25 @@ is "#2875: the same claude stopped with a shell in front gets nothing" "0" \
 # A hidden panel keeps the claude it was opened on beside its state, as it keeps the folder.
 PNENV0=$PNENV; PNENV="$PNENV XDG_STATE_HOME=$(tq "$PND/hidst")"
 pn_hooked_go "$PND/flip-h"
-"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-z
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" Escape
+until_cap "$PN" "$PNB" '*insert as typed*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" -l ' as typed here'
+until_cap "$PN" "$PNB" '*as typed here*' >/dev/null
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-c
 pn_gone "$PNB"
 PNH="$PND/hidst/tmux-cockpit/panel/$("$TMUX_REAL" -L "$PN" display -p '#{pid}')-${PNA#%}.claude"
 until_out '?*' ls -- "$PNH" >/dev/null ||
-    bad "#2875: ^Z keeps the claude beside the hidden panel's state" "a .claude file" "none"
+    bad "#2875: a closed panel keeps the claude beside the hidden panel's state" "a .claude file" "none"
 pn_set @cockpit_dir "$PNF2"
 PNB=$("$TMUX_REAL" -L "$PN" new-window -d -P -F '#{pane_id}' -t t: \
     "$PNENV $(tq "$DIR/scripts/cockpit-panel") -p $PNA -c pn-client")
-until_cap "$PN" "$PNB" '*i insert*' ||
-    bad "#2875: the hidden panel comes back" "i insert" "$(pn_cap)"
-pn_insert
-until_cap "$PN" "$PNA" '*panel says hi*'
-is "#2875: a panel hidden and brought back pastes into its claude, its folder moved meanwhile" "1" \
-    "$(pn_count "$PNA" 'panel says hi')"
+until_cap "$PN" "$PNB" '*as typed here*' ||
+    bad "#2875: the draft comes back" "as typed here" "$(pn_cap)"
+"$TMUX_REAL" -L "$PN" send-keys -t "$PNB" C-t
+pn_gone "$PNB"
+until_cap "$PN" "$PNA" '*as typed here*'
+is "#2875: a draft kept and brought back pastes into its claude, its folder moved meanwhile" "1" \
+    "$(pn_count "$PNA" 'as typed here')"
 PNENV=$PNENV0
 # #2875: a text the panel did not send is kept. Every way out of the panel loads each text left
 # into a tmux buffer of its own name.
@@ -3915,10 +3918,10 @@ pact() {
 is "a line for another pane than the one opened on pastes nothing" "" "$(pact 'paste %9' hi)"
 fi
 
-echo "== cockpit-panel: ^Z hides the panel and the next run on the pane brings it back (#278) =="
+echo "== cockpit-panel: a closed panel keeps its draft and the next run on the pane brings it back (#278) =="
 # The wrapper in a window stands in for the popup prefix f opens: the window
 # closing is the popup closing, and a second run on the same pane is prefix f again. Only the
-# rows the draft needs stay: ^Z keeps it, the next run brings it back, and a panel killed from
+# rows the draft needs stay: ^C keeps it, the next run brings it back, and a panel killed from
 # outside keeps it too (#2900).
 if need_tmux "cockpit-panel hide and resume"; then :; else
 # As the insert block's: a blank in the folder's own name (#990, C2c).
@@ -3952,9 +3955,9 @@ until_cap "$PH" "$PHB" '*will send*' || bad "the panel opens on Home" "will send
 until_cap "$PH" "$PHB" '*type what you want*'
 "$TMUX_REAL" -L "$PH" send-keys -t "$PHB" -l 'keep this draft'
 until_cap "$PH" "$PHB" '*keep this draft*'
-"$TMUX_REAL" -L "$PH" send-keys -t "$PHB" C-z
-if ph_gone "$PHB"; then ok "^Z closes the panel"; else
-    bad "^Z closes the panel" "the window gone" "$(ph_cap)"
+"$TMUX_REAL" -L "$PH" send-keys -t "$PHB" C-c
+if ph_gone "$PHB"; then ok "^C closes the panel"; else
+    bad "^C closes the panel" "the window gone" "$(ph_cap)"
 fi
 until_out '?*' ls -- "$PHF" >/dev/null
 ph_open "$PHA"

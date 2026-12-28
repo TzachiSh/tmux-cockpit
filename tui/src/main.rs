@@ -64,7 +64,6 @@ fn panel(args: &[String]) {
     a.tablet = tablet;
     a.history = Some(cockpit_tui::panel::history::dir().ok_or_else(|| "no absolute XDG_STATE_HOME or HOME".into()));
     a.termux = cockpit_tui::panel::is_termux();
-    a.click = std::env::var_os("COCKPIT_PANEL_CLICK").is_some_and(|v| v == "1");
     // other panes' hidden panels the wrapper dropped: their panes are gone
     if let Ok(gone) = std::env::var("COCKPIT_PANEL_DROPPED") {
         // counted, not named: a gone pane has no label, and its id tells a person nothing (#1407)
@@ -95,10 +94,6 @@ fn panel(args: &[String]) {
     }
     // cockpit-panel says when an ask opens with a panel already hidden on the pane
     a.hide_taken = std::env::var_os("COCKPIT_PANEL_HIDE_TAKEN").is_some_and(|v| v == "1");
-    // the key cockpit-panel read from the binding noted `cockpit: panel` (#1121)
-    if let Ok(k) = std::env::var("COCKPIT_PANEL_KEY") {
-        a.set_panel_key(&k);
-    }
     // the pane's prompt basket (#365 child 5): a send from Compose carries its refs
     a.basket_raw = cockpit_tui::basket::read_text(pane).unwrap_or_default();
     a.basket = cockpit_tui::basket::from_body(&a.basket_raw);
@@ -119,26 +114,9 @@ fn panel(args: &[String]) {
         cockpit_tui::push::watch_pane(pane.into(), &own);
     }
     view::run(&mut a);
-    // #2900: a hide or an action takes the draft with it, so a late hangup keeps nothing
-    if a.hide || a.action.is_some() {
+    // #2900: an action takes the draft with it, so a late hangup keeps nothing
+    if a.action.is_some() {
         action::keep_set(None);
-    }
-    if a.hide {
-        let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
-            out::err_line("cockpit-tui: hiding needs COCKPIT_ACTION to carry the state; it is lost");
-            std::process::exit(1);
-        };
-        let kept = action::hide_body(&a, unix_now()).ok_or_else(|| "too much to keep".to_string());
-        if let Err(e) = kept.and_then(|b| action::write_hidden(std::path::Path::new(&f), &b).map_err(|e| e.to_string())) {
-            out::err_line(format_args!("cockpit-tui: cannot keep the hidden panel: {e}"));
-            std::process::exit(1);
-        }
-        if let Some(w) = action::work(&a)
-            && let Err(e) = action::write_text(std::path::Path::new(&f), &w.text())
-        {
-            out::err_line(format_args!("cockpit-tui: the hidden panel is kept with no text beside it: {e}"));
-        }
-        return;
     }
     // borrowed, as the view's body is read below for the .back file
     let Some(act) = a.action.as_ref() else { return keep_draft(&a) };

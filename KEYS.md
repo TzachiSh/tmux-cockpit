@@ -17,7 +17,7 @@ as `L` and opens the saves picker, and esc comes back to the board. With Caps Lo
 | `prefix u` | jump to the pane that needs you; again for the next one. |
 | `prefix r` | the board: every agent, blocked ones first; `r` on a row reviews its diff. |
 | `prefix i` | one screen about this pane: cwd, git root, state, review. |
-| `prefix f` | the panel: Claude writes, fixes or explains for this pane and pastes the answer in. `^Z` in it hides it; `prefix f` on the same pane brings it back. Needs `cockpit-tui`. |
+| `prefix f` | the panel: Claude writes, fixes or explains for this pane and pastes the answer in. `prefix f` on the same pane goes back to it. Needs `cockpit-tui`. |
 | `prefix e` | hide the status line, and the pane borders of every window, for this session; a message names the key that brings them back. Again restores them. |
 | `prefix b` | the branch popup (`cockpit-tui branch`) for this pane's repo. |
 | `prefix s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), with each session's agents previewed. Replaces stock `choose-tree`. |

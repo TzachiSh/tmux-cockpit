@@ -1187,15 +1187,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
     if copies {
         b.footer.insert(2.min(b.footer.len()), ("x".into(), "copy".into()));
     }
-    // before the help key, so a narrow footer drops it first; not where the view is
-    // not kept as it is: a call out, a confirm, a question
-    let hides = !matches!(app.view, View::Busy | View::Confirm { .. });
-    if hides
-        && asks.is_none()
-        && let Some(i) = b.footer.iter().position(|p| p.0 == "?" || p.0 == "F1")
-    {
-        b.footer.insert(i, ("^Z".into(), "hide".into()));
-    }
     b
 }
 
@@ -1494,18 +1485,7 @@ pub fn keys(app: &App, g: &Glyphs) -> Vec<(String, String)> {
             quit,
         ],
     };
-    let mut all: Vec<_> = all.into_iter().filter(|(k, _)| !k.is_empty()).collect();
-    let hide = if app.view == View::Busy {
-        s("^Z", "hide, once the call is back")
-    } else if let Some(k) = app.panel_key() {
-        // the key cockpit-panel read from the binding (#1121), never a fixed f
-        s("^Z", &format!("hide; prefix {k} on this pane brings it back"))
-    } else {
-        s("^Z", "hide; the panel key on this pane brings it back")
-    };
-    let at = all.iter().position(|(k, _)| k == "? F1" || k == "F1").unwrap_or(all.len());
-    all.insert(at, hide);
-    all
+    all.into_iter().filter(|(k, _)| !k.is_empty()).collect()
 }
 
 /// The `?` overlay over the whole panel. Returns the key count and rows, for
@@ -1604,10 +1584,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         .border_set(th.g.round)
         .border_style(Style::new().fg(th.label))
         .title(Line::from(Span::styled(title, Style::new().fg(th.accent))));
-    let mut copy = None;
     if !app.tablet {
         let foot = crate::chrome::footer(th, std::mem::take(&mut b.footer), w, 2);
-        copy = copy_hint(&foot, area).filter(|_| app.click);
         block = block.title_bottom(foot);
     }
     if let Some(n) = ind {
@@ -1701,21 +1679,7 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     hits.extend(place(top_hits, high));
     hits.extend(place(pad_hits, low));
     hits.retain(|h| app.tablet && !h.at.is_empty());
-    hits.extend(copy);
     (total, room, hits)
-}
-
-/// Where the footer `foot` on `area`'s bottom border has its `x copy`, as a tap on `x`.
-fn copy_hint(foot: &Line, area: Rect) -> Option<Hit> {
-    let i = foot
-        .spans
-        .windows(2)
-        .position(|s| s[0].content == "x" && s[1].content == " copy ")?;
-    let left: usize = foot.spans[..i].iter().map(Span::width).sum();
-    Some(Hit {
-        at: Rect::new(area.x + left as u16, area.bottom() - 1, "x copy".len() as u16, 1),
-        tap: Tap::Key(KeyEvent::from(KeyCode::Char('x'))),
-    })
 }
 
 /// The tap a frame's hit map puts under a cell.
@@ -1779,7 +1743,7 @@ pub fn run(app: &mut App) {
         libc::signal(libc::SIGHUP, on_stop as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, on_stop as *const () as libc::sighandler_t);
     }
-    let mut term = match crate::backend::init(true, app.mouse()) {
+    let mut term = match crate::backend::init(true, app.tablet) {
         Ok(t) => t,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui: {e}"));
@@ -1856,7 +1820,7 @@ pub fn run(app: &mut App) {
         match ev {
             Ok(Some(Event::Key(k))) => app.key(k),
             Ok(Some(Event::Paste(s))) => app.paste(&s),
-            Ok(Some(Event::Mouse(m))) if app.mouse() => mouse(app, &page.2, m, ms()),
+            Ok(Some(Event::Mouse(m))) if app.tablet => mouse(app, &page.2, m, ms()),
             Ok(_) => {}
             Err(e) if transient(&e) => {}
             Err(_) => break,
@@ -1866,7 +1830,7 @@ pub fn run(app: &mut App) {
             app.copied(&t, how);
         }
         // the Home tile flips the mode between two frames
-        if let Err(e) = crate::backend::mouse(app.mouse()) {
+        if let Err(e) = crate::backend::mouse(app.tablet) {
             app.say(Level::Warn, format!("could not switch the mouse: {e}"));
         }
     }

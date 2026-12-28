@@ -34,7 +34,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 2 | Kill hits only the chosen pane, checked at the kill | `cockpit-board: kill %N re-checks the pane's window id and kills only that pane (#301)` | tests/run.sh |
 | 2 | The x key's confirm writes the pane and window id the kill re-checks | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
 | 2 | A kill's question, the board's, the sessions popup's and the menu's, names or counts every agent it ends, and a yes to an old question asks again; the menu's kill goes to the pane it was asked about, and a click on a floating pane's `[x]` to that pane, at once for an idle shell | `cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect` | tests/run.sh |
-| 2 | A close of the pane in front ends the open panel, not the pane it is for | `#3062: a close of the pane in front ends the panel, not the pane it is for` | tests/run.sh, the cockpit-panel hide block |
+| 2 | A close of the pane in front ends the open panel, not the pane it is for | `#3062: a close of the pane in front ends the panel, not the pane it is for` | tests/run.sh, the block of a closed panel's draft |
 | 2 | A session kill re-checks the id and the name at that moment | `tm sessions picker: tm re-checks the id and the name before it acts (#245)` | tests/run.sh |
 | 2 | A window too small to show the question calls off a session kill, and a tap after a kill is called off selects the row drawn | `a_window_too_small_calls_off_an_armed_kill` | tui/src/sessions.rs |
 | 2 | A session kill stops when tmux cuts the read of the session tm runs in | `#2840: a cut read of the session tm runs in kills nothing, and tm says so` | tests/run.sh, the tm re-checks block |
@@ -84,7 +84,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | 5 | The redaction patterns: a private key block (PEM has its own matcher) | `a_private_key_block_goes_whole_even_when_cut_off` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a named secret keeps its name and loses its value (password:, Bearer, API-KEY =, token=) | `a_named_secret_keeps_its_name` | tui/tests/panel_core.rs |
 | 5 | The redaction patterns: a _-joined, camelCase or quoted secret name has its value hidden | `a_quoted_or_camelcase_secret_name_has_its_value_hidden` | tui/tests/panel_core.rs |
-| 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the ^Z state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
+| 5 | Redaction on the ask road (`load_in` in ask.rs, kept in the panel's state) | `a_key_at_the_cut_is_hidden_whole` | tui/tests/panel_ask.rs |
 | 5 | A hidden ask keeps no secret | `a_hidden_ask_keeps_no_secret` | tui/tests/panel_ask.rs |
 | 5 | Redaction on the commit subject road (`clean` in changes.rs) | `a_secret_in_a_commit_subject_is_sent_hidden_and_counted` | tui/tests/panel_changes_wired.rs |
 | 5 | Redaction on the changes road: folder names come out redacted on one line | `folder_names_come_out_redacted_on_one_line` | tui/tests/panel_changes.rs |
@@ -215,11 +215,11 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | Accounts login deletes only a folder its add made | `accounts_login_removes_only_a_folder_this_add_made` | tui/tests/hook.rs |
 | lost work | A text the panel could not send is kept | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | lost work | A kept draft's state is private per pane and never written over | `the_state_is_per_pane_private_and_never_overwritten` | tui/tests/panel_hide.rs |
-| lost work | Compose comes back after ^Z with its draft, cursor, type and model | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
+| lost work | Compose comes back with its draft, cursor, type and model | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
 | lost work | A review over 2048 bytes arrives whole in a 0600 file the pane names | `tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it` | tests/run.sh, the concurrent deliveries block |
-| lost work | A draft is kept when the panel is killed from outside, and the next run brings it back | `cockpit-panel: ^Z hides the panel and the next run on the pane brings it back (#278)` | tests/run.sh |
+| lost work | A draft is kept when the panel is killed from outside, and the next run brings it back | `cockpit-panel: a closed panel keeps its draft and the next run on the pane brings it back (#278)` | tests/run.sh |
 | lost work | A failed call leaves the draft unsent | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
-| lost work | A draft typed and never sent is lost only on a second key: on an answer, and on a result after ^Z | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
+| lost work | A draft typed and never sent is lost only on a second key: on an answer, and on a result that came back | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
 | lost work | The panel history's count never removes a pinned entry, the newest ones or the one just written | `a_prune_keeps_the_pinned_the_newest_and_its_own` | tui/src/panel/history.rs |
 | lost work | A delete in the panel's history needs its second key, and takes the entry it named | `a_delete_in_the_history_needs_its_second_key` | tui/src/panel/past.rs |
 | lost work | Each question that a second press answers goes on only at that very next key, never after the help, a paste, another key, the card or another view | `a_question_is_answered_only_by_the_next_key` | tui/src/panel/again.rs |
@@ -246,7 +246,7 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | jump | `prefix u goes to each waiting pane in turn, in a session group too (#3046)` | tests/run.sh |
 | review | `tmux-review --loop: a approves — the ref is the tree, the dir is gone, the next review is the delta` | tests/run.sh |
 | panel | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
-| panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the cockpit-panel hide block |
+| panel | `#3062: two presses open one panel, floating over its pane, keys act on that pane, and none opens on a panel` | tests/run.sh, the block of a closed panel's draft |
 | panel | `this_projects_entries_come_first_and_an_unreadable_one_is_listed` | tui/src/panel/past.rs |
 | panel | `a_prompt_of_another_project_shows_its_window_under_see_all` | tui/tests/panel_hide.rs |
 | sessions | `tm sessions picker: switch, create, kill and rename from a login shell (#245)` | tests/run.sh |

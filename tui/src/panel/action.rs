@@ -342,7 +342,7 @@ pub fn under_box(v: &View) -> &View {
     }
 }
 
-/// #2979: the unsent work a panel holds, whatever view is on top. ^Z's way back, ^C, a hangup, the
+/// #2979: the unsent work a panel holds, whatever view is on top. ^C, a hangup, the
 /// tmux buffer and the words about them all ask this.
 pub struct Work<'a> {
     app: &'a App,
@@ -577,12 +577,6 @@ pub fn keep_once() -> Option<std::io::Result<()>> {
     });
     KEPT.store(true, Ordering::SeqCst);
     r
-}
-
-/// `<path>.state` for a hidden panel, under [`write_state`]'s rules; the
-/// wrapper moves it to the pane's own path.
-pub fn write_hidden(path: &Path, body: &str) -> std::io::Result<()> {
-    fresh(Path::new(&format!("{}.state", path.display())), body)
 }
 
 fn view_out(v: &View) -> Option<Value> {

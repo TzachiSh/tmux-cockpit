@@ -373,7 +373,7 @@ After running the action the wrapper moves it aside and runs the binary again in
 cockpit-tui panel %N --resume <state> --last ok|failed:<why>
 ```
 
-(`--last hidden` is the other resume: [Hiding the panel](../panel.md#hiding-the-panel).)
+(`--last hidden` is the other resume: [What a closed panel keeps](../panel.md#what-a-closed-panel-keeps).)
 
 `ok` marks that step `✓ inserted` or `✓ sent`, by the verb (earlier rounds' steps `✓ done`: the
 state file keeps no verb per step), and selects the next one with a command. `failed:<why>`
@@ -404,9 +404,7 @@ note leads with the buffer, as the status line cuts a long line:
 `the panel closed before the send was done`, and a binary that exited with a status adds
 `; the panel exited N — see <log>`. The log names each buffer too. A buffer with a name of
 its own is never dropped by `buffer-limit` (tmux(1), BUFFERS), so it lasts until the server ends.
-Steps hidden with ^Z keep a refused step's text in a buffer too, as the steps may no longer
-hold it, and the one note then ends with `; hidden · prefix f on api:0 brings it back`. A
-hangup as the text is pasted gives the reason
+A hangup as the text is pasted gives the reason
 `the panel closed as the text was pasted, so it may have arrived`. Each tmux call on the way
 out has a bound of 2 s and a KILL 1 s later. After a load tmux did not answer, the wrapper asks
 tmux for no more loads, and the note goes to the log only. A text tmux does not take goes to the
