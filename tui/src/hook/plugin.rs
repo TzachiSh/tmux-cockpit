@@ -153,6 +153,7 @@ pub struct Effects {
     pub note: Option<crate::msg::Note>,
     pub remind: Option<crate::msg::Reminder>,
     pub fill: Option<crate::name::Fill>,
+    pub retitle: Option<crate::name::Retitle>,
     pub calls: u32,
     /// `tmux` takes an agent's name off the pane, so its window's name is looked at after (#3064)
     pub unnamed: bool,

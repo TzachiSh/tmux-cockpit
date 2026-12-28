@@ -5654,13 +5654,16 @@ cp /bin/bash "$OWD/sh/claude"
 cat > "$OWD/claude" <<OWEOF
 #!$OWD/sh/claude
 n=\${TMUX_PANE#%}; export HOME="$OWD" XDG_STATE_HOME="$OWD/state" COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN")
-hk() { printf '{"hook_event_name":"%s","session_id":"0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6%s","cwd":"$OWD/w"%s}' "\$2" "\$n" "\$3" |
+hk() { printf '{"hook_event_name":"%s","session_id":"0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6%s","cwd":"$OWD/w"%s}' "\$2" "\${v:-\$n}" "\$3" |
     CLAUDE_PID=\$\$ $(tq "$DIR/scripts/agent-state") "\$1"; }
 hk session SessionStart ',"source":"startup"' > "$OWD/note.\$n" 2>&1
 mkfifo "$OWD/in.\$n"
 while read -r c d; do
     [ "\$c" = prompt ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'branch has changed' > "$OWD/out.\$n"; continue; }
     [ "\$c" = ask ] && { hk session UserPromptSubmit ',"prompt":"x"' 2>&1 | grep -c 'Cockpit: name and describe this pane now' > "$OWD/out.\$n"; continue; }
+    v=
+    [ "\${c%?}" = title ] && { v=\${c#title}; hk session \$d 2>&1 | grep -o 'sessionTitle":"[^"]*' > "$OWD/said.\$n" || echo '":"-' > "$OWD/said.\$n"
+        sed 's/.*"//' "$OWD/said.\$n" > "$OWD/out.\$n"; continue; }
     [ "\$c" = note ] && { hk session SessionStart ',"source":"compact"' > "$OWD/said.\$n" 2>&1; echo noted > "$OWD/out.\$n"; continue; }
     [ "\$c" = stop ] && { hk sub-reconcile Stop ',"stop_hook_active":false' >/dev/null 2>&1; echo "stop:\$?" > "$OWD/out.\$n"; continue; }
     [ "\$c" = msg ] && { $(tq "$DIR/scripts/cockpit-msg") \$d > "$OWD/said.\$n" 2>&1; echo \$? > "$OWD/out.\$n"; continue; }
@@ -5734,13 +5737,32 @@ ow_fill="$ow_fill|$(ow_say 4 Builder1 w) $(ow_say 5 Builder2 w) $(ow_note 5)"; o
 ow_fill="$ow_fill|$(ow_note 5)"
 is "cockpit's own name and description are in no start note and no layout save, the claude's and the user's are, and a name is told to drop its number only when no pane of its project has that word" \
    "This pane is named Painter d | |The user named this pane |\"desc\":\"Draws the cart\" \"desc\":\"afgredb (touch ran)\" \"role\":\"\" \"role\":\"\" \"role\":\"\" \"role\":\"Builder\" \"role\":\"Painter\" \"role\":\"api\" \"role\":\"mine\" |Builder1+w:0 Builder2+w:0 This pane is named Builder2 d |This pane is named Builder2 d n " "$ow_fill"
-for ow_i in 4 5 6; do ow_say "$ow_i" end >/dev/null; done
+# #3151: 7 has a name from cockpit. What a prompt or a start gives Claude Code as the session's title, - for nothing
+ow_t() { ow_say "$1" "title${ow_v:-$1}" "${2:-UserPromptSubmit} ,\"prompt\":\"x\"${3:-}"; }
+ow_was() { printf ',"session_title":"%s"' "$1"; }
+"$TMUX_REAL" -L "$OWN" new-window -d -t shop: -c "$OWD/shop" "exec $OWD/claude" >/dev/null 2>&1
+ow_say 7 stop >/dev/null; ow_say 4 Painter w >/dev/null
+ow_fill="$(ow_t 7)"; ow_title 7 'Pack the box'; ow_fill="$ow_fill $(ow_t 7)|$(ow_t 4) $(ow_t 4 '' "$(ow_was Painter)")"; ow_say 4 Drawer w >/dev/null
+ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Painter)")|$(ow_t 4 '' "$(ow_was 'my_\"job\"')") $(ow_t 4 '' ',"cut":')"
+ow_fill="$ow_fill|$(ow_t 6 SessionStart ',"source":"clear"') $(ow_t 6 SessionStart ',"source":"resume"')"
+# a /clear gives a new id and cockpit's title is still known, then a new session has the same title from the user
+ow_v=a; ow_fill="$ow_fill|$(ow_t 4 SessionStart ",\"source\":\"clear\"$(ow_was Drawer)")"; ow_say 4 Cutter w >/dev/null
+ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Drawer)")"
+ow_v=b; ow_fill="$ow_fill|$(ow_t 4 SessionStart ",\"source\":\"startup\"$(ow_was Cutter)") $(ow_t 4 '' "$(ow_was Cutter)")"
+ow_say 4 Sewer w >/dev/null; ow_fill="$ow_fill $(ow_t 4 '' "$(ow_was Cutter)")"; ow_v=
+ow_line() { TMUX=$ow_sock TMUX_PANE=%6 HOME="$OWD" XDG_STATE_HOME="$OWD/state" feed "{\"session_id\":\"0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b66\",\"session_name\":\"$1\"}" "$DIR/scripts/agent-context" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$OWN" show-options -pqv -t %6 @cockpit_title; }
+ow_sock=$("$TMUX_REAL" -L "$OWN" display-message -p '#{socket_path},#{pid},0')
+ow_fill="$ow_fill|$(ow_line mine),$(ow_line 'Fix it')"
+is "Claude Code gets the pane's name as the session's title and follows a new one, through a /clear too, a title the user gave, one equal to the pane's name or an unread one stays, cockpit's own name waits for the generated title, and it is no title of the pane" \
+   "- W|Painter - Drawer|- -|- mine|- Cutter|- - -|,Fix it" "$ow_fill"
+for ow_i in 4 5 6 7; do ow_say "$ow_i" end >/dev/null; done
 ow_say 0 end >/dev/null
 is "a claude names and describes its own pane in plain text, the next one gets a number, a typed name stays, a branch change is said once, and an end takes only the agent's" \
    "Builder+afgredb (touch ran):0 Builder2+sells:0:2 010 :1 Builderafgredb (touch ran),apisells, ,api," \
    "$ow_got $(ow_names)"
 end_block "$OWD" -L "$OWN"
-unset ow_got ow_msg ow_far ow_fill ow_p ow_i
+unset ow_got ow_msg ow_far ow_fill ow_p ow_i ow_v ow_sock
 fi
 
 echo "== git.sh refusal is shown by tmux-review (#330) =="
