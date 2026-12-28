@@ -25,8 +25,8 @@ impl Drop for Dir {
 /// A temp dir holding `repo/a.rs`, `repo/b.md` and `other/c.rs`, canonical;
 /// `repo/.git` marks the project an ask needs. Every test here that reaches
 /// the product builds one first, so this is where the binary takes its one
-/// environment (#957): the developer's HOME, prompt overrides and
-/// COCKPIT_PANEL_MODEL answer no test.
+/// environment (#957): the developer's HOME and prompt overrides
+/// answer no test.
 fn tree(tag: &str) -> Dir {
     fake::fixed_env();
     let d = std::env::temp_dir().join(format!("cockpit-write-refs-{tag}-{}", std::process::id()));

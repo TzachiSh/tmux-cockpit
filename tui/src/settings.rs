@@ -5,7 +5,7 @@
 //!
 //! An option that cockpit writes itself is state, and is not here. The defaults that bash uses stay in
 //! `cockpit.tmux` and `scripts/lib`, so a load needs no binary, and a test below holds the two together.
-use crate::panel::request::Effort;
+use crate::panel::request::{Effort, time_limit};
 use crate::panel::{app, ask};
 use std::collections::HashMap;
 use std::fmt::{self, Display};
@@ -96,6 +96,8 @@ const SHARE: Allowed = Allowed::Rule(
 const SIZE: Allowed = Allowed::Rule("columns or rows from 3, as 100, or a share from 3% to 100%", size, "no popup opens");
 /// What a wrong word of the hooks' own options does: agents' states stop too.
 const NO_HOOK: &str = "no hook of cockpit works";
+/// What a wrong value of the panel's own calls does: a call costs money, so none goes with another value.
+const NO_CALL: &str = "the panel asks no model";
 const OPEN: When = When::Next("popup");
 const SCREEN: When = When::Next("opening of a screen");
 const CHECK: When = When::Next("check of the poller");
@@ -159,7 +161,7 @@ impl Setting {
 
 /// Each setting, a group's together, in the order they are shown.
 #[rustfmt::skip]
-pub static ALL: [Setting; 67] = [
+pub static ALL: [Setting; 69] = [
     key("@cockpit_menu_key", "Menu", "Opens cockpit's menu.", "a"),
     key("@cockpit_board_key", "Board", "Opens the board.", "w"),
     key("@cockpit_panel_key", "Panel", "Opens the panel on the pane.", "f"),
@@ -188,6 +190,8 @@ pub static ALL: [Setting; 67] = [
 
     row("@cockpit_panel_mode", "Panel layout", "Pc has keys, tablet has places to tap. Auto is tablet under Termux.", Allowed::OneOf(&[("auto", ""), ("pc", ""), ("tablet", "")], |v| crate::panel::tablet_mode(Some(v), false).is_ok(), ""), "auto", When::Reload).of(PANEL),
     row("@cockpit_panel_effort", "Panel effort", "How hard the panel's Claude thinks. More costs more.", Allowed::OneOf(&[("low", "an explanation reads no files"), ("medium", ""), ("high", ""), ("xhigh", ""), ("max", "")], |v| Effort::named(v).is_some(), ""), "medium", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_model", "Panel model", "The model the panel starts on. ^N in the panel picks another.", Allowed::OneOf(&[("auto", "haiku or sonnet, by the kind of call"), ("haiku", ""), ("sonnet", ""), ("opus", "")], |v| app::first_model(v).is_some(), NO_CALL), "auto", When::Next("panel")).of(PANEL),
+    row("@cockpit_panel_timeout", "Panel time limit", "The seconds a panel call may take. A call that reads files, a question about code and \"Reuse it\" have fixed limits of their own.", Allowed::Rule("a whole number from 1 to 3600", |v| time_limit(v).is_some(), NO_CALL), "120", When::Next("panel")).of(PANEL).unit("seconds"),
     row("@cockpit_panel_history_keep", "Prompts kept", "How many of the newest written prompts the panel keeps, beside the pinned ones. A lower number deletes the oldest.", Allowed::Rule("a whole number from 1", kept, "none is deleted"), "50", When::Next("panel")).of(PANEL).unit("prompts"),
 
     row("@cockpit_switch", "Switch accounts", "Who moves a pane to another account when its own is at its limit. Key is you, with m on the board. Auto is cockpit: a pane that works moves at the end of its turn, an idle one as soon as its account is at the limit.", Allowed::OneOf(&[("key", ""), ("auto", "")], |v| crate::data::accounts::is_auto(v).is_ok(), "no account is switched"), "key", When::Next("limit or end of a turn")).of(ACCOUNTS),
@@ -396,10 +400,8 @@ fn mib(bytes: u64) -> String {
 
 /// Each row that is only shown, a kind's together.
 #[rustfmt::skip]
-pub const SHOWN: [Shown; 38] = [
+pub const SHOWN: [Shown; 36] = [
     env("COCKPIT_CLAUDE", "claude on PATH", "The claude to run."),
-    env("COCKPIT_PANEL_TIMEOUT", "120", "Seconds a panel call may take. The fixed limits below have times of their own."),
-    env("COCKPIT_PANEL_MODEL", "haiku or sonnet, by the kind of call", "The model of each panel call."),
     env("COCKPIT_LOG", "tui.log in the state folder", "The log file."),
     env("COCKPIT_READONLY", "off", "With any text, the board and the panel change nothing."),
     env("COCKPIT_TMUX", "tmux on PATH", "The tmux to run. An empty one names none."),
@@ -788,6 +790,13 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
     }
 }
 
+/// What is wrong with `v`, a value that the reader of `option` refused, and what to use.
+pub(crate) fn no(option: &str, v: &str) -> String {
+    let found = ALL.iter().find(|s| s.option == option);
+    let why = found.and_then(|s| Some(format!("{}: use {}", refused(s, v)?.1, s.allowed)));
+    format!("{option} {}", why.unwrap_or_else(|| "is wrong".into()))
+}
+
 fn on_one_key(other: &str, k: &str) -> String {
     format!("is on {k:?}, as {other} is, so only one of them works")
 }
@@ -1108,8 +1117,6 @@ mod tests {
         assert!(bar.contains(&format!("#{{client_width}},{TOUCH_UNDER}}}")));
         let review = include_str!("../../scripts/lib/review-diff.sh");
         assert!(review.contains(&format!("BIGCAP=$(( {} * 1024 * 1024 ))", crate::data::gitsafe::BIGCAP >> 20)));
-        let time = SHOWN.iter().find(|s| s.name == "COCKPIT_PANEL_TIMEOUT").unwrap().kind;
-        assert!(matches!(time, Kind::Environment(unset) if unset == crate::panel::request::TIMEOUT_SECS.to_string()));
         assert_eq!(default("@cockpit_agents"), format!("^({})$", crate::data::KNOWN.trim()));
         held.push("@cockpit_agents");
         // the board's own: an unset option and the default read the same
@@ -1121,6 +1128,8 @@ mod tests {
         same("@cockpit_trace", &|v| format!("{:?}", crate::hook::trace::named(v)));
         same("@cockpit_switch", &|v| format!("{:?}", crate::data::accounts::is_auto(v)));
         same("@cockpit_panel_effort", &|v| format!("{:?}", Effort::read(v)));
+        same("@cockpit_panel_model", &|v| format!("{:?}", app::first_model(v)));
+        same("@cockpit_panel_timeout", &|v| format!("{:?}", time_limit(v)));
         same("@cockpit_bg_poll", &|v| {
             format!("{:?}", crate::poll::read_interval(&format!("0\u{1f}{v}\u{1f}off\u{1f}"), false))
         });
