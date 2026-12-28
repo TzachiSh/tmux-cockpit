@@ -5573,7 +5573,7 @@ KEE="$(ke display -p '#{socket_path},#{pid},0')"
 ke_do() { HOME="$KED" XDG_STATE_HOME="$KED/state" TMUX="$KEE" "$COCKPIT_TUI_BIN" settings "$@" 2>&1; echo "$?"; }
 ke_key() { until_out '*cockpit*' ke list-keys -T prefix "$1"; printf '%s' "$(ke show -gqv @cockpit_panel_key):$(ke list-keys -T prefix "$1" 2>/dev/null | grep -c cockpit)"; }
 rmdir "$KED/.config/tmux-cockpit"
-(for o in glyphs/ascii panel_effort/high warn_5h/30 md_view/off; do ke_do set "@cockpit_${o%/*}" "${o#*/}" >/dev/null & done; wait)
+(for o in icons/ascii panel_effort/high warn_5h/30 md_view/off; do ke_do set "@cockpit_${o%/*}" "${o#*/}" >/dev/null & done; wait)
 is "the first four changes, at once and with no folder yet, are all saved" 4 "$(grep -c '"@cockpit' "$KEF")"
 is "settings set saves a value, and its key works at once" "Panel: F9. 0|F9:1|600" \
     "$(ke_do set @cockpit_panel_key F9 | sed 's/ It counts.*//' | paste -sd' ')|$(ke_key F9)|$(stat -c %a "$KEF")"
