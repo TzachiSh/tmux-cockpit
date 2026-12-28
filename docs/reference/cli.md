@@ -446,11 +446,11 @@ says `cockpit: sent; an earlier text in tmux buffer ...`, so the sent one is not
 
 Typed text is kept when the panel leaves with no action (#2900), on Esc at Home, q, ^C, a HUP
 or TERM, or a terminal that hangs up. That is a draft no write or fix has had back, a one-line
-box's text, a changed template form (#2970), and a
+box's text, a changed template (#2970), and a
 conversation that has an answer (#2979) or a question of Claude's (#3010). The binary writes it
 once, each file created fresh at 0600, as `$COCKPIT_ACTION.draft`,
 the text, and beside it `$COCKPIT_ACTION.words`, one line of what is kept and, after a tab, how each
-part is dropped, and `$COCKPIT_ACTION.keep`, the hidden panel's body on that box, on the form, on the answer,
+part is dropped, and `$COCKPIT_ACTION.keep`, the hidden panel's body on that box, on the template's changes or answers, on the answer,
 on the question or on Compose, each cursor at its end, unless an ask opened beside a hidden panel or the body tops the
 hidden panel's cap. The body is stamped at the write. A hangup writes the text the loop last
 held in memory, so no key press writes anything. A write that fails removes what it made, and

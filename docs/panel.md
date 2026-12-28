@@ -80,7 +80,7 @@ file and the answer to a private temp file for the paste.
   `prefix + f` on that pane.
 - Under 28x7 (28x12 in tablet mode) the panel asks for a larger window. `esc` and `q` still act as on
   the screen underneath and `^C` quits. Other keys are dropped. Where `esc` would ask
-  first, on an Explain's answer and a changed template form, it does nothing and the
+  first, on an Explain's answer and a changed template, it does nothing and the
   card says `only ^C closes here`.
 - Some keys ask first, such as `esc` on an Explain's answer, and the same key again goes
   on. It must be the very next thing you do: any other key, `?` or `F1`, a paste, a tap on
@@ -263,28 +263,11 @@ never deletes it and leaves it out.
 
 A template is a prompt with named places, for the values that differ between
 projects. [Reuse it](#reuse-it) has Claude find them, and with [Add a place](#a-place-by-hand) you
-pick them yourself, with no model. `^E` on a saved one opens it in this form:
+pick them yourself, with no model. `^E` on a saved one [changes it](#changing-a-saved-template).
 
-- `a` adds a place: type the words as the text has them, which is shown under the box. `Enter`
-  then goes on to its name, its question and its default.
-- `Space` makes a value a place, or leaves it as text. `Enter` edits it and `d`
-  drops it.
-- `Tab` shows the text, each place as `<<its name>>`.
-- `n` names the template, then takes a line on what it is for. A name is letters,
-  digits and dashes.
-- The line `for: every project` says whom it is for. `g` makes it `for: only app`, the
-  project of the pane the panel is on, also when the entry is another project's, and `g`
-  again makes it for every project. A project is what it is in the
-  [History](#the-history-of-written-prompts). When it is not known, because git has not
-  answered yet, failed or was too slow, or the pane may run on another machine, the line
-  stays as it was and the panel says why.
-- `^S` saves it. With no places it gives the same text every time, so the form says that and
-  asks first. `a` then adds a place, a second `^S` saves it as it is, and any other key only
-  goes back to the form.
-- When the line's project, or every project, has a template of that name
-  already, `^S` asks, and only a second `^S` replaces it. If that file changed in between,
-  it asks again.
-- `Esc` goes back to the list, and asks first when you changed something.
+A project is what it is in the [History](#the-history-of-written-prompts). When it is not known,
+because git has not answered yet, failed or was too slow, or the pane may run on another machine,
+a template can't be saved for it alone, and the panel says why.
 
 **The Templates tile on Home** lists the templates of the project the pane is in, then
 those for every project, each part by name. A row starts with its mark, `project` or
@@ -299,16 +282,7 @@ key acts on the row you chose, never on the other one.
 - `Enter` [fills it in](#filling-in-a-template) for the pane the panel is on. One with no places
   [opens on its text](#a-template-with-no-places).
 - `Tab` reads it whole: the text, then each place's question and default.
-- `^E` opens it in the same form, to change its places, its name and what it is
-  for. The text around the places is not editable there. No model is called. `a` adds a place
-  there too, also to a template saved with none.
-- `^S` in that form replaces the template's own file without asking, but asks first when
-  it has no places, and the button names the file. If the file changed or went since the form opened on it,
-  `^S` asks first. With a new name, or after `g`, it saves a copy and says that the
-  old one is still there.
-- The file does not hold what a place stood for, only its default. So a place you
-  leave as text or drop becomes its default in the text, and the form says so.
-  One with no default needs a default first.
+- `^E` [changes it](#changing-a-saved-template).
 - `^X` asks, and a second `^X` deletes the template. One that changed since it was
   listed is kept, and the list is read again.
 - A file that cannot be read is listed as `cannot be read` and says why: broken
@@ -316,14 +290,30 @@ key acts on the row you chose, never on the other one.
   it too, but never a link, a folder, a file over the size limit, one that is not
   UTF-8 text or one you may not read.
 
-**A form that is not saved is kept (#2970)** when the panel closes: on `^C`, a panel
+### Changing a saved template
+
+`^E` opens a template on the screen that [Reuse it](#reuse-it) has for its changes. No model is
+called. It shows the text and each place, with what the place starts with.
+
+- "Correct it" opens the picked place: its name, its question and what it starts with.
+- `Space` takes a place back, and what it starts with stands there as text. The file does not hold
+  what a place stood for, so one that starts with nothing has to get that first.
+- "Add a place" is for words [you pick yourself](#a-place-by-hand). The other words of the text can't
+  be changed. The places keep the order they have in the file, and a new one goes after them.
+- "Next: save it" has its name, what it is for and for whom. "Save" replaces the template's own file
+  without asking. With another name, or for other projects, it saves a second one and says that the
+  old one is still there. With no places it asks first, as the template gives the same text every time.
+- When the file changed meanwhile, "Keep both" and "Replace the old one" ask which one stays. When it was deleted
+  meanwhile, the save makes a new one and says so.
+- `Esc` goes back to the list, and asks first when you changed something.
+- A template with a secret in it is not opened, as what these screens keep has no secret in it and a
+  save would lose it. The panel says where the secret is, and which file to edit.
+
+**What is not saved is kept (#2970)** when the panel closes: on `^C`, a panel
 closed from outside, or a terminal that hangs up. The next panel on that pane
-opens on it, with the line that was being typed, and says how to drop it: `Esc` until
-the list shows. It is [kept as a draft is](#what-a-closed-panel-keeps), for a day.
-`^S` still asks before it replaces another template, and an edit's own file when that
-changed meanwhile. When
-work is already kept for the pane, a tmux buffer gets it as text you can
-read: each place's name, value, question and default, then the prompt.
+opens on it, with what was typed, and says how to drop it. It is
+[kept as a draft is](#what-a-closed-panel-keeps), for a day. When work is already kept for the pane, a
+tmux buffer gets it as text you can read: each place's name, question and default, then the prompt.
 
 ### Reuse it
 
@@ -351,7 +341,7 @@ the one of `@cockpit_panel_model`, and `haiku` when that is `auto`.
 - "Try again" is one more paid call, and its changes replace those on screen, corrected ones too.
   When it finds nothing that fits, the ones you had stay.
 - "Next: name it" asks for the name, what the template is for, and whether it is for every project or
-  only this pane's. Blanks in the name become dashes. "Save" asks first when the template has no
+  only this pane's. The name is letters, digits, `-` and `_`, and blanks become dashes. "Save" asks first when the template has no
   places or holds a secret.
 - When there is a template of that name already, "Keep both" saves the new one with a number after
   the name, such as `weekly-note-2`. "Replace the old one" takes the old file's place. When that file
@@ -417,23 +407,21 @@ model is called.
   each question and its answer as typed, a password too, and when "Edit it here" puts that text
   in Compose, `^S` and `^F` send it to the model as it is. `Esc` and then `Enter`
   with the same answers adds no second entry.
-- Answers you typed are kept when the panel closes, as an unsaved form is. `Esc` in
+- Answers you typed are kept when the panel closes, as a template's changes are. `Esc` in
   the boxes asks before it drops them.
 - When the template was changed or deleted meanwhile, the boxes go on with the text
   it had when you opened it, and the panel says so.
 
 ### What a template holds
 
-A template has at most 100 values.
+A template has at most 100 places.
 
-A value is found only as a whole word: `3` is not found in `13` or `3.5`, nor
-`app` in `app-2`. Where two values overlap, the one that starts first in the text
-wins, and the longer one when both start at the same place. A value left with no
-place is not saved. An entry of steps cannot become a template.
+The words of a place are found only as whole words: `3` is not found in `13` or `3.5`, nor
+`app` in `app-2`. Words that one place has are not taken by another. An entry of steps cannot become a template.
 
 **A secret is saved only after a yes.** When the prompt, the description, a
-question or a default holds one of the shapes the panel redacts, `^S` says which
-kind and where, and a second `^S` saves it. A secret of another shape is not
+question or a default holds one of the shapes the panel redacts, "Save" says which
+kind and where, and a second `Enter` saves it. A secret of another shape is not
 found.
 
 Each template is one JSON file, `<name>.json` in `$XDG_CONFIG_HOME/tmux-cockpit/templates`,
@@ -1132,7 +1120,7 @@ panel draws one card,
 `make the window larger or rotate` and `esc goes back`. `esc` and `q` do what
 they do on the view under the card (Compose keeps its draft, only Home closes).
 No question can be read there, so none is asked or answered: on an Answer and a
-changed template form the card says `only ^C closes here`. A question that was open ends
+changed template the card says `only ^C closes here`. A question that was open ends
 when the window gets too small. `^C` quits and
 keeps what was typed (#2900) and an Answer. Any other key, `q` typed into a box and a
 paste are dropped: nobody can see what they would do. An open `?` closes.
@@ -1214,7 +1202,7 @@ In tablet mode:
   a tap anywhere is `esc`, which closes it. Under the floor a tap does nothing:
   the card hides the view, and what `esc` does there differs by view (it cancels
   a paid call), so a tap on a card the user cannot read must not lose anything.
-  The `esc` key still goes back, but for an Answer and a changed template form, where
+  The `esc` key still goes back, but for an Answer and a changed template, where
   it does nothing, and the card's remedy, a larger window or a rotation, needs no tap.
 - **Tiles are boxed, 3 rows tall,** on Home, Question and Explain, when the
   whole view still fits. Otherwise they are 1 row, as in pc mode. Measured, not
@@ -1241,8 +1229,7 @@ In tablet mode:
     insert, Answer home, Compose insert as typed).
   - Guard: a tap within 300 ms of a frame that shows a new view (another view,
     a question that a second press answers, asked or called off, `?` opened or
-    closed, or a change of the template form: a line opened or closed, its whole
-    text, a row more or less, whom it is for) is dropped. Keys are never dropped.
+    closed) is dropped. Keys are never dropped.
     The selection moving is not a new view. The loop passes its clock in, like
     `tick`, so the tests set the time and read no clock. The first frame starts
     the guard too, and after a steps resume it lasts 800 ms: the close, the
@@ -1327,19 +1314,20 @@ pane brings it back, for a day.
   and the keys typed during the reopen are dropped, as there.
 - **What is kept (#2900).** Esc at Home, q, ^C, the panel
   closed or killed from outside, and a terminal that hangs up all keep a draft no write or fix has had back, the text of a one-line box
-  (an ask's question, an other answer, what should change), and a changed template form.
+  (an ask's question, an other answer, what should change), and a changed template.
   A conversation is kept too once it has an answer (#2979) or a question of Claude's
   (#3010), as each was a paid call, and a write's questions keep the answers given.
   What lies on top does not matter: a confirm, the basket list, a refused send, the
-  help or a window too small. The next panel opens on the typed line, the form or the draft,
+  help or a window too small. The next panel opens on the typed line, the changes to a template or the draft,
   and else on the answer or the question that came after it. Behind a draft that `c` made
   from an answer is that answer, where `Esc` goes. A call that failed, timed
   out or was cancelled leaves its draft kept, and a line sent from a one-line box is back in its
   box (#3010), so `Esc` on the call returns to it. The wrapper names what is kept and how each
   part is dropped, `cockpit: draft kept · prefix f on api:0 · ^U Esc drops it`, and the next
-  `prefix f` on the pane brings it back, the cursor at its end. For a form it says
-  `template kept` and `Esc to the list drops it`, for a template with answers typed
-  `filled template kept` and the same, for an answer `conversation kept` and
+  `prefix f` on the pane brings it back, the cursor at its end. For changes to a saved template it says
+  `changed template kept` and `Esc until the list drops it`, for those to a text `reusable text kept` and
+  `Esc until its text drops it`, for a template with answers typed `filled template kept` and
+  `Esc to the list drops it`, for an answer `conversation kept` and
   `Esc until Home drops it`, and for both a draft and an answer `draft and conversation kept`
   and `^U drops the draft, Esc until Home drops the conversation`. An older draft that is not
   the text on screen goes with `^U in Compose`, and the text of a one-line box is a `typed line`. When a call was out it
@@ -1390,10 +1378,10 @@ finds it. When it cannot, the text goes to a tmux buffer.
 It is version 5 of the panel's state file: a `cockpit-panel-state 5` line,
 then one line of JSON, an object with `pane`, `saved` (unix seconds), `cmd`,
 `draft`, `cur`, `out`, `picked` (the model picked with `^N`, or null), `explore`, `view`,
-`busy_back` and `run`. Six more
+`busy_back` and `run`. Five more
 keys are there only when they say something: `asked`, when a write or a fix has had
-the draft back; `kept`, when the History has the text of the run; `form`, the template form, when the view is one; `reuse`, a text's
-changes with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
+the draft back; `kept`, when the History has the text of the run; `reuse`, the
+changes to a text, or to a saved template with its file's text, with Claude's reply, if there is one, and where the words of each are, as it was corrected or taken back, and what is typed in an open one and for
 the name, when the view is one of theirs; `fill`, the
 template that is filled in, its file's text and the answers, when the view is its
 boxes or the text they made, and beside `reuse` when the changes are to a saved template with no places; `compose_back`, the answer a draft was made from; and
@@ -1409,10 +1397,11 @@ and not more than a minute in the future, every key present and none unknown, th
 known, steps 1 to 64 with the selection among them, a Question or Answer
 only with the run it is drawn from, and an Ask's file path and repo with no
 control, bidi, line separator or paragraph separator character, as `ask::load_in`
-requires (#936, #1886). The form holds whom it is for, and it and the answers hold which template
-they were opened on, a project's or a global one. A form is refused when the template's name or a
-place's name is not one that can be typed, when a place is not in the text, when a value is there twice, when it has more
-than 100 values, or when it is under another view. Answers are refused when they do not fit their
+requires (#936, #1886). The changes to a saved template and the answers hold which template they were
+opened on, a project's or a global one. The template's file is read back under the rules it was opened
+with (`Form::read`), so one that opens can come back. Changes are refused when the words of a place are not
+in the text, when two that are on have the same words or one name, when a name is not one that can be
+typed, or when they are under another view. Answers are refused when they do not fit their
 template, when there is a run beside them, or under any view but those that `fill` names.
 A cursor that is off its text is moved onto it, and costs nothing. Any other failure opens a fresh panel with the reason in a warn
 note.

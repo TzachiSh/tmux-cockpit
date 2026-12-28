@@ -24,8 +24,15 @@ pub struct Picks {
     pub words: Vec<Word>,
 }
 
-/// Where a word was drawn: its row, and its first and last column.
-pub type Cell = (usize, usize, usize);
+/// Where a word was drawn in one row. A word that is cut over rows has one in each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    /// Which of [`Picks::words`] it is.
+    pub word: usize,
+    pub row: usize,
+    /// Its first column, and the one after its last.
+    pub cols: (usize, usize),
+}
 
 impl Picks {
     pub fn new(plan: &Plan, marks: [&str; 2]) -> Self {
@@ -37,6 +44,7 @@ impl Picks {
             match part {
                 Part::New(e) if e.is_place() => p.shown.push_str(&format!("{}{}{}", marks[0], spaced(&e.new), marks[1])),
                 Part::New(e) => p.shown.push_str(&e.new),
+                Part::Back(e) => p.shown.push_str(&e.first),
                 Part::Kept(text) => {
                     let base = p.shown.len();
                     let one = |w: Range<usize>| Word {
@@ -96,14 +104,14 @@ impl Picks {
                 if let Some(w) = next.peek()
                     && w.show.contains(&i)
                 {
-                    let at = self.words.len() - next.len();
-                    match cells.len() {
-                        k if k == at => cells.push((row, col, col + wide)),
-                        _ => {
-                            if let Some(cell) = cells.last_mut().filter(|c: &&mut Cell| c.0 == row) {
-                                cell.2 = col + wide;
-                            }
-                        }
+                    let word = self.words.len() - next.len();
+                    match cells.last_mut() {
+                        Some(Cell { word: at, row: r, cols }) if (*at, *r) == (word, row) => cols.1 = col + wide,
+                        _ => cells.push(Cell {
+                            word,
+                            row,
+                            cols: (col, col + wide),
+                        }),
                     }
                 }
                 let here = on.contains(&i);
@@ -126,43 +134,38 @@ impl Picks {
     }
 }
 
-/// The words of `text`, without the marks around them.
+/// The words of `text`, without the marks around them. It cuts between graphemes only, so the `*` that
+/// a keycap emoji starts with is no mark.
 fn split(text: &str) -> Vec<Range<usize>> {
-    let (open, close) = (
-        ['(', '[', '{', '"', '\'', '`', '*'],
-        [')', ']', '}', '"', '\'', '`', '*', '.', ',', ';', ':', '!', '?', '…'],
-    );
-    let mut out = vec![];
-    let mut from = 0;
-    for piece in text.split_inclusive(char::is_whitespace) {
-        let word = piece.trim();
-        let start = from + piece.len() - piece.trim_start().len();
-        from += piece.len();
-        let bare = word.trim_start_matches(open);
-        let kept = bare.trim_end_matches(close);
-        if !kept.is_empty() {
-            let start = start + word.len() - bare.len();
-            out.push(start..start + kept.len());
-        }
-    }
-    out
+    let open = ["(", "[", "{", "\"", "'", "`", "*"];
+    let close = [")", "]", "}", "\"", "'", "`", "*", ".", ",", ";", ":", "!", "?", "…"];
+    let all: Vec<_> = text.grapheme_indices(true).collect();
+    all.split(|(_, g)| g.trim().is_empty())
+        .filter_map(|word| {
+            let first = word.iter().position(|(_, g)| !open.contains(g))?;
+            let last = word.iter().rposition(|(_, g)| !close.contains(g))?;
+            (first <= last).then(|| word[first].0..word[last].0 + word[last].1.len())
+        })
+        .collect()
 }
 
-/// The word of `cells` in the row next to `i`'s, up or down, whose column is nearest.
+/// The word of `cells` in the row next to the word `i`, up or down, whose column is nearest.
 pub fn beside(cells: &[Cell], i: usize, down: bool) -> Option<usize> {
-    let (row, col, _) = *cells.get(i)?;
-    let rows = cells.iter().map(|c| c.0);
+    let mut own = cells.iter().filter(|c| c.word == i);
+    let Cell { row, cols: (col, _), .. } = *if down { own.next_back() } else { own.next() }?;
+    let rows = cells.iter().map(|c| c.row);
     let to = if down {
         rows.filter(|r| *r > row).min()
     } else {
         rows.filter(|r| *r < row).max()
     }?;
     let near = |c: &Cell| {
-        if col < c.1 {
-            c.1 - col
+        let (from, to) = c.cols;
+        if col < from {
+            from - col
         } else {
-            col.saturating_sub(c.2.saturating_sub(1))
+            col.saturating_sub(to.saturating_sub(1))
         }
     };
-    (0..cells.len()).filter(|j| cells[*j].0 == to).min_by_key(|j| near(&cells[*j]))
+    cells.iter().filter(|c| c.row == to).min_by_key(|c| near(c)).map(|c| c.word)
 }
