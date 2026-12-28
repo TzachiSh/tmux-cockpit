@@ -291,7 +291,8 @@ Under the hood the formats match a derived **glob list**
 `#{m/r:}` regex on every evaluation, measured at 32 to 36 µs per test, 25 tests
 per config, and switching to glob matching cut the whole status redraw by
 2 to 3×, with byte-identical rendering. Each load makes the glob list from
-`@cockpit_agents` and overwrites it, so set only the option (#3114). A plain
+`@cockpit_agents` and overwrites it, so set only the option (#3114): a
+glob list from your config is replaced, and the load says so. A plain
 `^(a|b|c)$` value converts. Anything fancier gets a message, and cockpit's own
 list counts. The one
 semantic difference: a `pane_current_command` containing a literal `*` would

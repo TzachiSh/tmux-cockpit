@@ -36,6 +36,9 @@ fi
 # must reach sh as a #.
 # shellcheck source=scripts/lib/fmt.sh
 . "$DIR/scripts/lib/fmt.sh" || exit 1
+# marked_read, for the read of the agents list (#3114).
+# shellcheck source=scripts/lib/pane.sh
+. "$DIR/scripts/lib/pane.sh" || exit 1
 # own_tmpdir, for give_back's probe dir (#947). A failed load must not stop the plugin's: the
 # stand-in refuses every dir, so give_back leaves each key bound and pending, and says why.
 # Keyed on the function, not on the source's status: an empty or cut file sources with 0.
@@ -52,7 +55,8 @@ declare -F own_tmpdir >/dev/null ||
 # server's first start the config loads before any client has a session, and the message
 # goes nowhere. So lhint also keeps it, and the end of the load puts it in
 # @cockpit_load_hint: a one-shot hook shows it to the first client, and the reload key shows
-# it in place of "config reloaded". One load gives at most one, the first that holds: a
+# it in place of "config reloaded". A line about the agents list goes first (#3114), and one other
+# may follow it on the same line, which a narrow client cuts. Of those one load gives at most one: a
 # cockpit-tui that is missing, old or on another hook ABI, the save to restore, then Claude
 # Code's hooks (#1740). Each # is doubled as dmsg sends it, so the draw shows the text as written
 # (fesc keeps #[ and the draw read it as a style); the option is read as #{...}, which does
@@ -75,18 +79,33 @@ read -r known < "$DIR/scripts/lib/agent-names"
 # The formats match a glob ("|a|b|c|"), since #{m/r:} recompiles its regex on every evaluation. Each
 # load makes it from the list, so nobody sets it (#3114). It is never empty: tmux treats an empty
 # pattern as matching every command.
-agents=$(tmux show-option -gqv @cockpit_agents)
-inner=${agents#'^('}; inner=${inner%')$'}
-case "$agents" in
-    '') inner=$known ;;
-    "^($inner)\$") case "$inner" in ''|*[!a-zA-Z0-9_.\|-]*) inner='' ;; esac ;;
-    *) inner='' ;;
-esac
-if [ -z "$inner" ]; then
-    tmux display-message "tmux-cockpit: @cockpit_agents is not a plain ^(a|b|c)\$ list, so cockpit's own list counts"
-    inner=$known
+# @cockpit_agents_made is the glob of the load before: any other one in its place is the user's, and
+# the load says that it goes. A list that tmux did not give whole leaves the glob as it is.
+agents_hint='' US=$'\037'
+if ! ag=$(marked_read display-message -p "#{@cockpit_agents}$US#{@cockpit_agents_glob}$US#{@cockpit_agents_made}"); then
+    agents_hint="tmux-cockpit: @cockpit_agents could not be read, so the agents stay as they were: reload"
+    tmux set-option -goq @cockpit_agents_glob "|$known|"
+else
+    IFS=$US read -r agents glob made <<< "$ag"
+    inner=${agents#'^('}; inner=${inner%')$'}
+    case "$agents" in
+        '') inner=$known ;;
+        "^($inner)\$") case "$inner" in ''|*[!a-zA-Z0-9_.\|-]*) inner='' ;; esac ;;
+        *) inner='' ;;
+    esac
+    if [ -z "$inner" ]; then
+        inner=$known
+        agents_hint="tmux-cockpit: @cockpit_agents is not a plain ^(a|b|c)\$ list, so cockpit's own list counts"
+    elif [ -n "$glob" ] && [ "$glob" != "$made" ] && [ "$glob" != "|$inner|" ]; then
+        agents_hint="tmux-cockpit: @cockpit_agents_glob is overwritten: its names go in @cockpit_agents, as ^(a|b|c)\$"
+    fi
+    tmux set-option -gq @cockpit_agents_glob "|$inner|" ';' set-option -gq @cockpit_agents_made "|$inner|"
 fi
-tmux set-option -gq @cockpit_agents_glob "|$inner|"
+# Kept beside load_hint, not in it: the tests of a free load_hint below also decide the restore, and
+# a list to fix must not hold the automatic saves.
+tmux set-option -gu @cockpit_agents_hint
+[ -z "$agents_hint" ] || { lhint "$agents_hint"; agents_hint=$load_hint load_hint=''
+    tmux set-option -g @cockpit_agents_hint "$agents_hint"; }
 
 # The Claude Code hooks find agent-state through this, not a hardcoded path. A folder that ends
 # in ; keeps it through cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
@@ -776,6 +795,8 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
                lhint "$lh_line$(cockpit_saves_key)"
                lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; \
 set-option -gq @cockpit_restore_decided 1 ; set-option -gq @cockpit_restore_decided 1"
+               [ -z "$agents_hint" ] || lh_show="if-shell -F '#{?@cockpit_restore_decided,1,}' \
+\"display-message -d 0 '#{@cockpit_agents_hint}'\" ; $lh_show"
            else
                lhint "tmux-cockpit: $REPLY"
            fi ;;
@@ -878,6 +899,8 @@ else
     claude_hooks_read "$DIR"
     if lh_hooks_said; then lhint "$REPLY"; else lh_accounts; fi
 fi
+
+[ -z "$agents_hint" ] || load_hint=$agents_hint${load_hint:+ · ${load_hint#tmux-cockpit: }}
 
 # Armed only when no client has a session: on a reload, the hook armed again would show the
 # hint once more to the next client. client-session-changed fires for new-session and for an
