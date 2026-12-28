@@ -120,11 +120,11 @@ hook_abi_ok() {
 # it answers, so the fix is a build from this tree.
 TUI_ABI_MSG="cockpit-tui is not on the plugin's hook ABI $HOOK_ABI: run make tui"
 
-# tui_glyphs reads @cockpit_glyphs into TUI_GLYPHS, and tui_glyphs_export passes it on as the
+# tui_glyphs reads @cockpit_icons into TUI_GLYPHS, and tui_glyphs_export passes it on as the
 # binary's COCKPIT_GLYPHS, quoted, one word with its spaces, and nothing when it is unset. The
 # binary reads only its environment (#293). A caller that starts the binary in a loop reads once
 # before it and exports in the subshell that execs the binary (#1969).
-tui_glyphs() { TUI_GLYPHS=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null); }
+tui_glyphs() { TUI_GLYPHS=$(tmux show-option -gqv @cockpit_icons 2>/dev/null); }
 tui_glyphs_export() { [ -z "$TUI_GLYPHS" ] || export COCKPIT_GLYPHS="$TUI_GLYPHS"; }
 
 # any_key keeps a popup's last lines on screen until a key: the popup closes when its script exits,
