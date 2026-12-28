@@ -3,7 +3,7 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::{tmux, tmux_write};
+use crate::data::tmux_write;
 use crate::poll::tick::job_mark;
 use serde_json::Value;
 
@@ -129,7 +129,7 @@ impl Seen {
     /// with no second call. The title goes in a call of its own, set or unset, only after a whole read
     /// that differs: the last field is a 1 only a whole read prints (#707).
     pub fn write(&self, pane: &str) -> Option<&str> {
-        let said = tmux(&self.call(pane).iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
+        let said = tmux_write(&self.call(pane).iter().map(String::as_str).collect::<Vec<_>>()).unwrap_or_default();
         let (held, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
         // a title set by hand may hold any byte
         let (rl, title) = held.split_once(US).unwrap_or((held, ""));
