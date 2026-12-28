@@ -32,6 +32,8 @@ pub struct Account {
     pub name: String,
     pub email: Result<Option<String>, String>,
     pub reading: Result<Option<String>, String>,
+    /// How long its plan limit still closes it ([`left`](crate::data::accounts::limit::left), #3089).
+    pub limit: Option<u64>,
     pub login: Option<Result<bool, String>>,
 }
 
@@ -379,7 +381,7 @@ impl View {
             spans.push(Span::styled(self.g.trunc(words, room), Style::new().fg(c)));
             return Line::from(spans);
         }
-        match said(a.reading.clone(), self.now, self.lines) {
+        match said(a.reading.clone(), a.limit, self.now, self.lines) {
             Said::Open(Some(open), closed) => {
                 let (closed, dim) = (closed.is_some(), open.age >= AGED);
                 spans.extend(self.window("5h", open.five, closed, dim, f, th));

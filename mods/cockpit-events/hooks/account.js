@@ -10,7 +10,8 @@
 // the first engine request this hook gets, and again at a model request that finds the mark lost
 // while this claude is in front (#2969), held at the end of a main turn the model answered when
 // it has got none since the session started (#2331), on <account> after a request went out on a
-// token, and refused <account> <why> when it refused one. A bill that names no account gets no
+// token, refused <account> <why> when it refused one, and closed <account> <seconds|unknown> <org|-> when
+// the token was answered with its plan's limit (#3089). A bill that names no account gets no
 // mark: agent-state refuses that name and writes nothing.
 //
 // The token is read from its file for one request and lives in this module's memory for that
@@ -37,7 +38,17 @@ const NESTED = 3
 // Its exit when another program is in front in the pane (#2969).
 const BEHIND = 5
 // The option each mark of account-mod writes.
-const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
+const OPTION = {
+  mod: '@cockpit_bill_mod',
+  said: '@cockpit_bill_said',
+  closed: "a file beside the account's reading",
+}
+// A header of this name's start is on a 429 of the plan's limit, and on no short throttle's
+// (code.claude.com/docs/en/errors).
+const LIMIT = 'anthropic-ratelimit-unified-'
+// The organization the token of a request belongs to, on its answer
+// (platform.claude.com/docs/en/api/overview, response headers).
+const ORG = 'anthropic-organization-id'
 const NO_PANE = 'cockpit: the account mod writes no mark: TMUX_PANE is not set'
 // What a main turn's end says when its read of the pane or of the bill fails (accountTurn).
 const NO_TURN = "cockpit: the account mod wrote no mark at this turn's end: its read of the pane or the bill failed"
@@ -402,8 +413,27 @@ async function engine($, e, next) {
   const r = await next({ ...e, init: { ...e.init, headers: p.headers } })
   const a = await answered($, r, p)
   if (a !== undefined) return refuse($, pane, name, a.why, a.done)
+  await limited($, pane, name, r)
   if (r.deny === undefined) await tell($, pane, 'said', ['on', name])
   return r
+}
+
+// limited: a plan's limit answered on `name`'s token is told to the cockpit, with the answer's
+// retry-after, or unknown when that is not a number of seconds, and the token's organization, or -
+// for none, so a token of another account closes nothing under this name (#3089). Header names come
+// in lower case (API types, $.http.fetch). The answer goes on to Claude
+// Code as it came either way. A 403 is left alone: the API answers one for a conversation begun in
+// another organization too (platform.claude.com/docs/en/build-with-claude/preserved-thinking), so
+// it does not say that the token is bad.
+async function limited($, pane, name, r) {
+  if (r.deny !== undefined || r.value.status !== 429) return
+  const headers = r.value.headers ?? {}
+  if (!Object.keys(headers).some(h => h.startsWith(LIMIT))) return
+  const after = headers['retry-after'] ?? ''
+  const org = headers[ORG] ?? ''
+  told.delete(`${pane} closed`) // a limit met again closes the account again
+  const secs = /^[0-9]{1,9}$/.test(after) ? after : 'unknown'
+  await tell($, pane, 'closed', ['closed', name, secs, /^[0-9a-f][0-9a-f-]{0,63}$/i.test(org) ? org : '-'])
 }
 
 export const account = on => {
