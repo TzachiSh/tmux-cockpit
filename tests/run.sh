@@ -3998,6 +3998,15 @@ PHB=$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -f '#{pane_active}' -F '#{pane_
 "$TMUX_REAL" -L "$PH" kill-pane -t "$PHB"
 is "#3062: a close of the pane in front ends the panel, not the pane it is for" "$PHA" \
     "$("$TMUX_REAL" -L "$PH" list-panes -t "$PHA" -F '#{pane_id}')"
+# #3082: the pane closes after its panel, so no panel can bring the draft back
+until_out '?*' ls -- "$PHF" >/dev/null
+PHB=$("$TMUX_REAL" -L "$PH" new-window -d -P -F '#{pane_id}' -t t: 'exec cat')
+"$TMUX_REAL" -L "$PH" kill-pane -t "$PHA"
+ph_open "$PHB"
+until_cap "$PH" "$PHB" '*in tmux buffer cockpit-unsent-*'
+is "#3082: the draft kept for a pane that is gone goes to a tmux buffer, and its files go" "keep this draft" \
+    "$("$TMUX_REAL" -L "$PH" list-buffers -F '#{buffer_name}' | grep '^cockpit-unsent-' |
+        xargs -r -n1 "$TMUX_REAL" -L "$PH" show-buffer -b)$(ls -- "$PHF" "${PHF%.state}.text" 2>/dev/null)"
 unset -f ph_open ph_new ph_gone ph_cap
 "$TMUX_REAL" -L "$PH" kill-server >/dev/null 2>&1
 fi

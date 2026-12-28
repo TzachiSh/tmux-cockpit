@@ -91,7 +91,8 @@ fn put(d: &Path, body: &str) -> PathBuf {
     p
 }
 
-/// The file, and a new panel on it: what the next `prefix f` shows.
+/// The file, and a new panel on it, as after a refused send. A panel that closes keeps the same, with the
+/// cursor at the draft's end.
 fn round(a: &mut App, tag: &str) -> App {
     let (_d, p) = saved(a, tag);
     let mut b = app(&a.cap.cmd);

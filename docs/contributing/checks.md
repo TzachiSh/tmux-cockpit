@@ -219,9 +219,9 @@ a test of the `cockpit-events` mod that `claude plugin test` runs.
 | lost work | Accounts login deletes only a folder its add made | `accounts_login_removes_only_a_folder_this_add_made` | tui/tests/hook.rs |
 | lost work | A text the panel could not send is kept | `cockpit-panel: insert pastes without Enter, send adds it, and the text arrives clean` | tests/run.sh |
 | lost work | A kept draft's state is private per pane and never written over | `the_state_is_per_pane_private_and_never_overwritten` | tui/tests/panel_hide.rs |
-| lost work | Compose comes back with its draft, cursor, type and model | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
+| lost work | Compose comes back with its draft, type and model, and its cursor after a refused send | `compose_comes_back_with_its_draft_cursor_type_and_model` | tui/tests/panel_hide.rs |
 | lost work | A review over 2048 bytes arrives whole in a 0600 file the pane names | `tmux-review --deliver: a review over 2048 bytes goes whole into a 0600 file, and the pane gets a pointer naming it` | tests/run.sh, the concurrent deliveries block |
-| lost work | A draft is kept when the panel is killed from outside, and the next run brings it back | `cockpit-panel: a closed panel keeps its draft and the next run on the pane brings it back (#278)` | tests/run.sh |
+| lost work | A draft is kept when the panel is killed from outside, and the next run brings it back. When its pane has closed since, it goes to a tmux buffer | `cockpit-panel: a closed panel keeps its draft and the next run on the pane brings it back (#278)` | tests/run.sh |
 | lost work | A failed call leaves the draft unsent | `a_failed_call_leaves_the_draft_unsent` | tui/tests/panel_hide.rs |
 | lost work | A draft typed and never sent is lost only on a second key: on an answer, and on a result that came back | `a_draft_never_sent_is_lost_only_on_a_second_key` | tui/tests/panel_hide.rs |
 | lost work | The panel history's count never removes a pinned entry, the newest ones or the one just written | `a_prune_keeps_the_pinned_the_newest_and_its_own` | tui/src/panel/history.rs |
