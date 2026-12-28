@@ -489,7 +489,7 @@ const FILES: &str = "Files. Only shown on a screen, and never what is in them.";
 /// The table as `cockpit-tui settings` prints it, `now` each setting's value as tmux has it, in the order of
 /// [`ALL`], empty when unset. A `*` marks a value that is not the default. A value is the user's text, so it is
 /// drawn as [`safe`] leaves it.
-fn text(now: &[String]) -> String {
+fn text(now: &[String], marks: &saved::Marks) -> String {
     let mut out = String::new();
     let mut group = "";
     for (s, now) in ALL.iter().zip(now) {
@@ -500,10 +500,17 @@ fn text(now: &[String]) -> String {
         }
         let or_unset = |v: &str| if v.is_empty() { "unset".to_string() } else { safe(v) };
         let changed = !now.is_empty() && now != s.default;
-        let (mark, was) = match changed {
-            true => ("*", format!(" (default {})", or_unset(s.default))),
-            false => (" ", String::new()),
+        let mut was = vec![saved::source(s, now, marks)];
+        if changed {
+            was.push(format!("default {}", or_unset(s.default)));
+        }
+        was.retain(|w| !w.is_empty());
+        let was = if was.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", was.join(", "))
         };
+        let mark = if changed { "*" } else { " " };
         let value = or_unset(if changed { now } else { s.default });
         let change = match s.change {
             Change::Free => "",
@@ -627,6 +634,29 @@ fn refused(s: &Setting, v: &str) -> Option<(bool, String)> {
     }
 }
 
+/// Whether tmux knows no key `v` of `option`.
+fn refused_key(option: &str, v: &str) -> bool {
+    ALL.iter().any(|s| s.option == option && refused(s, v).is_some())
+}
+
+/// The settings on a key that one before them has, with `now` the value of each option, and what is wrong.
+fn clashes<'a>(now: &dyn Fn(&str) -> &'a str) -> Vec<(&'static str, String)> {
+    // prefix b, the branch popup, has no option
+    let mut keys = vec![("cockpit's branch popup", "b".to_string())];
+    let mut found = Vec::new();
+    for s in ALL.iter().filter(|s| matches!(s.allowed, Allowed::Key)) {
+        let k = key_of(s, now(s.option));
+        if k == "off" {
+            continue;
+        }
+        if let Some((other, _)) = keys.iter().find(|(_, held)| *held == k) {
+            found.push((s.option, format!("is on {k:?}, as {other} is, so only one of them works")));
+        }
+        keys.push((s.option, k));
+    }
+    found
+}
+
 /// What is wrong in `set`, every global option with its value.
 fn wrong(set: &[(String, String)]) -> Vec<Found> {
     let now = |o: &str| set.iter().find(|(n, _)| n == o).map_or("", |(_, v)| v.as_str());
@@ -639,22 +669,15 @@ fn wrong(set: &[(String, String)]) -> Vec<Found> {
             right,
         });
     };
-    // prefix b, the branch popup, has no option
-    let mut keys = vec![("cockpit's branch popup", "b".to_string())];
     for s in &ALL {
-        let v = now(s.option);
-        if let Some((fails, wrong)) = refused(s, v) {
+        if let Some((fails, wrong)) = refused(s, now(s.option)) {
             add(fails, s.option, wrong, format!("use {}", s.allowed));
-        } else if matches!(s.allowed, Allowed::Key) {
-            let k = key_of(s, v);
-            if k == "off" {
-                continue;
-            }
-            if let Some((other, _)) = keys.iter().find(|(_, held)| *held == k) {
-                let wrong = format!("is on {k:?}, as {other} is, so only one of them works");
-                add(false, s.option, wrong, "give one of them another key".into());
-            }
-            keys.push((s.option, k));
+        }
+    }
+    for (option, wrong) in clashes(&now) {
+        // a key that tmux does not know is named already
+        if !refused_key(option, now(option)) {
+            add(false, option, wrong, "give one of them another key".into());
         }
     }
     // each load writes both, so another list in its place was set by hand. With none made yet, the load that
@@ -719,18 +742,32 @@ fn check() -> Result<String, String> {
 /// keys on one letter and an option that no setting has, and none when all is right. 1 with tmux's words on stderr
 /// when it did not give the values, 2 for another argument.
 pub fn main(args: &[String]) -> i32 {
-    let out = match args {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let out = match words[..] {
         [] => {
-            let options = ALL.map(|s| s.option);
+            let mut options = ALL.map(|s| s.option).to_vec();
+            options.push(saved::MARK);
             // the error names each option asked for, and that is every one
             crate::data::global_options(&options)
                 .map_err(|why| why.replace(&options.join(", "), "settings"))
-                .and_then(|now| Ok(text(&now) + &shown(&crate::data::passed_on(&asked())?)))
+                .and_then(|now| Ok(text(&now, &saved::marks(&now[ALL.len()])) + &shown(&crate::data::passed_on(&asked())?)))
         }
-        [word] if word == "check" => check(),
-        [word] if word == "load" => saved::load(),
+        ["check"] => check(),
+        ["load"] => saved::load(),
+        ["set", option, value] | ["set", "--shown", option, value] => match saved::set(option, value, words.len() == 4) {
+            Err(saved::No::ShowFirst(why)) => {
+                crate::out::err_line(why);
+                return 3;
+            }
+            Err(saved::No::Because(why)) => Err(why),
+            Ok(said) => Ok(said),
+        },
+        ["reset"] => saved::changed(),
+        ["reset", ..] => saved::reset(&args[1..]),
         _ => {
-            crate::out::err_line("cockpit-tui: settings takes no argument, check or load");
+            crate::out::err_line(
+                "cockpit-tui: settings takes no argument, check, load, set [--shown] <option> <value> or reset [<option>...]",
+            );
             return 2;
         }
     };
@@ -740,7 +777,13 @@ pub fn main(args: &[String]) -> i32 {
             0
         }
         Err(why) => {
-            crate::out::err_line(format_args!("cockpit-tui: {why}"));
+            // a screen shows the answer to its change as it is
+            let who = if matches!(words[0..words.len().min(1)], ["set" | "reset"]) {
+                ""
+            } else {
+                "cockpit-tui: "
+            };
+            crate::out::err_line(format_args!("{who}{why}"));
             1
         }
     }
