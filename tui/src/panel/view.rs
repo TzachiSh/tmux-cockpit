@@ -316,7 +316,7 @@ fn painted(th: &Theme, spans: &[(Role, &str)], w: usize, indent: &str, st: Style
 
 /// A text box's lines with the cursor drawn in at `cur`, and the cursor's line.
 /// The text may hold the cursor glyph itself, so those are counted past.
-fn typed(g: &Glyphs, text: &str, cur: usize, w: usize, st: Style, cs: Style) -> (Vec<Line<'static>>, usize) {
+pub(crate) fn typed(g: &Glyphs, text: &str, cur: usize, w: usize, st: Style, cs: Style) -> (Vec<Line<'static>>, usize) {
     let c = boundary(text, cur);
     let mut before = text[..c].matches(g.cursor).count();
     let mut lines = many(&format!("{}{}{}", &text[..c], g.cursor, &text[c..]), w, "", st);
@@ -342,7 +342,7 @@ fn typed(g: &Glyphs, text: &str, cur: usize, w: usize, st: Style, cs: Style) -> 
 }
 
 /// The text box's cursor: accent and reversed, so it is never read as a typed char.
-fn cursor_style(th: &Theme) -> Style {
+pub(crate) fn cursor_style(th: &Theme) -> Style {
     Style::new().fg(th.accent).add_modifier(Modifier::REVERSED)
 }
 

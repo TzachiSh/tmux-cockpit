@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 /// The rows that a longer text keeps before buttons are boxes: half of what 80x24 leaves it.
-const TEXT: usize = 8;
+pub const TEXT: usize = 8;
 
 /// An Enter is a new press only after this long without one. A held key first repeats after 660 ms
 /// under X11's default, and tmux tells a repeat from a press by nothing else.
