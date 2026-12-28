@@ -2478,7 +2478,17 @@ impl App {
             Ok(d) => history::keep(d, e, self.cap.history_keep.as_deref()),
             Err(why) => Err(format!("not kept in the history: {why}")),
         };
-        let Err(why) = kept else { return false };
+        let why = match kept {
+            Ok(None) => return false,
+            Ok(Some(why)) => why,
+            Err(why) => {
+                // the next Enter on the same answers tries again
+                if let Some(f) = &mut self.fill {
+                    f.kept = None;
+                }
+                why
+            }
+        };
         self.say_too(Level::Warn, why);
         true
     }
@@ -2980,7 +2990,7 @@ impl App {
                     back,
                 };
             }
-            // a filled text is in no history, so a cut one would lose the answers
+            // the history may not have a filled text, as its write can fail, so a cut one could lose the answers
             KeyCode::Char('c') if self.fill.is_some() && text.chars().count() > MAX_DRAFT => {
                 let n = text.chars().count();
                 self.say(
@@ -2990,7 +3000,8 @@ impl App {
                 self.view = View::Result { label, text, scroll };
             }
             KeyCode::Char('c') => {
-                // answers typed into a template are in no history: the draft made of them is unsent text
+                // the history may not have the answers typed into a template, as its write can fail and old
+                // entries go: the draft made of them is unsent text
                 let typed = self.fill.take().is_some_and(|f| f.touched);
                 (self.past, self.shelf) = (None, None);
                 (self.draft, self.cur) = (String::new(), 0);

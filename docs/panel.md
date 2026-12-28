@@ -215,7 +215,7 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `window` | the window's name when the panel opened. Entries from before this field have none |
 | `flow` | `write`, `fix`, `explain`, `ask` or `template` |
 | `out` | a write's type as picked in the box: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
-| `request` | what you typed, the question of the Explain tile you picked, or for a filled template its name |
+| `request` | what you typed, the question of the Explain tile you picked, or for a filled template the line `fill in the template <name> for ...`, which says the project it is for |
 | `answers` | each question the panel or the template asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
 | `text` | the text |
