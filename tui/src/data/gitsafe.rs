@@ -301,8 +301,7 @@ pub(crate) const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEA
 /// The one reading of git's answer to [`BRANCH`] (#2582). The exit code decides, so a trace
 /// variable that writes on stderr changes no answer. git-symbolic-ref(1) says of --quiet: "Do not
 /// issue an error message if the `<name>` is not a symbolic ref but a detached HEAD; instead exit
-/// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c, and this file's
-/// git_said test on real git), and git's fatal errors exit 128. So exit 1 is
+/// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c), and git's fatal errors exit 128. So exit 1 is
 /// [`OnBranch::Detached`]. Any other failure comes back as it is, for [`in_no_repo`] and
 /// [`said_why`].
 pub(crate) fn branch_said(said: Said) -> Result<OnBranch, (Option<i32>, String)> {

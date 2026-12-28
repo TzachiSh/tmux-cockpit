@@ -110,10 +110,11 @@ pub(crate) fn described(text: &str) -> Result<String, String> {
 }
 
 /// Whether `c` is a mark written on the letter before it, as a Thai tone or an accent apart from its
-/// letter: the two are one symbol on screen. A joiner, a tag and an emoji's skin tone join a letter too,
-/// and are no marks of one. A direction character joins none.
+/// letter: the two are one symbol on screen. A joiner, a tag, a variation selector and an emoji's
+/// skin tone join a letter too, and are no marks of one. A direction character joins none.
 fn is_mark(c: char) -> bool {
-    let other = matches!(c, '\u{200C}' | '\u{200D}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0000}'..='\u{E0FFF}');
+    let other =
+        matches!(c, '\u{034F}' | '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0000}'..='\u{E0FFF}');
     !other && !c.is_ascii() && format!("a{c}").graphemes(true).count() == 1
 }
 
