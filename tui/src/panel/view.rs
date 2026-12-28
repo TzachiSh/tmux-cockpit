@@ -1144,7 +1144,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let space = if back.is_empty() { "" } else { "space" };
             b.footer = row_hints(g.key_sides, &[(space, back), (ud, "pick a change")]);
         }
-        View::Words { from, to, scroll, .. } => {
+        View::Words { from, to, .. } => {
             let Some(plan) = app.reuse.as_ref().and_then(Reuse::plan) else {
                 return b;
             };
@@ -1163,9 +1163,6 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
             let (one, other) = (rows(from), rows(to));
             b.sel = Some((one.0.min(other.0), one.1.max(other.1) + 1));
             b.cursor = Some(other.0);
-            if let Some(top) = scroll {
-                (b.scroll, b.sel, b.cursor) = (*top, None, None);
-            }
             (b.lines, b.count) = (lines, true);
             b.cells.clone_from(&cells);
             *app.cells.borrow_mut() = cells;
@@ -1892,6 +1889,10 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
         }
         b.cells.iter_mut().for_each(|c| c.row += n);
     }
+    let picked = b.sel;
+    if let Some(top) = app.wheeled() {
+        (b.scroll, b.sel, b.cursor) = (top, None, None);
+    }
     let mut room = rows.saturating_sub(b.head.len());
     let mut total = b.lines.len();
     let first = |room: usize| {
@@ -1912,6 +1913,8 @@ pub fn render(f: &mut Frame, area: Rect, app: &App, th: &Theme, tick: u64) -> (u
     }
     app.top.set(top);
     let last = top + if cut { room - 1 } else { room.min(total - top) };
+    app.hid
+        .set(app.wheeled().is_some() && picked.is_some_and(|(s, e)| e <= top || s >= last));
     // the board's "N-M of T" (board.rs header), arrows only where it can go
     let ind = (b.count && room > 0 && (top > 0 || last < total)).then(|| {
         let bare = format!(" {}-{last} of {total} ", top + 1);

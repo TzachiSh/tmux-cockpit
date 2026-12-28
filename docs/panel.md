@@ -454,8 +454,8 @@ Under Termux the panel opens in tablet mode: big tiles, a row of tap buttons
 in place of the `^S` `^F` `^T` `⇥` `^N` `^R` keys, and a big yes and no on the
 confirm, drawn at the top, away from the button that opened it. A tap is a
 press, so it acts once, and a tap in the first 300 ms of a new screen is
-dropped, so a double tap never confirms. The wheel or a swipe scrolls. A
-multi-line send still needs the yes button, which is `y`, never Enter. Keys
+dropped, so a double tap never confirms. The wheel or a swipe only scrolls,
+it never picks anything. A multi-line send still needs the yes button, which is `y`, never Enter. Keys
 keep working.
 
 ```sh
@@ -1191,10 +1191,12 @@ In tablet mode:
   popup-relative coordinates.
 - **A tap is a bare left press.** The release, drags, the right button, motion,
   and a press with Shift, Ctrl or Alt held (a click meant for the terminal) do
-  nothing, so a press and its release are one action. The wheel is
-  `↑`/`↓`: it scrolls Result, Answer, Confirm and `?`, and moves the selection
-  on Home, Question, Explain and Steps. In Compose and the one-line boxes it does
-  nothing.
+  nothing, so a press and its release are one action.
+- **The wheel only scrolls.** `App::wheel` moves the window by one row where there
+  is more than fits, in a list, a text box and `?` too. It never moves the selection,
+  the box you type in or the lit button. A key goes back to what is picked, and a tap
+  leaves the window where it is. When the wheel has moved what is picked off the
+  screen, an Enter, or a tap on a button, only shows it again, and the next one acts.
 - **Hit map.** Every frame `render()` records a rect per tappable element: the
   tiles, the options, the steps, each button, Confirm's yes and no. A tap runs
   the key the element stands for, through the same `App::key()`. A tile or an

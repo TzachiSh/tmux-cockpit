@@ -281,8 +281,6 @@ pub enum View {
         to: usize,
         /// A tap lit it, so the next tap takes all up to its word.
         tapped: bool,
-        /// The first line on screen after a swipe or a tap. None, it follows the keys.
-        scroll: Option<usize>,
     },
     /// Whether to delete the saved template of [`App::fill`], whose text `back` shows (#3164).
     Delete {
@@ -632,6 +630,10 @@ pub struct App {
     pub cells: RefCell<Vec<words::Cell>>,
     /// The first line of the body that the last frame drew.
     pub top: Cell<usize>,
+    /// The view the wheel was turned on, and the first line on screen since then.
+    wheeled: Option<(std::mem::Discriminant<View>, usize)>,
+    /// The last frame had nothing of what is picked, as the wheel had moved on.
+    pub hid: Cell<bool>,
     /// "Reuse it" (#3124), from its button until the template is saved.
     pub reuse: Option<Reuse>,
     /// The template being filled in (#2923), from the list until the way back to it: its result goes
@@ -711,6 +713,8 @@ impl App {
             wrapped: RefCell::default(),
             cells: RefCell::default(),
             top: Cell::default(),
+            wheeled: None,
+            hid: Cell::default(),
             asks: 0,
             templates: super::template::dir(),
             reopened: false,
@@ -1024,6 +1028,11 @@ impl App {
             return;
         }
         let (was, said) = (std::mem::discriminant(&self.view), self.said);
+        // Enter acts on what is picked, so it shows that first when the wheel left it off the screen.
+        // In a box it ends what was typed
+        if self.unwheel() && k.code == KeyCode::Enter && self.types().is_none() {
+            return;
+        }
         self.handle(k);
         self.settle(was, said);
     }
@@ -1064,6 +1073,8 @@ impl App {
         if self.again.take().is_some_and(|q| q.about.spends()) {
             return;
         }
+        // what is tapped is on the screen, and is what is picked now
+        self.hid.set(false);
         let was = match &self.view {
             View::More { sel, back } => Some((*sel, self.more(back))),
             _ => None,
@@ -1097,7 +1108,6 @@ impl App {
                     from: if more { a } else { i },
                     to: i,
                     tapped: !more,
-                    scroll: Some(self.top.get()),
                 };
                 if more {
                     self.wait.guard_taps(now);
@@ -1274,20 +1284,58 @@ impl App {
         self.changes.as_ref().filter(|_| explain)?.shown()
     }
 
-    /// The wheel is Up and Down, except in a text box, where those keys move the
-    /// cursor (Compose) or do nothing: a scroll is never read as an edit. Where words are picked it
-    /// only scrolls.
+    /// The wheel or a swipe scrolls what is longer than the window and does nothing else: no
+    /// selection, box or light moves, and no question is answered.
     pub fn wheel(&mut self, up: bool) {
-        if self.help.is_none() && matches!(self.view, View::Compose | View::Input { .. }) {
+        let code = if up { KeyCode::Up } else { KeyCode::Down };
+        if self.tiny {
             return;
         }
-        let code = if up { KeyCode::Up } else { KeyCode::Down };
-        // these keys pick there
-        let read = self.scrolled(code, self.top.get());
-        if let (None, View::Words { scroll, .. }) = (self.help, &mut self.view) {
-            return *scroll = read;
+        if let Some(top) = self.help {
+            return self.help = self.scrolled(code, top);
         }
-        self.key(KeyEvent::from(code));
+        if let Some((p, area)) = self.list() {
+            let top = if up { p.top.saturating_sub(1) } else { p.top + 1 };
+            p.slide(top, area);
+            let top = p.top;
+            return self.wheeled = Some((std::mem::discriminant(&self.view), top));
+        }
+        let Some(top) = self.scrolled(code, self.top.get()).filter(|_| self.bottom > 0) else {
+            return;
+        };
+        match &mut self.view {
+            View::Result { scroll, .. } | View::Answer { scroll, .. } | View::Confirm { scroll, .. } | View::Entry { scroll } => {
+                *scroll = top
+            }
+            View::Question { scroll, .. } | View::Reuse { scroll, .. } => *scroll = Some(top),
+            v => self.wheeled = Some((std::mem::discriminant(v), top)),
+        }
+    }
+
+    /// The first line on screen where the wheel left it, until a key.
+    pub fn wheeled(&self) -> Option<usize> {
+        self.wheeled.filter(|w| w.0 == std::mem::discriminant(&self.view)).map(|w| w.1)
+    }
+
+    /// The list on screen, and its area.
+    fn list(&mut self) -> Option<(&mut pick::Pick, Rect)> {
+        match self.view {
+            View::History => self.past.as_mut().map(|p| (&mut p.pick, p.area)),
+            View::Templates => self.shelf.as_mut().map(|s| (&mut s.pick, s.area)),
+            _ => None,
+        }
+    }
+
+    /// Ends what the wheel did, and whether it had left the selection off the screen.
+    fn unwheel(&mut self) -> bool {
+        let on = self.wheeled().is_some();
+        self.wheeled = None;
+        let hid = self.hid.take();
+        on && self.list().map_or(hid, |(p, area)| {
+            let top = p.top;
+            p.clamp(area);
+            p.top != top
+        })
     }
 
     /// Queues `text` for the event loop, which copies it and says so.
@@ -1508,6 +1556,7 @@ impl App {
     /// its lines with spaces. Anywhere else it is dropped, never read as keys.
     pub fn paste(&mut self, s: &str) {
         self.again = None;
+        self.unwheel();
         if self.tiny || self.quit {
             return;
         }
@@ -1546,17 +1595,19 @@ impl App {
         }
         if let (View::History, Some(p), Some((w, _))) = (&self.view, &mut self.past, self.size) {
             p.area = Rect::new(0, 0, w, room as u16);
-            p.pick.clamp(p.area);
         }
         if let (View::Templates, Some(s), Some((w, _))) = (&self.view, &mut self.shelf, self.size) {
             s.area = Rect::new(0, 0, w, room as u16);
-            s.pick.clamp(s.area);
+        }
+        let wheeled = self.wheeled();
+        if let Some((p, area)) = self.list() {
+            match wheeled {
+                Some(top) => p.slide(top, area),
+                None => p.clamp(area),
+            }
         }
         // a resize that fits it all unpins: nothing is left to read from the start
-        if let View::Question { scroll: s @ Some(_), .. }
-        | View::Reuse { scroll: s @ Some(_), .. }
-        | View::Words { scroll: s @ Some(_), .. } = &mut self.view
-        {
+        if let View::Question { scroll: s @ Some(_), .. } | View::Reuse { scroll: s @ Some(_), .. } = &mut self.view {
             *s = s.map(|s| s.min(self.bottom)).filter(|_| self.bottom > 0);
         }
     }
@@ -2330,7 +2381,6 @@ impl App {
                 from: at,
                 to: at,
                 tapped: false,
-                scroll: None,
             },
             0,
         );
@@ -2369,14 +2419,12 @@ impl App {
                 from: next,
                 to: next,
                 tapped: false,
-                scroll: None,
             };
         } else if p.joined(from, next) {
             self.view = View::Words {
                 from,
                 to: next,
                 tapped: false,
-                scroll: None,
             };
         } else {
             self.say(Level::Info, "a place or a change of yours is there, so the words stop at it");
