@@ -225,8 +225,8 @@ no context figure yet, as early in a session, still writes the name and draws no
 The name is one the user gave with `--name` or `/rename`, the pane's name, which cockpit gives the session
 (#3151, "A session has its pane's name" below), or a title Claude Code generates from the first prompt
 (https://code.claude.com/docs/en/sessions, "Name your sessions"). Claude Code generates none for a session that
-has a name. The verb takes the name cockpit gave, the one in `@cockpit_titled`, as no title, since the pane shows
-it already. So a pane with a name and no description shows its folder there.
+has a name. The verb takes the name cockpit gave, the one in `@cockpit_titled`, as no title, and so any title that
+is the pane's name in other letters or with spaces, since the pane shows it already. So a pane with a name and no description shows its folder there.
 
 The page says when the name can change on the pane: "Your script runs once when a session starts,
 including when you resume one", then again when a new assistant message arrives, when `/compact`
@@ -1351,23 +1351,28 @@ name counts from the next prompt on, and so does one after a `/clear`, at which 
 
 The payload's `session_title` is there "when one is set, for example with `--name`, `/rename`, a hook's
 `sessionTitle` output", and does not say which. A title Claude Code generated "doesn't appear in
-`session_title`". `@cockpit_titled` on the pane holds the id of the session cockpit gave a name last, and that
-name. It is written only for a title the hook printed:
+`session_title`". So `@cockpit_titled` on the pane holds the session's id and its title as cockpit left it: the
+name cockpit gave, or for a title the user gave a sum of it and one of the pane's name then. The hook reads it:
 
-- No `session_title`, or the one that `@cockpit_titled` names for this session: cockpit gives the pane's name,
-  when it is another one.
-- Any other title is the user's and stays, and the pane keeps its own name. So does a title that equals the
-  pane's name but did not come from cockpit, and it does not follow the pane's next name.
-- A `/clear` and a fork give the session a new id. The hook writes that id to the option while the title is still
-  cockpit's.
+- No `session_title`, or the one cockpit gave this session: cockpit gives the pane's name, when it is another one.
+- A new title is one the user just gave, and names the pane as Name this pane does: it is the user's, and no
+  agent replaces it. Its words are joined, each from a capital letter, so `login bug` names the pane `LoginBug`.
+  The title itself stays as the user wrote it. One that can't be a name, by its letters or its length, or
+  that another pane of the project has, leaves the pane's name. Claude Code then shows why, once.
+- A title of the user's that the pane met before stays, until the user gives the pane a name in tmux. So the later
+  of the two typed names wins. When both came between two prompts, the one from `/rename` does.
+- At a resume and a fork a new title is an old one. A fork's stays and names no pane. A resumed session's names the
+  pane, unless it has a name the user gave or one that a restart or a layout restore kept. Then both stay.
+- A `/clear` and a fork give the session a new id, under which the hook writes the option again.
 - A payload that was cut before its end, or a title that is no string, does not tell. Nothing is printed.
 
 A name the agent gave and one you typed go at the next prompt. One of cockpit's own waits until
 `@cockpit_title` holds a title, as Claude Code generates none after a name, and the pane's description comes
 from it. That description then stays as it is. A pane with no name gives none, and
-taking a pane's name away leaves the title. A `claude -p` and a claude another agent started get none. A session
-that comes back in another pane, resumed by hand or by a layout restore, keeps its title and follows no new name
-until you change it there, as the option is the old pane's and a layout save does not carry it.
+taking a pane's name away leaves the title. A `claude -p` and a claude another agent started get none, and name
+no pane. The option is the pane's, for one session, and a layout save does not carry it. So a session that comes
+back in another pane, or in its own after another session ran there, has a title that counts as the user's, by the
+rule for a resume. It follows no agent's new name, only one the user gives.
 
 ## Session identity
 

@@ -139,7 +139,7 @@ pub struct Had {
     pub role_auto: bool,
     pub desc_auto: bool,
     pub title: String,
-    /// #3151: the session cockpit gave a name inside Claude Code, and that name ([`TITLED`](crate::name::TITLED)).
+    /// #3151: the session and its title as cockpit left it ([`TITLED`](crate::name::TITLED)).
     pub titled: String,
 }
 
@@ -228,14 +228,19 @@ pub fn named(seen: &Seen, had: &Had) -> Named {
     }
 }
 
-/// #3151: the pane's name for the session inside Claude Code, when it has another one there. A title this
-/// session did not get from cockpit is the user's and stays, one equal to the pane's name too. Claude Code
-/// takes no title at a `/clear`, whose next prompt gives it. A `/clear` and a fork give the session a new
-/// id, so a title of cockpit's is kept under that one. A name cockpit made waits for the title Claude Code
-/// generates, which ends with a name, as the pane's description comes from it (#3112).
+/// #3151: what the hook does about the session's title inside Claude Code, so that it and the pane's name are
+/// one. A `/clear` and a fork give the session a new id, under which what cockpit kept of the title goes on.
+///
+/// - No title, or the one cockpit gave: the session gets the pane's name. Claude Code takes none at a
+///   `/clear`, whose next prompt gives it. A name cockpit made waits for the title Claude Code generates,
+///   which ends with a name, as the pane's description comes from it (#3112).
+/// - A title the user gave and cockpit has met: it stays until the user names the pane in tmux.
+/// - A new title is one the user just gave, and names the pane. At a resume and a fork it is an old one: it
+///   names only a pane with no name of the user's and none that a restart or a restore kept.
 pub fn retitle(ev: &HookEvent<'_>, seen: &Seen, had: &Had) -> Option<crate::name::Retitle> {
+    use crate::name::{Retitle, joined, met, same};
     let (source, title) = match &ev.body {
-        Body::SessionStart(e) => (e.source?, &e.title),
+        Body::SessionStart(e) => (e.source.filter(|s| *s != "compact")?, &e.title),
         Body::UserPromptSubmit(e) => ("", &e.title),
         _ => return None,
     };
@@ -245,17 +250,33 @@ pub fn retitle(ev: &HookEvent<'_>, seen: &Seen, had: &Had) -> Option<crate::name
     } else {
         sid
     };
-    let takes = matches!(source, "" | "startup" | "resume" | "fork");
-    let name = match named(seen, had) {
-        Named::No => None,
-        Named::Cockpits if *title == Title::No && had.title.is_empty() => None,
-        _ => Some(had.role.as_str()),
-    };
+    let kept = had.titled.strip_prefix(from).and_then(|k| k.strip_prefix(' ')).unwrap_or_default();
+    let named = named(seen, had);
+    let name = if named == Named::No { "" } else { &had.role };
+    let users = matches!(named, Named::User(_));
+    let give = || Retitle::give(sid, name).filter(|_| source != "clear");
+    let go_on = || (from != sid).then(|| Retitle::keep(sid, kept.into()));
     match title {
         Title::Unread => None,
-        Title::Is(t) if had.titled != crate::name::titled_as(from, t) => None,
-        Title::Is(t) if !takes || name.is_none_or(|n| n == t) => (from != sid).then(|| crate::name::Retitle::of(sid, t, false))?,
-        _ => crate::name::Retitle::of(sid, name.filter(|_| takes)?, true),
+        Title::No if named == Named::Cockpits && had.title.is_empty() => None,
+        Title::No => give(),
+        Title::Is(t) if kept == t => give().filter(|_| name != t).or_else(go_on),
+        Title::Is(t) if met(t, "").split(' ').next() == kept.split(' ').next() => {
+            give().filter(|_| users && kept != met(t, name)).or_else(go_on)
+        }
+        Title::Is(t) => {
+            let alike = same(&joined(t)) == same(name);
+            let take = match source {
+                "fork" => false,
+                "resume" => !users && !alike && (name.is_empty() || had.role_by != KEPT),
+                _ => !(users && alike),
+            };
+            Some(if take {
+                Retitle::take(sid, t, name)
+            } else {
+                Retitle::keep(sid, met(t, name))
+            })
+        }
     }
 }
 

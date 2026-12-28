@@ -33,13 +33,21 @@ pub(crate) const DESC_BRANCH: &str = "@cockpit_desc_branch";
 pub(crate) const ROLE_AUTO: &str = "@cockpit_role_auto";
 pub(crate) const DESC_AUTO: &str = "@cockpit_desc_auto";
 
-/// The session cockpit gave a name inside Claude Code last, and that name ([`titled_as`], [`Retitle`],
-/// #3151). It tells that name from one the user typed there, as Claude Code does not say who gave a title.
+/// The session of the pane, by its id, and its title inside Claude Code as cockpit left it last (#3151), as
+/// Claude Code does not say who gave a title. After the id comes the name cockpit gave ([`titled_as`]), or
+/// for a title the user gave the sums of it and of the pane's name then ([`met`]).
 pub(crate) const TITLED: &str = "@cockpit_titled";
 
 /// [`TITLED`]'s value for the session `sid` that got `name` from cockpit.
 pub(crate) fn titled_as(sid: &str, name: &str) -> String {
     format!("{sid} {name}")
+}
+
+/// What follows the id in [`TITLED`] for the user's `title`, met while the pane had `name`. Sums, so no
+/// text of a title goes into a tmux command. No name starts with a `=`.
+pub(crate) fn met(title: &str, name: &str) -> String {
+    let sum = |t| crate::panel::prompts::fnv(t);
+    format!("={:016x} {:016x}", sum(title), sum(name))
 }
 
 /// What an agent sets on its pane: each mark, and the options that go with the claude it names.
@@ -504,40 +512,111 @@ impl Fill {
     }
 }
 
-/// The pane's name on its way to Claude Code, as the title of the pane's session (#3151).
+/// What a hook does about the title of the pane's session inside Claude Code (#3151).
 #[derive(Debug, PartialEq, Eq)]
 pub struct Retitle {
     sid: String,
-    name: String,
-    /// The hook's line gives it. Not when the session has it from cockpit already, under its id before.
-    say: bool,
+    /// What follows the id in [`TITLED`] once it is done.
+    after: String,
+    act: Act,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Act {
+    Keep,
+    /// The session gets this name.
+    Give(String),
+    /// The pane, now called `held`, gets the user's `title` as its name.
+    Take {
+        title: String,
+        held: String,
+    },
+    /// It did not get it, and the user is told why.
+    Say(String),
 }
 
 impl Retitle {
-    /// None for a name set by hand that breaks the rule ([`refused`]).
-    pub(crate) fn of(sid: &str, name: &str, say: bool) -> Option<Retitle> {
-        refused(name).is_none().then(|| Retitle {
+    fn new(sid: &str, after: String, act: Act) -> Retitle {
+        Retitle {
             sid: sid.into(),
-            name: name.into(),
-            say,
-        })
-    }
-
-    /// Adds the title to `line`, the hook's one line for `event`, or makes that line.
-    pub(crate) fn add(&self, line: Option<serde_json::Value>, event: &str) -> Option<serde_json::Value> {
-        if !self.say {
-            return line;
+            after,
+            act,
         }
-        let mut line = line.unwrap_or_else(|| serde_json::json!({"hookSpecificOutput": {"hookEventName": event}}));
-        line["hookSpecificOutput"]["sessionTitle"] = self.name.as_str().into();
-        Some(line)
     }
 
-    /// Keeps on `pane` that the session has the name from cockpit, once the hook's line is out.
+    pub(crate) fn keep(sid: &str, after: String) -> Retitle {
+        Retitle::new(sid, after, Act::Keep)
+    }
+
+    /// None for a name set by hand that breaks the rule ([`refused`]).
+    pub(crate) fn give(sid: &str, name: &str) -> Option<Retitle> {
+        refused(name)
+            .is_none()
+            .then(|| Retitle::new(sid, name.into(), Act::Give(name.into())))
+    }
+
+    pub(crate) fn take(sid: &str, title: &str, held: &str) -> Retitle {
+        let (title, held) = (title.to_string(), held.to_string());
+        Retitle::new(sid, met(&title, &held), Act::Take { title, held })
+    }
+
+    /// Gives `pane` the user's title as its name, as if typed there ([`typed`]), before the hook's line.
+    pub(crate) fn settle(&mut self, pane: &str) {
+        let Act::Take { title, held } = &self.act else { return };
+        let name = joined(title);
+        match typed(pane, &name) {
+            Ok(()) => (self.after, self.act) = (met(title, &name), Act::Keep),
+            Err(why) if held.is_empty() => self.act = Act::Say(format!("cockpit: the pane got no name from /rename: {why}")),
+            Err(why) => self.act = Act::Say(format!("cockpit: the pane is still called {held} in tmux: {why}")),
+        }
+    }
+
+    /// Adds what the hook says to `line`, its one line for `event`, or makes that line.
+    pub(crate) fn add(&self, line: Option<serde_json::Value>, event: &str) -> Option<serde_json::Value> {
+        let new = || serde_json::json!({"hookSpecificOutput": {"hookEventName": event}});
+        match &self.act {
+            Act::Give(name) => {
+                let mut line = line.unwrap_or_else(new);
+                line["hookSpecificOutput"]["sessionTitle"] = name.as_str().into();
+                Some(line)
+            }
+            Act::Say(why) => {
+                let mut line = line.unwrap_or_else(new);
+                line["systemMessage"] = why.as_str().into();
+                Some(line)
+            }
+            Act::Keep | Act::Take { .. } => line,
+        }
+    }
+
+    /// The tmux calls it makes: the record's, and for a title taken the lock's, the names' two, the
+    /// name's and the window's.
+    pub(crate) fn calls(&self) -> u32 {
+        if matches!(self.act, Act::Take { .. }) { 6 } else { 1 }
+    }
+
+    /// Keeps on `pane` what the session's title is now, once the hook's line is out.
     pub(crate) fn told(&self, pane: &str) -> Result<(), String> {
-        data::tmux_write_said(&data::twice_q(pane, &[(TITLED, Some(&titled_as(&self.sid, &self.name)))]))
+        data::tmux_write_said(&data::twice_q(pane, &[(TITLED, Some(&titled_as(&self.sid, &self.after)))]))
             .map(drop)
-            .map_err(|e| format!("cockpit will not know the session's title as its own: {e}"))
+            .map_err(|e| format!("cockpit will not know whose the session's title is: {e}"))
+    }
+}
+
+/// `title` as the name of a pane: its words, each from a capital letter, with no space, so `login bug` is
+/// `LoginBug`. One word stays as it is, and so does any character a name can't have.
+pub(crate) fn joined(title: &str) -> String {
+    let plain: String = title
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| !c.is_control())
+        .collect();
+    match plain.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>()[..] {
+        [one] => one.into(),
+        ref words => words
+            .iter()
+            .flat_map(|w| w.chars().take(1).map(|c| c.to_ascii_uppercase()).chain(w.chars().skip(1)))
+            .collect(),
     }
 }
 

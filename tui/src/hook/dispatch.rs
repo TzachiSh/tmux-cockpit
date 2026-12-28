@@ -379,7 +379,12 @@ pub fn sub(
             Err(why) => noted = Err(why),
         }
     }
-    // #3151: the pane's name for Claude Code goes in the hook's one line
+    // #3151: a /rename names the pane, after the writes that take an old name off
+    r.retitle = r.retitle.filter(|_| sent.is_ok());
+    if let (Some(pane), Some(t)) = (cx.pane, r.retitle.as_mut()) {
+        t.settle(pane);
+    }
+    // the pane's name for Claude Code, or why it did not get one from there, goes in the hook's one line
     if let Some(t) = r.retitle.as_ref().filter(|_| r.out.len() < 2) {
         let line = t.add(r.out.pop().map(|(_, line)| line), ev.body.event().name());
         r.out.extend(line.map(|l| ("session", l)));

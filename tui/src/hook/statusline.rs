@@ -3,8 +3,8 @@
 //! options, a reading that moved for the pane's account ([`super::plan::note`], #1603), and the line
 //! Claude Code draws. An agent-view background worker's run writes nothing and carries the job marker
 //! in its line (#2255), which `job-mark` prints alone for a wrapped status line.
-use crate::data::tmux_write;
-use crate::name::{TITLED, titled_as};
+use crate::data::{ROLE, tmux_write};
+use crate::name::{TITLED, same, titled_as};
 use crate::poll::tick::job_mark;
 use serde_json::Value;
 
@@ -140,9 +140,14 @@ impl Seen {
         let (held, whole) = said.trim_end_matches('\n').rsplit_once(US).unwrap_or_default();
         // a title set by hand may hold any byte
         let (rl, held) = held.split_once(US).unwrap_or((held, ""));
-        let (titled, title) = held.split_once(US).unwrap_or_default();
+        let (titled, held) = held.split_once(US).unwrap_or_default();
+        let (role, title) = held.split_once(US).unwrap_or_default();
         // #3151: the pane's own name, given back, is no title: a pane with no description would show it twice
-        let new = if self.ours == titled { "" } else { &self.title };
+        let new = if self.ours == titled || same(&self.title) == same(role) {
+            ""
+        } else {
+            &self.title
+        };
         if whole == "1" && title != new {
             let name = crate::branch::semi_esc(new.to_string());
             match name.is_empty() {
@@ -160,7 +165,9 @@ impl Seen {
     /// and is tested again after it. The session's gauge cells, which the bar's tab budget takes off,
     /// are summed here, so no redraw walks the windows.
     fn call(&self, pane: &str) -> Vec<String> {
-        let read = format!("#{{@panestate_rl}}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}");
+        let read = format!(
+            "#{{@panestate_rl}}{US}#{{s/{US}/ /:#{{{TITLED}}}}}{US}#{{s/{US}/ /:#{{{ROLE}}}}}{US}#{{@cockpit_title}}{US}#{{?#{{pane_id}},1,0}}"
+        );
         let mut c = ["display-message", "-p", "-t", pane, &read].map(String::from).to_vec();
         let Some(pct) = self.pct else { return c };
         let mut put = |test: &str, set: &str, then: &str| {
