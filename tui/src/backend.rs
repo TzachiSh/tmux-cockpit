@@ -234,6 +234,23 @@ pub fn flush_input() {
     unsafe { libc::tcflush(fd, libc::TCIFLUSH) };
 }
 
+/// [`flush_input`], and whether there was any. crossterm 0.29 returns a resize before the keys that
+/// came with it, and then finds no input until the next key comes.
+pub fn drop_unread() -> bool {
+    let (_keep, fd) = input_fd();
+    let mut p = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one pollfd that lives through the call, which does not block.
+    let some = unsafe { libc::poll(&mut p, 1, 0) } == 1 && p.revents & libc::POLLIN != 0;
+    if some {
+        flush_input();
+    }
+    some
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Watch {
     HungUp,

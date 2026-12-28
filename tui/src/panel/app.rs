@@ -17,7 +17,7 @@ use super::shelf::{self, Shelf};
 use super::stream::Events;
 use super::template::{Act, Form, Id};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
-use crate::buttons::{self, Button};
+use crate::buttons::{self, Button, TAP_GUARD_MS, Wait};
 use crate::data::gitsafe::git_entry_above;
 use crate::pick;
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -100,8 +100,6 @@ pub const PREFILL_MAX: usize = 2000;
 pub const DRAFT_COUNT: usize = 6000;
 /// Termux is said to cut an OSC string near 8 KB (unconfirmed): warned, not refused.
 pub const COPY_TERMUX: usize = 6_000;
-/// A tap this soon after the view changed is the second half of a double tap.
-pub const TAP_GUARD_MS: u64 = 300;
 /// A resumed panel's first view: the close, the paste and the reopen fit inside
 /// a slow double tap, and the reopened Steps put a button under the same finger.
 pub const RESUME_GUARD_MS: u64 = 800;
@@ -405,10 +403,12 @@ pub enum Do {
 
 const CLOSED: &str = "this pane has closed: nothing can be sent, but copying still works";
 
-/// What a frame showed that a tap must not answer unread: the view, the question that is
-/// open by its number, the form's shape, the empty answers it was told of, and the help.
-type Seen = (
+/// What a frame showed that a tap or an Enter must not answer unread: the view, Claude's question
+/// and the panel's own by their numbers, the form's shape, the empty answers it was told of, and
+/// the help.
+pub type Seen = (
     std::mem::Discriminant<View>,
+    Option<usize>,
     Option<usize>,
     Option<super::template::Shape>,
     usize,
@@ -520,17 +520,12 @@ pub struct App {
     pub copy: Option<String>,
     /// Under Termux, whose OSC limit is lower: see [`COPY_TERMUX`].
     pub termux: bool,
-    /// What the last frame showed and when, in the loop's milliseconds, for the tap guard.
-    seen: Option<Seen>,
-    seen_at: u64,
-    /// Since when the panel waits for a time with no Enter ([`App::quiet_in`]): from the frame that
-    /// first drew this screen, or the last Enter that came too soon. `None` once it is over.
-    since: Option<u64>,
+    /// When the screen takes an Enter or a tap.
+    pub wait: Wait<Seen>,
     /// The run as it was before "Write it as a prompt", which a call with no answer goes back to.
     pub first: Option<Run>,
     /// The guard for the first view: longer after a resume.
     first_guard: u64,
-    guard: u64,
     /// What changed since the user last looked (#1000, #935): Explain's list,
     /// from the collector the panel holds for its life. `None` collects nothing:
     /// [`App::new`] installs none, the panel's `main` does.
@@ -635,12 +630,9 @@ impl App {
             tablet: false,
             copy: None,
             termux: false,
-            seen: None,
-            seen_at: 0,
-            since: None,
+            wait: Wait::default(),
             first: None,
             first_guard: TAP_GUARD_MS,
-            guard: TAP_GUARD_MS,
             changes: None,
             history: None,
             past: None,
@@ -933,7 +925,7 @@ impl App {
 
     fn tapped(&mut self, t: Tap, now: u64) {
         // under the floor too: the card shows nothing a tap could be meant for
-        if now.saturating_sub(self.seen_at) < self.guard || self.tiny {
+        if !self.wait.takes_tap() || self.tiny {
             return;
         }
         let i = match t {
@@ -993,72 +985,62 @@ impl App {
         (self.lit, self.again) = (i, None);
         let paid = all.get(i).is_some_and(|b| b.paid);
         if paid {
-            (self.seen_at, self.guard) = (now, TAP_GUARD_MS);
+            self.wait.guard_taps(now);
         }
         paid
     }
 
-    /// A key at `now`, the loop's clock. A screen with buttons, and the confirm one of them opens,
-    /// takes no Enter that comes too soon. One held down keeps coming, so each starts the wait again.
+    /// A key at `now`, the loop's clock. A panel that is closing takes none, and an Enter then keeps
+    /// it for longer.
     pub fn key_at(&mut self, k: KeyEvent, now: u64) {
         let enter = k.code == KeyCode::Enter;
-        let rows = matches!(
-            self.view,
-            View::Result { .. } | View::Steps { .. } | View::More { .. } | View::Confirm { .. }
-        );
-        if self.quit || rows && enter && self.since.is_some() {
-            if enter {
-                self.since = Some(now);
-            }
+        if enter && !self.wait.takes_enter(now) || self.quit {
             return;
         }
         self.key(k);
         if enter {
             self.shuts(now);
+        } else {
+            self.typed();
         }
+    }
+
+    /// A key other than Enter, or a paste, was taken.
+    fn typed(&mut self) {
+        self.wait.typed(self.shown());
     }
 
     /// After an Enter or a tap at `now` that may have closed the panel.
     fn shuts(&mut self, now: u64) {
         if self.quit {
-            self.since = Some(now);
+            self.wait.start(now);
             if self.action.is_some() {
                 self.say(Level::Info, "the text goes to the pane once Enter is let go");
             }
         }
     }
 
-    /// How long the loop still looks for keys before an Enter is a new press. `None`: it is one.
-    pub fn quiet_in(&self, now: u64) -> Option<u64> {
-        self.since.map(|at| buttons::quiet_in(at, now))
-    }
-
-    /// The loop looked at `now` and found no key. Only this ends the wait: an Enter that came too
-    /// soon may be read late, by a panel that was stopped or on a slow disk.
-    pub fn no_key(&mut self, now: u64) {
-        if self.quiet_in(now) == Some(0) {
-            self.since = None;
-        }
-    }
-
     /// Whether a panel that is closing ends now. After an Enter it stays until the wait is over, and
     /// its action is done only then, so a panel killed before that keeps its text.
     pub fn leaves(&self) -> bool {
-        self.quit && self.since.is_none()
+        self.quit && self.wait.over()
     }
 
-    /// Called after each frame is drawn: a view that differs from the last
-    /// frame's starts the tap guard. The selection moving is not a new view.
-    pub fn frame(&mut self, now: u64) {
+    fn shown(&self) -> Seen {
+        let run = self.run.as_ref().filter(|_| matches!(self.view, View::Question { .. }));
         // a double tap never answers the question its first tap asked
         let asked = self.again().map(|_| self.asks);
         let form = self.form.as_ref().map(Form::shape);
         let gaps = self.fill.as_ref().map_or(0, Fill::gaps);
-        let seen = Some((std::mem::discriminant(&self.view), asked, form, gaps, self.help.is_some()));
-        if seen != self.seen {
-            self.guard = if self.seen.is_none() { self.first_guard } else { TAP_GUARD_MS };
-            (self.seen, self.seen_at, self.since) = (seen, now, Some(now));
-        }
+        let view = std::mem::discriminant(&self.view);
+        (view, run.map(|r| r.qstack.len()), asked, form, gaps, self.help.is_some())
+    }
+
+    /// Called after each frame is drawn: a view that differs from the last
+    /// frame's starts the tap guard, and the wait for an Enter unless a key led to it. The
+    /// selection moving is not a new view.
+    pub fn frame(&mut self, now: u64) {
+        self.wait.frame(self.shown(), now, self.first_guard);
         // the list is the body's first rows: a frame at the top with it drawn has shown it
         let top = matches!(self.view, View::Answer { scroll: 0, .. });
         // the floor card and the help overlay are drawn in the body's place (#1269)
@@ -1345,6 +1327,7 @@ impl App {
             _ => return,
         };
         self.cap_note(dropped);
+        self.typed();
     }
 
     /// The last frame's body rows and line count, so a stored offset is always
@@ -1427,7 +1410,8 @@ impl App {
         if let Some(mut r) = self.req.take() {
             r.cancel();
         }
-        (self.quit, self.since) = (true, None);
+        self.quit = true;
+        self.wait.end();
     }
 
     /// Why a paste of `text` goes through a confirm. A paste is only bracketed when the program asked
