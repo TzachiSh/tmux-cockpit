@@ -128,9 +128,9 @@ same. For any other text, see
 ## The history of written prompts
 
 The panel keeps a copy of every text it writes: a prompt, a command, steps,
-a message, a corrected text, and the prompt an Explain or an ask offers for the
-agent. It is kept once it is on screen, also when you only read it and close the
-panel. An Explain's or an ask's answer itself is not kept.
+a message, a corrected text, the prompt an Explain or an ask offers for the
+agent, and a [template you filled in](#filling-in-a-template). It is kept once it
+is on screen, also when you only read it and close the panel. An Explain's or an ask's answer itself is not kept.
 
 **The History tile on Home** lists them. It sits after the mode tile. Pins come first, then this project's entries, newest first,
 and `^E` switches between `see all`, which adds the other projects', and
@@ -201,10 +201,10 @@ Each entry is one JSON file, `<time in ms>-<process id>.json`:
 | `dir` | the folder the pane works in |
 | `repo` | the git folder all the repo's worktrees share, or `null` when the panel read none |
 | `window` | the window's name when the panel opened. Entries from before this field have none |
-| `flow` | `write`, `fix`, `explain` or `ask` |
+| `flow` | `write`, `fix`, `explain`, `ask` or `template` |
 | `out` | a write's type as picked in the box: `auto`, `prompt`, `steps`, `command`, `text`, `format` or `hint`. `null` for the others |
-| `request` | what you typed, or the question of the Explain tile you picked |
-| `answers` | each question the panel asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
+| `request` | what you typed, the question of the Explain tile you picked, or for a filled template its name |
+| `answers` | each question the panel or the template asked, with your answer. After `g` that is the panel's own line, `(no preference - use your best guess and state the assumption)` |
 | `label` | the label over the text on screen |
 | `text` | the text |
 | `steps` | the steps of a steps result, or `null` |
@@ -290,8 +290,11 @@ model is called.
   send, copy and edit it. `Esc` goes back to the boxes.
 - An answer goes into the text as it is typed: one that looks like `<<a name>>` or
   a command stays text.
-- The filled text is not kept in the History. Answers you typed are kept when the
-  panel closes, as an unsaved form is. `Esc` in the boxes asks before it drops them.
+- The filled text is kept in the [History](#the-history-of-written-prompts), with
+  each question and its answer as typed, a password too. `Esc` and then `Enter`
+  with the same answers adds no second entry.
+- Answers you typed are kept when the panel closes, as an unsaved form is. `Esc` in
+  the boxes asks before it drops them.
 - When the template was changed or deleted meanwhile, the boxes go on with the text
   it had when you opened it, and the panel says so.
 

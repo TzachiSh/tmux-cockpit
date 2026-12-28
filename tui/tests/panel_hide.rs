@@ -509,8 +509,8 @@ fn the_work_under_any_view_is_kept_each_way_out() {
 }
 
 /// #2923: a template made in one project is filled in for the pane of another: its folder, the
-/// defaults, and what was typed, each put in once and as text. The answers outlive the panel, on
-/// the text they were typed for, and a state no form could have written is refused.
+/// defaults, and what was typed, each put in once and as text, which the history keeps. The answers
+/// outlive the panel, on the text they were typed for, and a state no form could have written is refused.
 #[test]
 fn a_template_is_filled_in_for_another_project() {
     let d = dir("fill");
@@ -587,7 +587,17 @@ fn a_template_is_filled_in_for_another_project() {
     }
     // #3010: in Compose the typed answers are an unsent draft, so the next text's `c` asks first
     std::fs::write(&file, t.to_string()).unwrap();
+    // #2922: the filled text goes into the history, once for the same answers
+    let history = d.join("history");
+    a.history = Some(Ok(history.clone()));
     key(&mut a, KeyCode::Enter);
+    a.keep_written();
+    key(&mut a, KeyCode::Esc);
+    key(&mut a, KeyCode::Enter);
+    a.keep_written();
+    let kept = cockpit_tui::panel::history::list(&history).unwrap();
+    let e = kept[0].entry.as_ref().unwrap();
+    assert_eq!((kept.len(), e.text.as_str(), e.answers.len()), (1, filled, 3), "{e:?}");
     key(&mut a, KeyCode::Char('c'));
     assert_eq!((&a.view, a.draft.as_str()), (&View::Compose, filled));
     key(&mut a, KeyCode::Esc);
