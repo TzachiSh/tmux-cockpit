@@ -8,7 +8,8 @@
 //! `set-option` over an agent's name leaves its mark, so that name still counts as the agent's.
 //!
 //! The same command takes a description of what the Claude does now, [`DESC`], with a mark of its own,
-//! as the name may be the user's. [`described`] is the one rule of its text.
+//! as the name may be the user's. [`described`] is the one rule of its text. Both are needed, and
+//! cockpit gives what the claude left out by the end of its first turn ([`Fill`], #3112).
 //!
 //! Every write that depends on whose name or description a pane holds tests it in its own tmux call
 //! ([`if_agents`], [`own`], [`restored`]), as a name can be typed between any read and the write.
@@ -27,8 +28,13 @@ pub(crate) const DESC: &str = "@cockpit_desc";
 pub(crate) const DESC_BY: &str = "@cockpit_desc_by";
 pub(crate) const DESC_BRANCH: &str = "@cockpit_desc_branch";
 
+/// 1 beside a name or a description cockpit gave for a claude that gave none ([`Fill`], #3112). The claude's
+/// own, or a name the user types, takes it off.
+pub(crate) const ROLE_AUTO: &str = "@cockpit_role_auto";
+pub(crate) const DESC_AUTO: &str = "@cockpit_desc_auto";
+
 /// What an agent sets on its pane: each mark, and the options that go with the claude it names.
-pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE]), (DESC_BY, &[DESC, DESC_BRANCH])];
+pub(crate) const OWNED: [(&str, &[&str]); 2] = [(BY, &[ROLE, ROLE_AUTO]), (DESC_BY, &[DESC, DESC_BRANCH, DESC_AUTO])];
 
 /// [`BY`] or [`DESC_BY`] of what an agent set, whose claude is about to be resumed in the pane, by a restart
 /// (`fleet::gated_launch`) or a layout restore: the claude that resumes takes it over
@@ -140,12 +146,7 @@ fn beside<'a>(names: &'a [data::NamedPane], pane: &str) -> impl Iterator<Item = 
 /// holds nothing a tmux format or style reads, nor what ends a `"` in tmux or a shell. `Err` when
 /// nothing is left, or when it is too long, which is not cut.
 pub(crate) fn described(text: &str) -> Result<String, String> {
-    let kept: String = text
-        .chars()
-        .map(|c| if c.is_whitespace() { ' ' } else { c })
-        .filter(|c| c.is_alphanumeric() || is_mark(*c) || " .,:-_/()+&?!'".contains(*c))
-        .collect();
-    let line = kept.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let line = plain(text);
     if !line.contains(char::is_alphanumeric) {
         return Err("a description is plain words, and this one has none".into());
     }
@@ -156,6 +157,21 @@ pub(crate) fn described(text: &str) -> Result<String, String> {
         ));
     }
     Ok(line)
+}
+
+/// The characters and the spaces of `text` that a description keeps, of any length.
+fn plain(text: &str) -> String {
+    let kept: String = text
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| c.is_alphanumeric() || is_mark(*c) || " .,:-_/()+&?!'".contains(*c))
+        .collect();
+    kept.split(' ').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// A description in the quotes tmux takes off a body's text: [`described`] leaves nothing that ends them.
+fn quoted(desc: &str) -> String {
+    format!("\"{desc}\"")
 }
 
 /// Whether `c` is a mark written on the letter before it, as a Thai tone or an accent apart from its
@@ -259,7 +275,9 @@ fn put_back(pane: &str, opt: &str, value: &str, by: Option<&str>) -> Result<(), 
 /// that pane.
 fn typed(pane: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
-        return data::tmux_write_said(&["set-option", "-pu", "-t", pane, ROLE, ";", "set-option", "-pqu", "-t", pane, BY])
+        let mut args = vec!["set-option", "-pu", "-t", pane, ROLE, ";"];
+        args.extend(data::twice_q(pane, &[(BY, None), (ROLE_AUTO, None)]));
+        return data::tmux_write_said(&args)
             .map(|_| window_looks(pane))
             .map_err(|e| format!("could not clear the name of {}: {e}", label(pane)));
     }
@@ -273,7 +291,7 @@ fn typed(pane: &str, name: &str) -> Result<(), String> {
         return Err(format!("the name {} is taken by {}", p.name, label(&p.id)));
     }
     // the mark goes first: one left on a typed name would let the agent replace it
-    let mut args = data::twice_q(pane, &[(BY, None)]);
+    let mut args = data::twice_q(pane, &[(BY, None), (ROLE_AUTO, None)]);
     args.extend([";", "set-option", "-p", "-t", pane, ROLE, name]);
     data::tmux_write_said(&args)
         .map(|_| window_looks(pane))
@@ -305,13 +323,13 @@ pub(crate) fn prints(pid: &str) -> bool {
 }
 
 /// Gives the pane this process runs in the name `want`, for the claude it runs under, and the
-/// description `desc` when there is one, and says the name it got ([`free`]), then the description as
-/// it is stored. A name the user set stays: the claude hands it back to set the description alone. Only the pane's own claude may, the one its hooks named: no nested one, no
-/// `claude -p` ([`prints`]). A subagent runs its commands in the same claude with the same
-/// environment, so it cannot be told apart here. The write goes only while tmux still reads the
-/// same claude and the name it found, or one an agent set.
-fn own(want: &str, desc: Option<&str>) -> Result<String, String> {
-    let desc = desc.map(described).transpose()?;
+/// description `desc`, and says the name it got ([`free`]), then the description as it is stored. A
+/// name the user set stays: the claude hands it back to set the description alone. Only the pane's own
+/// claude may, the one its hooks named: no nested one, no `claude -p` ([`prints`]). A subagent runs its
+/// commands in the same claude with the same environment, so it cannot be told apart here. The write
+/// goes only while tmux still reads the same claude and the name it found, or one an agent set.
+fn own(want: &str, desc: &str) -> Result<String, String> {
+    let desc = described(desc)?;
     let pane = std::env::var("TMUX_PANE").unwrap_or_default();
     if !crate::board::is_pane_id(&pane) {
         return Err("this is no tmux pane, so there is nothing to name".into());
@@ -347,7 +365,7 @@ fn own(want: &str, desc: Option<&str>) -> Result<String, String> {
         held.to_string()
     } else if users {
         return Err(format!(
-            "the user named this pane {held}, so it keeps that name: give that name to set a description"
+            "the user named this pane {held}, so it keeps that name: give it with the description"
         ));
     } else if !want.starts_with(|c: char| c.is_ascii_uppercase())
         || !want.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -359,25 +377,19 @@ fn own(want: &str, desc: Option<&str>) -> Result<String, String> {
     } else {
         free(want, &beside(&names, &pane).map(|p| p.name.clone()).collect::<Vec<_>>())
     };
-    // the mark first: a name without it would be the user's
-    let mut sets = if name == held {
-        Vec::new()
-    } else {
-        vec![(BY, Some(me.as_str())), (ROLE, Some(name.as_str()))]
-    };
-    // in the quotes tmux takes off the body's text: described leaves nothing that ends them
-    let text = desc.as_ref().map(|d| format!("\"{d}\""));
     let folder = data::workdir::choose(&data::workdir::Candidates::from_options(dir, cwd)).dir;
     let branch = branch_mark(&folder);
-    if text.is_some() {
-        sets.extend([
-            (DESC_BY, Some(me.as_str())),
-            (DESC, text.as_deref()),
-            (DESC_BRANCH, branch.as_deref()),
-        ]);
-    }
-    if sets.is_empty() {
-        return Ok(name);
+    let text = quoted(&desc);
+    let mut sets = vec![
+        (DESC_BY, Some(me.as_str())),
+        (DESC, Some(text.as_str())),
+        (DESC_BRANCH, branch.as_deref()),
+        (DESC_AUTO, None),
+        (ROLE_AUTO, None),
+    ];
+    if name != held {
+        // the mark first: a name without it would be the user's
+        sets.splice(0..0, [(BY, Some(me.as_str())), (ROLE, Some(name.as_str()))]);
     }
     let role = if users {
         "1".into()
@@ -395,20 +407,172 @@ fn own(want: &str, desc: Option<&str>) -> Result<String, String> {
     if named && name != held {
         window_looks(&pane); // the claude prints, but a panel in front of it may not
     }
-    let said = got.next();
-    if named && desc.is_none() {
-        Ok(name)
-    } else if named && said == desc.as_deref() {
-        Ok(format!("{name}\n{}", desc.unwrap_or_default()))
+    if named && got.next() == Some(desc.as_str()) {
+        Ok(format!("{name}\n{desc}"))
     } else {
         Err(format!("{pane} changed meanwhile, so it was not named: run it again"))
     }
 }
 
-/// What a session is told of its pane's name when it starts (`msg::start_note`).
+/// What cockpit gives a pane whose claude gave it no name or no description by the end of a turn
+/// (#3112), each as it is to be stored, with [`ROLE_AUTO`] and [`DESC_AUTO`] beside it.
+#[derive(Debug, PartialEq)]
+pub struct Fill {
+    /// The pane's claude, as [`BY`] names it
+    me: String,
+    name: Option<String>,
+    desc: Option<String>,
+}
+
+/// The words a name leaves out, as they say nothing of the work.
+const SMALL: [&str; 10] = ["a", "an", "the", "of", "for", "to", "and", "in", "on", "with"];
+
+impl Fill {
+    /// What the pane of the claude `me` needs, by the session's `title` and its folder `dir`. `named` when it
+    /// has a name. `desc` is its description: none, one cockpit gave, which a title may replace, as it comes
+    /// late and can change, or one that stays. The name stays once given, as others write to it.
+    /// None when nothing is missing.
+    pub fn of(me: &str, title: &str, dir: &str, named: bool, desc: Desc) -> Option<Fill> {
+        let titled = titled(title);
+        let name = (!named).then(|| {
+            let folder = std::path::Path::new(dir).file_name().unwrap_or_default().to_string_lossy();
+            let words = titled.as_deref().and_then(camel).or_else(|| camel(&folder));
+            words.unwrap_or_else(|| "Claude".into())
+        });
+        let desc = match desc {
+            Desc::None => Some(titled.unwrap_or_else(|| placed(dir))),
+            Desc::Cockpits(held) => titled.filter(|t| *t != held),
+            Desc::Given => None,
+        };
+        (name.is_some() || desc.is_some()).then(|| Fill { me: me.into(), name, desc })
+    }
+
+    /// The tmux calls [`Fill::write`] makes: one, and for a name the lock's, the names' two and the window's.
+    pub(crate) fn calls(&self) -> u32 {
+        if self.name.is_some() { 5 } else { 1 }
+    }
+
+    /// Writes it on `pane`, each value only while the same claude is the pane's and the value is still
+    /// missing or cockpit's own, read in the write's own call: the user or the claude can have given one meanwhile.
+    pub(crate) fn write(&self, pane: &str) -> Result<(), String> {
+        let why = |e: String| format!("the pane got no name or description from cockpit: {e}");
+        let me = self.me.as_str();
+        let still = |free: &str| format!("#{{&&:#{{==:{CLAUDE_NOW},{me}}},{free}}}");
+        let mut args: Vec<String> = Vec::new();
+        let mut put = |when: String, sets: &[(&str, Option<&str>)]| {
+            let sep = (!args.is_empty()).then(|| ";".to_string());
+            let body = data::twice_q(pane, sets).join(" ");
+            args.extend(sep);
+            args.extend(["if-shell", "-F", "-t", pane, &when, &body].map(String::from));
+        };
+        if let Some(d) = &self.desc {
+            let free = format!("#{{||:#{{==:#{{{DESC}}},}},#{{&&:#{{{DESC_AUTO}}},#{{==:#{{{DESC_BY}}},{me}}}}}}}");
+            put(
+                still(&free),
+                &[
+                    (DESC_BY, Some(me)),
+                    (DESC_AUTO, Some("1")),
+                    (DESC, Some(&quoted(d))),
+                    (DESC_BRANCH, None),
+                ],
+            );
+        }
+        let _held = self.name.as_ref().map(|_| lock()).transpose().map_err(why)?;
+        if let Some(want) = &self.name {
+            let names = data::pane_names().map_err(why)?;
+            let name = free(want, &beside(&names, pane).map(|p| p.name.clone()).collect::<Vec<_>>());
+            put(
+                still(&format!("#{{==:#{{{ROLE}}},}}")),
+                &[(BY, Some(me)), (ROLE_AUTO, Some("1")), (ROLE, Some(&name))],
+            );
+        }
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        data::tmux_write_said(&args).map_err(|e| why(e.to_string()))?;
+        if self.name.is_some() {
+            window_looks(pane);
+        }
+        Ok(())
+    }
+}
+
+/// The description a pane has, as [`Fill::of`] asks.
+#[derive(Debug, PartialEq)]
+pub enum Desc {
+    None,
+    Cockpits(String),
+    Given,
+}
+
+/// A session's title as a description, cut at a word. None for one with no word in it, and for one
+/// that holds a secret: the rest of it may tell what the secret is of.
+fn titled(title: &str) -> Option<String> {
+    let (_, secrets) = crate::panel::redact::redact_clean(title);
+    if secrets > 0 {
+        return None;
+    }
+    cut(&plain(title))
+}
+
+/// The folder `dir` and its branch as a description: "shop on main".
+fn placed(dir: &str) -> String {
+    let folder = std::path::Path::new(dir).file_name().unwrap_or_default().to_string_lossy();
+    let on = data::fleet::branch_at(dir).map(|b| format!(" on {b}")).unwrap_or_default();
+    let (text, _) = crate::panel::redact::redact_clean(&format!("{folder}{on}"));
+    cut(&plain(&text)).unwrap_or_else(|| "Claude Code".into())
+}
+
+/// `line`, one [`plain`] gave, cut to a description's length at its last whole word, or inside the first.
+fn cut(line: &str) -> Option<String> {
+    let fits = |s: &str| s.width() <= DESC_MAX && s.chars().count() <= DESC_CHARS;
+    let mut got = String::new();
+    for word in line.split(' ') {
+        let more = if got.is_empty() {
+            word.to_string()
+        } else {
+            format!("{got} {word}")
+        };
+        if !fits(&more) {
+            break;
+        }
+        got = more;
+    }
+    if got.is_empty() {
+        for c in line.graphemes(true) {
+            if !fits(&format!("{got}{c}")) {
+                break;
+            }
+            got.push_str(c);
+        }
+    }
+    described(&got).ok()
+}
+
+/// `text` as a name an agent can give: its first words in CamelCase, whole ones that fit in [`OWN_MAX`], from
+/// one that starts with a letter. Without [`SMALL`] words and any with a letter tmux would not
+/// take in a name. None when no word is left.
+fn camel(text: &str) -> Option<String> {
+    let mut name = String::new();
+    let words = text.split(|c: char| !c.is_alphanumeric() && !is_mark(c));
+    for w in words.filter(|w| !w.is_empty() && w.is_ascii() && !SMALL.contains(&w.to_ascii_lowercase().as_str())) {
+        if name.is_empty() && !w.starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        let w = if name.is_empty() { &w[..w.len().min(OWN_MAX)] } else { w };
+        if name.len() + w.len() > OWN_MAX {
+            break;
+        }
+        name.push_str(&w[..1].to_ascii_uppercase());
+        name.push_str(&w[1..]);
+    }
+    (!name.is_empty()).then_some(name)
+}
+
+/// What a session is told of its pane's name (`msg::start_note`, `msg::Reminder`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Named {
     No,
+    /// One cockpit gave ([`ROLE_AUTO`]), for its claude to replace
+    Cockpits,
     Agent(String),
     User(String),
 }
@@ -417,49 +581,79 @@ impl Named {
     /// The start note's words, `cmd` the launcher as one shell word. A path that needs no quotes goes
     /// in without them, as a permission rule names it (docs/pickers-and-menus.md). The user's name is
     /// data: it goes in with no backtick and no quote. `desc` is the pane's description, by
-    /// [`described`].
-    pub(crate) fn words(&self, cmd: &str, desc: Option<&str>) -> String {
-        let cmd = word(cmd);
-        let now = |n: &str| format!("run `{cmd} name {n} \"<what you do now>\"`, plain words, up to {DESC_MAX} characters");
+    /// [`described`], and `beside` what [`beside_words`] says. None while the claude gave no name:
+    /// each prompt asks for one ([`Named::ask`]).
+    pub(crate) fn words(&self, cmd: &str, desc: Option<&str>, beside: &str) -> Option<String> {
         let mut words = match self {
-            Named::No => format!(
-                "This pane has no name. When you know your role or your work, {}. The name is CamelCase, up to {OWN_MAX} characters, a role first (Builder1), else the work (DockerInstall). Run it again with the same name when your task changes. Another name is only for unrelated work. Subagents never do this.",
-                now("<Name>")
-            ),
-            Named::Agent(n) => format!(
-                "This pane is named {n}. Keep the name, and when your task changes {}. Another name (CamelCase, up to {OWN_MAX} characters) is only for unrelated work.",
-                now(n)
-            ),
+            Named::No | Named::Cockpits => return None,
+            Named::Agent(n) => format!("This pane is named {n}.{beside} When your task changes, {}.", self.how(cmd)),
             Named::User(n) => {
                 let shown = crate::pick::clean(n).replace(['`', '"'], "");
-                let how = if refused(n).is_none() {
-                    format!(" When your task changes, {}.", now(n))
-                } else {
-                    String::new()
-                };
-                format!("The user named this pane \"{shown}\". Leave the name as it is.{how}")
+                format!(
+                    "The user named this pane \"{shown}\". Leave the name as it is.{beside} When your task changes, {}.",
+                    self.how(cmd)
+                )
             }
         };
         if let Some(d) = desc {
             words.push_str(&format!(" Its description now is \"{d}\"."));
         }
-        words
+        Some(words)
     }
 
-    /// The line a prompt carries once after the branch changed ([`DESC_BRANCH`]). It names no branch, as
-    /// a branch's name is not cockpit's text. With no name, or one a hand set that a shell could read,
-    /// `<Name>` stands for it.
-    pub(crate) fn remind(&self, cmd: &str) -> String {
+    /// How the claude sets the name and the description. With no name of its own, or one a hand set that
+    /// a shell could read, `<Name>` stands for it.
+    fn how(&self, cmd: &str) -> String {
         let n = match self {
             Named::Agent(n) | Named::User(n) if refused(n).is_none() => n.as_str(),
             _ => "<Name>",
         };
-        let keep = if n == "<Name>" { "" } else { " Keep the name." };
         format!(
-            "Cockpit: the branch has changed since this pane's description was written. If your task changed too, run `{} name {n} \"<what you do now>\"`.{keep}",
+            "use the cockpit-events name tool, or run `{} name {n} \"<what you do now>\"`",
             word(cmd)
         )
     }
+
+    /// The line each prompt carries until the claude or the user gave the pane a name and a description
+    /// (#3112). No hook says which request the user refused, so the line says that a refusal ends it.
+    pub(crate) fn ask(&self, cmd: &str) -> String {
+        format!(
+            "Cockpit: name and describe this pane now: {}. If the user refused that in this session, do not try again.",
+            self.how(cmd)
+        )
+    }
+
+    /// The line a prompt carries once after the branch changed ([`DESC_BRANCH`]). It names no branch, as
+    /// a branch's name is not cockpit's text.
+    pub(crate) fn remind(&self, cmd: &str) -> String {
+        format!(
+            "Cockpit: the branch has changed since this pane's description was written. If your task changed too, {}. Keep the name.",
+            self.how(cmd)
+        )
+    }
+}
+
+/// What the start note says of the panes beside `pane`, named `name` by its claude or, with `users`, by the
+/// user (#3110): that another one of its project has the name, or that its number sets it apart from none
+/// there: a pane of another project holds the plain name, and none of its own has that word.
+pub(crate) fn beside_words(pane: &str, name: &str, users: bool) -> Result<String, String> {
+    let names = data::pane_names()?;
+    let near: Vec<String> = beside(&names, pane).map(|p| p.name.clone()).collect();
+    if near.iter().any(|n| same(n) == same(name)) {
+        return Ok(match users {
+            true => " Another pane of this project has that name too, so a message to it is refused.".into(),
+            false => " Another pane of this project has that name too, so a message to it is refused: take a new one.".into(),
+        });
+    }
+    let word = |n: &str| same(n.trim_end_matches(|c: char| c.is_ascii_digit()));
+    let plain = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let elsewhere = names.iter().any(|p| p.id != pane && same(&p.name) == same(plain));
+    let numbered = !users && plain != name && !plain.is_empty() && elsewhere && !near.iter().any(|n| word(n) == same(plain));
+    Ok(if numbered {
+        format!(" No other pane of this project is a {plain}, so take the name without the number.")
+    } else {
+        String::new()
+    })
 }
 
 /// `cmd`, a launcher as one shell word, with no quotes when its path needs none.
@@ -471,26 +665,29 @@ fn word(cmd: &str) -> &str {
 
 /// `cockpit-tui name %N <name>`: 0 once it is set, or cleared for an empty name. 1 with the line
 /// for the client on stdout when it is not, and 2 for a usage error. `cockpit-tui name --own <Name>
-/// [<description>]`: 0 with the name the pane got on stdout, and the description on a second line when
-/// one was given, 1 with why nothing was set on stderr.
+/// <description>`: 0 with the name the pane got on stdout, and the description on a second line, 1 with why
+/// nothing was set on stderr.
 pub fn main(args: &[String]) -> i32 {
-    let (pane, name, desc) = match args {
-        [pane, name] => (pane, name, None),
-        [pane, name, desc] if pane == "--own" => (pane, name, Some(desc.as_str())),
+    let (pane, name) = match args {
+        [own_pane, ..] if own_pane == "--own" => {
+            let [_, name, desc] = args else {
+                crate::out::err_line("cockpit-tui: name --own needs a name and a description: <Name> \"<what you do now>\"");
+                return 2;
+            };
+            return match own(name, desc) {
+                Ok(got) => {
+                    crate::out::line(got);
+                    0
+                }
+                Err(why) => {
+                    crate::out::err_line(format_args!("cockpit-tui: name: {why}"));
+                    1
+                }
+            };
+        }
+        [pane, name] => (pane, name),
         _ => return usage(),
     };
-    if pane == "--own" {
-        return match own(name, desc) {
-            Ok(got) => {
-                crate::out::line(got);
-                0
-            }
-            Err(why) => {
-                crate::out::err_line(format_args!("cockpit-tui: name: {why}"));
-                1
-            }
-        };
-    }
     if !crate::board::is_pane_id(pane) {
         return usage();
     }
@@ -504,6 +701,6 @@ pub fn main(args: &[String]) -> i32 {
 }
 
 fn usage() -> i32 {
-    crate::out::err_line("cockpit-tui: name needs one pane id like %3 or --own, then the name");
+    crate::out::err_line("cockpit-tui: name needs one pane id like %3, then the name, or --own, a name and a description");
     2
 }

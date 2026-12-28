@@ -8,7 +8,7 @@
 #   cockpit-msg send --session <id> <to> <summary-file> <body-file>
 #   cockpit-msg read --session <id> <msg_id>
 #   cockpit-msg list --session <id>
-#   cockpit-msg name <Name> ["<description>"]
+#   cockpit-msg name <Name> "<description>"
 # It finds cockpit-tui by lib/tui.sh's rule. A board that is missing, will not run, gives no
 # --version within TUI_BOUND or is older than TUI_MIN, and one not asked with no timeout on PATH,
 # get one line on stderr and exit 1, and msg does not run. The line is lib/tui.sh's tui_refusal,
