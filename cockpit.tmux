@@ -194,6 +194,7 @@ fi
 # option it reads, whatever that option holds. Any other but tmux's stock one is the user's and
 # stays. The stock one may differ between tmux versions, so the first load on a server reads it, in
 # the call that puts the old one back, and the next ones find it in @cockpit_rename_stock.
+stock=''
 wn=$(tmux show-options -gv automatic-rename-format 2>/dev/null)
 if [ "$(tmux show-option -gqv @cockpit_statusbar)" = off ]; then
     case "$wn" in *@cockpit_window_name*) tmux set-option -gu automatic-rename-format ;; esac
@@ -210,7 +211,7 @@ elif [ -n "$wn" ]; then       # an old one that was not read is never put back
         [ -z "$stock" ] || tmux set-option -g @cockpit_rename_stock "$(cockpit_key_arg "$stock")"
     done
 fi
-if [ -n "${stock-}" ]; then   # one that was not read is left to the next load, so nothing is touched
+if [ -n "$stock" ]; then      # one that was not read is left to the next load, so nothing is touched
     # The active pane's own name, else tmux's stock format. With the panel in front, its agent's pane
     # is asked: @cockpit_at_name spells the loop that finds it, as a loop's inside cannot see
     # @cockpit_for. It finds none for a panel moved to a window of its own, which gets tmux's. A

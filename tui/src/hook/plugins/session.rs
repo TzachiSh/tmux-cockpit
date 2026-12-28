@@ -128,6 +128,7 @@ impl Plugin for Session {
             note,
             // its write, once the line is out
             calls: u32::from(remind.is_some()),
+            unnamed: !had.role.is_empty() && matches!(session::named(&seen, &had), crate::name::Named::No),
             remind,
             ..Effects::default()
         })
