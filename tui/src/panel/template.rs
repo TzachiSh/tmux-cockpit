@@ -1073,6 +1073,8 @@ mod tests {
         }
         a.frame(0);
         for (k, now) in [(KeyCode::Enter, 5000), (KeyCode::Char('d'), 5100)] {
+            // the loop looked at 4999, and not again before the second tap
+            a.wait.no_input(4999, false);
             a.tap(Tap::Key(KeyEvent::from(k)), now);
             a.frame(now);
         }

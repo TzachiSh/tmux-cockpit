@@ -23,10 +23,111 @@ pub struct Button<A> {
     pub paid: bool,
 }
 
-/// How long until an Enter is a new press, `since` being the last one or the frame that first drew
-/// the screen. A screen takes no Enter before that, and a panel that an Enter closed stays so long,
-/// or the next one would land in the pane, behind the text.
-pub fn quiet_in(since: u64, now: u64) -> u64 {
+/// Two halves of a double tap come within this long.
+pub const TAP_GUARD_MS: u64 = 300;
+
+/// When a loop's screens take an Enter or a tap, all times in the loop's milliseconds. None takes one
+/// that came too soon after the screen was drawn: it was pressed for the screen before. `S` is what a
+/// screen shows that an Enter must not answer unread. A loop
+/// - calls [`Wait::frame`] with the time straight after each draw, before anything slow,
+/// - asks `backend::wake_unread` before each poll, polls for [`Wait::looks_for`], and calls
+///   [`Wait::no_input`] when the poll found nothing,
+/// - asks [`Wait::takes_enter`] before an Enter and [`Wait::takes_tap`] before a tap, and
+/// - calls [`Wait::typed`] after text went into a box on screen, and after nothing else.
+///
+/// A loop that leaves out `frame`, `takes_enter` or `takes_tap` has no protection, and nothing shows it.
+pub struct Wait<S> {
+    /// What the last frame showed.
+    seen: Option<S>,
+    /// Since when there was no Enter: from the frame that first drew this screen, or the last Enter
+    /// that came too soon. `None` once the wait is over, or text went into the box on screen.
+    since: Option<u64>,
+    /// The screen after text went into its box: a frame that shows it starts no wait.
+    typed_in: Option<S>,
+    /// When the tap guard ends. `None` once it is over.
+    taps_at: Option<u64>,
+}
+
+impl<S> Default for Wait<S> {
+    fn default() -> Self {
+        Self {
+            seen: None,
+            since: None,
+            typed_in: None,
+            taps_at: None,
+        }
+    }
+}
+
+impl<S: PartialEq> Wait<S> {
+    /// A frame drawn at `now` that shows `shown`. The first one of all guards taps for `first` ms.
+    pub fn frame(&mut self, shown: S, now: u64, first: u64) {
+        let shown = Some(shown);
+        if shown != self.seen {
+            let guard = if self.seen.is_none() { first } else { TAP_GUARD_MS };
+            self.since = (shown != self.typed_in).then_some(now);
+            (self.seen, self.taps_at) = (shown, Some(now + guard));
+        }
+        self.typed_in = None;
+    }
+
+    /// Whether an Enter at `now` is a new press. One held down keeps coming, so each that is not
+    /// starts the wait again.
+    pub fn takes_enter(&mut self, now: u64) -> bool {
+        self.since = self.since.map(|_| now);
+        self.since.is_none()
+    }
+
+    pub fn takes_tap(&self) -> bool {
+        self.taps_at.is_none()
+    }
+
+    /// Text went into the box on screen, which now shows `shown`: its Enter is meant for it.
+    pub fn typed(&mut self, shown: S) {
+        (self.since, self.typed_in) = (None, Some(shown));
+    }
+
+    /// No Enter is a new press for a while from `now` on.
+    pub fn start(&mut self, now: u64) {
+        self.since = Some(now);
+    }
+
+    /// The next Enter is a new press.
+    pub fn end(&mut self) {
+        self.since = None;
+    }
+
+    /// Whether an Enter would be a new press.
+    pub fn over(&self) -> bool {
+        self.since.is_none()
+    }
+
+    /// The second half of a double tap at `now` is not taken.
+    pub fn guard_taps(&mut self, now: u64) {
+        self.taps_at = Some(now + TAP_GUARD_MS);
+    }
+
+    /// How long the loop still looks for input before the next wait can end. `None`: none runs.
+    pub fn looks_for(&self, now: u64) -> Option<u64> {
+        let enter = self.since.map(|at| quiet_in(at, now));
+        let tap = self.taps_at.map(|at| at.saturating_sub(now));
+        enter.into_iter().chain(tap).min()
+    }
+
+    /// The loop looked at `now` and found no input. Only this ends a wait by time: what came too soon
+    /// may be read late, by a loop that was stopped or on a slow disk. `unread`: there is some all the
+    /// same, which may be an Enter or a tap, so both waits start again.
+    pub fn no_input(&mut self, now: u64, unread: bool) {
+        if unread {
+            (self.since, self.taps_at) = (Some(now), Some(now + TAP_GUARD_MS));
+        }
+        self.since = self.since.filter(|&at| quiet_in(at, now) > 0);
+        self.taps_at = self.taps_at.filter(|&at| at > now);
+    }
+}
+
+/// How long until an Enter is a new press, `since` being when the wait began.
+fn quiet_in(since: u64, now: u64) -> u64 {
     QUIET_MS.saturating_sub(now.saturating_sub(since))
 }
 
