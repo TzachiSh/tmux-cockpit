@@ -999,8 +999,8 @@ impl App {
         paid
     }
 
-    /// A key at `now`, the loop's clock. A panel that is closing takes none, and an Enter then keeps
-    /// it for longer.
+    /// A key at `now`, the loop's clock. A panel that is closing takes only Esc and ^C, and an Enter
+    /// then keeps it for longer.
     pub fn key_at(&mut self, k: KeyEvent, now: u64) {
         let enter = k.code == KeyCode::Enter;
         if enter && !self.wait.takes_enter(now) {
